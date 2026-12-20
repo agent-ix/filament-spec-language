@@ -216,9 +216,7 @@ fn widen(bound: usize) -> u64 {
 fn assembly_limit(cause: &AssemblyCause) -> Option<ReachedLimit> {
     match cause {
         AssemblyCause::EmptyUnitList | AssemblyCause::Profile(_) => None,
-        AssemblyCause::TypeLimit(limit)
-        | AssemblyCause::IdentityLimit(limit)
-        | AssemblyCause::DecimalScaleLimit(limit) => Some(ReachedLimit::of(limit)),
+        AssemblyCause::TypeLimit(limit) | AssemblyCause::DecimalScaleLimit(limit) => Some(ReachedLimit::of(limit)),
         AssemblyCause::UnresolvedTypeName { .. }
         | AssemblyCause::UnresolvedUnitName { .. }
         | AssemblyCause::ImportedTypeName { .. }
@@ -228,9 +226,9 @@ fn assembly_limit(cause: &AssemblyCause) -> Option<ReachedLimit> {
         | AssemblyCause::UndeclaredAlias { .. }
         | AssemblyCause::DuplicateAlias { .. }
         | AssemblyCause::InvalidTypeDeclaration(_)
-        | AssemblyCause::IdentityAllocation { .. }
-        | AssemblyCause::StorageAllocation { .. }
-        | AssemblyCause::StorageCapacity { .. }
+        // A kernel stop names no configured setting; it is reported as the
+        // stop it is, never as a reached limit.
+        | AssemblyCause::Stopped(_)
         | AssemblyCause::Handle(_)
         | AssemblyCause::DuplicateEnumMember { .. }
         | AssemblyCause::DuplicateQuantityName { .. }
@@ -313,8 +311,8 @@ fn check_limit_of(cause: &CheckCause) -> Option<ReachedLimit> {
         CheckCause::Identity(
             IdentityRefusal::Allocation { .. } | IdentityRefusal::NonCanonical,
         )
-        | CheckCause::TypeCheckAllocation(_)
-        | CheckCause::TypeCheckCapacity(_)
+        | CheckCause::TypeCheckStorage(_)
+        | CheckCause::Stopped(_)
         | CheckCause::ProfileProhibitedOperator(_)
         | CheckCause::LayerEquality { .. }
         | CheckCause::StateModel(_)

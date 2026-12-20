@@ -6,7 +6,7 @@ use crate::shared_wire::{
 };
 use crate::task_transition::TaskTransitionTemplate;
 use crate::written_operation::{OperationIdentities, WrittenOperation};
-use crate::reference_budget::{NormalizationReferenceBudget, ReferenceResources};
+use crate::reference_budget::{CallerWork, NormalizationReferenceBudget, ReferenceResources};
 use filament_contract_model::CheckedPackageV2;
 use filament_exact::{
     Bounds, EffectiveId, Integer, ObjectId, ObjectReference, Stop, StorageBudget, StorageLease,
@@ -748,6 +748,7 @@ struct Scope<'a, 'n> {
     storage: &'a StorageBudget,
     held: RefCell<Option<StorageLease>>,
     charge: Option<NormalizationReferenceBudget<'a>>,
+    work: Option<CallerWork<'a>>,
     path: String,
     max_depth: usize,
     normalization_owner: Option<&'n fsl_semantics::model::intake::NormalizedModel>,
@@ -883,6 +884,11 @@ impl Scope<'_, '_> {
                     pointer: std::mem::take(&mut self.path),
                 })?;
         }
+        if let Some(work) = self.work {
+            if !work(units) {
+                return Err(self.stopped(ModelKeyError::Unsupported(CALLER_WORK_REFUSED)));
+            }
+        }
         self.poll()
     }
 
@@ -896,7 +902,8 @@ impl Scope<'_, '_> {
             &self.held,
             self.normalization_owner,
             self.charge,
-        );
+        )
+        .with_work(self.work);
         let result = action(&admission);
         let normalization = admission.normalization_failure.borrow_mut().take();
         let result = admission.finish(result);
@@ -1159,6 +1166,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
                 storage: resources.storage,
                 held: RefCell::new(None),
                 charge: resources.charge,
+                work: resources.work,
                 normalization_owner: None,
                 path: String::new(),
                 max_depth,
@@ -1217,28 +1225,42 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         }
         let result = match &self.runtime {
             ReferenceRuntime::Model(system) => system
-                .object_reference(declaration.key(), object)
+                .reference_model()
+                .object_reference(declaration.key(), object, scope.bounds, scope.storage)
                 .map_err(|cause| ReferenceCodecError::Native {
                 cause,
                 pointer: std::mem::take(&mut scope.path),
             })?,
             ReferenceRuntime::Call(_) => {
-                let effective = declaration
-                    .effective()
-                    .try_clone_with(&mut |bytes| scope.reserve_key(bytes))
-                    .map_err(|cause| ReferenceCodecError::IdentityCopy {
-                        cause,
-                        pointer: std::mem::take(&mut scope.path),
-                    })?;
-                let universe = declaration.universe().identity().map_err(|cause| {
-                    ReferenceCodecError::Universe {
-                        cause,
-                        pointer: std::mem::take(&mut scope.path),
+                let (bounds, storage) = (scope.bounds, scope.storage);
+                let copy_stop = |path: &mut String, cause| ReferenceCodecError::IdentityCopy {
+                    cause,
+                    pointer: std::mem::take(path),
+                };
+                // The kernel effective identity shares its owner chain.
+                let effective = declaration.effective().clone();
+                let universe = match declaration.universe().identity(bounds, storage) {
+                    Ok(universe) => universe,
+                    Err(fsl_semantics::model::normalize::UniverseIdentityError::Stopped(stop)) => {
+                        return Err(copy_stop(&mut scope.path, stop))
                     }
-                })?;
-                let object = ObjectId::new(scope.text(object)?)
-                    .map_err(|_| scope.fail(ReferenceFailure::InvalidIdentity))?;
-                ObjectReference::new(universe, effective, object)
+                    Err(cause) => {
+                        return Err(ReferenceCodecError::Universe {
+                            cause,
+                            pointer: std::mem::take(&mut scope.path),
+                        })
+                    }
+                };
+                let text = scope.text(object)?;
+                let object = match ObjectId::construct(text, bounds, storage) {
+                    Ok(object) => object,
+                    Err(filament_exact::Stop::Semantic(_)) => {
+                        return Err(scope.fail(ReferenceFailure::InvalidIdentity))
+                    }
+                    Err(stop) => return Err(copy_stop(&mut scope.path, stop)),
+                };
+                ObjectReference::construct(universe, effective, object, bounds, storage)
+                    .map_err(|stop| copy_stop(&mut scope.path, stop))?
             }
         };
         scope.poll()?;
@@ -1653,6 +1675,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
                 storage: resources.storage,
                 held: RefCell::new(None),
                 charge: resources.charge,
+                work: resources.work,
                 normalization_owner: None,
                 path: String::new(),
                 max_depth,
@@ -1677,6 +1700,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             storage: resources.storage,
             held: RefCell::new(None),
             charge: resources.charge,
+            work: resources.work,
             normalization_owner: None,
             path: String::new(),
             max_depth,
@@ -1711,6 +1735,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
                 storage: resources.storage,
                 held: RefCell::new(None),
                 charge: resources.charge,
+                work: resources.work,
                 normalization_owner: None,
                 path: String::new(),
                 max_depth,
@@ -1733,6 +1758,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             storage: resources.storage,
             held: RefCell::new(None),
             charge: resources.charge,
+            work: resources.work,
             normalization_owner: None,
             path: String::new(),
             max_depth,
@@ -1774,6 +1800,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             storage: resources.storage,
             held: RefCell::new(None),
             charge: resources.charge,
+            work: resources.work,
             normalization_owner: None,
             path: String::new(),
             max_depth,
@@ -1805,6 +1832,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             storage: resources.storage,
             held: RefCell::new(None),
             charge: resources.charge,
+            work: resources.work,
             normalization_owner: None,
             path: String::new(),
             max_depth,
@@ -1916,6 +1944,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             storage: resources.storage,
             held: RefCell::new(None),
             charge: resources.charge,
+            work: resources.work,
             normalization_owner: None,
             path: String::new(),
             max_depth,
@@ -1992,6 +2021,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             storage: resources.storage,
             held: RefCell::new(None),
             charge: resources.charge,
+            work: resources.work,
             normalization_owner: None,
             path: String::new(),
             max_depth,
@@ -2157,6 +2187,7 @@ pub fn admit_native_value_bytes(
         storage: resources.storage,
         held: RefCell::new(None),
         charge: resources.charge,
+        work: resources.work,
         normalization_owner: None,
         path: String::new(),
         max_depth,
@@ -2244,6 +2275,7 @@ struct Admission<'a> {
     held: &'a RefCell<Option<StorageLease>>,
     failure: RefCell<Option<ModelKeyError>>,
     charge: Option<NormalizationReferenceBudget<'a>>,
+    work: Option<CallerWork<'a>>,
     normalization_owner: Option<&'a fsl_semantics::model::intake::NormalizedModel>,
     normalization_failure:
         RefCell<Option<fsl_semantics::model::accounting::NormalizationIncomplete>>,
@@ -2254,6 +2286,10 @@ struct Admission<'a> {
 ///
 /// [`NormalizationIncomplete`]: fsl_semantics::model::accounting::NormalizationIncomplete
 const NORMALIZATION_STOPPED: &str = "reference normalization stopped";
+
+/// The marker a refused caller work hook leaves in the codec's error slot;
+/// the caller holds the stop its own run recorded and reports that instead.
+const CALLER_WORK_REFUSED: &str = "caller work refused";
 
 /// Reserve `bytes` more on `held`, creating the lease on `storage` first.
 fn hold(
@@ -2293,10 +2329,16 @@ impl<'a> Admission<'a> {
             storage,
             held,
             charge,
+            work: None,
             failure: RefCell::new(None),
             normalization_owner,
             normalization_failure: RefCell::new(None),
         }
+    }
+
+    fn with_work(mut self, work: Option<CallerWork<'a>>) -> Self {
+        self.work = work;
+        self
     }
 
     fn poll(&self) -> Result<(), ModelKeyError> {
@@ -2326,6 +2368,11 @@ impl<'a> Admission<'a> {
                 }
                 ModelKeyError::Unsupported(NORMALIZATION_STOPPED)
             })?;
+        }
+        if let Some(work) = self.work {
+            if !work(units) {
+                return Err(ModelKeyError::Unsupported(CALLER_WORK_REFUSED));
+            }
         }
         self.poll()
     }
@@ -2537,7 +2584,8 @@ pub fn written_native_json_with_budget(
         &held,
         None,
         resources.charge,
-    );
+    )
+    .with_work(resources.work);
     let result = admission.written_json_value(bytes);
     admission.finish(result)
 }
@@ -2558,7 +2606,8 @@ pub fn clone_recording_json_with_budget(
         &held,
         None,
         resources.charge,
-    );
+    )
+    .with_work(resources.work);
     let result = admission.borrowed_json(value, usize::MAX);
     admission.finish(result)
 }
@@ -2580,7 +2629,8 @@ pub fn materialize_recording_document_with_budget(
         &held,
         None,
         resources.charge,
-    );
+    )
+    .with_work(resources.work);
     let result = admission.recording_json_document(document, original, identity);
     if let Some(error) = admission.failure.into_inner() {
         return Err(RecordingJsonBuildError::Key(error));
@@ -2607,7 +2657,8 @@ pub fn materialize_recording_document_with_ordinary_items(
         &held,
         None,
         resources.charge,
-    );
+    )
+    .with_work(resources.work);
     let result = admission.recording_json_document_with_ordinary_items(
         document,
         original,

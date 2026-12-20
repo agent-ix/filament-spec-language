@@ -6,7 +6,6 @@ use filament_checked::model::protocol::AccessClass;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_cst::CompleteDiagnostic;
 use fsl_forms::{ClauseTextRefusal, FormsCause, FormsRefusal};
-use fsl_foundation::diagnostic::{unit_spelling, Locus};
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_semantics::check::{
     AssemblyCause, CheckCause, ClockSelectionFault, ExtensionCause, Obligation, ProbabilisticCause,
@@ -93,6 +92,8 @@ pub(crate) fn intake_message(cause: &UnitIntakeCause) -> String {
             incomplete.limit_kind.as_str(),
             incomplete.limit
         ),
+        // A stop of the caller's bounds is the stop it is, not a finding.
+        UnitIntakeCause::Stopped(_) => "unit intake stopped".to_owned(),
     }
 }
 
@@ -171,7 +172,7 @@ pub(super) fn assembly_error_message(cause: &AssemblyCause) -> String {
         AssemblyCause::InvalidTypeDeclaration(_) => {
             "the records and tuples are not an admitted declaration set".to_owned()
         }
-        AssemblyCause::Stopped(stop) => format!("the type registry stopped: {stop:?}"),
+        AssemblyCause::Stopped(_) => "the type registry stopped".to_owned(),
         AssemblyCause::TypeLimit(limit) => format!(
             "{} (bound {}, reached {})",
             limit.kind().catalog_cause(),
@@ -214,7 +215,7 @@ pub(super) fn assembly_error_message(cause: &AssemblyCause) -> String {
                 "the dimension equivalence is not admissible at {}",
                 retained
                     .iter()
-                    .map(ToString::to_string)
+                    .map(spelled_retained)
                     .collect::<Vec<_>>()
                     .join(", ")
             )
@@ -228,8 +229,8 @@ pub(super) fn assembly_error_message(cause: &AssemblyCause) -> String {
                         TopologyRetained::Unit { name, .. }
                         | TopologyRetained::Dimension { name, .. }
                         | TopologyRetained::TargetName(name) => name.clone(),
-                        TopologyRetained::Scale(value) => value.to_string(),
-                        TopologyRetained::Offset(value) => value.to_string(),
+                        TopologyRetained::Scale(value) => spelled_rational(value),
+                        TopologyRetained::Offset(value) => spelled_rational(value),
                         TopologyRetained::Edge { from, to } => format!("{from} -> {to}"),
                     })
                     .collect::<Vec<_>>()
@@ -348,11 +349,11 @@ fn interval_source(interval: &ProvedInterval) -> String {
     let lower = interval
         .lower
         .as_ref()
-        .map_or_else(|| "-inf".to_owned(), ToString::to_string);
+        .map_or_else(|| "-inf".to_owned(), |bound| spelled_integer(bound));
     let upper = interval
         .upper
         .as_ref()
-        .map_or_else(|| "+inf".to_owned(), ToString::to_string);
+        .map_or_else(|| "+inf".to_owned(), |bound| spelled_integer(bound));
     format!("[{lower}, {upper}]")
 }
 
@@ -413,7 +414,7 @@ pub(super) fn checked_diagnostic(
             source_identity: identity.to_owned(),
             span,
         }),
-        None => region.map(|region| OutcomeLocus::from(&Locus::Region(region.clone()))),
+        None => region.map(OutcomeLocus::of_region),
     };
     OutcomeDiagnostic::new(
         refusal.cause.cause(),
@@ -1566,7 +1567,9 @@ fn check_message_temporal(message: String, cause: &CheckCause) -> String {
             TimeUnitCause::OtherTimeDimension { name } => format!(
                 "{message}: `{name}` is a unit of another `Time` dimension than the model's"
             ),
+            TimeUnitCause::Stopped(_) => format!("{message}: the time unit read stopped"),
         },
+        TemporalCause::Stopped(_) => format!("{message}: the temporal check stopped"),
         TemporalCause::TimedProfileModelSteps { .. } => format!(
             "{message}: the timed profile counts time units of the model's time source, \
                      not steps; a step-counted claim over this model is written under the \
@@ -1830,7 +1833,21 @@ fn signature_source(parameters: &[filament_exact::ValueType]) -> String {
 /// enum its kind alone.
 fn value_type_source(value_type: &filament_exact::ValueType) -> String {
     use filament_exact::{CollectionKind, RoundingMode, ValueType};
-    use fsl_foundation::diagnostic::{spell_decimal, spell_int, spell_rational};
+    // This spelling feeds `Display` text of a refusal, which has no caller
+    // bounds: the fixed diagnostic limits apply.
+    let spelling = diagnostic_spelling();
+    let spell_int = |interval: &filament_exact::IntegerInterval| {
+        unspelled(fsl_foundation::diagnostic::spell_int(interval, &spelling))
+    };
+    let spell_decimal = |decimal: &filament_exact::DecimalType| {
+        unspelled(fsl_foundation::diagnostic::spell_decimal(decimal, &spelling))
+    };
+    let spell_rational = |domain: &filament_exact::RationalDomain| {
+        unspelled(fsl_foundation::diagnostic::spell_rational(domain, &spelling))
+    };
+    let unit_spelling = |unit: &filament_exact::UnitId| {
+        unspelled(fsl_foundation::diagnostic::unit_spelling(unit, &spelling))
+    };
     /// A piece of the spelling: literal text, or a type still to spell.
     enum Piece<'a> {
         Text(String),
@@ -1926,7 +1943,7 @@ fn value_type_source(value_type: &filament_exact::ValueType) -> String {
             ValueType::Uuid => "Uuid".to_owned(),
             ValueType::Timestamp => "Timestamp".to_owned(),
             ValueType::Enum(_) => "Enum".to_owned(),
-            ValueType::Composite(key) => format!("Composite[{key}]"),
+            ValueType::Composite(key) => format!("Composite[{}]", unspelled(spelling.key(key))),
             ValueType::Reference(id) => format!("Reference[{}]", effective_spelling(id)),
             ValueType::Population(Some(maximum)) => format!("Population<_>[{maximum}]"),
             ValueType::Population(None) => "Population<_>".to_owned(),
@@ -1953,3 +1970,41 @@ pub(crate) fn effective_spelling(id: &filament_exact::EffectiveId) -> String {
 mod detail;
 #[cfg(test)]
 mod tests;
+
+/// The spelling of refusal `Display` text, which has no caller bounds: the
+/// fixed serde wire limits apply (diagnostic text only, never a wire value).
+fn diagnostic_spelling() -> fsl_foundation::diagnostic::Spelling<'static> {
+    let (bounds, storage) = crate::shared_wire::serde_context();
+    fsl_foundation::diagnostic::Spelling::new(bounds, storage)
+}
+
+/// A spelled diagnostic value, or a fixed phrase when the value exceeds the
+/// fixed diagnostic limits.
+fn unspelled(spelled: Result<String, filament_exact::Stop>) -> String {
+    spelled.unwrap_or_else(|_| "<a value beyond the diagnostic spelling limits>".to_owned())
+}
+
+fn spelled_integer(value: &filament_exact::Integer) -> String {
+    unspelled(diagnostic_spelling().integer(value))
+}
+
+fn spelled_rational(value: &filament_exact::Rational) -> String {
+    unspelled(diagnostic_spelling().rational(value))
+}
+
+/// What a dimension-equivalence refusal retains, as its diagnostic names it.
+fn spelled_retained(
+    retained: &fsl_semantics::check::EquivalenceRetained,
+) -> String {
+    use fsl_semantics::check::EquivalenceRetained;
+    match retained {
+        EquivalenceRetained::Declaration {
+            dimensions: [first, second],
+            ..
+        } => format!("{first} ~ {second}"),
+        EquivalenceRetained::Dimension { name, .. } | EquivalenceRetained::Unit { name } => {
+            name.clone()
+        }
+        EquivalenceRetained::Value(value) => spelled_rational(value),
+    }
+}

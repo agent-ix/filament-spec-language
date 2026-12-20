@@ -1038,12 +1038,14 @@ impl<W: Serialize> AccountingRecord<W> {
     pub fn validate_references_in(
         &self,
         graph: &fsl_package_base::wire_id::WireGraph,
+        native: &filament_contract_model::NativeJoinBudget,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
     ) -> Result<(), AccountingReadError> {
         let value = serde_json::to_value(self)?;
         validate_native_node_shapes(&value)?;
-        graph.structural_value(&value).map_err(|message| {
-            AccountingReadError::Reference(message.to_string().into_boxed_str())
-        })?;
+        graph
+            .structural_value_accounted(&value, native, identity, native.bounds().cancel())
+            .map_err(|error| AccountingReadError::Graph(Box::new(error)))?;
         Ok(())
     }
 }
@@ -1051,9 +1053,10 @@ impl<W: Serialize> AccountingRecord<W> {
 /// Strict accounting admission failure, preserving the actual member error.
 #[derive(Debug, thiserror::Error)]
 pub enum AccountingReadError {
-    /// The selected native graph could not resolve a held reference.
+    /// The selected native graph could not resolve a held reference, or its
+    /// original native owner stopped the resolution.
     #[error("invalid accounting reference: {0}")]
-    Reference(Box<str>),
+    Graph(Box<fsl_package_base::wire_id::WireGraphError>),
     /// A member is missing, unknown or has the wrong wire type.
     #[error(transparent)]
     Member(#[from] serde_json::Error),

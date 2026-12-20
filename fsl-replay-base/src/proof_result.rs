@@ -322,14 +322,28 @@ pub enum BoundsExploration {
 }
 
 impl ExactRational {
-    /// Wrap a rational value for a terminal record.
-    pub fn new(value: Rational) -> Self {
-        Self(value)
+    /// Wrap a rational value for a terminal record, spelling its parts under
+    /// the caller's bounds.
+    ///
+    /// # Errors
+    /// The kernel stop when a part or its spelling exceeds a bound.
+    pub fn new(
+        value: Rational,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        let numerator = value.numerator().to_decimal_text(bounds, storage)?;
+        let denominator = value.denominator().to_decimal_text(bounds, storage)?;
+        Ok(Self(Box::new(crate::result::terminal_data::ExactRationalParts {
+            numerator: numerator.as_str().to_owned(),
+            denominator: denominator.as_str().to_owned(),
+            value,
+        })))
     }
 
     /// The reduced rational value.
     pub fn value(&self) -> &Rational {
-        &self.0
+        &self.0.value
     }
 }
 
@@ -337,8 +351,8 @@ impl Serialize for ExactRational {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
         let mut object = serializer.serialize_struct("ExactRational", 2)?;
-        object.serialize_field("numerator", &self.0.numerator().to_string())?;
-        object.serialize_field("denominator", &self.0.denominator().to_string())?;
+        object.serialize_field("numerator", &self.0.numerator)?;
+        object.serialize_field("denominator", &self.0.denominator)?;
         object.end()
     }
 }
@@ -2320,6 +2334,7 @@ impl RecordingObservationStorage {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl TerminalStorage<std::convert::Infallible> {
     test_support_public!(pub(crate),
     /// Build fixture observations without granting settlement authority.
@@ -3481,6 +3496,9 @@ impl<A> TerminalStorage<A> {
         let RecordingObservationStorage {
             backend,
             uncertified_basis,
+            // The record has no lease slot yet: the reservation is held until the
+            // copy is built and released with this frame.
+            _storage: _held,
         } = prepared;
         if self.backend.as_ref().map(BackendId::as_str) != backend.as_ref().map(BackendId::as_str) {
             return Err(P::Fault(
@@ -3954,7 +3972,7 @@ fn validate_provider_diagnostic_context<'a>(
     context: &DiagnosticReadContext<'_>,
     mut record: impl FnMut(RequestIndex) -> Option<(Option<&'a RecordedDiagnosticStream>, bool)>,
 ) -> Result<(), DiagnosticReadError> {
-    let mut previous: Option<(u64, u64)> = None;
+    let mut previous: Option<u64> = None;
     for (position, item) in context.items.iter().enumerate() {
         if context.items[..position]
             .iter()
@@ -3983,12 +4001,10 @@ fn validate_provider_diagnostic_context<'a>(
                     return Err(DiagnosticReadError::UsageExceeded(item.request_index));
                 }
                 let usage = stream.usage();
-                if previous.is_some_and(|previous| {
-                    usage.work_units < previous.0 || usage.retained_bytes < previous.1
-                }) {
+                if previous.is_some_and(|previous| usage.retained_bytes < previous) {
                     return Err(DiagnosticReadError::UsageDecreased(item.request_index));
                 }
-                previous = Some((usage.work_units, usage.retained_bytes));
+                previous = Some(usage.retained_bytes);
             }
             (None, false, _) => {}
         }

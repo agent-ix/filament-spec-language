@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-358 data shared by the scalar agreement and composite parity owners.
 
-use filament_exact::{NodeKey, Origin, ValueLimits};
+use filament_exact::{Bounds, NodeKey, Origin, Stop, StorageBudget, ValueLimits};
 use filament_semantic_value::declaration::EqualityOperator;
 use fsl_foundation::bound::ProofBound;
 use fsl_foundation::diagnostic::Code;
@@ -94,7 +94,7 @@ pub struct CompositeParityClaim {
 
 /// The falsified item's evidence: the operands CG decoded from the
 /// falsifying draw and what CG and the driver observed at them.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct FalsifiedParity {
     /// The left and right operands, in FR-070's forms.
     pub operands: [WitnessValue; 2],
@@ -105,6 +105,26 @@ pub struct FalsifiedParity {
     pub native: NativeParityObservation,
     /// The refinement evidence of the same harness.
     pub refinement: Refinement,
+}
+
+impl FalsifiedParity {
+    /// A copy of this evidence, its operands copied under the caller's
+    /// bounds and storage.
+    ///
+    /// # Errors
+    /// The kernel stop copying an operand raised.
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        let [left, right] = &self.operands;
+        Ok(Self {
+            operands: [
+                left.checked_copy(bounds, storage)?,
+                right.checked_copy(bounds, storage)?,
+            ],
+            shadow: self.shadow,
+            native: self.native.clone(),
+            refinement: self.refinement,
+        })
+    }
 }
 
 /// The verified item's evidence.
@@ -118,7 +138,7 @@ pub struct VerifiedShadow {
 
 /// The observation a claim was made over: a falsified item's evidence or a
 /// verified item's.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum CompositeEvidence {
     /// A falsified item: operands, shadow, native observation, refinement.
     Falsified(Box<FalsifiedParity>),
@@ -161,26 +181,57 @@ pub struct CompositeIdentity {
     pub evidence: CompositeEvidence,
     /// The limits the exact evaluation runs under.
     pub limits: ValueLimits,
+    /// The FR-070 text bytes of a falsified item's operands, counted under
+    /// the caller's bounds when the identity was built.
+    operand_text_bytes: usize,
 }
 
 impl CompositeIdentity {
     /// The identity of `claim` over `evidence`, for the request carrying
-    /// `obligation`.
+    /// `obligation`; the harness bounds are copied under the caller's
+    /// bounds and storage.
+    ///
+    /// # Errors
+    /// The kernel stop copying a harness bound raised.
     pub fn new(
         obligation: ObligationIdentity,
         claim: &CompositeParityClaim,
         evidence: CompositeEvidence,
-    ) -> Self {
-        Self {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        let mut harness_bounds = Vec::new();
+        harness_bounds
+            .try_reserve_exact(claim.harness_bounds.len())
+            .map_err(|_| {
+                Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                    requested_bytes: claim
+                        .harness_bounds
+                        .len()
+                        .saturating_mul(core::mem::size_of::<ProofBound>()),
+                })
+            })?;
+        for bound in &claim.harness_bounds {
+            harness_bounds.push(bound.checked_copy(bounds, storage)?);
+        }
+        let mut operand_text_bytes = 0_usize;
+        if let CompositeEvidence::Falsified(falsified) = &evidence {
+            for operand in &falsified.operands {
+                operand_text_bytes =
+                    operand_text_bytes.saturating_add(operand.value_text_len(bounds, storage)?);
+            }
+        }
+        Ok(Self {
             obligation,
             node: claim.node.clone(),
             occurrence: claim.occurrence.clone(),
             operator: claim.operator,
             obligation_kind: claim.obligation_kind.clone(),
-            harness_bounds: claim.harness_bounds.clone(),
+            harness_bounds,
             evidence,
             limits: claim.limits,
-        }
+            operand_text_bytes,
+        })
     }
 
     /// Bytes this identity adds to an encoded record beyond its fixed size:
@@ -196,17 +247,17 @@ impl CompositeIdentity {
                 .map(|bound| crate::witness::finite_bound_bytes(bound.bound()))
                 .sum::<usize>()
             + match &self.evidence {
-                CompositeEvidence::Falsified(falsified) => falsified
-                    .operands
-                    .iter()
-                    .map(WitnessValue::value_text_len)
-                    .fold(0, usize::saturating_add)
-                    .saturating_add(match &falsified.native {
-                        NativeParityObservation::Incomplete(cause)
-                        | NativeParityObservation::ExecutionFault(cause) => cause.as_str().len(),
-                        NativeParityObservation::Completed(_)
-                        | NativeParityObservation::Refused(_) => 0,
-                    }),
+                CompositeEvidence::Falsified(falsified) => {
+                    self.operand_text_bytes
+                        .saturating_add(match &falsified.native {
+                            NativeParityObservation::Incomplete(cause)
+                            | NativeParityObservation::ExecutionFault(cause) => {
+                                cause.as_str().len()
+                            }
+                            NativeParityObservation::Completed(_)
+                            | NativeParityObservation::Refused(_) => 0,
+                        })
+                }
                 CompositeEvidence::Verified(_) => 0,
             }
     }

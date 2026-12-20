@@ -3,6 +3,7 @@
 //! parts and its wire codec.
 
 use fsl_foundation::diagnostic::JsonPointer;
+use fsl_foundation::identity_text::WireLimits;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckedFunctionRef, CheckedHybridModel};
 use ix_trace_rs::implements;
@@ -29,12 +30,16 @@ impl HybridCounterexample {
     /// FSpec FR-331 `Locus` of the term node an [`ExpressionLocus`] names in
     /// the checked package; it is called for an `undefined-evaluation`
     /// counterexample only, and the caller that cannot locate the term does
-    /// not write the counterexample.
+    /// not write the counterexample. Its numbers are spelled under `w`.
+    ///
+    /// # Errors
+    /// The kernel stop spelling a number raised.
     pub fn to_wire(
         &self,
         model: &CheckedHybridModel,
         locate: &dyn Fn(&ExpressionLocus) -> serde_json::Value,
-    ) -> serde_json::Value {
+        w: &WireLimits<'_>,
+    ) -> Result<serde_json::Value, filament_exact::Stop> {
         let kind = match &self.kind {
             HybridCounterexampleKind::Formula => serde_json::json!("formula"),
             HybridCounterexampleKind::UndefinedEvaluation { at, cause } => {
@@ -51,8 +56,8 @@ impl HybridCounterexample {
                     "where": {
                         "position": at.state,
                         "time": {
-                            "lower": trace::rational_wire(lower),
-                            "upper": trace::rational_wire(upper),
+                            "lower": trace::rational_wire(lower, w)?,
+                            "upper": trace::rational_wire(upper, w)?,
                         },
                         "locus": locate(&at.locus),
                     },
@@ -60,11 +65,11 @@ impl HybridCounterexample {
                 })
             }
         };
-        serde_json::json!({
+        Ok(serde_json::json!({
             "type": "hybrid-counterexample",
             "kind": kind,
-            "trace": self.trace.to_wire(model),
-        })
+            "trace": self.trace.to_wire(model, w)?,
+        }))
     }
 
     /// Read FSpec FR-331's `hybrid-counterexample` wire form of kind
@@ -81,8 +86,9 @@ impl HybridCounterexample {
     pub fn from_wire(
         wire: &serde_json::Value,
         model: &CheckedHybridModel,
+        w: &WireLimits<'_>,
     ) -> Result<Self, HybridWireRefusal> {
-        Self::from_wire_with(wire, model, None)
+        Self::from_wire_with(wire, model, None, w)
     }
 
     /// [`Self::from_wire`], reading kind `undefined-evaluation` as well when
@@ -98,6 +104,7 @@ impl HybridCounterexample {
         wire: &serde_json::Value,
         model: &CheckedHybridModel,
         package: Option<&UndefinedPackage<'_>>,
+        w: &WireLimits<'_>,
     ) -> Result<Self, HybridWireRefusal> {
         use crate::shared_wire::WireDefectKind as Kind;
         let root = JsonPointer::root();
@@ -128,15 +135,26 @@ impl HybridCounterexample {
             Some(_) => return Err(refuse("type", Kind::Invalid)),
             None => return Err(refuse("type", Kind::WrongKind)),
         }
-        let kind =
-            HybridCounterexampleKind::from_wire(&map["kind"], &root.clone().key("kind"), package)?;
-        let trace = HybridTrace::from_wire_at(&map["trace"], &root.key("trace"), model)?;
+        let kind = HybridCounterexampleKind::from_wire(
+            &map["kind"],
+            &root.clone().key("kind"),
+            package,
+            w,
+        )?;
+        let trace = HybridTrace::from_wire_at(&map["trace"], &root.key("trace"), model, w)?;
         Ok(Self { kind, trace })
     }
 
     pub(crate) fn measured_bytes(&self) -> usize {
+        // An upper bound on the decimal digits, from the magnitude bits: the
+        // measure spells no number.
+        fn digits(value: &filament_exact::Integer) -> usize {
+            usize::try_from(value.magnitude_bits().saturating_mul(30_103) / 100_000)
+                .unwrap_or(usize::MAX)
+                .saturating_add(2)
+        }
         fn rational(value: &filament_exact::Rational) -> usize {
-            value.numerator().to_string().len() + value.denominator().to_string().len()
+            digits(value.numerator()).saturating_add(digits(value.denominator()))
         }
         fn interval(value: &ExactInterval) -> usize {
             rational(&value.lower) + rational(&value.upper)
@@ -341,6 +359,7 @@ impl HybridCounterexampleKind {
         value: &serde_json::Value,
         at: &JsonPointer,
         package: &UndefinedPackage<'_>,
+        w: &WireLimits<'_>,
     ) -> Result<Self, HybridWireRefusal> {
         use crate::hybrid_replay::locus::{counterexample_locus, term_at_locus};
         use crate::shared_wire::WireDefectKind as Kind;
@@ -369,20 +388,31 @@ impl HybridCounterexampleKind {
         let state =
             usize::try_from(position).or_else(|_| trace::shape(&position_at, Kind::Invalid))?;
         let time_at = where_at.clone().key("time");
-        let time = trace::read_interval(&location["time"], &time_at)?;
-        if time.lower > time.upper {
+        let time = trace::read_interval(&location["time"], &time_at, w)?;
+        let inverted = filament_exact::order_numbers(
+            filament_exact::OrderingOperator::Greater,
+            filament_exact::OrderedOperands::Rationals(&time.lower, &time.upper),
+            w.bounds,
+            w.storage,
+        );
+        let inverted = match inverted {
+            filament_exact::Outcome::Completed(inverted) => inverted,
+            filament_exact::Outcome::Stopped(stop) => return Err(HybridWireRefusal::Stopped(stop)),
+        };
+        if inverted {
             return trace::shape(&time_at, Kind::Invalid);
         }
         let locus_at = where_at.key("locus");
         let invalid_locus = || trace::shape::<ExpressionLocus>(&locus_at, Kind::Invalid);
         let locus = match package {
             UndefinedPackage::Source { graph, wire, claim } => {
-                counterexample_locus(graph, wire, *claim, &location["locus"])
+                counterexample_locus(graph, wire, *claim, &location["locus"], w)
             }
             UndefinedPackage::Selected { selection, wire } => {
-                selected_expression_locus(selection, wire, &location["locus"])
+                selected_expression_locus(selection, wire, &location["locus"], w)
             }
         }
+        .map_err(HybridWireRefusal::Stopped)?
         .map_or_else(invalid_locus, Ok)?;
         let call = || -> Option<(CheckedFunctionRef, Option<usize>)> {
             let UndefinedPackage::Source { graph, claim, .. } = package else {
@@ -438,7 +468,11 @@ impl HybridCounterexampleKind {
         Ok(Self::UndefinedEvaluation {
             at: Box::new(UndefinedInstant {
                 state,
-                time: ExactReal::Rational(time.lower.clone()),
+                time: ExactReal::Rational(
+                    time.lower
+                        .checked_copy(w.bounds, w.storage)
+                        .map_err(HybridWireRefusal::Stopped)?,
+                ),
                 time_interval: Some(time),
                 locus,
             }),
@@ -447,34 +481,75 @@ impl HybridCounterexampleKind {
     }
 }
 
-/// Read the exact expression occurrence in a submitted wire locus.
+/// Read the exact expression occurrence in a submitted wire locus: `None`
+/// for a locus that names none.
+///
+/// # Errors
+/// The kernel stop resolving the node id under `w` raised.
 pub fn expression_locus_coordinate(
     wire: &fsl_package_base::wire_id::WireGraph,
     value: &serde_json::Value,
-) -> Option<(filament_exact::NodeKey, u64)> {
-    let fields = value.as_object().filter(|fields| fields.len() == 2)?;
-    let node = wire.key_of_value(fields.get("node")?).ok()?;
-    let occurrence = fields
-        .get("occurrence")?
-        .as_object()
-        .filter(|fields| fields.len() == 2)?;
-    if occurrence.get("role")?.as_str()? != "expression" {
-        return None;
+    w: &WireLimits<'_>,
+) -> Result<Option<(filament_exact::NodeKey, u64)>, filament_exact::Stop> {
+    let Some(fields) = value.as_object().filter(|fields| fields.len() == 2) else {
+        return Ok(None);
+    };
+    let Some(node) = fields.get("node") else {
+        return Ok(None);
+    };
+    let node = match wire.key_of_value(node, w.bounds, w.storage) {
+        Ok(node) => node,
+        Err(error) => return wire_graph_stop(error).map(|()| None),
+    };
+    let coordinate = || {
+        let occurrence = fields
+            .get("occurrence")?
+            .as_object()
+            .filter(|fields| fields.len() == 2)?;
+        if occurrence.get("role")?.as_str()? != "expression" {
+            return None;
+        }
+        occurrence.get("ordinal")?.as_u64()
+    };
+    Ok(coordinate().map(|ordinal| (node, ordinal)))
+}
+
+/// `Err` with the caller's stop when resolving a node id stopped; `Ok`
+/// when the id is simply not one of the graph's, which names no locus.
+fn wire_graph_stop(
+    error: fsl_package_base::wire_id::WireGraphError,
+) -> Result<(), filament_exact::Stop> {
+    use fsl_package_base::wire_id::{
+        StructuralKeyMaterializationError as Materialization, WireGraphError,
+        WireGraphPreparationError as Preparation, WireIdError,
+    };
+    match error {
+        WireGraphError::Cancelled(cause) => Err(filament_exact::Stop::Cancelled { cause }),
+        WireGraphError::Materialization(Materialization::Stopped { stop, .. })
+        | WireGraphError::Materialization(Materialization::Wire(WireIdError::Stopped(stop)))
+        | WireGraphError::Preparation(Preparation::Stopped(stop)) => Err(stop),
+        _ => Ok(()),
     }
-    let ordinal = occurrence.get("ordinal")?.as_u64()?;
-    Some((node, ordinal))
 }
 
 /// Resolve a submitted expression occurrence only within its admitted selection.
+///
+/// # Errors
+/// The kernel stop resolving the node id under `w` raised.
 #[implements("FR-447-AC-21", "FSpec-FR-322-AC-679")]
 pub fn selected_expression_locus(
     selection: &fsl_package_read::SelectedHybrid,
     wire: &fsl_package_base::wire_id::WireGraph,
     value: &serde_json::Value,
-) -> Option<ExpressionLocus> {
+    w: &WireLimits<'_>,
+) -> Result<Option<ExpressionLocus>, filament_exact::Stop> {
     use fsl_semantics::check::HybridTermHome as Home;
-    let (node, ordinal) = expression_locus_coordinate(wire, value)?;
-    let (home, path) = selection.expression_path(&node, ordinal)?;
+    let Some((node, ordinal)) = expression_locus_coordinate(wire, value, w)? else {
+        return Ok(None);
+    };
+    let Some((home, path)) = selection.expression_path(&node, ordinal) else {
+        return Ok(None);
+    };
     let site = match home {
         Home::Initial { entry, .. } => ExpressionSite::Initial { entry },
         Home::Invariant { mode, .. } => ExpressionSite::Invariant { mode },
@@ -496,13 +571,13 @@ pub fn selected_expression_locus(
         Home::Capture { capture, .. } => ExpressionSite::Capture { capture },
         Home::ClaimAtom { atom, .. } => ExpressionSite::ClaimAtom { atom },
     };
-    Some(ExpressionLocus {
+    Ok(Some(ExpressionLocus {
         site,
         term: TermLocus {
             term: path.to_vec(),
             body: Vec::new(),
         },
-    })
+    }))
 }
 
 impl HybridCounterexampleKind {
@@ -511,6 +586,7 @@ impl HybridCounterexampleKind {
         value: &serde_json::Value,
         at: &JsonPointer,
         package: Option<&UndefinedPackage<'_>>,
+        w: &WireLimits<'_>,
     ) -> Result<Self, HybridWireRefusal> {
         use crate::shared_wire::WireDefectKind as Kind;
         match value.as_str() {
@@ -520,7 +596,7 @@ impl HybridCounterexampleKind {
                 == Some("undefined-evaluation") =>
             {
                 match package {
-                    Some(package) => Self::read_undefined(value, at, package),
+                    Some(package) => Self::read_undefined(value, at, package, w),
                     None => trace::shape(at, Kind::Invalid),
                 }
             }

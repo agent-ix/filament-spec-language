@@ -244,7 +244,7 @@ impl<S> GraphEvidence<S> {
 /// triple and the subject part, and names no instance; unlike backend and
 /// input replay envelopes it has no replay target or nested transcript/input
 /// source.
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct GraphEvidenceEnvelope {
     obligation_identity: ObligationIdentity,
     subject_obligation: ItemObligation<SubjectIdentity>,
@@ -354,7 +354,8 @@ impl GraphEvidenceEnvelope {
 
     pub(crate) fn measured_bytes(&self) -> usize {
         std::mem::size_of_val(self)
-            .saturating_add(self.occurrence_key.to_string().len())
+            .saturating_add(crate::result::node_text_bound(self.occurrence_key.node()))
+            .saturating_add(self.occurrence_key.origin().role().as_str().len() + 40)
             .saturating_add(
                 self.profile_selections
                     .iter()

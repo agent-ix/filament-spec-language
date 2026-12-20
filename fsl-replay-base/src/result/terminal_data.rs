@@ -188,7 +188,17 @@ pub struct IdleTailUndecided {
 
 /// A reduced exact rational with FR-331's decimal-string JSON form.
 #[derive(Debug, Eq, Hash, PartialEq)]
-pub struct ExactRational(pub(crate) Rational);
+pub struct ExactRational(pub(crate) Box<ExactRationalParts>);
+
+/// A rational value and its canonical decimal spellings, made under the
+/// constructing route's bounds so the record writes without a second
+/// bounded pass.
+#[derive(Debug, Eq, Hash, PartialEq)]
+pub(crate) struct ExactRationalParts {
+    pub(crate) value: Rational,
+    pub(crate) numerator: String,
+    pub(crate) denominator: String,
+}
 
 /// A semantic-incomplete cause retained in its original predicate outcome.
 #[derive(Debug)]

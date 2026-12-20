@@ -89,7 +89,10 @@ impl HyperProductIdentity {
     /// [`SmtEncodingRefusal`] on the first of `hyper-form`,
     /// `subject-binding`, `instance-binding` and `product-identity` that
     /// applies, in that order.
-    pub fn of(request: &HyperQueryRequest<'_>) -> Result<Self, SmtEncodingRefusal> {
+    pub fn of(
+        request: &HyperQueryRequest<'_>,
+        ctx: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Result<Self, SmtEncodingRefusal> {
         let clause = request.clause;
         if !matches!(clause.form(), Some(HyperForm::Universal)) {
             return Err(Refusal::HyperForm {
@@ -99,7 +102,7 @@ impl HyperProductIdentity {
             .into());
         }
         check_subjects(clause, request.subjects)?;
-        check_instance(clause, request.subjects, request.instance)?;
+        check_instance(clause, request.subjects, request.instance, ctx)?;
         let package = request.subjects[0]
             .simulation
             .source_package()
@@ -111,8 +114,8 @@ impl HyperProductIdentity {
         let subjects = request
             .subjects
             .iter()
-            .map(SubjectIdentity::of)
-            .collect::<Vec<_>>();
+            .map(|subject| SubjectIdentity::of(subject, ctx.bounds(), ctx.builder()))
+            .collect::<Result<Vec<_>, _>>()?;
         if !package
             .checked()
             .hyper_clauses()
@@ -208,6 +211,7 @@ fn check_instance(
     clause: &CheckedHyperClause,
     subjects: &[ModelSubject<'_>],
     instance: &[(String, String)],
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<(), SmtEncodingRefusal> {
     let binding = |parameter: &str| Refusal::InstanceBinding {
         parameter: parameter.to_owned(),
@@ -228,13 +232,22 @@ fn check_instance(
         if *name != parameter.name() {
             return Err(binding(parameter.name()).into());
         }
-        let listed = match ModelSystem::new(subject.simulation.clone()) {
-            Ok(system) => system
-                .hyper_bindable(parameter.object())
-                .map_err(|_| binding(parameter.name()))?
+        let listed = match ModelSystem::new(subject.simulation.clone(), ctx) {
+            Ok(system) => {
+                match system.hyper_bindable(parameter.object(), ctx.bounds(), ctx.builder()) {
+                    Ok(listed) => listed,
+                    Err(fsl_eval::simulation::NotSimulated::Stopped(stop)) => {
+                        return Err(stop.into())
+                    }
+                    Err(_) => return Err(binding(parameter.name()).into()),
+                }
                 .into_iter()
                 .map(|instance| instance.key)
-                .collect::<BTreeSet<_>>(),
+                .collect::<BTreeSet<_>>()
+            }
+            Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
+                return Err(stop.into())
+            }
             Err(_) => subject
                 .simulation
                 .universes

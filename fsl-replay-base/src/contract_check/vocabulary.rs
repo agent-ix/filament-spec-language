@@ -247,7 +247,7 @@ pub enum ContractCounterexampleTag {
 }
 
 /// A `{node, occurrence}` locus as a document writes it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DocumentLocus {
     /// The node.
@@ -290,7 +290,7 @@ pub struct DocumentArgument {
 }
 
 /// One execution of a `contract-counterexample` document.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ContractExecutionDocument {
     /// The operation's anchor node; `null` for an initial-state violation.
@@ -311,11 +311,7 @@ pub struct ContractExecutionDocument {
     #[serde(deserialize_with = "required_nullable")]
     pub post_state: Option<serde_json::Value>,
     /// The actual implementation execution, present for a bound item only.
-    #[serde(
-        default,
-        deserialize_with = "read_concrete_execution",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub concrete: Option<Box<ConcreteContractExecutionDocument>>,
     /// A `simulation-step` execution's abstract operation arguments, in
     /// declaration order; absent for every other obligation.
@@ -342,18 +338,9 @@ pub struct ConcreteContractExecutionDocument {
     pub post_state: Option<serde_json::Value>,
 }
 
-fn read_concrete_execution<'de, D>(
-    deserializer: D,
-) -> Result<Option<Box<ConcreteContractExecutionDocument>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Box::deserialize(deserializer).map(Some)
-}
-
 /// The FSpec FR-485 `contract-counterexample` document: the one declared type
 /// every writer builds and every strict reader decodes (ADR-037).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ContractCounterexampleDocument {
     /// Always `contract-counterexample`.

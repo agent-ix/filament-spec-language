@@ -24,6 +24,7 @@ use filament_semantic_value::value_path::{
 };
 use fsl_foundation::diagnostic::catalog_category;
 use fsl_foundation::expression_location_wire::ExpressionLocationWire;
+use fsl_foundation::identity_text::WireLimits;
 #[cfg(test)]
 use fsl_foundation::runtime_value_path_wire::RuntimeValuePathWire;
 use fsl_foundation::witness::SeparationStep;
@@ -71,7 +72,11 @@ impl DisagreementCause {
     /// # Errors
     /// Returns the shared member/value refusal or missing hybrid context.
     #[implements("FR-630-AC-14", "FR-630-AC-15")]
-    pub fn validate_json_shape_for(text: &str, family: CauseFamily) -> Result<(), CauseCodecError> {
+    pub fn validate_json_shape_for(
+        text: &str,
+        family: CauseFamily,
+        w: WireLimits<'_>,
+    ) -> Result<(), CauseCodecError> {
         let document = filament_canonical::read(text.as_bytes(), u64::MAX)?;
         let splice = Splice {
             document: &document,
@@ -86,7 +91,7 @@ impl DisagreementCause {
                 expected,
                 recomputed,
             } if family == CauseFamily::Refinement => {
-                FailureObject::pair(*expected, *recomputed).map(drop)
+                FailureObject::pair(*expected, *recomputed, &w).map(drop)
             }
             CauseWire::Failure { .. } => Err(CauseCodecError::Shape("/disagreement")),
             CauseWire::Witness { .. } if family != CauseFamily::Witness => {
@@ -100,7 +105,7 @@ impl DisagreementCause {
             } => {
                 let elements = splice.elements.into_inner();
                 for record in given.into_iter().chain(derived) {
-                    record.validate_syntax(&elements)?;
+                    record.validate_syntax(&elements, &w)?;
                 }
                 failure.read()?;
                 Ok(())
@@ -114,10 +119,12 @@ impl DisagreementCause {
     pub fn to_json(
         &self,
         hybrid_model: Option<&CheckedHybridModel>,
+        w: WireLimits<'_>,
     ) -> Result<String, CauseCodecError> {
         Ok(serde_json::to_string(&CauseWire::<Box<RawValue>>::encode(
             self,
             hybrid_model,
+            &w,
         )?)?)
     }
 
@@ -129,6 +136,7 @@ impl DisagreementCause {
         text: &str,
         package: &CheckedPackage,
         hybrid_model: Option<&CheckedHybridModel>,
+        w: WireLimits<'_>,
     ) -> Result<Self, CauseCodecError> {
         // The deciding element nests as deep as the value it holds, which
         // serde_json's recursive reader refuses past 128 levels. The shared
@@ -143,7 +151,7 @@ impl DisagreementCause {
         };
         let bytes = filament_canonical::to_vec(&splice, Limits::new(u64::MAX))?;
         let wire = serde_json::from_slice::<CauseWire<ElementSlot>>(&bytes)?;
-        let keys = ValueWireContext::new(package.checked().scope().types());
+        let keys = ValueWireContext::new(package.checked().scope().types(), w);
         let mut elements = splice
             .elements
             .into_inner()
@@ -267,25 +275,27 @@ impl CauseWire<Box<RawValue>> {
     pub fn of(
         cause: &DisagreementCause,
         hybrid_model: Option<&CheckedHybridModel>,
+        w: &WireLimits<'_>,
     ) -> Result<Self, CauseCodecError> {
         if matches!(cause, DisagreementCause::Failure { .. }) {
             return Err(CauseCodecError::Shape("/disagreement"));
         }
-        Self::encode(cause, hybrid_model)
+        Self::encode(cause, hybrid_model, w)
     }
 
     #[implements("FR-072-AC-8")]
     fn encode(
         cause: &DisagreementCause,
         hybrid_model: Option<&CheckedHybridModel>,
+        w: &WireLimits<'_>,
     ) -> Result<Self, CauseCodecError> {
         Ok(match cause {
             DisagreementCause::Failure {
                 expected,
                 recomputed,
             } => {
-                let expected = FailureObject::of(expected)?;
-                let recomputed = FailureObject::of(recomputed)?;
+                let expected = FailureObject::of(expected, w)?;
+                let recomputed = FailureObject::of(recomputed, w)?;
                 if expected == recomputed {
                     return Err(CauseCodecError::Shape("/disagreement"));
                 }
@@ -313,12 +323,12 @@ impl CauseWire<Box<RawValue>> {
                 replayed: VerdictWire::of(*replayed),
                 given: given
                     .as_deref()
-                    .map(RecordWire::of)
+                    .map(|record| RecordWire::of(record, w))
                     .transpose()?
                     .map(Box::new),
                 derived: derived
                     .as_deref()
-                    .map(RecordWire::of)
+                    .map(|record| RecordWire::of(record, w))
                     .transpose()?
                     .map(Box::new),
                 failure: FailureWire::of(failure),
@@ -327,6 +337,7 @@ impl CauseWire<Box<RawValue>> {
                 disagreement: Box::new(HybridDisagreementWire::of(
                     disagreement,
                     hybrid_model.ok_or(CauseCodecError::MissingHybridModel)?,
+                    w,
                 )?),
             },
         })
@@ -345,7 +356,7 @@ impl CauseWire<ElementSlot> {
             Self::Failure {
                 expected,
                 recomputed,
-            } => FailureObject::pair(*expected, *recomputed)?,
+            } => FailureObject::pair(*expected, *recomputed, &keys.limits())?,
             Self::Verdicts { proved, replayed } => DisagreementCause::Verdicts {
                 proved: proved.read(),
                 replayed: replayed.read(),
@@ -374,7 +385,10 @@ impl CauseWire<ElementSlot> {
                 failure: failure.read()?,
             },
             Self::HybridTrace { disagreement } => DisagreementCause::HybridTrace(
-                disagreement.read(hybrid_model.ok_or(CauseCodecError::MissingHybridModel)?)?,
+                disagreement.read(
+                    hybrid_model.ok_or(CauseCodecError::MissingHybridModel)?,
+                    &keys.limits(),
+                )?,
             ),
         })
     }
@@ -399,24 +413,29 @@ impl HybridDisagreementWire {
     fn of(
         disagreement: &HybridTraceDisagreement,
         model: &CheckedHybridModel,
+        w: &WireLimits<'_>,
     ) -> Result<Self, CauseCodecError> {
         match disagreement {
             HybridTraceDisagreement::NotReproduced { counterexample } => Ok(Self::NotReproduced {
-                counterexample: counterexample_wire(counterexample, model)?,
+                counterexample: counterexample_wire(counterexample, model, w)?,
             }),
             HybridTraceDisagreement::NotExact { counterexample } => Ok(Self::NotExact {
-                counterexample: counterexample_wire(counterexample, model)?,
+                counterexample: counterexample_wire(counterexample, model, w)?,
             }),
         }
     }
 
-    fn read(self, model: &CheckedHybridModel) -> Result<HybridTraceDisagreement, CauseCodecError> {
+    fn read(
+        self,
+        model: &CheckedHybridModel,
+        w: &WireLimits<'_>,
+    ) -> Result<HybridTraceDisagreement, CauseCodecError> {
         match self {
             Self::NotReproduced { counterexample } => Ok(HybridTraceDisagreement::NotReproduced {
-                counterexample: Box::new(HybridCounterexample::from_wire(&counterexample, model)?),
+                counterexample: Box::new(HybridCounterexample::from_wire(&counterexample, model, w)?),
             }),
             Self::NotExact { counterexample } => Ok(HybridTraceDisagreement::NotExact {
-                counterexample: Box::new(HybridCounterexample::from_wire(&counterexample, model)?),
+                counterexample: Box::new(HybridCounterexample::from_wire(&counterexample, model, w)?),
             }),
         }
     }
@@ -427,13 +446,14 @@ impl HybridDisagreementWire {
 fn counterexample_wire(
     counterexample: &HybridCounterexample,
     model: &CheckedHybridModel,
+    w: &WireLimits<'_>,
 ) -> Result<serde_json::Value, CauseCodecError> {
     let HybridCounterexampleKind::Formula = counterexample.kind else {
         return Err(CauseCodecError::HybridKind);
     };
-    crate::hybrid_replay::trace::admit(model, &counterexample.trace)
+    crate::hybrid_replay::trace::admit(model, &counterexample.trace, w)?
         .map_err(|_| CauseCodecError::HybridIndex("trace"))?;
-    Ok(counterexample.to_wire(model, &|_| serde_json::Value::Null))
+    Ok(counterexample.to_wire(model, &|_| serde_json::Value::Null, w)?)
 }
 
 /// A verdict on the wire: its category's [`Category::as_str`] label. A

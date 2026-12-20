@@ -5,6 +5,8 @@
 use filament_canonical::NodeRef;
 use filament_exact::Value;
 use filament_semantic_value::declaration::EnvironmentFailure;
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::identity_text::WireLimits;
 use fsl_foundation::runtime_value_path_wire::{OccurrenceWire, RuntimeValuePathWire};
 use fsl_foundation::value_wire::{encode_element, validate_element_shape};
 use serde::Serialize;
@@ -146,8 +148,23 @@ pub enum IncompleteProjectionNativeFailure {
 
 /// Package-independent shape check for a `/2` deciding element.
 #[doc(hidden)]
-pub fn validate_state_element(node: NodeRef<'_>) -> Result<(), CauseCodecError> {
-    validate_element_shape(node).map_err(|_| CauseCodecError::Shape("deciding_element"))
+pub fn validate_state_element(
+    node: NodeRef<'_>,
+    w: &WireLimits<'_>,
+) -> Result<(), CauseCodecError> {
+    validate_element_shape(node, w).map_err(|error| shape_or_stop(error, "deciding_element"))
+}
+
+/// A shape refusal names `member`; a kernel stop while checking it stays a stop.
+#[doc(hidden)]
+pub fn shape_or_stop(
+    error: fsl_foundation::value_wire::ValueWireError,
+    member: &'static str,
+) -> CauseCodecError {
+    match error {
+        fsl_foundation::value_wire::ValueWireError::Stopped(stop) => CauseCodecError::Stopped(stop),
+        _ => CauseCodecError::Shape(member),
+    }
 }
 
 /// FR-283's `decisive` member of a temporal violation's monitor record and
@@ -169,13 +186,19 @@ pub struct DecisiveWire {
 
 impl DecisiveWire {
     #[doc(hidden)]
-    pub fn of(decisive: &TemporalDecisive) -> Result<Self, CauseCodecError> {
+    pub fn of(
+        decisive: &TemporalDecisive,
+        w: &WireLimits<'_>,
+    ) -> Result<Self, CauseCodecError> {
+        let occurrence = |key: Option<&OccurrenceKey>| {
+            key.map(|key| OccurrenceWire::of(key, w)).transpose()
+        };
         Ok(Self {
-            quantifier: decisive.quantifier.as_ref().map(OccurrenceWire::of),
-            element: encode_element(&decisive.element)?,
+            quantifier: occurrence(decisive.quantifier.as_ref())?,
+            element: encode_element(&decisive.element, w)?,
             index: decisive.index,
-            value_path: RuntimeValuePathWire::of(&decisive.value_path)?,
-            aggregate: decisive.aggregate.as_ref().map(OccurrenceWire::of),
+            value_path: RuntimeValuePathWire::of(&decisive.value_path, w)?,
+            aggregate: occurrence(decisive.aggregate.as_ref())?,
             position: decisive.position,
         })
     }
@@ -183,11 +206,20 @@ impl DecisiveWire {
 
 /// Whether `left` and `right` have the same typed value encoding; a value
 /// with no encoding is the same as nothing.
-pub(super) fn same_encoding(left: &Value, right: &Value) -> bool {
-    matches!(
-        (encode_element(left), encode_element(right)),
-        (Ok(left), Ok(right)) if left.get() == right.get()
-    )
+pub(super) fn same_encoding(
+    left: &Value,
+    right: &Value,
+    w: &WireLimits<'_>,
+) -> Result<bool, filament_exact::Stop> {
+    let encoded = |value| match encode_element(value, w) {
+        Ok(encoded) => Ok(Some(encoded)),
+        Err(fsl_foundation::value_wire::ValueWireError::Stopped(stop)) => Err(stop),
+        Err(_) => Ok(None),
+    };
+    Ok(match (encoded(left)?, encoded(right)?) {
+        (Some(left), Some(right)) => left.get() == right.get(),
+        _ => false,
+    })
 }
 
 impl From<filament_exact::Stop> for CauseCodecError {

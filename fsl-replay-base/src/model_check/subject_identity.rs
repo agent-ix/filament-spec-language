@@ -34,7 +34,8 @@ pub struct SubjectIdentity {
     initial: BTreeSet<InitialState>,
     universes: BTreeMap<DeclarationKey, Vec<String>>,
     packages: BTreeSet<String>,
-    proof_bounds: BTreeSet<BoundKey>,
+    // Sorted and deduplicated: a set of proof bounds in canonical order.
+    proof_bounds: Vec<BoundKey>,
 }
 
 /// A finite bound in an orderable form, so the identity's set of proof
@@ -50,22 +51,43 @@ enum Bound {
 /// One proof bound: its domain, its kind and its finite bound.
 type BoundKey = (DomainKey, Option<DomainKind>, Bound);
 
-fn bound_key(bound: &ProofBound) -> BoundKey {
+fn bound_key(
+    bound: &ProofBound,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<BoundKey, filament_exact::Stop> {
     let finite = match bound.bound() {
         FiniteBound::Cardinality { maximum } => Bound::Cardinality(*maximum),
         FiniteBound::IntegerRange(range) => {
-            Bound::IntegerRange(range.lower().clone(), range.upper().clone())
+            Bound::IntegerRange(
+                range.lower().checked_copy(bounds, storage)?,
+                range.upper().checked_copy(bounds, storage)?,
+            )
         }
         FiniteBound::Depth { maximum } => Bound::Depth(maximum.get()),
         FiniteBound::Variants { members } => Bound::Variants(members.clone()),
     };
-    (bound.domain().clone(), bound.kind(), finite)
+    Ok((bound.domain().clone(), bound.kind(), finite))
 }
 
 impl SubjectIdentity {
-    /// The identity of `subject`.
+    /// The identity of `subject`, its proof bounds copied under the caller's
+    /// bounds.
+    ///
+    /// # Errors
+    /// The kernel stop copying a proof bound.
     #[implements("FR-336-AC-6")]
-    pub fn of(subject: &ModelSubject<'_>) -> Self {
+    pub fn of(
+        subject: &ModelSubject<'_>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        let mut proof_bounds = Vec::with_capacity(subject.proof_bounds.len());
+        for bound in &subject.proof_bounds {
+            proof_bounds.push(bound_key(bound, bounds, storage)?);
+        }
+        proof_bounds.sort();
+        proof_bounds.dedup();
         let mut universes: BTreeMap<DeclarationKey, Vec<String>> = BTreeMap::new();
         for universe in &subject.simulation.universes {
             universes
@@ -73,7 +95,7 @@ impl SubjectIdentity {
                 .or_default()
                 .extend(universe.keys.iter().cloned());
         }
-        Self {
+        Ok(Self {
             initial: subject
                 .simulation
                 .initial
@@ -88,8 +110,8 @@ impl SubjectIdentity {
                 .iter()
                 .map(|selection| selection.identity.clone())
                 .collect(),
-            proof_bounds: subject.proof_bounds.iter().map(bound_key).collect(),
-        }
+            proof_bounds,
+        })
     }
     /// The keys of `population`'s universe, in their listed order; `None`
     /// when the subject supplies none.

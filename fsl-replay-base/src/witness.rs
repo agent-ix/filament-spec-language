@@ -36,7 +36,7 @@ use ix_trace_rs::implements;
 mod value;
 mod value_text;
 pub use value::{QuantityMagnitude, WitnessField, WitnessSlot, WitnessValue};
-pub use value_text::{BoundedWitnessReadError, EntryFault, ValueTextError};
+pub use value_text::{BoundedWitnessReadError, EntryFault, EntryReadError, ValueTextError};
 
 // ---------------------------------------------------------------------------
 // `Witness`: the one-stored-field transcript carrier (ADR-013 O-25, QC-13).
@@ -174,9 +174,15 @@ impl Witness {
     /// ascending parameter node id order (FR-070), [`DecodeRefusal::Missing`]
     /// when a binding's parameter has no entry, and
     /// [`DecodeRefusal::Malformed`] when an entry's text is not a value of
-    /// the binding's type. No refusal leaves a partial result.
-    pub fn decode(&self, bindings: &[WitnessBinding]) -> Result<Vec<WitnessValue>, DecodeRefusal> {
-        self.decode_optional(bindings, |_| false)
+    /// the binding's type. No refusal leaves a partial result. A stop under
+    /// the caller's `bounds` or `storage` is [`DecodeRefusal::Stopped`].
+    pub fn decode(
+        &self,
+        bindings: &[WitnessBinding],
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Vec<WitnessValue>, DecodeRefusal> {
+        self.decode_optional(bindings, |_| false, bounds, storage)
             .map(|values| values.into_iter().flatten().collect())
     }
 }
@@ -191,6 +197,8 @@ pub trait WitnessExt: Sized {
         &self,
         bindings: &[WitnessBinding],
         optional: impl Fn(&WitnessBinding) -> bool,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Vec<Option<WitnessValue>>, DecodeRefusal>;
 }
 
@@ -199,6 +207,8 @@ impl WitnessExt for Witness {
         &self,
         bindings: &[WitnessBinding],
         optional: impl Fn(&WitnessBinding) -> bool,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Vec<Option<WitnessValue>>, DecodeRefusal> {
         let entries = self
             .raw_bindings()
@@ -208,7 +218,8 @@ impl WitnessExt for Witness {
         let named = entries
             .iter()
             .map(|(name, text)| {
-                parameter_node(name)
+                parameter_node(name, bounds, storage)
+                    .map_err(DecodeRefusal::Stopped)?
                     .map(|node| (node, *name, *text))
                     .ok_or_else(|| DecodeRefusal::Unbound((*name).to_owned()))
             })
@@ -250,12 +261,15 @@ impl WitnessExt for Witness {
                 };
                 binding
                     .value_type
-                    .read(text)
+                    .read(text, bounds, storage)
                     .map(Some)
-                    .map_err(|fault| DecodeRefusal::Malformed {
-                        parameter: binding.parameter.clone(),
-                        value_type: binding.value_type,
-                        fault,
+                    .map_err(|error| match error {
+                        EntryReadError::Fault(fault) => DecodeRefusal::Malformed {
+                            parameter: binding.parameter.clone(),
+                            value_type: binding.value_type,
+                            fault,
+                        },
+                        EntryReadError::Stopped(stop) => DecodeRefusal::Stopped(stop),
                     })
             })
             .collect()
@@ -263,10 +277,21 @@ impl WitnessExt for Witness {
 }
 
 /// The parameter node a transcript entry's name spells: the percent-decoded
-/// name is the node's compact JSON object.
-pub(crate) fn parameter_node(name: &str) -> Option<NodeKey> {
-    let json = percent_decode(name)?;
-    fsl_foundation::node_wire::node_key_from_text(&json).ok()
+/// name is the node's compact JSON object. A name that spells no node is
+/// `None`; a stop of the read under the caller's bounds is a stop.
+pub(crate) fn parameter_node(
+    name: &str,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<NodeKey>, filament_exact::Stop> {
+    let Some(json) = percent_decode(name) else {
+        return Ok(None);
+    };
+    match fsl_foundation::node_wire::node_key_from_text(&json, bounds, storage) {
+        Ok(node) => Ok(Some(node)),
+        Err(filament_exact::Stop::Semantic(_)) => Ok(None),
+        Err(stop) => Err(stop),
+    }
 }
 
 fn percent_decode(text: &str) -> Option<String> {
@@ -310,18 +335,23 @@ pub enum WitnessValueType {
 impl WitnessValueType {
     /// `text` as a value of this type, or the fault that makes it none.
     #[ix_trace_rs::string_edge]
-    fn read(self, text: &str) -> Result<WitnessValue, EntryFault> {
+    fn read(
+        self,
+        text: &str,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<WitnessValue, EntryReadError> {
         match self {
             Self::Boolean => match text {
                 "0" => Ok(WitnessValue::Boolean(false)),
                 "1" => Ok(WitnessValue::Boolean(true)),
-                _ => Err(EntryFault::Scalar),
+                _ => Err(EntryFault::Scalar.into()),
             },
             Self::I128 => text
                 .parse()
                 .map(WitnessValue::Integer)
-                .map_err(|_| EntryFault::Scalar),
-            Self::Canonical => WitnessValue::from_value_text(text),
+                .map_err(|_| EntryFault::Scalar.into()),
+            Self::Canonical => WitnessValue::from_value_text(text, bounds, storage),
         }
     }
 }
@@ -341,10 +371,10 @@ pub struct WitnessBinding {
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum DecodeRefusal {
     /// No transcript entry names this parameter.
-    #[error("no witness entry for parameter {0}")]
+    #[error("no witness entry for parameter {0:?}")]
     Missing(NodeKey),
     /// More than one transcript entry names this parameter.
-    #[error("more than one witness entry for parameter {0}")]
+    #[error("more than one witness entry for parameter {0:?}")]
     Duplicate(NodeKey),
     /// A transcript entry names no binding's parameter.
     #[error("witness entry {0:?} names no bound parameter")]
@@ -355,7 +385,7 @@ pub enum DecodeRefusal {
     /// A transcript entry's text is not a value of its binding's type. It
     /// names the parameter and the fault, never the entry's content
     /// (FR-073).
-    #[error("witness entry for parameter {parameter} is not a {value_type:?} value: {fault:?}")]
+    #[error("witness entry for parameter {parameter:?} is not a {value_type:?} value: {fault:?}")]
     Malformed {
         /// The parameter the entry names.
         parameter: NodeKey,
@@ -368,6 +398,10 @@ pub enum DecodeRefusal {
     /// id order; this names the first entry out of order (FR-070).
     #[error("witness entry {0:?} is out of ascending node id order")]
     EntryOrder(String),
+    /// The decode stopped under the caller's bounds or storage; the
+    /// transcript is neither accepted nor judged.
+    #[error("witness decode stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
 }
 
 /// FR-073: `Debug` never reproduces the full transcript -- only a bounded
@@ -438,7 +472,7 @@ fn parse_block(block: &str) -> Option<BlockFields<'_>> {
 /// A counterexample's canonical assignment when it did not come from a
 /// backend transcript (the `EnvelopeSource::Input` arm): a parameter's wire
 /// node id and its typed concrete value.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct CanonicalAssignment {
     /// The parameter this assignment binds.
     pub parameter: NodeKey,
@@ -446,10 +480,27 @@ pub struct CanonicalAssignment {
     pub value: WitnessValue,
 }
 
+impl CanonicalAssignment {
+    /// A copy of the assignment under the caller's bounds and storage.
+    ///
+    /// # Errors
+    /// The kernel stop of a copied value.
+    pub fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self {
+            parameter: self.parameter.clone(),
+            value: self.value.checked_copy(bounds, storage)?,
+        })
+    }
+}
+
 /// The non-recursive source nested inside a counterexample envelope. An
 /// observed temporal envelope may be a request source, but cannot itself
 /// contain another observed temporal envelope (FR-070/FR-331).
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Eq, PartialEq)]
 pub enum EnvelopeSource {
     /// Replay derives its input from a backend transcript.
     Witness(Witness),
@@ -461,39 +512,75 @@ pub enum EnvelopeSource {
 }
 
 impl EnvelopeSource {
-    pub(crate) fn measured_bytes(&self) -> usize {
-        match self {
+    /// A copy of the source under the caller's bounds and storage; the
+    /// assignment list is reserved before it grows.
+    ///
+    /// # Errors
+    /// The kernel stop of a copied assignment or of the list's allocation.
+    pub fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(match self {
+            Self::Witness(witness) => Self::Witness(witness.clone()),
+            Self::Input(assignments) => {
+                let mut copied = Vec::new();
+                copied.try_reserve_exact(assignments.len()).map_err(|_| {
+                    filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                        requested_bytes: assignments
+                            .len()
+                            .saturating_mul(std::mem::size_of::<CanonicalAssignment>()),
+                    })
+                })?;
+                for assignment in assignments {
+                    copied.push(assignment.checked_copy(bounds, storage)?);
+                }
+                Self::Input(copied)
+            }
+            Self::ModelTrace => Self::ModelTrace,
+        })
+    }
+
+    pub(crate) fn measured_bytes(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<usize, filament_exact::Stop> {
+        Ok(match self {
             Self::Witness(witness) => witness.transcript().len(),
-            Self::Input(assignments) => measured_assignments(assignments),
+            Self::Input(assignments) => measured_assignments(assignments, bounds, storage)?,
             Self::ModelTrace => 0,
-        }
+        })
     }
 }
 
 #[implements("FR-070-AC-11")]
-pub(crate) fn measured_assignments(assignments: &[CanonicalAssignment]) -> usize {
-    measured_assignments_with(assignments, &mut || Ok(())).expect("infallible measurement poll")
+pub(crate) fn measured_assignments(
+    assignments: &[CanonicalAssignment],
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<usize, filament_exact::Stop> {
+    measured_assignments_with(assignments, &mut || Ok(()), bounds, storage)
 }
 
 #[implements("FR-121-AC-43")]
 pub(crate) fn measured_assignments_with(
     assignments: &[CanonicalAssignment],
     poll: &mut dyn FnMut() -> Result<(), filament_exact::CancelCause>,
-) -> Result<usize, filament_exact::CancelCause> {
-    assignments
-        .iter()
-        .map(|assignment| {
-            poll()?;
-            Ok(32_usize.saturating_add(match &assignment.value {
-                WitnessValue::Boolean(_) => 8,
-                WitnessValue::Integer(_) => 16,
-                other => other.value_text_len(),
-            }))
-        })
-        .try_fold(
-            0usize,
-            |sum, next: Result<usize, filament_exact::CancelCause>| Ok(sum.saturating_add(next?)),
-        )
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<usize, filament_exact::Stop> {
+    let mut total = 0usize;
+    for assignment in assignments {
+        poll().map_err(|cause| filament_exact::Stop::Cancelled { cause })?;
+        total = total.saturating_add(32_usize.saturating_add(match &assignment.value {
+            WitnessValue::Boolean(_) => 8,
+            WitnessValue::Integer(_) => 16,
+            other => other.value_text_len(bounds, storage)?,
+        }));
+    }
+    Ok(total)
 }
 
 #[implements("FR-073-AC-3")]
@@ -952,7 +1039,11 @@ impl<P: FamilyPayload> Default for WitnessPacket<P> {
 /// caller-declared number a packet could understate to launder an oversized
 /// transcript or byte-provision content past the bound (B3). `Option`s the
 /// packet omitted contribute zero, exactly like an absent wire member would.
-fn measured_encoded_bytes<P: FamilyPayload>(packet: &WitnessPacket<P>) -> usize {
+fn measured_encoded_bytes<P: FamilyPayload>(
+    packet: &WitnessPacket<P>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<usize, filament_exact::Stop> {
     let mut total = 0usize;
     total += packet.replay_target.measured_bytes();
     total += packet.profile_selections.as_ref().map_or(0, |selections| {
@@ -980,30 +1071,37 @@ fn measured_encoded_bytes<P: FamilyPayload>(packet: &WitnessPacket<P>) -> usize 
         .and_then(|position| position.as_ref())
         .map_or(0, |position| position.as_str().len());
     total += match &packet.source {
-        Some(source @ EnvelopeSource::Witness(_)) => source.measured_bytes(),
-        Some(source @ EnvelopeSource::Input(_)) => source.measured_bytes(),
-        Some(source @ EnvelopeSource::ModelTrace) => source.measured_bytes(),
+        Some(source) => source.measured_bytes(bounds, storage)?,
         None => 0,
     };
     total += packet
         .family_payload
         .as_ref()
         .map_or(0, FamilyPayload::measured_bytes);
-    total
+    Ok(total)
 }
 
 /// A declared domain's measured size: 32 bytes for its parameter node id,
-/// then 8 per fixed-width maximum, or the decimal digits of both ends of an
-/// integer range, whose ends are unbounded integers.
+/// then 8 per fixed-width maximum, or the decimal spelling length of both
+/// ends of an integer range, whose ends are unbounded integers. The
+/// spelling length is measured from the magnitude's bit length, so it is
+/// never below the actual spelling and no text is built.
 #[doc(hidden)]
 pub fn finite_bound_bytes(bound: &FiniteBound) -> usize {
     32 + match bound {
         FiniteBound::Cardinality { .. } | FiniteBound::Depth { .. } => 8,
-        FiniteBound::IntegerRange(range) => {
-            range.lower().to_string().len() + range.upper().to_string().len()
-        }
+        FiniteBound::IntegerRange(range) => decimal_spelling_bytes(range.lower())
+            .saturating_add(decimal_spelling_bytes(range.upper())),
         FiniteBound::Variants { members } => members.iter().map(String::len).sum(),
     }
+}
+
+/// The length of `value`'s canonical decimal spelling, at most one digit
+/// over: `floor(bits * log10 2) + 1` digits and a sign.
+fn decimal_spelling_bytes(value: &filament_exact::Integer) -> usize {
+    let digits = u128::from(value.magnitude_bits()) * 30_103 / 100_000 + 1;
+    let sign = u128::from(value.is_negative());
+    usize::try_from(digits + sign).unwrap_or(usize::MAX)
 }
 
 /// [`WitnessEnvelope::reconstruct`]'s structured refusal.
@@ -1030,12 +1128,19 @@ pub enum WitnessRefusal {
     /// The encoded packet exceeds the configured reader bound.
     #[error(transparent)]
     BoundExceeded(#[from] BoundExceeded),
+    /// The caller's bounds or storage stopped copying the packet; no packet.
+    #[error("the packet copy stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
 }
 
 impl<P: FamilyPayload> WitnessEnvelope<P> {
-    pub(crate) fn measured_bytes(&self) -> usize {
-        std::mem::size_of_val(self)
-            .saturating_add(self.occurrence_key.to_string().len())
+    pub(crate) fn measured_bytes(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<usize, filament_exact::Stop> {
+        Ok(std::mem::size_of_val(self)
+            .saturating_add(self.occurrence_key.render(bounds, storage)?.len())
             .saturating_add(
                 self.profile_selections
                     .iter()
@@ -1048,8 +1153,8 @@ impl<P: FamilyPayload> WitnessEnvelope<P> {
                     .as_ref()
                     .map_or(0, |position| position.as_str().len()),
             )
-            .saturating_add(self.source.measured_bytes())
-            .saturating_add(self.family_payload.measured_bytes())
+            .saturating_add(self.source.measured_bytes(bounds, storage)?)
+            .saturating_add(self.family_payload.measured_bytes()))
     }
 
     /// Reconstruct a positive envelope from `packet`. Refuses (with no
@@ -1059,8 +1164,10 @@ impl<P: FamilyPayload> WitnessEnvelope<P> {
     pub fn reconstruct(
         packet: WitnessPacket<P>,
         limits: ReplayLimits,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, WitnessRefusal> {
-        Self::reconstruct_with_model_target(packet, limits, None)
+        Self::reconstruct_with_model_target(packet, limits, None, bounds, storage)
     }
 
     /// Reconstruct a model-derived envelope without inventing an FR-323
@@ -1070,8 +1177,10 @@ impl<P: FamilyPayload> WitnessEnvelope<P> {
         packet: WitnessPacket<P>,
         limits: ReplayLimits,
         target: ModelSubjectTarget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, WitnessRefusal> {
-        Self::reconstruct_with_model_target(packet, limits, Some(target))
+        Self::reconstruct_with_model_target(packet, limits, Some(target), bounds, storage)
     }
 
     #[implements("FR-070-AC-3", "FR-071-AC-34")]
@@ -1079,8 +1188,13 @@ impl<P: FamilyPayload> WitnessEnvelope<P> {
         packet: WitnessPacket<P>,
         limits: ReplayLimits,
         model_subject_target: Option<ModelSubjectTarget>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, WitnessRefusal> {
-        BoundExceeded::check(measured_encoded_bytes(&packet), limits)?;
+        BoundExceeded::check(
+            measured_encoded_bytes(&packet, bounds, storage).map_err(WitnessRefusal::Stopped)?,
+            limits,
+        )?;
 
         let obligation_identity = packet
             .obligation_identity
@@ -1176,43 +1290,83 @@ impl<P: FamilyPayload> WitnessEnvelope<P> {
     /// model-subject envelope; use [`Self::to_model_subject_packet`] to retain
     /// its internal selector.
     #[implements("FR-071-AC-34")]
-    pub fn to_packet(&self) -> Result<WitnessPacket<P>, WitnessRefusal> {
+    pub fn to_packet(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<WitnessPacket<P>, WitnessRefusal>
+    where
+        P: Clone,
+    {
         if matches!(&self.replay_target, ReplayTarget::ModelSubject(_)) {
             return Err(WitnessRefusal::ModelSubjectHasExternalTarget);
         };
         let members = ReplayTargetMembers::try_from(self.replay_target.clone())
             .map_err(|_| WitnessRefusal::ModelSubjectHasExternalTarget)?;
-        Ok(self.packet_with_target(members))
+        self.packet_with_target(members, bounds, storage)
+            .map_err(WitnessRefusal::Stopped)
     }
 
     /// Return the in-process packet and selector needed to reconstruct this
     /// typed model-subject envelope. The selector remains outside the
     /// FR-323 target-member set.
     #[implements("FR-071-AC-34")]
-    pub fn to_model_subject_packet(&self) -> Option<(WitnessPacket<P>, ModelSubjectTarget)> {
+    ///
+    /// # Errors
+    /// The kernel stop of a copied declared domain.
+    pub fn to_model_subject_packet(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<(WitnessPacket<P>, ModelSubjectTarget)>, filament_exact::Stop>
+    where
+        P: Clone,
+    {
         let ReplayTarget::ModelSubject(target) = &self.replay_target else {
-            return None;
+            return Ok(None);
         };
-        Some((
-            self.packet_with_target(ReplayTargetMembers::default()),
+        Ok(Some((
+            self.packet_with_target(ReplayTargetMembers::default(), bounds, storage)?,
             target.clone(),
-        ))
+        )))
     }
 
-    fn packet_with_target(&self, replay_target: ReplayTargetMembers) -> WitnessPacket<P> {
-        WitnessPacket {
+    fn packet_with_target(
+        &self,
+        replay_target: ReplayTargetMembers,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<WitnessPacket<P>, filament_exact::Stop>
+    where
+        P: Clone,
+    {
+        let mut declared_domains = Vec::new();
+        declared_domains
+            .try_reserve_exact(self.declared_domains.len())
+            .map_err(|_| {
+                filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                    requested_bytes: self
+                        .declared_domains
+                        .len()
+                        .saturating_mul(std::mem::size_of::<DeclaredDomain>()),
+                })
+            })?;
+        for declared in &self.declared_domains {
+            declared_domains.push(declared.checked_copy(bounds, storage)?);
+        }
+        Ok(WitnessPacket {
             obligation_identity: Some(self.obligation_identity.clone()),
             occurrence_key: Some(self.occurrence_key.clone()),
             clause_node: Some(self.clause_node.clone()),
             replay_target,
             profile_selections: Some(self.profile_selections.clone()),
             run_limits: Some(self.run_limits),
-            declared_domains: Some(self.declared_domains.clone()),
+            declared_domains: Some(declared_domains),
             backend: Some(self.backend.as_str().to_owned()),
             trace_position: Some(self.trace_position.clone()),
-            source: Some(self.source.clone()),
+            source: Some(self.source.checked_copy(bounds, storage)?),
             family_payload: Some(self.family_payload.clone()),
-        }
+        })
     }
 }
 

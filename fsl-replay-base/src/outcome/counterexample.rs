@@ -61,6 +61,9 @@ pub enum CounterexampleWireError {
         /// in ascending declaration key.
         models: Vec<String>,
     },
+    /// Spelling a number or key stopped under the wire helper's bounds.
+    #[error("the counterexample spelling stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
 }
 
 /// The checked type and enum declarations used to spell probabilistic values.
@@ -145,6 +148,10 @@ pub enum TemporalCounterexampleReadRefusal {
         /// The value recomputed from the checked product.
         recomputed: String,
     },
+    /// Reading a number or key stopped under the wire helper's bounds;
+    /// the document is neither accepted nor judged.
+    #[error("the temporal counterexample read stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
 }
 
 /// A losslessly read task-product FR-364 model trace and its optional
@@ -195,19 +202,19 @@ pub fn read_temporal_counterexample_in<T: Spelling + Clone + 'static>(
     let read = read_document(document, model_alphabet)?;
     let task = read.counterexample;
     if TypeId::of::<T>() == TypeId::of::<TaskProductTransition>() {
-        return (&task as &dyn Any)
-            .downcast_ref::<TemporalCounterexample<T>>()
-            .cloned()
-            .ok_or_else(unsupported_alphabet);
+        return (Box::new(task) as Box<dyn Any>)
+            .downcast::<TemporalCounterexample<T>>()
+            .map(|read| *read)
+            .map_err(|_| unsupported_alphabet());
     }
     if TypeId::of::<T>() != TypeId::of::<ModelTransition>() {
         return Err(unsupported_alphabet());
     }
     let model = restore_model(task, operations)?;
-    (&model as &dyn Any)
-        .downcast_ref::<TemporalCounterexample<T>>()
-        .cloned()
-        .ok_or_else(unsupported_alphabet)
+    (Box::new(model) as Box<dyn Any>)
+        .downcast::<TemporalCounterexample<T>>()
+        .map(|read| *read)
+        .map_err(|_| unsupported_alphabet())
 }
 
 /// A task-product reading of a model-alphabet document, restored to the
@@ -219,8 +226,8 @@ fn restore_model(
 ) -> Result<TemporalCounterexample<ModelTransition>, TemporalCounterexampleReadRefusal> {
     let entry = task.lasso.as_ref().map(|lasso| lasso.entry);
     let mut prefix = Vec::with_capacity(task.prefix.len());
-    for (index, step) in task.prefix.iter().enumerate() {
-        let TaskProductTransition::Source(transition) = &step.transition else {
+    for (index, step) in task.prefix.into_iter().enumerate() {
+        let TaskProductTransition::Source(transition) = step.transition else {
             return Err(TemporalCounterexampleReadRefusal::TraceAlphabet {
                 pointer: match entry {
                     Some(entry) if index >= entry => {
@@ -230,7 +237,7 @@ fn restore_model(
                 },
             });
         };
-        let transition = operations.restore(transition.clone()).map_err(|_| {
+        let transition = operations.restore(transition).map_err(|_| {
             TemporalCounterexampleReadRefusal::MalformedWire {
                 cause: "invalid-value",
                 pointer: format!("/prefix/{index}/transition/operation"),
@@ -238,8 +245,8 @@ fn restore_model(
         })?;
         prefix.push(ModelStep {
             transition,
-            post_state: step.post_state.clone(),
-            delay: step.delay.clone(),
+            post_state: step.post_state,
+            delay: step.delay,
         });
     }
     Ok(TemporalCounterexample::<ModelTransition> {
@@ -316,19 +323,52 @@ fn exact_members(
     }
     Ok(())
 }
+/// The fixed wire-helper context ([`crate::shared_wire::serde_context`]):
+/// these no-context FR-364 readers and writers take no caller route
+/// context yet. A stop under it is carried as the stop it is.
+fn wire_context() -> (
+    &'static filament_exact::Bounds,
+    &'static filament_exact::StorageBudget,
+) {
+    let (bounds, storage) = crate::shared_wire::serde_context();
+    (bounds, storage)
+}
+
+/// A canonical integer string read under [`wire_context`]: `Ok(None)` when
+/// `text` is not one, a non-semantic stop as the stop.
+fn wire_integer(text: &str) -> Result<Option<Integer>, filament_exact::Stop> {
+    let (bounds, storage) = wire_context();
+    match Integer::parse_canonical(text, bounds, storage) {
+        Ok(integer) => Ok(Some(integer)),
+        Err(filament_exact::Stop::Semantic(_)) => Ok(None),
+        Err(stop) => Err(stop),
+    }
+}
+
+/// `rational` in its shared allocation, admitted under [`wire_context`].
+fn boxed(
+    rational: Rational,
+) -> Result<filament_exact::StorageBox<Rational>, TemporalCounterexampleReadRefusal> {
+    let (bounds, storage) = wire_context();
+    filament_exact::StorageBox::admitted(rational, bounds, storage)
+        .map_err(TemporalCounterexampleReadRefusal::Stopped)
+}
+
 fn read_rational(
     value: &Json,
     pointer: &str,
 ) -> Result<Rational, TemporalCounterexampleReadRefusal> {
     exact_members(value, &["numerator", "denominator"], &[], pointer)?;
     let integer = |member: &str| -> Result<Integer, TemporalCounterexampleReadRefusal> {
-        required(value, member, pointer)?
+        let text = required(value, member, pointer)?
             .as_str()
-            .ok_or_else(|| malformed("wrong-value-kind", format!("{pointer}/{member}")))?
-            .parse()
-            .map_err(|_| malformed("invalid-value", format!("{pointer}/{member}")))
+            .ok_or_else(|| malformed("wrong-value-kind", format!("{pointer}/{member}")))?;
+        wire_integer(text)
+            .map_err(TemporalCounterexampleReadRefusal::Stopped)?
+            .ok_or_else(|| malformed("invalid-value", format!("{pointer}/{member}")))
     };
     crate::shared_wire::rational_of(&integer("numerator")?, &integer("denominator")?)
+        .map_err(TemporalCounterexampleReadRefusal::Stopped)?
         .ok_or_else(|| malformed("invalid-value", pointer))
 }
 fn shared_defect(pointer: &str, defect: WireDefect) -> TemporalCounterexampleReadRefusal {
@@ -478,22 +518,22 @@ fn read_document_with(
                 &format!("{pointer}/release"),
             )?,
             source_transition: source_optional,
-            demand: read_rational(
+            demand: boxed(read_rational(
                 required(value, "demand", pointer)?,
                 &format!("{pointer}/demand"),
-            )?,
-            jitter: read_rational(
+            )?)?,
+            jitter: boxed(read_rational(
                 required(value, "jitter", pointer)?,
                 &format!("{pointer}/jitter"),
-            )?,
-            deadline: read_rational(
+            )?)?,
+            deadline: boxed(read_rational(
                 required(value, "deadline", pointer)?,
                 &format!("{pointer}/deadline"),
-            )?,
+            )?)?,
             priority: optional_integer,
             budget_delta: value
                 .get("budget_delta")
-                .map(|value| read_rational(value, &format!("{pointer}/budget_delta")))
+                .map(|value| boxed(read_rational(value, &format!("{pointer}/budget_delta"))?))
                 .transpose()?,
         })
     }
@@ -665,9 +705,13 @@ fn read_document_with(
         .iter()
         .enumerate()
         .map(|(index, member)| {
-            serde_json::from_value::<crate::result::wire::fairness::FairnessRead>(member.clone())
-                .map(|read| read.typed())
-                .map_err(|_| malformed("invalid-value", format!("/fairness/{index}")))
+            let read = serde_json::from_value::<crate::result::wire::fairness::FairnessRead>(
+                member.clone(),
+            )
+            .map_err(|_| malformed("invalid-value", format!("/fairness/{index}")))?;
+            let (bounds, storage) = wire_context();
+            read.typed(bounds, storage)
+                .map_err(TemporalCounterexampleReadRefusal::Stopped)
         })
         .collect::<Result<Vec<_>, _>>()?;
     // FSpec FR-417: only a time-lock carries the delay that reaches its state.
@@ -703,7 +747,9 @@ fn read_document_with(
         return Err(malformed("invalid-value", "/queue_growth"));
     }
     if let Some(witness) = &queue_growth {
-        if !valid_queue_growth_envelope(witness) {
+        if !valid_queue_growth_envelope(witness)
+            .map_err(TemporalCounterexampleReadRefusal::Stopped)?
+        {
             return Err(TemporalCounterexampleReadRefusal::InvalidRuntimeInput {
                 pointer: "/queue_growth".to_owned(),
                 supplied: witness.to_string(),
@@ -896,12 +942,18 @@ fn read_undefined_kind(value: &Json) -> Result<OccurrenceKey, TemporalCounterexa
     }
     let locus = required(at, "locus", "/kind/where")?;
     exact_members(locus, &["node", "occurrence"], &[], "/kind/where/locus")?;
-    let node = fsl_foundation::node_wire::node_key_from_json(required(
-        locus,
-        "node",
-        "/kind/where/locus",
-    )?)
-    .map_err(|_| malformed("invalid-value", "/kind/where/locus/node"))?;
+    let (bounds, storage) = wire_context();
+    let node = match fsl_foundation::node_wire::node_key_from_json(
+        required(locus, "node", "/kind/where/locus")?,
+        bounds,
+        storage,
+    ) {
+        Ok(node) => node,
+        Err(filament_exact::Stop::Semantic(_)) => {
+            return Err(malformed("invalid-value", "/kind/where/locus/node"))
+        }
+        Err(stop) => return Err(TemporalCounterexampleReadRefusal::Stopped(stop)),
+    };
     let occurrence = required(locus, "occurrence", "/kind/where/locus")?;
     exact_members(
         occurrence,
@@ -915,10 +967,19 @@ fn read_undefined_kind(value: &Json) -> Result<OccurrenceKey, TemporalCounterexa
     let ordinal = required(occurrence, "ordinal", "/kind/where/locus/occurrence")?
         .as_u64()
         .ok_or_else(|| malformed("wrong-value-kind", "/kind/where/locus/occurrence/ordinal"))?;
-    Ok(OccurrenceKey::new(
-        node,
-        filament_exact::Origin::new(filament_exact::Role::new(role), ordinal),
-    ))
+    let role = match filament_exact::Role::construct(role.to_owned(), bounds, storage) {
+        Ok(role) => role,
+        Err(filament_exact::Stop::Semantic(_)) => {
+            return Err(malformed(
+                "invalid-value",
+                "/kind/where/locus/occurrence/role",
+            ))
+        }
+        Err(stop) => return Err(TemporalCounterexampleReadRefusal::Stopped(stop)),
+    };
+    let origin = filament_exact::Origin::construct(role, ordinal, bounds, storage)
+        .map_err(TemporalCounterexampleReadRefusal::Stopped)?;
+    Ok(OccurrenceKey::new(node, origin))
 }
 
 /// The shape of a FR-181 typed `reference` value (`type`, `universe`,
@@ -1625,11 +1686,11 @@ fn read_protocol_subject(
     })
 }
 
-pub(crate) fn rational(value: &Rational) -> Json {
-    json!({
-        "numerator": value.numerator().to_string(),
-        "denominator": value.denominator().to_string(),
-    })
+/// FR-364's `{numerator, denominator}` object, spelled under [`wire_context`].
+pub(crate) fn rational(value: &Rational) -> Result<Json, CounterexampleWireError> {
+    let (bounds, storage) = wire_context();
+    crate::shared_wire::RationalObject::value(value, bounds, storage)
+        .map_err(CounterexampleWireError::Stopped)
 }
 
 pub(crate) fn state(key: &fsl_eval::simulation::StateKey) -> Result<Json, CounterexampleWireError> {
@@ -1793,7 +1854,7 @@ fn step<T: Spelling>(step: &ModelStep<T>) -> Result<Json, CounterexampleWireErro
         written["recovery_summary"] = Json::String(summary.to_owned());
     }
     if let Some(delay) = &step.delay {
-        written["delay"] = rational(delay);
+        written["delay"] = rational(delay)?;
     }
     Ok(written)
 }
@@ -1821,9 +1882,11 @@ fn engine_reference(reference: &ObjectReference) -> Result<Json, CounterexampleW
 /// holds a node of its own, so the claim that contains it is the locus.
 fn locus(claim: Option<&OccurrenceKey>) -> Result<Json, CounterexampleWireError> {
     let claim = claim.ok_or(CounterexampleWireError::Unspelled("undefined locus"))?;
+    let (bounds, storage) = wire_context();
+    let node = node_key_to_json(claim.node(), bounds, storage)
+        .map_err(CounterexampleWireError::Stopped)?;
     Ok(json!({
-        "node": node_key_to_json(claim.node())
-            .map_err(|_| CounterexampleWireError::Unspelled("undefined locus"))?,
+        "node": node,
         "occurrence": {
             "role": claim.origin().role().to_string(),
             "ordinal": claim.origin().ordinal(),
@@ -2112,7 +2175,7 @@ pub fn write_temporal<T: Spelling>(
             .as_ref()
             .and_then(|lasso| lasso.terminal_stutter_delay.as_ref())
         {
-            Some(delay) if delay > &zero_rational() => stutter["delay"] = rational(delay),
+            Some(delay) if is_positive(delay) => stutter["delay"] = rational(delay)?,
             Some(_) => {
                 return Err(CounterexampleWireError::Unspelled(
                     "non-positive terminal stutter delay",
@@ -2136,7 +2199,7 @@ pub fn write_temporal<T: Spelling>(
             "post_state": state(&closure.post_state)?,
         });
         if let Some(delay) = &closure.delay {
-            stutter["delay"] = rational(delay);
+            stutter["delay"] = rational(delay)?;
         }
         looped.push(stutter);
     }
@@ -2175,7 +2238,7 @@ pub fn write_temporal<T: Spelling>(
         "trace_position": derived.trace_position,
     });
     if let Some(delay) = &counterexample.final_delay {
-        written["final_delay"] = rational(delay);
+        written["final_delay"] = rational(delay)?;
     }
     if let Some(found) = race_member {
         written["race"] = found;
@@ -2414,7 +2477,7 @@ pub fn task_temporal_wire_with_queue_growth(
         || counterexample.prefix.is_empty()
         || !matches!(counterexample.kind, CounterexampleKind::Formula)
         || task_miss_position(counterexample) != Some(trace_position)
-        || !valid_queue_growth_envelope(&queue_growth)
+        || !valid_queue_growth_envelope(&queue_growth).map_err(CounterexampleWireError::Stopped)?
     {
         return Err(CounterexampleWireError::Unspelled(
             "task queue-growth counterexample shape",
@@ -2447,9 +2510,11 @@ fn task_miss_position(
     u64::try_from(position).ok()
 }
 
-fn valid_queue_growth_envelope(witness: &Json) -> bool {
+/// Whether `witness` is a well-formed queue-growth continuation; a stop of
+/// its exact arithmetic under [`wire_context`] is the stop, not a verdict.
+fn valid_queue_growth_envelope(witness: &Json) -> Result<bool, filament_exact::Stop> {
     let Some(object) = witness.as_object() else {
-        return false;
+        return Ok(false);
     };
     let required = [
         "version",
@@ -2492,14 +2557,14 @@ fn valid_queue_growth_envelope(witness: &Json) -> bool {
             .is_none()
         || !valid_queue_growth_identity_map(&object["identity_map"])
     {
-        return false;
+        return Ok(false);
     }
 
     let Some(before) = object.get("before").and_then(Json::as_object) else {
-        return false;
+        return Ok(false);
     };
     let Some(after) = object.get("after").and_then(Json::as_object) else {
-        return false;
+        return Ok(false);
     };
     let word_members = [
         "cycle_offset",
@@ -2514,10 +2579,10 @@ fn valid_queue_growth_envelope(witness: &Json) -> bool {
             .iter()
             .any(|member| !before.contains_key(*member) || !after.contains_key(*member))
     {
-        return false;
+        return Ok(false);
     }
     let Some(shift) = object.get("iteration_shift").and_then(Json::as_u64) else {
-        return false;
+        return Ok(false);
     };
     let Some(growth_block_len) = before
         .get("growth_block")
@@ -2525,20 +2590,20 @@ fn valid_queue_growth_envelope(witness: &Json) -> bool {
         .map(Vec::len)
         .and_then(|len| u64::try_from(len).ok())
     else {
-        return false;
+        return Ok(false);
     };
     let Some(after_block_len) = after
         .get("growth_block")
         .and_then(Json::as_array)
         .map(Vec::len)
     else {
-        return false;
+        return Ok(false);
     };
     let Some(before_offset) = before.get("block_offset").and_then(Json::as_u64) else {
-        return false;
+        return Ok(false);
     };
     let Some(after_offset) = after.get("block_offset").and_then(Json::as_u64) else {
-        return false;
+        return Ok(false);
     };
     if shift == 0
         || growth_block_len == 0
@@ -2549,15 +2614,21 @@ fn valid_queue_growth_envelope(witness: &Json) -> bool {
         || object.get("backlog_growth").and_then(Json::as_u64)
             != shift.checked_mul(growth_block_len)
     {
-        return false;
+        return Ok(false);
     }
 
-    let Some(elapsed) = object.get("elapsed").and_then(rational_from_wire) else {
-        return false;
+    let Some(elapsed) = object
+        .get("elapsed")
+        .map(rational_from_wire)
+        .transpose()?
+        .flatten()
+    else {
+        return Ok(false);
     };
-    if elapsed <= zero_rational() {
-        return false;
+    if !is_positive(&elapsed) {
+        return Ok(false);
     }
+    let (bounds, storage) = wire_context();
     let mut cycle_elapsed = zero_rational();
     for step in object
         .get("cycle")
@@ -2565,12 +2636,25 @@ fn valid_queue_growth_envelope(witness: &Json) -> bool {
         .into_iter()
         .flatten()
     {
-        let Some(delay) = step.get("delay").and_then(rational_from_wire) else {
-            return false;
+        let Some(delay) = step
+            .get("delay")
+            .map(rational_from_wire)
+            .transpose()?
+            .flatten()
+        else {
+            return Ok(false);
         };
-        cycle_elapsed = cycle_elapsed.add(&delay);
+        cycle_elapsed = match filament_exact::evaluate_rational_arithmetic(
+            filament_exact::RationalArithmetic::Add(&cycle_elapsed, &delay),
+            None,
+            bounds,
+            storage,
+        ) {
+            filament_exact::Outcome::Completed(sum) => sum,
+            filament_exact::Outcome::Stopped(stop) => return Err(stop),
+        };
     }
-    cycle_elapsed == elapsed
+    Ok(cycle_elapsed == elapsed)
 }
 
 #[ix_trace_rs::string_edge]
@@ -2634,10 +2718,25 @@ fn valid_queue_growth_identity_map(value: &Json) -> bool {
     })
 }
 
-fn rational_from_wire(value: &Json) -> Option<Rational> {
-    let numerator = value.get("numerator")?.as_str()?.parse().ok()?;
-    let denominator = value.get("denominator")?.as_str()?.parse().ok()?;
+/// The rational a `{numerator, denominator}` object spells, `Ok(None)` for
+/// anything else; a stop of the read under [`wire_context`] is the stop.
+fn rational_from_wire(value: &Json) -> Result<Option<Rational>, filament_exact::Stop> {
+    let text = |member: &str| value.get(member).and_then(Json::as_str);
+    let (Some(numerator), Some(denominator)) = (text("numerator"), text("denominator")) else {
+        return Ok(None);
+    };
+    let (Some(numerator), Some(denominator)) =
+        (wire_integer(numerator)?, wire_integer(denominator)?)
+    else {
+        return Ok(None);
+    };
     crate::shared_wire::rational_of(&numerator, &denominator)
+}
+
+/// Whether `value` is above zero: its reduced denominator is positive, so its
+/// sign is its numerator's.
+fn is_positive(value: &Rational) -> bool {
+    !value.is_zero() && !value.numerator().is_negative()
 }
 
 fn zero_rational() -> Rational {
@@ -2657,8 +2756,10 @@ pub fn task_source_transition_wire(
 pub fn task_transition_wire(
     identity: &TaskTransitionIdentity,
 ) -> Result<Json, CounterexampleWireError> {
-    serde_json::to_value(super::TaskTransitionWire::from(identity))
-        .map_err(|_| CounterexampleWireError::Unspelled("task transition"))
+    let (bounds, storage) = wire_context();
+    let wire = super::TaskTransitionWire::of(identity, bounds, storage)
+        .map_err(CounterexampleWireError::Stopped)?;
+    serde_json::to_value(wire).map_err(|_| CounterexampleWireError::Unspelled("task transition"))
 }
 
 /// Spell a replayed hyper trace tuple using FSpec FR-400's wire form.
@@ -2879,9 +2980,11 @@ fn assignments_wire_using(
         .iter()
         .zip(values)
         .map(|(parameter, value)| {
+            let (bounds, storage) = wire_context();
+            let parameter = node_key_to_json(parameter, bounds, storage)
+                .map_err(CounterexampleWireError::Stopped)?;
             Ok(json!({
-                "parameter": node_key_to_json(parameter)
-                    .map_err(|_| CounterexampleWireError::Unspelled("parameter"))?,
+                "parameter": parameter,
                 "value": encode(value)
                     .ok_or(CounterexampleWireError::Unspelled("assignment value"))?,
             }))
@@ -2990,7 +3093,7 @@ fn probabilistic_wire_using<C: AsRef<[u8]>>(
                         "random": random,
                     });
                     if step.elapsed != zero_rational() {
-                        written["delay"] = rational(&step.elapsed);
+                        written["delay"] = rational(&step.elapsed)?;
                     }
                     Ok(written)
                 })
@@ -3092,14 +3195,14 @@ fn randomized_scheduler_wire_entry(
                     .ok_or(CounterexampleWireError::Unspelled(
                         "probabilistic internal choice",
                     ))?;
-                return Ok(json!({"choice": spelled, "probability": rational(weight)}));
+                return Ok(json!({"choice": spelled, "probability": rational(weight)?}));
             }
             let bytes = action
                 .to_bytes()
                 .map_err(|_| CounterexampleWireError::Unspelled("probabilistic internal choice"))?;
             let action: Json = serde_json::from_slice(&bytes)
                 .map_err(|_| CounterexampleWireError::Unspelled("probabilistic internal choice"))?;
-            Ok(json!({"choice": action, "probability": rational(weight)}))
+            Ok(json!({"choice": action, "probability": rational(weight)?}))
         })
         .collect::<Result<Vec<_>, CounterexampleWireError>>()?;
     // The shape follows FR-412's randomized policy choice.
@@ -3136,42 +3239,48 @@ pub fn probabilistic_undefined_wire<C: AsRef<[u8]>>(
     Ok(written)
 }
 
-fn graph_step(step: &crate::model_check::counterexample::ModelStep) -> ModelStepRead {
-    ModelStepRead {
+fn graph_step(
+    step: &crate::model_check::counterexample::ModelStep,
+) -> Result<ModelStepRead, CounterexampleWireError> {
+    Ok(ModelStepRead {
         kind: Some(StepTag::Step),
         transition: ModelTransitionRead::Transition(step.transition.clone()),
         post_state: StateLocus::from(&step.post_state),
-        delay: step.delay.as_ref().map(rational),
-    }
+        delay: step.delay.as_ref().map(rational).transpose()?,
+    })
 }
 
-fn graph_steps(steps: &[crate::model_check::counterexample::ModelStep]) -> Vec<ModelStepRead> {
+fn graph_steps(
+    steps: &[crate::model_check::counterexample::ModelStep],
+) -> Result<Vec<ModelStepRead>, CounterexampleWireError> {
     steps.iter().map(graph_step).collect()
 }
 
-fn model_path(path: &crate::model_check::state_graph::ModelPath) -> ModelPathDocument {
-    ModelPathDocument {
+fn model_path(
+    path: &crate::model_check::state_graph::ModelPath,
+) -> Result<ModelPathDocument, CounterexampleWireError> {
+    Ok(ModelPathDocument {
         kind: ModelPathTag::ModelPath,
         initial: path.initial.to_string(),
-        steps: graph_steps(&path.steps),
-    }
+        steps: graph_steps(&path.steps)?,
+    })
 }
 
 fn graph_witness(
     path: &crate::model_check::state_graph::WitnessPath,
     source: &crate::model_check::state_graph::WitnessSource,
-) -> GraphWitnessDocument {
+) -> Result<GraphWitnessDocument, CounterexampleWireError> {
     let (path, loop_entry) = match path {
-        crate::model_check::state_graph::WitnessPath::Path(path) => (model_path(path), None),
+        crate::model_check::state_graph::WitnessPath::Path(path) => (model_path(path)?, None),
         crate::model_check::state_graph::WitnessPath::Lasso(lasso) => {
-            (model_path(&lasso.path), Some(lasso.loop_entry.to_string()))
+            (model_path(&lasso.path)?, Some(lasso.loop_entry.to_string()))
         }
     };
-    GraphWitnessDocument {
+    Ok(GraphWitnessDocument {
         path,
         source: source.into(),
         loop_entry,
-    }
+    })
 }
 
 /// FSpec FR-393's spelling of the state-graph `evidence` of the instance
@@ -3259,7 +3368,9 @@ pub fn package_graph_undefined_occurrence(
     input: &fsl_eval::simulation::model::PackageModelInput<'_>,
     evidence: &crate::model_check::state_graph::GraphEvidence,
     claim: Option<&OccurrenceKey>,
-) -> Option<OccurrenceKey> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<OccurrenceKey>, filament_exact::Stop> {
     use fsl_eval::simulation::model::{ModelTerminalDeclaration, TerminalWhen};
     let location = match evidence {
         crate::model_check::state_graph::GraphEvidence::Undefined { undefined, .. } => {
@@ -3268,9 +3379,9 @@ pub fn package_graph_undefined_occurrence(
         _ => None,
     };
     let Some(location) = location else {
-        return claim.cloned();
+        return Ok(claim.cloned());
     };
-    let expression = filament_exact::Role::new("expression");
+    let expression = filament_exact::Role::construct("expression".to_owned(), bounds, storage)?;
     let at =
         |projection: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection| {
             projection
@@ -3294,27 +3405,34 @@ pub fn package_graph_undefined_occurrence(
             filament_checked::model::state_graph::PredicateRole::Target,
         ] {
             // A claim with no written predicate for the role has none to read.
-            let Ok(predicate) = input.package().project_state_graph_predicate(claim, role) else {
+            let Ok(predicate) = input
+                .package()
+                .project_state_graph_predicate(claim, role, bounds, storage)
+            else {
                 continue;
             };
             if let Some(found) = at(predicate.projection()) {
-                return Some(found);
+                return Ok(Some(found));
             }
         }
     }
     for entry in input.state_clauses() {
-        let body = input
-            .package()
-            .project_state_clause(&entry.identity, &entry.name)
-            .ok()?;
+        let Ok(body) =
+            input
+                .package()
+                .project_state_clause(&entry.identity, &entry.name, bounds, storage)
+        else {
+            return Ok(None);
+        };
         if let Some(found) = at(body.projection()) {
-            return Some(found);
+            return Ok(Some(found));
         }
     }
     let lent = input.input();
-    lent.terminals
-        .as_ref()
-        .ok()?
+    let Ok(terminals) = lent.terminals.as_ref() else {
+        return Ok(None);
+    };
+    Ok(terminals
         .iter()
         .find_map(|terminal| match terminal.declaration {
             ModelTerminalDeclaration::When(TerminalWhen::Package(predicate)) => {
@@ -3322,7 +3440,7 @@ pub fn package_graph_undefined_occurrence(
             }
             ModelTerminalDeclaration::When(TerminalWhen::Source(_))
             | ModelTerminalDeclaration::Any => None,
-        })
+        }))
 }
 
 fn graph_evidence_wire_with_instance(
@@ -3348,12 +3466,12 @@ fn graph_evidence_wire_with_instance(
                 paths
                     .iter()
                     .map(|(path, source)| graph_witness(path, source))
-                    .collect(),
+                    .collect::<Result<_, _>>()?,
             );
         }
         GraphEvidence::Trap { stem, .. } => {
             written.arm = GraphArm::Trap;
-            written.stem = Some(model_path(stem));
+            written.stem = Some(model_path(stem)?);
         }
         GraphEvidence::PathPair {
             stem,
@@ -3362,9 +3480,9 @@ fn graph_evidence_wire_with_instance(
             ..
         } => {
             written.arm = GraphArm::PathPair;
-            written.stem = Some(model_path(stem));
-            written.first = Some(graph_steps(first));
-            written.second = Some(graph_steps(second));
+            written.stem = Some(model_path(stem)?);
+            written.first = Some(graph_steps(first)?);
+            written.second = Some(graph_steps(second)?);
         }
         GraphEvidence::Undefined {
             stem, undefined, ..
@@ -3387,7 +3505,7 @@ fn graph_evidence_wire_with_instance(
             });
             let locus = locus.ok_or(CounterexampleWireError::Unspelled("undefined locus"))?;
             written.arm = GraphArm::Undefined;
-            written.stem = Some(model_path(stem));
+            written.stem = Some(model_path(stem)?);
             written.undefined = Some(GraphUndefinedDocument {
                 kind: UndefinedEvaluationTag::UndefinedEvaluation,
                 at: GraphWhereDocument {

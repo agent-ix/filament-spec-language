@@ -136,6 +136,13 @@ impl From<fsl_eval::automaton::WindowRefusal> for ZoneCheckRefusal {
             | fsl_eval::automaton::WindowRefusal::NestedWindow => Self::UnsupportedForm,
             fsl_eval::automaton::WindowRefusal::FormulaNode
             | fsl_eval::automaton::WindowRefusal::Broken(_) => Self::Fault("window-formula"),
+            // The claim's own refusal or kernel stop stays what it is.
+            fsl_eval::automaton::WindowRefusal::Stopped(
+                fsl_eval::automaton::TimedClaimError::Automaton(error),
+            ) => Self::Automaton(error),
+            fsl_eval::automaton::WindowRefusal::Stopped(
+                fsl_eval::automaton::TimedClaimError::Stopped(stop),
+            ) => Self::NativeConstruction(ExpansionStop::from(stop)),
         }
     }
 }

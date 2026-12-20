@@ -47,6 +47,15 @@ impl Root {
         ExactReal::Root(Self { poly, lower, upper })
     }
 
+    /// A copy of this root under `ops`.
+    fn copy<O: ExactOps + ?Sized>(&self, ops: &O) -> Res<Self, O> {
+        Ok(Self {
+            poly: self.poly.copy(ops)?,
+            lower: ops.copy(&self.lower)?,
+            upper: ops.copy(&self.upper)?,
+        })
+    }
+
     /// The polynomial's coefficients, lowest degree first.
     pub fn coefficients(&self) -> &[Rational] {
         self.poly.coefficients()
@@ -109,7 +118,7 @@ fn simplest_between<O: ExactOps + ?Sized>(
     let zero = zero();
     let unit = ops.integer(1)?;
     let mut wraps = Vec::new();
-    let (mut a, mut b) = (a.clone(), b.clone());
+    let (mut a, mut b) = (ops.copy(a)?, ops.copy(b)?);
     let mut result = loop {
         if ops.compare(&a, &zero)? == Ordering::Less && ops.compare(&b, &zero)? == Ordering::Greater
         {
@@ -168,6 +177,19 @@ fn compare_root_rational<O: ExactOps + ?Sized>(
 }
 
 impl ExactReal {
+    /// A copy of this number under `ops`.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop from [`ExactOps`].
+    #[doc(hidden)]
+    pub fn copy<O: ExactOps + ?Sized>(&self, ops: &O) -> Res<Self, O> {
+        Ok(match self {
+            Self::Rational(q) => Self::Rational(ops.copy(q)?),
+            Self::Root(root) => Self::Root(root.copy(ops)?),
+        })
+    }
+
     /// This number, as a rational when it is one: a root of its polynomial
     /// that is a rational has a denominator dividing the polynomial's leading
     /// coefficient (cleared of denominators, which is the product of the
@@ -230,7 +252,7 @@ impl ExactReal {
                 Ok(compare_root_rational(b, a, ops)?.reverse())
             }
             (Self::Root(a), Self::Root(b)) => {
-                let (mut a, mut b) = (a.clone(), b.clone());
+                let (mut a, mut b) = (a.copy(ops)?, b.copy(ops)?);
                 // The roots' common factor does not change as the intervals
                 // shrink, so it is found once.
                 let common = a.poly.gcd(&b.poly, ops)?;
@@ -322,7 +344,7 @@ impl ExactRealExt for ExactReal {
                 if root.shares_root(poly, &root.lower, &root.upper, ops)? {
                     return Ok(Ordering::Equal);
                 }
-                let mut root = root.clone();
+                let mut root = root.copy(ops)?;
                 let square_free = poly.square_free(ops)?;
                 if square_free.degree().unwrap_or(0) == 0 {
                     return poly.sign_at(&midpoint(&root.lower, &root.upper, ops)?, ops);
@@ -349,16 +371,16 @@ impl ExactRealExt for ExactReal {
         above: &Self,
         ops: &O,
     ) -> Result<Rational, O::Error> {
-        let mut low = self.clone();
-        let mut high = above.clone();
+        let mut low = self.copy(ops)?;
+        let mut high = above.copy(ops)?;
         loop {
             let low_bound = match &low {
-                Self::Rational(q) => q.clone(),
-                Self::Root(root) => root.upper.clone(),
+                Self::Rational(q) => ops.copy(q)?,
+                Self::Root(root) => ops.copy(&root.upper)?,
             };
             let high_bound = match &high {
-                Self::Rational(q) => q.clone(),
-                Self::Root(root) => root.lower.clone(),
+                Self::Rational(q) => ops.copy(q)?,
+                Self::Root(root) => ops.copy(&root.lower)?,
             };
             if ops.compare(&low_bound, &high_bound)? == Ordering::Less {
                 return match (&low, &high) {

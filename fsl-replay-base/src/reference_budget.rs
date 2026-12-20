@@ -71,6 +71,12 @@ impl<'a> NormalizationReferenceBudget<'a> {
     }
 }
 
+/// A caller's own per-unit work charge for reference conversion: it charges
+/// `units` to the caller's run and answers `false` when that run stopped.
+/// The caller keeps the stop it recorded and reports it in place of the
+/// codec's refusal.
+pub type CallerWork<'a> = &'a dyn Fn(u64) -> bool;
+
 /// The route resources one reference conversion runs under: the caller's
 /// bounds and storage owner, plus the normalization owner its reference work
 /// charges, if any.
@@ -82,6 +88,8 @@ pub struct ReferenceResources<'a> {
     pub storage: &'a filament_exact::StorageBudget,
     /// The normalization owner reference work is charged to.
     pub charge: Option<NormalizationReferenceBudget<'a>>,
+    /// The caller's own work charge, if any.
+    pub work: Option<CallerWork<'a>>,
 }
 
 impl<'a> ReferenceResources<'a> {
@@ -95,6 +103,7 @@ impl<'a> ReferenceResources<'a> {
             bounds,
             storage,
             charge: None,
+            work: None,
         }
     }
 
@@ -103,6 +112,16 @@ impl<'a> ReferenceResources<'a> {
     pub const fn charging(self, owner: NormalizationReferenceBudget<'a>) -> Self {
         Self {
             charge: Some(owner),
+            ..self
+        }
+    }
+
+    /// The same resources, charging each unit of reference work to the
+    /// caller's own run through `work` as well.
+    #[must_use]
+    pub fn with_work(self, work: CallerWork<'a>) -> Self {
+        Self {
+            work: Some(work),
             ..self
         }
     }

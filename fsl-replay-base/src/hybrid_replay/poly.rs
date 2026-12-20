@@ -74,6 +74,15 @@ pub trait ExactOps {
     /// The caller's stop for a limit, a cancel or a deadline.
     fn integer(&self, n: i64) -> Result<Rational, Self::Error>;
 
+    /// A copy of `a` under the caller's limits.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop for a limit, a cancel or a deadline.
+    fn copy(&self, a: &Rational) -> Result<Rational, Self::Error> {
+        self.add(a, &zero())
+    }
+
     /// How `a` orders against `b`: the sign of `a - b`.
     ///
     /// # Errors
@@ -92,8 +101,7 @@ pub trait ExactOps {
     /// The caller's stop for a limit, a cancel or a deadline.
     fn floor(&self, q: &Rational) -> Result<Rational, Self::Error> {
         if q.is_integer() {
-            self.poll()?;
-            return Ok(q.clone());
+            return self.copy(q);
         }
         if q.numerator().is_negative() {
             // floor(-x) = -ceil(x) = -(floor(x) + 1) for a non-integer x.
@@ -200,14 +208,32 @@ impl Poly {
         self.0.len().checked_sub(1)
     }
 
-    /// The constant value, when the degree is at most 0.
+    /// The constant value, when the degree is at most 0, copied under `ops`.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop from [`ExactOps`].
     #[doc(hidden)]
-    pub fn as_constant(&self) -> Option<Rational> {
+    pub fn as_constant<O: ExactOps + ?Sized>(&self, ops: &O) -> Res<Option<Rational>, O> {
         match self.0.as_slice() {
-            [] => Some(zero()),
-            [value] => Some(value.clone()),
-            _ => None,
+            [] => Ok(Some(zero())),
+            [value] => ops.copy(value).map(Some),
+            _ => Ok(None),
         }
+    }
+
+    /// A copy of this polynomial under `ops`.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop from [`ExactOps`].
+    #[doc(hidden)]
+    pub fn copy<O: ExactOps + ?Sized>(&self, ops: &O) -> Res<Self, O> {
+        let mut coefficients = Vec::with_capacity(self.0.len());
+        for c in &self.0 {
+            coefficients.push(ops.copy(c)?);
+        }
+        Ok(Self(coefficients))
     }
 
     #[doc(hidden)]
@@ -428,12 +454,12 @@ impl Poly {
     /// Quotient and remainder by a nonzero divisor.
     fn div_rem<O: ExactOps + ?Sized>(&self, divisor: &Self, ops: &O) -> Res<(Self, Self), O> {
         let (Some(lead), Some(degree)) = (divisor.lead(), divisor.degree()) else {
-            return Ok((Self::zero(), self.clone()));
+            return Ok((Self::zero(), self.copy(ops)?));
         };
         if self.0.len() <= degree {
-            return Ok((Self::zero(), self.clone()));
+            return Ok((Self::zero(), self.copy(ops)?));
         }
-        let mut remainder = self.0.clone();
+        let mut remainder = self.copy(ops)?.0;
         let mut quotient: Vec<Rational> = (0..self.0.len() - degree).map(|_| zero()).collect();
         while remainder.len() > degree {
             let shift = remainder.len() - 1 - degree;
@@ -469,7 +495,7 @@ impl Poly {
     /// The caller's stop from [`ExactOps`].
     #[doc(hidden)]
     pub fn gcd<O: ExactOps + ?Sized>(&self, other: &Self, ops: &O) -> Res<Self, O> {
-        let (mut a, mut b) = (self.clone(), other.clone());
+        let (mut a, mut b) = (self.copy(ops)?, other.copy(ops)?);
         while !b.is_zero() {
             let (_, remainder) = a.div_rem(&b, ops)?;
             a = b;
@@ -515,7 +541,7 @@ impl Poly {
     /// The caller's stop from [`ExactOps`].
     #[doc(hidden)]
     pub fn sturm<O: ExactOps + ?Sized>(&self, ops: &O) -> Res<Vec<Self>, O> {
-        let mut sequence = vec![self.clone(), self.derivative(ops)?];
+        let mut sequence = vec![self.copy(ops)?, self.derivative(ops)?];
         loop {
             let len = sequence.len();
             let (_, remainder) = sequence[len - 2].div_rem(&sequence[len - 1], ops)?;
@@ -578,7 +604,7 @@ impl Poly {
         if self.degree().unwrap_or(0) == 0 {
             return Ok(0);
         }
-        let mut p = self.clone();
+        let mut p = self.copy(ops)?;
         if p.eval(a, ops)?.is_zero() {
             p = p.without_root(a, ops)?;
         }
@@ -618,7 +644,7 @@ impl Poly {
         let square_free = self.square_free(ops)?;
         let mut roots = Vec::new();
         if square_free.eval(low, ops)?.is_zero() {
-            roots.push(ExactReal::Rational(low.clone()));
+            roots.push(ExactReal::Rational(ops.copy(low)?));
         }
         if order == Ordering::Less && square_free.degree().unwrap_or(0) > 0 {
             // The Sturm sequence is built once for every interval the
@@ -630,7 +656,7 @@ impl Poly {
                 roots.push(root.rationalized(ops)?);
             }
             if square_free.eval(high, ops)?.is_zero() {
-                roots.push(ExactReal::Rational(high.clone()));
+                roots.push(ExactReal::Rational(ops.copy(high)?));
             }
         }
         Ok(roots)
@@ -651,7 +677,7 @@ impl Poly {
             Between(Rational, Rational),
             Midpoint(Rational),
         }
-        let mut work = vec![Task::Between(a.clone(), b.clone())];
+        let mut work = vec![Task::Between(ops.copy(a)?, ops.copy(b)?)];
         while let Some(task) = work.pop() {
             let (a, b) = match task {
                 Task::Midpoint(m) => {
@@ -667,8 +693,8 @@ impl Poly {
                 1 => roots.push(self.single_root(&a, &b, ops)?),
                 _ => {
                     let m = midpoint(&a, &b, ops)?;
-                    work.push(Task::Between(m.clone(), b));
-                    work.push(Task::Midpoint(m.clone()));
+                    work.push(Task::Between(ops.copy(&m)?, b));
+                    work.push(Task::Midpoint(ops.copy(&m)?));
                     work.push(Task::Between(a, m));
                 }
             }
@@ -686,14 +712,14 @@ impl Poly {
         if self.degree() == Some(1) {
             return Ok(ExactReal::Rational(ops.div(&ops.neg(&self.0[0])?, &self.0[1])?));
         }
-        let mut p = self.clone();
+        let mut p = self.copy(ops)?;
         if p.eval(a, ops)?.is_zero() {
             p = p.without_root(a, ops)?;
         }
         if p.eval(b, ops)?.is_zero() {
             p = p.without_root(b, ops)?;
         }
-        Ok(Root::real(p, a.clone(), b.clone()))
+        Ok(Root::real(p, ops.copy(a)?, ops.copy(b)?))
     }
 }
 

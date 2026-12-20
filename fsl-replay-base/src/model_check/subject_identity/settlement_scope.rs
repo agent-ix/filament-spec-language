@@ -96,7 +96,7 @@ pub fn project_settlement_scope(
 }
 
 enum BoundRows<'a> {
-    Stored(&'a BTreeSet<super::BoundKey>),
+    Stored(&'a [super::BoundKey]),
     Supplied(&'a [&'a ProofBound]),
 }
 

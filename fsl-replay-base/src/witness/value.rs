@@ -200,12 +200,18 @@ impl WitnessValue {
 
     /// A copy of this value's own data with `children` in place of its
     /// nested values, taken in [`Self::children`] order.
-    fn with_children(&self, children: Vec<WitnessValue>) -> WitnessValue {
+    fn with_children(
+        &self,
+        children: Vec<WitnessValue>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<WitnessValue, filament_exact::Stop> {
+        bounds.poll()?;
         let mut children = children.into_iter();
-        match self {
+        Ok(match self {
             Self::Boolean(value) => Self::Boolean(*value),
             Self::Integer(value) => Self::Integer(*value),
-            Self::ExactInteger(value) => Self::ExactInteger(value.clone()),
+            Self::ExactInteger(value) => Self::ExactInteger(value.checked_copy(bounds, storage)?),
             Self::Enum {
                 declaration,
                 member,
@@ -221,17 +227,17 @@ impl WitnessValue {
                 numerator,
                 denominator,
             } => Self::Rational {
-                numerator: numerator.clone(),
-                denominator: denominator.clone(),
+                numerator: numerator.checked_copy(bounds, storage)?,
+                denominator: denominator.checked_copy(bounds, storage)?,
             },
             Self::Decimal { coefficient, scale } => Self::Decimal {
-                coefficient: coefficient.clone(),
-                scale: scale.clone(),
+                coefficient: coefficient.checked_copy(bounds, storage)?,
+                scale: scale.checked_copy(bounds, storage)?,
             },
             Self::Float32(bits) => Self::Float32(*bits),
             Self::Float64(bits) => Self::Float64(*bits),
             Self::Quantity { magnitude, unit } => Self::Quantity {
-                magnitude: magnitude.clone(),
+                magnitude: magnitude.checked_copy(bounds, storage)?,
                 unit: unit.clone(),
             },
             Self::Reference {
@@ -282,7 +288,7 @@ impl WitnessValue {
             Self::OrderedSet(_) => Self::OrderedSet(children.collect()),
             Self::Set(_) => Self::Set(children.collect()),
             Self::Bag(_) => Self::Bag(children.collect()),
-        }
+        })
     }
 
     /// Whether this value's own data, apart from its nested values, equals
@@ -502,9 +508,17 @@ impl WitnessValue {
     }
 }
 
-/// A copy of the whole tree, built from an explicit heap stack.
-impl Clone for WitnessValue {
-    fn clone(&self) -> Self {
+impl WitnessValue {
+    /// A copy of the whole tree under the caller's bounds and storage,
+    /// built from an explicit heap stack.
+    ///
+    /// # Errors
+    /// The kernel stop of a copied scalar or a cancellation.
+    pub fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
         struct Frame<'a> {
             node: &'a WitnessValue,
             children: Vec<&'a WitnessValue>,
@@ -523,7 +537,7 @@ impl Clone for WitnessValue {
         loop {
             let Some(top) = stack.last_mut() else {
                 // The loop returns the root's copy before the stack empties.
-                return Self::Boolean(false);
+                return Ok(Self::Boolean(false));
             };
             if let Some(child) = top.children.get(top.next).copied() {
                 top.next += 1;
@@ -531,12 +545,14 @@ impl Clone for WitnessValue {
                 continue;
             }
             let Some(finished) = stack.pop() else {
-                return Self::Boolean(false);
+                return Ok(Self::Boolean(false));
             };
-            let built = finished.node.with_children(finished.done);
+            let built = finished
+                .node
+                .with_children(finished.done, bounds, storage)?;
             match stack.last_mut() {
                 Some(parent) => parent.done.push(built),
-                None => return built,
+                None => return Ok(built),
             }
         }
     }
@@ -603,3 +619,29 @@ impl PartialEq for WitnessValue {
 }
 
 impl Eq for WitnessValue {}
+
+impl QuantityMagnitude {
+    /// A copy of the magnitude under the caller's bounds and storage.
+    ///
+    /// # Errors
+    /// The kernel stop of a copied integer.
+    pub fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(match self {
+            Self::Rational {
+                numerator,
+                denominator,
+            } => Self::Rational {
+                numerator: numerator.checked_copy(bounds, storage)?,
+                denominator: denominator.checked_copy(bounds, storage)?,
+            },
+            Self::Decimal { coefficient, scale } => Self::Decimal {
+                coefficient: coefficient.checked_copy(bounds, storage)?,
+                scale: scale.checked_copy(bounds, storage)?,
+            },
+        })
+    }
+}

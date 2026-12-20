@@ -4,9 +4,9 @@
 
 use filament_checked::model::probabilistic::Bound;
 use filament_checked::model::probabilistic::ProbForm;
-use filament_exact::Rational;
-use serde::de::{Deserialize, Deserializer, Error as _};
-use serde::ser::{Serialize, SerializeStruct, Serializer};
+use filament_exact::{Bounds, Rational, Stop, StorageBudget};
+use serde::de::{Deserialize, Deserializer, Error as DeError};
+use serde::ser::{Error as _, Serialize, SerializeStruct, Serializer};
 use serde_json::Value;
 
 use crate::model_check::bound::verdict::BoundComparison;
@@ -68,23 +68,37 @@ impl ProbabilisticBound {
     /// The bound of a mean-time claim, represented with its expected-elapsed
     /// wire form.
     #[implements("FR-1042-AC-11", "FSpec-FR-413-AC-20")]
-    pub fn expected_elapsed(bound: &Bound) -> Self {
+    ///
+    /// # Errors
+    /// The kernel stop copying the threshold under the caller's bounds.
+    pub fn expected_elapsed(
+        bound: &Bound,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
         let (comparison, threshold) = match bound {
             Bound::AtLeast(threshold) => (BoundComparison::GreaterOrEqual, threshold),
             Bound::AtMost(threshold) => (BoundComparison::LessOrEqual, threshold),
         };
-        Self {
+        Ok(Self {
             form: BoundForm::ExpectedElapsed,
             comparison,
-            threshold: threshold.clone(),
+            threshold: threshold.checked_copy(bounds, storage)?,
             level: None,
-        }
+        })
     }
 
     /// The bound of the checked claim form `form`, `None` for a form with no
     /// claim bound.
     #[implements("FR-1042-AC-11", "FR-202-AC-3", "FSpec-FR-413-AC-20")]
-    pub fn of_claim(form: &ProbForm) -> Option<Self> {
+    ///
+    /// # Errors
+    /// The kernel stop copying the threshold or level under the caller's bounds.
+    pub fn of_claim(
+        form: &ProbForm,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Self>, Stop> {
         let (form, bound, level) = match form {
             ProbForm::Reach { bound, .. } | ProbForm::Probability { bound, .. } => {
                 (BoundForm::Claim(ClaimForm::Probability), bound, None)
@@ -98,21 +112,23 @@ impl ProbabilisticBound {
             ProbForm::Quantile { q, threshold, .. } => (
                 BoundForm::Claim(ClaimForm::Quantile),
                 threshold,
-                Some(q.clone()),
+                Some(q.checked_copy(bounds, storage)?),
             ),
             ProbForm::ExpectedReward { bound, .. } => (BoundForm::ExpectedTotal, bound, None),
-            ProbForm::MeanTime { bound, .. } => return Some(Self::expected_elapsed(bound)),
+            ProbForm::MeanTime { bound, .. } => {
+                return Self::expected_elapsed(bound, bounds, storage).map(Some);
+            }
         };
         let (comparison, threshold) = match bound {
             Bound::AtLeast(threshold) => (BoundComparison::GreaterOrEqual, threshold),
             Bound::AtMost(threshold) => (BoundComparison::LessOrEqual, threshold),
         };
-        Some(Self {
+        Ok(Some(Self {
             form,
             comparison,
-            threshold: threshold.clone(),
+            threshold: threshold.checked_copy(bounds, storage)?,
             level,
-        })
+        }))
     }
 
     /// The bound `value` holds.
@@ -157,17 +173,34 @@ impl ProbabilisticBound {
 }
 
 fn exact(value: &Value, pointer: &str) -> Result<Rational, WireDefect> {
-    RationalObject::read(value).map_err(|_| WireDefect::new(pointer, WireDefectKind::Invalid))
+    let (bounds, storage) = crate::shared_wire::serde_context();
+    match RationalObject::read(value, bounds, storage) {
+        Ok(Ok(rational)) => Ok(rational),
+        Ok(Err(_)) | Err(_) => Err(WireDefect::new(pointer, WireDefectKind::Invalid)),
+    }
 }
 
-impl From<&VerdictBound> for ProbabilisticBound {
-    fn from(bound: &VerdictBound) -> Self {
-        Self {
+impl ProbabilisticBound {
+    /// The claim bound a statistical verdict carries, copied under the
+    /// caller's bounds.
+    ///
+    /// # Errors
+    /// The kernel stop copying the threshold or level.
+    pub fn of_verdict(
+        bound: &VerdictBound,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        Ok(Self {
             form: BoundForm::Claim(bound.form),
             comparison: bound.comparison,
-            threshold: bound.threshold.clone(),
-            level: bound.level.clone(),
-        }
+            threshold: bound.threshold.checked_copy(bounds, storage)?,
+            level: bound
+                .level
+                .as_ref()
+                .map(|level| level.checked_copy(bounds, storage))
+                .transpose()?,
+        })
     }
 }
 
@@ -177,9 +210,15 @@ impl Serialize for ProbabilisticBound {
         let mut object = serializer.serialize_struct("ProbabilisticBound", members)?;
         object.serialize_field("type", self.form.as_str())?;
         object.serialize_field("comparison", self.comparison.as_str())?;
-        object.serialize_field("threshold", &RationalObject::value(&self.threshold))?;
+        // A serde impl has no reader context: the fixed serde limits apply.
+        let (bounds, storage) = crate::shared_wire::serde_context();
+        let rational = |value: &Rational| {
+            RationalObject::value(value, bounds, storage)
+                .map_err(|_| S::Error::custom("a rational exceeds the fixed serde wire limits"))
+        };
+        object.serialize_field("threshold", &rational(&self.threshold)?)?;
         if let Some(level) = &self.level {
-            object.serialize_field("level", &RationalObject::value(level))?;
+            object.serialize_field("level", &rational(level)?)?;
         }
         object.end()
     }
@@ -187,7 +226,7 @@ impl Serialize for ProbabilisticBound {
 
 impl<'de> Deserialize<'de> for ProbabilisticBound {
     fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
-        Self::read(&unique_object(decoder)?).map_err(D::Error::custom)
+        Self::read(&unique_object(decoder)?).map_err(<D::Error as DeError>::custom)
     }
 }
 

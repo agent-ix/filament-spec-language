@@ -282,7 +282,7 @@ pub struct FairnessMember {
 }
 
 /// One certificate edge.
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct CertEdge {
     /// The source node.
     pub from: usize,
@@ -396,7 +396,7 @@ impl StoredZone {
 
 /// FR-244's certificate of a zone search's proof of the item `obligation`
 /// names (ADR-013 O-09).
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct ZoneCertificate<O, Z> {
     /// The item it proves.
     pub obligation: O,

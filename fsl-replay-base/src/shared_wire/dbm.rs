@@ -19,33 +19,58 @@ impl DbmBound {
     /// The finite entry's members.
     pub const MEMBERS: [&'static str; 2] = ["bound", "strict"];
 
-    /// The written entry.
-    pub fn value(&self) -> Value {
-        match &self.0 {
-            Some((bound, strict)) => json!({"bound": bound.to_string(), "strict": strict}),
-            None => json!(INFINITY),
-        }
-    }
-
-    /// The entry `value` holds.
+    /// The written entry, its bound spelled under the caller's bounds.
     ///
     /// # Errors
-    /// [`WireDefect`] naming the member at fault.
+    /// The kernel stop when the bound or its spelling exceeds a bound.
+    pub fn value(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Value, filament_exact::Stop> {
+        Ok(match &self.0 {
+            Some((bound, strict)) => {
+                let bound = bound.to_decimal_text(bounds, storage)?;
+                json!({"bound": bound.as_str(), "strict": strict})
+            }
+            None => json!(INFINITY),
+        })
+    }
+
+    /// The entry `value` holds, its bound read under the caller's bounds.
+    ///
+    /// # Errors
+    /// The outer error is the kernel stop the bound's read raised; the inner
+    /// one is the [`WireDefect`] naming the member at fault.
     #[ix_trace_rs::string_edge]
-    pub fn read(value: &Value) -> Result<Self, WireDefect> {
+    pub fn read(
+        value: &Value,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Result<Self, WireDefect>, filament_exact::Stop> {
         if value.as_str() == Some(INFINITY) {
-            return Ok(Self(None));
+            return Ok(Ok(Self(None)));
         }
-        let map = closed_object(value, &Self::MEMBERS, &[])?;
-        let bound = member(map, "bound")?
-            .as_str()
-            .ok_or_else(|| WireDefect::new("/bound", WireDefectKind::WrongKind))?
-            .parse::<Integer>()
-            .map_err(|_| WireDefect::new("/bound", WireDefectKind::Invalid))?;
-        let strict = member(map, "strict")?
-            .as_bool()
-            .ok_or_else(|| WireDefect::new("/strict", WireDefectKind::WrongKind))?;
-        Ok(Self(Some((bound, strict))))
+        let map = match closed_object(value, &Self::MEMBERS, &[]) {
+            Ok(map) => map,
+            Err(defect) => return Ok(Err(defect)),
+        };
+        let text = match member(map, "bound").map(Value::as_str) {
+            Ok(Some(text)) => text,
+            Ok(None) => return Ok(Err(WireDefect::new("/bound", WireDefectKind::WrongKind))),
+            Err(defect) => return Ok(Err(defect)),
+        };
+        let Some(bound) =
+            fsl_foundation::identity_text::WireLimits::new(bounds, storage).parse_integer(text)?
+        else {
+            return Ok(Err(WireDefect::new("/bound", WireDefectKind::Invalid)));
+        };
+        let strict = match member(map, "strict").map(Value::as_bool) {
+            Ok(Some(strict)) => strict,
+            Ok(None) => return Ok(Err(WireDefect::new("/strict", WireDefectKind::WrongKind))),
+            Err(defect) => return Ok(Err(defect)),
+        };
+        Ok(Ok(Self(Some((bound, strict)))))
     }
 }
 

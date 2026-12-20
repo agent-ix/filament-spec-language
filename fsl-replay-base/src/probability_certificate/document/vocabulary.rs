@@ -6,7 +6,7 @@
 use crate::exact_probabilistic::ProbabilityWitnessError;
 use crate::limits::model_check_limits::ExactProbLimits;
 use crate::result::terminal_data::ModelCheckLimit;
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::CancelCause;
 use fsl_eval::simulation::model::ModelSystem;
 use ix_trace_rs::implements;
 
@@ -288,6 +288,10 @@ pub enum ProbabilityDocumentError {
     /// A bound, deadline or cancellation stopped the operation; no verdict.
     #[error("probability certificate stopped: {0:?}")]
     Stopped(Box<fsl_foundation::stop_record::StopRecord>),
+    /// The kernel stopped measure arithmetic outside any execution context;
+    /// the stop is carried as it arose. No verdict.
+    #[error("probability certificate arithmetic stopped: {0:?}")]
+    Kernel(Box<filament_exact::Stop>),
     /// Decimal text proves that an integer exceeds the bit ceiling before parsing it.
     #[error(
         "exact_prob.max_rational_bits exhausted: {decimal_digits} decimal digits exceed the {bit_bound}-bit ceiling"
@@ -384,7 +388,7 @@ impl From<fsl_eval::probabilistic::MeasureError> for ProbabilityDocumentError {
                     fsl_eval::simulation::model::ClauseOutcome::KernelUndefined(*cause),
                 ),
             )),
-            fsl_eval::probabilistic::MeasureError::Stopped(stop) => Self::Stopped(stop),
+            fsl_eval::probabilistic::MeasureError::Stopped(stop) => Self::Kernel(stop),
             fsl_eval::probabilistic::MeasureError::Broken(_) => Self::Malformed,
         }
     }
@@ -405,6 +409,7 @@ impl From<ProbabilityDocumentError> for ProbabilityWitnessError {
             ProbabilityDocumentError::Graph(error) => Self::Graph(error),
             ProbabilityDocumentError::Build(issue) => Self::Build(issue),
             ProbabilityDocumentError::Stopped(stop) => Self::Stopped(stop),
+            ProbabilityDocumentError::Kernel(stop) => Self::Kernel(stop),
             ProbabilityDocumentError::IntegerText { bit_bound, .. } => Self::Limit {
                 limit: ModelCheckLimit::ExactProbMaxRationalBits,
                 value: bit_bound,

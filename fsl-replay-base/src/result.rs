@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use filament_exact::{compare_keys, Value};
+use fsl_foundation::identity_text::WireLimits;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
@@ -67,7 +68,6 @@ use ix_trace_rs::implements;
 /// An empty `Input` remains a counterexample.
 // Protocol analysis evidence retains native witness identity. The source
 // keeps a shared handle so requests can retain it without cloning the evidence.
-
 pub enum ReplaySource {
     /// Replay derives its input from a backend transcript.
     Witness(Witness),
@@ -106,32 +106,33 @@ pub trait ReplaySourceExt: Sized {
     /// for a Boolean, 16 for an i128 integer and the byte length of the escaped witness value
     /// text for any other (FR-070), or the nested temporal/hybrid envelope's
     /// size.
-    fn measured_bytes(&self) -> usize;
-    /// The same native measurement with the operation's poll on each source row.
-    fn measured_bytes_with(
+    ///
+    /// # Errors
+    /// The kernel stop measuring a value under the caller's bounds, whose
+    /// cancellation is polled on each source row.
+    fn measured_bytes(
         &self,
-        poll: &mut dyn FnMut() -> Result<(), filament_exact::CancelCause>,
-    ) -> Result<usize, filament_exact::CancelCause>;
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<usize, filament_exact::Stop>;
 }
 
 impl ReplaySourceExt for ReplaySource {
-    fn measured_bytes(&self) -> usize {
-        self.measured_bytes_with(&mut || Ok(()))
-            .expect("infallible measurement poll")
-    }
     #[implements("FR-121-AC-43")]
-    fn measured_bytes_with(
+    fn measured_bytes(
         &self,
-        poll: &mut dyn FnMut() -> Result<(), filament_exact::CancelCause>,
-    ) -> Result<usize, filament_exact::CancelCause> {
-        poll()?;
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<usize, filament_exact::Stop> {
+        bounds.poll()?;
         Ok(match self {
             Self::Witness(witness) => witness.transcript().len(),
             Self::Input(assignments) => {
-                return crate::witness::measured_assignments_with(assignments, poll)
+                // Each assignment's value measure polls `bounds`.
+                return crate::witness::measured_assignments(assignments, bounds, storage)
             }
             Self::ClaimFree => 0,
-            Self::ObservedTemporal(envelope) => envelope.measured_bytes(),
+            Self::ObservedTemporal(envelope) => envelope.measured_bytes(bounds, storage)?,
             Self::Hybrid(counterexample) => counterexample.measured_bytes(),
             Self::ModelGraph(envelope) => envelope.measured_bytes(),
             Self::ProtocolAnalysis(evidence) => evidence.measured_bytes(),
@@ -195,22 +196,48 @@ pub use state_clause::StateClauseCounterexample;
 /// FR-269's element encoding of `value`, as the canonical JSON text a carried
 /// clause state writes a capture in (FR-820 "Bytes"); `None` when a
 /// `filament-canonical` limit or number bound refuses it.
+///
+/// # Errors
+/// The kernel stop the encoding raised under `w`.
 #[doc(hidden)]
-pub fn encode_state_value(value: &Value) -> Option<String> {
-    encode_element(value).ok().map(|raw| raw.get().to_owned())
+pub fn encode_state_value(
+    value: &Value,
+    w: &WireLimits<'_>,
+) -> Result<Option<String>, filament_exact::Stop> {
+    match encode_element(value, w) {
+        Ok(raw) => Ok(Some(raw.get().to_owned())),
+        Err(fsl_foundation::value_wire::ValueWireError::Stopped(stop)) => Err(stop),
+        Err(_) => Ok(None),
+    }
 }
 
 /// The value [`encode_state_value`] wrote, read against `package`'s admitted
 /// declarations; `None` for text that is not one closed element form.
 #[doc(hidden)]
-pub fn decode_state_value(package: &CheckedPackage, text: &str) -> Option<Value> {
-    let document = filament_canonical::read(text.as_bytes(), u64::MAX).ok()?;
-    validate_element_shape(document.root()).ok()?;
-    decode_element(
+///
+/// # Errors
+/// The kernel stop the decoding raised under `w`.
+pub fn decode_state_value(
+    package: &CheckedPackage,
+    text: &str,
+    w: WireLimits<'_>,
+) -> Result<Option<Value>, filament_exact::Stop> {
+    let Ok(document) = filament_canonical::read(text.as_bytes(), u64::MAX) else {
+        return Ok(None);
+    };
+    match validate_element_shape(document.root(), &w) {
+        Ok(()) => {}
+        Err(fsl_foundation::value_wire::ValueWireError::Stopped(stop)) => return Err(stop),
+        Err(_) => return Ok(None),
+    }
+    match decode_element(
         document.root(),
-        ValueWireContext::new(package.checked().scope().types()),
-    )
-    .ok()
+        ValueWireContext::new(package.checked().scope().types(), w),
+    ) {
+        Ok(value) => Ok(Some(value)),
+        Err(fsl_foundation::value_wire::ValueWireError::Stopped(stop)) => Err(stop),
+        Err(_) => Ok(None),
+    }
 }
 
 /// Serialize the canonical runtime value path for value-invariant items and
@@ -219,9 +246,10 @@ pub fn decode_state_value(package: &CheckedPackage, text: &str) -> Option<Value>
 pub fn runtime_value_path_json(
     path: &RuntimeValuePath,
     owner: Option<&mut OutputAdmission>,
+    w: &WireLimits<'_>,
 ) -> Result<serde_json::Value, CauseCodecError> {
     let owner = owner.ok_or(CauseCodecError::OutputAdmissionUnavailable)?;
-    let work = path_output_work(path)?;
+    let work = path_output_work(path, w)?;
     owner
         .admit_work(work)
         .map_err(CauseCodecError::OutputAdmission)?;
@@ -260,30 +288,16 @@ pub fn runtime_value_path_json(
     owner
         .admit_output_bytes(materialization_bound)
         .map_err(CauseCodecError::OutputAdmission)?;
+    // The canonical key spellings are counted under `w` before `of` encodes them.
     let key_wire_bytes =
-        fsl_foundation::runtime_value_path_wire::RuntimeValuePathWire::map_key_wire_bytes(path)?;
-    let key_bound = path.steps.iter().try_fold(0_usize, |bytes, step| {
-        let ValuePathStep::MapKey(key) = step else {
-            return Ok(bytes);
-        };
-        bytes
-            .checked_add(
-                key.retained_bytes()
-                    .checked_mul(6)
-                    .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?,
-            )
-            .ok_or(CauseCodecError::PathAdmissionSizeOverflow)
-    })?;
-    if key_wire_bytes > key_bound {
-        return Err(CauseCodecError::PathAdmissionSizeOverflow);
-    }
+        fsl_foundation::runtime_value_path_wire::RuntimeValuePathWire::map_key_wire_bytes(path, w)?;
     owner
         .admit_work(
             u64::try_from(key_wire_bytes)
                 .map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?,
         )
         .map_err(CauseCodecError::OutputAdmission)?;
-    let wire = fsl_foundation::runtime_value_path_wire::RuntimeValuePathWire::of(path)?;
+    let wire = fsl_foundation::runtime_value_path_wire::RuntimeValuePathWire::of(path, w)?;
     let output_bytes = wire.serialized_len()?;
     owner
         .admit_output_bytes(output_bytes)
@@ -836,17 +850,21 @@ impl DecidingElement {
     }
 }
 
-impl PartialEq for DecidingElement {
-    fn eq(&self, other: &Self) -> bool {
+impl DecidingElement {
+    /// Whether `self` and `other` are the same deciding element: two kernel
+    /// values under ADR-013 O-13 semantic equality, two protocol nodes by
+    /// their canonical text.
+    ///
+    /// # Errors
+    /// The kernel stop the comparison raised under `w`.
+    pub fn same_as(&self, other: &Self, w: &WireLimits<'_>) -> Result<bool, filament_exact::Stop> {
         match (self, other) {
-            (Self::Value(left), Self::Value(right)) => same_element(left, right),
-            (Self::Protocol(left), Self::Protocol(right)) => left == right,
-            _ => false,
+            (Self::Value(left), Self::Value(right)) => same_element(left, right, w),
+            (Self::Protocol(left), Self::Protocol(right)) => Ok(left == right),
+            _ => Ok(false),
         }
     }
 }
-
-impl Eq for DecidingElement {}
 
 /// FSpec FR-351's separating witness record (ADR-031 SW-5, SW-7, amended by
 /// ADR-036 PA-24): the deciding quantifier, the deciding element, its index,
@@ -881,11 +899,18 @@ pub struct SeparatingWitnessRecord {
 /// equality. A value holding a float has no canonical key (O-13 excludes
 /// floats from `=`), so two such values are the same exactly when they
 /// encode identically, bit pattern for bit pattern.
+///
+/// # Errors
+/// The kernel stop the comparison or the encoding raised under `w`.
 #[doc(hidden)]
-pub fn same_element(left: &Value, right: &Value) -> bool {
-    match compare_keys(left, right) {
-        Some(order) => order == std::cmp::Ordering::Equal,
-        None => cause_codec::same_encoding(left, right),
+pub fn same_element(
+    left: &Value,
+    right: &Value,
+    w: &WireLimits<'_>,
+) -> Result<bool, filament_exact::Stop> {
+    match compare_keys(left, right, w.bounds, w.storage)? {
+        Some(order) => Ok(order == std::cmp::Ordering::Equal),
+        None => cause_codec::same_encoding(left, right, w),
     }
 }
 
@@ -918,7 +943,7 @@ pub trait TemporalDecisiveExt: Sized {
     /// This decisive information read at trace position `position`.
     fn at_position(self, position: u64) -> Self;
     /// The decisive information of a quantifier's stop.
-    fn from_stop(report: &StopReport) -> Self;
+    fn from_stop(report: StopReport) -> Self;
     /// The decisive information of an atom no quantifier decides: its
     /// value `false` at `root`, the empty path at the observation's root.
     fn undecided(root: RuntimeValuePath) -> Self;
@@ -935,12 +960,12 @@ impl TemporalDecisiveExt for TemporalDecisive {
         self.position = Some(position);
         self
     }
-    fn from_stop(report: &StopReport) -> Self {
+    fn from_stop(report: StopReport) -> Self {
         Self {
-            quantifier: Some(report.quantifier.clone()),
-            element: report.element.clone(),
+            quantifier: Some(report.quantifier),
+            element: report.element,
             index: Some(report.index),
-            value_path: report.value_path.clone(),
+            value_path: report.value_path,
             aggregate: None,
             position: None,
         }
@@ -1005,7 +1030,7 @@ impl SeparatingWitnessRecord {
                     }
             }
             ValuePathSubject::Population(universe) => {
-                32 + crate::id_text::universe_text(universe).map_or(0, |text| text.len())
+                32 + node_text_bound(universe.root_type())
             }
             ValuePathSubject::Built(occurrence) => {
                 32 + occurrence.origin().role().as_str().len() + 8
@@ -1019,9 +1044,7 @@ impl SeparatingWitnessRecord {
                 ValuePathStep::Field(name) | ValuePathStep::Member(name) => name.len(),
                 ValuePathStep::Index(_) => 8,
                 ValuePathStep::OptionValue => 1,
-                ValuePathStep::MapKey(value) => {
-                    encode_state_value(value).map_or(usize::MAX, |text| text.len())
-                }
+                ValuePathStep::MapKey(value) => value_bytes(value),
                 ValuePathStep::Reference(object) => 64 + object.object().as_str().len(),
             })
             .sum();
@@ -1049,37 +1072,37 @@ impl SeparatingWitnessRecord {
 pub trait SeparatingWitnessRecordExt: Sized {
     /// FR-268's state-clause record: FR-265's stop report, with no trace
     /// position.
-    fn from_stop(report: &StopReport) -> Self;
+    fn from_stop(report: StopReport) -> Self;
     /// FR-265's state-clause record for a deciding authored comparison.
     fn from_comparison(
-        comparison: &fsl_eval::value::ComparisonReport,
+        comparison: fsl_eval::value::ComparisonReport,
         decision_path: Vec<OccurrenceKey>,
         root: RuntimeValuePath,
     ) -> Self;
 }
 
 impl SeparatingWitnessRecordExt for SeparatingWitnessRecord {
-    fn from_stop(report: &StopReport) -> Self {
+    fn from_stop(report: StopReport) -> Self {
         Self {
-            quantifier: Some(report.quantifier.clone()),
+            quantifier: Some(report.quantifier),
             deciding_comparison: None,
             operands: None,
             decision_path: None,
-            deciding_element: DecidingElement::Value(report.element.clone()),
+            deciding_element: DecidingElement::Value(report.element),
             index: Some(report.index),
-            value_path: report.value_path.clone(),
+            value_path: report.value_path,
             trace_position: None,
         }
     }
     fn from_comparison(
-        comparison: &fsl_eval::value::ComparisonReport,
+        comparison: fsl_eval::value::ComparisonReport,
         decision_path: Vec<OccurrenceKey>,
         root: RuntimeValuePath,
     ) -> Self {
         Self {
             quantifier: None,
-            deciding_comparison: Some(comparison.comparison.clone()),
-            operands: Some(comparison.operands.clone()),
+            deciding_comparison: Some(comparison.comparison),
+            operands: Some(comparison.operands),
             decision_path: Some(decision_path),
             deciding_element: DecidingElement::Value(Value::Boolean(comparison.result)),
             index: None,
@@ -1095,7 +1118,15 @@ impl SeparatingWitnessRecordExt for SeparatingWitnessRecord {
 /// fixed-width member by its width.
 #[doc(hidden)]
 pub fn value_bytes(value: &Value) -> usize {
-    let digits = |integer: &filament_exact::Integer| integer.to_string().len();
+    // The decimal length bound of the magnitude (one digit per log10(2) bits,
+    // rounded up) plus the sign: measured without spelling the integer.
+    let digits = |integer: &filament_exact::Integer| {
+        let bits = usize::try_from(integer.magnitude_bits()).unwrap_or(usize::MAX);
+        bits.saturating_mul(30_103)
+            .div_ceil(100_000)
+            .max(1)
+            .saturating_add(usize::from(integer.is_negative()))
+    };
     let mut total = 0usize;
     let mut pending = vec![value];
     while let Some(value) = pending.pop() {
@@ -1524,7 +1555,7 @@ impl ObservedTemporalResult {
             _ => false,
         };
         let stop = match &outcome {
-            TemporalOutcome::Stopped(stop) => Some(stop.as_ref().clone()),
+            TemporalOutcome::Incomplete(stop) => Some(stop.as_ref().clone()),
             _ => None,
         };
         Self {
@@ -1603,7 +1634,7 @@ impl ObservedTemporalResult {
         };
         let outcome_bytes = match &self.outcome {
             TemporalOutcome::Undefined(undefined) => format!("{:?}", undefined.cause).len(),
-            TemporalOutcome::Stopped(stop) => {
+            TemporalOutcome::Incomplete(stop) => {
                 stop.call_stack.iter().map(|frame| frame.callee.len()).sum()
             }
             TemporalOutcome::FamilyIncomplete(cause) => family_bytes(cause),
@@ -2492,4 +2523,29 @@ mod clock_reference_tests {
         };
         assert_eq!(value_bytes(&value), 64 + reference.text().len());
     }
+}
+
+/// An upper bound on the spelled length of `node`, without spelling it: every
+/// text byte may escape to six, and every ordinal takes at most twenty digits
+/// with sixteen bytes of structure around each part. The walk is iterative.
+pub(crate) fn node_text_bound(node: &filament_exact::NodeKey) -> usize {
+    use filament_exact::PathSegmentView;
+    let mut pending = vec![node.view()];
+    let mut bytes = 0_usize;
+    while let Some(view) = pending.pop() {
+        bytes = bytes
+            .saturating_add(view.package().len().saturating_mul(6))
+            .saturating_add(36);
+        for segment in view.path() {
+            match segment {
+                PathSegmentView::Text(text) => {
+                    bytes = bytes
+                        .saturating_add(text.len().saturating_mul(6))
+                        .saturating_add(16);
+                }
+                PathSegmentView::Node(nested) => pending.push(nested),
+            }
+        }
+    }
+    bytes
 }

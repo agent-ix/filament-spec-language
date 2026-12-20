@@ -15,6 +15,14 @@ pub use composite::{
     CompositeEvidence, CompositeIdentity, CompositeParityClaim, EqualityOutcome, FalsifiedParity,
     NativeCause, NativeParityObservation, Refinement, VerifiedShadow,
 };
+/// An upper bound on the bytes of `value`'s canonical decimal spelling, read
+/// from its magnitude: no spelling is built to measure it.
+fn decimal_len_bound(value: &Integer) -> usize {
+    // log10(2) < 30103/100000; one digit more for rounding, one for a sign.
+    let digits = u128::from(value.magnitude_bits()) * 30_103 / 100_000 + 2;
+    usize::try_from(digits).unwrap_or(usize::MAX)
+}
+
 /// The catalog operator of a [`ScalarOperation`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ScalarOperator {
@@ -55,10 +63,18 @@ pub enum ScalarOutcome {
 
 impl ScalarOutcome {
     /// Whether `self` and `other` are the same outcome: the same variant,
-    /// and for two values, equal under ADR-013 O-13 semantic equality.
-    pub fn same_as(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Value(left), Self::Value(right)) => same_element(left, right),
+    /// and for two values, equal under ADR-013 O-13 semantic equality, compared
+    /// under the caller's bounds.
+    ///
+    /// # Errors
+    /// The kernel stop the value comparison raised.
+    pub fn same_as(
+        &self,
+        other: &Self,
+        w: &fsl_foundation::identity_text::WireLimits<'_>,
+    ) -> Result<bool, filament_exact::Stop> {
+        Ok(match (self, other) {
+            (Self::Value(left), Self::Value(right)) => same_element(left, right, w)?,
             (Self::Equality(left), Self::Equality(right)) => left == right,
             (Self::OutOfRange, Self::OutOfRange)
             | (Self::Undefined, Self::Undefined)
@@ -83,7 +99,7 @@ impl ScalarOutcome {
                 Self::OtherRefusal,
                 Self::Value(_) | Self::Equality(_) | Self::OutOfRange | Self::Undefined,
             ) => false,
-        }
+        })
     }
 
     fn measured_bytes(&self) -> usize {
@@ -94,14 +110,6 @@ impl ScalarOutcome {
         }
     }
 }
-
-impl PartialEq for ScalarOutcome {
-    fn eq(&self, other: &Self) -> bool {
-        self.same_as(other)
-    }
-}
-
-impl Eq for ScalarOutcome {}
 
 /// How an operand is named in the obligation identity (ADR-013 O-09's
 /// operator-parity preimage).
@@ -137,14 +145,41 @@ impl ScalarOperand {
     }
 
     /// An inline literal operand: its range is the singleton
-    /// `(value, value)`.
-    pub fn literal(value: i64) -> Self {
-        let exact = Integer::from(value);
-        Self {
+    /// `(value, value)`, constructed under the caller's bounds.
+    ///
+    /// # Errors
+    /// The kernel stop constructing the range raised.
+    pub fn literal(
+        value: i64,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self {
             value,
-            range: IntegerInterval::spanning(exact.clone(), exact),
+            range: IntegerInterval::construct(
+                Integer::from(value),
+                Integer::from(value),
+                bounds,
+                storage,
+            )?,
             identity: OperandIdentity::InlineLiteral,
-        }
+        })
+    }
+
+    /// A copy of this operand under the caller's bounds.
+    ///
+    /// # Errors
+    /// The kernel stop copying the range raised.
+    pub fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self {
+            value: self.value,
+            range: self.range.checked_copy(bounds, storage)?,
+            identity: self.identity.clone(),
+        })
     }
 
     /// Return the exact integer represented by this operand.
@@ -156,14 +191,15 @@ impl ScalarOperand {
     /// Whether the exact operand lies within its admitted interval.
     #[implements("FR-357-AC-9")]
     pub fn admitted(&self) -> bool {
-        self.range.contains(&self.exact())
+        let exact = self.exact();
+        self.range.lower() <= &exact && &exact <= self.range.upper()
     }
 
     fn measured_bytes(&self) -> usize {
         std::mem::size_of::<i64>()
             + 32
-            + self.range.lower().to_string().len()
-            + self.range.upper().to_string().len()
+            + decimal_len_bound(self.range.lower())
+            + decimal_len_bound(self.range.upper())
     }
 }
 
@@ -221,6 +257,34 @@ impl ScalarOperation {
         }
     }
 
+    /// A copy of this operation under the caller's bounds.
+    ///
+    /// # Errors
+    /// The kernel stop copying an operand raised.
+    pub fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(match self {
+            Self::Add { left, right } => Self::Add {
+                left: left.checked_copy(bounds, storage)?,
+                right: right.checked_copy(bounds, storage)?,
+            },
+            Self::Subtract { left, right } => Self::Subtract {
+                left: left.checked_copy(bounds, storage)?,
+                right: right.checked_copy(bounds, storage)?,
+            },
+            Self::Multiply { left, right } => Self::Multiply {
+                left: left.checked_copy(bounds, storage)?,
+                right: right.checked_copy(bounds, storage)?,
+            },
+            Self::Negate { operand } => Self::Negate {
+                operand: operand.checked_copy(bounds, storage)?,
+            },
+        })
+    }
+
     fn measured_bytes(&self) -> usize {
         let (first, second) = self.operands();
         first.measured_bytes() + second.map_or(0, ScalarOperand::measured_bytes)
@@ -245,9 +309,27 @@ pub enum NativeOutcome {
 }
 
 impl NativeOutcome {
+    /// A copy of this outcome under the caller's bounds.
+    ///
+    /// # Errors
+    /// The kernel stop copying a completed value raised.
+    pub fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(match self {
+            Self::Completed(value) => Self::Completed(value.checked_copy(bounds, storage)?),
+            Self::RefusedOutOfRange => Self::RefusedOutOfRange,
+            Self::Undefined => Self::Undefined,
+            Self::Incomplete => Self::Incomplete,
+            Self::ExecutionFault => Self::ExecutionFault,
+        })
+    }
+
     fn measured_bytes(&self) -> usize {
         match self {
-            Self::Completed(value) => value.to_string().len(),
+            Self::Completed(value) => decimal_len_bound(value),
             Self::RefusedOutOfRange | Self::Undefined | Self::Incomplete | Self::ExecutionFault => {
                 0
             }
@@ -286,17 +368,25 @@ impl OperatorClaim {
     /// The claim's identity under `obligation`: what every outcome of the
     /// replay carries as `claim()`, and what a consumer builds to compare
     /// with it.
-    pub fn identity(&self, obligation: ObligationIdentity) -> OperatorIdentity {
-        OperatorIdentity {
+    ///
+    /// # Errors
+    /// The kernel stop copying the exact operands, range or outcome raised.
+    pub fn identity(
+        &self,
+        obligation: ObligationIdentity,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<OperatorIdentity, filament_exact::Stop> {
+        Ok(OperatorIdentity {
             obligation,
             node: self.node.clone(),
-            operation: self.operation.clone(),
+            operation: self.operation.checked_copy(bounds, storage)?,
             occurrence: self.occurrence.clone(),
             obligation_kind: self.obligation_kind.clone(),
-            result_range: self.result_range.clone(),
+            result_range: self.result_range.checked_copy(bounds, storage)?,
             limits: self.limits,
-            generated: self.generated.clone(),
-        }
+            generated: self.generated.checked_copy(bounds, storage)?,
+        })
     }
 }
 
@@ -324,7 +414,7 @@ pub struct OperatorIdentity {
 
 /// FR-484: what the generated-code driver observed for a function-value
 /// parity claim, handed to `replay_value_parity` beside the request.
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct ValueClaim {
     /// The generated outcome at the request's bindings.
     pub generated: ScalarOutcome,
@@ -364,7 +454,14 @@ pub struct ValueIdentity {
 impl ValueIdentity {
     /// Bytes this identity adds to an encoded record beyond its fixed size.
     fn measured_bytes(&self) -> usize {
-        32 + self.package.bytes().len()
+        // A no-context record measure: the fixed serde wire limits apply,
+        // and a source they cannot measure counts as oversized.
+        let (bounds, storage) = crate::shared_wire::serde_context();
+        let source = self
+            .source
+            .measured_bytes(bounds, storage)
+            .unwrap_or(usize::MAX);
+        (32 + self.package.bytes().len()
             + self
                 .function
                 .iter()
@@ -376,8 +473,8 @@ impl ValueIdentity {
                 .iter()
                 .map(|key| 32 + key.origin().role().as_str().len())
                 .sum::<usize>()
-            + self.source.measured_bytes()
-            + self.generated.measured_bytes()
+            + self.generated.measured_bytes())
+        .saturating_add(source)
     }
 
     /// Read the unvalidated claim exactly as supplied, including refused inputs.
@@ -406,7 +503,6 @@ pub enum ScalarClaim {
 }
 
 /// The claim and the agreed outcome that a [`ScalarAgreement`] retains.
-
 struct Agreed {
     claim: ScalarClaim,
     outcome: ScalarOutcome,
@@ -424,7 +520,6 @@ impl std::fmt::Debug for Agreed {
 
 /// An inconclusive agreement retains the exact claim and its equal outcome.
 /// The same closed data determines its encoded size.
-
 pub struct ScalarAgreement(Box<Agreed>);
 
 impl std::fmt::Debug for ScalarAgreement {
@@ -436,10 +531,19 @@ impl std::fmt::Debug for ScalarAgreement {
 impl ScalarAgreement {
     /// Compare a completed exact evaluation with the observation in its claim.
     /// Return the original outcome on divergence, without constructing an agreement.
+    /// Values are compared under the caller's bounds.
+    ///
+    /// # Errors
+    /// The kernel stop the value comparison raised; no agreement or
+    /// divergence is decided then.
     #[implements("FR-357-AC-10")]
-    pub fn compare(claim: ScalarClaim, outcome: ScalarOutcome) -> Result<Self, ScalarOutcome> {
+    pub fn compare(
+        claim: ScalarClaim,
+        outcome: ScalarOutcome,
+        w: &fsl_foundation::identity_text::WireLimits<'_>,
+    ) -> Result<Result<Self, ScalarOutcome>, filament_exact::Stop> {
         let same = match &claim {
-            ScalarClaim::Function(value) => value.generated.same_as(&outcome),
+            ScalarClaim::Function(value) => value.generated.same_as(&outcome, w)?,
             ScalarClaim::Operator(operator) => match (&operator.generated, &outcome) {
                 (NativeOutcome::Completed(generated), ScalarOutcome::Value(exact)) => {
                     matches!(exact.as_ref(), Value::Integer(exact) if generated == exact)
@@ -453,11 +557,11 @@ impl ScalarAgreement {
                 (CompositeEvidence::Falsified(item), ScalarOutcome::Equality(exact)) if item.shadow == *exact
             ),
         };
-        if same {
+        Ok(if same {
             Ok(Self(Box::new(Agreed { claim, outcome })))
         } else {
             Err(outcome)
-        }
+        })
     }
 
     test_support_public!(pub(crate),
@@ -471,8 +575,8 @@ impl ScalarAgreement {
                     + identity.generated.measured_bytes()
                     + identity.occurrence.role().as_str().len()
                     + identity.obligation_kind.len()
-                    + identity.result_range.lower().to_string().len()
-                    + identity.result_range.upper().to_string().len()
+                    + decimal_len_bound(identity.result_range.lower())
+                    + decimal_len_bound(identity.result_range.upper())
             }
             ScalarClaim::Function(identity) => identity.measured_bytes(),
             ScalarClaim::CompositeEquality(identity) => identity.measured_bytes(),

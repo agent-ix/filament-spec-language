@@ -20,7 +20,7 @@ use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_contract_model::CheckedPackageV2;
 use filament_exact::NodeKey;
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::{Bounds, Cancel, CancelCause, Stop, StorageBudget};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_foundation::diagnostic::StageFailure;
@@ -92,6 +92,8 @@ impl ClauseIdentity {
     pub fn of_admitted(
         package: &fsl_package_read::BarePackage<'_>,
         clause: &filament_checked::model::temporal::CheckedTemporalClause,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, ClauseRootRefusal> {
         let package = package.package();
         let undeclared = || ClauseRootRefusal::Undeclared {
@@ -106,15 +108,23 @@ impl ClauseIdentity {
         if rows.next().is_some() {
             return Err(undeclared());
         }
-        let key = fsl_package_read::checked_views::temporal_subject(package, &row.declaration)
-            .ok()
-            .and_then(|view| view.declaration_key())
-            .ok_or_else(undeclared)?;
+        let key = fsl_package_read::checked_views::temporal_subject(
+            package,
+            &row.declaration,
+            bounds,
+            storage,
+        )?
+        .ok()
+        .map(|view| view.declaration_key(bounds, storage))
+        .transpose()?
+        .flatten()
+        .ok_or_else(undeclared)?;
+        let role = filament_exact::Role::construct("claim".to_owned(), bounds, storage)?;
         let triple = OccurrenceKey::new(
             key,
-            filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
+            filament_exact::Origin::construct(role, row.occurrence, bounds, storage)?,
         );
-        let root = resolve_clause_root(package, &triple)?;
+        let root = resolve_clause_root(package, &triple, bounds, storage)??;
         Ok(Self {
             occurrence: root.occurrence().clone(),
             over: root.over().cloned(),
@@ -136,7 +146,7 @@ impl ClauseIdentity {
     ///
     /// [`ClauseRootRefusal`] when `package` does not declare `clause`, does
     /// not emit or read back, or the lookup does not find the clause's root;
-    /// or `cancel` stopped the emission.
+    /// or `bounds` stopped the emission, read or lookup.
     #[implements("FR-337-AC-5")]
     pub fn resolve(
         provide: ProvidePackage,
@@ -144,19 +154,26 @@ impl ClauseIdentity {
         domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
         clause: &CheckedTemporalClause,
         temporal_clock_selections: &[TemporalClockSelection],
-        cancel: &Cancel,
+        (bounds, storage): (&Bounds, &StorageBudget),
         emit: fsl_package_base::EmitLimits,
     ) -> Result<Self, ClauseRootRefusal> {
-        Self::resolve_reading(package, clause, temporal_clock_selections, || {
-            read_back(
-                provide,
-                package,
-                domain_packages,
-                temporal_clock_selections,
-                cancel,
-                emit,
-            )
-        })
+        Self::resolve_reading(
+            package,
+            clause,
+            temporal_clock_selections,
+            bounds,
+            storage,
+            || {
+                read_back(
+                    provide,
+                    package,
+                    domain_packages,
+                    temporal_clock_selections,
+                    bounds.cancel(),
+                    emit,
+                )
+            },
+        )
     }
 
     /// [`Self::resolve`] over `read`, a strict read of `package`'s own
@@ -171,8 +188,10 @@ impl ClauseIdentity {
         package: &CheckedPackage,
         read: &AdmittedPackageRead<'_>,
         clause: &CheckedTemporalClause,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, ClauseRootRefusal> {
-        Self::resolve_reading(package, clause, &[], || {
+        Self::resolve_reading(package, clause, &[], bounds, storage, || {
             Ok(IdentityRead::Held(read.admitted()))
         })
     }
@@ -191,17 +210,25 @@ impl ClauseIdentity {
         package: &CheckedPackage,
         clause: &CheckedTemporalClause,
         temporal_clock_selections: &[TemporalClockSelection],
-        cancel: &Cancel,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, ClauseRootRefusal> {
-        Self::resolve_reading(package, clause, temporal_clock_selections, || {
-            read_for_run(
-                provide,
-                simulation,
-                package,
-                temporal_clock_selections,
-                cancel,
-            )
-        })
+        Self::resolve_reading(
+            package,
+            clause,
+            temporal_clock_selections,
+            bounds,
+            storage,
+            || {
+                read_for_run(
+                    provide,
+                    simulation,
+                    package,
+                    temporal_clock_selections,
+                    bounds,
+                )
+            },
+        )
     }
 
     #[implements("FR-621-AC-31")]
@@ -209,6 +236,8 @@ impl ClauseIdentity {
         package: &CheckedPackage,
         clause: &CheckedTemporalClause,
         selections: &[TemporalClockSelection],
+        bounds: &Bounds,
+        storage: &StorageBudget,
         read: impl FnOnce() -> Result<IdentityRead<'a>, ClauseRootRefusal>,
     ) -> Result<Self, ClauseRootRefusal> {
         let node = package
@@ -248,8 +277,8 @@ impl ClauseIdentity {
             RootLookup::Retained(identity) => {
                 return Ok(Self {
                     over: Some(fsl_package_read::source_read::retained_temporal_over(
-                        package, node, &triple, identity, selections,
-                    )?),
+                        package, node, &triple, identity, selections, bounds, storage,
+                    )??),
                     occurrence: triple,
                     captures: facts
                         .capture_parameters()
@@ -259,7 +288,9 @@ impl ClauseIdentity {
                         .collect(),
                 })
             }
-            RootLookup::Admitted(package) => resolve_clause_root(package, &triple)?,
+            RootLookup::Admitted(package) => {
+                resolve_clause_root(package, &triple, bounds, storage)??
+            }
         };
         Ok(Self {
             occurrence: root.occurrence().clone(),
@@ -321,7 +352,7 @@ fn read_for_run<'a>(
     simulation: &ModelSimulationRequest<'a>,
     package: &CheckedPackage,
     temporal_clock_selections: &[TemporalClockSelection],
-    cancel: &Cancel,
+    bounds: &Bounds,
 ) -> Result<IdentityRead<'a>, ClauseRootRefusal> {
     let held = simulation.input.source_read.and_then(|read| {
         read.admitted_for(
@@ -337,14 +368,12 @@ fn read_for_run<'a>(
             package,
             simulation.packages,
             temporal_clock_selections,
-            cancel,
+            bounds.cancel(),
             simulation.limits.emit,
         );
     };
-    match cancel.poll().then(|| cancel.cause()).flatten() {
-        Some(cause) => Err(ClauseRootRefusal::Cancelled(cause)),
-        None => Ok(IdentityRead::Held(held)),
-    }
+    bounds.poll()?;
+    Ok(IdentityRead::Held(held))
 }
 
 /// `package` emitted under `cancel` and read back through the I2 reader.
@@ -367,6 +396,9 @@ fn read_back<'a>(
         }
         AnalysisEmission::Refused(EmitRefusal::Cancelled { cause }) => {
             return Err(ClauseRootRefusal::Cancelled(cause))
+        }
+        AnalysisEmission::Refused(EmitRefusal::Stopped(stop)) => {
+            return Err(ClauseRootRefusal::Stopped(*stop))
         }
         AnalysisEmission::Refused(other) => {
             return Err(ClauseRootRefusal::Package(other.to_string()))
@@ -442,23 +474,23 @@ impl StateGraphIdentity {
     ///
     /// [`ClauseRootRefusal`] when `claim` carries no occurrence, the package
     /// does not emit or read back, or the lookup does not find the claim's
-    /// triple; or `cancel` stopped the emission.
+    /// triple; or `bounds` stopped the emission, read or lookup.
     pub fn resolve(
         provide: ProvidePackage,
         package: &CheckedPackage,
         domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
         claim: &CheckedStateGraphClaim,
         temporal_clock_selections: &[TemporalClockSelection],
-        cancel: &Cancel,
+        (bounds, storage): (&Bounds, &StorageBudget),
         emit: fsl_package_base::EmitLimits,
     ) -> Result<Self, ClauseRootRefusal> {
-        Self::resolve_reading(claim, || {
+        Self::resolve_reading(claim, bounds, storage, || {
             read_back(
                 provide,
                 package,
                 domain_packages,
                 temporal_clock_selections,
-                cancel,
+                bounds.cancel(),
                 emit,
             )
         })
@@ -475,8 +507,12 @@ impl StateGraphIdentity {
     pub fn resolve_in(
         read: &AdmittedPackageRead<'_>,
         claim: &CheckedStateGraphClaim,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, ClauseRootRefusal> {
-        Self::resolve_reading(claim, || Ok(IdentityRead::Held(read.admitted())))
+        Self::resolve_reading(claim, bounds, storage, || {
+            Ok(IdentityRead::Held(read.admitted()))
+        })
     }
 
     /// The identity for a run over `simulation`, as
@@ -491,15 +527,16 @@ impl StateGraphIdentity {
         package: &CheckedPackage,
         claim: &CheckedStateGraphClaim,
         temporal_clock_selections: &[TemporalClockSelection],
-        cancel: &Cancel,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, ClauseRootRefusal> {
-        Self::resolve_reading(claim, || {
+        Self::resolve_reading(claim, bounds, storage, || {
             read_for_run(
                 provide,
                 simulation,
                 package,
                 temporal_clock_selections,
-                cancel,
+                bounds,
             )
         })
     }
@@ -507,6 +544,8 @@ impl StateGraphIdentity {
     #[implements("FR-621-AC-31")]
     fn resolve_reading<'a>(
         claim: &CheckedStateGraphClaim,
+        bounds: &Bounds,
+        storage: &StorageBudget,
         read: impl FnOnce() -> Result<IdentityRead<'a>, ClauseRootRefusal>,
     ) -> Result<Self, ClauseRootRefusal> {
         let triple = claim
@@ -522,8 +561,10 @@ impl StateGraphIdentity {
                     over: identity.over().cloned(),
                 })
             }
-            RootLookup::Admitted(package) => resolve_state_graph_root(package, triple)
-                .map_err(|fault| ClauseRootRefusal::Package(format!("{fault:?}")))??,
+            RootLookup::Admitted(package) => {
+                resolve_state_graph_root(package, triple, bounds, storage)?
+                    .map_err(|fault| ClauseRootRefusal::Package(format!("{fault:?}")))??
+            }
         };
         Ok(Self {
             occurrence: root.occurrence().clone(),
@@ -551,23 +592,23 @@ impl ClauseHyperIdentity {
     /// # Errors
     ///
     /// [`ClauseRootRefusal`] when the package does not assemble and read back
-    /// the clause's claim root, or when `cancel` stops emission.
+    /// the clause's claim root, or when `bounds` stops the emission, read or lookup.
     pub fn resolve(
         provide: ProvidePackage,
         package: &CheckedPackage,
         domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
         clause: &CheckedHyperClause,
         temporal_clock_selections: &[TemporalClockSelection],
-        cancel: &Cancel,
+        (bounds, storage): (&Bounds, &StorageBudget),
         emit: fsl_package_base::EmitLimits,
     ) -> Result<Self, ClauseRootRefusal> {
-        Self::resolve_reading(package, clause, || {
+        Self::resolve_reading(package, clause, bounds, storage, || {
             read_back(
                 provide,
                 package,
                 domain_packages,
                 temporal_clock_selections,
-                cancel,
+                bounds.cancel(),
                 emit,
             )
         })
@@ -585,14 +626,20 @@ impl ClauseHyperIdentity {
         package: &CheckedPackage,
         read: &AdmittedPackageRead<'_>,
         clause: &CheckedHyperClause,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, ClauseRootRefusal> {
-        Self::resolve_reading(package, clause, || Ok(IdentityRead::Held(read.admitted())))
+        Self::resolve_reading(package, clause, bounds, storage, || {
+            Ok(IdentityRead::Held(read.admitted()))
+        })
     }
 
     #[implements("FR-621-AC-31")]
     fn resolve_reading<'a>(
         package: &CheckedPackage,
         clause: &CheckedHyperClause,
+        bounds: &Bounds,
+        storage: &StorageBudget,
         read: impl FnOnce() -> Result<IdentityRead<'a>, ClauseRootRefusal>,
     ) -> Result<Self, ClauseRootRefusal> {
         let assembled = package
@@ -622,8 +669,10 @@ impl ClauseHyperIdentity {
         let read = read()?;
         let root = match read.lookup(EmissionIdentityKind::Hyper, &occurrence)? {
             RootLookup::Retained(_) => return Ok(Self { occurrence }),
-            RootLookup::Admitted(package) => resolve_hyper_root(package, &occurrence)
-                .map_err(|fault| ClauseRootRefusal::Package(format!("{fault:?}")))?,
+            RootLookup::Admitted(package) => {
+                resolve_hyper_root(package, &occurrence, bounds, storage)?
+                    .map_err(|fault| ClauseRootRefusal::Package(format!("{fault:?}")))?
+            }
         };
         if root.occurrence() != &occurrence {
             return Err(ClauseRootRefusal::Package(
@@ -742,6 +791,10 @@ pub enum ClauseRootRefusal {
     /// The handle stopped the emission.
     #[error("the emission was cancelled: {0:?}")]
     Cancelled(CancelCause),
+    /// The kernel stop the emission, read or lookup raised: a stop is the
+    /// caller's, never a verdict.
+    #[error("the clause-root lookup stopped")]
+    Stopped(Stop),
 }
 
 /// Why a complete package provision could not be bound to the checked source.
@@ -767,4 +820,10 @@ pub trait SubjectIdentityExt: Sized {
     fn universes(&self) -> &BTreeMap<DeclarationKey, Vec<String>>;
     /// The identities of the selected domain packages.
     fn packages(&self) -> &BTreeSet<String>;
+}
+
+impl From<Stop> for ClauseRootRefusal {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }

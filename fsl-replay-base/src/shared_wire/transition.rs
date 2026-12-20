@@ -568,7 +568,6 @@ impl<'de> Deserialize<'de> for TransitionIdentity<'_> {
 /// arguments: the one definition, read by every format that checks a source
 /// transition's members, whichever side of the checker boundary it is on.
 pub(crate) mod typed {
-    use filament_exact::Integer;
     use ix_trace_rs::implements;
     use serde_json::{Map, Value};
 
@@ -671,21 +670,30 @@ pub(crate) mod typed {
         }
     }
 
-    fn integer(value: &Value, pointer: &str) -> Result<Integer, WireDefect> {
+    /// The canonical integer spelling `value` holds: `0`, or an optional `-`
+    /// and digits without a leading zero. The schema check reads the spelling
+    /// only; it constructs no integer.
+    fn integer<'v>(value: &'v Value, pointer: &str) -> Result<&'v str, WireDefect> {
         let Some(spelling) = value.as_str() else {
             return refuse(pointer, WireDefectKind::WrongKind);
         };
-        spelling
-            .parse()
-            .or_else(|_| refuse(pointer, WireDefectKind::Invalid))
-    }
-
-    fn positive_integer(value: &Value, pointer: &str) -> Result<Integer, WireDefect> {
-        let value = integer(value, pointer)?;
-        if value.is_zero() || value.is_negative() {
+        let digits = spelling.strip_prefix('-').unwrap_or(spelling);
+        let canonical = !digits.is_empty()
+            && digits.bytes().all(|byte| byte.is_ascii_digit())
+            && (digits == "0" || !digits.starts_with('0'))
+            && spelling != "-0";
+        if !canonical {
             return refuse(pointer, WireDefectKind::Invalid);
         }
-        Ok(value)
+        Ok(spelling)
+    }
+
+    fn positive_integer<'v>(value: &'v Value, pointer: &str) -> Result<&'v str, WireDefect> {
+        let spelling = integer(value, pointer)?;
+        if spelling == "0" || spelling.starts_with('-') {
+            return refuse(pointer, WireDefectKind::Invalid);
+        }
+        Ok(spelling)
     }
 
     /// Checks `value` against the schema's `TypedValue` definition (FSpec
@@ -974,7 +982,7 @@ pub(crate) mod typed {
     #[implements("FR-941-AC-10")]
     fn protocol_effective_id(value: &Value, pointer: &str) -> Result<(), WireDefect> {
         use crate::identity::FormDefectKind;
-        let Err(defect) = crate::identity::read_effective_chain(value) else {
+        let Err(defect) = crate::identity::check_effective_chain(value) else {
             return Ok(());
         };
         let original = defect.at.last() == Some(&"original");

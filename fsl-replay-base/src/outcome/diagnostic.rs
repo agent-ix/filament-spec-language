@@ -3,7 +3,7 @@
 //! forms of it.
 
 use filament_semantic_value::location::ExpressionLocation;
-use fsl_foundation::diagnostic::{Code, Locus, RequestKind};
+use fsl_foundation::diagnostic::{Code, RequestKind};
 use fsl_foundation::source::{SourceLabel, SourceReadCause};
 use ix_trace_rs::implements;
 use serde::Serialize;
@@ -421,9 +421,7 @@ impl OutcomeDiagnostic {
         let mut diagnostic = Self::new(
             refusal.cause(),
             refusal.code().as_str(),
-            refusal
-                .region()
-                .map(|region| OutcomeLocus::from(&Locus::Region(region.clone()))),
+            refusal.region().map(OutcomeLocus::of_region),
             refusal.to_string(),
         );
         if refusal
@@ -579,10 +577,7 @@ impl OutcomeDiagnosticExt for OutcomeDiagnostic {
         let mut projected = Self::new(
             Some(diagnostic.cause.as_str()),
             diagnostic.code.as_str(),
-            diagnostic
-                .region
-                .as_ref()
-                .map(|region| OutcomeLocus::from(&Locus::Region(region.clone()))),
+            diagnostic.region.as_ref().map(OutcomeLocus::of_region),
             diagnostic.message.clone(),
         );
         projected.label = match diagnostic.cause.identity_cause() {

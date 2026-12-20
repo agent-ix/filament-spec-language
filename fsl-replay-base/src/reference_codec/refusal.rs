@@ -17,10 +17,15 @@ pub fn catalog_error_code(
         }
         ReferenceCatalogError::Denied(stop) => crate::shared_wire::diagnostic::stop_catalog(stop).0,
         ReferenceCatalogError::Projection(error) => match error.code {
-            filament_contract_model::ExactTypeProjectionErrorCode::ExhaustedWork
-            | filament_contract_model::ExactTypeProjectionErrorCode::ExhaustedStorage => {
+            filament_contract_model::ExactTypeProjectionErrorCode::ExhaustedWork => {
                 Code::StageLimitExceeded
             }
+            filament_contract_model::ExactTypeProjectionErrorCode::Stopped => error
+                .stop
+                .as_ref()
+                .map_or(Code::RuntimeInvariant, |stop| {
+                    crate::shared_wire::diagnostic::stop_catalog(stop).0
+                }),
             filament_contract_model::ExactTypeProjectionErrorCode::UnsupportedExactType => {
                 Code::UnknownRequiredFeature
             }
@@ -87,6 +92,7 @@ pub fn reference_error_code(error: &ReferenceCodecError) -> Code {
                 Code::from_code(record.catalog.code()).unwrap_or(Code::InvalidRuntimeInput)
             }
             AdmissionFailure::Fault(_) => Code::RuntimeInvariant,
+            AdmissionFailure::Stopped(stop) => crate::shared_wire::diagnostic::stop_catalog(stop).0,
         },
         ReferenceCodecError::Refused { reason, .. } => match reason {
             ReferenceFailure::MalformedWire
@@ -127,9 +133,8 @@ fn key_code(error: &ModelKeyError) -> Code {
         ModelKeyError::Unsupported(_) => Code::UnknownRequiredFeature,
         ModelKeyError::Fault(_) => Code::RuntimeInvariant,
         ModelKeyError::Origins(error) => match error {
-            OriginError::Denied | OriginError::Allocation { .. } | OriginError::SizeOverflow => {
-                Code::ResourceExhausted
-            }
+            OriginError::Stopped(stop) => crate::shared_wire::diagnostic::stop_catalog(stop).0,
+            OriginError::Allocation { .. } | OriginError::SizeOverflow => Code::ResourceExhausted,
             OriginError::Unavailable { .. } => Code::WrongSnapshot,
             OriginError::InvalidPrefix { .. } => Code::RuntimeInvariant,
         },
@@ -173,6 +178,9 @@ pub fn reference_error_cause(error: &ReferenceCodecError) -> Option<&'static str
                 Some(record.catalog.cause())
             }
             AdmissionFailure::Fault(_) => None,
+            AdmissionFailure::Stopped(stop) => {
+                Some(crate::shared_wire::diagnostic::stop_catalog(stop).1)
+            }
         },
         ReferenceCodecError::Refused { reason, .. } => Some(match reason {
             ReferenceFailure::MalformedWire | ReferenceFailure::UnknownDeclaration => {
@@ -211,7 +219,11 @@ pub fn reference_stop(error: &ReferenceCodecError) -> Option<&filament_exact::St
             source: ModelKeyError::Stopped(stop),
             ..
         }
-        | ReferenceCodecError::IdentityCopy { cause: stop, .. } => Some(stop),
+        | ReferenceCodecError::IdentityCopy { cause: stop, .. }
+        | ReferenceCodecError::Native {
+            cause: fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
+            ..
+        } => Some(stop),
         ReferenceCodecError::HelperUnavailable { .. }
         | ReferenceCodecError::Normalization { .. }
         | ReferenceCodecError::Universe { .. }

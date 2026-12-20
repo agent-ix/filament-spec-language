@@ -523,6 +523,7 @@ pub const MAX_WINDOW_VALUES: &str = "max_window_values";
 pub fn replay_outcome_wire(
     outcome: &TemporalOutcome,
     mut owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+    w: fsl_foundation::identity_text::WireLimits<'_>,
 ) -> Result<Value, CauseCodecError> {
     let wire = match outcome {
         TemporalOutcome::Holds => TemporalWire::Holds,
@@ -547,9 +548,9 @@ pub fn replay_outcome_wire(
         }
         TemporalOutcome::Incomplete(_) => TemporalWire::Incomplete,
         TemporalOutcome::FamilyIncomplete(cause) => {
-            retained_family_wire(cause, owner.as_deref_mut())?
+            retained_family_wire(cause, owner.as_deref_mut(), w)?
         }
-        TemporalOutcome::FamilyIncompleteShared(cause) => retained_family_wire(cause, owner)?,
+        TemporalOutcome::FamilyIncompleteShared(cause) => retained_family_wire(cause, owner, w)?,
         TemporalOutcome::WindowLimitReached(reached) => TemporalWire::WindowLimitReached {
             limit: MAX_WINDOW_VALUES,
             value: reached.limit.to_string(),
@@ -569,6 +570,7 @@ pub fn replay_outcome_wire(
 pub fn retained_family_wire(
     cause: &fsl_foundation::semantic_incomplete::SemanticIncomplete,
     owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+    w: fsl_foundation::identity_text::WireLimits<'_>,
 ) -> Result<TemporalWire, CauseCodecError> {
     let owner = owner.ok_or(CauseCodecError::OutputAdmissionUnavailable)?;
     for text in [&cause.code, &cause.cause] {
@@ -582,11 +584,11 @@ pub fn retained_family_wire(
     Ok(TemporalWire::FamilyIncomplete {
         code: cause.code.clone(),
         cause: cause.cause.clone(),
-        fields: semantic_incomplete_fields(cause, Some(&mut *owner))?,
+        fields: semantic_incomplete_fields(cause, Some(&mut *owner), w)?,
         occurrence_index: cause.occurrence_index,
         value_path: cause
             .source_value_path()
-            .map(|path| crate::result::runtime_value_path_json(path, Some(owner)))
+            .map(|path| crate::result::runtime_value_path_json(path, Some(owner), &w))
             .transpose()?,
     })
 }
@@ -596,10 +598,13 @@ pub fn retained_family_wire(
 pub fn semantic_incomplete_fields(
     cause: &fsl_foundation::semantic_incomplete::SemanticIncomplete,
     owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+    w: fsl_foundation::identity_text::WireLimits<'_>,
 ) -> Result<Option<Value>, CauseCodecError> {
     use fsl_foundation::semantic_incomplete::IncompleteProjectionState;
     match (cause.projected_fields(), owner) {
-        (_, Some(owner)) => crate::result::incomplete_fields_json(cause, owner),
+        (_, Some(owner)) => {
+            crate::result::incomplete_fields_json(cause, owner, w.bounds, w.storage)
+        }
         // Only an answer that writes nothing is available without an owner.
         (Ok(None), None) => Ok(None),
         (Err(state @ IncompleteProjectionState::Unavailable), None) => {

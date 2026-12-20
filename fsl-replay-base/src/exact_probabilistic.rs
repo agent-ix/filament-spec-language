@@ -30,7 +30,6 @@ impl From<fsl_eval::automaton::QualifiedBoundedError> for ProbabilityWitnessErro
                 limit: ModelCheckLimit::ExactProbMaxAutomatonStates,
                 value: limit,
             },
-            QualifiedBoundedError::Automaton(AutomatonError::Stopped(stop)) => Self::Stopped(stop),
             QualifiedBoundedError::Automaton(AutomatonError::Cancelled(cause)) => {
                 ExactProbabilityGraphError::Cancelled(cause).into()
             }
@@ -175,6 +174,9 @@ pub enum ProbabilityWitnessError {
     },
     /// A bound, deadline or cancellation stopped replay; no verdict.
     Stopped(Box<fsl_foundation::stop_record::StopRecord>),
+    /// The kernel stopped arithmetic outside any execution context; the
+    /// stop is carried as it arose. No verdict.
+    Kernel(Box<filament_exact::Stop>),
 }
 
 impl From<fsl_eval::simulation::ExpansionStop> for ProbabilityWitnessError {
