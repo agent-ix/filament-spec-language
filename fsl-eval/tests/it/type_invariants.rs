@@ -1463,16 +1463,28 @@ fn one_context_is_shared_and_a_stop_ends_the_evaluation() {
     );
     assert_rows_equal(&rows(&evaluate(&documents, &observations)), &all);
 
-    // A bound exceeded at the invocation argument, the last value walked,
-    // keeps exactly the results before it, in order.
-    let mut documents = documents_with(&fixture_f(|_| {}), &order_unit("requote"));
+    // A bound exceeded inside the invariant body over the invocation argument,
+    // the last value walked, keeps exactly the results before it, in order:
+    // the argument itself is within 16 integer bits, its square is not.
+    let squared = fixture_f(|document| {
+        set_clauses(
+            document,
+            "Money",
+            vec![clause(
+                "Money",
+                "NonNegative",
+                "self.amount_minor * self.amount_minor >= 0",
+            )],
+        );
+    });
+    let mut documents = documents_with(&squared, &order_unit("requote"));
     let o1 = order_json("o1", money_json(-5), &[1, -2], Some(-1), vec![]);
     let wide = invoked(
         &mut documents,
         &[o1],
         "i1",
         "requote",
-        json!({"amount": money_json(1 << 40)}),
+        json!({"amount": money_json(1 << 10)}),
     );
     let whole = rows(&evaluate(&documents, &wide));
     let narrow = route::bounds_of(filament_exact::ValueLimits {

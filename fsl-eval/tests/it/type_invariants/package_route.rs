@@ -259,15 +259,26 @@ fn the_package_walk_matches_the_source_walk() {
 #[trace("FR-366-AC-8", "FR-940-AC-65")]
 #[test]
 fn a_stop_ends_the_package_walk_where_it_ends_the_source_walk() {
+    let squared = package_fixture(|document| {
+        set_clauses(
+            document,
+            "Money",
+            vec![clause(
+                "Money",
+                "NonNegative",
+                "self.amount_minor * self.amount_minor >= 0",
+            )],
+        );
+    });
     let documents = with_snapshot(
-        &package_fixture(|_| {}),
+        &squared,
         &[
             plain_order("o1", 1, money_json(-5)),
-            plain_order("o2", 2, money_json(1 << 40)),
+            plain_order("o2", 2, money_json(1 << 10)),
         ],
     );
     let mut owner = invariant_output_owner();
-    // The second value's comparison needs more integer bits than the bound.
+    // The second value is within the bound and its square is not.
     let bounds = route::bounds_of(filament_exact::ValueLimits {
         integer_bits: 16,
         ..route::LIMITS
