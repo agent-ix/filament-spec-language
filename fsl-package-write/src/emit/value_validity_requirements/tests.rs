@@ -2,6 +2,7 @@
 //! Scalar requirement facts survive emission and strict native admission.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use crate::wire_id::WireGraph;
 use filament_contract_model::{
@@ -16,7 +17,7 @@ use crate::CheckedPackage;
 
 const GUARDED: &str = "function Guarded using v(x: Int[0, 9], p: Boolean): Integer pure { if p then x + 1 else x * 2 }";
 
-fn admitted_package(declarations: &str) -> (CheckedPackage, Emission, CheckedPackageV2) {
+fn admitted_package(declarations: &str) -> (CheckedPackage, Arc<Emission>, CheckedPackageV2) {
     let (_, package) = crate::emit::tests::package_from_text(declarations);
     let emission = emit(
         &package,
@@ -31,7 +32,6 @@ fn admitted_package(declarations: &str) -> (CheckedPackage, Emission, CheckedPac
         CheckedPackageV2ReadResult::Admitted(admitted) => admitted,
         failure => panic!("the strict reader admits the scalar records: {failure:?}"),
     };
-    let emission = std::sync::Arc::into_inner(emission).expect("one emission owner");
     (package, emission, *admitted)
 }
 
@@ -39,7 +39,7 @@ fn emitted_records(
     declarations: &str,
 ) -> (
     CheckedPackage,
-    Emission,
+    Arc<Emission>,
     CheckedPackageV2,
     Vec<ValueValidityRecord>,
 ) {
@@ -310,7 +310,7 @@ type AdmittedChain = (u64, Vec<(String, u64, bool)>);
 
 /// The emission of `declarations` and its records as the strict reader admits
 /// them, in ascending order.
-fn admitted_chains(declarations: &str) -> (Emission, Vec<AdmittedChain>) {
+fn admitted_chains(declarations: &str) -> (Arc<Emission>, Vec<AdmittedChain>) {
     let (_, emission, admitted, records) = emitted_records(declarations);
     let nodes = crate::emit::tests::typed_nodes(&emission);
     let mut chains = records

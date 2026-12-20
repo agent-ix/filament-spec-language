@@ -51,7 +51,10 @@ use filament_checked::model::task::{
     SchedulingPolicy, Wcet,
 };
 use filament_checked::model::temporal::TimeSourceKind;
-use filament_exact::{Bounds, Cancel, NodeKey, Origin, PathSegment, Role, Stop, StorageBudget};
+use filament_exact::{
+    Bounds, Cancel, NodeKey, Origin, PathSegment, RankedNode, RankedSegment, Role, Stop,
+    StorageBudget,
+};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -13517,24 +13520,24 @@ fn add_key_operands(
     package: &str,
     operands: &mut BTreeMap<NodeKey, Box<str>>,
     bounds: &Bounds,
-    storage: &StorageBudget,
 ) -> Result<(), Stop> {
     // A preseeded operand can still have unseen descendants. Track expansion
-    // separately from the output map, and retain path order on the heap.
+    // separately from the output map, and retain path order on the heap. Each
+    // operand is a shared handle of the key's own nested node, never a copy.
     let mut expanded = HashSet::new();
-    let mut pending = vec![key.view().path()];
+    let mut pending = vec![key.segments()];
     while let Some(segments) = pending.last_mut() {
+        bounds.poll()?;
         let Some(segment) = segments.next() else {
             pending.pop();
             continue;
         };
-        if let filament_exact::PathSegmentView::Node(view) = segment {
-            let operand = fsl_semantics::check::owned_node_key(view, bounds, storage)?;
+        if let RankedSegment::Child(operand) = segment {
             operands
                 .entry(operand.clone())
                 .or_insert_with(|| package.into());
             if expanded.insert(operand) {
-                pending.push(view.path());
+                pending.push(operand.segments());
             }
         }
     }
@@ -13550,7 +13553,7 @@ fn add_target_body_operands(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<(), EmitRefusal> {
-    add_key_operands(key, preferred_package, operands, bounds, storage)?;
+    add_key_operands(key, preferred_package, operands, bounds)?;
     if let Some((_, node)) = find_component_operand(package, preferred_package, key) {
         let BodyNames {
             dependencies,
@@ -13558,7 +13561,7 @@ fn add_target_body_operands(
             ..
         } = BodyNames::of(node.body())?;
         for dependency in dependencies.into_iter().chain(annotations) {
-            add_key_operands(&dependency, preferred_package, operands, bounds, storage)?;
+            add_key_operands(&dependency, preferred_package, operands, bounds)?;
             operands
                 .entry(dependency)
                 .or_insert_with(|| preferred_package.into());
@@ -13685,19 +13688,13 @@ fn component_operand_local_key(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<NodeKey, EmitRefusal> {
-    use filament_exact::PathSegmentView;
     let path = source_key
-        .view()
-        .path()
-        .map(|segment| {
-            Ok(match segment {
-                PathSegmentView::Text(text) => PathSegment::Text(text.to_owned()),
-                PathSegmentView::Node(nested) => PathSegment::Node(
-                    fsl_semantics::check::owned_node_key(nested, bounds, storage)?,
-                ),
-            })
+        .segments()
+        .map(|segment| match segment {
+            RankedSegment::Leaf { text, .. } => PathSegment::Text(text.to_owned()),
+            RankedSegment::Child(nested) => PathSegment::Node(nested.clone()),
         })
-        .collect::<Result<Vec<_>, Stop>>()?;
+        .collect::<Vec<_>>();
     Ok(fsl_semantics::check::structural_node_key(
         package,
         path,
@@ -13752,7 +13749,7 @@ fn interned_component_operands<'g>(
             continue;
         };
         local.insert(key.clone());
-        add_key_operands(&key, &preferred_package, &mut pending, bounds, storage)?;
+        add_key_operands(&key, &preferred_package, &mut pending, bounds)?;
         let BodyNames {
             dependencies,
             annotations,

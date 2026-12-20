@@ -34,6 +34,43 @@ pub use verification_plan_write::{
 mod reader_tests;
 #[cfg(all(test, feature = "std"))]
 pub(crate) const TEST_PACKAGE_NAME: &str = "pkg";
+/// The two kernel operations the shared `named_population.rs` fixture calls
+/// as `crate::kernel`, under limits no fixture reaches.
+#[cfg(test)]
+pub(crate) mod kernel {
+    use fsl_foundation::selection::ModelSelection;
+    use fsl_semantics::check::{AssemblyRefusal, PackageDeclarations};
+    use fsl_semantics::model::accounting::ModelNormalizationLimits;
+    use fsl_semantics::model::intake::{ModelPackageInput, SelectedModels, UnitIntakeRefusal};
+
+    pub(crate) fn admit_unit(
+        selections: &[ModelSelection],
+        packages: &ModelPackageInput,
+        limits: ModelNormalizationLimits,
+    ) -> Result<SelectedModels, UnitIntakeRefusal> {
+        let (bounds, storage) = crate::emit::tests::execution();
+        fsl_semantics::model::intake::admit_unit(selections, packages, limits, &bounds, &storage)
+    }
+
+    pub(crate) fn assemble(
+        source: fsl_foundation::source::provenance::RawSourceRef,
+        package_name: String,
+        unit: fsl_forms::ParsedUnit,
+        models: SelectedModels,
+        imports: Vec<fsl_semantics::check::AdmittedImport>,
+    ) -> Result<PackageDeclarations, AssemblyRefusal> {
+        let (bounds, storage) = crate::emit::tests::execution();
+        PackageDeclarations::assemble(
+            source,
+            package_name,
+            unit,
+            models,
+            imports,
+            &bounds,
+            &storage,
+        )
+    }
+}
 #[cfg(test)]
 mod heavy_test;
 #[cfg(any(test, feature = "test-support"))]

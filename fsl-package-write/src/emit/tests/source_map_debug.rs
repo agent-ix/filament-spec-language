@@ -444,7 +444,7 @@ fn canonical_record_field_debug_keeps_complete_keys_as_the_body_grows() {
         );
         assert_eq!(text.matches("Node { kind: ").count(), body.len());
         assert_eq!(
-            text.matches("RecordField { declaration: NodeKey(fixture:[\"N\",]:0), name: \"v\" }")
+            text.matches("RecordField { declaration: NodeKey { ordinal: 0, direct_segments: 1 }, name: \"v\" }")
                 .count(),
             depth + 1,
             "each field retains its complete declared identity"

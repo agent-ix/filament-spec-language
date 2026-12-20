@@ -586,7 +586,7 @@ fn key_operands_match_recursive_order_and_preseeded_package_precedence() {
             let seed = BTreeMap::from([(shared.clone(), Box::<str>::from("existing"))]);
             let (mut walked, mut reference) = (seed.clone(), seed);
             for package in ["first", "later"] {
-                super::super::add_key_operands(&root, package, &mut walked, &bounds, &storage)
+                super::super::add_key_operands(&root, package, &mut walked, &bounds)
                     .expect("the operands collect");
                 recursive_key_operands(&root, package, &mut reference);
                 assert_eq!(walked, reference);
@@ -635,7 +635,7 @@ fn key_operands_walk_a_deep_mixed_root_and_release_it_on_a_small_stack() {
         );
         let cloned = root.clone();
         let mut operands = BTreeMap::from([(chain.clone(), Box::<str>::from("existing"))]);
-        super::super::add_key_operands(&root, "component", &mut operands, &bounds, &storage)
+        super::super::add_key_operands(&root, "component", &mut operands, &bounds)
                     .expect("the operands collect");
         assert_eq!(operands.len(), DEPTH + 1);
         assert!(expected.iter().all(|key| operands.contains_key(key)));
@@ -650,7 +650,7 @@ fn key_operands_walk_a_deep_mixed_root_and_release_it_on_a_small_stack() {
         );
         drop(root);
         let mut again = BTreeMap::new();
-        super::super::add_key_operands(&cloned, "surviving-owner", &mut again, &bounds, &storage)
+        super::super::add_key_operands(&cloned, "surviving-owner", &mut again, &bounds)
                     .expect("the operands collect");
         assert_eq!(again.len(), DEPTH + 1);
         assert!(expected.iter().all(|key| again.contains_key(key)));
@@ -679,7 +679,7 @@ fn key_operands_expand_shared_descendants_independently_of_preseeded_entries() {
     }
     let root = operand_key(vec![PathSegment::Node(shared.clone())], 0);
     let mut operands = BTreeMap::from([(shared.clone(), Box::<str>::from("preseeded"))]);
-    super::super::add_key_operands(&root, "component", &mut operands, &bounds, &storage)
+    super::super::add_key_operands(&root, "component", &mut operands, &bounds)
                     .expect("the operands collect");
     assert_eq!(operands.len(), 25);
     assert_eq!(operands.get(&shared).map(AsRef::as_ref), Some("preseeded"));

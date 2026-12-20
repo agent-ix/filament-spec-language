@@ -51,6 +51,14 @@ pub(crate) fn node_key(package: &str, path: Vec<filament_exact::PathSegment>, or
         .expect("an admissible fixture node key")
 }
 
+/// The complete structural spelling of `key`, which `Debug` abbreviates.
+pub(crate) fn key_text(key: &filament_exact::NodeKey) -> String {
+    let (bounds, storage) = execution();
+    key.to_debug_text(&bounds, &storage)
+        .expect("an admissible fixture node key renders")
+        .to_string()
+}
+
 /// The closed type environment of `composites` and `object_types`.
 pub(crate) fn type_environment(
     composites: impl IntoIterator<Item = filament_semantic_value::declaration::CompositeDeclaration>,
@@ -1130,7 +1138,7 @@ fn verified_exports(emission: &Emission) -> BTreeMap<String, String> {
     match read_back(emission) {
         Read::Verified { package, .. } => package
             .exports()
-            .map(|(name, key)| (name.to_owned(), format!("{key:?}")))
+            .map(|(name, key)| (name.to_owned(), key_text(&key)))
             .collect(),
         other => panic!("expected Verified, got {other:?}"),
     }
@@ -1704,7 +1712,7 @@ fn every_emitted_node_has_its_recorded_occurrences() {
         .checker_record()
         .occurrences(&bounds, &storage)
         .expect("the occurrences copy")
-        .map(|(key, origin, _)| (format!("{key:?}"), origin.role().to_string(), origin.ordinal()))
+        .map(|(key, origin, _)| (key_text(&key), origin.role().to_string(), origin.ordinal()))
         .collect();
     let mut literal_expressions = 0;
     let graph = crate::wire_id::WireGraph::of_package_value(&wire, &bounds, &storage).unwrap();
@@ -1716,7 +1724,7 @@ fn every_emitted_node_has_its_recorded_occurrences() {
                 .key_of_value(&node["node_id"], &bounds, &storage)
                 .expect("an emitted node id");
             let key = (
-                format!("{node_key:?}"),
+                key_text(&node_key),
                 occurrence["role"].as_str().unwrap().to_owned(),
                 occurrence["ordinal"].as_u64().unwrap(),
             );

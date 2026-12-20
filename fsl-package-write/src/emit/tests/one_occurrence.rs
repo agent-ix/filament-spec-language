@@ -252,7 +252,7 @@ fn equality_bodied_clause_keeps_all_three_occurrences(operator: BinaryOperator) 
             "claim" | "declaration" | "expression"
         ) {
             sites
-                .entry(format!("{node:?}"))
+                .entry(crate::emit::tests::key_text(&node))
                 .or_default()
                 .push(format!("{}@{location:?}", origin.role().as_str()));
         }

@@ -1664,7 +1664,7 @@ fn a_binding_after_an_emission_emits_the_relation() {
         panic!("an unlocated generated occurrence: {refusal:?}");
     };
     assert_eq!(
-        format!("{node:?}"),
+        crate::emit::tests::key_text(node),
         format!(
             "NodeKey({}:[\"relation\",\"population\",\"{}\",]:0)",
             fixture::PACKAGE,
