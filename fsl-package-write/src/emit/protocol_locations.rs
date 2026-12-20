@@ -21,7 +21,7 @@ use filament_contract_model::{
     term_ordinals, CheckedKeyOrdinal, CheckedNodeId, CheckedOccurrence, CheckedProtocolLocation,
     CheckedProtocolLocationOrigin, CheckedProtocolSemanticLocation,
 };
-use filament_exact::NodeKey;
+use filament_exact::{Bounds, NodeKey, Stop, StorageBudget};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
@@ -54,6 +54,8 @@ pub(super) struct PendingRow<L = CheckedProtocolLocation> {
 pub(super) fn checked_protocol_locations(
     graph: &SourceCheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<CheckedProtocolSemanticLocation>, EmitRefusal> {
     let mut slots = Vec::new();
     let mut roots = HashSet::new();
@@ -89,7 +91,7 @@ pub(super) fn checked_protocol_locations(
         }
     }
     let origins: HashSet<&Origin> = roots.iter().map(|root| &root.origin).collect();
-    let applications = applications_at(graph, &origins);
+    let applications = applications_at(graph, &origins, bounds, storage)?;
     let mut pending = Vec::new();
     for body in slots {
         slot_rows(graph, body, &applications, emitted_node_ids, &mut pending)?;
@@ -352,9 +354,11 @@ fn always_application(node: CheckedNode<'_>) -> bool {
 pub(super) fn applications_at<'g>(
     graph: &'g SourceCheckedGraph,
     origins: &HashSet<&Origin>,
-) -> HashMap<&'g Location, Vec<(NodeKey, filament_exact::Origin)>> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<HashMap<&'g Location, Vec<(NodeKey, filament_exact::Origin)>>, Stop> {
     let mut at: HashMap<&'g Location, Vec<(NodeKey, filament_exact::Origin)>> = HashMap::new();
-    for (key, origin, location) in graph.occurrences() {
+    for (key, origin, location) in graph.occurrences(bounds, storage)? {
         if !occurrence_has_role(
             &origin,
             filament_contract_model::CheckedOccurrenceRole::Expression,
@@ -373,7 +377,7 @@ pub(super) fn applications_at<'g>(
             at.entry(location).or_default().push((key, origin));
         }
     }
-    at
+    Ok(at)
 }
 
 /// Every expression node reachable from the operands of `key`, through

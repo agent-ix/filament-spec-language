@@ -4,6 +4,7 @@
 //! Retain checked induction obligations through the public V2 package route.
 
 use super::*;
+use filament_exact::{Bounds, StorageBudget};
 
 #[implements("FR-1064-AC-10", "FSpec-FR-322-AC-667")]
 pub(super) fn append(
@@ -13,6 +14,8 @@ pub(super) fn append(
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
     sources: &mut BTreeSet<CheckedSourceRef>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(), EmitRefusal> {
     for declaration in graph.inductions() {
         let targets = [
@@ -28,7 +31,7 @@ pub(super) fn append(
             .induction_declaration_region(declaration)
             .filter(|region| region.start() < region.end())
             .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
-        let key = graph.induction_identity(declaration).map_err(encoding)?;
+        let key = graph.induction_identity(declaration, bounds, storage)?;
         let id = node_id(ids, key);
         let [property, base, step, order] = targets.map(|target| node_id(ids, target));
         let body =

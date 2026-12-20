@@ -25,9 +25,11 @@ use filament_contract_model::{
     CheckedNodeId, CheckedNodeTag, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedTerm,
     LiteralKind, TimedModelForm,
 };
-use filament_exact::{Integer, Rational};
-use fsl_package_base::OrderFault;
-use fsl_semantics::check::{clock_part_order, ClockConstraintOrder, ClockStepOrder, SlotMaximum};
+use filament_exact::{Bounds, Integer, Outcome, OrderingOperator, OrderedOperands, Rational, Stop, StorageBudget};
+use fsl_package_base::{EmitRefusal, OrderFault};
+use fsl_semantics::check::{
+    clock_part_order, sort_clock_constraints, ClockConstraintOrder, ClockStepOrder, SlotMaximum,
+};
 use ix_trace_rs::implements;
 
 /// The `timed_model` root's reference aggregates, by binding index.
@@ -35,7 +37,7 @@ const ROOT_AGGREGATES: [usize; 6] = [3, 4, 5, 6, 7, 8];
 
 /// One element of a key, compared element by element. `Close` sorts below
 /// every other element, so a list that is a prefix of another is below it.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Debug)]
 enum Token {
     Close,
     Open,
@@ -47,15 +49,53 @@ enum Token {
 /// The region triple of an order key.
 type Triple<'g> = (&'g str, u64, u64);
 
-/// The graph an order key is read from.
+/// An order key that cannot be built, or the caller's stop.
+#[derive(Debug)]
+pub(crate) enum OrderError {
+    /// The key cannot be built from the graph.
+    Fault(OrderFault),
+    /// The caller's bounds, cancellation or storage stopped the read.
+    Stopped(Stop),
+}
+
+impl From<OrderFault> for OrderError {
+    fn from(fault: OrderFault) -> Self {
+        Self::Fault(fault)
+    }
+}
+
+impl From<Stop> for OrderError {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+impl From<OrderError> for EmitRefusal {
+    fn from(error: OrderError) -> Self {
+        match error {
+            OrderError::Fault(fault) => Self::TimedOrder(fault),
+            OrderError::Stopped(stop) => Self::from(stop),
+        }
+    }
+}
+
+/// The graph an order key is read from, under the caller's bounds and
+/// storage owner.
 struct Graph<'g> {
     nodes: IdMap<'g, &'g CheckedSemanticNodeV2>,
     triples: IdMap<'g, Triple<'g>>,
+    bounds: &'g Bounds,
+    storage: &'g StorageBudget,
 }
 
 impl<'g> Graph<'g> {
     #[implements("FR-356-AC-5", "FSpec-FR-322-AC-260", "FSpec-FR-322-AC-265")]
-    fn new(nodes: &'g [CheckedSemanticNodeV2], source_map: &'g [CheckedSourceMapEntry]) -> Self {
+    fn new(
+        nodes: &'g [CheckedSemanticNodeV2],
+        source_map: &'g [CheckedSourceMapEntry],
+        bounds: &'g Bounds,
+        storage: &'g StorageBudget,
+    ) -> Self {
         let triples = source_map
             .iter()
             .flat_map(|entry| {
@@ -71,6 +111,8 @@ impl<'g> Graph<'g> {
         Self {
             nodes: nodes.iter().map(|node| (&node.node_id, node)).collect(),
             triples,
+            bounds,
+            storage,
         }
     }
 
@@ -84,12 +126,81 @@ impl<'g> Graph<'g> {
         self.triples.get(id).copied().ok_or(OrderFault::Unlocated)
     }
 
+    /// The kernel number `value`.
+    fn number(&self, value: u64) -> Result<Token, Stop> {
+        Ok(Token::Number(Rational::from_parts(
+            &Integer::from(value),
+            &Integer::from(1_u64),
+            self.bounds,
+            self.storage,
+        )?))
+    }
+
+    /// The rank of `term`'s comparison, as a number token.
+    fn comparison(&self, term: &CheckedTerm, key: &mut Vec<Token>) -> Result<(), OrderError> {
+        // The comparisons are declared in their rank.
+        let rank = crate::read::ClockComparison::from_wire(text(term)?)
+            .ok_or(OrderFault::Malformed)? as u64;
+        key.push(self.number(rank)?);
+        Ok(())
+    }
+
+    /// A literal's value: a number as an exact rational, text by its bytes.
+    fn literal_token(
+        &self,
+        kind: LiteralKind,
+        value: &filament_contract_model::CheckedJson,
+    ) -> Result<Token, Stop> {
+        if let Some(flag) = value.as_bool() {
+            return Ok(Token::Boolean(flag));
+        }
+        let spelled = match value.as_str() {
+            Some(text) => text.to_owned(),
+            None => value
+                .number_text()
+                .map_or_else(|| format!("{:?}", value), str::to_owned),
+        };
+        if kind == LiteralKind::Text {
+            return Ok(Token::Text(spelled.into()));
+        }
+        Ok(match self.parse_rational(&spelled)? {
+            Some(number) => Token::Number(number),
+            None => Token::Text(spelled.into()),
+        })
+    }
+
+    #[implements("FSpec-FR-322-AC-265")]
+    fn parse_rational(&self, spelled: &str) -> Result<Option<Rational>, Stop> {
+        fsl_foundation::scalar_wire::rational(spelled, self.bounds, self.storage)
+    }
+
+    /// The rational literal `term` holds.
+    fn rational(&self, term: &CheckedTerm) -> Result<Rational, OrderError> {
+        match term {
+            CheckedTerm::Literal { value, .. } => {
+                let spelled = value
+                    .as_str()
+                    .or_else(|| value.number_text())
+                    .ok_or(OrderFault::Malformed)?;
+                Ok(self
+                    .parse_rational(spelled)?
+                    .ok_or(OrderFault::Malformed)?)
+            }
+            _ => Err(OrderFault::Malformed.into()),
+        }
+    }
+
     /// The order of `left` before `right`: by region triple, then by the
     /// member key.
     #[implements("FSpec-FR-322-AC-260", "FSpec-FR-322-AC-265")]
-    fn compare(&self, left: &CheckedNodeId, right: &CheckedNodeId) -> Result<Ordering, OrderFault> {
+    fn compare(&self, left: &CheckedNodeId, right: &CheckedNodeId) -> Result<Ordering, OrderError> {
         match self.triple(left)?.cmp(&self.triple(right)?) {
-            Ordering::Equal => Ok(self.member_key(left)?.cmp(&self.member_key(right)?)),
+            Ordering::Equal => Ok(compare_keys(
+                &self.member_key(left)?,
+                &self.member_key(right)?,
+                self.bounds,
+                self.storage,
+            )?),
             other => Ok(other),
         }
     }
@@ -99,7 +210,7 @@ impl<'g> Graph<'g> {
     // conformance_the_aggregate_order_vectors_replay.
     #[ix_trace_rs::string_edge]
     #[implements("FSpec-FR-322-AC-265")]
-    fn member_key(&self, id: &CheckedNodeId) -> Result<Vec<Token>, OrderFault> {
+    fn member_key(&self, id: &CheckedNodeId) -> Result<Vec<Token>, OrderError> {
         let node = self.node(id)?;
         let form = TimedModelForm::from_wire(&node.semantic_form).ok_or(OrderFault::Malformed)?;
         let body = &node.body;
@@ -108,27 +219,27 @@ impl<'g> Graph<'g> {
             TimedModelForm::Place => self.path_key(binding(body, "path")?, &mut key)?,
             TimedModelForm::Constraint => match text(binding(body, "kind")?)? {
                 "place" => {
-                    key.push(number(0));
+                    key.push(self.number(0)?);
                     self.place_path(binding(body, "place")?, &mut key)?;
                     self.term(binding(body, "owner")?, &mut key)?;
                     self.term(binding(body, "slots")?, &mut key)?;
-                    comparison(binding(body, "comparison")?, &mut key)?;
-                    key.push(Token::Number(rational(binding(body, "bound")?)?));
+                    self.comparison(binding(body, "comparison")?, &mut key)?;
+                    key.push(Token::Number(self.rational(binding(body, "bound")?)?));
                 }
                 "parameter" => {
-                    key.push(number(1));
+                    key.push(self.number(1)?);
                     key.push(Token::Text(
                         self.operation_name(binding(body, "operation")?)?,
                     ));
                     key.push(Token::Text(text(binding(body, "parameter")?)?.into()));
-                    comparison(binding(body, "comparison")?, &mut key)?;
-                    key.push(Token::Number(rational(binding(body, "bound")?)?));
+                    self.comparison(binding(body, "comparison")?, &mut key)?;
+                    key.push(Token::Number(self.rational(binding(body, "bound")?)?));
                 }
-                _ => return Err(OrderFault::Malformed),
+                _ => return Err(OrderFault::Malformed.into()),
             },
             TimedModelForm::Reset => match text(binding(body, "kind")?)? {
                 "place" => {
-                    key.push(number(0));
+                    key.push(self.number(0)?);
                     self.place_path(binding(body, "place")?, &mut key)?;
                     key.push(Token::Text(
                         self.operation_name(binding(body, "operation")?)?,
@@ -137,17 +248,17 @@ impl<'g> Graph<'g> {
                     self.term(binding(body, "binders")?, &mut key)?;
                     self.term(binding(body, "owner")?, &mut key)?;
                     self.term(binding(body, "slots")?, &mut key)?;
-                    key.push(Token::Number(rational(binding(body, "value")?)?));
+                    key.push(Token::Number(self.rational(binding(body, "value")?)?));
                 }
                 "parameter" => {
-                    key.push(number(1));
+                    key.push(self.number(1)?);
                     key.push(Token::Text(
                         self.operation_name(binding(body, "operation")?)?,
                     ));
                     key.push(Token::Text(text(binding(body, "parameter")?)?.into()));
-                    key.push(Token::Number(rational(binding(body, "value")?)?));
+                    key.push(Token::Number(self.rational(binding(body, "value")?)?));
                 }
-                _ => return Err(OrderFault::Malformed),
+                _ => return Err(OrderFault::Malformed.into()),
             },
             TimedModelForm::Invariant => {
                 key.push(Token::Open);
@@ -170,7 +281,7 @@ impl<'g> Graph<'g> {
                     key.push(Token::Text(text(name)?.into()));
                 }
             }
-            TimedModelForm::Model | TimedModelForm::Source => return Err(OrderFault::Malformed),
+            TimedModelForm::Model | TimedModelForm::Source => return Err(OrderFault::Malformed.into()),
         }
         Ok(key)
     }
@@ -180,35 +291,35 @@ impl<'g> Graph<'g> {
     /// A constraint of a `clock_predicate` part shares its owner and holds no
     /// slot, so neither is read.
     #[implements("FR-254-AC-14")]
-    fn constraint_order(&self, id: &CheckedNodeId) -> Result<ClockConstraintOrder, OrderFault> {
+    fn constraint_order(&self, id: &CheckedNodeId) -> Result<ClockConstraintOrder, OrderError> {
         let node = self.node(id)?;
         if TimedModelForm::from_wire(&node.semantic_form) != Some(TimedModelForm::Constraint) {
-            return Err(OrderFault::Malformed);
+            return Err(OrderFault::Malformed.into());
         }
         let body = &node.body;
         if text(binding(body, "kind")?)? != "place" {
-            return Err(OrderFault::Malformed);
+            return Err(OrderFault::Malformed.into());
         }
         let place = self.node(target(binding(body, "place")?)?)?;
         let mut path = Vec::new();
         for step in members_of(binding(&place.body, "path")?)? {
             path.push(match text(binding(step, "kind")?)? {
                 "field" => ClockStepOrder::Field(text(binding(step, "name")?)?.into()),
-                "tuple" => ClockStepOrder::Tuple(rational(binding(step, "index")?)?),
+                "tuple" => ClockStepOrder::Tuple(self.rational(binding(step, "index")?)?),
                 "union" => ClockStepOrder::Union(text(binding(step, "case")?)?.into()),
                 "slot" => {
                     let maximum = binding(step, "maximum")?;
                     ClockStepOrder::Slot {
                         collection: text(binding(step, "collection")?)?.into(),
-                        minimum: rational(binding(step, "minimum")?)?,
+                        minimum: self.rational(binding(step, "minimum")?)?,
                         maximum: if text(maximum).is_ok_and(|word| word == "unbounded") {
                             SlotMaximum::Unbounded
                         } else {
-                            SlotMaximum::Bounded(rational(maximum)?)
+                            SlotMaximum::Bounded(self.rational(maximum)?)
                         },
                     }
                 }
-                _ => return Err(OrderFault::Malformed),
+                _ => return Err(OrderFault::Malformed.into()),
             });
         }
         let rank = crate::read::ClockComparison::from_wire(text(binding(body, "comparison")?)?)
@@ -216,12 +327,12 @@ impl<'g> Graph<'g> {
         Ok(ClockConstraintOrder::new(
             path,
             rank,
-            rational(binding(body, "bound")?)?,
+            self.rational(binding(body, "bound")?)?,
         ))
     }
 
     /// The place path key of the `clock_place` `reference` names.
-    fn place_path(&self, reference: &CheckedTerm, key: &mut Vec<Token>) -> Result<(), OrderFault> {
+    fn place_path(&self, reference: &CheckedTerm, key: &mut Vec<Token>) -> Result<(), OrderError> {
         let place = self.node(target(reference)?)?;
         self.path_key(binding(&place.body, "path")?, key)
     }
@@ -233,36 +344,36 @@ impl<'g> Graph<'g> {
     // Intake proof: conformance_the_clause_member_key_vectors_replay and
     // conformance_the_aggregate_order_vectors_replay.
     #[ix_trace_rs::string_edge]
-    fn path_key(&self, path: &CheckedTerm, key: &mut Vec<Token>) -> Result<(), OrderFault> {
+    fn path_key(&self, path: &CheckedTerm, key: &mut Vec<Token>) -> Result<(), OrderError> {
         key.push(Token::Open);
         for step in members_of(path)? {
             key.push(Token::Open);
             match text(binding(step, "kind")?)? {
                 "field" => {
-                    key.push(number(0));
+                    key.push(self.number(0)?);
                     key.push(Token::Text(text(binding(step, "name")?)?.into()));
                 }
                 "tuple" => {
-                    key.push(number(1));
-                    key.push(Token::Number(rational(binding(step, "index")?)?));
+                    key.push(self.number(1)?);
+                    key.push(Token::Number(self.rational(binding(step, "index")?)?));
                 }
                 "union" => {
-                    key.push(number(2));
+                    key.push(self.number(2)?);
                     key.push(Token::Text(text(binding(step, "case")?)?.into()));
                 }
                 "slot" => {
-                    key.push(number(3));
+                    key.push(self.number(3)?);
                     key.push(Token::Text(text(binding(step, "collection")?)?.into()));
-                    key.push(Token::Number(rational(binding(step, "minimum")?)?));
+                    key.push(Token::Number(self.rational(binding(step, "minimum")?)?));
                     let maximum = binding(step, "maximum")?;
                     if text(maximum).is_ok_and(|word| word == "unbounded") {
-                        key.push(number(1));
+                        key.push(self.number(1)?);
                     } else {
-                        key.push(number(0));
-                        key.push(Token::Number(rational(maximum)?));
+                        key.push(self.number(0)?);
+                        key.push(Token::Number(self.rational(maximum)?));
                     }
                 }
-                _ => return Err(OrderFault::Malformed),
+                _ => return Err(OrderFault::Malformed.into()),
             }
             key.push(Token::Close);
         }
@@ -303,7 +414,7 @@ impl<'g> Graph<'g> {
     /// still being keyed is a cycle: its key has no end, so it is
     /// `Malformed`.
     #[implements("FSpec-FR-322-AC-260", "FSpec-FR-322-AC-265")]
-    fn term(&self, term: &CheckedTerm, key: &mut Vec<Token>) -> Result<(), OrderFault> {
+    fn term(&self, term: &CheckedTerm, key: &mut Vec<Token>) -> Result<(), OrderError> {
         /// One pending step: key a term, close a list, or leave a node.
         enum Step<'t> {
             Term(&'t CheckedTerm),
@@ -328,7 +439,7 @@ impl<'g> Graph<'g> {
                 CheckedTerm::Reference { target } => {
                     let node = self.node(target)?;
                     if !active.insert(target) {
-                        return Err(OrderFault::Malformed);
+                        return Err(OrderFault::Malformed.into());
                     }
                     key.push(Token::Open);
                     key.push(Token::Text(node.semantic_form.as_ref().into()));
@@ -340,7 +451,7 @@ impl<'g> Graph<'g> {
                     value_kind, value, ..
                 } => {
                     key.push(Token::Text(value_kind.as_wire().into()));
-                    key.push(literal_token(*value_kind, value));
+                    key.push(self.literal_token(*value_kind, value)?);
                 }
                 CheckedTerm::Aggregate { members, .. } => {
                     key.push(Token::Open);
@@ -380,7 +491,7 @@ impl<'g> Graph<'g> {
                 | CheckedTerm::ComponentComposition { .. }
                 | CheckedTerm::ExtensionForm { .. }
                 | CheckedTerm::ModelCorrespondence { .. }
-                | CheckedTerm::NominalBody(_) => return Err(OrderFault::Malformed),
+                | CheckedTerm::NominalBody(_) => return Err(OrderFault::Malformed.into()),
             }
         }
         Ok(())
@@ -451,8 +562,10 @@ fn aggregates(nodes: &[CheckedSemanticNodeV2]) -> Vec<(usize, String, usize, Vec
 pub(crate) fn first_out_of_order(
     nodes: &[CheckedSemanticNodeV2],
     source_map: &[CheckedSourceMapEntry],
-) -> Result<Option<String>, OrderFault> {
-    let graph = Graph::new(nodes, source_map);
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<String>, OrderError> {
+    let graph = Graph::new(nodes, source_map, bounds, storage);
     for (index, pointer, first, list) in aggregates(nodes) {
         for (at, pair) in list.windows(2).enumerate() {
             if graph.compare(pair[0], pair[1])? != Ordering::Less {
@@ -484,10 +597,12 @@ pub(crate) type ClockPredicateOrder = Vec<(usize, Vec<Vec<CheckedNodeId>>)>;
 pub(crate) fn order_clock_predicates(
     nodes: &mut [CheckedSemanticNodeV2],
     source_map: &[CheckedSourceMapEntry],
-) -> Result<ClockPredicateOrder, OrderFault> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ClockPredicateOrder, OrderError> {
     let mut settled: ClockPredicateOrder = Vec::new();
     {
-        let graph = Graph::new(nodes, source_map);
+        let graph = Graph::new(nodes, source_map, bounds, storage);
         for (index, node) in nodes.iter().enumerate() {
             if CheckedNodeTag::from_wire(&node.node_tag) != Some(CheckedNodeTag::Expression)
                 || node.semantic_form.as_ref() != CLOCK_PREDICATE
@@ -504,9 +619,11 @@ pub(crate) fn order_clock_predicates(
                     let id = target(constraint)?;
                     keyed.push((graph.constraint_order(id)?, id.clone()));
                 }
-                keyed.sort_by(|(left, _), (right, _)| left.cmp(right));
-                if keyed.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-                    return Err(OrderFault::EqualKeys);
+                sort_clock_constraints(&mut keyed, bounds, storage)?;
+                for pair in keyed.windows(2) {
+                    if pair[0].0.compare(&pair[1].0, bounds, storage)?.is_eq() {
+                        return Err(OrderFault::EqualKeys.into());
+                    }
                 }
                 let predicate = target(bound_value(first)?)?.clone();
                 parts.push(
@@ -523,7 +640,7 @@ pub(crate) fn order_clock_predicates(
                 .windows(2)
                 .any(|pair| order(&pair[0], &pair[1]) != Ordering::Less)
             {
-                return Err(OrderFault::EqualKeys);
+                return Err(OrderFault::EqualKeys.into());
             }
             settled.push((index, parts));
         }
@@ -534,12 +651,12 @@ pub(crate) fn order_clock_predicates(
             .ok_or(OrderFault::Malformed)?;
         for (part, ids) in list.iter_mut().zip(parts) {
             let CheckedTerm::Aggregate { members, .. } = part else {
-                return Err(OrderFault::Malformed);
+                return Err(OrderFault::Malformed.into());
             };
             let (first, rest) = members.split_first_mut().ok_or(OrderFault::Malformed)?;
             let (predicate, constraints) = ids.split_first().ok_or(OrderFault::Malformed)?;
             let CheckedTerm::Binding { value, .. } = first else {
-                return Err(OrderFault::Malformed);
+                return Err(OrderFault::Malformed.into());
             };
             **value = CheckedTerm::reference(predicate.clone());
             for (member, id) in rest.iter_mut().zip(constraints) {
@@ -569,10 +686,12 @@ const CLOCK_PREDICATE: &str = "clock_predicate";
 pub(crate) fn order_timed_aggregates(
     nodes: &mut [CheckedSemanticNodeV2],
     source_map: &[CheckedSourceMapEntry],
-) -> Result<bool, OrderFault> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, OrderError> {
     let mut orders: Vec<(usize, String, usize, Vec<CheckedNodeId>)> = Vec::new();
     {
-        let graph = Graph::new(nodes, source_map);
+        let graph = Graph::new(nodes, source_map, bounds, storage);
         for (index, pointer, first, list) in aggregates(nodes) {
             let mut sorted: Vec<&CheckedNodeId> = list.clone();
             let mut fault = None;
@@ -588,7 +707,7 @@ pub(crate) fn order_timed_aggregates(
             }
             for pair in sorted.windows(2) {
                 if graph.compare(pair[0], pair[1])? != Ordering::Less {
-                    return Err(OrderFault::EqualKeys);
+                    return Err(OrderFault::EqualKeys.into());
                 }
             }
             if sorted != list {
@@ -599,7 +718,7 @@ pub(crate) fn order_timed_aggregates(
     let moved = !orders.is_empty();
     for (index, pointer, first, sorted) in orders {
         let Some(node) = nodes.get_mut(index) else {
-            return Err(OrderFault::Malformed);
+            return Err(OrderFault::Malformed.into());
         };
         let list = aggregate_at(&mut node.body, &pointer).ok_or(OrderFault::Malformed)?;
         let ordered = list
@@ -631,49 +750,71 @@ fn aggregate_at<'t>(body: &'t mut CheckedTerm, pointer: &str) -> Option<&'t mut 
     None
 }
 
-fn number(value: u64) -> Token {
-    Token::Number(Rational::from_integer(Integer::from(value)))
-}
-
-fn comparison(term: &CheckedTerm, key: &mut Vec<Token>) -> Result<(), OrderFault> {
-    // The comparisons are declared in their rank.
-    let rank =
-        crate::read::ClockComparison::from_wire(text(term)?).ok_or(OrderFault::Malformed)? as u64;
-    key.push(number(rank));
-    Ok(())
-}
-
-/// A literal's value: a number as an exact rational, text by its bytes.
-fn literal_token(kind: LiteralKind, value: &filament_contract_model::CheckedJson) -> Token {
-    if let Some(flag) = value.as_bool() {
-        return Token::Boolean(flag);
-    }
-    let spelled = match value.as_str() {
-        Some(text) => text.to_owned(),
-        None => value
-            .number_text()
-            .map_or_else(|| format!("{:?}", value), str::to_owned),
+/// The order of two numbers under the caller's bounds and storage.
+fn rational_order(
+    left: &Rational,
+    right: &Rational,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Ordering, Stop> {
+    let less = |left: &Rational, right: &Rational| {
+        match filament_exact::order_numbers(
+            OrderingOperator::Less,
+            OrderedOperands::Rationals(left, right),
+            bounds,
+            storage,
+        ) {
+            Outcome::Completed(less) => Ok(less),
+            Outcome::Stopped(stop) => Err(stop),
+        }
     };
-    match kind {
-        LiteralKind::Text => Token::Text(spelled.into()),
-        _ => parse_rational(&spelled).map_or_else(|| Token::Text(spelled.into()), Token::Number),
+    Ok(if less(left, right)? {
+        Ordering::Less
+    } else if less(right, left)? {
+        Ordering::Greater
+    } else {
+        Ordering::Equal
+    })
+}
+
+/// The order of two key elements: `Close`, `Open`, numbers, text, flags.
+fn compare_tokens(
+    left: &Token,
+    right: &Token,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Ordering, Stop> {
+    let rank = |token: &Token| match token {
+        Token::Close => 0_u8,
+        Token::Open => 1,
+        Token::Number(_) => 2,
+        Token::Text(_) => 3,
+        Token::Boolean(_) => 4,
+    };
+    match (left, right) {
+        (Token::Number(left), Token::Number(right)) => {
+            rational_order(left, right, bounds, storage)
+        }
+        (Token::Text(left), Token::Text(right)) => Ok(left.cmp(right)),
+        (Token::Boolean(left), Token::Boolean(right)) => Ok(left.cmp(right)),
+        _ => Ok(rank(left).cmp(&rank(right))),
     }
 }
 
-#[implements("FSpec-FR-322-AC-265")]
-fn parse_rational(spelled: &str) -> Option<Rational> {
-    fsl_foundation::scalar_wire::rational(spelled)
-}
-
-fn rational(term: &CheckedTerm) -> Result<Rational, OrderFault> {
-    match term {
-        CheckedTerm::Literal { value, .. } => value
-            .as_str()
-            .or_else(|| value.number_text())
-            .and_then(parse_rational)
-            .ok_or(OrderFault::Malformed),
-        _ => Err(OrderFault::Malformed),
+/// The order of two keys element by element, a prefix first.
+fn compare_keys(
+    left: &[Token],
+    right: &[Token],
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Ordering, Stop> {
+    for (left, right) in left.iter().zip(right) {
+        let order = compare_tokens(left, right, bounds, storage)?;
+        if order.is_ne() {
+            return Ok(order);
+        }
     }
+    Ok(left.len().cmp(&right.len()))
 }
 
 fn members_of(term: &CheckedTerm) -> Result<&[CheckedTerm], OrderFault> {

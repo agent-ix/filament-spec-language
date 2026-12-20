@@ -9,7 +9,7 @@ use filament_contract_model::{
     CheckedOccurrenceRole, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRegion,
     CheckedTerm, LiteralKind,
 };
-use filament_exact::EffectiveId;
+use filament_exact::{Bounds, EffectiveId, StorageBudget};
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::view_declarations::DeclarationRef;
@@ -38,6 +38,8 @@ pub(super) fn append<'a>(
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
     meter: &mut OutputMeter,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<
     Vec<(
         filament_exact::NodeKey,
@@ -79,13 +81,19 @@ pub(super) fn append<'a>(
     };
     let text_type = node_id(
         ids,
-        fsl_semantics::check::builtin_text_type_key(graph.checked().package_name())
-            .map_err(encoding)?,
+        fsl_semantics::check::builtin_text_type_key(
+            graph.checked().package_name(),
+            bounds,
+            storage,
+        )?,
     );
     let integer_type = node_id(
         ids,
-        fsl_semantics::check::builtin_integer_type_key(graph.checked().package_name())
-            .map_err(encoding)?,
+        fsl_semantics::check::builtin_integer_type_key(
+            graph.checked().package_name(),
+            bounds,
+            storage,
+        )?,
     );
     push_scalar_type(nodes, source_map, &text_type, "text", first_region);
     push_scalar_type(nodes, source_map, &integer_type, "integer", first_region);
@@ -115,7 +123,7 @@ pub(super) fn append<'a>(
         let key = graph
             .model_correspondence_key(index)
             .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?
-            .map_err(encoding)?
+            .map_err(|stop| EmitRefusal::from(stop.clone()))?
             .clone();
         let id = node_id(ids, key.clone());
         let occurrence = CheckedOccurrence {
@@ -202,21 +210,16 @@ fn visit_optional_effective_id<E>(
     identity: Option<&EffectiveId>,
     visit: &mut impl FnMut(LiteralKind, &str) -> Result<(), E>,
 ) -> Result<(), E> {
-    let mut chain = Vec::new();
-    let mut current = identity.cloned();
-    while let Some(value) = current {
-        current = value.owner_effective_type().clone();
-        chain.push(value);
-    }
+    let chain = identity.map_or(&[][..], EffectiveId::owner_chain);
     if chain.is_empty() {
         visit(LiteralKind::Text, "none")?;
     } else {
-        for _ in &chain {
+        for _ in chain {
             visit(LiteralKind::Text, "some")?;
         }
         visit(LiteralKind::Text, "none")?;
-        for value in chain.iter().rev() {
-            visit_original_pair(value.original().package(), value.original().node(), visit)?;
+        for original in chain {
+            visit_original_pair(original.package(), original.node(), visit)?;
         }
     }
     Ok(())

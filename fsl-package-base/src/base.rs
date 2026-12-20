@@ -1614,6 +1614,27 @@ impl TemporalBindingRows {
 }
 
 impl EqualityProducerEmissionRow {
+    /// This row copied under the caller's bounds and live storage owner.
+    ///
+    /// # Errors
+    ///
+    /// The [`filament_exact::Stop`] of a copy.
+    pub fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self {
+            application: self.application.clone(),
+            checked_node: self.checked_node.clone(),
+            occurrence: self.occurrence.clone(),
+            location: self.location.clone(),
+            source_map_entry: self.source_map_entry.clone(),
+            producer_identity: self.producer_identity.checked_copy(bounds, storage)?,
+            producer_data: self.producer_data.checked_copy(bounds, storage)?,
+        })
+    }
+
     /// The exact FSL application key retained during lowering.
     pub fn application(&self) -> &NodeKey {
         &self.application
