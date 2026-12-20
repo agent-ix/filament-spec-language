@@ -9392,7 +9392,6 @@ fn retain_refused_graph(
         wire,
         final_unavailable,
         nodes,
-        cancel,
         use_budget,
     );
     let (work, storage) = use_budget.consumed();
