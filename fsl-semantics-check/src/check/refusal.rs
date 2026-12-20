@@ -3066,6 +3066,10 @@ impl TryFrom<Setting> for CheckingLimitKind {
             | Setting::ZoneCheckMaxCheckWork
             | Setting::TaskProductMaxWork
             | Setting::AnalysisRetainedBytes
+            | Setting::StorageCheckerBytes
+            | Setting::StorageCacheBytes
+            | Setting::StorageSessionBytes
+            | Setting::StorageBuilderBytes
             | Setting::CertificateCheckMaxCertificateEdges
             | Setting::CertificateCheckMaxCertificateBytes
             | Setting::CertificateCheckMaxWorkingBytes
