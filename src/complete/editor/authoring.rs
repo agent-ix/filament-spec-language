@@ -10,7 +10,7 @@ use fsl_foundation::{
 };
 use fsl_replay::spine::{DependencyInput, PreparedPositionInputs, StateClauseExecutionPoints};
 use fsl_replay::{CallerLimits, CompileRequest};
-use fsl_replay_base::limits::{AccountingLimits, CallerLimitsExt};
+use fsl_replay_base::limits::{default_value_limits, CallerLimitsExt};
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
 
@@ -108,7 +108,7 @@ impl AuthoringDocument {
         });
         let mut limits = CallerLimits::for_request(
             &compile.limits,
-            AccountingLimits::default().0,
+            default_value_limits(),
             compile.replay_limits,
         );
         // Compilation does not format; this operation also consumes the owner's
