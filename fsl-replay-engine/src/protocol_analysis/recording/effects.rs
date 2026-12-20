@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-895 duplicate effects on one exact occurrence.
 
-use super::inputs::{NativeFunds, RecordingFunds};
+use super::inputs::RecordingFunds;
 use super::{
     causal_prefix::{causal_extension, causal_graph, causal_storage},
     observation_subject, CheckedProtocol, ObservationKind, Occurrence, PublicationKey,
     RecordingCause, RecordingDocument, RecordingEffectOccurrence, RecordingFact,
     RecordingObligation, RecordingObligationId, RecordingRefusal, RecordingVerdict, Subject,
 };
-use filament_contract_model::NativeJoinChargeKind::{self as Charge, Work};
 use ix_trace_rs::implements;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -64,37 +63,36 @@ fn effect_extension(
         |visit| {
             for order in document.local_order.values() {
                 for pair in order.windows(2) {
-                    visit(pair[0], pair[1])?;
+                    visit(Some((pair[0], pair[1])))?;
                 }
             }
             for pair in &document.correlations {
-                visit(pair.send, pair.receive)?;
+                visit(Some((pair.send, pair.receive)))?;
             }
             Ok(())
         },
-        &mut |kind, amount| charge(kind, amount),
+        funds,
     )?;
-    let mut positions = causal_storage::<usize>(members.len(), &mut |kind, n| charge(kind, n))?;
+    let mut positions = causal_storage::<usize>(members.len(), funds)?;
     positions.extend(members.keys().copied());
-    let mut stack = causal_storage::<usize>(outgoing.len(), &mut |kind, n| charge(kind, n))?;
-    let meter = std::cell::RefCell::new(funds);
+    let mut stack = causal_storage::<usize>(outgoing.len(), funds)?;
     let (mut extension, _) = causal_extension(
         positions.len(),
         |visit| {
             for (source, &start) in positions.iter().enumerate() {
-                meter.borrow_mut().poll()?;
+                visit(None)?;
                 seen.fill(false);
                 stack.push(start);
                 while let Some(current) = stack.pop() {
                     for &target in &outgoing[current] {
-                        meter.borrow_mut().poll()?;
+                        visit(None)?;
                         if std::mem::replace(&mut seen[target], true) {
                             continue;
                         }
                         // The projected graph supplies the remainder of a path
                         // from the next representative onwards.
                         if let Ok(next) = positions.binary_search(&target) {
-                            visit(source, next)?;
+                            visit(Some((source, next)))?;
                         } else {
                             stack.push(target);
                         }
@@ -104,7 +102,7 @@ fn effect_extension(
             Ok(())
         },
         |left, right| members[&positions[left]] < members[&positions[right]],
-        &mut |kind, amount| meter.borrow_mut()(kind, amount),
+        funds,
     )?;
     for index in &mut extension {
         *index = positions[*index];

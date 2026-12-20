@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-243's integer-clock reading of a timed state graph.
 
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Integer, Rational, Stop};
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval::context::EvalContext;
+use fsl_eval::simulation::model::ModelKeyError;
 use fsl_eval::simulation::model::{
     ClockValuation, TimedState, TimedStop, TimedSystem, UndecidedReading,
 };
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::simulation::{StateKey, StateKeyMap};
 use ix_trace_rs::implements;
-use num_bigint::BigInt;
-use num_integer::Integer as _;
+
+use crate::exact_numbers::Numbers;
 
 /// A limit that stopped integer-clock graph expansion.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DigitalGraphLimit {
     /// The original native construction failed physically, rather than reaching a limit.
     NativeConstruction(fsl_eval::simulation::ExpansionStop),
@@ -23,8 +25,11 @@ pub enum DigitalGraphLimit {
     Transitions(u64),
     /// Maximum live clocks.
     Clocks(u64),
-    /// Caller cancellation.
-    Cancelled,
+    /// The kernel stopped the exploration under the caller's bounds:
+    /// cancellation, a value limit or a storage limit.
+    Stopped(Stop),
+    /// A state identity could not be encoded.
+    StateKey(ModelKeyError),
     /// A state's protocol expression (a join predicate) or step guard that is
     /// not a data contract has no value (ADR-018 UE-6): no graph is built
     /// past it. A data-contract guard with no value is recorded in the
@@ -45,7 +50,7 @@ pub struct DigitalGraphEdge {
 
 /// The finite timed graph over whole clock units, with clocks capped one unit
 /// above the largest model constant.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct DigitalStateGraph {
     /// The timed states in discovery order.
     pub nodes: Vec<TimedState>,
@@ -87,14 +92,14 @@ pub fn explore_digital_state_graph(
     timed: &TimedSystem<'_, '_>,
     max_states: u64,
     max_transitions: u64,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<DigitalStateGraph, DigitalGraphLimit> {
     let mut indices = StateKeyMap::<usize>::default();
     explore_digital_state_graph_with(
         timed,
         max_states,
         max_transitions,
-        cancel,
+        ctx,
         |key, index, fits| {
             let existing = indices.get(&key).copied();
             if existing.is_none() && fits {
@@ -113,54 +118,43 @@ pub fn explore_digital_state_graph_with<E: From<DigitalGraphLimit>>(
     timed: &TimedSystem<'_, '_>,
     max_states: u64,
     max_transitions: u64,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
     mut discover: impl FnMut(StateKey, usize, bool) -> Result<Option<usize>, E>,
 ) -> Result<DigitalStateGraph, E> {
-    let (unit, cap) = grid(timed);
-    let mut graph = DigitalStateGraph {
-        nodes: Vec::new(),
-        edges: Vec::new(),
-        initials: Vec::new(),
-        undefined: Vec::new(),
-        unit: unit.clone(),
-    };
+    let (unit, cap) = grid(timed, ctx).map_err(DigitalGraphLimit::Stopped)?;
+    let mut nodes = Vec::new();
+    let mut edges = Vec::new();
+    let mut initials = Vec::new();
+    let mut undefined = Vec::new();
     for initial in timed
-        .initial()
+        .initial(ctx)
         .map_err(DigitalGraphLimit::NativeConstruction)?
     {
-        let state = capped(initial, &cap);
-        let index = insert_state(timed, state, max_states, &mut graph, &mut discover)?;
-        graph.initials.push(index);
+        let state = capped(initial, &cap, ctx).map_err(DigitalGraphLimit::Stopped)?;
+        let index = insert_state(timed, state, max_states, ctx, &mut nodes, &mut discover)?;
+        initials.push(index);
     }
     // Nodes are append-only in FIFO discovery order.
     let mut cursor = 0;
-    while cursor < graph.nodes.len() {
+    while cursor < nodes.len() {
         let from = cursor;
         cursor += 1;
-        if cancel.poll() {
-            return Err(DigitalGraphLimit::Cancelled.into());
-        }
-        let state = graph.nodes[from].clone();
+        ctx.bounds().poll().map_err(DigitalGraphLimit::Stopped)?;
+        let state: TimedState = nodes[from].clone();
         if let Some(next) = timed
-            .delay(&state, &unit)
+            .delay(&state, &unit, ctx)
             .map_err(|stop| limit_from_stop(stop, max_states))?
         {
-            let next = capped(next, &cap);
-            if timed
-                .state_key(&next)
-                .map_err(|_| DigitalGraphLimit::States(max_states))?
-                != timed
-                    .state_key(&state)
-                    .map_err(|_| DigitalGraphLimit::States(max_states))?
-            {
-                let to = insert_state(timed, next, max_states, &mut graph, &mut discover)?;
-                insert_edge(from, to, None, max_transitions, &mut graph.edges)?;
+            let next = capped(next, &cap, ctx).map_err(DigitalGraphLimit::Stopped)?;
+            if state_key(timed, &next, ctx)? != state_key(timed, &state, ctx)? {
+                let to = insert_state(timed, next, max_states, ctx, &mut nodes, &mut discover)?;
+                insert_edge(from, to, None, max_transitions, &mut edges)?;
             }
         }
-        let steps = match timed.steps(&state) {
+        let steps = match timed.steps(&state, ctx) {
             Ok(steps) => steps,
             Err(TimedStop::Undecided(reading)) if reading.cause.is_some() => {
-                graph.undefined.push(DigitalGraphUndefined {
+                undefined.push(DigitalGraphUndefined {
                     node: from,
                     reading: *reading,
                 });
@@ -168,62 +162,92 @@ pub fn explore_digital_state_graph_with<E: From<DigitalGraphLimit>>(
             }
             Err(stop) => return Err(limit_from_stop(stop, max_states).into()),
         };
-        if !graph
-            .undefined
-            .iter()
-            .any(|undefined| undefined.node == from)
-        {
-            let system = timed.system();
-            if let Ok(expansion) = system.successors(state.discrete()) {
-                if let Ok(fsl_eval::simulation::model::TerminalClass::Undefined { model, cause }) =
-                    system.terminal_class(state.discrete(), !expansion.successors.is_empty())
-                {
-                    graph.undefined.push(DigitalGraphUndefined {
-                        node: from,
-                        reading: UndecidedReading {
-                            site: fsl_eval::simulation::model::TimedSite::Terminal {
-                                model: model.identity().to_owned(),
-                            },
-                            object: None,
-                            cause: Some(cause),
-                            transition: None,
-                            location: system.terminal_locus(&model),
-                        },
-                    });
-                }
+        if !undefined.iter().any(|undefined| undefined.node == from) {
+            if let Some(reading) = terminal_undefined(timed, &state, ctx)? {
+                undefined.push(DigitalGraphUndefined {
+                    node: from,
+                    reading,
+                });
             }
         }
         for (step, next) in steps {
-            let to = insert_state(
-                timed,
-                capped(next, &cap),
-                max_states,
-                &mut graph,
-                &mut discover,
-            )?;
+            let next = capped(next, &cap, ctx).map_err(DigitalGraphLimit::Stopped)?;
+            let to = insert_state(timed, next, max_states, ctx, &mut nodes, &mut discover)?;
             insert_edge(
                 from,
                 to,
                 Some(step.transition().clone()),
                 max_transitions,
-                &mut graph.edges,
+                &mut edges,
             )?;
         }
     }
-    Ok(graph)
+    Ok(DigitalStateGraph {
+        nodes,
+        edges,
+        initials,
+        undefined,
+        unit,
+    })
+}
+
+/// The undefined terminal reading of `state`, when its discrete state is a
+/// terminal whose classification has no value. An expansion or
+/// classification stopped by the kernel is carried.
+fn terminal_undefined(
+    timed: &TimedSystem<'_, '_>,
+    state: &TimedState,
+    ctx: &mut EvalContext<'_>,
+) -> Result<Option<UndecidedReading>, DigitalGraphLimit> {
+    let system = timed.system();
+    let carried = |stop: fsl_eval::simulation::ExpansionStop| match stop.into_kernel_stop() {
+        Ok(stop) => Err(DigitalGraphLimit::Stopped(stop)),
+        Err(_) => Ok(None),
+    };
+    let expansion = match system.successors(state.discrete(), ctx) {
+        Ok(expansion) => expansion,
+        Err(stop) => return carried(stop),
+    };
+    match system.terminal_class(state.discrete(), !expansion.successors.is_empty(), ctx) {
+        Ok(fsl_eval::simulation::model::TerminalClass::Undefined { model, cause }) => {
+            Ok(Some(UndecidedReading {
+                site: fsl_eval::simulation::model::TimedSite::Terminal {
+                    model: model.identity().to_owned(),
+                },
+                object: None,
+                cause: Some(cause),
+                transition: None,
+                location: system.terminal_locus(&model),
+            }))
+        }
+        Ok(_) => Ok(None),
+        Err(stop) => carried(stop),
+    }
+}
+
+/// The identity of `state`; a kernel stop is carried, an encoding failure
+/// is its own limit.
+fn state_key(
+    timed: &TimedSystem<'_, '_>,
+    state: &TimedState,
+    ctx: &EvalContext<'_>,
+) -> Result<StateKey, DigitalGraphLimit> {
+    timed.state_key(state, ctx).map_err(|error| match error {
+        ModelKeyError::Stopped(stop) => DigitalGraphLimit::Stopped(stop),
+        other => DigitalGraphLimit::StateKey(other),
+    })
 }
 
 fn insert_state<E: From<DigitalGraphLimit>>(
     timed: &TimedSystem<'_, '_>,
     state: TimedState,
     max_states: u64,
-    graph: &mut DigitalStateGraph,
+    ctx: &EvalContext<'_>,
+    nodes: &mut Vec<TimedState>,
     discover: &mut impl FnMut(StateKey, usize, bool) -> Result<Option<usize>, E>,
 ) -> Result<usize, E> {
-    let key = timed
-        .state_key(&state)
-        .map_err(|_| DigitalGraphLimit::States(max_states))?;
-    let index = graph.nodes.len();
+    let key = state_key(timed, &state, ctx)?;
+    let index = nodes.len();
     let fits = u64::try_from(index).unwrap_or(u64::MAX) < max_states;
     if let Some(existing) = discover(key, index, fits)? {
         return Ok(existing);
@@ -231,7 +255,7 @@ fn insert_state<E: From<DigitalGraphLimit>>(
     if !fits {
         return Err(DigitalGraphLimit::States(max_states).into());
     }
-    graph.nodes.push(state);
+    nodes.push(state);
     Ok(index)
 }
 
@@ -253,32 +277,37 @@ fn insert_edge(
     Ok(())
 }
 
-fn capped(state: TimedState, cap: &Rational) -> TimedState {
-    let clocks = ClockValuation::new(
-        state
-            .clocks()
-            .values()
-            .iter()
-            .map(|value| value.clone().min(cap.clone()))
-            .collect(),
-    );
-    TimedState::new(state.discrete().clone(), clocks)
+/// `state` with every clock capped at `cap`.
+fn capped(state: TimedState, cap: &Rational, ctx: &EvalContext<'_>) -> Result<TimedState, Stop> {
+    let numbers = Numbers::under(ctx.bounds(), ctx.builder());
+    let (discrete, clocks) = state.into_parts();
+    let values = clocks.values();
+    let clocks = ClockValuation::from_fn(values.len(), ctx.bounds(), ctx.builder(), |place| {
+        numbers.min(&values[place], cap)
+    })?;
+    Ok(TimedState::new(discrete, clocks))
 }
 
-fn grid(timed: &TimedSystem<'_, '_>) -> (Rational, Rational) {
+/// One whole clock unit in the common denominator scale of the model's
+/// constants, and the cap one unit above the largest constant.
+fn grid(timed: &TimedSystem<'_, '_>, ctx: &EvalContext<'_>) -> Result<(Rational, Rational), Stop> {
+    let numbers = Numbers::under(ctx.bounds(), ctx.builder());
     let constants = model_constants(timed);
-    let scale = constants.iter().fold(BigInt::from(1), |scale, value| {
-        scale.lcm(value.denominator().as_big())
-    });
-    let unit = Rational::new(Integer::one(), Integer::from_big(scale))
-        .unwrap_or_else(|_| Rational::from_integer(Integer::one()));
-    let largest = constants
-        .into_iter()
-        .max()
-        .cloned()
-        .unwrap_or_else(|| Rational::from_integer(Integer::zero()));
-    let cap = largest.add(&unit);
-    (unit, cap)
+    let mut scale = Integer::one();
+    let mut largest: Option<&Rational> = None;
+    for value in &constants {
+        ctx.bounds().poll()?;
+        scale = numbers.lcm(&scale, value.denominator())?;
+        if largest.map_or(Ok(true), |largest| numbers.less(largest, value))? {
+            largest = Some(value);
+        }
+    }
+    let unit = numbers.ratio(&Integer::one(), &scale)?;
+    let cap = match largest {
+        Some(largest) => numbers.add(largest, &unit)?,
+        None => numbers.copy(&unit)?,
+    };
+    Ok((unit, cap))
 }
 
 /// The producer's constants for the closed integer-clock graph, read from
@@ -320,6 +349,14 @@ fn limit_from_stop(stop: TimedStop, max_states: u64) -> DigitalGraphLimit {
         TimedStop::Expansion(stop) if stop.allocation_requested.is_some() => {
             DigitalGraphLimit::NativeConstruction(stop)
         }
+        TimedStop::Expansion(stop) => match stop.into_kernel_stop() {
+            Ok(stop) => DigitalGraphLimit::Stopped(stop),
+            Err(_) => DigitalGraphLimit::States(max_states),
+        },
+        TimedStop::PredicateStopped(stop) => DigitalGraphLimit::Stopped(stop),
+        TimedStop::PredicateAllocation { requested, .. } => DigitalGraphLimit::NativeConstruction(
+            fsl_eval::simulation::ExpansionStop::allocation(requested),
+        ),
         TimedStop::MaxClocks { max_clocks } => DigitalGraphLimit::Clocks(max_clocks),
         TimedStop::Undefined(_) => DigitalGraphLimit::UndefinedGuard,
         TimedStop::Undecided(reading)

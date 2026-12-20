@@ -4,16 +4,16 @@
 use super::prefix::Position;
 use super::refused;
 use crate::execute::ReplayRefusal;
-use fsl_replay_base::model_check::counterexample::{Lasso, TemporalCounterexample, UndefinedLocus};
-use fsl_replay_certificate_check::model_check::replay::ModelTraceRefusal;
-use fsl_eval::context::EvalContext;
 use filament_semantic_value::catalog::InternalFault;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::SubjectSystem;
 use fsl_eval::temporal::{
     AtomReading, CaptureReading, LetterStop, TemporalLetters, TemporalPosition, TemporalTrace,
     UndefinedCause,
 };
+use fsl_replay_base::model_check::counterexample::{Lasso, TemporalCounterexample, UndefinedLocus};
+use fsl_replay_certificate_check::model_check::replay::ModelTraceRefusal;
 use ix_trace_rs::implements;
 
 fn position_of(index: usize) -> u64 {
@@ -26,7 +26,8 @@ pub(crate) struct ReplayedLetters<'a, S: SubjectSystem> {
     pub(crate) instance: &'a ModelInstance,
     pub(crate) positions: &'a [Position<S::State>],
     /// The steps into the positions after the first.
-    pub(crate) prefix: &'a [fsl_replay_base::model_check::counterexample::ModelStep<S::TransitionId>],
+    pub(crate) prefix:
+        &'a [fsl_replay_base::model_check::counterexample::ModelStep<S::TransitionId>],
     /// Whether the step that closes the lasso's loop counts: the last step
     /// of the prefix, which returns to the loop entry, or the terminal
     /// stutter step, which counts.
@@ -82,7 +83,7 @@ impl<S: SubjectSystem> ReplayedLetters<'_, S> {
     /// The lasso `lasso` over a prefix of `positions` positions, as the
     /// evaluator reads it, with the terminal stutter position appended when
     /// the letters read it.
-    pub(crate) fn trace_of(&self, lasso: Lasso, closure: bool, positions: usize) -> TemporalTrace {
+    pub(crate) fn trace_of(&self, lasso: &Lasso, closure: bool, positions: usize) -> TemporalTrace {
         let steps = positions.saturating_sub(1);
         let appended = usize::from(self.stutter_position);
         TemporalTrace::Lasso {

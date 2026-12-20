@@ -132,7 +132,7 @@ pub fn read_native_protocol_node_key<M: MemoryModel>(
     text: &str,
     locus: filament_contract_model::NativeJoinLocus,
 ) -> Result<filament_exact::NodeKey, NativeProtocolPrefixRefusal> {
-    verify_producer_native_protocol_owner(system, original, ctx)?;
+    verify_producer_native_protocol_owner(system, original, ctx.bounds())?;
     let scope = ProducerNativeProtocolPrefixScope::new(original, ctx, locus);
     scope.work(1)?;
     if u64::try_from(text.len()).map_or(true, |bytes| bytes > original.1.input_bytes) {
@@ -179,7 +179,7 @@ pub fn read_native_protocol_step_owned<M: MemoryModel>(
     pointer: String,
     locus: filament_contract_model::NativeJoinLocus,
 ) -> Result<ProtocolWireStep, NativeProtocolPrefixRefusal> {
-    verify_producer_native_protocol_owner(system, original, ctx)?;
+    verify_producer_native_protocol_owner(system, original, ctx.bounds())?;
     let scope = ProducerNativeProtocolPrefixScope::new(original, ctx, locus);
     scope.work(1)?;
     let step = fsl_replay_base::outcome::counterexample::read_protocol_step_owned_with_budget(
@@ -446,9 +446,12 @@ impl<'p, M: MemoryModel> ProducerNativeProtocolPrefixView<'p, M> {
         self.transitions.len()
     }
     /// Whether no transitions matched.
-    #[cfg(feature = "test-support")]
     pub fn is_empty(&self) -> bool {
         self.transitions.is_empty()
+    }
+    /// The caller's route this view reads under.
+    pub(crate) fn ctx(&self) -> &'p EvalContext<'p> {
+        self.ctx
     }
     /// Original native state at position `index`, zero being the initial root.
     pub fn checkpoint(&self, index: usize) -> Option<&'p ProtocolState<M>> {
@@ -951,7 +954,7 @@ pub fn with_producer_native_protocol_prefix<M: MemoryModel + 'static, R>(
     ctx: &mut EvalContext<'_>,
     visit: impl for<'p> FnOnce(ProducerNativeProtocolPrefixView<'p, M>) -> R,
 ) -> Result<R, NativeProtocolPrefixRefusal> {
-    verify_producer_native_protocol_owner(system, original, ctx)?;
+    verify_producer_native_protocol_owner(system, original, ctx.bounds())?;
     let scope = ProducerNativeProtocolPrefixScope::new(
         original,
         ctx,
@@ -1109,7 +1112,7 @@ fn admit_producer_native_prefix_transfer<M: MemoryModel + 'static>(
 pub(crate) fn verify_producer_native_protocol_owner<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
-    ctx: &EvalContext<'_>,
+    bounds: &filament_exact::Bounds,
 ) -> Result<(), NativeProtocolPrefixRefusal> {
     let Some((actual, identity)) = system.model().input().reference_budget() else {
         return Err(NativeProtocolPrefixRefusal::MissingBudget);
@@ -1130,7 +1133,7 @@ pub(crate) fn verify_producer_native_protocol_owner<M: MemoryModel>(
         .map_err(|_| NativeProtocolPrefixRefusal::Poisoned)?
         .bounds()
         .cancel()
-        == ctx.bounds().cancel();
+        == bounds.cancel();
     if !same_cancel {
         return Err(NativeProtocolPrefixRefusal::ForeignCancellation);
     }

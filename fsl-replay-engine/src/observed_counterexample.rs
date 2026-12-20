@@ -2,8 +2,7 @@
 //! Observed temporal trace candidates and their original counterexample gate.
 
 use fsl_eval::temporal::{FirstUndefined, TemporalPosition};
-use fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluationExt as _;
-use fsl_replay_spine::spine::trace_input::{TraceInput, TraceInputExt as _};
+use fsl_replay_spine::spine::trace_input::TraceInput;
 use fsl_replay_spine::spine::{TemporalUndefinedCause, TemporalVerdict, SAMPLE_AUTHORITY};
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;

@@ -3,16 +3,16 @@
 
 use filament_eval::{CallFailure, FamilyOutcome};
 use filament_exact::{Outcome, Stop};
-use fsl_eval::context::EvalContext;
-use fsl_foundation::identity_text::WireLimits;
-use fsl_foundation::stop_record::StopRecord;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_eval::value::{CheckedPackageEvaluation, Separation, WitnessClaim};
 use fsl_foundation::budget::OutputAdmission;
+use fsl_foundation::identity_text::WireLimits;
 use fsl_foundation::source::Source;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::witness::SeparationStep;
-use fsl_foundation::QualifiedName;
+use fsl_foundation::{QualifiedName, QualifiedNameError};
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::observation::AdmittedObservations;
 use ix_trace_rs::implements;
@@ -22,8 +22,8 @@ use fsl_replay_base::result::{
     DecidingElement, SeparatingWitnessRecord, SeparationReason, SeparationRefusal, WitnessCheck,
     WitnessFailure,
 };
-use fsl_replay_spine::spine::{CallOutcome, CallRefusal};
 use fsl_replay_spine::spine::call::convert_outcome;
+use fsl_replay_spine::spine::{CallOutcome, CallRefusal};
 
 #[doc(hidden)]
 pub fn separating_records_equal_with_funding(
@@ -37,11 +37,19 @@ pub fn separating_records_equal_with_funding(
         (None, None) => true,
         _ => false,
     };
+    let w = WireLimits {
+        bounds: ctx.bounds(),
+        storage: ctx.builder(),
+    };
+    let elements_equal = left
+        .deciding_element
+        .same_as(&right.deciding_element, &w)
+        .map_err(|stop| super::stop_refusal(ctx, stop))?;
     if left.quantifier != right.quantifier
         || left.deciding_comparison != right.deciding_comparison
         || !operands_equal
         || left.decision_path != right.decision_path
-        || left.deciding_element != right.deciding_element
+        || !elements_equal
         || left.index != right.index
         || left.trace_position != right.trace_position
     {
@@ -84,19 +92,21 @@ pub fn settle_separation(
     outcome: SeparationOutcome,
     given: Option<&SeparatingWitnessRecord>,
     record: &SeparatingWitnessRecord,
+    ctx: &EvalContext<'_>,
     output_admission: &mut OutputAdmission,
 ) -> Result<WitnessCheck, ReplayRefusal> {
     match outcome {
         SeparationOutcome::Holds => Ok(WitnessCheck::Agrees(Some(Box::new(
-            clone_witness_with_funding(record, output_admission)?,
+            clone_witness_with_funding(record, ctx, output_admission)?,
         )))),
         SeparationOutcome::Failed(step, reason) => Ok(WitnessCheck::Disagrees {
             given: given
-                .map(|record| clone_witness_with_funding(record, output_admission))
+                .map(|record| clone_witness_with_funding(record, ctx, output_admission))
                 .transpose()?
                 .map(Box::new),
             derived: Some(Box::new(clone_witness_with_funding(
                 record,
+                ctx,
                 output_admission,
             )?)),
             failure: WitnessFailure::Separation { step, reason },
@@ -108,6 +118,7 @@ pub fn settle_separation(
 #[doc(hidden)]
 pub fn clone_witness_with_funding(
     record: &SeparatingWitnessRecord,
+    ctx: &EvalContext<'_>,
     output_admission: &mut OutputAdmission,
 ) -> Result<SeparatingWitnessRecord, ReplayRefusal> {
     let path_step_bytes = record
@@ -139,7 +150,62 @@ pub fn clone_witness_with_funding(
                 ),
             )
         })?;
-    Ok(record.clone())
+    copy_witness(record, ctx.bounds(), ctx.builder()).map_err(|stop| super::stop_refusal(ctx, stop))
+}
+
+/// A copy of `path` under the caller's bounds: a map key is a kernel value.
+fn copy_value_path(
+    path: &filament_semantic_value::value_path::RuntimeValuePath,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<filament_semantic_value::value_path::RuntimeValuePath, Stop> {
+    use filament_semantic_value::value_path::ValuePathStep;
+    let mut steps = Vec::with_capacity(path.steps.len());
+    for step in &path.steps {
+        steps.push(match step {
+            ValuePathStep::Field(name) => ValuePathStep::Field(name.clone()),
+            ValuePathStep::OptionValue => ValuePathStep::OptionValue,
+            ValuePathStep::Member(name) => ValuePathStep::Member(name.clone()),
+            ValuePathStep::Index(index) => ValuePathStep::Index(*index),
+            ValuePathStep::MapKey(key) => ValuePathStep::MapKey(key.checked_copy(bounds, storage)?),
+            ValuePathStep::Reference(reference) => ValuePathStep::Reference(reference.clone()),
+        });
+    }
+    Ok(filament_semantic_value::value_path::RuntimeValuePath {
+        observation: path.observation.clone(),
+        subject: path.subject.clone(),
+        steps,
+    })
+}
+
+/// A copy of `record` under the caller's bounds.
+fn copy_witness(
+    record: &SeparatingWitnessRecord,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<SeparatingWitnessRecord, filament_exact::Stop> {
+    let operands = match &record.operands {
+        Some([left, right]) => Some([
+            left.checked_copy(bounds, storage)?,
+            right.checked_copy(bounds, storage)?,
+        ]),
+        None => None,
+    };
+    Ok(SeparatingWitnessRecord {
+        quantifier: record.quantifier.clone(),
+        deciding_comparison: record.deciding_comparison.clone(),
+        operands,
+        decision_path: record.decision_path.clone(),
+        deciding_element: match &record.deciding_element {
+            DecidingElement::Value(value) => {
+                DecidingElement::Value(value.checked_copy(bounds, storage)?)
+            }
+            DecidingElement::Protocol(text) => DecidingElement::Protocol(text.clone()),
+        },
+        index: record.index,
+        value_path: copy_value_path(&record.value_path, bounds, storage)?,
+        trace_position: record.trace_position.clone(),
+    })
 }
 
 /// FR-268's separation check, settled: it holds, it fails at a step for a
@@ -172,14 +238,7 @@ pub fn separate(
 ) -> Result<SeparationOutcome, ReplayRefusal> {
     let fault = |invariant| ReplayRefusal::Fault(InternalFault::new("replay", invariant));
     if record.deciding_comparison.is_some() {
-        return separate_comparison(
-            package,
-            clause,
-            observations,
-            record,
-            ctx,
-            output_admission,
-        );
+        return separate_comparison(package, clause, observations, record, ctx, output_admission);
     }
     // A state clause's record always carries its index (ADR-031 SW-5);
     // a record without one names no element to check.
@@ -189,8 +248,12 @@ pub fn separate(
             SeparationReason::Unmet,
         ));
     };
-    let qualified =
-        QualifiedName::unqualified(clause).map_err(|_| fault("state-clause-name-qualifies"))?;
+    let qualified = QualifiedName::unqualified(clause, ctx.bounds(), ctx.builder()).map_err(
+        |error| match error {
+            QualifiedNameError::Stopped(stop) => super::stop_refusal(ctx, stop),
+            QualifiedNameError::Invalid(_) => fault("state-clause-name-qualifies"),
+        },
+    )?;
     // A state clause's record always names its quantifier and a kernel value.
     let (Some(quantifier), DecidingElement::Value(element)) =
         (&record.quantifier, &record.deciding_element)
@@ -212,12 +275,7 @@ pub fn separate(
         // Separation evaluates the checked package through the interpreter;
         // it has no host-body registration path.
         Err(CallFailure::Body(_)) => unreachable!("separation registers no host bodies"),
-        Err(CallFailure::Storage { parameter, failure }) => {
-            return Err(ReplayRefusal::Storage {
-                position: parameter,
-                failure,
-            });
-        }
+        Err(CallFailure::Storage { stop, .. }) => return Err(super::stop_refusal(ctx, stop)),
         // The clause was resolved by name and admitted for that clause.
         Err(CallFailure::Input(_)) => {
             return Err(fault("separation-check-over-the-admitted-clause"));
@@ -245,12 +303,12 @@ pub fn separate(
         Separation::Holds => Ok(SeparationOutcome::Holds),
         Separation::Unmet(step) => Ok(SeparationOutcome::Failed(step, SeparationReason::Unmet)),
         Separation::Stopped(step, evaluation) => {
-            stopped_reason(*evaluation, package.checker_record(), sources, ctx).map(
-                |reason| match reason {
+            stopped_reason(*evaluation, package.checker_record(), sources, ctx).map(|reason| {
+                match reason {
                     Ok(reason) => SeparationOutcome::Failed(step, reason),
                     Err(stop) => SeparationOutcome::Stopped(stop),
-                },
-            )
+                }
+            })
         }
     }
 }
@@ -278,10 +336,15 @@ fn separate_comparison(
     {
         return Ok(failed(SeparationStep::Quantifier));
     }
-    let name = QualifiedName::unqualified(clause).map_err(|_| {
-        ReplayRefusal::Fault(InternalFault::new("replay", "state-clause-name-qualifies"))
-    })?;
-    let evaluation = match package.evaluate_clause(&name, observations, ctx) {
+    let name = QualifiedName::unqualified(clause, ctx.bounds(), ctx.builder()).map_err(
+        |error| match error {
+            QualifiedNameError::Stopped(stop) => super::stop_refusal(ctx, stop),
+            QualifiedNameError::Invalid(_) => {
+                ReplayRefusal::Fault(InternalFault::new("replay", "state-clause-name-qualifies"))
+            }
+        },
+    )?;
+    let mut evaluation = match package.evaluate_clause(&name, observations, ctx) {
         Ok(evaluation) => evaluation,
         Err(CallFailure::Fault(fault)) => return Err(ReplayRefusal::Fault(fault)),
         Err(_) => return Ok(failed(SeparationStep::Domain)),
@@ -303,9 +366,18 @@ fn separate_comparison(
     let derived = crate::model_check::derivation::derive_separating_witness(
         package.checker_record(),
         declaration,
-        &evaluation,
+        &mut evaluation,
+        ctx.bounds(),
+        ctx.builder(),
     )
-    .map_err(ReplayRefusal::Fault)?;
+    .map_err(|error| match error {
+        crate::model_check::derivation::DerivationError::Fault(fault) => {
+            ReplayRefusal::Fault(fault)
+        }
+        crate::model_check::derivation::DerivationError::Stopped(stop) => {
+            super::stop_refusal(ctx, stop)
+        }
+    })?;
     let Some(expected) = derived.and_then(|derived| derived.record) else {
         return Ok(failed(SeparationStep::Domain));
     };
@@ -332,7 +404,15 @@ fn separate_comparison(
     if !same_operands(given_operands, expected_operands, ctx)? {
         return Ok(failed(SeparationStep::Element));
     }
-    if record.deciding_element != expected.deciding_element {
+    let w = WireLimits {
+        bounds: ctx.bounds(),
+        storage: ctx.builder(),
+    };
+    let same_element = record
+        .deciding_element
+        .same_as(&expected.deciding_element, &w)
+        .map_err(|stop| super::stop_refusal(ctx, stop))?;
+    if !same_element {
         return Ok(failed(SeparationStep::Body));
     }
     Ok(SeparationOutcome::Holds)
@@ -352,10 +432,12 @@ pub fn stopped_reason(
     let fault = |invariant| ReplayRefusal::Fault(InternalFault::new("replay", invariant));
     let location = evaluation.location.clone();
     let outcome =
-        convert_outcome(evaluation, graph, sources, ctx.route()).map_err(|refusal| match *refusal {
-            fsl_replay_spine::spine::RunRefusal::Fault(fault) => ReplayRefusal::Fault(fault),
-            _ => fault("separation-evaluation-maps-to-an-outcome"),
-        })?;
+        convert_outcome(evaluation, graph, sources, ctx.route()).map_err(
+            |refusal| match *refusal {
+                fsl_replay_spine::spine::RunRefusal::Fault(fault) => ReplayRefusal::Fault(fault),
+                _ => fault("separation-evaluation-maps-to-an-outcome"),
+            },
+        )?;
     Ok(match outcome {
         CallOutcome::FamilyIncomplete(cause) => {
             return Err(ReplayRefusal::FamilyIncomplete(Box::new(cause)));
@@ -369,9 +451,7 @@ pub fn stopped_reason(
             expression: location.ok_or_else(|| fault("undefined-evaluation-is-located"))?,
             cause: reason.to_owned(),
         }),
-        CallOutcome::Refused(refusal) => {
-            Ok(SeparationReason::Refused(separation_refusal(refusal)))
-        }
+        CallOutcome::Refused(refusal) => Ok(SeparationReason::Refused(separation_refusal(refusal))),
         CallOutcome::Completed(_) => return Err(fault("stopped-evaluation-completes-no-value")),
     })
 }

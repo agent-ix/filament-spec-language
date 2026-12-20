@@ -79,6 +79,7 @@ pub trait ValueTargetService {
     ) -> Result<(ValueCheckVerdict, u64), InternalFault>;
 
     /// Replay the expected violation with the remaining function-body budget.
+    /// A stop of the replay is the inner `Err`, carried to the outcome.
     ///
     /// # Errors
     /// Preserves the native replay's invariant faults.
@@ -88,8 +89,13 @@ pub trait ValueTargetService {
         expected: &Violation,
         ctx: &mut EvalContext<'_>,
         function_case_limit: u64,
-    ) -> Result<(Option<Self::Evidence>, u64, bool), InternalFault>;
+    ) -> Result<Replay<Self::Evidence>, InternalFault>;
 }
+
+/// A replay's result: the evidence it reproduced or its absence, or the
+/// stop that ended it; the function-body cases it evaluated; and whether the
+/// case budget ran out.
+pub type Replay<E> = (Result<Option<E>, Stop>, u64, bool);
 
 /// One value-validity request item: the claim's target and its case budget.
 pub struct ValueRequest<T> {
@@ -173,12 +179,10 @@ fn reproduce<T: ValueTargetService>(
     }
     target
         .replay_with_case_budget(assignment, violation, ctx, remaining)
-        .map(|(reproduced, body_cases, exhausted)| {
-            if exhausted {
-                (ValueOutcome::MaxCases(budget), body_cases)
-            } else {
-                (replayed(reproduced), body_cases)
-            }
+        .map(|(reproduced, body_cases, exhausted)| match reproduced {
+            Err(stop) => (ValueOutcome::Stopped(stop), body_cases),
+            Ok(_) if exhausted => (ValueOutcome::MaxCases(budget), body_cases),
+            Ok(reproduced) => (replayed(reproduced), body_cases),
         })
         .map_err(ValueRefusal::Fault)
 }

@@ -35,9 +35,7 @@ use fsl_eval::smt::SmtEncodingRefusal;
 use fsl_replay_base::limits::CertificateCheckLimits;
 use fsl_replay_certificate_check::certificate::closure::CertificateRejection;
 use fsl_replay_certificate_check::certificate::smt::{RefinementSmtCertificate, SmtProofCheck};
-use fsl_replay_certificate_check::certificate::subject::{
-    CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
-};
+use fsl_replay_certificate_check::certificate::subject::{SubjectBinding, SubjectRunLimits};
 
 mod handoff;
 pub use handoff::RefinementHandoffRefusal;
@@ -137,16 +135,12 @@ impl<'a> RefinementQuerySubject<'a> {
 }
 
 impl RefinementQuerySubject<'_> {
-    /// The checked subject this facade subject stands for over `package`:
-    /// the one builder path from the facade into the checker.
-    pub(crate) fn checked<'p>(&'p self, package: &'p CheckedPackage) -> CheckedSubject<'p> {
-        CheckedSubject {
-            reference_budget: None,
-            package: SubjectPackage::Source {
-                package,
-                read: None,
-            },
-            binding: SubjectBinding {
+    /// The binding and run limits this facade subject stands for: the one
+    /// builder path from the facade into the checker, which reads no proof
+    /// bound of the subject.
+    pub(crate) fn checked(&self) -> (SubjectBinding<'_>, SubjectRunLimits) {
+        (
+            SubjectBinding {
                 universe_selectors: Vec::new(),
                 packages: self.packages,
                 snapshots: self.snapshots,
@@ -160,7 +154,7 @@ impl RefinementQuerySubject<'_> {
                     })
                     .collect(),
             },
-            limits: SubjectRunLimits {
+            SubjectRunLimits {
                 normalization: self.normalization,
                 observation: self.observation,
                 expansion: ExpansionLimits {
@@ -168,8 +162,7 @@ impl RefinementQuerySubject<'_> {
                 },
                 emit: self.emit,
             },
-            proof_bounds: self.proof_bounds.clone(),
-        }
+        )
     }
 }
 
@@ -257,13 +250,13 @@ impl<'a> RefinementQueryRequest<'a> {
         &self,
         certificate: &RefinementSmtCertificate,
         limits: &CertificateCheckLimits,
-        cancel: &filament_exact::Cancel,
+        ctx: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<SmtProofCheck, CertificateRejection> {
         fsl_replay_certificate_check::certificate::smt::check_refinement_smt_proof(
             &self.smt_request(),
             certificate,
             limits,
-            cancel,
+            ctx,
         )
     }
 
@@ -273,15 +266,15 @@ impl<'a> RefinementQueryRequest<'a> {
         &self,
     ) -> fsl_replay_certificate_check::certificate::smt::RefinementSmtRequest<'_> {
         let package = self.closure.checked_package();
-        let concrete = self.concrete.checked(package);
-        let abstract_ = self.abstract_.checked(package);
+        let (concrete, concrete_limits) = self.concrete.checked();
+        let (abstract_, abstract_limits) = self.abstract_.checked();
         fsl_replay_certificate_check::certificate::smt::RefinementSmtRequest {
             package,
             refinement: self.refinement.clone(),
-            concrete: concrete.binding,
-            concrete_limits: concrete.limits,
-            abstract_: abstract_.binding,
-            abstract_limits: abstract_.limits,
+            concrete,
+            concrete_limits,
+            abstract_,
+            abstract_limits,
         }
     }
 }
@@ -320,6 +313,7 @@ impl From<RefinementQueryKind> for smt::RefinementQueryKind {
 pub fn encode_refinement_query(
     request: &RefinementQueryRequest<'_>,
     kind: RefinementQueryKind,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<Vec<u8>, SmtEncodingRefusal> {
     let package = request.closure.checked_package();
     let concrete = query_subject(package, &request.concrete);
@@ -332,6 +326,7 @@ pub fn encode_refinement_query(
             abstract_: &abstract_,
         },
         kind.into(),
+        ctx,
     )
 }
 

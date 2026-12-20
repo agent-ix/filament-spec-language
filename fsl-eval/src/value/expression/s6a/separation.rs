@@ -251,6 +251,27 @@ impl ClauseEvaluation {
         self.trail.comparisons.get(at)
     }
 
+    /// FR-265: move the stop report of the quantifier node at `at` out of
+    /// the evaluation, so a separating witness owns it without a copy.
+    #[implements("FR-265-AC-3")]
+    pub fn take_stop(&mut self, at: &Location) -> Option<StopReport> {
+        self.trail.stops.remove(at)
+    }
+
+    /// FR-265: move the authored comparison at `at` out of the evaluation,
+    /// so a separating witness owns it without a copy.
+    #[implements("FR-265-AC-3")]
+    pub fn take_comparison(&mut self, at: &Location) -> Option<ComparisonReport> {
+        self.trail.comparisons.remove(at)
+    }
+
+    /// FR-265: move the receiver path out of the evaluation, so a
+    /// separating witness rooted there owns it without a copy.
+    #[implements("FR-265-AC-3")]
+    pub fn take_receiver_path(&mut self) -> Option<RuntimeValuePath> {
+        self.receiver_path.take()
+    }
+
     /// FR-269 (TC-3121): when the evaluation stopped inside the body of a
     /// function the clause called, the location of that call in the
     /// clause, which is the clause expression whose evaluation ended there.

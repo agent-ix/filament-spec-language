@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use filament_checked::model::protocol::CheckedControlTree;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::CheckedBody;
-use filament_exact::NodeKey;
+use filament_exact::{NodeKey, ValueType};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{ModelCheckInput, PendingClauseForm};
 use fsl_eval::simulation::protocol::{
@@ -95,8 +95,36 @@ pub(super) struct Slots<'a> {
     pub bodies: Vec<NodeBody<'a>>,
     pub choices: Vec<Choice<'a>>,
     pub repeats: Vec<Repeat<'a>>,
-    pub binders: Vec<filament_checked::model::protocol::CheckedSlotBinder>,
+    pub binders: SlotBinders<'a>,
     pub package_binders: Vec<fsl_package::CheckedNodeId>,
+}
+
+/// The protocol's slot binders: borrowed from the checked source, or owned
+/// by the package projection that built them.
+pub(super) enum SlotBinders<'a> {
+    Source(&'a [filament_checked::model::protocol::CheckedSlotBinder]),
+    Package(Vec<filament_checked::model::protocol::CheckedSlotBinder>),
+}
+
+impl std::ops::Deref for SlotBinders<'_> {
+    type Target = [filament_checked::model::protocol::CheckedSlotBinder];
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Source(binders) => binders,
+            Self::Package(binders) => binders,
+        }
+    }
+}
+
+/// The caller's route stop while reading recording metadata, carried.
+fn route_stopped(stop: filament_exact::Stop) -> RecordingRefusal {
+    RecordingRefusal::native_prefix_failure(
+        fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal::Stopped {
+            stop,
+            locus: None,
+        },
+    )
 }
 
 /// Original source metadata or a projection of the original package loop table.
@@ -174,7 +202,7 @@ impl Repeat<'_> {
 pub(super) enum Ordering<'a> {
     Unordered,
     Fifo {
-        binder: filament_checked::model::protocol::CheckedBinder,
+        binder: Box<filament_checked::model::protocol::CheckedBinder>,
         key: Body<'a>,
     },
     PackageFifo {
@@ -646,6 +674,8 @@ pub struct Protocol<'a> {
     pub(super) parallels: Vec<Parallel<'a>>,
     /// Each checked `recommend` control and the role that owns it.
     pub recommendations: BTreeMap<ProtocolNodeId, String>,
+    /// The route storage the retained package metadata holds.
+    _metadata_storage: Option<filament_exact::StorageLease>,
 }
 
 impl<'a> Protocol<'a> {
@@ -654,6 +684,7 @@ impl<'a> Protocol<'a> {
     pub fn source(
         source: &'a filament_checked::model::protocol::CheckedProtocol,
         owner: &fsl_package::CheckedPackage,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<Self, RecordingRefusal> {
         let order_keys = ProtocolOrderKeys::source(source, owner)?;
         Ok(Self {
@@ -718,30 +749,35 @@ impl<'a> Protocol<'a> {
                     .iter()
                     .map(Repeat::Source)
                     .collect(),
-                binders: source.slots().scopes().binders().to_vec(),
+                binders: SlotBinders::Source(source.slots().scopes().binders()),
                 package_binders: Vec::new(),
             },
             channels: source
                 .channels()
                 .iter()
-                .map(|channel| Channel {
-                    name: channel.name().to_owned(),
-                    ordering: match &channel.ordering() {
-                        filament_checked::model::protocol::CheckedOrdering::Unordered => {
-                            Ordering::Unordered
-                        }
-                        filament_checked::model::protocol::CheckedOrdering::Fifo(fifo) => {
-                            Ordering::Fifo {
-                                binder: recording_fifo_binder(fifo),
-                                key: Body::Source(fifo.key()),
+                .map(|channel| {
+                    Ok(Channel {
+                        name: channel.name().to_owned(),
+                        ordering: match &channel.ordering() {
+                            filament_checked::model::protocol::CheckedOrdering::Unordered => {
+                                Ordering::Unordered
                             }
-                        }
-                    },
-                    delivery: channel.delivery(),
-                    capacity: channel.capacity().clone(),
-                    overflow: channel.overflow(),
+                            filament_checked::model::protocol::CheckedOrdering::Fifo(fifo) => {
+                                Ordering::Fifo {
+                                    binder: Box::new(
+                                        recording_fifo_binder(fifo, ctx.bounds(), ctx.builder())
+                                            .map_err(route_stopped)?,
+                                    ),
+                                    key: Body::Source(fifo.key()),
+                                }
+                            }
+                        },
+                        delivery: channel.delivery(),
+                        capacity: channel.capacity().clone(),
+                        overflow: channel.overflow(),
+                    })
                 })
-                .collect(),
+                .collect::<Result<_, RecordingRefusal>>()?,
             requirements: source
                 .requirements()
                 .iter()
@@ -759,6 +795,7 @@ impl<'a> Protocol<'a> {
                     )
                 })
                 .collect(),
+            _metadata_storage: None,
         })
     }
 
@@ -768,24 +805,28 @@ impl<'a> Protocol<'a> {
     pub fn package(
         input: &ModelCheckInput<'a>,
         name: &str,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<Option<Self>, RecordingRefusal> {
-        Self::package_metadata(input, name, true)
+        Self::package_metadata(input, name, true, ctx)
     }
 
     /// Check whether the admitted protocol lies in the supported recording slice.
     pub(super) fn package_supported(
         input: &ModelCheckInput<'a>,
         name: &str,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<bool, RecordingRefusal> {
-        Ok(Self::package_metadata(input, name, false)?.is_some())
+        Ok(Self::package_metadata(input, name, false, ctx)?.is_some())
     }
 
     fn package_metadata(
         input: &ModelCheckInput<'a>,
         name: &str,
         assess_requirements: bool,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<Option<Self>, RecordingRefusal> {
-        let Some((program, admitted)) = (|| {
+        let (bounds, storage) = (ctx.bounds(), ctx.builder());
+        let Some((program, admitted, metadata_storage)) = (|| {
         let form = input.evaluator.package_protocol(name)?;
         if form.roles.iter().any(|role| role.replicated)
             || form.controls.iter().any(|control| {
@@ -818,22 +859,23 @@ impl<'a> Protocol<'a> {
         {
             return None;
         }
-        if let Err(refusal) = admit_package_metadata(input, &form) {
-            return Some(Err(refusal));
-        }
+        let metadata_storage = match admit_package_metadata(input, &form, ctx) {
+            Ok(lease) => lease,
+            Err(refusal) => return Some(Err(refusal)),
+        };
         let memory = ResolvedMemory::resolve_package(&form, &[]).ok()?;
-        let program = match PackageProtocolProgram::with_memory(input, form, memory) {
+        let program = match PackageProtocolProgram::with_memory(input, form, memory, ctx) {
             Ok(program) => program,
             Err(PackageProgramRefusal::MissingIdentity(_)) => return Some(Err(missing_key())),
             Err(_) => return None,
         };
-        Some(Ok((program, admitted)))
+        Some(Ok((program, admitted, metadata_storage)))
         })().transpose()? else {
             return Ok(None);
         };
         let required = if assess_requirements {
-            package_required_clauses(input, &program.form, RequirementOrder::Authored).map_err(
-                |error| match error {
+            package_required_clauses(input, &program.form, RequirementOrder::Authored, ctx)
+                .map_err(|error| match error {
                     RequiredRefusal::Broken => missing_key(),
                     RequiredRefusal::Unavailable(_) => {
                         RecordingRefusal::unavailable("unavailable_protocol_requirement_provenance")
@@ -845,8 +887,7 @@ impl<'a> Protocol<'a> {
                         RecordingRefusal::native_prefix_failure(error)
                     }
                     RequiredRefusal::Form(error) => required_form_refusal(*error),
-                },
-            )?
+                })?
         } else {
             Vec::new()
         };
@@ -857,14 +898,16 @@ impl<'a> Protocol<'a> {
             .map(|control| {
                 input
                     .evaluator
-                    .package_node_key(&control.node.node_id)
+                    .package_node_key(&control.node.node_id, bounds, storage)
+                    .map_err(route_stopped)?
                     .map(|key| (control.id, key))
                     .ok_or_else(missing_key)
             })
             .collect::<Result<BTreeMap<_, _>, _>>()?;
         let finish_key = input
             .evaluator
-            .package_node_key(&program.form.finish.node.node_id)
+            .package_node_key(&program.form.finish.node.node_id, bounds, storage)
+            .map_err(route_stopped)?
             .ok_or_else(missing_key)?;
         let channels = program
             .form
@@ -874,7 +917,8 @@ impl<'a> Protocol<'a> {
             .map(|(index, channel)| {
                 input
                     .evaluator
-                    .package_node_key(&channel.node_id)
+                    .package_node_key(&channel.node_id, bounds, storage)
+                    .map_err(route_stopped)?
                     .map(|key| (index, key))
                     .ok_or_else(missing_key)
             })
@@ -886,7 +930,8 @@ impl<'a> Protocol<'a> {
             .map(|(index, role)| {
                 input
                     .evaluator
-                    .package_node_key(&role.node)
+                    .package_node_key(&role.node, bounds, storage)
+                    .map_err(route_stopped)?
                     .map(|key| (index, key))
                     .ok_or_else(missing_key)
             })
@@ -1020,7 +1065,10 @@ impl<'a> Protocol<'a> {
                     binders.push(PackageRecordingBinder {
                         node,
                         name: control.name.clone(),
-                        value_type: value_type.clone(),
+                        value_type: match ValueType::checked_copy(value_type, bounds, storage) {
+                            Ok(value_type) => value_type,
+                            Err(stop) => return Some(Err(route_stopped(stop))),
+                        },
                     });
                 }
                 let source_control = program
@@ -1031,22 +1079,26 @@ impl<'a> Protocol<'a> {
                 if let ControlBody::Choice { owner, cases } = &source_control.body {
                     let role = program.roles.iter().position(|role| &role.node == *owner)?;
                     owners.push((node, role));
+                    let mut guarded = Vec::new();
+                    for (index, (label, _)) in cases.iter().enumerate() {
+                        let slot = match input.evaluator.package_protocol_slot(
+                            &source_control.node.node_id,
+                            "cases.guard",
+                            Some(index),
+                            bounds,
+                            storage,
+                        ) {
+                            Ok(slot) => slot?,
+                            Err(stop) => return Some(Err(route_stopped(stop))),
+                        };
+                        guarded.push(Case {
+                            name: (*label).to_owned(),
+                            guard: Body::Package(slot),
+                        });
+                    }
                     choices.push(Choice {
                         node,
-                        cases: cases
-                            .iter()
-                            .enumerate()
-                            .map(|(index, (label, _))| {
-                                Some(Case {
-                                    name: (*label).to_owned(),
-                                    guard: Body::Package(input.evaluator.package_protocol_slot(
-                                        &source_control.node.node_id,
-                                        "cases.guard",
-                                        Some(index),
-                                    )?),
-                                })
-                            })
-                            .collect::<Option<Vec<_>>>()?,
+                        cases: guarded,
                     });
                 }
                 if matches!(
@@ -1188,13 +1240,13 @@ impl<'a> Protocol<'a> {
                 let Some(identity) = program.recording_template_identity(index) else {
                     return Some(Err(missing_key()));
                 };
-                if input
+                match input
                     .evaluator
-                    .package_node_key(&declaration.node_id)
-                    .as_ref()
-                    != Some(identity)
+                    .package_node_key(&declaration.node_id, bounds, storage)
                 {
-                    return Some(Err(missing_key()));
+                    Ok(key) if key.as_ref() == Some(identity) => {}
+                    Ok(_) => return Some(Err(missing_key())),
+                    Err(stop) => return Some(Err(route_stopped(stop))),
                 }
                 order_keys.compensations.insert(index, identity.clone());
                 let effect = *ids.get(&program.recording_template_effect(index)?)?;
@@ -1300,9 +1352,19 @@ impl<'a> Protocol<'a> {
                 .collect::<Option<Vec<_>>>()?;
             let terms = package_recording_terms(PackageRecordingFacts {
                 controls,
-                over_type: program.over_type.clone(),
+                over_type: match ValueType::checked_copy(&program.over_type, bounds, storage) {
+                    Ok(value_type) => value_type,
+                    Err(stop) => return Some(Err(route_stopped(stop))),
+                },
                 binders,
-                finish_binder_type: program.finish_binder_type.clone(),
+                finish_binder_type: match ValueType::checked_copy(
+                    &program.finish_binder_type,
+                    bounds,
+                    storage,
+                ) {
+                    Ok(value_type) => value_type,
+                    Err(stop) => return Some(Err(route_stopped(stop))),
+                },
                 owners,
                 vias,
                 edges,
@@ -1348,7 +1410,7 @@ impl<'a> Protocol<'a> {
                     bodies,
                     choices,
                     repeats,
-                    binders: terms.binders,
+                    binders: SlotBinders::Package(terms.binders),
                     package_binders,
                 },
                 channels,
@@ -1361,58 +1423,60 @@ impl<'a> Protocol<'a> {
                     compensations,
                     package: Some(Box::new(program)),
                 },
+                _metadata_storage: Some(metadata_storage),
             }))
         })();
         protocol.transpose()
     }
 }
 
-/// Prepay the recording facade's owned rows and text on the original invocation.
+/// Lease, on the original invocation's ledger and under the caller's route,
+/// the recording facade's owned rows and text before they are built.
+///
+/// # Errors
+/// The original ledger's refusal, or the route's stop, carried.
 #[implements("FR-990-AC-12")]
 pub(super) fn admit_package_metadata(
     input: &ModelCheckInput<'_>,
     form: &protocol_view::ProtocolExecutionView<'_>,
-) -> Result<(), RecordingRefusal> {
-    use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource};
-    let Some((original, _)) = input.reference_budget() else {
+    ctx: &fsl_eval::context::EvalContext<'_>,
+) -> Result<filament_exact::StorageLease, RecordingRefusal> {
+    use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
+    use fsl_replay_base::proof_result::native_prefix_refusal::{
+        admit_recording_read_work, reserve_recording_read,
+    };
+    let Some(original) = input
+        .package_owner()
+        .and_then(|model| model.original_preparation_budget())
+    else {
         return Err(RecordingRefusal::fault(
             "recording-package-original-budget",
             "package recording has no original native-join allowance",
         ));
     };
-    let mut budget = original.lock().map_err(|_| {
-        RecordingRefusal::static_fault(
-            "recording-package-original-budget",
-            "original native-join allowance is unavailable",
-        )
-    })?;
     let locus = NativeJoinLocus {
         source: NativeJoinLocusSource::PreparationOutput(0),
         form: "recording-package-metadata",
     };
+    let cancel = ctx.bounds().cancel();
+    admit_recording_read_work(original, cancel, locus)
+        .map_err(RecordingRefusal::native_prefix_failure)?;
     // Logical rows: held/local identity maps, controls, bodies, binders,
     // owners, causal edges and the retained declaration/window facades.
     let controls = form.controls.len() as u128;
     let templates = form.protocol.compensations().len() as u128;
     let roles = form.roles.len() as u128;
     let channels = form.channels.len() as u128;
-    // The exact-size admitted control slice bounds the metadata census work.
-    // Pay it before traversing to determine the additional retained facades.
-    raw_budget_charge(&mut budget, NativeJoinChargeKind::Work, controls + 1, locus)?;
     let mut repeats = 0u128;
     let mut join_rows = 0u128;
     let mut join_text = 0u128;
     for control in &form.controls {
+        admit_recording_read_work(original, cancel, locus)
+            .map_err(RecordingRefusal::native_prefix_failure)?;
         if control.operation == ControlOperation::Repeat {
             repeats += 1;
         }
         if let ControlBody::Parallel { join, .. } = &control.body {
-            raw_budget_charge(
-                &mut budget,
-                NativeJoinChargeKind::Work,
-                join.joined.len() as u128,
-                locus,
-            )?;
             join_rows += core::mem::size_of::<Parallel<'_>>() as u128
                 + 1
                 + join.joined.len() as u128 * (core::mem::size_of::<String>() as u128 + 1);
@@ -1444,34 +1508,15 @@ pub(super) fn admit_package_metadata(
         .sum::<u128>()
         + form.name.len() as u128
         + join_text;
-    for (kind, amount) in [
-        (NativeJoinChargeKind::Work, rows),
-        (NativeJoinChargeKind::Storage, rows + text),
-    ] {
-        raw_budget_charge(&mut budget, kind, amount, locus)?;
-    }
-    Ok(())
-}
-
-/// Charge the same original raw facade allowance and preserve its first denial.
-#[implements("FR-991-AC-4", "FR-895-AC-57")]
-pub(super) fn raw_budget_charge(
-    budget: &mut fsl_package::NativeJoinBudget,
-    kind: filament_contract_model::NativeJoinChargeKind,
-    amount: u128,
-    locus: filament_contract_model::NativeJoinLocus,
-) -> Result<(), RecordingRefusal> {
-    budget.accounted_charge(kind, amount, locus).map_err(|_| {
-        match fsl_package::NativeRowError::from_budget(budget) {
-            Some(error) => RecordingRefusal::native_denial(
-                fsl_package_base::NativeJoinFailure::Rows(error).with_budget(budget),
-            ),
-            None => RecordingRefusal::fault(
-                "recording-package-original-budget",
-                "denied original allowance has no recorded charge",
-            ),
-        }
-    })
+    let bytes = usize::try_from(rows + text).map_err(|_| {
+        route_stopped(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::Capacity {
+                requested: filament_exact::Needed::Unrepresentable,
+            },
+        ))
+    })?;
+    reserve_recording_read(original, cancel, bytes, locus)
+        .map_err(RecordingRefusal::native_prefix_failure)
 }
 
 fn channel_name(channel: &filament_contract_model::CheckedSemanticNodeV2) -> Option<String> {

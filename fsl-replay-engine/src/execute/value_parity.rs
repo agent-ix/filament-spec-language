@@ -11,37 +11,37 @@
 //! settles a `Refuted` result: that stays with a `Boolean` predicate that is
 //! false at the bindings ([`super::replay`]).
 
-use fsl_replay_base::proof_result::scalar_agreement::ScalarAgreement;
-use fsl_replay_base::result::terminal_data::IncompleteCause;
 use filament_eval::FamilyOutcome;
-use filament_exact::Cancel;
-use fsl_eval::context::EvalContext;
-use fsl_foundation::stop_record::StopRecord;
+use filament_exact::{Bounds, Cancel, Stop, StorageBudget};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::supplied_stop::{SuppliedFailure, SuppliedRun, SuppliedStop};
+use fsl_eval::context::EvalContext;
 use fsl_eval::value::{input_refusal_code, CheckedPackageEvaluation};
+use fsl_foundation::stop_record::StopRecord;
 use fsl_package::CheckedPackage;
+use fsl_replay_base::proof_result::scalar_agreement::ScalarAgreement;
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 
 use super::argument::{self, Stopped};
 use super::{
-    arguments, call_failure_to_replay_refusal, function_target, recompile,
-    request_limits, select, Claim, ReplayRefusal, ScalarIdentityMismatch, Selected,
+    arguments, call_failure_to_replay_refusal, function_target, recompile, request_limits, select,
+    Claim, ReplayRefusal, ScalarIdentityMismatch, Selected,
 };
-use fsl_replay_base::bounds::ReplayLimits;
-use fsl_replay_base::proof_result::{InconclusiveCause, TerminalValue};
-use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
-use fsl_replay_certificate_check::request::ReplayRequest;
 use crate::scalar::{
     evaluated, scalar_agreement, Evaluated, ScalarClaim, ScalarOutcome, ValueClaim, ValueIdentity,
 };
+use fsl_foundation::QualifiedName;
+use fsl_replay_base::bounds::ReplayLimits;
+use fsl_replay_base::proof_result::{InconclusiveCause, TerminalValue};
+use fsl_replay_base::target::ReplayEntry;
+use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
+use fsl_replay_certificate_check::request::ReplayRequest;
 use fsl_replay_spine::spine::call_site::value_identity::{
     declaration_occurrence, value_parity_obligation, value_parity_preimage,
 };
-use fsl_replay_base::target::ReplayEntry;
-use fsl_foundation::QualifiedName;
 
 /// FR-357: what a value-parity replay found. None of these is a `Refuted`
 /// result.
@@ -99,9 +99,9 @@ impl ValueParityReport {
         &self.result
     }
 
-    /// The terminal value this report settles ([`ValueParityResult::terminal_value`]).
-    pub fn terminal_value(&self) -> TerminalValue {
-        self.result.terminal_value()
+    /// The terminal value this report settles ([`ValueParityResult::into_terminal_value`]).
+    pub fn into_terminal_value(self) -> TerminalValue {
+        self.result.into_terminal_value()
     }
 }
 
@@ -111,19 +111,19 @@ impl ValueParityResult {
     /// `Inconclusive(ReplayRefused)` with the admission refusal's code for a
     /// refused input, `Incomplete` for a reached limit and the request
     /// refusal's own settlement for a refusal.
-    pub fn terminal_value(&self) -> TerminalValue {
+    pub fn into_terminal_value(self) -> TerminalValue {
         match self {
             Self::Diverged { .. } => TerminalValue::Failed,
             Self::Agrees { agreement, .. } => {
-                TerminalValue::Inconclusive(InconclusiveCause::ScalarAgrees(agreement.clone()))
+                TerminalValue::Inconclusive(InconclusiveCause::ScalarAgrees(agreement))
             }
             Self::RefusedInput(refusal) => TerminalValue::Inconclusive(
-                InconclusiveCause::ReplayRefused(input_refusal_code(refusal)),
+                InconclusiveCause::ReplayRefused(input_refusal_code(&refusal)),
             ),
             Self::Incomplete(_) | Self::PreCallIncomplete(_) => {
                 TerminalValue::Incomplete(IncompleteCause::ResourceExhausted)
             }
-            Self::Refused(refusal) => TerminalValue::from(&**refusal),
+            Self::Refused(refusal) => TerminalValue::from(&*refusal),
         }
     }
 }
@@ -158,14 +158,23 @@ pub fn replay_value_parity(
     cancel: &Cancel,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> ValueParityReport {
-    let claim = ValueIdentity::sent(&wire, &value_claim);
+    let claim = ValueIdentity::sent(&wire, value_claim);
     let settled = fsl_replay_certificate_check::request::decoder::decode(wire, replay_limits)
         .map_err(ReplayRefusal::from)
         .and_then(|request| {
             let bounds = fsl_replay_spine::route::route_bounds(request.value_limits(), cancel);
-            let mut ctx =
-                fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-            settle(request, packages, &claim, replay_limits, output_owner, &mut ctx)
+            let mut ctx = fsl_replay_spine::route::route_ctx(
+                &bounds,
+                filament_eval::StorageLimits::default(),
+            );
+            settle(
+                request,
+                packages,
+                &claim,
+                replay_limits,
+                output_owner,
+                &mut ctx,
+            )
         });
     let result = match settled {
         Ok(result) => result,
@@ -199,6 +208,7 @@ fn check_identity(
     package: &CheckedPackage,
     call: &Selected,
     function: &QualifiedName,
+    ctx: &EvalContext<'_>,
 ) -> Result<(), ReplayRefusal> {
     let replay_target = request
         .replay_target()
@@ -209,7 +219,9 @@ fn check_identity(
             "function-request-carries-an-occurrence-key",
         ))
     })?;
-    if *key != declaration_occurrence(call.identity.clone()) {
+    let declared = declaration_occurrence(call.identity.clone(), ctx.bounds(), ctx.builder())
+        .map_err(|stop| super::stop_refusal(ctx, stop))?;
+    if *key != declared {
         return Err(ReplayRefusal::ClaimOccurrence {
             key: key.clone(),
             function: function.clone(),
@@ -249,7 +261,11 @@ fn settle(
             selections: request.profile_selections().to_vec(),
         });
     }
-    let limits = request_limits(request.stage_limits(), request.value_limits(), replay_limits)?;
+    let limits = request_limits(
+        request.stage_limits(),
+        request.value_limits(),
+        replay_limits,
+    )?;
     crate::execute::admit_function_source_observation(
         &request,
         limits.observation,
@@ -259,9 +275,15 @@ fn settle(
     let compiled =
         recompile::<fsl_package::UseEmissionBudget>(&request, packages, &limits, ctx.route())?;
     let package = compiled.checked.package();
-    let call = select(compiled.own(), function, Claim::ValueParity)?;
-    check_identity(&request, package, &call, function)?;
-    let joined = arguments(&call, request.source(), request.obligation_identity(), None)?;
+    let call = select(compiled.own(), function, Claim::ValueParity, ctx)?;
+    check_identity(&request, package, &call, function, ctx)?;
+    let joined = arguments(
+        &call,
+        request.source(),
+        request.obligation_identity(),
+        None,
+        ctx,
+    )?;
     let mut run = SuppliedRun::new(
         request.supplied_limits(),
         ctx.bounds().clone(),
@@ -326,15 +348,56 @@ fn settle(
         bounds: ctx.bounds(),
         storage: ctx.builder(),
     };
+    let stopped = |stop| super::stop_refusal(ctx, stop);
+    // The agreement retains its own copy of the claim; the report keeps the
+    // original.
+    let copied = copy_identity(claim, ctx.bounds(), ctx.builder()).map_err(stopped)?;
     Ok(
-        match scalar_agreement(ScalarClaim::Function(Box::new(claim.clone())), fsl, &wire)
-            .map_err(|stop| super::stop_refusal(ctx, stop))?
+        match scalar_agreement(ScalarClaim::Function(Box::new(copied)), fsl, &wire)
+            .map_err(stopped)?
         {
             Ok(agreement) => ValueParityResult::Agrees { agreement },
             Err(fsl) => ValueParityResult::Diverged {
                 fsl,
-                generated: claim.generated.clone(),
+                generated: copy_outcome(&claim.generated, ctx.bounds(), ctx.builder())
+                    .map_err(stopped)?,
             },
         },
     )
+}
+
+/// A copy of `claim` under the caller's bounds, for the agreement that
+/// retains its own. The shared source is the claim's own handle.
+fn copy_identity(
+    claim: &ValueIdentity,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ValueIdentity, Stop> {
+    Ok(ValueIdentity {
+        obligation: claim.obligation.clone(),
+        package: claim.package.clone(),
+        function: claim.function.clone(),
+        occurrence_key: claim.occurrence_key.clone(),
+        source: std::sync::Arc::clone(&claim.source),
+        limits: claim.limits,
+        supplied: claim.supplied,
+        generated: copy_outcome(&claim.generated, bounds, storage)?,
+    })
+}
+
+/// A copy of a generated `outcome` under the caller's bounds.
+fn copy_outcome(
+    outcome: &ScalarOutcome,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ScalarOutcome, Stop> {
+    Ok(match outcome {
+        ScalarOutcome::Value(value) => {
+            ScalarOutcome::Value(Box::new(value.checked_copy(bounds, storage)?))
+        }
+        ScalarOutcome::OutOfRange => ScalarOutcome::OutOfRange,
+        ScalarOutcome::Undefined => ScalarOutcome::Undefined,
+        ScalarOutcome::OtherRefusal => ScalarOutcome::OtherRefusal,
+        ScalarOutcome::Equality(equality) => ScalarOutcome::Equality(*equality),
+    })
 }

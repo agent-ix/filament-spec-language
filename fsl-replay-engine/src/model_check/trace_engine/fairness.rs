@@ -4,22 +4,22 @@
 use super::prefix::{expand, Position};
 use super::{fault, refused};
 use crate::execute::ReplayRefusal;
-use fsl_replay_base::model_check::counterexample::{Lasso, TemporalCounterexample};
-use fsl_replay_certificate_check::model_check::replay::ModelTraceRefusal;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity};
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval::context::EvalContext;
 use fsl_eval::fairness::{
     check_loop, Constraint, EdgeLabel, Identity, LassoFairness, LoopStep, Strength,
 };
-use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::{ExpansionStop, SubjectSystem};
+use fsl_replay_base::model_check::counterexample::{Lasso, TemporalCounterexample};
+use fsl_replay_certificate_check::model_check::replay::ModelTraceRefusal;
 use std::collections::BTreeMap;
 
 pub(super) fn close_loop<S: SubjectSystem>(
     system: &S,
     positions: &[Position<S::State>],
-    lasso: Lasso,
+    lasso: &Lasso,
     ctx: &mut EvalContext<'_>,
 ) -> Result<(), ReplayRefusal> {
     let steps = positions
@@ -38,7 +38,8 @@ pub(super) fn close_loop<S: SubjectSystem>(
         }
         let last = positions.last().ok_or_else(|| fault("a-position-exists"))?;
         // An expansion that stops is not a terminal state.
-        let terminal = matches!(expand(system, &last.state, ctx)?, Ok(e) if e.successors.is_empty());
+        let terminal =
+            matches!(expand(system, &last.state, ctx)?, Ok(e) if e.successors.is_empty());
         return if terminal {
             Ok(())
         } else {
@@ -51,11 +52,11 @@ pub(super) fn close_loop<S: SubjectSystem>(
     let last = positions.last().ok_or_else(|| fault("a-position-exists"))?;
     if lasso.entry >= steps
         || system
-            .loop_state_key(&entry.state)
-            .map_err(|_| fault("a-loop-key-encodes"))?
+            .loop_state_key(&entry.state, ctx)
+            .map_err(|error| super::key_refusal(ctx, error, "a-loop-key-encodes"))?
             != system
-                .loop_state_key(&last.state)
-                .map_err(|_| fault("a-loop-key-encodes"))?
+                .loop_state_key(&last.state, ctx)
+                .map_err(|error| super::key_refusal(ctx, error, "a-loop-key-encodes"))?
     {
         return Err(open());
     }
@@ -79,7 +80,7 @@ pub(super) fn loop_states_stopped<S: SubjectSystem>(
     system: &S,
     payload: &TemporalCounterexample<S::TransitionId>,
     positions: &[Position<S::State>],
-    lasso: Lasso,
+    lasso: &Lasso,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Result<LoopStates<S::TransitionId>, ExpansionStop>, ReplayRefusal> {
     let mut states = Vec::new();
@@ -109,7 +110,7 @@ pub(super) fn loop_states_stopped<S: SubjectSystem>(
 pub(super) fn unfair_constraint(
     system: &ModelSystem<'_>,
     states: &[LoopState],
-    lasso: Lasso,
+    lasso: &Lasso,
     fairness: &[FairnessConstraint],
     ctx: &mut EvalContext<'_>,
 ) -> Result<Option<FairnessConstraint>, ReplayRefusal> {

@@ -8,8 +8,8 @@ use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_exact::ValueType;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::automaton::PolicyStateError;
-use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::context::EvalContext;
+use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ClaimInstances, ClauseLetters, ModelSystem, NoClaimInstances};
 use fsl_eval::simulation::protocol::{MemoryModel, ProtocolSystem, ProtocolTransition};
 use fsl_eval::simulation::SubjectSystem;
@@ -58,7 +58,12 @@ pub fn evaluate_model_trace(
     refuse_closure_alphabet(payload)?;
     admitted_over(system, clause, payload.over_binding.as_ref(), ctx)?;
     let positions = match replay_prefix_stopped(
-        system, payload, &MODEL_STEPS, prefix::model_initial, None, ctx,
+        system,
+        payload,
+        &MODEL_STEPS,
+        prefix::model_initial,
+        None,
+        ctx,
     )? {
         Ok(positions) => positions,
         Err(stop) => return Ok(ModelTraceEnd::Stopped(stop)),
@@ -77,22 +82,20 @@ pub fn evaluate_model_trace(
                     }
                 }
             }
-            let closed = close_loop(system, &positions, lasso.clone(), ctx);
+            let closed = close_loop(system, &positions, lasso, ctx);
             checkpoint(ctx)?;
             closed?;
-            let states = match loop_states_stopped(
-                system, payload, &positions, lasso.clone(), ctx,
-            )? {
+            let states = match loop_states_stopped(system, payload, &positions, lasso, ctx)? {
                 Ok(states) => states,
                 Err(stop) => return Ok(ModelTraceEnd::Stopped(stop)),
             };
             if let Some(constraint) =
-                unfair_constraint(system, &states, lasso.clone(), clause.fairness(), ctx)?
+                unfair_constraint(system, &states, lasso, clause.fairness(), ctx)?
             {
                 return Err(ReplayRefusal::UnfairLasso { constraint });
             }
             let letters = replayed_letters(system, payload, &positions, letters)?;
-            letters.trace_of(lasso.clone(), false, positions.len())
+            letters.trace_of(lasso, false, positions.len())
         }
         None => TemporalTrace::Finite {
             len: position_of(positions.len()),
@@ -110,8 +113,13 @@ pub fn evaluate_model_trace(
                 .and_then(|index| positions.get(replayed.replayed_index(index)))
                 .ok_or_else(|| fault("the-decisive-position-is-replayed"))?;
             letters
-                .decisive_observation(instance, &system.atom_state(&state.state))
-                .map_err(|_| fault("the-decisive-state-is-observed"))?
+                .decisive_observation(instance, &system.atom_state(&state.state), ctx)
+                .map_err(|stop| match stop {
+                    fsl_eval::model_subject::AtomStop::Stopped(stop) => {
+                        fsl_replay_certificate_check::model_check::replay::stop_refusal(ctx, stop)
+                    }
+                    _ => fault("the-decisive-state-is-observed"),
+                })?
         }
         _ => None,
     };
@@ -120,7 +128,10 @@ pub fn evaluate_model_trace(
         .as_ref()
         .map(|instance| {
             letters
-                .instance_reference(instance)
+                .instance_reference(instance, ctx)
+                .map_err(|stop| {
+                    fsl_replay_certificate_check::model_check::replay::stop_refusal(ctx, stop)
+                })?
                 .ok_or_else(|| fault("the-replayed-clause-binding-is-readable"))
         })
         .transpose()?;
@@ -129,17 +140,10 @@ pub fn evaluate_model_trace(
         .ok_or_else(|| fault("a-replayed-final-state-exists"))?
         .state_key
         .clone();
-    let undefined = replayed.undefined.take().and_then(|(position, locus)| {
-        let at = usize::try_from(position).ok()?;
-        let site = UndefinedSite {
-            position,
-            state_key: positions.get(at)?.state_key.clone(),
-            locus,
-            transition: None,
-            time: None,
-        };
-        Some((payload.prefix.get(..at)?.to_vec(), site))
-    });
+    let undefined = match replayed.undefined.take() {
+        Some((position, locus)) => undefined_site(payload, &positions, position, locus, ctx)?,
+        None => None,
+    };
     Ok(ModelTraceEnd::Evaluated(Box::new(ModelTraceRun {
         bound_over,
         terminal_state,
@@ -153,9 +157,70 @@ pub fn evaluate_model_trace(
     })))
 }
 
+/// The steps to an undefined evaluation, and its site.
+type UndefinedPrefix<T> = (
+    Vec<fsl_replay_base::model_check::counterexample::ModelStep<T>>,
+    UndefinedSite,
+);
+
+/// The steps to an undefined evaluation and its site, copied under the
+/// route's bounds; a stop of the copy is carried.
+fn undefined_site<T: fsl_eval::simulation::SubjectTransition + Clone, S>(
+    payload: &TemporalCounterexample<T>,
+    positions: &[Position<S>],
+    position: u64,
+    locus: fsl_replay_base::model_check::counterexample::UndefinedLocus,
+    ctx: &EvalContext<'_>,
+) -> Result<Option<UndefinedPrefix<T>>, ReplayRefusal> {
+    let Some(at) = usize::try_from(position).ok() else {
+        return Ok(None);
+    };
+    let (Some(at_position), Some(steps)) = (positions.get(at), payload.prefix.get(..at)) else {
+        return Ok(None);
+    };
+    let mut copied = Vec::new();
+    copied
+        .try_reserve_exact(steps.len())
+        .map_err(|_| fault("the-undefined-prefix-is-reserved"))?;
+    for step in steps {
+        checkpoint(ctx)?;
+        copied.push(
+            step.copy_within(ctx.bounds(), ctx.builder())
+                .map_err(|stop| {
+                    fsl_replay_certificate_check::model_check::replay::stop_refusal(ctx, stop)
+                })?,
+        );
+    }
+    Ok(Some((
+        copied,
+        UndefinedSite {
+            position,
+            state_key: at_position.state_key.clone(),
+            locus,
+            transition: None,
+            time: None,
+        },
+    )))
+}
+
 /// Poll the route's deadline and cancellation; a stop is carried.
 fn checkpoint(ctx: &EvalContext<'_>) -> Result<(), ReplayRefusal> {
     ctx.poll().map_err(ReplayRefusal::Stopped)
+}
+
+/// A state key that did not encode: a kernel stop is carried as the route's
+/// stop, an encoding refusal breaks the named invariant.
+fn key_refusal(
+    ctx: &EvalContext<'_>,
+    error: fsl_eval::simulation::StateKeyError,
+    invariant: &'static str,
+) -> ReplayRefusal {
+    match error {
+        fsl_eval::simulation::StateKeyError::Stopped(stop) => {
+            fsl_replay_certificate_check::model_check::replay::stop_refusal(ctx, stop)
+        }
+        fsl_eval::simulation::StateKeyError::Encoding(_) => fault(invariant),
+    }
 }
 
 /// Read all bounded behaviours in instance order, retaining completed valuations

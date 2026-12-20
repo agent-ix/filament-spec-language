@@ -19,16 +19,11 @@
 //! settles `inconclusive` with its typed cause and is never repaired
 //! ([`fsl_replay_base::result::ReplayResult`]).
 
-use fsl_replay_base::request::ByteProvisionExt as _;
-use fsl_replay_base::result::ReplayResultExt as _;
-use fsl_replay_base::witness::WitnessExt as _;
 use filament_checked::model::capability::Capability;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_eval::CallFailure;
 use filament_eval::FamilyOutcome;
 use filament_exact::{Cancel, NodeKey, Outcome, Value, ValueType};
-use fsl_eval::context::EvalContext;
-pub(crate) use fsl_replay_certificate_check::model_check::replay::stop_refusal;
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation as Location;
@@ -37,39 +32,44 @@ use filament_semantic_value::supplied_stop::{SuppliedFailure, SuppliedRun};
 use filament_semantic_value::value_path::{
     InvocationBinding, InvocationIdentity, RuntimeValuePath, ValuePathSubject,
 };
+use fsl_eval::context::EvalContext;
 use fsl_eval::temporal::{evaluate_observed, TemporalPosition, TemporalTrace};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::Code;
+use fsl_replay_base::request::ByteProvisionExt as _;
+use fsl_replay_base::result::ReplayResultExt as _;
+use fsl_replay_base::witness::WitnessExt as _;
+pub(crate) use fsl_replay_certificate_check::model_check::replay::stop_refusal;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
 
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_certificate_check::hybrid_replay::{
-    exact_replay, static_replay, ExactGap, ExactRecord, ExactReplay, HybridCounterexample,
-    HybridCheckBounds, HybridCheckLimits, HybridCounterexampleKind, HybridReplayBounds,
+    exact_replay, static_replay, ExactGap, ExactRecord, ExactReplay, HybridCheckBounds,
+    HybridCheckLimits, HybridCounterexample, HybridCounterexampleKind, HybridReplayBounds,
     HybridReplayRefusal, ReplayRecord,
 };
 
+use argument::Stopped;
+use filament_exact::Identifier;
+use filament_semantic_value::catalog::Category;
+use fsl_foundation::QualifiedName;
 use fsl_replay_base::limits::CallerLimits;
 use fsl_replay_base::request::ReplayRequestRefusal;
-use fsl_replay_certificate_check::request::ReplayRequest;
-#[cfg(test)]
-use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
+use fsl_replay_base::result::ReplaySource;
 use fsl_replay_base::result::{
     EvaluatedValue, HybridReplayRecord, HybridReplaySettlement, InputArmResult,
     ObservedTemporalResult, ReplayResult, ReplayResultVerdict, WitnessArmResult, WitnessCheck,
 };
 use fsl_replay_base::shared_wire::LocatedReason;
 use fsl_replay_base::target::{ReplayEntry, ReplayTarget, TargetMember};
-use fsl_replay_base::result::ReplaySource;
 use fsl_replay_base::witness::{
-    EnvelopeSource, WitnessBinding, WitnessValue, WitnessValueType,
+    DecodeRefusal, EnvelopeSource, WitnessBinding, WitnessValue, WitnessValueType,
 };
-use argument::Stopped;
-use filament_exact::Identifier;
-use filament_semantic_value::catalog::Category;
-use fsl_foundation::QualifiedName;
+#[cfg(test)]
+use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
+use fsl_replay_certificate_check::request::ReplayRequest;
 
 use fsl_package_base::ObligationIdentity;
 use fsl_semantics::model::observation::{
@@ -77,7 +77,9 @@ use fsl_semantics::model::observation::{
 };
 use std::collections::BTreeSet;
 
-use fsl_replay_spine::spine::call_site::value_identity::{callable_parameter_keys, declaration_occurrence};
+use fsl_replay_spine::spine::call_site::value_identity::{
+    callable_parameter_keys, declaration_occurrence,
+};
 pub(crate) mod argument;
 mod object_environment;
 
@@ -95,13 +97,13 @@ use fsl_replay_certificate_check::execute::recompile::{
 pub(crate) use fsl_replay_certificate_check::execute::refusal;
 pub use parity_identity::process_provider_obligation;
 pub use parity_identity::{
-    parity_obligation, BoundEntries, Domain, ParityArgument, ParityPreimage,
+    parity_obligation, BoundEntries, Domain, ParityArgument, ParityIdentityError, ParityPreimage,
 };
-pub use refusal::ReplayRefusal;
 pub(crate) use refusal::causes::{
     ObjectEnvironmentFailure, PackageReadRefusal, ParityBoundRefusal, ScalarIdentityMismatch,
     Unresolved,
 };
+pub use refusal::ReplayRefusal;
 pub(crate) mod scalar_site;
 pub use operator_parity::{replay_operator_parity, OperatorParityReport, OperatorParityResult};
 
@@ -119,16 +121,19 @@ pub use state_clause::{separate, settle_separation, stopped_reason, SeparationOu
 fn producer_handoff_identities_refusal(
     refusal: fsl_package::IdentityFileRefusal,
     budget: &filament_contract_model::NativeJoinBudget,
+    ctx: &EvalContext<'_>,
 ) -> ReplayRefusal {
     match refusal {
         fsl_package::IdentityFileRefusal::Native(error) => producer_native_join_refusal(
             fsl_package_base::NativeJoinFailure::from(error),
             budget,
+            ctx,
             "handoff-identities-admit",
         ),
         fsl_package::IdentityFileRefusal::Rows(error) => producer_native_join_refusal(
             fsl_package_base::NativeJoinFailure::Rows(error),
             budget,
+            ctx,
             "handoff-identities-admit",
         ),
         _ => refusal::fault("handoff-identities-admit"),
@@ -140,13 +145,14 @@ fn producer_handoff_identities_refusal(
 fn producer_handoff_join_refusal(
     refusal: fsl_package_base::DependencyJoinRefusal,
     budget: &filament_contract_model::NativeJoinBudget,
+    ctx: &EvalContext<'_>,
 ) -> ReplayRefusal {
     match refusal {
         fsl_package_base::DependencyJoinRefusal::Name { .. } => {
             ReplayRefusal::PackageRead(PackageReadRefusal::Malformed)
         }
         fsl_package_base::DependencyJoinRefusal::Native(failure) => {
-            producer_native_join_refusal(failure, budget, "handoff-supply-joins")
+            producer_native_join_refusal(failure, budget, ctx, "handoff-supply-joins")
         }
     }
 }
@@ -154,11 +160,17 @@ fn producer_handoff_join_refusal(
 fn producer_native_join_refusal(
     failure: fsl_package_base::NativeJoinFailure,
     budget: &filament_contract_model::NativeJoinBudget,
+    ctx: &EvalContext<'_>,
     invariant: &'static str,
 ) -> ReplayRefusal {
+    if let Some(stop) = failure.stop() {
+        return stop_refusal(ctx, stop.clone());
+    }
     match failure.with_budget(budget).limit() {
         Some(limit) => ReplayRefusal::Recompile {
-            refusal: Box::new(fsl_replay_spine::spine::CompileRefusal::Limit(limit.clone())),
+            refusal: Box::new(fsl_replay_spine::spine::CompileRefusal::Limit(
+                limit.clone(),
+            )),
             pointer: None,
         },
         None => refusal::fault(invariant),
@@ -544,6 +556,8 @@ fn replay_observed_temporal(
             document,
             caller.observation,
             &fsl_semantics::source::named_populations(clause_node),
+            ctx.bounds(),
+            ctx.builder(),
         )
         .map_err(ReplayRefusal::Admission)?;
         environments.push(environment);
@@ -563,6 +577,8 @@ fn replay_observed_temporal(
         &compiled.packages,
         compiled.model_limits,
         type_identity.clone(),
+        ctx.bounds(),
+        ctx.builder(),
     )
     .map_err(ReplayRefusal::Admission)?;
     let reference = environments
@@ -858,21 +874,27 @@ fn replay_from_checked_package(
         .native_join_limits()
         .budget()
         .with_execution(ctx.bounds(), ctx.builder());
-    let (admitted, dependencies) = fsl_replay_certificate_check::model_check::replay::admit_handoff_package(
-        supply,
-        request.package().bytes(),
-        packages,
-        read_limits,
-        &mut budget,
-    )?;
+    let (admitted, dependencies) =
+        fsl_replay_certificate_check::model_check::replay::admit_handoff_package(
+            supply,
+            request.package().bytes(),
+            packages,
+            read_limits,
+            &mut budget,
+        )?;
     let root_identities =
         fsl_package::ReadIdentityRows::read(supply.identities, &admitted, &mut budget)
-            .map_err(|refusal| producer_handoff_identities_refusal(refusal, &budget))?;
+            .map_err(|refusal| producer_handoff_identities_refusal(refusal, &budget, ctx))?;
     let root_equality = supply
         .equality
-        .map(|bytes| fsl_package::ReadEqualityRows::read(bytes, &admitted))
+        .map(|bytes| {
+            fsl_package::ReadEqualityRows::read(bytes, &admitted, ctx.bounds(), ctx.builder())
+        })
         .transpose()
-        .map_err(|_| ReplayRefusal::Fault(InternalFault::new("FR-531", "equality-admit")))?;
+        .map_err(|refusal| match refusal {
+            fsl_package::EqualityFileRefusal::Stopped(stop) => stop_refusal(ctx, stop),
+            _ => ReplayRefusal::Fault(InternalFault::new("FR-531", "equality-admit")),
+        })?;
 
     let requested_owner = owner.map(LibraryName::as_str);
     let root_selected = requested_owner.is_none_or(|name| name == admitted.name());
@@ -921,7 +943,7 @@ fn replay_from_checked_package(
     let bare = fsl_package::BarePackage::new(selected_package)
         .with_canonical_bytes(selected_bytes)
         .with_dependency_artifacts(&selected_closure, &mut budget)
-        .map_err(|refusal| producer_handoff_join_refusal(refusal, &budget))?
+        .map_err(|refusal| producer_handoff_join_refusal(refusal, &budget, ctx))?
         .with_supply(
             fsl_package::BareSupply {
                 identities: selected_identities,
@@ -933,12 +955,13 @@ fn replay_from_checked_package(
             producer_handoff_join_refusal(
                 fsl_package_base::DependencyJoinRefusal::from(failure),
                 &budget,
+                ctx,
             )
         })?;
 
     let projection = bare
-        .project_function(&function_name.render_dotted())
-        .map_err(|failure| strict_projection_refusal(failure, &budget, bare.package().name()))?
+        .project_function(&function_name.render_dotted(), ctx.bounds(), ctx.builder())
+        .map_err(|failure| strict_projection_refusal(failure, &budget, ctx, bare.package().name()))?
         .ok_or_else(|| ReplayRefusal::UnknownFunction {
             selection: function_name.clone(),
             package: LibraryName::of_package(bare.package()),
@@ -957,8 +980,27 @@ fn replay_from_checked_package(
             package: LibraryName::of_package(&admitted),
         });
     }
-    let call_name = fsl_foundation::QualifiedName::unqualified(reader_function.name)
-        .map_err(|_| ReplayRefusal::Fault(InternalFault::new("strict-replay", "function-name")))?;
+    let call_name = fsl_foundation::QualifiedName::unqualified(
+        reader_function.name,
+        ctx.bounds(),
+        ctx.builder(),
+    )
+    .map_err(|error| match error {
+        fsl_foundation::QualifiedNameError::Stopped(stop) => stop_refusal(ctx, stop),
+        fsl_foundation::QualifiedNameError::Invalid(_) => {
+            ReplayRefusal::Fault(InternalFault::new("strict-replay", "function-name"))
+        }
+    })?;
+    let types = reader_function
+        .parameters
+        .iter()
+        .map(|parameter| {
+            parameter
+                .value_type
+                .checked_copy(ctx.bounds(), ctx.builder())
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|stop| stop_refusal(ctx, stop))?;
     let call = Selected {
         name: call_name,
         identity: reader_function.node.clone(),
@@ -972,13 +1014,9 @@ fn replay_from_checked_package(
             .iter()
             .map(|parameter| parameter.name.clone())
             .collect(),
-        types: reader_function
-            .parameters
-            .iter()
-            .map(|parameter| parameter.value_type.clone())
-            .collect(),
+        types,
     };
-    let claim = strict_function_claim(&bare, &projection, &call, target, function_name)?;
+    let claim = strict_function_claim(&bare, &projection, &call, target, function_name, ctx)?;
     if matches!(claim, FunctionClaim::Predicate)
         && reader_function.result_type != &ValueType::Boolean
     {
@@ -987,11 +1025,17 @@ fn replay_from_checked_package(
             package: LibraryName::of_package(bare.package()),
         });
     }
-    let world = bare
-        .world()
-        .map_err(|failure| strict_projection_refusal(failure, &budget, bare.package().name()))?;
+    let world = bare.world(ctx.bounds(), ctx.builder()).map_err(|failure| {
+        strict_projection_refusal(failure, &budget, ctx, bare.package().name())
+    })?;
     if request.object_environment().is_some()
-        && !object_environment::holds_reference(world.types(), &call.types)
+        && !object_environment::holds_reference(
+            world.types(),
+            &call.types,
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .map_err(|stop| stop_refusal(ctx, stop))?
     {
         return Err(ReplayRefusal::UnusedObjectEnvironment);
     }
@@ -1010,7 +1054,7 @@ fn replay_from_checked_package(
         &model,
         &bare,
         ctx,
-        |references| {
+        |references, ctx| {
             object_environment::admit_from_projection(
                 &request,
                 world.types(),
@@ -1018,17 +1062,23 @@ fn replay_from_checked_package(
                 call.identity.clone(),
                 references,
                 &caller,
+                ctx,
             )
         },
-        |location| {
+        |location, ctx| {
             location
                 .map(|location| {
-                    projection.source_at_location(&bare, location).map_err(|_| {
-                        ReplayRefusal::Fault(InternalFault::new(
-                            "strict-replay",
-                            "function-result-location-has-source-attribution",
-                        ))
-                    })
+                    projection
+                        .source_at_location(&bare, location, ctx.bounds(), ctx.builder())
+                        .map_err(|refusal| match refusal {
+                            fsl_package::occurrence_source::OccurrenceSourceRefusal::Stopped(
+                                stop,
+                            ) => stop_refusal(ctx, stop),
+                            _ => ReplayRefusal::Fault(InternalFault::new(
+                                "strict-replay",
+                                "function-result-location-has-source-attribution",
+                            )),
+                        })
                 })
                 .transpose()
                 .map(|region| region.into_iter().flatten().collect())
@@ -1073,11 +1123,14 @@ fn strict_function_claim(
     call: &Selected,
     target: &ReplayTarget,
     function: &QualifiedName,
+    ctx: &EvalContext<'_>,
 ) -> Result<FunctionClaim, ReplayRefusal> {
+    let (bounds, storage) = (ctx.bounds(), ctx.builder());
+    let stopped = |stop| stop_refusal(ctx, stop);
     let key = target
         .occurrence_key()
         .ok_or(ReplayRefusal::WrongModelGraphEntry)?;
-    if *key == declaration_occurrence(call.identity.clone()) {
+    if *key == declaration_occurrence(call.identity.clone(), bounds, storage).map_err(stopped)? {
         return Ok(FunctionClaim::Predicate);
     }
     let refused = || ReplayRefusal::ClaimOccurrence {
@@ -1085,7 +1138,8 @@ fn strict_function_claim(
         function: function.clone(),
     };
     let requirement = package
-        .call_requirements(&function.render_dotted())
+        .call_requirements(&function.render_dotted(), bounds, storage)
+        .map_err(stopped)?
         .into_iter()
         .find(|requirement| requirement.occurrence() == key)
         .ok_or_else(refused)?;
@@ -1094,19 +1148,27 @@ fn strict_function_claim(
     else {
         return Err(refused());
     };
-    if package.node_key(&record.owner).as_ref() != Some(&call.identity) {
+    if package
+        .node_key(&record.owner, bounds, storage)
+        .map_err(stopped)?
+        .as_ref()
+        != Some(&call.identity)
+    {
         return Err(refused());
     }
     let roots = record
         .extent_roots
         .iter()
         .map(|root| {
-            package.node_key(root).ok_or_else(|| {
-                ReplayRefusal::Fault(InternalFault::new(
-                    "strict-replay",
-                    "requirement-extent-root-has-structural-key",
-                ))
-            })
+            package
+                .node_key(root, bounds, storage)
+                .map_err(stopped)?
+                .ok_or_else(|| {
+                    ReplayRefusal::Fault(InternalFault::new(
+                        "strict-replay",
+                        "requirement-extent-root-has-structural-key",
+                    ))
+                })
         })
         .collect::<Result<_, _>>()?;
     let site = projection
@@ -1119,12 +1181,14 @@ fn strict_function_claim(
 fn strict_projection_refusal(
     failure: fsl_package::BareSelectionFailure,
     budget: &filament_contract_model::NativeJoinBudget,
+    ctx: &EvalContext<'_>,
     package: &str,
 ) -> ReplayRefusal {
     match failure {
         fsl_package::BareSelectionFailure::NativeJoin(failure) => producer_handoff_join_refusal(
-            fsl_package_base::DependencyJoinRefusal::from(failure),
+            fsl_package_base::DependencyJoinRefusal::from(*failure),
             budget,
+            ctx,
         ),
         fsl_package::BareSelectionFailure::Identity(_)
         | fsl_package::BareSelectionFailure::Equality(_)
@@ -1135,9 +1199,9 @@ fn strict_projection_refusal(
                     "identity-refusal-has-projection-view",
                 ));
             };
-            ReplayRefusal::PackageEvidence(Box::new(fsl_replay_spine::spine::RunRefusal::PackageProjection(
-                view,
-            )))
+            ReplayRefusal::PackageEvidence(Box::new(
+                fsl_replay_spine::spine::RunRefusal::PackageProjection(view),
+            ))
         }
         fsl_package::BareSelectionFailure::FunctionParameterType { position, .. } => {
             ReplayRefusal::PackageEvidence(Box::new(
@@ -1154,6 +1218,7 @@ fn strict_projection_refusal(
         }
         fsl_package::BareSelectionFailure::Slot(failure) => match failure {
             fsl_package::SlotSelectionFailure::Fault(fault) => ReplayRefusal::Fault(fault),
+            fsl_package::SlotSelectionFailure::Stopped(stop) => stop_refusal(ctx, stop),
             fsl_package::SlotSelectionFailure::MissingNode(_)
             | fsl_package::SlotSelectionFailure::MalformedNode(_)
             | fsl_package::SlotSelectionFailure::MissingMember { .. } => {
@@ -1209,19 +1274,27 @@ fn replay_with_temporal_selections_and_counter<C: ParseCallCounter>(
     {
         admit_function_source_observation(&request, caller.observation, ctx, output_owner)?;
     }
-    let compiled = recompile_with_temporal_selections_and_counter::<fsl_package::UseEmissionBudget, _>(
-        &request,
-        job.packages,
-        &caller,
-        temporal_selections,
-        parse_calls,
-        ctx.route(),
-    )?;
+    let compiled =
+        recompile_with_temporal_selections_and_counter::<fsl_package::UseEmissionBudget, _>(
+            &request,
+            job.packages,
+            &caller,
+            temporal_selections,
+            parse_calls,
+            ctx.route(),
+        )?;
     if let ReplaySource::ObservedTemporal(_) = request.source() {
         return replay_observed_temporal(request, compiled, caller, ctx);
     }
     if let ReplaySource::Hybrid(counterexample) = request.source() {
-        return replay_hybrid(&request, &compiled, counterexample, job.hybrid, ctx);
+        return replay_hybrid(
+            &request,
+            &compiled,
+            counterexample,
+            job.hybrid,
+            caller.spine.imports,
+            ctx,
+        );
     }
     let (function, owner) = function.ok_or_else(|| {
         ReplayRefusal::Fault(InternalFault::new(
@@ -1434,11 +1507,17 @@ fn replay_function(
     let replay_target = request
         .replay_target()
         .ok_or(ReplayRefusal::WrongModelGraphEntry)?;
-    let claim = function_claim(declaring, function, replay_target)?;
-    let call = select(declaring, function, claim.kind())?;
+    let claim = function_claim(declaring, function, replay_target, ctx)?;
+    let call = select(declaring, function, claim.kind(), ctx)?;
     // FR-098 step 1, after the join and before any conversion.
     if request.object_environment().is_some()
-        && !object_environment::holds_reference(package.checked().scope().types(), &call.types)
+        && !object_environment::holds_reference(
+            package.checked().scope().types(),
+            &call.types,
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .map_err(|stop| stop_refusal(ctx, stop))?
     {
         return Err(ReplayRefusal::UnusedObjectEnvironment);
     }
@@ -1452,7 +1531,7 @@ fn replay_function(
         &model,
         package,
         ctx,
-        |references| {
+        |references, ctx| {
             object_environment::admit(
                 request,
                 compiled,
@@ -1460,9 +1539,10 @@ fn replay_function(
                 call.identity.clone(),
                 references,
                 caller,
+                ctx,
             )
         },
-        |location| {
+        |location, _| {
             Ok(location
                 .and_then(|location| package.checker_record().region(location))
                 .into_iter()
@@ -1494,9 +1574,11 @@ where
     P: CheckedPackageEvaluation,
     E: FnOnce(
         &[(usize, filament_exact::ObjectReference)],
+        &EvalContext<'_>,
     ) -> Result<ObjectEnvironment, ReplayRefusal>,
     R: FnOnce(
         Option<&Location>,
+        &EvalContext<'_>,
     ) -> Result<Vec<fsl_foundation::source::provenance::SourceRegion>, ReplayRefusal>,
 {
     let joined = arguments_for_parameters(
@@ -1505,6 +1587,7 @@ where
         request.source(),
         request.obligation_identity(),
         claim.unread_roots(),
+        ctx,
     )?;
     let mut run = SuppliedRun::new(
         request.supplied_limits(),
@@ -1529,22 +1612,17 @@ where
     // unresolved references; otherwise the selected package route admits the
     // request's actual environment and resolves every converted reference.
     let environment = if request.object_environment().is_some() {
-        admit_environment(&converted.references)?
+        admit_environment(&converted.references, ctx)?
     } else {
         ObjectEnvironment::default().with_unresolved_references()
     };
-    let evaluation = match package.call_supplied(
-        &call.name,
-        converted.values,
-        &environment,
-        ctx,
-        &mut run,
-    ) {
-        Ok(evaluation) => evaluation,
-        // A supplied-phase stop is the run's full record, whatever arm the
-        // checked call gave it; anything else is the call's own failure.
-        Err(failure) => return after_call_failure(request, &run, failure, ctx),
-    };
+    let evaluation =
+        match package.call_supplied(&call.name, converted.values, &environment, ctx, &mut run) {
+            Ok(evaluation) => evaluation,
+            // A supplied-phase stop is the run's full record, whatever arm the
+            // checked call gave it; anything else is the call's own failure.
+            Err(failure) => return after_call_failure(request, &run, failure, ctx),
+        };
     ctx.poll().map_err(ReplayRefusal::Stopped)?;
     let mut stopped = None;
     // FR-098 "Application claim: the observation": the call stopped
@@ -1608,7 +1686,7 @@ where
             unreachable!("never constructed outside the probe build")
         }
     };
-    let regions = regions(evaluation.location.as_ref())?;
+    let regions = regions(evaluation.location.as_ref(), ctx)?;
     let settled = settle(request, replayed, value, regions)
         .with_function_parameter_paths(function_parameter_paths(request, &call.parameter_names));
     Ok(match stopped {
@@ -1640,14 +1718,18 @@ fn stopped_category(
             StoppedCategory::Settled(Category::Violation, Some(EvaluatedValue::Boolean(false)))
         }
         // FR-096-AC-15: a broken checked-program invariant is a fault.
-        Stop::Semantic(SemanticStop::Refused(filament_exact::Refusal::CheckedInvariant { cause })) => {
+        Stop::Semantic(SemanticStop::Refused(filament_exact::Refusal::CheckedInvariant {
+            cause,
+        })) => {
             return Err(ReplayRefusal::Fault(InternalFault::from_kernel(
                 "S6a",
                 "checked-program-invariant",
                 cause,
             )));
         }
-        Stop::Semantic(SemanticStop::Refused(_)) => StoppedCategory::Settled(Category::Refusal, None),
+        Stop::Semantic(SemanticStop::Refused(_)) => {
+            StoppedCategory::Settled(Category::Refusal, None)
+        }
         // O-16's `undefined` row is not a proof category: it never agrees.
         Stop::Semantic(_) => StoppedCategory::Settled(Category::Inconclusive, None),
         other => match ctx.portable_stop(other, at) {
@@ -1666,6 +1748,7 @@ fn replay_hybrid(
     compiled: &Recompiled,
     counterexample: &HybridCounterexample,
     limits: HybridLimits,
+    imports: fsl_package_base::V2ReadLimits,
     ctx: &EvalContext<'_>,
 ) -> Result<ReplayResult, ReplayRefusal> {
     let refuse = |stop| stop_refusal(ctx, stop);
@@ -1728,19 +1811,33 @@ fn replay_hybrid(
             None,
         ))
     };
+    let settle = |refusal| match refusal {
+        HybridReplayRefusal::Stopped { stop } => Ok(stopped(stop)),
+        refusal => Err(hybrid_runtime_refusal(refusal, ctx)),
+    };
     let static_outcome = match static_replay(graph, claim, &counterexample.trace, &replay_bounds) {
         Ok(outcome) => outcome,
-        Err(HybridReplayRefusal::Stopped { stop }) => return Ok(stopped(stop)),
-        Err(refusal) => return Err(hybrid_runtime_refusal(refusal, ctx)),
+        Err(refusal) => return settle(refusal),
     };
     let exact = match exact_replay(graph, claim, &counterexample.trace, &replay_bounds) {
         Ok(exact) => exact,
-        Err(HybridReplayRefusal::Stopped { stop }) => return Ok(stopped(stop)),
-        Err(refusal) => return Err(hybrid_runtime_refusal(refusal, ctx)),
+        Err(refusal) => return settle(refusal),
+    };
+    let ops = fsl_replay_certificate_check::hybrid_replay::HybridCheck::replay(&replay_bounds);
+    let copied = |counterexample: &HybridCounterexample| {
+        copy_hybrid_counterexample(counterexample, &ops, ctx)
     };
     let (settlement, counterexample_wire) = match exact {
         ExactReplay::Reproduced(found) => {
-            let wire = hybrid_counterexample_wire(compiled, graph, claim_position, model, &found)?;
+            let wire = hybrid_counterexample_wire(
+                compiled,
+                graph,
+                claim_position,
+                model,
+                &found,
+                imports,
+                ctx,
+            )?;
             (
                 HybridReplaySettlement::Reproduced {
                     replay: HybridReplayRecord {
@@ -1752,24 +1849,33 @@ fn replay_hybrid(
                 Some(wire),
             )
         }
-        ExactReplay::NotReproduced { at, check } => (
-            HybridReplaySettlement::Inconclusive {
-                replay: ReplayRecord {
-                    static_outcome,
-                    exact: Some(ExactRecord::NotReproduced { at, check }),
-                },
-                disagreement: fsl_replay_base::result::HybridTraceDisagreement::NotReproduced {
-                    counterexample: Box::new(counterexample.clone()),
-                },
-            },
-            Some(hybrid_counterexample_wire(
+        ExactReplay::NotReproduced { at, check } => {
+            let wire = hybrid_counterexample_wire(
                 compiled,
                 graph,
                 claim_position,
                 model,
                 counterexample,
-            )?),
-        ),
+                imports,
+                ctx,
+            )?;
+            let counterexample = match copied(counterexample)? {
+                Ok(counterexample) => counterexample,
+                Err(refusal) => return settle(refusal),
+            };
+            (
+                HybridReplaySettlement::Inconclusive {
+                    replay: ReplayRecord {
+                        static_outcome,
+                        exact: Some(ExactRecord::NotReproduced { at, check }),
+                    },
+                    disagreement: fsl_replay_base::result::HybridTraceDisagreement::NotReproduced {
+                        counterexample: Box::new(counterexample),
+                    },
+                },
+                Some(wire),
+            )
+        }
         ExactReplay::NotExact => {
             let check_bounds = HybridCheckBounds::new(limits.check, cancel.clone());
             let witnessed = match &certificate {
@@ -1782,8 +1888,7 @@ fn replay_hybrid(
                     &check_bounds,
                 ) {
                     Ok(outcome) => outcome,
-                    Err(HybridReplayRefusal::Stopped { stop }) => return Ok(stopped(stop)),
-                    Err(refusal) => return Err(hybrid_runtime_refusal(refusal, ctx)),
+                    Err(refusal) => return settle(refusal),
                 },
                 None => fsl_replay_certificate_check::hybrid_replay::CertificateOutcome::Rejected(
                     fsl_replay_certificate_check::hybrid_replay::Rejection {
@@ -1796,63 +1901,172 @@ fn replay_hybrid(
                 static_outcome,
                 exact: Some(ExactRecord::NotExact),
             };
+            let agreed = match &witnessed {
+                fsl_replay_certificate_check::hybrid_replay::CertificateOutcome::Accepted(
+                    fsl_replay_certificate_check::hybrid_replay::Acceptance::Witness(decisive),
+                ) => match fsl_replay_certificate_check::hybrid::witness_agrees(
+                    &counterexample.kind,
+                    decisive,
+                    &replay_bounds,
+                ) {
+                    Ok(agreed) => agreed,
+                    Err(refusal) => return settle(refusal),
+                },
+                _ => false,
+            };
             match witnessed {
                 fsl_replay_certificate_check::hybrid_replay::CertificateOutcome::Accepted(
                     fsl_replay_certificate_check::hybrid_replay::Acceptance::Witness(decisive),
-                ) if fsl_replay_certificate_check::hybrid::witness_agrees(&counterexample.kind, &decisive) => {
+                ) if agreed => {
+                    let trace = counterexample
+                        .trace
+                        .checked_copy(ctx.bounds(), ctx.builder())
+                        .map_err(refuse)?;
                     let found = HybridCounterexample {
                         kind: decisive.kind,
-                        trace: counterexample.trace.clone(),
+                        trace,
                     };
-                    let wire =
-                        hybrid_counterexample_wire(compiled, graph, claim_position, model, &found)?;
+                    let wire = hybrid_counterexample_wire(
+                        compiled,
+                        graph,
+                        claim_position,
+                        model,
+                        &found,
+                        imports,
+                        ctx,
+                    )?;
                     (
                         HybridReplaySettlement::ReproducedWithValidatedWitness { replay: record },
                         Some(wire),
                     )
                 }
-                _ => (
-                    HybridReplaySettlement::Inconclusive {
-                        replay: record,
-                        disagreement: fsl_replay_base::result::HybridTraceDisagreement::NotExact {
-                            counterexample: Box::new(counterexample.clone()),
-                        },
-                    },
-                    Some(hybrid_counterexample_wire(
+                _ => {
+                    let wire = hybrid_counterexample_wire(
                         compiled,
                         graph,
                         claim_position,
                         model,
                         counterexample,
-                    )?),
-                ),
+                        imports,
+                        ctx,
+                    )?;
+                    let counterexample = match copied(counterexample)? {
+                        Ok(counterexample) => counterexample,
+                        Err(refusal) => return settle(refusal),
+                    };
+                    (
+                        HybridReplaySettlement::Inconclusive {
+                            replay: record,
+                            disagreement:
+                                fsl_replay_base::result::HybridTraceDisagreement::NotExact {
+                                    counterexample: Box::new(counterexample),
+                                },
+                        },
+                        Some(wire),
+                    )
+                }
             }
         }
     };
-    Ok(ReplayResult::Hybrid(fsl_replay_base::result::hybrid_result(settlement, counterexample_wire)))
+    Ok(ReplayResult::Hybrid(
+        fsl_replay_base::result::hybrid_result(settlement, counterexample_wire),
+    ))
 }
 
+/// An owned copy of the caller's counterexample, its trace under the
+/// route's bounds and its decisive instant under the replay's exact
+/// arithmetic. The outer error is the route's own refusal; the inner one is
+/// the replay arithmetic's, settled like any other replay step.
+fn copy_hybrid_counterexample(
+    counterexample: &HybridCounterexample,
+    ops: &fsl_replay_certificate_check::hybrid_replay::HybridCheck<'_>,
+    ctx: &EvalContext<'_>,
+) -> Result<Result<HybridCounterexample, HybridReplayRefusal>, ReplayRefusal> {
+    let trace = counterexample
+        .trace
+        .checked_copy(ctx.bounds(), ctx.builder())
+        .map_err(|stop| stop_refusal(ctx, stop))?;
+    let kind = match &counterexample.kind {
+        HybridCounterexampleKind::Formula => HybridCounterexampleKind::Formula,
+        HybridCounterexampleKind::UndefinedEvaluation { at, cause } => {
+            let time = match at.time.copy(ops) {
+                Ok(time) => time,
+                Err(refusal) => return Ok(Err(refusal)),
+            };
+            let time_interval = at
+                .time_interval
+                .as_ref()
+                .map(|interval| interval.checked_copy(ctx.bounds(), ctx.builder()))
+                .transpose()
+                .map_err(|stop| stop_refusal(ctx, stop))?;
+            HybridCounterexampleKind::UndefinedEvaluation {
+                at: Box::new(
+                    fsl_replay_base::hybrid_replay::counterexample::UndefinedInstant {
+                        state: at.state,
+                        time,
+                        time_interval,
+                        locus: at.locus.clone(),
+                    },
+                ),
+                cause: *cause,
+            }
+        }
+    };
+    Ok(Ok(HybridCounterexample { kind, trace }))
+}
+
+/// The counterexample's wire form. Its locus names a node of the emitted
+/// package, whose graph is read under the caller's import limits and bounds.
 fn hybrid_counterexample_wire(
     compiled: &Recompiled,
     graph: &fsl_semantics::check::SourceCheckedGraph,
     claim: usize,
     model: &fsl_semantics::check::CheckedHybridModel,
     counterexample: &HybridCounterexample,
+    imports: fsl_package_base::V2ReadLimits,
+    ctx: &EvalContext<'_>,
 ) -> Result<serde_json::Value, ReplayRefusal> {
+    use fsl_package_base::wire_id::{
+        StructuralKeyMaterializationError, WireGraph, WireGraphError, WireGraphPreparationError,
+        WireIdError,
+    };
     let locus = match &counterexample.kind {
         HybridCounterexampleKind::Formula => None,
         HybridCounterexampleKind::UndefinedEvaluation { at, .. } => {
-            let wire = fsl_package_base::wire_id::WireGraph::read_package_bytes(
+            let native = imports
+                .native_join_limits()
+                .budget()
+                .with_execution(ctx.bounds(), ctx.builder());
+            let wire = WireGraph::read_package_bytes_accounted(
                 compiled.emitted.package().bytes(),
+                &native,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                ctx.bounds().cancel(),
             )
-            .map_err(|_| {
-                ReplayRefusal::Fault(InternalFault::new(
+            .map_err(|error| match error {
+                WireGraphError::Cancelled(cause) => {
+                    stop_refusal(ctx, filament_exact::Stop::Cancelled { cause })
+                }
+                WireGraphError::Materialization(StructuralKeyMaterializationError::Stopped {
+                    stop,
+                    ..
+                })
+                | WireGraphError::Materialization(StructuralKeyMaterializationError::Wire(
+                    WireIdError::Stopped(stop),
+                ))
+                | WireGraphError::Preparation(WireGraphPreparationError::Stopped(stop)) => {
+                    stop_refusal(ctx, stop)
+                }
+                _ => ReplayRefusal::Fault(InternalFault::new(
                     "replay",
                     "hybrid-counterexample-wire-graph",
-                ))
+                )),
             })?;
             Some(
-                fsl_replay_certificate_check::hybrid::hybrid_locus_wire(graph, &wire, claim, &at.locus).ok_or_else(|| {
+                fsl_replay_certificate_check::hybrid::hybrid_locus_wire(
+                    graph, &wire, claim, &at.locus,
+                )
+                .ok_or_else(|| {
                     ReplayRefusal::Fault(InternalFault::new(
                         "replay",
                         "hybrid-counterexample-locus-is-spellable",
@@ -1861,16 +2075,24 @@ fn hybrid_counterexample_wire(
             )
         }
     };
-    Ok(counterexample.to_wire(model, &|_| locus.clone().unwrap_or(serde_json::Value::Null)))
+    let limits = fsl_foundation::identity_text::WireLimits {
+        bounds: ctx.bounds(),
+        storage: ctx.builder(),
+    };
+    counterexample
+        .to_wire(
+            model,
+            &|_| locus.clone().unwrap_or(serde_json::Value::Null),
+            &limits,
+        )
+        .map_err(|stop| stop_refusal(ctx, stop))
 }
 
 /// FR-750's hybrid replay refusal mapping for checked-package faults.
 fn hybrid_runtime_refusal(refusal: HybridReplayRefusal, ctx: &EvalContext<'_>) -> ReplayRefusal {
     match refusal {
         HybridReplayRefusal::Stopped { stop } => ReplayRefusal::Stopped(stop),
-        HybridReplayRefusal::Arithmetic(stop) => {
-            stop_refusal(ctx, stop)
-        }
+        HybridReplayRefusal::Arithmetic(stop) => stop_refusal(ctx, stop),
         HybridReplayRefusal::Trace(trace) => ReplayRefusal::HybridTrace(trace),
         HybridReplayRefusal::UnknownModel(_) => {
             ReplayRefusal::Fault(InternalFault::new("replay", "hybrid-claim-model"))
@@ -1912,13 +2134,9 @@ fn settle_supplied(
     failure: SuppliedFailure,
 ) -> Result<ReplayResult, ReplayRefusal> {
     match failure {
-        SuppliedFailure::Stop(stop) if stop.limit().is_some() => Ok(settle(
-            request,
-            Category::Incomplete,
-            None,
-            Vec::new(),
-        )
-        .with_pre_call(stop)),
+        SuppliedFailure::Stop(stop) if stop.limit().is_some() => {
+            Ok(settle(request, Category::Incomplete, None, Vec::new()).with_pre_call(stop))
+        }
         SuppliedFailure::Stop(stop) => Err(ReplayRefusal::Supplied(stop)),
         SuppliedFailure::Unsupported(stop) => Err(ReplayRefusal::UnsupportedHelper(stop)),
         SuppliedFailure::Fault(fault) => Err(ReplayRefusal::Fault(fault)),
@@ -2003,17 +2221,11 @@ fn call_failure_to_replay_refusal(failure: CallFailure, ctx: &EvalContext<'_>) -
         // The request replay path constructs no registered host body. Body
         // failures are surfaced unchanged by the checked application facade.
         CallFailure::Body(_) => unreachable!("request replay registers no host bodies"),
-        CallFailure::Storage { parameter, failure } => ReplayRefusal::Storage {
-            position: parameter,
-            failure,
-        },
+        CallFailure::Storage { stop, .. } => stop_refusal(ctx, stop),
         CallFailure::Supplied(stop) => ReplayRefusal::Supplied(stop),
         CallFailure::UnsupportedHelper(stop) => ReplayRefusal::UnsupportedHelper(stop),
         CallFailure::Cancelled(cause) => {
-            stop_refusal(
-                ctx,
-                filament_exact::Stop::Cancelled { cause },
-            )
+            stop_refusal(ctx, filament_exact::Stop::Cancelled { cause })
         }
         // Only a prepared entry on another backend or a prepare limit
         // returns these, and the checked interpreter returns neither.
@@ -2085,13 +2297,17 @@ fn function_claim(
     declaring: Declaring<'_>,
     name: &QualifiedName,
     target: &ReplayTarget,
+    ctx: &EvalContext<'_>,
 ) -> Result<FunctionClaim, ReplayRefusal> {
     let (segment, callable) = lookup(declaring, name)?;
     let fault = |invariant| ReplayRefusal::Fault(InternalFault::new("replay", invariant));
     let key = target
         .occurrence_key()
         .ok_or_else(|| fault("function-request-carries-an-occurrence-key"))?;
-    if *key == declaration_occurrence(callable.identity().clone()) {
+    let declaration =
+        declaration_occurrence(callable.identity().clone(), ctx.bounds(), ctx.builder())
+            .map_err(|stop| stop_refusal(ctx, stop))?;
+    if *key == declaration {
         return Ok(FunctionClaim::Predicate);
     }
     let graph = declaring.package.checker_record();
@@ -2256,6 +2472,7 @@ fn select(
     declaring: Declaring<'_>,
     name: &QualifiedName,
     claim: Claim,
+    ctx: &EvalContext<'_>,
 ) -> Result<Selected, ReplayRefusal> {
     let package = declaring.package;
     let (segment, callable) = lookup(declaring, name)?;
@@ -2274,23 +2491,27 @@ fn select(
             });
         }
     }
-    let types: Vec<ValueType> = callable
+    let types = callable
         .parameters()
         .iter()
-        .map(|(_, value_type)| value_type.clone())
-        .collect();
+        .map(|(_, value_type)| value_type.checked_copy(ctx.bounds(), ctx.builder()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|stop| stop_refusal(ctx, stop))?;
     let parameter_names = callable
         .parameters()
         .iter()
         .map(|(name, _)| name.clone())
         .collect();
     let parameters = callable_parameter_keys(package, &callable).map_err(ReplayRefusal::Fault)?;
-    let name = fsl_foundation::QualifiedName::unqualified(segment.as_str()).map_err(|_| {
-        ReplayRefusal::UnknownFunction {
-            selection: name.clone(),
-            package: declaring.library.clone(),
-        }
-    })?;
+    let name =
+        fsl_foundation::QualifiedName::unqualified(segment.as_str(), ctx.bounds(), ctx.builder())
+            .map_err(|error| match error {
+            fsl_foundation::QualifiedNameError::Stopped(stop) => stop_refusal(ctx, stop),
+            fsl_foundation::QualifiedNameError::Invalid(_) => ReplayRefusal::UnknownFunction {
+                selection: name.clone(),
+                package: declaring.library.clone(),
+            },
+        })?;
     Ok(Selected {
         name,
         identity: callable.identity().clone(),
@@ -2338,8 +2559,16 @@ fn arguments(
     source: &ReplaySource,
     obligation: ObligationIdentity,
     roots: Option<&BTreeSet<NodeKey>>,
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<WitnessValue>, ReplayRefusal> {
-    arguments_for_parameters(&call.parameters, &call.types, source, obligation, roots)
+    arguments_for_parameters(
+        &call.parameters,
+        &call.types,
+        source,
+        obligation,
+        roots,
+        ctx,
+    )
 }
 
 /// Join a replay source to an admitted function signature. Both source-recompiled
@@ -2347,42 +2576,56 @@ fn arguments(
 /// decoding rules; the caller supplies the signature projected by its package
 /// admission path.
 #[implements("FSpec-FR-323-AC-51")]
+/// FR-098 "Application claim: unread parameters": the nearest-to-zero value
+/// an unread `Boolean` or integer parameter takes. A bound beyond `i128` has
+/// no `WitnessValue`, so the parameter then stays unbound; a stop rendering
+/// the bound is carried.
+fn nearest_to_zero(
+    value_type: Option<&ValueType>,
+    ctx: &EvalContext<'_>,
+) -> Result<Option<WitnessValue>, ReplayRefusal> {
+    Ok(match value_type {
+        Some(ValueType::Boolean) => Some(WitnessValue::Boolean(false)),
+        Some(ValueType::Integer) => Some(WitnessValue::Integer(0)),
+        Some(ValueType::Int(interval)) => {
+            let zero = filament_exact::Integer::zero();
+            let nearest = if interval.lower() <= &zero && &zero <= interval.upper() {
+                &zero
+            } else if interval.lower() > &zero {
+                interval.lower()
+            } else {
+                interval.upper()
+            };
+            let text = nearest
+                .to_decimal_text(ctx.bounds(), ctx.builder())
+                .map_err(|stop| stop_refusal(ctx, stop))?;
+            text.as_str().parse().ok().map(WitnessValue::Integer)
+        }
+        _ => None,
+    })
+}
+
 fn arguments_for_parameters(
     parameters: &[NodeKey],
     types: &[ValueType],
     source: &ReplaySource,
     obligation: ObligationIdentity,
     roots: Option<&BTreeSet<NodeKey>>,
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<WitnessValue>, ReplayRefusal> {
     // FR-098 "Application claim: unread parameters": a parameter outside the
     // claim's extent roots, of type `Boolean` or an integer type, may be left
     // unbound and takes its nearest-to-zero value.
-    let filled = |position: usize| -> Option<WitnessValue> {
-        let unread = roots.is_some_and(|roots| {
-            parameters
-                .get(position)
-                .is_some_and(|parameter| !roots.contains(parameter))
+    let mut defaults = Vec::with_capacity(parameters.len());
+    for (position, parameter) in parameters.iter().enumerate() {
+        let unread = roots.is_some_and(|roots| !roots.contains(parameter));
+        defaults.push(if unread {
+            nearest_to_zero(types.get(position), ctx)?
+        } else {
+            None
         });
-        if !unread {
-            return None;
-        }
-        match types.get(position)? {
-            ValueType::Boolean => Some(WitnessValue::Boolean(false)),
-            ValueType::Integer => Some(WitnessValue::Integer(0)),
-            ValueType::Int(interval) => {
-                let nearest = if interval.contains(&filament_exact::Integer::zero()) {
-                    filament_exact::Integer::zero()
-                } else if interval.lower() > &filament_exact::Integer::zero() {
-                    interval.lower().clone()
-                } else {
-                    interval.upper().clone()
-                };
-                // A bound beyond `i128` has no `WitnessValue`; the parameter then stays unbound.
-                Some(WitnessValue::Integer(nearest.to_string().parse().ok()?))
-            }
-            _ => None,
-        }
-    };
+    }
+    let has_default = |position: usize| defaults.get(position).is_some_and(Option::is_some);
     let values = match source {
         ReplaySource::Input(assignments) => {
             let mut values: Vec<Option<WitnessValue>> = std::iter::repeat_with(|| None)
@@ -2396,7 +2639,11 @@ fn arguments_for_parameters(
                 let slot = values
                     .get_mut(position)
                     .ok_or_else(|| ReplayRefusal::UnknownParameter(assignment.parameter.clone()))?;
-                if slot.replace(assignment.value.clone()).is_some() {
+                let value = assignment
+                    .value
+                    .checked_copy(ctx.bounds(), ctx.builder())
+                    .map_err(|stop| stop_refusal(ctx, stop))?;
+                if slot.replace(value).is_some() {
                     return Err(ReplayRefusal::DuplicateArgument(
                         assignment.parameter.clone(),
                     ));
@@ -2408,7 +2655,7 @@ fn arguments_for_parameters(
                 .enumerate()
                 .map(|(position, (value, parameter))| {
                     value
-                        .or_else(|| filled(position))
+                        .or_else(|| defaults.get_mut(position).and_then(Option::take))
                         .ok_or_else(|| ReplayRefusal::UnboundParameter(parameter.clone()))
                 })
                 .collect::<Result<Vec<_>, _>>()?
@@ -2432,26 +2679,36 @@ fn arguments_for_parameters(
                 })
                 .collect::<Result<Vec<_>, ReplayRefusal>>()?;
             let decoded = witness
-                .decode_optional(&bindings, |binding| {
-                    parameters
-                        .iter()
-                        .position(|parameter| parameter == &binding.parameter)
-                        .is_some_and(|position| filled(position).is_some())
-                })
-                .map_err(|refusal| ReplayRefusal::Witness {
-                    obligation,
-                    refusal,
+                .decode_optional(
+                    &bindings,
+                    |binding| {
+                        parameters
+                            .iter()
+                            .position(|parameter| parameter == &binding.parameter)
+                            .is_some_and(has_default)
+                    },
+                    ctx.bounds(),
+                    ctx.builder(),
+                )
+                .map_err(|refusal| match refusal {
+                    DecodeRefusal::Stopped(stop) => stop_refusal(ctx, stop),
+                    refusal => ReplayRefusal::Witness {
+                        obligation,
+                        refusal,
+                    },
                 })?;
             decoded
                 .into_iter()
                 .enumerate()
                 .map(|(position, value)| {
-                    value.or_else(|| filled(position)).ok_or_else(|| {
-                        ReplayRefusal::Fault(InternalFault::new(
-                            "replay",
-                            "optional-witness-binding-is-filled",
-                        ))
-                    })
+                    value
+                        .or_else(|| defaults.get_mut(position).and_then(Option::take))
+                        .ok_or_else(|| {
+                            ReplayRefusal::Fault(InternalFault::new(
+                                "replay",
+                                "optional-witness-binding-is-filled",
+                            ))
+                        })
                 })
                 .collect::<Result<Vec<_>, _>>()?
         }

@@ -410,7 +410,7 @@ pub(super) fn preserve_causality(
         let Some(right) = document.observations.get(to) else {
             return Ok(());
         };
-        super::charge_comparison(left, Some(right), funds)?;
+        funds.poll()?;
         let original_left = original_indices[from];
         let original_right = original_indices[to];
         let (Some(a), Some(b)) = (
@@ -444,7 +444,7 @@ pub(super) fn preserve_causality(
             // the first duplicate among all its entries, in supplied binding
             // order (FSpec FR-737-AC-17).
             let position = if a == b && left.kind == ObservationKind::Recommend {
-                first_duplicate_entry(prepared, a, |units| funds.poll())?.ok_or_else(|| {
+                first_duplicate_entry(prepared, a, |_| funds.poll())?.ok_or_else(|| {
                     RecordingRefusal::fault(
                         "recording-lifecycle-binding",
                         "a duplicate binding lost its entries",
@@ -476,7 +476,7 @@ pub(super) fn preserve_causality(
     // local-order edge connects its two admitted occurrences.
     for (right, observation) in document.observations.iter().enumerate() {
         for (left, previous) in document.observations[..right].iter().enumerate() {
-            super::charge_comparison(previous, Some(observation), funds)?;
+            funds.poll()?;
             if replay(previous, observation) {
                 let a = prepared.by_observation[original_indices[left]];
                 let b = prepared.by_observation[original_indices[right]];
@@ -784,7 +784,6 @@ fn metadata_closed<'a>(
     let Some(map) = value.as_object() else {
         return Err(metadata_failure("invalid-value", pointer, funds)?);
     };
-    let height = usize::BITS - map.len().leading_zeros();
     for field in fields {
         funds.poll()?;
         if !map.contains_key(*field) {
@@ -1157,47 +1156,16 @@ pub(super) fn admit_recommend(
     Ok(())
 }
 
-/// The original Exact owner performs and funds its own structural traversal.
+/// Whether two checked node keys name the same definition. The kernel's
+/// structural comparison shares the keys' handles; the route is observed
+/// before it.
 pub(super) fn same_definition(
     left: &NodeKey,
     right: &NodeKey,
     funds: &mut dyn RecordingFunds,
 ) -> Result<bool, RecordingRefusal> {
-    left.compare_with_funding(right, &mut |request| match request {
-        filament_exact::ValueFundingRequest::Work { units } => funds.poll(),
-        filament_exact::ValueFundingRequest::Reserve { bytes } => funds.reserve(bytes as u128),
-        filament_exact::ValueFundingRequest::InitializePayload {
-            retention,
-            initialized_bytes,
-        } => match retention {
-            filament_exact::ValueRetention::Temporary => funds.poll(),
-            filament_exact::ValueRetention::Kept => funds.reserve(initialized_bytes as u128),
-        },
-        filament_exact::ValueFundingRequest::InitializeInteger {
-            previous_limbs32,
-            initialized_limbs32,
-        } => {
-            let before = (previous_limbs32 as u128).div_ceil(2) * 8;
-            let after = (previous_limbs32 as u128 + initialized_limbs32 as u128).div_ceil(2) * 8;
-            funds.reserve(after - before)
-        }
-    })
-    .map(|order| order.is_eq())
-    .map_err(|error| match error {
-        filament_exact::ValueFundingError::Policy(error) => error,
-        filament_exact::ValueFundingError::Allocation { requested } => {
-            RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::Key(
-                fsl_eval::simulation::model::ModelKeyError::Encoding(
-                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
-                ),
-            ))
-        }
-        filament_exact::ValueFundingError::Capacity { .. } => {
-            RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::Key(
-                fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
-            ))
-        }
-    })
+    funds.poll()?;
+    Ok(left == right)
 }
 
 fn evidence_with(
@@ -3324,6 +3292,7 @@ pub(super) fn original_definition_text<'a>(
 fn prepare_native<M: MemoryModel>(
     operations: &super::NativeRecordingOperations<M>,
     native: super::NativeSubject<'_, '_, M>,
+    ctx: &fsl_eval::context::EvalContext<'_>,
     bytes: &[u8],
     document: &mut AdmittedRecording,
     indices: &[usize],
@@ -3332,8 +3301,8 @@ fn prepare_native<M: MemoryModel>(
     let super::NativeSubject {
         system,
         original,
-        cancel,
         locus,
+        ..
     } = native;
     let mut funds = NativeFunds::new(operations, native);
     prepare_with(
@@ -3345,12 +3314,12 @@ fn prepare_native<M: MemoryModel>(
             // Borrow original RawValue text; no parsed-Value rendering/copy.
             (operations.poll)(native).map_err(RecordingRefusal::native_prefix_failure)?;
             let text = original_definition_text(raw, bytes)?;
-            read_native_protocol_node_key(system, original, cancel, text, locus).map_err(
-                |failure| RecordingRefusal::native_prefix_failure(failure).at_recording(pointer),
-            )
+            read_native_protocol_node_key(system, original, ctx, text, locus).map_err(|failure| {
+                RecordingRefusal::native_prefix_failure(failure).at_recording(pointer)
+            })
         },
         &mut |value, pointer| {
-            read_native_protocol_step_owned(system, original, cancel, value, pointer, locus)
+            read_native_protocol_step_owned(system, original, ctx, value, pointer, locus)
                 .map_err(RecordingRefusal::native_prefix_failure)
         },
     )
@@ -3421,6 +3390,7 @@ fn own_text(funds: &mut dyn RecordingFunds, text: &str) -> Result<(), RecordingR
 fn own_recording<M: MemoryModel>(
     operations: &super::NativeRecordingOperations<M>,
     native: super::NativeSubject<'_, '_, M>,
+    ctx: &fsl_eval::context::EvalContext<'_>,
     document: &AdmittedRecording,
 ) -> Result<(), RecordingRefusal> {
     let mut funds = NativeFunds::new(operations, native);
@@ -3453,20 +3423,20 @@ fn own_recording<M: MemoryModel>(
             for (name, value) in map {
                 funds.poll()?;
                 own_text(&mut funds, name)?;
-                (operations.json_ownership)(native, value)
+                (operations.json_ownership)(native, ctx, value)
                     .map_err(RecordingRefusal::native_prefix_failure)?;
             }
         }
         if let Some(value) = observation.record.as_ref() {
-            (operations.json_ownership)(native, value)
+            (operations.json_ownership)(native, ctx, value)
                 .map_err(RecordingRefusal::native_prefix_failure)?;
         }
         if let Some(value) = observation.evidence.as_ref() {
-            (operations.json_ownership)(native, &value.value)
+            (operations.json_ownership)(native, ctx, &value.value)
                 .map_err(RecordingRefusal::native_prefix_failure)?;
         }
         if let Some(value) = observation.occurrence.as_ref() {
-            (operations.json_ownership)(native, &value.path)
+            (operations.json_ownership)(native, ctx, &value.path)
                 .map_err(RecordingRefusal::native_prefix_failure)?;
         }
     }
@@ -3478,7 +3448,7 @@ fn own_recording<M: MemoryModel>(
     }
     funds.reserve(document.correlations.len() as u128 + 1)?;
     if let Some(raw) = document.lifecycle.as_ref() {
-        (operations.json_ownership)(native, raw)
+        (operations.json_ownership)(native, ctx, raw)
             .map_err(RecordingRefusal::native_prefix_failure)?;
     }
     Ok(())
@@ -3665,10 +3635,12 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
         selection,
     }: NativeRetention<'_>,
     native: super::NativeSubject<'_, 'a, M>,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
     before_prefix: impl FnOnce(
         &super::RecordingAssessment,
         &AdmittedRecording,
         Option<&NodeKey>,
+        &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<Arc<RecordingConformanceOutput>, RecordingRefusal>,
 ) -> Result<Arc<super::RecordingAssessment>, RecordingRefusal> {
     let super::NativeSubject { system, .. } = native;
@@ -3701,7 +3673,7 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
         document.original_indices = Some(indices);
     }
     let deciding_key = deciding_key(&assessment, protocol, &mut funds)?;
-    let prepared = before_prefix(&assessment, &document, deciding_key);
+    let prepared = before_prefix(&assessment, &document, deciding_key, ctx);
     let mut preparation_refusal = None;
     assessment.safe_output = Some(match prepared {
         Ok(output) => output,
@@ -3732,7 +3704,7 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
         return Ok(owner);
     }
     let retained = (|| {
-        own_recording(operations, native, &document)?;
+        own_recording(operations, native, ctx, &document)?;
         if let Some(key) = document.execution_instance.as_ref() {
             own_workflow_key(&mut funds, key)?;
         }
@@ -3812,6 +3784,7 @@ pub(super) fn qualify_native<'a, M: MemoryModel + 'static>(
     protocol: &super::CheckedProtocol<'a>,
     bytes: &[u8],
     native: super::NativeSubject<'_, 'a, M>,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<(), RecordingRefusal> {
     let assessment = Arc::get_mut(owner).ok_or_else(|| {
         RecordingRefusal::fault(
@@ -3851,9 +3824,10 @@ pub(super) fn qualify_native<'a, M: MemoryModel + 'static>(
         facts,
         closure,
         protocol,
-        bytes,
         native,
+        ctx,
         AdmittedOriginal {
+            bytes,
             document: &mut document,
             indices: &indices,
         },
@@ -3863,7 +3837,10 @@ pub(super) fn qualify_native<'a, M: MemoryModel + 'static>(
     result
 }
 
+/// The original recording: its bytes, its admitted document and the
+/// original indices of its observations.
 struct AdmittedOriginal<'s> {
+    bytes: &'s [u8],
     document: &'s mut AdmittedRecording,
     indices: &'s [usize],
 }
@@ -3874,16 +3851,17 @@ fn qualify_native_document<'a, M: MemoryModel + 'static>(
     facts: &mut RecordingNativeFacts,
     closure: &super::RecordingClosure,
     protocol: &super::CheckedProtocol<'a>,
-    bytes: &[u8],
     native: super::NativeSubject<'_, 'a, M>,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
     admitted: AdmittedOriginal<'_>,
 ) -> Result<(), RecordingRefusal> {
-    let AdmittedOriginal { document, indices } = admitted;
+    let AdmittedOriginal {
+        bytes,
+        document,
+        indices,
+    } = admitted;
     let super::NativeSubject {
-        system,
-        original,
-        cancel,
-        ..
+        system, original, ..
     } = native;
     // Full N/final L is the only authority scope. A cut folded step does not
     // become a new native step, nor expose a future observation relationship.
@@ -3893,6 +3871,7 @@ fn qualify_native_document<'a, M: MemoryModel + 'static>(
     let prepared = match prepare_native(
         operations,
         native,
+        ctx,
         bytes,
         document,
         indices,
@@ -3951,7 +3930,7 @@ fn qualify_native_document<'a, M: MemoryModel + 'static>(
         original,
         prepared.initial_state,
         &prepared.steps,
-        cancel,
+        ctx,
         |prefix| {
             if protocol.on_each {
                 inspect_on_each(

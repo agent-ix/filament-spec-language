@@ -62,11 +62,11 @@ mod required_clause;
 pub fn admit_native_protocol_work<M: fsl_eval::simulation::protocol::MemoryModel>(
     system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
-    ctx: &fsl_eval::context::EvalContext<'_>,
+    bounds: &filament_exact::Bounds,
     locus: filament_contract_model::NativeJoinLocus,
 ) -> Result<(), fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal> {
-    native_prefix::verify_producer_native_protocol_owner(system, original, ctx)?;
-    admit_recording_read_work(original, ctx.bounds().cancel(), locus)
+    native_prefix::verify_producer_native_protocol_owner(system, original, bounds)?;
+    admit_recording_read_work(original, bounds.cancel(), locus)
 }
 
 /// Reserve `bytes` of producer-owned native protocol storage from the original
@@ -79,15 +79,15 @@ pub fn admit_native_protocol_work<M: fsl_eval::simulation::protocol::MemoryModel
 pub fn reserve_native_protocol_storage<M: fsl_eval::simulation::protocol::MemoryModel>(
     system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
-    ctx: &fsl_eval::context::EvalContext<'_>,
+    bounds: &filament_exact::Bounds,
     bytes: usize,
     locus: filament_contract_model::NativeJoinLocus,
 ) -> Result<
     filament_exact::StorageLease,
     fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal,
 > {
-    native_prefix::verify_producer_native_protocol_owner(system, original, ctx)?;
-    reserve_recording_read(original, ctx.bounds().cancel(), bytes, locus)
+    native_prefix::verify_producer_native_protocol_owner(system, original, bounds)?;
+    reserve_recording_read(original, bounds.cancel(), bytes, locus)
 }
 
 /// Admit producer-owned JSON retention against the original native operation.
@@ -103,7 +103,7 @@ pub fn admit_native_protocol_json_ownership<M: fsl_eval::simulation::protocol::M
     value: &serde_json::Value,
     locus: filament_contract_model::NativeJoinLocus,
 ) -> Result<(), fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal> {
-    native_prefix::verify_producer_native_protocol_owner(system, original, ctx)?;
+    native_prefix::verify_producer_native_protocol_owner(system, original, ctx.bounds())?;
     admit_recording_read_work(original, ctx.bounds().cancel(), locus)?;
     fsl_eval::simulation::model::admit_json_payload_ownership(value, ctx)
         .map_err(|error| producer_key_refusal(error, locus))
@@ -122,7 +122,7 @@ pub fn native_protocol_recording_root_matches<M: fsl_eval::simulation::protocol:
     locus: filament_contract_model::NativeJoinLocus,
 ) -> Result<bool, fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal>
 {
-    native_prefix::verify_producer_native_protocol_owner(system, original, ctx)?;
+    native_prefix::verify_producer_native_protocol_owner(system, original, ctx.bounds())?;
     admit_recording_read_work(original, ctx.bounds().cancel(), locus)?;
     system
         .model()

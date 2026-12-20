@@ -14,18 +14,18 @@ use filament_eval::FamilyOutcome;
 use filament_exact::NodeKey;
 use filament_exact::Origin as BodyKey;
 use filament_exact::{Outcome, Stop, Value, ValueType};
-use fsl_eval::context::EvalContext;
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::location::ExpressionOwner as BodyOrigin;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_eval::value::evaluate_closed_with_frame;
 
 use super::refusal::fault;
 use super::scalar_site::{equality_operator, in_body};
 use super::ScalarIdentityMismatch;
 use super::{lookup, Recompiled, ReplayRefusal};
-use fsl_replay_spine::spine::call_site::value_identity::callable_parameter_keys;
 use fsl_foundation::QualifiedName;
+use fsl_replay_spine::spine::call_site::value_identity::callable_parameter_keys;
 
 /// One operand of the claimed equality.
 pub(crate) enum Operand {
@@ -127,51 +127,56 @@ pub(crate) fn locate(
     let (left, right) = equality_operands(state.body(), &location)
         .ok_or_else(|| fault("claimed-node-has-a-checked-twin"))?;
     let parameters = callable_parameter_keys(package, &callable).map_err(ReplayRefusal::Fault)?;
-    let mut operand = |position: usize, checked: CheckedNode<'_>| -> Result<Operand, ReplayRefusal> {
-        let refused = || {
-            mismatch(ScalarIdentityMismatch::Operand {
-                node: node.clone(),
-                position,
-                package: package_name.clone(),
-            })
-        };
-        if let NodeKind::Local(slot) = checked.kind() {
-            let (_, value_type) = callable.parameters().get(*slot).ok_or_else(refused)?;
-            let key = parameters
-                .get(*slot)
-                .ok_or_else(|| fault("parameter-slot-has-a-node"))?;
-            return Ok(Operand::Parameter {
-                node: key.clone(),
-                value_type: value_type.clone(),
-            });
-        }
-        if reads_a_local(checked) {
-            return Err(refused());
-        }
-        let evaluation = evaluate_closed_with_frame(
-            package,
-            checked,
-            state.slots(),
-            Vec::new(),
-            state.formed_units(),
-            ctx,
-        )
-        .map_err(ReplayRefusal::Fault)?;
-        let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
-            return Err(fault("literal-operand-evaluates-to-a-value"));
-        };
-        let value = match outcome {
-            Outcome::Completed(value) => value,
-            Outcome::Stopped(Stop::Semantic(_)) => {
-                return Err(fault("literal-operand-evaluates-to-a-value"))
+    let mut operand =
+        |position: usize, checked: CheckedNode<'_>| -> Result<Operand, ReplayRefusal> {
+            let refused = || {
+                mismatch(ScalarIdentityMismatch::Operand {
+                    node: node.clone(),
+                    position,
+                    package: package_name.clone(),
+                })
+            };
+            if let NodeKind::Local(slot) = checked.kind() {
+                let (_, value_type) = callable.parameters().get(*slot).ok_or_else(refused)?;
+                let key = parameters
+                    .get(*slot)
+                    .ok_or_else(|| fault("parameter-slot-has-a-node"))?;
+                let value_type = value_type
+                    .checked_copy(ctx.bounds(), ctx.builder())
+                    .map_err(|stop| super::stop_refusal(ctx, stop))?;
+                return Ok(Operand::Parameter {
+                    node: key.clone(),
+                    value_type,
+                });
             }
-            Outcome::Stopped(stop) => return Err(super::stop_refusal(ctx, stop)),
+            if reads_a_local(checked) {
+                return Err(refused());
+            }
+            let evaluation = evaluate_closed_with_frame(
+                package,
+                checked,
+                state.slots(),
+                Vec::new(),
+                state.formed_units(),
+                ctx,
+            )
+            .map_err(ReplayRefusal::Fault)?;
+            let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
+                return Err(fault("literal-operand-evaluates-to-a-value"));
+            };
+            let value = match outcome {
+                Outcome::Completed(value) => value,
+                Outcome::Stopped(Stop::Semantic(_)) => {
+                    return Err(fault("literal-operand-evaluates-to-a-value"))
+                }
+                Outcome::Stopped(stop) => return Err(super::stop_refusal(ctx, stop)),
+            };
+            let value_type = checked
+                .value_type()
+                .checked_copy(ctx.bounds(), ctx.builder())
+                .map_err(|stop| super::stop_refusal(ctx, stop))?;
+            Ok(Operand::Literal { value_type, value })
         };
-        Ok(Operand::Literal {
-            value_type: checked.value_type().clone(),
-            value,
-        })
-    };
     Ok(Site {
         occurrence: OccurrenceKey::new(node.clone(), occurrence.clone()),
         operands: [operand(0, left)?, operand(1, right)?],

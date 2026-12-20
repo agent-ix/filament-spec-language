@@ -32,9 +32,10 @@ use super::{ObservationClass, Observed, ProtocolPremises, StrategyAction};
 /// Why the arena could not be read.
 #[derive(Debug, thiserror::Error)]
 pub enum ArenaError {
-    /// A retained observation's native value could not be copied under its request owner.
+    /// A retained observation could not be materialized: its storage was
+    /// not representable or not allocated.
     #[error("protocol observation value copy refused: {0:?}")]
-    ValueCopy(filament_exact::ValueFundingError<OutputAdmissionFailure>),
+    ValueCopy(filament_exact::Stop),
     /// The request owner refused funded comparison of the retained witness.
     #[error(transparent)]
     WitnessComparison(Box<fsl_replay_certificate_check::execute::refusal::ReplayRefusal>),
@@ -199,11 +200,9 @@ impl Seen {
             std::alloc::Layout::array::<(u64, Vec<u8>)>(count)
                 .map_err(|_| observation_capacity(bytes))?;
             owner.admit_output_materialization(std::mem::size_of::<(u64, Vec<u8>)>())?;
-            self.captures.try_reserve_exact(1).map_err(|_| {
-                ArenaError::ValueCopy(filament_exact::ValueFundingError::Allocation {
-                    requested: bytes,
-                })
-            })?;
+            self.captures
+                .try_reserve_exact(1)
+                .map_err(|_| observation_allocation(bytes))?;
             self.captures.insert(index, (instance, payload));
         }
         Ok(())
@@ -343,17 +342,19 @@ impl Seen {
         else {
             return Ok(false);
         };
-        for (position, (left, right)) in left_steps.iter().zip(right_steps).enumerate() {
+        for (left, right) in left_steps.iter().zip(right_steps) {
             let work = observation_work(left).saturating_add(observation_work(right));
             owner.admit_work(work)?;
             let equal = match (left, right) {
                 (
                     Observed::ActingInstance { object: left },
                     Observed::ActingInstance { object: right },
-                ) => left
-                    .compare_with_funding(right, &mut |request| owner.admit_value_funding(request))
-                    .map_err(fsl_replay_base::result::CauseCodecError::IdentityComparison)?
-                    .is_eq(),
+                ) => {
+                    // The kernel reference comparison reads its shared identity
+                    // triple and allocates nothing.
+                    owner.admit_work(1)?;
+                    left == right
+                }
                 (
                     Observed::Captures {
                         instance: left,
@@ -383,10 +384,7 @@ impl Seen {
                         node: right,
                         payload: right_payload,
                     },
-                ) => {
-                    observation_nodes_equal(left, right, position, owner)?
-                        && left_payload == right_payload
-                }
+                ) => observation_nodes_equal(left, right, owner)? && left_payload == right_payload,
                 _ => false,
             };
             if !equal {
@@ -401,63 +399,43 @@ impl Seen {
 fn observation_nodes_equal(
     left: &CheckedNodeId,
     right: &CheckedNodeId,
-    position: usize,
     owner: &mut OutputAdmission,
-) -> Result<bool, fsl_replay_base::result::CauseCodecError> {
-    use filament_contract_model::CheckedNodeComparisonError;
-    let locus = filament_contract_model::NativeJoinLocus {
-        source: filament_contract_model::NativeJoinLocusSource::PreparationSelection(position),
-        form: "protocol_observation_node",
-    };
-    filament_contract_model::compare_checked_node_ids(
-        left,
-        right,
-        &mut fsl_replay_base::result::identity_admission::IdentityAdmission::new(owner),
-        locus,
-    )
-    .map(|order| order.is_eq())
-    .map_err(|error| match error {
-        CheckedNodeComparisonError::Budget(error) => error,
-        CheckedNodeComparisonError::Allocation { requested, source } => {
-            fsl_replay_base::result::CauseCodecError::NodeComparisonAllocation(
-                CheckedNodeComparisonError::Allocation { requested, source },
-            )
-        }
-    })
+) -> Result<bool, ArenaError> {
+    // A checked node compares its package, path and ordinal in place; the
+    // comparison allocates nothing.
+    owner.admit_work(1)?;
+    Ok(left == right)
 }
 
 fn observation_capacity(requested: usize) -> ArenaError {
-    ArenaError::ValueCopy(filament_exact::ValueFundingError::Capacity { requested })
+    ArenaError::ValueCopy(filament_exact::Stop::Physical(
+        filament_exact::PhysicalStop::Capacity {
+            requested: u64::try_from(requested).map_or(
+                filament_exact::Needed::Unrepresentable,
+                filament_exact::Needed::Exact,
+            ),
+        },
+    ))
 }
 
-fn observation_storage<T>(count: usize, owner: &mut OutputAdmission) -> Result<Vec<T>, ArenaError> {
-    observation_storage_funded(count, owner).map_err(|error| match error {
-        filament_exact::ValueFundingError::Policy(failure) => ArenaError::Admission(failure),
-        original => ArenaError::ValueCopy(original),
-    })
+fn observation_allocation(requested_bytes: usize) -> ArenaError {
+    ArenaError::ValueCopy(filament_exact::Stop::Physical(
+        filament_exact::PhysicalStop::Allocation { requested_bytes },
+    ))
 }
 
 #[implements("FSpec-FR-331-AC-87")]
-fn observation_storage_funded<T>(
-    count: usize,
-    owner: &mut OutputAdmission,
-) -> Result<Vec<T>, filament_exact::ValueFundingError<OutputAdmissionFailure>> {
-    use filament_exact::ValueFundingError;
-    owner.admit_work(1).map_err(ValueFundingError::Policy)?;
+fn observation_storage<T>(count: usize, owner: &mut OutputAdmission) -> Result<Vec<T>, ArenaError> {
+    owner.admit_work(1)?;
     let bytes = count
         .checked_mul(std::mem::size_of::<T>())
-        .ok_or(ValueFundingError::Capacity {
-            requested: usize::MAX,
-        })?;
-    std::alloc::Layout::array::<T>(count)
-        .map_err(|_| ValueFundingError::Capacity { requested: bytes })?;
-    owner
-        .admit_output_materialization(bytes)
-        .map_err(ValueFundingError::Policy)?;
+        .ok_or_else(|| observation_capacity(usize::MAX))?;
+    std::alloc::Layout::array::<T>(count).map_err(|_| observation_capacity(bytes))?;
+    owner.admit_output_materialization(bytes)?;
     let mut storage = Vec::new();
     storage
         .try_reserve_exact(count)
-        .map_err(|_| ValueFundingError::Allocation { requested: bytes })?;
+        .map_err(|_| observation_allocation(bytes))?;
     Ok(storage)
 }
 
@@ -470,27 +448,19 @@ fn copy_observation_payload(
     Ok(copied)
 }
 
-fn copy_observation_node(
-    node: &CheckedNodeId,
-    owner: &mut OutputAdmission,
-) -> Result<CheckedNodeId, ArenaError> {
-    copy_observation_node_funded(node, owner).map_err(|error| match error {
-        filament_exact::ValueFundingError::Policy(failure) => ArenaError::Admission(failure),
-        original => ArenaError::ValueCopy(original),
-    })
-}
-
 #[implements("FSpec-FR-331-AC-87")]
-/// Copy one observed node while charging the original output owner.
+/// Copy one observed node, admitting its storage under the original output
+/// owner before it is allocated.
+///
+/// # Errors
+/// The owner's admission refusal, or the copy's capacity or allocation stop.
 pub fn copy_observation_node_funded(
     node: &CheckedNodeId,
     owner: &mut OutputAdmission,
-) -> Result<CheckedNodeId, filament_exact::ValueFundingError<OutputAdmissionFailure>> {
-    let mut path = observation_storage_funded(node.path.len(), owner)?;
+) -> Result<CheckedNodeId, ArenaError> {
+    let mut path = observation_storage(node.path.len(), owner)?;
     for segment in &node.path {
-        owner
-            .admit_work(1)
-            .map_err(filament_exact::ValueFundingError::Policy)?;
+        owner.admit_work(1)?;
         path.push(segment.clone());
     }
     Ok(CheckedNodeId {
@@ -505,20 +475,23 @@ fn copy_observation(
     owner: &mut OutputAdmission,
 ) -> Result<Observed, ArenaError> {
     match observation {
-        Observed::ActingInstance { object } => object
-            .try_clone_with_funding(&mut |request| owner.admit_value_funding(request))
-            .map(|object| Observed::ActingInstance { object })
-            .map_err(ArenaError::ValueCopy),
+        Observed::ActingInstance { object } => {
+            // The kernel reference copy shares its identity; it allocates nothing.
+            owner.admit_work(1)?;
+            Ok(Observed::ActingInstance {
+                object: object.clone(),
+            })
+        }
         Observed::Captures { instance, payload } => Ok(Observed::Captures {
             instance: *instance,
             payload: copy_observation_payload(payload, owner)?,
         }),
         Observed::Sent { node, payload } => Ok(Observed::Sent {
-            node: copy_observation_node(node, owner)?,
+            node: copy_observation_node_funded(node, owner)?,
             payload: copy_observation_payload(payload, owner)?,
         }),
         Observed::Received { node, payload } => Ok(Observed::Received {
-            node: copy_observation_node(node, owner)?,
+            node: copy_observation_node_funded(node, owner)?,
             payload: copy_observation_payload(payload, owner)?,
         }),
     }

@@ -39,7 +39,7 @@ pub enum RequirementRoute<'r, 'p> {
 
 /// One `requires temporal` clause to read over the recording's records: the
 /// caller's route travels with it.
-pub struct RequirementRun<'r, 'p> {
+pub struct RequirementRun<'r, 'p, 'b> {
     /// The route form of the clause and its samples.
     pub route: RequirementRoute<'r, 'p>,
     /// The clause's declared name.
@@ -49,8 +49,8 @@ pub struct RequirementRun<'r, 'p> {
     /// Whether the recording's closure record is `closed`.
     pub closed: bool,
     /// The caller's route: its bounds carry the cancellation and deadline
-    /// the run observes.
-    pub ctx: &'r EvalContext<'r>,
+    /// the run observes, and the run evaluates under it.
+    pub ctx: &'r mut EvalContext<'b>,
 }
 
 /// The verdict a requirement clause gives over a recording, or `None` when the
@@ -63,7 +63,7 @@ pub type RequirementVerdict = Option<(RecordingVerdict, Option<RecordingCause>)>
 /// # Errors
 /// A [`RecordingRefusal`] when the caller cancelled the run.
 pub type RequirementMonitor =
-    for<'r, 'p> fn(RequirementRun<'r, 'p>) -> Result<RequirementVerdict, RecordingRefusal>;
+    for<'r, 'p, 'b> fn(RequirementRun<'r, 'p, 'b>) -> Result<RequirementVerdict, RecordingRefusal>;
 
 /// What the invocation selected to assess a recording under, besides the
 /// protocol and the recording bytes.
@@ -81,21 +81,21 @@ pub struct RecordingSelection<'s> {
     pub execution_instance: Option<&'s fsl_foundation::WorkflowInstanceKey>,
     /// Workflow bindings associated with this selection.
     pub workflow_bindings: Option<&'s RecordingWorkflowBindings>,
-    /// The caller's route: its bounds carry the cancellation and deadline
-    /// every stage observes, and its builder storage owns what a stage
-    /// without a native subject retains.
-    pub ctx: &'s EvalContext<'s>,
 }
 
-/// The original native protocol subject, with the allowance, route and locus
-/// that every native admission against it names.
+/// The original native protocol subject, with the allowance, route bounds and
+/// locus that every native admission against it names.
 pub struct NativeSubject<'s, 'a, M: MemoryModel> {
     /// Original native protocol system.
     pub system: &'s ProtocolSystem<'a, M>,
     /// Original reference budget and limits.
     pub original: &'s ReferenceBudget,
-    /// The caller's route, under the original ledger's cancellation handle.
-    pub ctx: &'s EvalContext<'s>,
+    /// The caller's route bounds, under the original ledger's cancellation
+    /// handle.
+    pub bounds: &'s filament_exact::Bounds,
+    /// The caller's route builder storage, which the kernel's own bounded
+    /// arithmetic within a stage leases from.
+    pub storage: &'s filament_exact::StorageBudget,
     /// Locus named by native admissions.
     pub locus: filament_contract_model::NativeJoinLocus,
 }
@@ -168,8 +168,9 @@ pub(crate) struct RouteFunds<'c> {
 }
 
 impl<'c> RouteFunds<'c> {
-    /// The funds of `ctx`'s route.
-    pub(crate) fn new(ctx: &'c EvalContext<'_>) -> Self {
+    /// The funds of `ctx`'s route. They hold the route's bounds and a handle
+    /// on its builder storage, not the context itself.
+    pub(crate) fn new(ctx: &EvalContext<'c>) -> Self {
         Self {
             bounds: ctx.bounds(),
             storage: ctx.builder().clone(),
@@ -226,11 +227,17 @@ impl<'o, 's, 'a, M: MemoryModel> NativeFunds<'o, 's, 'a, M> {
             held: None,
         }
     }
+
+    /// The lease of every byte these funds reserved, for the owner that keeps
+    /// those bytes live.
+    pub(crate) fn into_lease(self) -> Option<filament_exact::StorageLease> {
+        self.held
+    }
 }
 
 impl<M: MemoryModel> RecordingFunds for NativeFunds<'_, '_, '_, M> {
     fn route(&self) -> (&filament_exact::Bounds, &filament_exact::StorageBudget) {
-        (self.native.ctx.bounds(), self.native.ctx.builder())
+        (self.native.bounds, self.native.storage)
     }
 
     fn poll(&mut self) -> Result<(), RecordingRefusal> {
@@ -260,16 +267,18 @@ impl<M: MemoryModel> RecordingFunds for NativeFunds<'_, '_, '_, M> {
 /// The funding and definition-reading callbacks of one raw assessment.
 pub(super) struct RecordingCharges<'s> {
     pub(super) funds: &'s mut dyn RecordingFunds,
-    pub(super) definition: &'s mut (dyn FnMut(&ObservationEvidence) -> Result<filament_exact::NodeKey, RecordingRefusal>
+    pub(super) definition: &'s mut (dyn FnMut(
+        &ObservationEvidence,
+        &EvalContext<'_>,
+    ) -> Result<filament_exact::NodeKey, RecordingRefusal>
                  + 's),
 }
 
-/// The monitor a requirement obligation runs and the caller's route it runs
-/// under.
+/// The monitor a requirement obligation runs. The caller's route it runs
+/// under travels beside it.
 #[derive(Clone, Copy)]
-pub(super) struct RequirementEnv<'s> {
+pub(super) struct RequirementEnv {
     pub(super) monitor: RequirementMonitor,
-    pub(super) ctx: &'s EvalContext<'s>,
     /// Whether the admitted closure record is `closed`, read once at admission.
     pub(super) closed: bool,
 }

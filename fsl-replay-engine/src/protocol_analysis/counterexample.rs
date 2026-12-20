@@ -52,14 +52,19 @@ impl ProtocolAnalysisCounterexample {
         }
     }
 
-    /// Spell the complete FR-331 body using the native identity codecs.
+    /// Spell the complete FR-331 body using the native identity codecs,
+    /// under the caller's route.
     ///
     /// # Errors
-    /// Returns an error when a native member has no canonical wire spelling.
-    pub fn to_wire(&self) -> Result<Value, CounterexampleWireError> {
+    /// Returns an error when a native member has no canonical wire spelling,
+    /// or the route's stop.
+    pub fn to_wire(
+        &self,
+        ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> Result<Value, CounterexampleWireError> {
         match self {
-            Self::Realizability(found) => realizability_counterexample_wire(found),
-            Self::Projection(found) => projection_counterexample_wire(found),
+            Self::Realizability(found) => realizability_counterexample_wire(found, ctx),
+            Self::Projection(found) => projection_counterexample_wire(found, ctx),
         }
     }
 }
@@ -107,9 +112,20 @@ enum Evidence<'a> {
 
 fn witness(
     record: &SeparatingWitnessRecord,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<ProtocolWitnessWire, CounterexampleWireError> {
-    ProtocolWitnessWire::of(record)
-        .map_err(|_| CounterexampleWireError::Unspelled("protocol separating witness"))
+    use fsl_replay_base::result::CauseCodecError;
+    let limits = fsl_foundation::identity_text::WireLimits {
+        bounds: ctx.bounds(),
+        storage: ctx.builder(),
+    };
+    ProtocolWitnessWire::of(record, &limits).map_err(|error| match error {
+        // The route's stop is carried, never read as a missing spelling.
+        CauseCodecError::Stopped(stop) | CauseCodecError::ProofBasisIdentityCopy(stop) => {
+            CounterexampleWireError::Stopped(stop)
+        }
+        _ => CounterexampleWireError::Unspelled("protocol separating witness"),
+    })
 }
 
 fn body(evidence: Evidence<'_>) -> Result<Value, CounterexampleWireError> {
@@ -127,6 +143,7 @@ fn body(evidence: Evidence<'_>) -> Result<Value, CounterexampleWireError> {
 #[implements("FR-286-AC-33", "FR-286-AC-34")]
 pub fn realizability_counterexample_wire(
     found: &RealizabilityCounterexample,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<Value, CounterexampleWireError> {
     body(match found {
         RealizabilityCounterexample::IndistinguishableHistories {
@@ -146,7 +163,7 @@ pub fn realizability_counterexample_wire(
             action_a: strategy_action(action_a),
             action_b: strategy_action(action_b),
             obligation,
-            separating_witness: witness(separating_witness)?,
+            separating_witness: witness(separating_witness, ctx)?,
         },
         RealizabilityCounterexample::EnvironmentDefeat {
             key,
@@ -164,7 +181,7 @@ pub fn realizability_counterexample_wire(
                 })
                 .collect::<Result<_, CounterexampleWireError>>()?,
             obligation,
-            separating_witness: witness(separating_witness)?,
+            separating_witness: witness(separating_witness, ctx)?,
         },
     })
 }
@@ -176,6 +193,7 @@ pub fn realizability_counterexample_wire(
 #[implements("FR-286-AC-35")]
 pub fn projection_counterexample_wire(
     found: &ProjectionCounterexample,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<Value, CounterexampleWireError> {
     let decision = match &found.decision {
         ProjectionDecision::Choice {
@@ -220,7 +238,7 @@ pub fn projection_counterexample_wire(
         key: KeyWire::of(&found.key),
         role: &found.role,
         decision,
-        separating_witness: witness(&found.separating_witness)?,
+        separating_witness: witness(&found.separating_witness, ctx)?,
     })
 }
 

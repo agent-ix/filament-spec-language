@@ -3,8 +3,8 @@
 
 use super::{fault, refused};
 use crate::execute::ReplayRefusal;
-use filament_semantic_value::model_transition::ModelTransition;
 use filament_exact::{StorageBudget, StorageLease};
+use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelSimState;
 use fsl_eval::simulation::protocol::{
@@ -126,7 +126,7 @@ pub(super) fn model_initial<S: SubjectSystem>(
 /// ordinary vector growth.
 pub(super) struct Reconstruction<S: SubjectSystem, Stop> {
     lease: StorageLease,
-    dynamic: fn(&S, &S::State) -> usize,
+    dynamic: fn(&S, &S::State, &EvalContext<'_>) -> Result<usize, filament_exact::Stop>,
     denied: fn(filament_exact::Stop) -> Stop,
 }
 
@@ -138,11 +138,15 @@ pub(super) fn protocol_storage<'s, M: MemoryModel>(
         lease: storage.reserve(0).map_err(ProtocolStop::Stopped)?,
         // The position slot already includes the state itself. Its newly
         // owned instance records and memory component survive expansion.
-        dynamic: |system, state| {
-            state
-                .retained_bytes(system.memory())
+        dynamic: |system, state, ctx| {
+            Ok(state
+                .retained_bytes(system.memory(), ctx.bounds(), ctx.builder())?
                 .saturating_sub(std::mem::size_of_val(state))
-                .saturating_add(state.over().retained_bytes())
+                .saturating_add(
+                    state
+                        .over()
+                        .checked_retained_bytes(ctx.bounds(), ctx.builder())?,
+                ))
         },
         denied: ProtocolStop::Stopped,
     })
@@ -155,6 +159,20 @@ impl<S: SubjectSystem, Stop> Reconstruction<S, Stop> {
         let more = u64::try_from(bytes).unwrap_or(u64::MAX);
         let total = self.lease.bytes().saturating_add(more);
         self.lease.resize(total).map_err(self.denied)
+    }
+
+    /// Reserve what `state` newly retains, and `extra` bytes with it, before
+    /// the growth that keeps it; a stop of measuring it is the reservation's.
+    #[implements("FR-941-AC-16")]
+    fn reserve_state(
+        &mut self,
+        system: &S,
+        state: &S::State,
+        extra: usize,
+        ctx: &EvalContext<'_>,
+    ) -> Result<(), Stop> {
+        let bytes = (self.dynamic)(system, state, ctx).map_err(self.denied)?;
+        self.reserve(bytes.saturating_add(extra))
     }
 }
 
@@ -208,8 +226,7 @@ pub(super) fn replay_prefix_stopped<S: SubjectSystem, Stop: From<ExpansionStop>>
     super::checkpoint(ctx)?;
     let state_key = state_key_of(system, &state, ctx)?;
     let mut positions = if let Some(owner) = funding.as_deref_mut() {
-        let bytes = (owner.dynamic)(system, &state).saturating_add(key_bytes(&state_key));
-        if let Err(stop) = owner.reserve(bytes) {
+        if let Err(stop) = owner.reserve_state(system, &state, key_bytes(&state_key), ctx) {
             return Ok(Err(stop));
         }
         let mut positions = Vec::with_capacity(count);
@@ -290,7 +307,7 @@ pub(super) fn replay_prefix_stopped<S: SubjectSystem, Stop: From<ExpansionStop>>
             return Err(refused(refusal));
         }
         if let Some(owner) = funding.as_deref_mut() {
-            if let Err(stop) = owner.reserve((owner.dynamic)(system, &next.state)) {
+            if let Err(stop) = owner.reserve_state(system, &next.state, 0, ctx) {
                 return Ok(Err(stop));
             }
             // Equality and result checks succeeded. Reuse the original key's
@@ -351,7 +368,8 @@ pub(super) fn state_key_of<S: SubjectSystem>(
     state: &S::State,
     ctx: &EvalContext<'_>,
 ) -> Result<fsl_eval::simulation::StateKey, ReplayRefusal> {
-    SubjectSystem::canonical_state_key(system, state, ctx).map_err(|_| fault("replayed-state-encodes"))
+    SubjectSystem::canonical_state_key(system, state, ctx)
+        .map_err(|error| super::key_refusal(ctx, error, "replayed-state-encodes"))
 }
 
 fn same_source_transition(left: &ModelTransition, right: &ModelTransition) -> bool {

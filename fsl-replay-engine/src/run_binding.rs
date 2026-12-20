@@ -23,7 +23,9 @@ impl RunBinding {
     pub fn of_admitted(
         package: &filament_contract_model::CheckedPackageV2,
         name: &str,
-    ) -> Option<Self> {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<Self>, filament_exact::Stop> {
         let row = package
             .temporal_clause_names()
             .unwrap_or_default()
@@ -31,23 +33,33 @@ impl RunBinding {
             .find(|row| *row.name == *name);
         let claim = match row {
             Some(row) => {
-                let key = fsl_package::checked_views::temporal_subject(package, &row.declaration)
-                    .ok()?
-                    .declaration_key()?;
+                let Ok(view) = fsl_package::checked_views::temporal_subject(
+                    package,
+                    &row.declaration,
+                    bounds,
+                    storage,
+                )?
+                else {
+                    return Ok(None);
+                };
+                let Some(key) = view.declaration_key(bounds, storage)? else {
+                    return Ok(None);
+                };
+                let role = filament_exact::Role::construct("claim".to_owned(), bounds, storage)?;
                 Some(OccurrenceKey::new(
                     key,
-                    filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
+                    filament_exact::Origin::construct(role, row.occurrence, bounds, storage)?,
                 ))
             }
             None => None,
         };
-        Some(Self {
+        Ok(Some(Self {
             package_id: filament_contract_model::ContractSourceV1 {
                 name: package.name().into(),
                 lock: package.lock().clone(),
             },
             claim,
-        })
+        }))
     }
 
     /// The binding of a run that selects no clause node (a function claim):

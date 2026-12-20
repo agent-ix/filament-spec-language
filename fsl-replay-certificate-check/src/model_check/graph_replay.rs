@@ -92,7 +92,7 @@ pub fn preflight_graph<'a>(
     provision: &'a PackageProvision,
     expected: Option<&'a crate::model_check::state_graph::StateGraphInstanceOutcome>,
     expected_over: Option<Option<&'a ObjectReference>>,
-    controls: GraphReplayControls<'a, '_>,
+    controls: GraphReplayControls<'_, '_>,
 ) -> Result<GraphInput<'a>, ReplayRefusal> {
     let crate::model_check::replay::ReplayRequestInput { wire, packages } = request_input;
     let GraphReplayControls {

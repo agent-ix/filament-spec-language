@@ -206,7 +206,8 @@ pub mod observation {
         ObservationPreparationError, ObservationRole, OperationContractObservations,
         OperationFacts, OutOfRange, PathStep, PopulationEnumerationFailure, PopulationManifest,
         PostStateRange, Provisions, RawForm, RawItems, RawNative, RawNativeKind, RawRecord,
-        RawTuple, RawValue, RawVariant, RelationshipExtents, ResolveBundle, SelectedAnchor,
+        RawTuple, RawValue, RawVariant, RecordFailure, RelationshipExtents, ResolveBundle,
+        SelectedAnchor,
         SelectedObject, SelfKind, SnapshotValue, ValueEncoder, ValueInvariantObservations,
     };
     #[cfg(any(test, feature = "test-support"))]
