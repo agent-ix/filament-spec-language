@@ -32,6 +32,8 @@ impl<'a> SourceEmissionOperation<'a> {
         {
             return Err(fsl_package_base::EmitRefusal::SourceUseOwnerRequired);
         }
+        // `from_shared` locks this state again for its bounds and storage.
+        drop(owner);
         Ok(Self {
             package,
             owner: Owner::Original(UseEmissionBudget::from_shared(Arc::clone(
