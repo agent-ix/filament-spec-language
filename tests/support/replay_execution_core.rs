@@ -11,6 +11,7 @@ use fsl_replay_base::witness::{CanonicalAssignment, WitnessValue};
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 use fsl_replay_spine::spine::SpineLimits;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 pub(crate) const PROFILE: &str = "profile v = \"filament.value.complete/v1\";\n";
 /// The proved unit: `small` is the predicate a counterexample refutes.
 ///
@@ -103,10 +104,14 @@ pub(crate) fn declaration_key(compiled: &ComposedUnit, function: &QualifiedName)
 }
 
 pub(crate) fn name(segments: &[&str]) -> QualifiedName {
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     QualifiedName::new(
         segments
             .iter()
-            .map(|segment| Identifier::new(*segment).unwrap())
+            .map(|segment| {
+                Identifier::construct((*segment).to_owned(), fixture.bounds(), fixture.storage())
+                    .unwrap()
+            })
             .collect(),
     )
     .unwrap()
@@ -150,7 +155,7 @@ pub(crate) fn request(
             function.clone(),
             declaration_key(compiled, &function),
         ),
-        source,
+        source: Arc::new(source),
         invocation: Some(invocation),
         observation: Some(observation),
         source_invocation,

@@ -19,7 +19,8 @@ pub(crate) const LOCUS: NativeJoinLocus = NativeJoinLocus {
 pub(crate) fn original_budget(visits: u64) -> ReferenceBudget {
     (
         Arc::new(Mutex::new(filament_contract_model::NativeJoinBudget::new(
-            visits, u64::MAX,
+            visits,
+            u64::MAX,
         ))),
         filament_semantic_value::identity_limits::IdentityLimits {
             input_bytes: 1_000_000,
@@ -70,7 +71,7 @@ pub(crate) fn ordinary_under(
 ) -> Result<Value, fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal>
 {
     with_context(storage, cancel, |ctx| {
-        crate::model_check::replay::native_wire::materialize_recording_read_json_with_ordinary_items(
+        fsl_replay_certificate_check::model_check::replay::materialize_recording_read_json_with_ordinary_items(
             original,
             ctx,
             bytes,
