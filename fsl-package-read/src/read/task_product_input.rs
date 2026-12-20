@@ -213,15 +213,12 @@ impl BarePackage<'_> {
         model: &StateModel,
         operations: &OperationTable,
         selected: &std::collections::BTreeSet<(CheckedNodeId, u64)>,
-        budget: Option<&mut NativeJoinBudget>,
-        cancel: &filament_exact::Cancel,
+        budget: &NativeJoinBudget,
     ) -> Result<Vec<CheckedTaskSets>, TaskInputRefusal> {
-        let mut budget = budget;
         let mut selection = Vec::new();
         {
-            let mut context = InputPreparation::new(
-                budget.as_deref_mut(),
-                cancel,
+            let mut context = InputPreparation::of(
+                budget,
                 NativeJoinLocus {
                     source: NativeJoinLocusSource::Package,
                     form: "task-product-selection",
@@ -234,7 +231,7 @@ impl BarePackage<'_> {
             }
         }
         let (inputs, failures, _) = self
-            .task_product_inputs_for_occurrences(model, operations, &selection, budget, cancel)?;
+            .task_product_inputs_for_occurrences(model, operations, &selection, budget)?;
         match failures.into_iter().next() {
             Some((_, failure)) => Err(failure),
             None => Ok(inputs),

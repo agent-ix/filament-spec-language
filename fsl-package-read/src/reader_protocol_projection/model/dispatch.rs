@@ -29,7 +29,7 @@ struct Candidate {
 
 /// A selected dispatch: the member name, the selected body's index and the
 /// index of its effective precondition, if any.
-pub type DispatchSelection<'a> = (&'a str, usize, Option<usize>);
+pub(crate) type DispatchSelection<'a> = (&'a str, usize, Option<usize>);
 
 impl ReaderProtocolProjection {
     /// Charge the distinct operations before resolving the runtime receiver.

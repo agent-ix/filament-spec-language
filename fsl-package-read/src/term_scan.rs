@@ -22,10 +22,25 @@ pub mod deep {
 
     /// A node id distinguished by `ordinal`.
     pub fn id(ordinal: u64) -> CheckedNodeId {
+        use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
+        let values = ValueLimits {
+            integer_bits: 1 << 16,
+            decimal_digits: 1 << 16,
+            scale_expansion: 1 << 16,
+            text_input_bytes: 1 << 16,
+            text_scalars: 1 << 16,
+            normalized_scalars: 1 << 16,
+            unit_edges: 1 << 16,
+            value_occurrences: 1 << 16,
+        };
+        let bounds = Bounds::new(values, Cancel::new());
+        let storage = StorageBudget::new(StorageClass::Workspace, 1 << 24);
         let key = fsl_semantics::check::structural_node_key(
             "pkg",
             vec![filament_exact::PathSegment::Text("k".to_owned())],
             ordinal,
+            &bounds,
+            &storage,
         )
         .expect("a valid node key");
         crate::wire_id::structural_id(&key)
