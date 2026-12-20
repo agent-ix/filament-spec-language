@@ -809,7 +809,7 @@ fn a_snapshot_must_hold_exactly_one_context_of_the_machine() {
     for outcome in [post_side, ensured] {
         let record = refused_ref(outcome);
         assert_refusal(
-            &record,
+            record,
             Code::InvalidModelBinding,
             "wrong-context",
             &[("machine", &named[0].1), ("document", "q1")],

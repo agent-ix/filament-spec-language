@@ -494,7 +494,7 @@ fn money(amount: i64, currency: &str) -> Value {
                     "currency",
                     FieldValue::Present(Value::Text(
                         admit_text(
-                            &*kernel::built(TextPayload::construct(
+                            &kernel::built(TextPayload::construct(
                                 currency,
                                 None,
                                 &kernel::bounds(),
