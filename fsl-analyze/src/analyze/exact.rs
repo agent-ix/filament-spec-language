@@ -10,6 +10,7 @@
 
 mod timed_route;
 use timed_route::{fairness_free_route, region_product, timed_route, TimedRoute};
+pub(super) mod arithmetic;
 mod accounting;
 mod bound_members;
 mod candidate;
