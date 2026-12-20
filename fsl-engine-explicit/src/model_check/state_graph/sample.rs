@@ -19,10 +19,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::state_graph::PredicateRole;
 use filament_exact::{
-    length_amount, Cancel, CancelCause, ObjectReference, StorageBudget, StorageClass, StorageLease,
+    length_amount, ObjectReference, Stop, StorageBudget, StorageClass, StorageLease,
 };
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::selection::DefinitionRef;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     sample_model_walk_observed_keyed, ModelSimState, ModelSystem, ModelWalkSettings,
     PredicateReading, WalkMemo,
@@ -34,13 +35,14 @@ use fsl_eval::simulation::{
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::counterexample::ModelStep;
 use fsl_replay_base::model_check::state_graph::{GraphWitness, ModelPath, WitnessSource};
-use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 use super::{
-    budget_is_ceiling, cancelled, expansion_stop, fault, sampler, step_ceiling, stopped,
-    trace_index, trace_indices_fit, Budgets, Halt, InstanceView,
+    budget_is_ceiling, cancelled, expansion_stop, fault, kernel_halt, sampler, step_ceiling,
+    stopped, trace_index, trace_indices_fit, Budgets, Halt, InstanceView,
 };
 use crate::model_check::check::BOUND_POSITIONS;
+use crate::model_check::exec;
 use crate::model_check::refusal::ModelCheckRefusal;
 
 /// An instance's identity within the request: item and instance index.
@@ -65,31 +67,32 @@ struct TruthMemo {
     values: BTreeMap<StateKey, BTreeMap<usize, bool>>,
     storage: StorageBudget,
     leases: Vec<StorageLease>,
-    cancel: Cancel,
 }
 
 impl TruthMemo {
-    fn new(bytes: u64, cancel: &Cancel) -> Self {
+    fn new(bytes: u64) -> Self {
         Self {
             values: BTreeMap::new(),
             storage: StorageBudget::new(StorageClass::Cache, bytes),
             leases: Vec::new(),
-            cancel: cancel.clone(),
         }
     }
 
-    /// The cached truth of `target` at `key`; a hit still observes
-    /// cancellation.
-    fn get(&self, key: &StateKey, target: usize) -> Result<Option<bool>, CancelCause> {
+    /// The cached truth of `target` at `key`; a hit still observes the
+    /// route's cancellation.
+    fn get(
+        &self,
+        key: &StateKey,
+        target: usize,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<bool>, Stop> {
         let truth = self
             .values
             .get(key)
             .and_then(|values| values.get(&target))
             .copied();
-        if truth.is_some() && self.cancel.poll() {
-            if let Some(cause) = self.cancel.cause() {
-                return Err(cause);
-            }
+        if truth.is_some() {
+            exec::poll(ctx)?;
         }
         Ok(truth)
     }
@@ -219,7 +222,6 @@ pub(super) struct Phase<'r, 'a> {
     pub(super) limits: &'r ModelCheckLimits,
     pub(super) horizon: Option<usize>,
     pub(super) seed: u64,
-    pub(super) cancel: &'r Cancel,
     pub(super) budgets: Budgets,
     /// The expansions phase 0's walks share: each state is expanded once.
     pub(super) walks: WalkMemo,
@@ -242,6 +244,7 @@ impl Phase<'_, '_> {
                 fsl_replay_base::outcome::accounting::AccountingError,
             >,
         >,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(Sampled, Option<Halt>), ModelCheckRefusal> {
         let samples = self.limits.witness_samples;
         let mut sampled = Sampled::default();
@@ -257,7 +260,7 @@ impl Phase<'_, '_> {
             ));
         }
         let sampler = sampler()?;
-        let mut truths = TruthMemo::new(TRUTH_CACHE_BYTES, self.cancel);
+        let mut truths = TruthMemo::new(TRUTH_CACHE_BYTES);
         let mut targets: Vec<Target<'_>> = Vec::with_capacity(instances.len());
         for view in instances {
             let Some((_, Some(target))) = view
@@ -270,14 +273,14 @@ impl Phase<'_, '_> {
             targets.push((*target, PredicateRole::Target, view.over.as_ref()));
             sampled
                 .witnesses
-                .insert((view.item, view.instance), vec![None; count]);
+                .insert((view.item, view.instance), (0..count).map(|_| None).collect());
             sampled.stopped.insert((view.item, view.instance), 0);
         }
         for (initial, start) in starts.iter().enumerate() {
             let mut pending: Vec<usize> = (0..instances.len()).collect();
             let mut walk_index = 0;
             while walk_index < samples && !pending.is_empty() {
-                if let Some(halt) = cancelled(self.cancel) {
+                if let Some(halt) = cancelled(ctx) {
                     return Ok((sampled, Some(halt)));
                 }
                 let asked: Vec<Target<'_>> = pending.iter().map(|index| targets[*index]).collect();
@@ -290,7 +293,15 @@ impl Phase<'_, '_> {
                         self.limits.max_walk_steps,
                     )
                 });
-                let walk = match self.walk(&sampler, start, trace, &asked, &pending, &mut truths)? {
+                let walk = match self.walk(
+                    &sampler,
+                    start,
+                    trace,
+                    &asked,
+                    &pending,
+                    &mut truths,
+                    ctx,
+                )? {
                     Ok(walk) => walk,
                     Err(halt) => return Ok((sampled, Some(halt))),
                 };
@@ -300,10 +311,20 @@ impl Phase<'_, '_> {
                     let key = (view.item, view.instance);
                     match found {
                         Some(Found::Target(position)) => {
+                            let steps = match walk
+                                .steps
+                                .iter()
+                                .take(*position)
+                                .map(|step| step.copy_within(ctx.bounds(), ctx.builder()))
+                                .collect::<Result<Vec<_>, _>>()
+                            {
+                                Ok(steps) => steps,
+                                Err(stop) => return Ok((sampled, Some(kernel_halt(stop, ctx)?))),
+                            };
                             let path = ModelPath {
                                 initial: u32::try_from(initial)
                                     .map_err(|_| fault("initial-index-fits-u32"))?,
-                                steps: walk.steps.iter().take(*position).cloned().collect(),
+                                steps,
                             };
                             if let Some(slot) = sampled
                                 .witnesses
@@ -353,6 +374,10 @@ impl Phase<'_, '_> {
 
     /// Walk `trace` from `initial`, reading each of `targets` at every state
     /// it visits until each has found its target or an unreadable value.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one walk reads its draw, its targets, the shared truth cache and the route context"
+    )]
     fn walk(
         &self,
         sampler: &DefinitionRef,
@@ -361,6 +386,7 @@ impl Phase<'_, '_> {
         targets: &[Target<'_>],
         target_indices: &[usize],
         truths: &mut TruthMemo,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Walk, Halt>, ModelCheckRefusal> {
         let mut found: Vec<Option<Found>> = vec![None; targets.len()];
         let mut halt: Option<Result<Halt, ModelCheckRefusal>> = None;
@@ -375,15 +401,14 @@ impl Phase<'_, '_> {
                 seed: self.seed,
                 trace,
                 max_steps: step_ceiling(self.limits, self.horizon),
-                cancel: Some(self.cancel),
             },
             &self.walks,
-            |observation| {
+            |observation, ctx| {
                 let state = observation.state;
                 let key = observation.key;
                 let here = position;
                 position += 1;
-                if let Some(cancel) = cancelled(self.cancel) {
+                if let Some(cancel) = cancelled(ctx) {
                     halt = Some(Ok(cancel));
                     return ObserverDecision::Stop;
                 }
@@ -393,13 +418,10 @@ impl Phase<'_, '_> {
                 let mut known = Vec::with_capacity(open.len());
                 let mut missing = Vec::new();
                 for index in &open {
-                    let reading = match truths.get(key, target_indices[*index]) {
+                    let reading = match truths.get(key, target_indices[*index], ctx) {
                         Ok(reading) => reading,
-                        Err(source) => {
-                            halt = Some(Ok(Halt {
-                                cause: IncompleteCause::Cancelled { source },
-                                limit: None,
-                            }));
+                        Err(stop) => {
+                            halt = Some(kernel_halt(stop, ctx));
                             return ObserverDecision::Stop;
                         }
                     };
@@ -412,12 +434,12 @@ impl Phase<'_, '_> {
                 let evaluated = if asked.is_empty() {
                     Ok(Vec::new())
                 } else {
-                    self.system.state_graph_predicates(state, &asked)
+                    self.system.state_graph_predicates(state, &asked, ctx)
                 };
                 let mut readings = match evaluated {
                     Ok(readings) => readings,
                     Err(stop) => {
-                        halt = Some(expansion_stop(&stop, self.budgets));
+                        halt = Some(expansion_stop(stop, self.budgets, ctx));
                         return ObserverDecision::Stop;
                     }
                 }
@@ -453,6 +475,7 @@ impl Phase<'_, '_> {
                 }
                 ObserverDecision::Continue
             },
+            ctx,
         );
         if let Some(halt) = halt {
             return halt.map(Err);
@@ -479,6 +502,8 @@ impl Phase<'_, '_> {
             Err(NotSimulated::KeyEncoding(refusal)) => {
                 return Err(ModelCheckRefusal::Encoding(refusal));
             }
+            // A stop of the walk stops phase 0; it is no fault.
+            Err(NotSimulated::Stopped(stop)) => return kernel_halt(stop, ctx).map(Err),
             Err(_) => return Err(fault("phase-zero-walk-samples")),
         };
         let budget_stopped = provenance.as_ref().is_some_and(|provenance| {

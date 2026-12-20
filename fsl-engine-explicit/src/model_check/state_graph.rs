@@ -34,21 +34,22 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::state_graph::PredicateRole;
-use filament_exact::{Cancel, ObjectReference, ValueType};
+use filament_exact::{ObjectReference, Stop, ValueType};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::selection::DefinitionRef;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
     check_model_bounds, ModelSystem, NoClaimInstances, PredicateReading,
 };
-use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, Permutation, StateKey, SymmetryGroup};
+use fsl_eval::simulation::{ExpansionStop, Permutation, StateKey, SymmetryGroup};
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::limits::DEFAULT_WITNESS_SEED;
 use fsl_replay_base::model_check::outcome::ModelCheckOutcome;
 use fsl_replay_base::model_check::outcome::{AppliedReduction, Proviso};
 use fsl_replay_base::model_check::state_graph::{
-    OpenCause, StateGraphInstanceOutcome, StateGraphOutcome,
+    GraphWitness, ModelPath, OpenCause, StateGraphInstanceOutcome, StateGraphOutcome,
 };
 use fsl_replay_base::outcome::accounting::{AccountingError, AccountingMethod, ItemAccounting};
 use fsl_replay_base::proof_result::state_graph_record::{GraphUndefined, RunEnd};
@@ -410,6 +411,7 @@ struct InstanceView<'a> {
 fn instances<'a>(
     items: &[StateGraphItem<'a>],
     system: &ModelSystem<'_>,
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<Vec<InstanceView<'a>>>, ModelCheckRefusal> {
     items
         .iter()
@@ -423,15 +425,27 @@ fn instances<'a>(
                 match entry.claim.over() {
                     None => vec![(None, None)],
                     Some(over) => {
-                        match system.claim_instances(&ValueType::Reference(over.object().clone())) {
+                        match system.claim_instances(
+                            &ValueType::Reference(over.object().clone()),
+                            ctx.bounds(),
+                            ctx.builder(),
+                        ) {
                             Ok(instances) => instances
                                 .as_slice()
                                 .iter()
                                 .map(|instance| {
-                                    system
-                                        .written_reference(over.object().clone(), instance)
-                                        .map(|reference| (Some(reference), Some(instance.clone())))
-                                        .map_err(|_| fault("state-graph-instance-references"))
+                                    match system.written_reference(
+                                        over.object().clone(),
+                                        instance,
+                                        ctx.bounds(),
+                                        ctx.builder(),
+                                    ) {
+                                        Ok(Ok(reference)) => {
+                                            Ok((Some(reference), Some(instance.clone())))
+                                        }
+                                        Ok(Err(_)) => Err(fault("state-graph-instance-references")),
+                                        Err(stop) => Err(super::check::stopped_refusal(stop)),
+                                    }
                                 })
                                 .collect::<Result<_, _>>()?,
                             Err(NoClaimInstances::NotSimulated(refusal)) => {
@@ -582,18 +596,55 @@ pub(super) fn stopped(limit: ModelCheckLimit, value: u64) -> Halt {
 
 /// The stop a stop record settles: an interruption, a named bound, or a
 /// bound with no limit name.
-pub(super) fn halt_of(record: &StopRecord) -> Halt {
-    match exec::reached(record) {
-        exec::Reached::Interrupted(source) => Halt {
-            cause: IncompleteCause::Cancelled { source },
-            limit: None,
-        },
-        exec::Reached::Limit(limit, value) => stopped(limit, value),
-        exec::Reached::Unnamed => Halt {
-            cause: IncompleteCause::ResourceExhausted,
-            limit: None,
-        },
-    }
+pub(super) fn halt_of(record: Box<StopRecord>) -> Halt {
+    let (cause, limit) = exec::incomplete(record);
+    Halt { cause, limit }
+}
+
+/// The halt a kernel stop settles at the route: a bound or an interruption
+/// keeps its own record.
+///
+/// # Errors
+///
+/// A semantic or physical kernel failure, carried unchanged in the refusal.
+pub(super) fn kernel_halt(stop: Stop, ctx: &EvalContext<'_>) -> Result<Halt, ModelCheckRefusal> {
+    exec::record(ctx, stop)
+        .map(halt_of)
+        .map_err(super::check::stopped_refusal)
+}
+
+/// A checked copy of each sampled witness under the route's bounds.
+///
+/// # Errors
+///
+/// The refusal carrying the kernel stop of a step copy.
+pub(super) fn copy_witnesses(
+    witnesses: &[Option<GraphWitness>],
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<Option<GraphWitness>>, ModelCheckRefusal> {
+    witnesses
+        .iter()
+        .map(|witness| {
+            witness
+                .as_ref()
+                .map(|witness| {
+                    Ok(GraphWitness {
+                        path: ModelPath {
+                            initial: witness.path.initial,
+                            steps: witness
+                                .path
+                                .steps
+                                .iter()
+                                .map(|step| step.copy_within(ctx.bounds(), ctx.builder()))
+                                .collect::<Result<_, _>>()
+                                .map_err(super::check::stopped_refusal)?,
+                        },
+                        source: witness.source.clone(),
+                    })
+                })
+                .transpose()
+        })
+        .collect()
 }
 
 /// The one generator phase 0 samples with (FR-101).
@@ -644,39 +695,27 @@ pub(super) fn budget_is_ceiling(limits: &ModelCheckLimits, horizon: Option<usize
 /// The budgets the run's stops name.
 #[derive(Clone, Copy)]
 pub(super) struct Budgets {
-    pub(super) value: filament_exact::ValueLimits,
     pub(super) max_candidates: u64,
 }
 
-/// The stop for an expansion or predicate stop: a named budget stops the
-/// run naming the budget, a broken invariant refuses, any other stop stops
-/// it with no named limit.
+/// The stop for an expansion or predicate stop: a route bound or an
+/// interruption keeps its own record, `max_candidates` stops the run naming
+/// it, a broken invariant refuses, any other stop stops it with no named
+/// limit.
 pub(super) fn expansion_stop(
-    stop: &ExpansionStop,
+    stop: ExpansionStop,
     budgets: Budgets,
+    ctx: &EvalContext<'_>,
 ) -> Result<Halt, ModelCheckRefusal> {
-    if let Some(requested) = stop.allocation_requested {
-        return Err(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested }.into());
-    }
-    match stop.limit {
-        Some(ExpansionLimit::ValueLimit(counter)) => Ok(stopped(
-            ModelCheckLimit::ValueLimit { counter },
-            fsl_replay_base::model_check::limits::value_bound(&budgets.value, counter),
-        )),
-        Some(ExpansionLimit::MaxCandidates) => Ok(stopped(
-            ModelCheckLimit::MaxCandidates,
-            budgets.max_candidates,
-        )),
-        None if stop.is_internal_failure() => Err(fault("state-graph-expansion-invariant")),
-        None => Ok(Halt {
-            cause: IncompleteCause::ResourceExhausted,
-            limit: None,
-        }),
+    match super::check::expansion_stopped(stop, ctx, budgets.max_candidates)? {
+        Some((cause, limit)) => Ok(Halt { cause, limit }),
+        None => Err(fault("state-graph-expansion-invariant")),
     }
 }
 
-/// The stop of a run `cancel` stopped, when it is cancelled.
-pub(super) fn cancelled(cancel: &Cancel) -> Option<Halt> {
+/// The stop of a run the route's cancellation stopped, when it is cancelled.
+pub(super) fn cancelled(ctx: &EvalContext<'_>) -> Option<Halt> {
+    let cancel = ctx.bounds().cancel();
     if cancel.poll() {
         return cancel.cause().map(|source| Halt {
             cause: IncompleteCause::Cancelled { source },
@@ -687,8 +726,8 @@ pub(super) fn cancelled(cancel: &Cancel) -> Option<Halt> {
 }
 
 /// FR-166 to FR-168: run phase 0, explore the subject once and decide each
-/// item instance, polling `cancel` before every walk, at every state a walk
-/// visits and before every node is labelled and expanded.
+/// item instance, polling the route's cancellation before every walk, at
+/// every state a walk visits and before every node is labelled and expanded.
 ///
 /// # Errors
 ///
@@ -699,9 +738,9 @@ pub(super) fn cancelled(cancel: &Cancel) -> Option<Halt> {
 pub fn check_state_graph(
     request: StateGraphRequest<'_>,
     output_owner: &mut OutputAdmission,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<StateGraphRun, ModelCheckRefusal> {
-    check_state_graph_with_accounting(request, output_owner, cancel, None)
+    check_state_graph_with_accounting(request, output_owner, None, ctx)
 }
 
 /// Whether the item's claim is a `possible` claim.
@@ -717,8 +756,8 @@ fn is_possible(item: &StateGraphItem<'_>) -> bool {
 pub fn check_state_graph_with_accounting(
     request: StateGraphRequest<'_>,
     output_owner: &mut OutputAdmission,
-    cancel: &Cancel,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<StateGraphRun, ModelCheckRefusal> {
     if request.workers == 0 {
         return Err(ModelCheckRefusal::Workers);
@@ -726,20 +765,19 @@ pub fn check_state_graph_with_accounting(
     super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let seed = request.seed.unwrap_or(DEFAULT_WITNESS_SEED);
     let budgets = Budgets {
-        value: request.subject.simulation.limits.value,
         max_candidates: request.subject.simulation.limits.expansion.max_candidates,
     };
     let no_initial = request.subject.simulation.initial.is_empty();
-    let system = ModelSystem::new(request.subject.simulation)
+    let system = ModelSystem::new(request.subject.simulation, ctx)
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
-    check_model_bounds(&system, BOUND_POSITIONS).map_err(super::check::not_simulated)?;
+    check_model_bounds(&system, BOUND_POSITIONS, ctx).map_err(super::check::not_simulated)?;
     // FR-158 "Resolution": before any expansion.
     if let Some(name) = &request.reductions.constraint {
         if !system.has_constraint(name) {
             return Err(ModelCheckRefusal::UnknownConstraint { name: name.clone() });
         }
     }
-    let views = instances(&request.items, &system)?;
+    let views = instances(&request.items, &system, ctx)?;
     capture_accounting(accounting.as_deref_mut(), |record| {
         let max_depth = request
             .max_depth
@@ -855,6 +893,7 @@ pub fn check_state_graph_with_accounting(
         ceiling,
         check_closure || sample,
         budgets,
+        ctx,
     )? {
         Ok(initial) => initial,
         Err(halt) => {
@@ -871,14 +910,32 @@ pub fn check_state_graph_with_accounting(
         }
     };
     if check_closure {
-        let closed =
-            super::reduce::closure_of_initial(&system, &declared_symmetry, &initial.starts)
-                .map_err(|refusal| match refusal {
-                    super::reduce::ClosureRefusal::Encoding(refusal) => {
-                        ModelCheckRefusal::Encoding(refusal)
-                    }
-                    _ => fault("a-permuted-collection-is-ordered"),
-                })?;
+        let closed = match super::reduce::closure_of_initial(
+            &system,
+            &declared_symmetry,
+            &initial.starts,
+            ctx,
+        ) {
+            Ok(closed) => closed,
+            // A stop of the closure check stops the run; it is no fault.
+            Err(super::reduce::ClosureRefusal::Stopped(stop)) => {
+                let halt = expansion_stop(stop, budgets, ctx)?;
+                capture_stop(accounting.as_deref_mut(), &halt);
+                return stopped_before_exploring(
+                    &system,
+                    &views,
+                    request.deadlock_freedom,
+                    halt,
+                    seed,
+                    (false, None),
+                    output_owner,
+                );
+            }
+            Err(super::reduce::ClosureRefusal::Encoding(refusal)) => {
+                return Err(ModelCheckRefusal::Encoding(refusal));
+            }
+            Err(_) => return Err(fault("a-permuted-collection-is-ordered")),
+        };
         if closed.is_some() {
             return Err(fault("state-graph-symmetry-initial-closure"));
         }
@@ -888,7 +945,6 @@ pub fn check_state_graph_with_accounting(
         limits: &request.limits,
         horizon: request.max_depth,
         seed,
-        cancel,
         budgets,
         walks: fsl_eval::simulation::model::WalkMemo::new(),
     };
@@ -898,6 +954,7 @@ pub fn check_state_graph_with_accounting(
         &initial.starts,
         &mut phase_zero_started,
         accounting.as_deref_mut(),
+        ctx,
     )?;
     if let Some(halt) = halt {
         capture_stop(accounting.as_deref_mut(), &halt);
@@ -922,7 +979,7 @@ pub fn check_state_graph_with_accounting(
             for (role, _) in predicates(item.claim.form()) {
                 reads.extend(
                     system
-                        .state_graph_reads(item.claim, role)
+                        .state_graph_reads(item.claim, role, ctx)
                         .map_err(|refusal| ModelCheckRefusal::Footprint(refusal.into()))?,
                 );
             }
@@ -933,6 +990,7 @@ pub fn check_state_graph_with_accounting(
             &por_instances,
             &[],
             request.reductions.constraint.as_deref(),
+            ctx,
         )?)
     } else {
         None
@@ -940,12 +998,11 @@ pub fn check_state_graph_with_accounting(
     let retained = request
         .retained
         .cloned()
-        .unwrap_or_else(|| published_item_budget(budgets.value, cancel));
+        .unwrap_or_else(|| published_item_budget(ctx.bounds().cancel()));
     let explored = explore::Exploration {
         system: &system,
         limits: &request.limits,
         horizon: request.max_depth,
-        cancel,
         budgets,
         views: &views,
         constraint: request.reductions.constraint.as_deref(),
@@ -954,11 +1011,10 @@ pub fn check_state_graph_with_accounting(
         declared_symmetry: &declared_symmetry,
         symmetry: &symmetry_group,
         retained: &retained,
-        workers: request.workers,
         fingerprint,
         spill_memory_ceiling_bytes: ceiling,
     }
-    .run(initial, output_owner, accounting)?;
+    .run(initial, output_owner, accounting, ctx)?;
     let items = views
         .iter()
         .zip(&request.items)
@@ -984,13 +1040,15 @@ pub fn check_state_graph_with_accounting(
             }
             item.iter()
                 .map(|view| {
+                    let witnesses = copy_witnesses(sampled.witnesses(view), ctx)?;
                     let outcome = decide::decide_with_replay(
                         &explored.graph,
                         fsl_route::StateGraphFormKind::of(entry.claim.form()),
                         view,
-                        sampled.witnesses(view),
+                        witnesses,
                         Some(&system),
                         explored.replay.as_ref(),
+                        ctx,
                     )?;
                     let outcome = if explored.reduced {
                         let reductions = applied_reductions(
@@ -1023,7 +1081,7 @@ pub fn check_state_graph_with_accounting(
                     Ok(StateGraphInstanceOutcome {
                         over: view.over.clone(),
                         outcome,
-                        sampled: sampled.witnesses(view).to_vec(),
+                        sampled: copy_witnesses(sampled.witnesses(view), ctx)?,
                         walks_stopped: sampled.stopped(view),
                         boundary_states: explored.graph.boundary_states(),
                     })
