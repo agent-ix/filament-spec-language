@@ -7,7 +7,7 @@ use super::*;
 mod config_version;
 
 const OBJECT: &str =
-    "type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\"; };";
+    "type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\" means Int[0, 1000]; };";
 const POPULATION: &str = "population Config::config_history to \"store::history\";";
 
 fn config_version_package(population_bound: bool) -> CheckedPackage {
@@ -18,8 +18,13 @@ fn config_version_package(population_bound: bool) -> CheckedPackage {
          abstraction A using v {{ {OBJECT} {population} }}\n",
         config_version::unit_text()
     );
-    let packages =
-        fsl_model_intake::package_input([config_version::DOMAIN_PACKAGE.as_bytes()]).unwrap();
+    let (bounds, storage) = limits();
+    let packages = fsl_model_intake::package_input(
+        [config_version::DOMAIN_PACKAGE.as_bytes()],
+        &bounds,
+        &storage,
+    )
+    .unwrap();
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "test:backend-binding-export"),
@@ -35,6 +40,8 @@ fn config_version_package(population_bound: bool) -> CheckedPackage {
         &unit.selections().models,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
     )
     .expect("the unchanged ConfigVersion model admits");
     let graph = PackageDeclarations::assemble(
@@ -43,6 +50,8 @@ fn config_version_package(population_bound: bool) -> CheckedPackage {
         unit,
         models,
         Vec::new(),
+        &bounds,
+        &storage,
     )
     .expect("the source assembles")
     .check(
@@ -125,14 +134,16 @@ fn config_version_export_order_duplicates_and_unknown_items_preserve_results() {
     let package = config_version_package(false);
     let [bump, parent] = selected(&package);
     let baseline = export_bindings(&package, &[bump.clone(), parent.clone()]);
-    let unknown = OccurrenceKey::declaration(
-        filament_exact::NodeKey::new(
-            "foreign",
-            vec![filament_exact::PathSegment::Text("unknown".to_owned())],
-            0,
-        )
-        .unwrap(),
-    );
+    let (bounds, storage) = limits();
+    let node = fsl_semantics::check::structural_node_key(
+        "foreign",
+        vec![filament_exact::PathSegment::Text("unknown".to_owned())],
+        0,
+        &bounds,
+        &storage,
+    )
+    .unwrap();
+    let unknown = OccurrenceKey::declaration(node, &bounds, &storage).unwrap();
     let mixed = export_bindings(&package, &[parent, unknown.clone(), bump.clone(), bump]);
     assert_eq!(mixed.len(), 4, "every request retains one result");
     assert_eq!(mixed[0], baseline[1]);
@@ -146,14 +157,14 @@ fn updated_package(fully_bound: bool) -> CheckedPackage {
     let extra = if fully_bound {
         r#"population M::configs to "store::history";
            operation M::ConfigVersion::attemptUpdate to "store::Version::update"
-           receiver "store" (n to "count", m to "limit");"#
+           receiver "store" (n to "count" means Integer, m to "limit" means Integer);"#
     } else {
         ""
     };
     package(&format!(
         r#"post Updated using v on M::ConfigVersion::attemptUpdate {{ true }}
            abstraction A using v {{
-             type M::ConfigVersion to "store::Version" {{ version to "number"; }};
+             type M::ConfigVersion to "store::Version" {{ version to "number" means Integer; }};
              {extra}
            }}"#
     ))

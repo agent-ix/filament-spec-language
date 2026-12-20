@@ -888,6 +888,12 @@ impl From<fsl_package_read::input_preparation::InputPreparationFailure> for Pend
     }
 }
 
+impl From<Stop> for PendingPackageForm {
+    fn from(stop: Stop) -> Self {
+        Self::Preparation(Box::new(stop.into()))
+    }
+}
+
 /// Why the package route built no package form of a temporal clause (FR-940).
 #[derive(Debug, thiserror::Error)]
 pub enum PendingClauseForm {
@@ -969,23 +975,16 @@ impl<'p> ProbabilisticParts<'p> {
     fn read(
         inputs: ProbabilisticPackageInputs<'p, '_>,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        cancel: &filament_exact::Cancel,
         source_objects: bool,
         retain_unavailable_sources: bool,
-        mut native_budget: Option<&mut filament_contract_model::NativeJoinBudget>,
+        budget: &mut filament_contract_model::NativeJoinBudget,
         keys: Option<&fsl_package_base::wire_id::WireGraph>,
     ) -> Result<Self, PendingPackageForm> {
         let ProbabilisticPackageInputs { package, packages } = inputs;
-        let mut world = if let Some(budget) = native_budget.as_deref_mut() {
-            if source_objects {
-                package.world_with_source_objects_and_native_budget(budget)
-            } else {
-                package.world_with_native_budget(budget)
-            }
-        } else if source_objects {
-            package.world_with_source_objects()
+        let mut world = if source_objects {
+            package.world_with_source_objects(budget.bounds(), budget.storage())
         } else {
-            package.world()
+            package.world(budget.bounds(), budget.storage())
         }
         .map_err(|original| PendingPackageForm::World(Box::new(original)))?;
         let model_selections =
@@ -994,8 +993,7 @@ impl<'p> ProbabilisticParts<'p> {
             package,
             source_objects,
             retain_unavailable_sources,
-            native_budget.as_deref_mut(),
-            cancel,
+            budget,
             keys,
         )?;
         let mut selections = model_selections.clone();
@@ -1005,22 +1003,32 @@ impl<'p> ProbabilisticParts<'p> {
                 .iter()
                 .map(|source| source.model_selection.clone()),
         );
-        let clock_table = clock_table_of(package.clock_declaration_table())?;
+        let clock_table =
+            clock_table_of(package.clock_declaration_table(budget.bounds(), budget.storage()))?;
         let model_inputs = ModelSelections::new(&selections, &source.packages);
         let model_inputs = match clock_table.as_ref() {
             Some(table) => model_inputs.with_clock_declaration_table(table),
             None => model_inputs,
         };
-        let mut model =
-            StateModel::prepare_normalized_models(model_inputs, packages, normalization)
-                .and_then(|owners| {
-                    fsl_package_read::bare::state_model_with_population_domains(
-                        model_inputs,
-                        world.types(),
-                        &owners,
-                    )
-                })
-                .map_err(PendingPackageForm::Model)?;
+        let mut model = StateModel::prepare_normalized_models(
+            model_inputs,
+            packages,
+            normalization,
+            budget.bounds(),
+            budget.storage(),
+        )
+        .and_then(|owners| {
+            let types = world
+                .types()
+                .checked_copy(budget.bounds(), budget.storage())
+                .map_err(AdmissionFailure::Stopped)?;
+            fsl_package_read::bare::state_model_with_population_domains(
+                model_inputs,
+                types,
+                &owners,
+            )
+        })
+        .map_err(PendingPackageForm::Model)?;
         let declared = package
             .supply()
             .and_then(|supply| supply.equality)
@@ -1050,15 +1058,15 @@ impl<'p> ProbabilisticParts<'p> {
             .read_state_object_types(
                 &mut model,
                 &unit_names,
-                cancel,
-                native_budget.as_deref_mut(),
+                budget,
             )
             .map_err(|failure| match failure {
                 fsl_package_read::BareStateObjectFailure::Native(failure) => {
                     PendingPackageForm::World(Box::new(
-                        fsl_package_read::BareSelectionFailure::NativeJoin(failure),
+                        fsl_package_read::BareSelectionFailure::NativeJoin(Box::new(failure)),
                     ))
                 }
+                fsl_package_read::BareStateObjectFailure::Stopped(stop) => stop.into(),
                 fsl_package_read::BareStateObjectFailure::Admission(failure) => {
                     PendingPackageForm::Model(failure)
                 }
@@ -1067,7 +1075,7 @@ impl<'p> ProbabilisticParts<'p> {
                 }
             })?;
         let mut nodes = package
-            .probabilistic()
+            .probabilistic(budget.bounds(), budget.storage())
             .map_err(PendingPackageForm::ProbabilisticNodes)?;
         if let Some(unread) = source.unread_named(&nodes) {
             return Err(PendingPackageForm::SourceModel(Box::new(
@@ -1078,10 +1086,16 @@ impl<'p> ProbabilisticParts<'p> {
                 },
             )));
         }
-        unavailable_sources.retain_available(&mut nodes, native_budget, cancel)?;
-        let (probabilistic, _) =
-            package_probabilistic_model(&model, &operations, &nodes, Vec::new())
-                .map_err(PendingPackageForm::Probabilistic)?;
+        unavailable_sources.retain_available(&mut nodes, budget)?;
+        let (probabilistic, _) = package_probabilistic_model(
+            &model,
+            &operations,
+            &nodes,
+            Vec::new(),
+            budget.bounds(),
+            budget.storage(),
+        )
+        .map_err(PendingPackageForm::Probabilistic)?;
         Ok(Self {
             world,
             model,
@@ -1231,11 +1245,10 @@ struct TraceInputRequest<'package, 'request> {
     package: &'package BarePackage<'package>,
     packages: &'request fsl_semantics::model::intake::ModelPackageInput,
     normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-    cancel: &'request filament_exact::Cancel,
     timed_trace: bool,
     source_objects: bool,
     retain_unavailable_sources: bool,
-    native_budget: Option<&'request mut filament_contract_model::NativeJoinBudget>,
+    budget: &'request mut filament_contract_model::NativeJoinBudget,
     refinements: Option<&'request [fsl_package_read::refinement_view::RefinementView<'package>]>,
     selected_tasks: Option<&'request [(&'request CheckedNodeId, u64)]>,
     held_keys: Option<&'package fsl_package_base::wire_id::WireGraph>,
@@ -1265,8 +1278,6 @@ pub struct PackageModelInput<'p> {
     clock_size_places: Vec<NodeKey>,
     timed_keys: std::borrow::Cow<'p, fsl_package_base::wire_id::WireGraph>,
     dependency_keys: std::sync::Mutex<Vec<(usize, fsl_package_base::wire_id::WireGraph)>>,
-    preparation_cancel: filament_exact::Cancel,
-    native_preparation_required: bool,
     task_sets: Vec<filament_checked::model::task::CheckedTaskSets>,
     task_input_identities: Vec<(&'p CheckedNodeId, u64)>,
     task_input_refusals: Vec<((&'p CheckedNodeId, u64), fsl_package_read::TaskInputRefusal)>,
@@ -1292,37 +1303,28 @@ impl<'p> PackageModelInput<'p> {
         &self,
         declaring: &BarePackage<'_>,
         declaration: &CheckedNodeId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<NodeKey, PendingPackageForm> {
         if !std::ptr::eq(declaring, self.package) {
             if !self.original_binding_valid() {
                 return Err(PendingPackageForm::InvalidBinding);
             }
-            return self.prepare_dependency_node_key(declaring, declaration);
+            return self.prepare_dependency_node_key(declaring, declaration, bounds, storage);
         }
-        if (self.native_preparation_required || self.reference_budget.is_some())
-            && !self.original_binding_valid()
-        {
+        if self.reference_budget.is_some() && !self.original_binding_valid() {
             return Err(PendingPackageForm::InvalidBinding);
         }
-        let run = |budget| {
-            let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
-                budget,
-                &self.preparation_cancel,
-                filament_contract_model::NativeJoinLocus {
-                    source: filament_contract_model::NativeJoinLocusSource::Package,
-                    form: "timed-model-input",
-                },
-            );
-            self.prepare_local_node_key(declaration, &mut preparation)
-        };
-        match &self.reference_budget {
-            Some((original, _)) => {
-                let mut budget = original.lock().map_err(|original| PendingPackageForm::World(Box::new(
-                    fsl_package_read::SlotSelectionFailure::Fault(poisoned_input_lock("reference-budget", original)).into())))?;
-                run(Some(&mut *budget)).map_err(PendingPackageForm::from)
-            }
-            None => run(None).map_err(PendingPackageForm::from),
-        }
+        let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
+            bounds,
+            storage,
+            filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::Package,
+                form: "timed-model-input",
+            },
+        );
+        self.prepare_local_node_key(declaration, &mut preparation)
+            .map_err(PendingPackageForm::from)
     }
 
     /// Resolve an admitted local node under the caller's borrowed preparation
@@ -1345,11 +1347,13 @@ impl<'p> PackageModelInput<'p> {
     pub fn probability_claim_form(
         &self,
         claim: &OccurrenceKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<
         fsl_semantics::source::PackageProbabilityClaimForm,
         fsl_package_read::ProbabilityReadFailure,
     > {
-        self.with_probability_preparation(|preparation| {
+        Self::with_probability_preparation(bounds, storage, |preparation| {
             self.package.probability_claim_form(
                 claim,
                 self.unavailable_sources.timed_model_nodes(),
@@ -1367,8 +1371,10 @@ impl<'p> PackageModelInput<'p> {
     pub fn probability_claim_policy(
         &self,
         claim: &OccurrenceKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<(), fsl_package_read::ProbabilityReadFailure> {
-        self.with_probability_preparation(|preparation| {
+        Self::with_probability_preparation(bounds, storage, |preparation| {
             self.package.probability_claim_policy(
                 claim,
                 self.unavailable_sources.timed_model_nodes(),
@@ -1380,49 +1386,21 @@ impl<'p> PackageModelInput<'p> {
 
     #[implements("FR-940-AC-67")]
     fn with_probability_preparation<R>(
-        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
         read: impl FnOnce(
             &mut fsl_package_read::input_preparation::InputPreparation<'_>,
         ) -> Result<R, fsl_package_read::ProbabilityReadFailure>,
     ) -> Result<R, fsl_package_read::ProbabilityReadFailure> {
-        if self.native_preparation_required && self.reference_budget.is_none() {
-            return Err(fsl_package_read::BareClauseRefusal::Selection(
-                fsl_package_read::BareSelectionFailure::Slot(
-                    fsl_package_read::SlotSelectionFailure::Fault(InternalFault::new(
-                        "probability-input",
-                        "the-original-native-budget-is-retained",
-                    )),
-                ),
-            )
-            .into());
-        }
-        let run = |budget| {
-            let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
-                budget,
-                &self.preparation_cancel,
-                filament_contract_model::NativeJoinLocus {
-                    source: filament_contract_model::NativeJoinLocusSource::Package,
-                    form: "timed-model-input",
-                },
-            );
-            read(&mut preparation)
-        };
-        match &self.reference_budget {
-            Some((original, _)) => {
-                let mut budget = original.lock().map_err(|_| {
-                    fsl_package_read::BareClauseRefusal::Selection(
-                        fsl_package_read::BareSelectionFailure::Slot(
-                            fsl_package_read::SlotSelectionFailure::Fault(InternalFault::new(
-                                "probability-input",
-                                "the-original-native-budget-is-accessible",
-                            )),
-                        ),
-                    )
-                })?;
-                run(Some(&mut *budget))
-            }
-            None => run(None),
-        }
+        let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
+            bounds,
+            storage,
+            filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::Package,
+                form: "timed-model-input",
+            },
+        );
+        read(&mut preparation)
     }
 
     /// The exact consuming occurrences whose admitted native task conversion refused.
@@ -1471,11 +1449,6 @@ impl<'p> PackageModelInput<'p> {
             .zip(self.reference_budget.as_ref()).is_some_and(|(original, actual)| {
                 std::sync::Arc::ptr_eq(&original.0, &actual.0) && original.1 == actual.1
             })
-    }
-
-    /// The cancellation handle retained from the original package admission.
-    pub fn preparation_cancel(&self) -> &filament_exact::Cancel {
-        &self.preparation_cancel
     }
 
     /// Borrow the actual preparation allowance after checking its original binding.
@@ -1540,22 +1513,21 @@ impl<'p> PackageModelInput<'p> {
         package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+        budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input(
             package,
             packages,
             normalization,
-            &filament_exact::Cancel::new(),
             false,
             false,
-            None,
+            budget,
         )
     }
 
-    /// [`Self::of`] under the request's own `cancel`: the state-machine and
-    /// process object types are declared against the model's retained
-    /// allowance, stop when `cancel` trips, and are charged to `native_budget`
-    /// when the caller holds an invocation ledger.
+    /// [`Self::of`] that also refuses selected model object types with no
+    /// checked attributes: the state-machine and process object types are
+    /// declared under the bounds and storage owner of `budget`.
     ///
     /// # Errors
     ///
@@ -1565,17 +1537,15 @@ impl<'p> PackageModelInput<'p> {
         package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        cancel: &filament_exact::Cancel,
-        native_budget: Option<&mut filament_contract_model::NativeJoinBudget>,
+        budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
         let input = Self::of_trace_input(
             package,
             packages,
             normalization,
-            cancel,
             false,
             false,
-            native_budget,
+            budget,
         )?;
         input.with_model_object_attributes()
     }
@@ -1593,30 +1563,29 @@ impl<'p> PackageModelInput<'p> {
                 }
                 fsl_package_read::BareStateObjectFailure::Native(failure) => {
                     PendingPackageForm::World(Box::new(
-                        fsl_package_read::BareSelectionFailure::NativeJoin(failure),
+                        fsl_package_read::BareSelectionFailure::NativeJoin(Box::new(failure)),
                     ))
                 }
+                fsl_package_read::BareStateObjectFailure::Stopped(stop) => stop.into(),
             })?;
         Ok(self)
     }
 
-    /// [`Self::of`] using the invocation's cumulative native ledger for the
-    /// package world's actual type-environment work, when retained, and its
-    /// original cancellation token. This keeps the ordinary reconstruction mode.
+    /// [`Self::of`] under the invocation's own `budget`: the package world's
+    /// type-environment work runs under its bounds and storage owner. This keeps
+    /// the ordinary reconstruction mode.
     #[implements("FR-1044-AC-16")]
     #[implements("FR-1051-AC-43")]
     pub fn of_with_native_budget(
         package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        cancel: &filament_exact::Cancel,
-        budget: Option<&mut filament_contract_model::NativeJoinBudget>,
+        budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input(
             package,
             packages,
             normalization,
-            cancel,
             false,
             false,
             budget,
@@ -1625,7 +1594,7 @@ impl<'p> PackageModelInput<'p> {
 
     /// Prepare shared item inputs while retaining unavailable optional source
     /// models for their own consuming-item settlements. Each available model
-    /// is normalized once under the original allowance and cancellation.
+    /// is normalized once under the bounds and storage owner of `native_budget`.
     ///
     /// # Errors
     /// As [`Self::of`]; unavailable optional source-model facts instead remain
@@ -1637,11 +1606,10 @@ impl<'p> PackageModelInput<'p> {
         selected_tasks: &[(&CheckedNodeId, u64)],
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        cancel: &filament_exact::Cancel,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
         Self::item_inputs_with_keys(
-            package, refinements, selected_tasks, packages, normalization, cancel, native_budget,
+            package, refinements, selected_tasks, packages, normalization, native_budget,
             None, true,
         )
     }
@@ -1657,13 +1625,12 @@ impl<'p> PackageModelInput<'p> {
         selected_tasks: &[(&CheckedNodeId, u64)],
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        cancel: &filament_exact::Cancel,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
         hybrid: &'p fsl_package_read::PackageHybridReader<'_>,
         whole_package_observation: bool,
     ) -> Result<Self, PendingPackageForm> {
         Self::item_inputs_with_keys(
-            package, refinements, selected_tasks, packages, normalization, cancel, native_budget,
+            package, refinements, selected_tasks, packages, normalization, native_budget,
             hybrid.wire_for(package), !whole_package_observation,
         )
     }
@@ -1675,7 +1642,6 @@ impl<'p> PackageModelInput<'p> {
         selected_tasks: &[(&CheckedNodeId, u64)],
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        cancel: &filament_exact::Cancel,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
         held_keys: Option<&'p fsl_package_base::wire_id::WireGraph>,
         ordinary_item_scope: bool,
@@ -1686,11 +1652,10 @@ impl<'p> PackageModelInput<'p> {
             package,
             packages,
             normalization,
-            cancel,
             timed_trace: false,
             source_objects: false,
             retain_unavailable_sources: true,
-            native_budget: Some(native_budget),
+            budget: native_budget,
             refinements,
             selected_tasks: Some(selected_tasks),
             held_keys,
@@ -1708,7 +1673,6 @@ impl<'p> PackageModelInput<'p> {
         refinements: &[fsl_package_read::refinement_view::RefinementView<'p>],
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        cancel: &filament_exact::Cancel,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
         let input = Self::of_trace_input_for_refinements(TraceInputRequest {
@@ -1717,11 +1681,10 @@ impl<'p> PackageModelInput<'p> {
             package,
             packages,
             normalization,
-            cancel,
             timed_trace: false,
             source_objects: false,
             retain_unavailable_sources: false,
-            native_budget: Some(native_budget),
+            budget: native_budget,
             refinements: Some(refinements),
             selected_tasks: None,
             held_keys: None,
@@ -1741,15 +1704,15 @@ impl<'p> PackageModelInput<'p> {
         package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+        budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input(
             package,
             packages,
             normalization,
-            &filament_exact::Cancel::new(),
             false,
             true,
-            None,
+            budget,
         )
     }
 
@@ -1766,10 +1729,9 @@ impl<'p> PackageModelInput<'p> {
             package,
             packages,
             normalization,
-            &filament_exact::Cancel::new(),
             false,
             true,
-            Some(budget),
+            budget,
         )
     }
 
@@ -1783,15 +1745,15 @@ impl<'p> PackageModelInput<'p> {
         package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+        budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input(
             package,
             packages,
             normalization,
-            &filament_exact::Cancel::new(),
             true,
             false,
-            None,
+            budget,
         )
     }
 
@@ -1801,10 +1763,9 @@ impl<'p> PackageModelInput<'p> {
         package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        cancel: &filament_exact::Cancel,
         timed_trace: bool,
         source_objects: bool,
-        native_budget: Option<&mut filament_contract_model::NativeJoinBudget>,
+        budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input_for_refinements(TraceInputRequest {
             #[cfg(test)]
@@ -1812,11 +1773,10 @@ impl<'p> PackageModelInput<'p> {
             package,
             packages,
             normalization,
-            cancel,
             timed_trace,
             source_objects,
             retain_unavailable_sources: false,
-            native_budget,
+            budget,
             refinements: None,
             selected_tasks: None,
             held_keys: None,
@@ -1836,34 +1796,24 @@ impl<'p> PackageModelInput<'p> {
             package,
             packages,
             normalization,
-            cancel,
             timed_trace,
             mut source_objects,
             retain_unavailable_sources,
-            mut native_budget,
+            budget,
             refinements,
             selected_tasks,
             held_keys,
             ordinary_item_scope,
         } = request;
-        let native_preparation_required = native_budget.is_some();
         source_objects |= package
             .supply()
             .is_some_and(|supply| !supply.identities.source_objects().is_empty());
         // Timed nodes are validated in full below before a simulation input
         // is published. Supplied trace stamps keep their existing route.
         let unread = if let Some(refinements) = refinements {
-            let budget = native_budget.as_deref_mut().ok_or_else(|| {
-                PendingPackageForm::World(Box::new(fsl_package_read::BareSelectionFailure::Slot(
-                    fsl_package_read::SlotSelectionFailure::Fault(InternalFault::new(
-                        "protocol-refinement-input",
-                        "the-original-native-budget-is-retained",
-                    )),
-                )))
-            })?;
             package
                 .first_unread_protocol_refinement_form(
-                    refinements, None, budget, cancel, ordinary_item_scope,
+                    refinements, None, budget, ordinary_item_scope,
                 )
                 .map_err(imported::package_form)?
         } else if ordinary_item_scope {
@@ -1882,7 +1832,7 @@ impl<'p> PackageModelInput<'p> {
         let timed_keys = match held_keys {
             Some(keys) => std::borrow::Cow::Borrowed(keys),
             None => std::borrow::Cow::Owned(package_preparation::timed_keys(
-                package, native_budget.as_deref_mut(), cancel,
+                package, budget.bounds(), budget.storage(),
             )?),
         };
         let ProbabilisticParts {
@@ -1898,24 +1848,15 @@ impl<'p> PackageModelInput<'p> {
         } = ProbabilisticParts::read(
             ProbabilisticPackageInputs { package, packages },
             normalization,
-            cancel,
             source_objects,
             retain_unavailable_sources,
-            native_budget.as_deref_mut(),
+            &mut *budget,
             Some(&timed_keys),
         )?;
         if let Some(refinements) = refinements {
-            let budget = native_budget.as_deref_mut().ok_or_else(|| {
-                PendingPackageForm::World(Box::new(fsl_package_read::BareSelectionFailure::Slot(
-                    fsl_package_read::SlotSelectionFailure::Fault(InternalFault::new(
-                        "protocol-refinement-input",
-                        "the-original-native-budget-is-retained",
-                    )),
-                )))
-            })?;
             if let Some((form, node)) = package
                 .first_unread_protocol_refinement_form(
-                    refinements, Some((&model, &world, &timed_keys)), budget, cancel, ordinary_item_scope,
+                    refinements, Some((&model, &world, &timed_keys)), budget, ordinary_item_scope,
                 )
                 .map_err(imported::package_form)? {
                 return Err(PendingPackageForm::Form {
@@ -1924,10 +1865,10 @@ impl<'p> PackageModelInput<'p> {
                 });
             }
         }
-        let preparation_cancel = {
+        {
             let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
-                native_budget.as_deref_mut(),
-                cancel,
+                budget.bounds(),
+                budget.storage(),
                 filament_contract_model::NativeJoinLocus {
                     source: filament_contract_model::NativeJoinLocusSource::Package,
                     form: "timed-model-input",
@@ -1949,24 +1890,30 @@ impl<'p> PackageModelInput<'p> {
             preparation
                 .storage(1, 0)
                 .map_err(fsl_package_read::input_preparation::InputPreparationFailure::from)?;
-            cancel.clone()
-        };
+        }
         let claim_forms = package_preparation::probability_claim_forms(
             package,
             unavailable_sources.timed_model_nodes(),
             &timed_keys,
-            native_budget.as_deref_mut(),
-            cancel,
+            budget.bounds(),
+            budget.storage(),
         )?;
         let (source_probabilistic, probability_facts) =
-            package_probabilistic_model(&model, &operations, &probabilistic_nodes, claim_forms)
-                .map_err(PendingPackageForm::Probabilistic)?;
+            package_probabilistic_model(
+                &model,
+                &operations,
+                &probabilistic_nodes,
+                claim_forms,
+                budget.bounds(),
+                budget.storage(),
+            )
+            .map_err(PendingPackageForm::Probabilistic)?;
         let (timed_models, time_sources, clock_size_places) = if timed_trace {
             (Vec::new(), Vec::new(), Vec::new())
         } else {
             let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
-                native_budget.as_deref_mut(),
-                cancel,
+                budget.bounds(),
+                budget.storage(),
                 filament_contract_model::NativeJoinLocus {
                     source: filament_contract_model::NativeJoinLocusSource::Package,
                     form: "timed-model-input",
@@ -1988,8 +1935,7 @@ impl<'p> PackageModelInput<'p> {
             &mut model,
             &time_sources,
             &unit_names,
-            cancel,
-            native_budget.as_deref_mut(),
+            budget,
             #[cfg(test)]
             dense_observer,
         )?;
@@ -2004,8 +1950,8 @@ impl<'p> PackageModelInput<'p> {
             selected
         } else {
             let mut context = fsl_package_read::input_preparation::InputPreparation::new(
-                native_budget.as_deref_mut(),
-                cancel,
+                budget.bounds(),
+                budget.storage(),
                 filament_contract_model::NativeJoinLocus {
                     source: filament_contract_model::NativeJoinLocusSource::Package,
                     form: "task-product-selection",
@@ -2039,8 +1985,7 @@ impl<'p> PackageModelInput<'p> {
                 &operations,
                 selected_tasks,
                 &timed_keys,
-                native_budget.as_deref_mut(),
-                cancel,
+                budget,
             )
             .map_err(|failure| match failure {
                 fsl_package_read::TaskInputRefusal::Preparation(original) => {
@@ -2066,7 +2011,7 @@ impl<'p> PackageModelInput<'p> {
         // FR-940: the state clauses by their `claim_names` rows (FSpec
         // FR-322), in source order, as the source route lists them.
         let state_clauses = imported::state_clauses(
-            package, &model, &timed_keys, native_budget.as_deref_mut(), cancel,
+            package, &model, &timed_keys, budget.bounds(), budget.storage(),
         )?
             .into_iter()
             .map(|declaration| StateClauseEntry {
@@ -2086,7 +2031,14 @@ impl<'p> PackageModelInput<'p> {
             .terminal_declarations_in(&world)
             .map_err(|original| PendingPackageForm::World(Box::new(original)))?;
         let imported_clauses =
-            imported::prepare(package, &model, &world, &timed_keys, native_budget, cancel)?;
+            imported::prepare(
+                package,
+                &model,
+                &world,
+                &timed_keys,
+                budget.bounds(),
+                budget.storage(),
+            )?;
         Ok(Self {
             package,
             imported_clauses,
@@ -2104,8 +2056,6 @@ impl<'p> PackageModelInput<'p> {
             clock_size_places,
             timed_keys,
             dependency_keys: std::sync::Mutex::new(Vec::new()),
-            preparation_cancel,
-            native_preparation_required,
             task_sets,
             task_input_refusals,
             task_input_identities,
@@ -2142,6 +2092,7 @@ impl<'p> PackageModelInput<'p> {
         package: &BarePackage<'_>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+        budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<SourceProbabilisticModel, PendingPackageForm> {
         if let Some((form, node)) = package.first_unread_node_form() {
             return Err(PendingPackageForm::Form {
@@ -2152,10 +2103,9 @@ impl<'p> PackageModelInput<'p> {
         Ok(ProbabilisticParts::read(
             ProbabilisticPackageInputs { package, packages },
             normalization,
-            &filament_exact::Cancel::new(),
             true,
             false,
-            None,
+            budget,
             None,
         )?
         .probabilistic)

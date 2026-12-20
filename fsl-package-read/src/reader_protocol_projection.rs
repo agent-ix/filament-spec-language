@@ -919,16 +919,6 @@ impl ReaderProtocolProjection {
 
     /// The location of each application position of the slot's walk, in
     /// walk order (FR-383).
-    #[cfg(all(test, not(feature = "test-support")))]
-    pub(crate) fn term_locations(&self) -> Vec<Option<&Location>> {
-        walk(&self.nodes, self.root)
-            .into_iter()
-            .filter_map(|index| self.nodes.get(index))
-            .filter(|node| node.term.is_some())
-            .map(|node| node.location.as_ref())
-            .collect()
-    }
-
     #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn term_locations(&self) -> Vec<Option<&Location>> {
@@ -996,14 +986,6 @@ impl ReaderProtocolSlots {
     }
 
     /// The slot projection under `origin`, whatever its root.
-    #[cfg(all(test, not(feature = "test-support")))]
-    pub(crate) fn slot_named(&self, origin: &str) -> Option<&ReaderSlot> {
-        self.slots
-            .iter()
-            .find(|((_, name), _)| name == origin)
-            .map(|(_, slot)| slot)
-    }
-
     #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn slot_named(&self, origin: &str) -> Option<&ReaderSlot> {
@@ -8656,24 +8638,40 @@ mod order_tests {
     }
 
     fn key(name: &str) -> NodeKey {
-        NodeKey::new("pkg", vec![PathSegment::Text(name.to_owned())], 0).expect("a key")
+        let (bounds, storage) = crate::term_scan::deep::limits();
+        fsl_semantics::check::structural_node_key(
+            "pkg",
+            vec![PathSegment::Text(name.to_owned())],
+            0,
+            &bounds,
+            &storage,
+        )
+        .expect("a key")
     }
 
     fn index_with_projections<'wire>(
         admitted: &'wire CheckedPackageV2,
         projections: ExactProjections,
+        bounds: &'wire filament_exact::Bounds,
+        storage: &'wire filament_exact::StorageBudget,
     ) -> WireIndex<'wire> {
         WireIndex::new(
             Held::Owned(EqualityDecisions::default()),
             std::borrow::Cow::Owned(filament_contract_model::SelectedExactIdentities::default()),
             admitted,
             Held::Owned(projections),
+            bounds,
+            storage,
         )
         .expect("fixture has a structural graph")
     }
 
-    fn empty_index<'wire>(admitted: &'wire CheckedPackageV2) -> WireIndex<'wire> {
-        index_with_projections(admitted, ExactProjections::default())
+    fn empty_index<'wire>(
+        admitted: &'wire CheckedPackageV2,
+        bounds: &'wire filament_exact::Bounds,
+        storage: &'wire filament_exact::StorageBudget,
+    ) -> WireIndex<'wire> {
+        index_with_projections(admitted, ExactProjections::default(), bounds, storage)
     }
 
     #[test]
@@ -8691,25 +8689,29 @@ mod order_tests {
         )
         .unwrap();
         let admitted = crate::read::test_support::admitted_fixture(fixture, &value).unwrap();
-        let mut root = empty_index(&admitted);
+        let (bounds, storage) = crate::term_scan::deep::limits();
+        let mut root = empty_index(&admitted, &bounds, &storage);
         let (target, inline) = admitted
             .resolved_graph()
             .nodes
             .iter()
             .find_map(|node| {
                 node.body
-                    .literal_read()
+                    .literal_read(&bounds, &storage)
+                    .ok()
+                    .flatten()
                     .map(|literal| (literal.type_id.clone(), node.body.clone()))
             })
             .expect("fixture holds an inline typed literal");
         let refusal = filament_contract_model::ExactTypeProjectionError {
             code: filament_contract_model::ExactTypeProjectionErrorCode::UnsupportedExactType,
-            requested: Some(Box::new(target.clone())),
+            requested: Some(
+                filament_contract_model::DiagnosticNode::copy(&target, &bounds, &storage)
+                    .expect("a diagnostic node within bounds"),
+            ),
             at: None,
             form: None,
-            work: 0,
-            denied: None,
-            configured_bound: None,
+            stop: None,
         };
         let mut imported_projections = ExactProjections::new();
         imported_projections.insert(target.clone(), Err(refusal.clone()));
@@ -8718,15 +8720,17 @@ mod order_tests {
             unrelated.ordinal = u64::MAX - ordinal;
             imported_projections.insert(unrelated, Err(refusal.clone()));
         }
-        root.dependencies
-            .push(index_with_projections(&admitted, imported_projections));
+        root.dependencies.push(index_with_projections(
+            &admitted,
+            imported_projections,
+            &bounds,
+            &storage,
+        ));
         root.projection_rows = Some(Vec::new());
 
-        let cancel = filament_exact::Cancel::new();
-        let mut budget = filament_contract_model::NativeJoinBudget::new(64, u64::MAX);
         let mut input = crate::input_preparation::InputPreparation::new(
-            Some(&mut budget),
-            &cancel,
+            &bounds,
+            &storage,
             filament_contract_model::NativeJoinLocus {
                 source: filament_contract_model::NativeJoinLocusSource::Package,
                 form: "protocol-projection-owner-control",
@@ -8762,7 +8766,7 @@ mod order_tests {
                 );
                 let reader = builder.types();
                 assert!(reader.preparation.is_some());
-                assert!(inline.literal_read().is_some());
+                assert!(inline.literal_read(&bounds, &storage).unwrap().is_some());
                 assert!(
                     reader.projection_rows.is_none(),
                     "the imported owner uses its own scan, never the root cache"
@@ -8790,16 +8794,28 @@ mod order_tests {
     #[trace("TC-1333", "FR-533-AC-20")]
     #[test]
     fn a_reference_does_not_mask_an_unrepresented_composite_in_the_same_projection() {
-        let types = TypeEnvironment::new(Vec::new(), Vec::new()).expect("an empty closed world");
-        let reference = ValueType::Reference(filament_exact::EffectiveId::new(
-            None,
-            filament_exact::OriginalDeclarationKey::new("model", "Node"),
-        ));
+        let (bounds, storage) = crate::term_scan::deep::limits();
+        let types = TypeEnvironment::bounded(
+            Vec::new(),
+            Vec::new(),
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            &bounds,
+            &storage,
+        )
+        .expect("an empty closed world");
+        let original = crate::exact::original_key("model", "Node", &bounds, &storage).unwrap();
+        let reference = ValueType::Reference(
+            crate::exact::effective_id(None, original, &bounds, &storage).unwrap(),
+        );
         let nested = |value_type| {
-            ValueType::option(ValueType::map(
+            let map = ValueType::map(
                 filament_exact::MapType::new(ValueType::String, value_type, None)
                     .expect("a leaf key"),
-            ))
+                &bounds,
+                &storage,
+            )
+            .expect("a map type within bounds");
+            ValueType::option(map, &bounds, &storage).expect("an option type within bounds")
         };
         let mut projection = ReaderProtocolProjection {
             runtime_positions: Vec::new(),
@@ -8818,7 +8834,9 @@ mod order_tests {
             prepared_owner: None,
         };
         assert!(
-            !projection.has_unrepresented_types(&types),
+            !projection
+                .has_unrepresented_types(&types, &bounds, &storage)
+                .unwrap(),
             "a reference's native identity does not require an object declaration in the bare value environment"
         );
         projection.nodes.push(ReaderProjectedNode::leaf(
@@ -8826,7 +8844,9 @@ mod order_tests {
             nested(ValueType::Composite(key("missing"))),
         ));
         assert!(
-            projection.has_unrepresented_types(&types),
+            projection
+                .has_unrepresented_types(&types, &bounds, &storage)
+                .unwrap(),
             "accepting the earlier reference must not hide a later unrepresented composite under wrappers"
         );
     }
@@ -8943,7 +8963,7 @@ mod order_tests {
 mod declared_unit_tests {
     use super::declared_unit_of;
     use filament_contract_model::SelectedExactIdentities;
-    use filament_exact::{NodeKey, PathSegment, UnitId};
+    use filament_exact::{PathSegment, UnitId};
 
     /// The one rule that names a declared unit: with no selected identity row
     /// the unit is the one its own key declares, and no key (a node that is not
@@ -8958,7 +8978,15 @@ mod declared_unit_tests {
             )],
             ordinal: 0,
         };
-        let key = NodeKey::new("p", vec![PathSegment::Text("ms".to_owned())], 0).unwrap();
+        let (bounds, storage) = crate::term_scan::deep::limits();
+        let key = fsl_semantics::check::structural_node_key(
+            "p",
+            vec![PathSegment::Text("ms".to_owned())],
+            0,
+            &bounds,
+            &storage,
+        )
+        .unwrap();
         assert_eq!(
             declared_unit_of(&identities, &declaration, || Ok(Some(key.clone())))
                 .ok()
@@ -9098,8 +9126,17 @@ mod select_occurrence_tests {
             ValueType::Boolean,
         );
         leaf.term = Some(node_id(node));
-        leaf.key =
-            Some(NodeKey::new("pkg", vec![PathSegment::Text(node.to_owned())], 0).expect("a key"));
+        let (bounds, storage) = crate::term_scan::deep::limits();
+        leaf.key = Some(
+            fsl_semantics::check::structural_node_key(
+                "pkg",
+                vec![PathSegment::Text(node.to_owned())],
+                0,
+                &bounds,
+                &storage,
+            )
+            .expect("a key"),
+        );
         ReaderProtocolProjection {
             nodes: vec![leaf],
             runtime_positions: vec![None],
@@ -9120,7 +9157,10 @@ mod select_occurrence_tests {
         declaration: &CheckedSourceRegion,
     ) -> Option<u64> {
         let mut projection = projection_of("shared");
-        projection.select_occurrences_within(source_map, declaration);
+        let (bounds, storage) = crate::term_scan::deep::limits();
+        projection
+            .select_occurrences_within(source_map, declaration, &bounds, &storage)
+            .expect("the selection is within bounds");
         projection.occurrence(0).map(|key| key.origin().ordinal())
     }
 
