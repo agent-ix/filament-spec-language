@@ -68,6 +68,7 @@ pub(super) const fn stop(cause: filament_semantic_value::catalog::CatalogCode) -
         allocation_requested: None,
         cause,
         limit: None,
+        kernel: None,
     }
 }
 
@@ -78,6 +79,7 @@ pub(super) const fn exhausted(limit: ExpansionLimit) -> ExpansionStop {
         allocation_requested: None,
         cause: EXHAUSTED,
         limit: Some(limit),
+        kernel: None,
     }
 }
 
@@ -85,7 +87,7 @@ pub(super) const fn exhausted(limit: ExpansionLimit) -> ExpansionStop {
 /// handle observed, and a value or storage bound keeps its limit, bound and
 /// needed amount.
 pub(super) fn stopped(stop: filament_exact::Stop) -> ExpansionStop {
-    ExpansionStop::from_kernel(stop)
+    ExpansionStop::from_stop(stop)
 }
 
 /// Poll the route's cancellation.

@@ -196,6 +196,7 @@ fn broken() -> SampleStop {
         allocation_requested: None,
         cause: BROKEN,
         limit: None,
+        kernel: None,
     })
 }
 

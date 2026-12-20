@@ -2031,13 +2031,10 @@ fn push_rational_key(
     Ok(())
 }
 
-/// `value` in decimal, as `numerator/denominator` unless it is whole.
+/// `value` as `numerator/denominator`, the spelling of a refusal and of a key.
 fn rational_display(value: &Rational, numbers: &Numbers<'_>) -> Result<String, Stop> {
-    let mut text = numbers.decimal(value.numerator())?;
-    if value.denominator().to_u64() != Some(1) {
-        text.push('/');
-        text.push_str(&numbers.decimal(value.denominator())?);
-    }
+    let mut text = String::new();
+    push_rational_key(&mut text, value, numbers)?;
     Ok(text)
 }
 

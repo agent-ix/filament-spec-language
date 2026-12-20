@@ -5265,6 +5265,7 @@ impl<L: crate::model_subject::ModelLetters> crate::temporal::TemporalLetters
     fn begin_position(
         &mut self,
         position: crate::temporal::TemporalPosition,
+        _ctx: &EvalContext<'_>,
     ) -> Result<(), crate::temporal::LetterStop> {
         self.letters
             .begin_temporal_position(self.state_at(position), position)
