@@ -578,7 +578,7 @@ fn a_population_only_lowers_to_collection_only() {
             else {
                 panic!("filter predicate narrows an integer literal");
             };
-            assert_eq!(crate::int_text(expected), "2");
+            assert_eq!(crate::kernel::integer_text(expected), "2");
             let selected = application_at(graph, selected, "filament.op.record.project");
             let Some(fsl_semantics::value::Member::Field { name, .. }) =
                 selected.operation.member()

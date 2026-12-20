@@ -5709,9 +5709,9 @@ fn a_witnessed_post_state_value_is_admitted_and_reported_exactly() {
     assert_eq!(violation.object.object().as_str(), "child");
     assert_eq!(violation.field.name, "versionNumber");
     assert_eq!(violation.index, None);
-    assert_eq!(crate::int_text(violation.range.lower()), "0");
-    assert_eq!(crate::int_text(violation.range.upper()), "1000");
-    assert_eq!(crate::int_text(&violation.observed), "-1");
+    assert_eq!(crate::kernel::integer_text(violation.range.lower()), "0");
+    assert_eq!(crate::kernel::integer_text(violation.range.upper()), "1000");
+    assert_eq!(crate::kernel::integer_text(&violation.observed), "-1");
     let pre = admitted.pre.expect("a postcondition admits a pre snapshot");
     assert!(pre.out_of_range.is_empty());
 }
@@ -5878,7 +5878,7 @@ fn tc465_check_frame(
         frame: operation_frame.frame(),
         operation: OperationFacts {
             declaring: operation_frame.operation().declaring().clone(),
-            declaration: operation_frame.operation().declaration().clone(),
+            declaration: crate::operation_copy(operation_frame.operation().declaration()),
         },
     };
     let provisions = Provisions {

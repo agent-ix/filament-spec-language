@@ -740,7 +740,10 @@ fn tc235_m01_literal_k2_is_admitted_as_declared() {
     let DomainPackageRecord::FieldMember(occurrence) = record("OrderPlaced/occurred_at") else {
         panic!("M01 event occurrence remains an authored field");
     };
-    assert_eq!(occurrence.value_type.to_string(), id("Instant"));
+    assert_eq!(
+        crate::kernel::built(occurrence.value_type.identity(&crate::kernel::bounds(), &crate::kernel::storage())),
+        id("Instant")
+    );
     let DomainPackageRecord::ScalarType(instant) = record("Instant") else {
         panic!("M01 Instant remains a scalar alias");
     };

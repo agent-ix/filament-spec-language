@@ -446,6 +446,7 @@ fn timed_intervals_keep_their_openness_and_refuse_empty_or_inverted_bounds() {
     assert_ne!(right_open_key, closed_key);
     assert_ne!(left_open_key, closed_key);
     let (seconds, seconds_key) = key("eventually[0 s, decimal(3, 3) s] holds(c.healthy)");
+    let seconds = only_interval(&seconds);
     assert_eq!(seconds, closed);
     assert_eq!(seconds_key, closed_key);
     let (_, half) = checked("eventually[0 ms, rational(1, 2) ms] holds(c.healthy)");

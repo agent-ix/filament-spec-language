@@ -852,12 +852,8 @@ pub(crate) fn keyed_refinement_node<'g>(refinement: Refinement<'g>, name: &str) 
         .expect("the checked refinement has a V2 node");
     assert_eq!(identity.package(), "fsl-semantics-integration-tests");
     assert_eq!(
-        identity.path(),
-        [
-            PathSegment::Text("relation".to_owned()),
-            PathSegment::Text("refinement".to_owned()),
-            PathSegment::Text(name.to_owned()),
-        ]
+        crate::path_texts(identity),
+        ["relation", "refinement", name]
     );
     assert_eq!(identity.ordinal(), 0);
     let occurrence = refinement
@@ -2568,7 +2564,7 @@ fn present_option_history_initials_lower_through_the_package_route() {
         .any(|value| matches!(value, LiteralValue::Enum(case) if case == "idle")));
     assert!(option_payloads.iter().any(|value| matches!(
         value,
-        LiteralValue::Integer(number) if crate::int_text(number) == "1"
+        LiteralValue::Integer(number) if crate::kernel::integer_text(number) == "1"
     )));
     assert!(option_payloads
         .iter()

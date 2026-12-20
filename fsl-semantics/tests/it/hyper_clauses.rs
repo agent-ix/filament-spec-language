@@ -1794,8 +1794,8 @@ fn an_atom_lowers_to_a_condition_over_per_trace_parameter_slots() {
     let (first_condition, _) = noninterference.condition(atom).expect("lowered");
     let (second_condition, _) = again.condition(the_atom(&again)).expect("lowered");
     assert_eq!(
-        first_condition.body().identity(),
-        second_condition.body().identity()
+        format!("{:?}", first_condition.body()),
+        format!("{:?}", second_condition.body())
     );
     assert_eq!(
         noninterference.component_reads(atom),

@@ -930,7 +930,7 @@ fn element_spellings(value: &Value) -> Vec<String> {
             let Value::Integer(integer) = element else {
                 panic!("expected an integer element: {element:?}")
             };
-            crate::int_text(integer)
+            crate::kernel::integer_text(integer)
         })
         .collect()
 }

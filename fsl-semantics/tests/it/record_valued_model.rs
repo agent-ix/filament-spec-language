@@ -708,11 +708,11 @@ fn a_nested_record_admits_with_its_most_specific_types_in_any_member_order() {
     assert_eq!(inner.declaration(), &composite_key(&world, "Street"));
     assert!(matches!(
         &inner.slots()[0],
-        FieldValue::Present(Datum::Integer(value)) if crate::int_text(value) == "7"
+        FieldValue::Present(Datum::Integer(value)) if crate::kernel::integer_text(value) == "7"
     ));
     assert!(matches!(
         &outer.slots()[1],
-        FieldValue::Present(Datum::Integer(value)) if crate::int_text(value) == "42"
+        FieldValue::Present(Datum::Integer(value)) if crate::kernel::integer_text(value) == "42"
     ));
 
     // Reordering JSON object members yields the same typed observation.

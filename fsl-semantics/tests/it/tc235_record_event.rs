@@ -1275,16 +1275,15 @@ fn assert_specialization_cycle_refusals<'a>(
 }
 
 /// QSL-732: the effective composite of a record or event type named `name`.
-fn assembled_composite(
-    declarations: &PackageDeclarations,
+fn assembled_composite<'a>(
+    declarations: &'a PackageDeclarations,
     name: &str,
-) -> filament_semantic_value::declaration::CompositeDeclaration {
+) -> &'a filament_semantic_value::declaration::CompositeDeclaration {
     declarations
         .types
         .composites()
         .find(|declaration| declaration.name() == name)
         .unwrap_or_else(|| panic!("{name} is assembled"))
-        .clone()
 }
 
 /// A `Money` or `TaxedMoney` value over the assembled environment.
@@ -1402,11 +1401,11 @@ fn qsl_732_event_subtype_conforms_to_its_parent_event() {
         assembled_composite(&declarations, "M::ExpressOrderPlaced").key(),
     );
     let types = &declarations.types;
-    assert!(types.composite_conforms(express.clone(), placed.clone()));
-    assert!(types.composite_conforms(express.clone(), express.clone()));
-    assert!(!types.composite_conforms(placed.clone(), express.clone()));
+    assert!(conforms(types, &express.clone(), &placed.clone()));
+    assert!(conforms(types, &express.clone(), &express.clone()));
+    assert!(!conforms(types, &placed.clone(), &express.clone()));
     let money = assembled_composite(&declarations, "M::Money").key();
-    assert!(!types.composite_conforms(express.clone(), money));
+    assert!(!conforms(types, &express.clone(), &money));
 }
 
 /// TC-235 M17 run 1, value half, on the row's input: K2 with `Money` given
@@ -1452,12 +1451,11 @@ fn tc235_m17_run1_taxed_money_is_admitted_at_order_total_and_not_equal_to_money(
         .iter()
         .find(|field| field.name() == "total")
         .expect("Order/total is assembled")
-        .value_type()
-        .clone();
+        .value_type();
     let money_key = assembled_composite(&declarations, "M::Money").key();
     assert_eq!(
         total_type,
-        ValueType::Composite(money_key),
+        &ValueType::Composite(money_key),
         "total stays Money"
     );
 
@@ -1472,7 +1470,7 @@ fn tc235_m17_run1_taxed_money_is_admitted_at_order_total_and_not_equal_to_money(
                 let value = match (field.name(), field.value_type()) {
                     ("amount_minor", _) => Value::Integer(Integer::from(100_i64)),
                     ("tax_minor", _) => Value::Integer(Integer::from(tax.expect("tax_minor"))),
-                    ("currency", ValueType::String) => Value::String("EUR".to_owned()),
+                    ("currency", ValueType::String) => crate::kernel::built(Value::string("EUR", &crate::kernel::bounds(), &crate::kernel::storage())),
                     (other, ty) => panic!("unexpected field {other}: {ty:?}"),
                 };
                 (field.name(), FieldValue::Present(value))
@@ -1532,7 +1530,7 @@ fn tc235_m18_run1_express_event_conforms_to_the_event_receive_order_consumes() {
     );
     let consumed = assembled_composite(&declarations, "M::OrderPlaced").key();
     let express = assembled_composite(&declarations, "M::ExpressOrderPlaced").key();
-    assert!(declarations.types.composite_conforms(express, consumed));
+    assert!(declarations.conforms(types, &express, &consumed));
 }
 
 fn money_record(name: &str, supertypes: &[&str]) -> serde_json::Value {
@@ -1610,4 +1608,17 @@ fn an_event_type_cycle_is_a_specialization_cycle() {
         &document,
         &[("ExpressOrderPlaced", &cycle), ("OrderPlaced", &cycle)],
     );
+}
+
+fn conforms(
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    sub: &filament_exact::NodeKey,
+    sup: &filament_exact::NodeKey,
+) -> bool {
+    crate::kernel::built(types.composite_conforms(
+        sub,
+        sup,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
+    ))
 }
