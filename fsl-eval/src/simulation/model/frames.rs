@@ -1973,10 +1973,19 @@ impl Allowed {
                         }
                     }
                     (None, _) => {
-                        let length = walk.diagnostic_domain_len(domain)?;
+                        // An ordinary walk has no diagnostic constructor: its
+                        // domain is counted under its own context.
+                        let length = if walk.diagnostic_value_constructor.is_some() {
+                            walk.diagnostic_domain_len(domain)?
+                        } else {
+                            domain.len(&walk.ctx()).map_err(construction_stop)?
+                        };
                         for index in 0..length {
-                            let candidate =
-                                walk.chosen_origins(domain, index)?.map(|(value, _)| value);
+                            let candidate = if walk.diagnostic_value_constructor.is_some() {
+                                walk.chosen_origins(domain, index)?.map(|(value, _)| value)
+                            } else {
+                                domain.nth(index, &walk.ctx()).map_err(construction_stop)?
+                            };
                             let Some(candidate) = candidate else { continue };
                             let accepted = match (equal, &candidate) {
                                 (Value::Float(target), Value::Float(value)) => {

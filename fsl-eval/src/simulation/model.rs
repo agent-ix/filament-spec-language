@@ -6331,11 +6331,17 @@ fn text_normalization_specs(
         "\u{fb01}",
     ];
     let profile = text_type.profile();
+    // A witness longer than the domain is skipped below, not refused: it is
+    // retained under the profile alone, then measured against the domain.
+    // A minimum of 0 never exceeds the maximum, so the type always exists.
+    let Ok(unbounded) = filament_exact::TextType::new(0, u64::MAX, profile) else {
+        return Ok(Vec::new());
+    };
     let mut seen = std::collections::BTreeSet::new();
     let mut specs = Vec::new();
     for spelling in WITNESSES {
         let text = crate::value::stop::into_stop(filament_exact::text_from_str(
-            spelling, text_type, bounds, storage,
+            spelling, &unbounded, bounds, storage,
         ))?;
         let retained = text.retained().to_owned();
         let length = profile.length(&retained, bounds, storage)?;
