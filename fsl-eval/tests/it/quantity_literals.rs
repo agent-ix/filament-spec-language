@@ -59,16 +59,6 @@ pub(super) fn spelled(value: &Rational) -> String {
     kernel::rational_text(value)
 }
 
-/// The kernel refusal an evaluation stopped with.
-pub(super) fn refused(outcome: &FamilyOutcome<Value>) -> Option<&filament_exact::Refusal> {
-    match outcome {
-        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
-            refusal,
-        )))) => Some(refusal),
-        _ => None,
-    }
-}
-
 const FUNCTIONS: &str = "\
     dimension Time;\n\
     unit s : Time = rational(1, 1);\n\

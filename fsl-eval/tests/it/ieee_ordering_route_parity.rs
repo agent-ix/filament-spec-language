@@ -555,10 +555,11 @@ fn a_function_body_without_its_location_rows_is_refused() {
         .expect("the second sqrt's row");
     rows.remove(removed);
     let forged = Arc::new(
-        Arc::try_unwrap(emission)
-            .ok()
-            .expect("the test holds the only emission")
-            .with_package_bytes(serde_json::to_vec(&wire).expect("the package encodes")),
+        match Arc::try_unwrap(emission) {
+            Ok(emission) => emission,
+            Err(_) => panic!("the test holds the only emission"),
+        }
+        .with_package_bytes(serde_json::to_vec(&wire).expect("the package encodes")),
     );
     let no_domains =
         fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), &bounds(), &storage())
