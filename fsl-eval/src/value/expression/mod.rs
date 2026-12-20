@@ -2458,12 +2458,14 @@ pub fn admit_arguments(
     objects: &ObjectEnvironment,
     types: &TypeEnvironment,
     run: &mut SuppliedRun,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<(), CallFailure> {
     admit_argument_values(parameters, arguments, objects, types, run)?;
     // FR-049-AC-2: the object environment is caller input too, admitted
     // whole against the package's own declarations before any dispatch. A
     // cancellation during it names the position after the last argument.
-    slot_admission::admit_objects(objects, types, run, parameters.len())
+    slot_admission::admit_objects(objects, types, run, parameters.len(), bounds, storage)
 }
 
 /// [`admit_arguments`] for an entry whose caller passes no supplied-value run:
@@ -2479,7 +2481,7 @@ fn admit_arguments_under(
 ) -> Result<(), CallFailure> {
     let mut run = SuppliedRun::new(SuppliedLimits::default(), bounds.clone(), storage.clone())
         .map_err(CallFailure::Supplied)?;
-    admit_arguments(parameters, arguments, objects, types, &mut run)
+    admit_arguments(parameters, arguments, objects, types, &mut run, bounds, storage)
 }
 
 /// [`admit_arguments`] without the object environment: every argument's
@@ -3751,6 +3753,8 @@ fn evaluate_expression(
             objects,
             types,
             &mut run,
+            ctx.bounds(),
+            ctx.builder(),
         )?;
     } else {
         admit_argument_values(
@@ -3873,6 +3877,8 @@ pub fn call_checked_package_with_session_limits(
         objects,
         package.checked().scope().types(),
         run,
+        ctx.bounds(),
+        ctx.builder(),
     )?;
     // FR-401: the session owns this call's application stack and runs on the
     // same execution the supplied-value run was admitted against.
@@ -4198,6 +4204,8 @@ impl CheckedPackageEvaluation for CheckedPackage {
                 objects,
                 self.checked().scope().types(),
                 &mut run,
+                ctx.bounds(),
+                ctx.builder(),
             )?;
             if options.function_case_limit == 0 {
                 function_case_limit_reached = true;

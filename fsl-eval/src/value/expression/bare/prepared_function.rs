@@ -40,7 +40,15 @@ pub(super) fn call(
         .iter()
         .map(|parameter| (parameter.name.clone(), parameter.value_type.clone()))
         .collect::<Vec<_>>();
-    super::super::admit_arguments(&parameters, &arguments, objects, world.types(), run)?;
+    super::super::admit_arguments(
+        &parameters,
+        &arguments,
+        objects,
+        world.types(),
+        run,
+        ctx.bounds(),
+        ctx.builder(),
+    )?;
     Machine::from_bare_package(world, objects, ctx)
         .run(ReaderNode::root(projection), selected.slots, arguments)
         .map_err(CallFailure::Fault)
