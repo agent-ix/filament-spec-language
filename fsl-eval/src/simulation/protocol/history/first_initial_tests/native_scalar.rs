@@ -4,7 +4,6 @@
 use super::*;
 use crate::simulation::model::{ModelCheckInput, PackageModelInput};
 use filament_exact::LimitKind;
-use fsl_foundation::diagnostic::DiagnosticEvaluation;
 use fsl_package::{BarePackage, BareSupply, V2ReadLimits};
 
 fn with_text_product(mut run: impl FnMut(&str, ModelSystem<'_>)) {
@@ -218,19 +217,19 @@ fn actual_first_text_scalar_stop_moves_before_the_model_is_dropped() {
         drop(model);
         owner.cancel(CancelCause::Deadline);
         assert_eq!(owner.usage(), prefix);
-        let Err(super::super::native::Stop::Evaluation(evaluation)) = result else {
-            panic!("{route}: preserve the original native Text accounting result before generic expansion unwind");
-        };
-        let DiagnosticEvaluation::Stopped {
-            cause:
-                DiagnosticStop::Budget(fsl_foundation::budget::BudgetStop::Kernel(
-                    filament_exact::Stop::ValueLimit { limit, bound, .. },
-                )),
-            location: None,
-            locus: None,
-        } = *evaluation
+        // The stop is the diagnostic owner's own, moved unchanged out of the
+        // failed construction rather than wrapped in an evaluation.
+        let Err(super::super::native::Stop::Projection(
+            super::super::admission::ProjectionStop::Owned(
+                fsl_foundation::budget::BudgetStop::Kernel(filament_exact::Stop::ValueLimit {
+                    limit,
+                    bound,
+                    ..
+                }),
+            ),
+        )) = result
         else {
-            panic!("{route}: preserve the original native Text accounting result before generic expansion unwind");
+            panic!("{route}: the owner's Text limit stop is preserved: {result:?}");
         };
         assert_eq!(limit, LimitKind::TextInputBytes);
         assert_eq!(bound, 0);

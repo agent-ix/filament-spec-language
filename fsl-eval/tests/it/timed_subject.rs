@@ -2982,16 +2982,11 @@ fn a_record_holding_state_steps() {
             .iter()
             .all(|value| value == &exact(2, 1)));
         let (t_before, t_after) = (t_of(&later), t_of(post));
-        let (filament_exact::Value::Composite(before), filament_exact::Value::Composite(after)) =
-            (&*t_before, &*t_after)
-        else {
-            panic!("t is a record");
-        };
-        assert_eq!(
-            format!("{:?}", before.slots()),
-            format!("{:?}", after.slots()),
-            "send keeps t"
+        assert!(
+            matches!(&*t_before, filament_exact::Value::Composite(_)),
+            "t is a record"
         );
+        assert_eq!(deep_text(&t_before), deep_text(&t_after), "send keeps t");
         timed
             .state_key(post, &crate::ctx())
             .expect("the post state has a state_key");
@@ -3657,7 +3652,7 @@ fn a_forall_reset_writes_the_selected_slots() {
             .values()
             .find_map(|objects| objects.get("c"))
             .and_then(|object| object.fields.get(&key))
-            .map(|value| format!("{value:?}"))
+            .map(|value| deep_text(value))
             .unwrap_or_default();
         let ns: Vec<&str> = held
             .split("Integer(Integer(")
@@ -3809,7 +3804,7 @@ fn only_step(timed: &TimedSystem<'_, '_>, state: &TimedState, operation: &str) -
             .values()
             .find_map(|objects| objects.get("c"))
             .and_then(|object| object.fields.get(&ts_key))
-            .map(|value| format!("{value:?}"))
+            .map(|value| deep_text(value))
     };
     let steps: Vec<_> = steps
         .into_iter()
@@ -4569,7 +4564,7 @@ fn granted_values(world: &World, operation: &str, field: &str) -> Vec<String> {
                 .values()
                 .find_map(|objects| objects.get("c"))
                 .and_then(|object| object.fields.get(&key))
-                .map(|value| format!("{value:?}"))
+                .map(|value| deep_text(value))
                 .unwrap_or_else(|| "absent".to_owned())
         })
         .collect()
@@ -4963,7 +4958,7 @@ fn a_unit_bound_is_checked_on_supplied_quantities() {
         .try_initial(&mut crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let ds = format!("{:?}", initial.state().populations);
+    let ds = populations_text(&initial);
     assert!(
         ds.contains("numerator: Integer(1), denominator: Integer(2)")
             && ds.contains("numerator: Integer(3), denominator: Integer(2)"),
@@ -5270,7 +5265,7 @@ fn a_candidate_slot_keeps_its_matched_clock_or_is_fresh() {
                 slots
                     .into_iter()
                     .map(|(slot, value)| {
-                        let element = format!("{:?}", collection.elements()[slot]);
+                        let element = deep_text(&collection.elements()[slot]);
                         let n = element
                             .split("Integer(Integer(")
                             .nth(1)
@@ -5389,9 +5384,74 @@ fn clocks_under(
         .collect()
 }
 
-/// The `n` of each `Timer` in the debug text of `value`, in order.
+/// `value` spelled with what it holds: its `Debug` names only its kind.
+/// Integers are `Integer(Integer(n))` and every record is `CompositeValue[..]`.
+fn deep_text(value: &filament_exact::Value) -> String {
+    use crate::support::kernel::integer_text;
+    use filament_exact::{FieldValue, Value};
+    let joined = |values: &[Value]| values.iter().map(deep_text).collect::<Vec<_>>().join(", ");
+    match value {
+        Value::Boolean(value) => format!("Boolean({value})"),
+        Value::Integer(value) => format!("Integer(Integer({}))", integer_text(value)),
+        Value::Rational(value) => format!(
+            "Rational {{ numerator: Integer({}), denominator: Integer({}) }}",
+            integer_text(value.numerator()),
+            integer_text(value.denominator())
+        ),
+        Value::Composite(composite) => format!(
+            "CompositeValue[{}]",
+            composite
+                .slots()
+                .iter()
+                .map(|slot| match slot {
+                    FieldValue::Present(value) => deep_text(value),
+                    other => format!("{other:?}"),
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        Value::Union(union) => {
+            format!("{}({})", union.variant().case(), joined(union.payload()))
+        }
+        Value::Collection(collection) => format!("[{}]", joined(collection.elements())),
+        Value::Option(option) => match option.payload() {
+            Some(payload) => format!("Some({})", deep_text(payload)),
+            None => "None".to_owned(),
+        },
+        other => crate::support::kernel::value_text(other),
+    }
+}
+
+/// Every object field of `state` by [`deep_text`]: the values a `Debug` of a
+/// state or a step leaves out.
+fn populations_text(state: &fsl_eval::simulation::model::ModelSimState) -> String {
+    let mut text = String::new();
+    for objects in state.state().populations.values() {
+        for (id, object) in objects.iter() {
+            for (field, value) in &object.fields {
+                text.push_str(&format!("{id}.{field:?}={};", deep_text(value)));
+            }
+        }
+    }
+    text
+}
+
+/// The steps of a state as text, with each post-state's object fields.
+fn stepped_text(
+    stepped: Result<Vec<(fsl_eval::simulation::model::GuardedStep, TimedState)>, TimedStop>,
+) -> String {
+    let posts = stepped.as_ref().ok().map(|steps| {
+        steps
+            .iter()
+            .map(|(_, post)| populations_text(post.discrete()))
+            .collect::<Vec<_>>()
+    });
+    format!("{stepped:?} {posts:?}")
+}
+
+/// The `n` of each `Timer` in `value`, in order.
 fn timer_ns(value: &filament_exact::Value) -> Vec<String> {
-    format!("{value:?}")
+    deep_text(value)
         .split("Integer(Integer(")
         .skip(1)
         .filter_map(|rest| rest.split(')').next())
@@ -6638,7 +6698,7 @@ fn a_collection_of_bare_clocks_ranges_over_its_counts() {
             .values()
             .find_map(|objects| objects.get("c"))
             .and_then(|object| object.fields.get(&key))
-            .map(|value| format!("{value:?}"))
+            .map(|value| deep_text(value))
             .unwrap_or_default()
     };
     let one = timed
@@ -7897,11 +7957,10 @@ fn a_bare_clock_collection_ranges_its_initial_count() {
             .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs")
             .iter()
-            .map(|state| format!("{:?}", field_of(state, "c", "u")))
+            .map(|state| deep_text(field_of(state, "c", "u")))
             .collect::<Vec<_>>()
     };
-    let integer =
-        |count: u64| format!("{:?}", filament_exact::Value::Integer(Integer::from(count)));
+    let integer = |count: u64| deep_text(&filament_exact::Value::Integer(Integer::from(count)));
     for (min, max, ordered, unique, expected) in [
         (1, Some(3), true, false, vec![1, 2, 3]),
         (0, Some(2), false, false, vec![0, 1, 2]),

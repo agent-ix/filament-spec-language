@@ -93,5 +93,12 @@ fn omitted_optional_parameter_is_the_same_value_as_explicit_absent() {
         panic!("the explicit optional parameter is materialized at full arity");
     };
     assert_eq!(omitted_name, explicit_name);
-    assert_eq!(format!("{omitted_value:?}"), format!("{explicit_value:?}"));
+    assert!(matches!(
+        filament_exact::member_equal(omitted_value, explicit_value, bounds(), storage()),
+        filament_exact::Outcome::Completed(true)
+    ));
+    assert!(matches!(
+        explicit_value,
+        filament_exact::Value::Option(option) if option.payload().is_none()
+    ));
 }

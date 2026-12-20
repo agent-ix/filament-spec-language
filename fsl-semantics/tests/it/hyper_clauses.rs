@@ -1725,6 +1725,22 @@ fn a_let_binder_may_not_shadow_a_binder_or_a_variable() {
 }
 
 /// The one `holds` atom of `clause`'s body.
+/// Each node's type, with its value when it is a literal, depth first. A type
+/// or value's `Debug` names only its kind, so they are compared directly.
+pub(super) fn typed_nodes<'g>(
+    node: CheckedNode<'g>,
+    out: &mut Vec<(&'g filament_exact::ValueType, Option<String>)>,
+) {
+    let literal = match node.kind() {
+        NodeKind::Literal(literal) => Some(crate::kernel::value_text(&literal.0)),
+        _ => None,
+    };
+    out.push((node.value_type(), literal));
+    for child in node.children() {
+        typed_nodes(child, out);
+    }
+}
+
 fn the_atom(clause: &Clause) -> FormulaNodeId {
     let nodes = clause.body().nodes();
     let atoms: Vec<_> = nodes
@@ -1800,6 +1816,13 @@ fn an_atom_lowers_to_a_condition_over_per_trace_parameter_slots() {
     assert_eq!(
         format!("{:?}", first_condition.body()),
         format!("{:?}", second_condition.body())
+    );
+    let (mut first_nodes, mut second_nodes) = (Vec::new(), Vec::new());
+    typed_nodes(first_condition, &mut first_nodes);
+    typed_nodes(second_condition, &mut second_nodes);
+    assert!(
+        first_nodes == second_nodes,
+        "the node types or literals differ"
     );
     assert_eq!(
         noninterference.component_reads(atom),

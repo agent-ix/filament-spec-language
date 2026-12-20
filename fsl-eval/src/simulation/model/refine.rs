@@ -33,6 +33,28 @@ use crate::simulation::key;
 use crate::simulation::subject::InitialStateRefusal;
 use crate::temporal::UndefinedCause;
 
+/// The admission failure of observing a produced state over its custody.
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+fn observation_failure(
+    error: fsl_semantics::model::observation::ObservationPreparationError,
+) -> AdmissionFailure {
+    use fsl_semantics::model::observation::ObservationPreparationError;
+    match error {
+        ObservationPreparationError::Native(original) => original,
+        ObservationPreparationError::Stopped(stop) => AdmissionFailure::Stopped(stop),
+        // A state this system produced carries admitted clock identities,
+        // origins and objects.
+        ObservationPreparationError::ClockIdentity(_)
+        | ObservationPreparationError::Origins(_)
+        | ObservationPreparationError::ObjectClosure(_) => {
+            AdmissionFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
+                "state-observation",
+                "a-produced-state-observes-its-admitted-custody",
+            ))
+        }
+    }
+}
+
 /// The model's initial states, each built when pulled under the caller's
 /// context so the caller can expand between pulls.
 pub struct GeneratedInitial<'s, 'a> {
@@ -328,7 +350,6 @@ impl<'a> ModelSystem<'a> {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<fsl_semantics::model::observation::Observation, AdmissionFailure> {
-        use fsl_semantics::model::observation::ObservationPreparationError;
         match state.origin_custody() {
             Some((indices, writes)) => self
                 .model
@@ -340,20 +361,7 @@ impl<'a> ModelSystem<'a> {
                     bounds,
                     storage,
                 )
-                .map_err(|error| match error {
-                    ObservationPreparationError::Native(original) => original,
-                    ObservationPreparationError::Stopped(stop) => AdmissionFailure::Stopped(stop),
-                    // A state this system produced carries admitted clock
-                    // identities, origins and objects.
-                    ObservationPreparationError::ClockIdentity(_)
-                    | ObservationPreparationError::Origins(_)
-                    | ObservationPreparationError::ObjectClosure(_) => AdmissionFailure::Fault(
-                        filament_semantic_value::catalog::InternalFault::new(
-                            "state-observation",
-                            "a-produced-state-observes-its-admitted-custody",
-                        ),
-                    ),
-                }),
+                .map_err(observation_failure),
             None => self
                 .model
                 .observation(state.state(), state_document(), bounds, storage),
@@ -387,7 +395,27 @@ impl<'a> ModelSystem<'a> {
         if let Some(cached) = self.precheck_native_observation.get() {
             return Ok(Some(cached));
         }
-        let observed = match self.observation_of_state(original, bounds, storage) {
+        // An observation installed over custody keeps the facts it was built
+        // from; without custody the model's own facts cache holds them.
+        let observed = match original.origin_custody() {
+            Some((indices, writes)) => self
+                .model
+                .prepared_observation_with_origins_with_budget(
+                    original.state(),
+                    state_document(),
+                    indices,
+                    writes.map(AsRef::as_ref),
+                    bounds,
+                    storage,
+                )
+                .map(|(observation, facts)| {
+                    let _ = self.precheck_native_facts.set(facts);
+                    observation
+                })
+                .map_err(observation_failure),
+            None => self.observation_of_state(original, bounds, storage),
+        };
+        let observed = match observed {
             Err(AdmissionFailure::Stopped(stop)) => return Err(stop),
             observed => observed,
         };

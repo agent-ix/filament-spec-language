@@ -4725,46 +4725,45 @@ mod tests {
                 Some(CardinalityBound::new(0, max).expect("bound")),
             ))
         };
-        let render = |value_type: &ValueType| -> Vec<String> {
+        // Each value's elements as text: a value's `Debug` names only its kind.
+        let render = |value_type: &ValueType| -> Vec<Vec<String>> {
             let domain =
                 of(value_type, &[], &types(), &RecordOrders::new()).expect("a finite domain");
-            let values: Vec<String> = (0..domain.size())
-                .map(|index| format!("{:?}", domain.at(index).expect("in range")))
+            let values = (0..domain.size())
+                .map(|index| match domain.at(index).expect("in range") {
+                    Value::Collection(collection) => collection
+                        .elements()
+                        .iter()
+                        .map(|element| match element {
+                            Value::Boolean(flag) => flag.to_string(),
+                            Value::Integer(integer) => integer_text(integer),
+                            other => panic!("expected a scalar element, got {other:?}"),
+                        })
+                        .collect(),
+                    other => panic!("expected an ordered set, got {other:?}"),
+                })
                 .collect();
             assert!(domain.at(domain.size()).is_none());
             values
         };
         let booleans = render(&ordered(ValueType::Boolean, 2));
         assert_eq!(booleans.len(), 5);
-        let flags = |value: &str| -> Vec<bool> {
-            value
-                .match_indices("Boolean(")
-                .map(|(at, _)| value[at + 8..].starts_with("true"))
-                .collect()
-        };
-        let shapes: Vec<Vec<bool>> = booleans.iter().map(|value| flags(value)).collect();
         assert_eq!(
-            shapes,
+            booleans,
             [
                 vec![],
-                vec![false],
-                vec![true],
-                vec![false, true],
-                vec![true, false]
+                vec!["false".to_owned()],
+                vec!["true".to_owned()],
+                vec!["false".to_owned(), "true".to_owned()],
+                vec!["true".to_owned(), "false".to_owned()]
             ]
         );
         let small = render(&ordered(int(0, 2), 3));
         assert_eq!(small.len(), 16);
-        let digits = |value: &str| -> String {
-            value
-                .match_indices("Integer(Integer(")
-                .map(|(at, _)| value[at + 16..].chars().next().unwrap_or('?'))
-                .collect()
-        };
-        let order: Vec<String> = small.iter().map(|value| digits(value)).collect();
+        let order: Vec<String> = small.iter().map(|value| value.concat()).collect();
         let wide: Vec<String> = render(&ordered(int(0, 2), 5))
             .iter()
-            .map(|value| digits(value))
+            .map(|value| value.concat())
             .collect();
         assert_eq!(wide, order);
         assert_eq!(

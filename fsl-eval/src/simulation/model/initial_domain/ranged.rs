@@ -333,6 +333,16 @@ pub(in crate::simulation::model) fn first_generated(
                 },
                 &mut |original, state| {
                     let first = copied(state, policy)?;
+                    // `staged` counts a state as it leaves the last stage; a
+                    // base with no stage is delivered here.
+                    #[cfg(feature = "test-support")]
+                    if system.initial_stages.is_empty() {
+                        let _ = system.generated_initial.try_update(
+                            std::sync::atomic::Ordering::Relaxed,
+                            std::sync::atomic::Ordering::Relaxed,
+                            |count| Some(count.saturating_add(1)),
+                        );
+                    }
                     admission
                         .borrow_mut()
                         .adopt_constructed_state(original.state(), first.state())

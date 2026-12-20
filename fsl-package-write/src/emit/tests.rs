@@ -1125,12 +1125,22 @@ fn assert_equality_reader_outcomes(emission: &Emission, read: Read) {
     }
 }
 
+/// The whole structural spelling of a node key. Outside the kernel its `Debug`
+/// names only the ordinal and the segment count.
+fn key_text(key: &filament_exact::NodeKey) -> String {
+    let (bounds, storage) = execution();
+    key.to_debug_text(&bounds, &storage)
+        .expect("the roomy test limits stop nothing")
+        .as_str()
+        .to_owned()
+}
+
 /// The verified package's exports: declared name to structural node identity.
 fn verified_exports(emission: &Emission) -> BTreeMap<String, String> {
     match read_back(emission) {
         Read::Verified { package, .. } => package
             .exports()
-            .map(|(name, key)| (name.to_owned(), format!("{key:?}")))
+            .map(|(name, key)| (name.to_owned(), key_text(key)))
             .collect(),
         other => panic!("expected Verified, got {other:?}"),
     }
@@ -1201,7 +1211,7 @@ fn a_function_identity_survives_emission_and_the_i2_read() {
         assert_eq!(emission.omitted(), []);
         let after_read = verified_exports(&emission)["t"].clone();
         assert_eq!(after_check, after_link);
-        assert_eq!(after_read, format!("{after_check:?}"));
+        assert_eq!(after_read, key_text(&after_check));
         identities.insert(after_read);
     }
     assert_eq!(identities.len(), 1, "reordering changed t's identity");
@@ -1704,7 +1714,7 @@ fn every_emitted_node_has_its_recorded_occurrences() {
         .checker_record()
         .occurrences(&bounds, &storage)
         .expect("the occurrences copy")
-        .map(|(key, origin, _)| (format!("{key:?}"), origin.role().to_string(), origin.ordinal()))
+        .map(|(key, origin, _)| (key_text(&key), origin.role().to_string(), origin.ordinal()))
         .collect();
     let mut literal_expressions = 0;
     let graph = crate::wire_id::WireGraph::of_package_value(&wire, &bounds, &storage).unwrap();
@@ -1716,7 +1726,7 @@ fn every_emitted_node_has_its_recorded_occurrences() {
                 .key_of_value(&node["node_id"], &bounds, &storage)
                 .expect("an emitted node id");
             let key = (
-                format!("{node_key:?}"),
+                key_text(&node_key),
                 occurrence["role"].as_str().unwrap().to_owned(),
                 occurrence["ordinal"].as_u64().unwrap(),
             );
@@ -1766,7 +1776,7 @@ fn a_function_with_parameters_is_written_whole() {
         .count();
     assert_eq!(parameters, 2, "a and b");
     let exports = verified_exports(&emission);
-    assert_eq!(exports.get("both"), Some(&format!("{both_key:?}")));
+    assert_eq!(exports.get("both"), Some(&key_text(&both_key)));
     assert!(exports.contains_key("t"));
 }
 
@@ -1875,7 +1885,7 @@ fn a_record_and_a_tuple_are_written_with_their_declarations() {
             json!([{"role": "declaration", "ordinal": 0}]),
             "{name}"
         );
-        assert_eq!(exports.get(name), Some(&format!("{key:?}")));
+        assert_eq!(exports.get(name), Some(&key_text(&key)));
     }
 }
 
@@ -2163,7 +2173,7 @@ fn enum_declaration_and_member_nodes_are_written() {
     for name in ["Point", "Pair", "Status", "ready"] {
         assert!(exports.contains_key(name), "{name}: {exports:?}");
     }
-    assert_eq!(exports.get("keep"), Some(&format!("{keep_key:?}")));
+    assert_eq!(exports.get("keep"), Some(&key_text(&keep_key)));
     let wire = wire(&emission);
     let declaration = declared(&wire, "Status");
     assert_eq!(declaration["node_id"], node_id_of(&wire, &status));
@@ -2256,7 +2266,7 @@ fn a_recursion_group_holding_an_application_is_written() {
             "{function}'s whole group is written"
         );
         let exports = verified_exports(&emission);
-        assert_eq!(exports.get(function), Some(&format!("{key:?}")));
+        assert_eq!(exports.get(function), Some(&key_text(&key)));
     }
 }
 

@@ -27,7 +27,12 @@ fn product<'s, 'a>(system: &'s ModelSystem<'a>) -> TaskProductSystem<'s, 'a> {
 }
 
 fn relation(steps: &GuardedSteps) -> String {
-    format!("{steps:?}")
+    let posts: Vec<_> = steps
+        .steps
+        .iter()
+        .map(|step| populations_text(step.post()))
+        .collect();
+    format!("{steps:?} {posts:?}")
 }
 
 #[trace("FR-249-AC-8", "FR-226-AC-9")]

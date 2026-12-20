@@ -180,7 +180,12 @@ pub(super) fn select(
                 selected = Some(Selection::State {
                     claim: OccurrenceKey::new(
                         identity.clone(),
-                        origin(occurrence.role.as_wire(), occurrence.ordinal, bounds, storage)?,
+                        origin(
+                            occurrence.role.as_wire(),
+                            occurrence.ordinal,
+                            bounds,
+                            storage,
+                        )?,
                     ),
                     frame: Some((frame.declaring, frame.operation)),
                 });
@@ -283,7 +288,28 @@ impl super::super::PackageModelInput<'_> {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<(), ModelBasedTestError> {
-        let selected = select(self, request, bounds, storage)?;
+        let selected = match select(self, request, bounds, storage) {
+            Ok(selected) => selected,
+            // Selecting the target is the start of the cached lookup: a stop
+            // there leaves no older tuple authorized, as a stop in the lookup
+            // itself does not either.
+            Err(
+                stopped @ (ModelBasedTestError::Stopped(_) | ModelBasedTestError::Expansion(_)),
+            ) => {
+                self.model_test_preparation
+                    .lock()
+                    .map_err(|original| {
+                        ModelBasedTestError::Fault(super::super::input::poisoned_input_lock(
+                            "model-based-targets",
+                            original,
+                        ))
+                    })?
+                    .entries
+                    .clear();
+                return Err(stopped);
+            }
+            Err(refused) => return Err(refused),
+        };
         self.prepare_selected_model_based_target(request, &selected, bounds, storage)
     }
 
@@ -389,21 +415,27 @@ impl super::super::PackageModelInput<'_> {
                 Selection::State { .. } => PreparedTarget::State,
             },
         };
-        self.fund_cache_access(key.node(), "model-based-target", bounds, storage, |preparation| {
-            if cache.entries.len() < cache.entries.capacity() {
-                return Ok(());
-            }
-            let requested = cache
-                .entries
-                .len()
-                .checked_add(1)
-                .and_then(|length| length.checked_mul(std::mem::size_of::<Entry>()))
-                .ok_or(InputPreparationFailure::Codec(
-                    fsl_package_base::wire_id::WireGraphPreparationError::SizeOverflow,
-                ))?;
-            preparation.storage(1, requested as u128)?;
-            Ok(())
-        })?;
+        self.fund_cache_access(
+            key.node(),
+            "model-based-target",
+            bounds,
+            storage,
+            |preparation| {
+                if cache.entries.len() < cache.entries.capacity() {
+                    return Ok(());
+                }
+                let requested = cache
+                    .entries
+                    .len()
+                    .checked_add(1)
+                    .and_then(|length| length.checked_mul(std::mem::size_of::<Entry>()))
+                    .ok_or(InputPreparationFailure::Codec(
+                        fsl_package_base::wire_id::WireGraphPreparationError::SizeOverflow,
+                    ))?;
+                preparation.storage(1, requested as u128)?;
+                Ok(())
+            },
+        )?;
         cache.entries.try_reserve(1).map_err(|failure| {
             native_failure(InputPreparationFailure::Graph(
                 fsl_package_base::wire_id::NativeWireGraphError::Allocation(failure),
@@ -508,15 +540,15 @@ impl super::super::PackageModelInput<'_> {
             bounds,
             storage,
             |preparation| {
-                let Some(index) =
-                    find_prepared(&cache, identity, None, positions, preparation)?
+                let Some(index) = find_prepared(&cache, identity, None, positions, preparation)?
                 else {
                     return Ok(None);
                 };
                 match &cache.entries[index].target {
                     PreparedTarget::Temporal(target) => {
                         preparation.work(1)?;
-                        preparation.storage(3, std::mem::size_of::<TemporalTarget<'_>>() as u128)?;
+                        preparation
+                            .storage(3, std::mem::size_of::<TemporalTarget<'_>>() as u128)?;
                         Ok(Some(target.clone()))
                     }
                     _ => Ok(None),

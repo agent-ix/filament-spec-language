@@ -268,7 +268,7 @@ fn an_unbounded_field_edge_keeps_its_member_and_node_identity() {
         .unwrap()
         .key_of_value(id, &bounds, &storage)
         .unwrap();
-    assert_eq!(format!("{key:?}"), TRAIL_REACHES_KEY);
+    assert_eq!(crate::emit::tests::key_text(&key), TRAIL_REACHES_KEY);
 }
 
 /// FSpec FR-322: the field name is a member operand, so reaches over two
@@ -284,7 +284,7 @@ fn reaches_over_two_fields_are_two_nodes() {
             .unwrap()
             .key_of_value(id, &bounds, &storage)
             .unwrap();
-        format!("{key:?}")
+        crate::emit::tests::key_text(&key)
     };
     assert_ne!(key_over("chief"), key_over("trail"));
 }

@@ -3,6 +3,7 @@
 //! checker and the evaluator, with the values FSpec FR-145
 //! states (FR-145-AC-10 and AC-11, TC-190).
 
+use crate::support::kernel::value_text;
 use crate::support::route;
 use filament_eval::FamilyOutcome;
 use filament_exact::{
@@ -133,16 +134,24 @@ fn call(package: &CheckedPackage, function: &str, arguments: Vec<Value>) -> Call
     Called { outcome }
 }
 
-/// The collection a call completed with, as its `Debug` text.
+/// The elements of the collection a call completed with, spelled exactly.
 fn result_of(called: &Called) -> String {
     let Outcome::Completed(Value::Collection(collection)) = &called.outcome else {
         panic!("a completed collection, not {:?}", called.outcome);
     };
-    format!("{:?}", collection.elements())
+    elements_text(collection.elements())
+}
+
+fn elements_text(elements: &[Value]) -> String {
+    elements
+        .iter()
+        .map(value_text)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn ints_text(items: &[i64]) -> String {
-    format!("{:?}", items.iter().copied().map(int).collect::<Vec<_>>())
+    elements_text(&items.iter().copied().map(int).collect::<Vec<_>>())
 }
 
 #[trace("FR-093-AC-59", "TC-1335", "FSpec-TC-190", "FSpec-FR-145-AC-10")]
@@ -307,5 +316,5 @@ fn remove_one_compares_text_members_under_their_profile() {
         "rt",
         vec![texts(vec![text("a"), text("a"), text("b")]), text("a")],
     );
-    assert_eq!(result_of(&removed), format!("{:?}", [text("a"), text("b")]));
+    assert_eq!(result_of(&removed), elements_text(&[text("a"), text("b")]));
 }

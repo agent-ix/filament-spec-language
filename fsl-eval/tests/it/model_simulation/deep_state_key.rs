@@ -13,6 +13,10 @@ use super::*;
 
 const DEPTH: usize = 100_000;
 
+/// The storage owners of one deep key. The key's charge passes the route's
+/// default owners, and main's key budget was unlimited.
+const KEY_BYTES: u64 = 1 << 30;
+
 fn list_ident() -> String {
     ident("List")
 }
@@ -149,7 +153,7 @@ fn state_key_bytes(through_public_api: bool) -> Vec<u8> {
                     state,
                     filament_semantic_value::identity_limits::IdentityLimits::default()
                         .with_input_bytes(1 << 30),
-                    &route::root(&route::bounds()),
+                    &route::root_with_storage(&route::bounds(), KEY_BYTES),
                 )
                 .expect("the key encodes")
                 .0
@@ -206,7 +210,7 @@ fn encode_state(
     system.state_key_bytes_with_budget(
         state,
         filament_semantic_value::identity_limits::IdentityLimits::default().with_input_bytes(bound),
-        &route::root(&route::bounds()),
+        &route::root_with_storage(&route::bounds(), KEY_BYTES),
     )
 }
 

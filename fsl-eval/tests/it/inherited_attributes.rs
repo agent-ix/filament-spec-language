@@ -245,8 +245,14 @@ fn an_attribute_read_of_an_object_absent_from_the_current_state_is_a_fault() {
         &current_state,
         &mut route::root(&route::bounds()),
     );
-    let Err(CallFailure::Fault(fault)) = failure else {
-        panic!("an absent-state attribute read faults, got {failure:?}");
+    // The bounded filament-eval delivers a broken body invariant as the
+    // body failure `Fault`.
+    let fault = match failure {
+        Err(CallFailure::Body(body)) => match *body {
+            filament_eval::BodyFailure::Fault(fault) => fault,
+            other => panic!("a body invariant fault, not {other:?}"),
+        },
+        other => panic!("an absent-state attribute read faults, got {other:?}"),
     };
     assert_eq!(fault.stage(), "S6a");
     assert_eq!(fault.invariant(), "attribute-slot-unresolved");
