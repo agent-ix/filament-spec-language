@@ -4593,8 +4593,8 @@ impl ModelEvaluator for CheckedPackage {
     fn state_clause_location(
         &self,
         name: &str,
-        bounds: &Bounds,
-        storage: &StorageBudget,
+        _: &Bounds,
+        _: &StorageBudget,
     ) -> Result<Option<filament_semantic_value::location::ExpressionLocation>, Stop> {
         Ok(self
             .checked()

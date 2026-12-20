@@ -98,7 +98,7 @@ impl Control {
             .len()
             .checked_add(self.message_ordinals.len())
             .ok_or_else(super::driver::overflow)?;
-        super::driver::work(owner, entries)?;
+        super::driver::work(owner)?;
         let bytes = u64::try_from(entries)
             .ok()
             .and_then(|n| n.checked_mul(256 + 8 + 8))
@@ -122,7 +122,7 @@ impl Control {
         keep_messages: bool,
         owner: &DiagnosticBudget,
     ) -> Result<bool, ProjectionStop> {
-        super::driver::work(owner, 1)?;
+        super::driver::work(owner)?;
         if self.compensation != other.compensation {
             return Ok(false);
         }
@@ -135,24 +135,12 @@ impl Control {
         if !cursor {
             return Ok(false);
         }
-        super::driver::work(
-            owner,
-            self.counters
-                .len()
-                .checked_add(other.counters.len())
-                .ok_or_else(super::driver::overflow)?,
-        )?;
+        super::driver::work(owner)?;
         if self.counters != other.counters {
             return Ok(false);
         }
         if keep_messages {
-            super::driver::work(
-                owner,
-                self.message_ordinals
-                    .len()
-                    .checked_add(other.message_ordinals.len())
-                    .ok_or_else(super::driver::overflow)?,
-            )?;
+            super::driver::work(owner)?;
             if self.message_ordinals != other.message_ordinals {
                 return Ok(false);
             }
@@ -211,12 +199,7 @@ impl Control {
         &mut self,
         owner: &DiagnosticBudget,
     ) -> Result<(), ProjectionStop> {
-        let entries = self
-            .counters
-            .len()
-            .checked_add(self.message_ordinals.len())
-            .ok_or_else(super::driver::overflow)?;
-        super::driver::work(owner, entries)?;
+        super::driver::work(owner)?;
         self.counters.clear();
         self.message_ordinals.clear();
         Ok(())
@@ -242,13 +225,7 @@ impl Control {
         let next = expected
             .checked_add(1)
             .ok_or_else(|| ProtocolRefusal::fault("a-message-ordinal-does-not-overflow"))?;
-        super::driver::work(
-            owner,
-            self.message_ordinals
-                .len()
-                .saturating_add(1)
-                .saturating_mul(2),
-        )?;
+        super::driver::work(owner)?;
         if !self.message_ordinals.contains_key(&node) {
             owner.retain(256 + 8 + 8).map_err(ProjectionStop::Owned)?;
         }
@@ -263,7 +240,7 @@ impl Control {
         owner: &DiagnosticBudget,
     ) -> Result<Action, ControlStop> {
         if let Some(rest) = self.compensation {
-            super::driver::work(owner, 1)?;
+            super::driver::work(owner)?;
             return match rest {
                 Rest::Compensate(template) => Ok(Action::Compensation {
                     template,
@@ -281,7 +258,7 @@ impl Control {
         loop {
             // Every structural revisit is owned by the request, independently
             // of the one candidate counter of the enclosing expansion.
-            super::driver::work(owner, program.controls.len().saturating_add(1))?;
+            super::driver::work(owner)?;
             self.cursor = match self.cursor {
                 Cursor::Enter(node) => match program.control(node)?.step {
                     ControlStep::Sequence => program
@@ -376,7 +353,7 @@ impl Control {
         program: &Program<'_>,
         owner: &DiagnosticBudget,
     ) -> Result<(), ControlStop> {
-        super::driver::work(owner, program.controls.len().saturating_add(1))?;
+        super::driver::work(owner)?;
         let repeat = program.repeat(node)?;
         self.cursor = if !admitted {
             Cursor::Exit(node)
@@ -405,6 +382,6 @@ fn ordinal(
     node: ProtocolNodeId,
     owner: &DiagnosticBudget,
 ) -> Result<u64, ProjectionStop> {
-    super::driver::work(owner, counters.len().saturating_add(1))?;
+    super::driver::work(owner)?;
     Ok(counters.get(&node).copied().unwrap_or(0))
 }

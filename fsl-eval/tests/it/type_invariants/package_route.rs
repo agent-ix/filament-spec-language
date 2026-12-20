@@ -187,7 +187,6 @@ fn package_walk(
         &observations,
         &mut meter,
         &mut ledger,
-        &Cancel::new(),
         owner,
     )
     .map_err(|failure| match failure {

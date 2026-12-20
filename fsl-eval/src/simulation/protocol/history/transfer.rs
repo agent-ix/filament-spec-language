@@ -52,12 +52,12 @@ impl<L: Copy + Eq, E: Copy + Eq> Transfer<L, E> {
         match step {
             Step::None => {}
             Step::Acquire => {
-                work(owner, self.pending.len())?;
+                work(owner)?;
                 self.pending.retain(|(held, _, _)| *held != thread);
             }
             Step::Load { location, endpoint } => {
                 for (held, loaded, previous) in &self.pending {
-                    work(owner, 1)?;
+                    work(owner)?;
                     if *held == thread && *loaded == location && *previous == endpoint {
                         return Ok(());
                     }
@@ -67,13 +67,13 @@ impl<L: Copy + Eq, E: Copy + Eq> Transfer<L, E> {
             }
             Step::Store { location, endpoint } => {
                 for (held, loaded, load) in &self.pending {
-                    work(owner, 1)?;
+                    work(owner)?;
                     if *held != thread || *loaded == location {
                         continue;
                     }
                     let mut present = false;
                     for (left, right) in &self.pairs {
-                        work(owner, 1)?;
+                        work(owner)?;
                         if left == load && *right == endpoint {
                             present = true;
                             break;
@@ -120,7 +120,7 @@ impl<L: Copy + Eq, E: Copy + Eq> Transfer<L, E> {
             };
             let mut present = false;
             for (held, loaded, previous) in &other.pending {
-                work(owner, 1)?;
+                work(owner)?;
                 if *held == thread && *loaded == location && *previous == endpoint {
                     present = true;
                     break;
@@ -136,7 +136,7 @@ impl<L: Copy + Eq, E: Copy + Eq> Transfer<L, E> {
             };
             let mut present = false;
             for (left, right) in &other.pairs {
-                work(owner, 1)?;
+                work(owner)?;
                 if *left == load && *right == store {
                     present = true;
                     break;
@@ -210,7 +210,7 @@ impl SharingCases {
             .checked_mul(2)
             .ok_or_else(super::driver::overflow)?;
         for index in 0..previous {
-            work(owner, 1)?;
+            work(owner)?;
             let transfer = self.cases[index].transfer.copy(owner)?;
             let mut selected = reserve(locations, 1, owner)?;
             selected.extend_from_slice(&self.cases[index].selected);
@@ -237,7 +237,7 @@ impl SharingCases {
         mut classify: impl FnMut(&[bool]) -> Result<Step<usize, usize>, E>,
     ) -> Result<(), E> {
         for case in &mut self.cases {
-            work(owner, 1)?;
+            work(owner)?;
             case.transfer
                 .advance(thread, classify(&case.selected)?, owner)?;
         }
@@ -250,7 +250,7 @@ impl SharingCases {
         owner: &DiagnosticBudget,
     ) -> Result<(), ProjectionStop> {
         for case in &mut self.cases {
-            work(owner, 1)?;
+            work(owner)?;
             case.transfer.retire(thread, owner)?;
         }
         Ok(())
@@ -275,7 +275,7 @@ impl SharingCases {
             for candidate in &other.cases {
                 let mut same = true;
                 for (index, selected) in case.selected.iter().enumerate() {
-                    work(owner, 1)?;
+                    work(owner)?;
                     if candidate.selected.get(locations[index]) != Some(selected) {
                         same = false;
                         break;
@@ -314,12 +314,7 @@ impl SharingCases {
             .into());
         }
         for case in &self.cases {
-            work(
-                owner,
-                self.locations
-                    .checked_add(1)
-                    .ok_or_else(super::driver::overflow)?,
-            )?;
+            work(owner)?;
             if case.selected == actual {
                 return Ok(&case.transfer);
             }

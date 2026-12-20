@@ -42,7 +42,7 @@ fn prepare(
     let fields = system.model.try_for_each_prepared_field_product(
         &mut |units| {
             let units = usize::try_from(units).map_err(|_| super::driver::overflow())?;
-            super::driver::work(&owner, units)
+            super::driver::work(&owner)
         },
         &mut |fields| values.retain_state_fields(fields),
         &mut |original| {

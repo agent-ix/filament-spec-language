@@ -229,11 +229,7 @@ impl StateStorageSink for StateSink<'_, '_> {
         }
     }
     fn entries(&mut self, len: usize, entry_bytes: usize) -> Result<(), Self::Error> {
-        let count = u64::try_from(len).map_err(|_| overflow())?;
-        work(
-            self.retained.owner,
-            count.checked_add(1).ok_or_else(overflow)?,
-        )?;
+        work(self.retained.owner)?;
         if matches!(self.pass, Pass::Stored) {
             let bytes = len.checked_mul(entry_bytes).ok_or_else(overflow)?;
             self.retained
@@ -248,6 +244,6 @@ impl StateStorageSink for StateSink<'_, '_> {
         Ok(())
     }
     fn visit(&mut self) -> Result<(), Self::Error> {
-        work(self.retained.owner, 1)
+        work(self.retained.owner)
     }
 }

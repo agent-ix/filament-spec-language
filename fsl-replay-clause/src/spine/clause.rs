@@ -2347,7 +2347,6 @@ pub fn run_bare_value_invariants(
                 observations,
                 meter,
                 budget,
-                cancel,
                 output_owner,
             )
             .map_err(|failure| match failure {

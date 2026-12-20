@@ -7046,11 +7046,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             NodeKind::Fold { .. } => Shape::Fold,
             _ => return Err(invariant("iteration-node-invalid")),
         };
-        let source_is_filter = matches!(
-            node.kind(),
-            NodeKind::Query { source, .. }
-                if matches!(node.at(*source).kind(), NodeKind::Query { visit: Visit::Filter, .. })
-        );
         Ok(Spec::new(shape, node.value_type()))
     }
 

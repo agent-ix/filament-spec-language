@@ -29,7 +29,7 @@ pub(super) fn rejected_sender_closed(
         .and_then(|message| message.from)
         .ok_or_else(|| ProtocolRefusal::fault("a-closed-receive-names-its-native-send"))?;
     for (index, thread) in configuration.threads.iter().enumerate() {
-        driver::work(native.owner, 1)?;
+        driver::work(native.owner)?;
         if index == receiver.0 || !thread.alive || thread.start != current.start {
             continue;
         }
@@ -61,7 +61,7 @@ fn ancestor(
         .and_then(|thread| thread.parent);
     let mut visited = 0usize;
     while let Some(ParallelIndex(index)) = next {
-        driver::work(native.owner, 1)?;
+        driver::work(native.owner)?;
         // This is the actual native tree's size, not a context/history cap.
         visited = visited.checked_add(1).ok_or_else(driver::overflow)?;
         if visited > configuration.parallels.len() {
