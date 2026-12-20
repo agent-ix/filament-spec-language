@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-561, FR-562: the kernel operation behind each shim.
 //!
-//! Every operation runs under the execution's [`Exec`]: its [`Bounds`] and
+//! Every operation runs under the execution's [`EvalContext`]: its [`Bounds`] and
 //! builder budget decide value-limit refusals exactly as they do for the
 //! interpreter, and its one step counter counts the shim call that reached
 //! the operation (see [`KernelState::dispatch`]).
 
 use filament_checked::node::Visit;
-use filament_eval::{copy_value, Exec, FrameRecord, StopRecord};
+use filament_eval::{FrameRecord, StopRecord};
 use filament_exact::{
     evaluate_boolean, evaluate_decimal, evaluate_integer_arithmetic,
     evaluate_native_integer_arithmetic, evaluate_rational_arithmetic, form, order_numbers,
@@ -20,13 +20,16 @@ use filament_semantic_value::declaration::{operand_value, TypeEnvironment};
 use filament_semantic_value::incomplete::UnavailableObservation;
 use filament_semantic_value::loss::LocatedLoss;
 use filament_semantic_value::quantity::UnitScope;
+use fsl_eval::context::EvalContext;
 
 use crate::analysis::analysis;
 use crate::invariant::JitInvariant;
 use crate::translate::{divide, NativeArithmetic, Op, OpKind, Repr};
 use filament_checked::node::{Arithmetic, Connective, OrderedKind};
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Shape as IterationShape, Spec};
-use fsl_eval::value::composite::{construct_record, construct_tuple, CompositeFault};
+use fsl_eval::value::composite::{
+    construct_record, construct_tuple, CompositeFault, CompositeHalt,
+};
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -68,6 +71,15 @@ impl From<CompositeFault> for Halt {
     }
 }
 
+impl From<CompositeHalt> for Halt {
+    fn from(halt: CompositeHalt) -> Self {
+        match halt {
+            CompositeHalt::Stop(stop) => Self::Stop(stop),
+            CompositeHalt::Fault(fault) => fault.into(),
+        }
+    }
+}
+
 impl From<Stop> for Halt {
     fn from(stop: Stop) -> Self {
         Self::Stop(stop)
@@ -99,7 +111,7 @@ impl Operand {
     fn get(&self) -> &Value {
         match self {
             Self::Built(value) => value,
-            Self::Held(held) => &**held,
+            Self::Held(held) => held,
         }
     }
 
@@ -113,10 +125,10 @@ impl Operand {
 
     /// The operand as an owned value, copied under the execution's bounds
     /// unless it was built from a register.
-    fn into_owned(self, exec: &Exec<'_>) -> Result<Value, Halt> {
+    fn into_owned(self, exec: &EvalContext<'_>) -> Result<Value, Halt> {
         match self {
             Self::Built(value) => Ok(value),
-            Self::Held(held) => Ok(copy_value(&held, exec.bounds(), exec.builder())?),
+            Self::Held(held) => Ok(held.checked_copy(exec.bounds(), exec.builder())?),
         }
     }
 }
@@ -132,7 +144,7 @@ fn held(values: &[StorageBox<Value>], handle: i64) -> Result<StorageBox<Value>, 
 
 /// A bounded integer operand: a register word, or an exact table value.
 fn integer_operand(
-    op: &Op,
+    op: &Op<'_>,
     values: &[StorageBox<Value>],
     word: i64,
     position: usize,
@@ -149,7 +161,7 @@ fn integer_operand(
 
 /// An operand carried as a Boolean word, a bounded integer, or a table handle.
 fn scalar_operand(
-    op: &Op,
+    op: &Op<'_>,
     values: &[StorageBox<Value>],
     (word, position): (i64, usize),
     (boolean, integer): (bool, bool),
@@ -180,10 +192,19 @@ fn decimal(value: &Value) -> Result<&Decimal, Halt> {
 /// Retain `value` in the call-local table under the execution's builder
 /// budget and return its handle.
 #[implements("FR-560-AC-2")]
-fn store(values: &mut Vec<StorageBox<Value>>, exec: &Exec<'_>, value: &Value) -> Result<i64, Halt> {
-    let handle =
-        i64::try_from(values.len()).map_err(|_| Halt::Fault("jit-value-handle-overflow"))?;
-    values.push(value.checked_copy(exec.bounds(), exec.builder())?);
+fn store(
+    values: &mut Vec<StorageBox<Value>>,
+    exec: &EvalContext<'_>,
+    value: &Value,
+) -> Result<i64, Halt> {
+    let handle = i64::try_from(values.len())
+        .map_err(|_| Halt::Fault(JitInvariant::ValueHandleOverflow.invariant()))?;
+    let (bounds, storage) = (exec.bounds(), exec.builder());
+    values.push(StorageBox::admitted(
+        value.checked_copy(bounds, storage)?,
+        bounds,
+        storage,
+    )?);
     Ok(handle)
 }
 
@@ -192,6 +213,23 @@ fn iteration_index(iterations: &[Option<Iteration>], handle: i64) -> Result<usiz
         .ok()
         .filter(|index| iterations.get(*index).is_some_and(Option::is_some))
         .ok_or(Halt::Fault("jit-iteration-handle-is-valid"))
+}
+
+/// The stop a bounded interval membership test reports instead of an answer,
+/// as the interpreter reports it.
+fn membership_stop(failure: filament_exact::NumericMembershipFailure) -> Stop {
+    match failure {
+        filament_exact::NumericMembershipFailure::UnsupportedSize {
+            measured_bits,
+            limit_bits,
+            ..
+        } => Stop::ValueLimit {
+            limit: filament_exact::LimitKind::IntegerBits,
+            bound: limit_bits,
+            needed: Needed::Exact(measured_bits),
+        },
+        filament_exact::NumericMembershipFailure::Cancelled(cause) => Stop::Cancelled { cause },
+    }
 }
 
 fn iteration_halt(halt: fsl_eval::value::collections::ValueCollectionHalt) -> Halt {
@@ -212,7 +250,7 @@ fn iteration_halt(halt: fsl_eval::value::collections::ValueCollectionHalt) -> Ha
 /// The decimal a kernel decimal operation completed with, copied under the
 /// execution's bounds. A result that rounded carries a loss record the kernel
 /// does not export an owned copy of, so it has none to report here.
-fn decimal_value(outcome: Outcome<DecimalResult>, exec: &Exec<'_>) -> Result<Value, Halt> {
+fn decimal_value(outcome: Outcome<DecimalResult>, exec: &EvalContext<'_>) -> Result<Value, Halt> {
     let result = completed(outcome)?;
     if result.loss().is_some() {
         return Err(Halt::Fault("jit-decimal-loss-not-recordable"));
@@ -223,7 +261,7 @@ fn decimal_value(outcome: Outcome<DecimalResult>, exec: &Exec<'_>) -> Result<Val
 }
 
 /// The decimal `(n, 0)` of an integer, copied under the execution's bounds.
-fn decimal_of(n: &Integer, exec: &Exec<'_>) -> Result<Decimal, Halt> {
+fn decimal_of(n: &Integer, exec: &EvalContext<'_>) -> Result<Decimal, Halt> {
     let coefficient = n.checked_copy(exec.bounds(), exec.builder())?;
     Ok(Decimal::from_coefficient(
         coefficient,
@@ -237,7 +275,7 @@ fn decimal_of(n: &Integer, exec: &Exec<'_>) -> Result<Decimal, Halt> {
 /// context, the checked context, and the values and stacks the operations
 /// share.
 pub(crate) struct KernelState<'a, 'e> {
-    exec: &'a mut Exec<'e>,
+    exec: &'a mut EvalContext<'e>,
     types: &'a TypeEnvironment,
     graph: &'a SourceCheckedGraph,
     environment: Option<&'a ObjectEnvironment>,
@@ -275,7 +313,7 @@ impl<'a, 'e> KernelState<'a, 'e> {
     /// The state before any operation, running under `exec`.
     #[implements("NFR-130-AC-5")]
     pub(crate) fn new(
-        exec: &'a mut Exec<'e>,
+        exec: &'a mut EvalContext<'e>,
         graph: &'a SourceCheckedGraph,
         environment: Option<&'a ObjectEnvironment>,
         initial_live_occurrences: u64,
@@ -302,7 +340,7 @@ impl<'a, 'e> KernelState<'a, 'e> {
     }
 
     /// The execution context.
-    pub(crate) fn exec(&self) -> &Exec<'e> {
+    pub(crate) fn exec(&self) -> &EvalContext<'e> {
         self.exec
     }
 
@@ -449,7 +487,7 @@ pub(crate) fn admit_live_frame(live: u64, next: Option<u64>, limit: u64) -> Resu
 #[implements("NFR-130-AC-5")]
 pub(crate) fn frame_occurrences(
     arguments: &[&Value],
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
 ) -> Result<Option<u64>, Stop> {
     let mut total = Some(1_u64);
     for argument in arguments {
@@ -468,7 +506,7 @@ impl KernelState<'_, '_> {
         "FR-1056-AC-3",
         "NFR-130-AC-5"
     )]
-    pub(crate) fn run(&mut self, op: &Op, a: i64, b: i64) -> Result<i64, Halt> {
+    pub(crate) fn run(&mut self, op: &Op<'_>, a: i64, b: i64) -> Result<i64, Halt> {
         match &op.kind {
             OpKind::FrameEnter => return self.enter_frame(a),
             OpKind::FrameLeave => return self.leave_frame(a),
@@ -491,7 +529,7 @@ impl KernelState<'_, '_> {
             losses,
             ..
         } = self;
-        let exec: &Exec<'_> = exec;
+        let exec: &mut EvalContext<'_> = exec;
         let bounds: &Bounds = exec.bounds();
         let (types, graph, environment) = (*types, *graph, *environment);
         match &op.kind {
@@ -648,22 +686,18 @@ impl KernelState<'_, '_> {
             OpKind::NamedAllInstances {
                 population,
                 members,
-                value_type,
+                kind,
+                target,
+                bound,
             } => {
                 let environment =
                     environment.ok_or(Halt::Fault("jit-population-environment-is-present"))?;
                 if !environment.population_complete(&PopulationKey::from_declaration(population)) {
                     return Err(Halt::Fault("jit-named-population-is-complete"));
                 }
-                let ValueType::Collection(result_type) = value_type else {
-                    return Err(Halt::Fault("jit-all-instances-result-is-collection"));
-                };
-                let ValueType::Reference(target) = result_type.element() else {
-                    return Err(Halt::Fault("jit-all-instances-element-is-reference"));
-                };
                 let mut covered = false;
-                for member in members {
-                    if types.conforms(target.clone(), member.clone(), bounds, exec.builder())? {
+                for member in members.iter() {
+                    if types.conforms(target, member, bounds, exec.builder())? {
                         covered = true;
                         break;
                     }
@@ -679,16 +713,16 @@ impl KernelState<'_, '_> {
                 let mut selected = Vec::new();
                 for reference in listed {
                     bounds.poll()?;
-                    if types.conforms(
-                        reference.object_type().clone(),
-                        target.clone(),
-                        bounds,
-                        exec.builder(),
-                    )? {
+                    if types.conforms(reference.object_type(), target, bounds, exec.builder())? {
                         selected.push(Value::Reference(reference.clone()));
                     }
                 }
-                let formed = completed(form(result_type, selected, bounds, exec.builder()))?;
+                let result_type = filament_exact::CollectionType::new(
+                    *kind,
+                    ValueType::Reference((*target).clone()),
+                    *bound,
+                );
+                let formed = completed(form(&result_type, selected, bounds, exec.builder()))?;
                 store(values, exec, &formed)
             }
             OpKind::BuildStart => {
@@ -716,10 +750,7 @@ impl KernelState<'_, '_> {
                     .filter(|index| *index < builders.len())
                     .ok_or(Halt::Fault("jit-builder-handle-is-valid"))?;
                 let arguments = std::mem::take(&mut builders[index]);
-                let built = completed(
-                    construct_record(types, declaration, slots, arguments, exec)
-                        .map_err(Halt::from)?,
-                )?;
+                let built = construct_record(types, declaration, slots, arguments, exec)?;
                 store(values, exec, &built)
             }
             OpKind::BuildTuple { declaration } => {
@@ -728,9 +759,7 @@ impl KernelState<'_, '_> {
                     .filter(|index| *index < builders.len())
                     .ok_or(Halt::Fault("jit-builder-handle-is-valid"))?;
                 let arguments = std::mem::take(&mut builders[index]);
-                let built = completed(
-                    construct_tuple(types, declaration, arguments, exec).map_err(Halt::from)?,
-                )?;
+                let built = construct_tuple(types, declaration, arguments, exec)?;
                 store(values, exec, &built)
             }
             OpKind::BuildCollection { collection_type } => {
@@ -892,7 +921,6 @@ impl KernelState<'_, '_> {
             OpKind::IterationStart {
                 shape,
                 value_type,
-                only_source_filter,
                 reduce,
                 has_identity,
                 identity_boolean,
@@ -902,7 +930,7 @@ impl KernelState<'_, '_> {
                 let Value::Collection(source) = &*source else {
                     return Err(Halt::Fault("jit-iteration-source-is-collection"));
                 };
-                let spec = Spec::new(*shape, value_type, *only_source_filter);
+                let spec = Spec::new(*shape, value_type);
                 let identity = if *has_identity {
                     Some(
                         scalar_operand(op, values, (b, 1), (*identity_boolean, *identity_integer))?
@@ -919,18 +947,14 @@ impl KernelState<'_, '_> {
                 Ok(index)
             }
             OpKind::IterationNext {
-                shape,
-                value_type,
-                only_source_filter,
                 element_boolean,
                 element_integer,
             } => {
                 let index = iteration_index(iterations, a)?;
-                let spec = Spec::new(*shape, value_type, *only_source_filter);
                 let state = iterations[index]
                     .as_mut()
                     .ok_or(Halt::Fault("jit-iteration-handle-is-live"))?;
-                match state.next(&spec, exec).map_err(iteration_halt)? {
+                match state.next(exec).map_err(iteration_halt)? {
                     Flow::Exhausted => Ok(-1),
                     Flow::Visit { element, .. } => {
                         if *element_boolean {
@@ -977,7 +1001,6 @@ impl KernelState<'_, '_> {
             OpKind::IterationAbsorb {
                 shape,
                 value_type,
-                only_source_filter,
                 result_boolean,
                 result_integer,
             } => {
@@ -985,7 +1008,7 @@ impl KernelState<'_, '_> {
                 let result =
                     scalar_operand(op, values, (b, 1), (*result_boolean, *result_integer))?
                         .into_owned(exec)?;
-                let spec = Spec::new(*shape, value_type, *only_source_filter);
+                let spec = Spec::new(*shape, value_type);
                 let mut decimal_loss = None;
                 let state = iterations[index]
                     .as_mut()
@@ -1022,7 +1045,6 @@ impl KernelState<'_, '_> {
             OpKind::IterationFinish {
                 shape,
                 value_type,
-                only_source_filter,
                 result_boolean,
                 result_integer,
             } => {
@@ -1030,7 +1052,7 @@ impl KernelState<'_, '_> {
                 let state = iterations[index]
                     .take()
                     .ok_or(Halt::Fault("jit-iteration-handle-is-live"))?;
-                let spec = Spec::new(*shape, value_type, *only_source_filter);
+                let spec = Spec::new(*shape, value_type);
                 let finished = state.finish(&spec, false, exec).map_err(iteration_halt)?;
                 if *result_boolean {
                     match finished.value {
@@ -1051,17 +1073,20 @@ impl KernelState<'_, '_> {
                 optional,
                 value_type,
             } => {
-                let record = held(values, a)?;
+                let record = held(values, a)?.checked_copy(bounds, exec.builder())?;
                 let read = fsl_eval::value::composite::read_field(
                     types,
-                    &record,
+                    record,
                     field,
-                    |declaration, field| graph.scope().record_slot(declaration, field),
+                    |declaration, field| {
+                        graph
+                            .scope()
+                            .record_slot(&declaration, field, bounds, exec.builder())
+                    },
                     *optional,
                     value_type,
                     exec,
-                )
-                .map_err(|_| Halt::Fault("jit-record-field-read-valid"))?;
+                )?;
                 match read.value {
                     Value::Boolean(value) => Ok(i64::from(value)),
                     value => store(values, exec, &value),
@@ -1131,7 +1156,7 @@ impl KernelState<'_, '_> {
                 let Value::Collection(collection) = &*collection else {
                     return Err(Halt::Fault("jit-drop-first-collection-is-covered"));
                 };
-                let result = filament_eval::collection::drop_first(collection, exec)
+                let result = filament_eval::collection::drop_first(collection, exec.exec_mut())
                     .map_err(|_| Halt::Fault("jit-drop-first-valid-collection"))?;
                 store(values, exec, &completed(result)?)
             }
@@ -1144,9 +1169,13 @@ impl KernelState<'_, '_> {
                 let Value::Collection(collection) = &*collection else {
                     return Err(Halt::Fault("jit-remove-one-collection-is-covered"));
                 };
-                let result =
-                    filament_eval::collection::remove_one(collection, item.get(), types, exec)
-                        .map_err(|_| Halt::Fault("jit-remove-one-valid-collection"))?;
+                let result = filament_eval::collection::remove_one(
+                    collection,
+                    item.get(),
+                    types,
+                    exec.exec_mut(),
+                )
+                .map_err(|_| Halt::Fault("jit-remove-one-valid-collection"))?;
                 match result {
                     filament_eval::collection::RemovalOutcome::Kernel(outcome) => {
                         store(values, exec, &completed(outcome)?)
@@ -1182,7 +1211,13 @@ impl KernelState<'_, '_> {
             OpKind::Size => {
                 let operand = held(values, a)?;
                 let size = match &*operand {
-                    Value::Text(text) => fsl_eval::value::text_length(text, exec)?,
+                    Value::Text(text) => {
+                        Value::Integer(Integer::from(text.text_type().profile().length(
+                            text.retained(),
+                            bounds,
+                            exec.builder(),
+                        )?))
+                    }
                     Value::Collection(collection) => {
                         fsl_eval::value::collections::size(collection, exec)?
                     }
@@ -1330,12 +1365,24 @@ impl KernelState<'_, '_> {
             }
             OpKind::Coerce(target) => {
                 let operand = integer_operand(op, values, a, 0)?;
-                if target.contains(operand.integer()?) {
+                let contained = target
+                    .try_contains_bounded(
+                        operand.integer()?,
+                        bounds.limits().integer_bits,
+                        bounds.cancel(),
+                    )
+                    .map_err(membership_stop)?;
+                if contained {
                     store(values, exec, operand.get())
                 } else {
+                    let storage = exec.builder();
                     Err(Halt::Stop(Stop::Semantic(SemanticStop::Refused(
                         Refusal::IntegerOutOfDomain {
-                            target: Box::new(target.clone()),
+                            target: StorageBox::admitted(
+                                target.checked_copy(bounds, storage)?,
+                                bounds,
+                                storage,
+                            )?,
                         },
                     ))))
                 }

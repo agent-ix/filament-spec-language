@@ -30,7 +30,7 @@ use filament_checked::model::task::{
 };
 use std::collections::BTreeMap;
 
-use filament_exact::{Integer, NodeKey, Origin, PathSegment, Rational, Role};
+use filament_exact::{Bounds, NodeKey, PathSegment, Rational, Stop, StorageBudget};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_forms::{
     ArrivalForm, CriticalityForm, ModeSwitchForm, PolicyForm, ReleaseForm, ResponseForm,
@@ -39,6 +39,8 @@ use fsl_forms::{
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
+use super::exact_ops::Exact;
+use super::family::OccurrenceRole;
 use super::probabilistic::{exact_value, ExactFault};
 use super::refusal::{TaskSetDefect, TaskTimeMember, TemporalCause, TimeUnitCause};
 use super::source_facts::TaskSetFacts;
@@ -112,13 +114,11 @@ impl TaskSetDeclaration {
 /// exact demand.
 pub fn task_fixed_work(task: &Task) -> Option<&Rational> {
     match (task.wcet(), task.criticality()) {
-        (Wcet::Single(wcet), Criticality::Lo)
-            if task.bcet() == wcet && *wcet > Rational::from_integer(Integer::zero()) =>
-        {
+        (Wcet::Single(wcet), Criticality::Lo) if task.bcet() == wcet && is_positive(wcet) => {
             Some(wcet)
         }
         (Wcet::Dual { lo, hi }, Criticality::Hi)
-            if task.bcet() == lo && lo == hi && *lo > Rational::from_integer(Integer::zero()) =>
+            if task.bcet() == lo && lo == hi && is_positive(lo) =>
         {
             Some(lo)
         }
@@ -126,15 +126,32 @@ pub fn task_fixed_work(task: &Task) -> Option<&Rational> {
     }
 }
 
+/// Whether `value` is greater than zero.
+fn is_positive(value: &Rational) -> bool {
+    !value.is_zero() && !value.numerator().is_negative()
+}
+
+/// Whether `value` is less than zero.
+fn is_negative(value: &Rational) -> bool {
+    value.numerator().is_negative()
+}
+
 /// The `claim` occurrence that distinguishes `claim`'s declaration from
 /// another declaration with the same normalized body.
-pub fn schedule_claim_occurrence(claim: &CheckedScheduleClaim) -> Option<OccurrenceKey> {
-    claim.node().map(|node| {
-        OccurrenceKey::new(
-            node.clone(),
-            Origin::new(Role::new("claim"), claim.occurrence()),
-        )
-    })
+///
+/// # Errors
+///
+/// The stop that ends forming the occurrence under `bounds` and `storage`.
+pub fn schedule_claim_occurrence(
+    claim: &CheckedScheduleClaim,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<OccurrenceKey>, Stop> {
+    let Some(node) = claim.node() else {
+        return Ok(None);
+    };
+    let origin = OccurrenceRole::Claim.origin(claim.occurrence(), Exact::new(bounds, storage))?;
+    Ok(Some(OccurrenceKey::new(node.clone(), origin)))
 }
 
 /// The requirements FR-075's request writer routes `claim` by: the FR-290
@@ -151,7 +168,7 @@ pub fn schedule_claim_requirements(_claim: &CheckedScheduleClaim) -> crate::fami
 /// order, before they are published: each record beside the span of its
 /// declaration. [`Self::publish`] hands the provider's records to the graph
 /// and the spans to its facts.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub(in crate::check) struct TaskSetsDraft {
     task_sets: Vec<(CheckedTaskSet, Span)>,
     claims: Vec<(CheckedScheduleClaim, Span)>,
@@ -255,35 +272,51 @@ struct Converter<'u> {
     units: &'u TimeUnits,
     unit: Option<&'u TimeScale>,
     rational_bits: u64,
+    exact: Exact<'u>,
 }
 
 impl Converter<'_> {
-    /// `form` in the task set's unit, or its refusal.
-    fn convert(&self, form: &SignedQuantityForm) -> Result<Rational, Finding> {
+    /// `form` in the task set's unit, or its refusal; the stop that ended
+    /// converting it under the stage's bounds.
+    fn convert(&self, form: &SignedQuantityForm) -> Result<Result<Rational, Finding>, Stop> {
+        let exact = self.exact;
         let quantity = &form.quantity;
-        let magnitude =
-            exact_value(&quantity.magnitude, self.rational_bits).map_err(|fault| match fault {
-                ExactFault::ZeroDenominator => Finding::Cause(TemporalCause::ZeroDenominator {
+        let magnitude = match exact_value(&quantity.magnitude, self.rational_bits, exact) {
+            Ok(magnitude) => magnitude,
+            Err(ExactFault::Stopped(stop)) => return Err(stop),
+            Err(ExactFault::ZeroDenominator) => {
+                return Ok(Err(Finding::Cause(TemporalCause::ZeroDenominator {
                     span: quantity.magnitude.span,
-                }),
-                ExactFault::AboveCeiling { bits } => Finding::RationalBits {
+                })));
+            }
+            Err(ExactFault::AboveCeiling { bits }) => {
+                return Ok(Err(Finding::RationalBits {
                     span: quantity.magnitude.span,
                     bits,
-                },
-            })?;
+                }));
+            }
+        };
         let unit = quantity.unit.name.as_str();
         let converted = match self.unit {
-            Some(target) => self.units.convert(&magnitude, unit, target),
+            Some(target) => self.units.convert(&magnitude, unit, target, exact),
             // No time quantity of the task set resolved, so this value is not
             // one either: report why.
-            None => self.units.scale(unit).map(|scale| magnitude.mul(scale)),
-        }
-        .map_err(|cause| time_value(cause, quantity.span))?;
-        Ok(if form.negative {
-            converted.neg()
+            None => self.units.scale(unit, exact).and_then(|scale| {
+                exact
+                    .rational_mul(&magnitude, scale)
+                    .map_err(TimeUnitCause::Stopped)
+            }),
+        };
+        let converted = match converted {
+            Ok(converted) => converted,
+            Err(TimeUnitCause::Stopped(stop)) => return Err(stop),
+            Err(cause) => return Ok(Err(time_value(cause, quantity.span))),
+        };
+        Ok(Ok(if form.negative {
+            exact.rational_neg(&converted)?
         } else {
             converted
-        })
+        }))
     }
 }
 
@@ -321,21 +354,31 @@ fn members(task: &TaskForm) -> Vec<&SignedQuantityForm> {
 
 /// The task set's unit: the first time quantity of the first task in
 /// canonical task-name order.
-fn unit_of(set: &TasksetForm, units: &TimeUnits) -> Option<(String, TimeScale)> {
+fn unit_of(
+    set: &TasksetForm,
+    units: &TimeUnits,
+    exact: Exact<'_>,
+) -> Result<Option<(String, TimeScale)>, Stop> {
     let mut order: Vec<&TaskForm> = set.tasks.iter().collect();
     // Stable, so equal names keep source order.
     order.sort_by(|left, right| left.name.name.cmp(&right.name.name));
-    order.into_iter().flat_map(members).find_map(|member| {
+    for member in order.into_iter().flat_map(members) {
         let name = member.quantity.unit.name.as_str();
-        match units.target(name) {
-            Ok(Some(target)) => Some((name.to_owned(), target)),
-            Ok(None) | Err(_) => None,
+        match units.target(name, exact) {
+            Ok(Some(target)) => return Ok(Some((name.to_owned(), target))),
+            Err(TimeUnitCause::Stopped(stop)) => return Err(stop),
+            Ok(None) | Err(_) => {}
         }
-    })
+    }
+    Ok(None)
 }
 
-fn zero() -> Rational {
-    Rational::from_integer(Integer::zero())
+/// A copy of `value`, or zero when it is absent.
+fn or_zero(value: Option<&Rational>, exact: Exact<'_>) -> Result<Rational, Stop> {
+    match value {
+        Some(value) => exact.copy_rational(value),
+        None => exact.of_integer(&filament_exact::Integer::zero()),
+    }
 }
 
 /// One task set: its checked form, its tasks' values and its own defects.
@@ -343,12 +386,14 @@ fn analyse<'f>(
     form: &'f TasksetForm,
     units: &TimeUnits,
     rational_bits: u64,
-) -> (SetInfo<'f>, Vec<Finding>) {
-    let unit = unit_of(form, units);
+    exact: Exact<'_>,
+) -> Result<(SetInfo<'f>, Vec<Finding>), Stop> {
+    let unit = unit_of(form, units, exact)?;
     let converter = Converter {
         units,
         unit: unit.as_ref().map(|(_, scale)| scale),
         rational_bits,
+        exact,
     };
     let set = form.name.name.as_str();
     let mut findings = Vec::new();
@@ -366,22 +411,25 @@ fn analyse<'f>(
                 span: task.name.span,
             }));
         }
-        let mut value = |form: Option<&SignedQuantityForm>| -> Option<Rational> {
-            match converter.convert(form?) {
+        let mut value = |form: Option<&SignedQuantityForm>| -> Result<Option<Rational>, Stop> {
+            let Some(form) = form else {
+                return Ok(None);
+            };
+            Ok(match converter.convert(form)? {
                 Ok(value) => Some(value),
                 Err(finding) => {
                     findings.push(finding);
                     None
                 }
-            }
+            })
         };
-        let interval = value(Some(&task.interval));
-        let deadline = value(Some(&task.deadline));
-        let bcet = value(task.bcet.as_ref());
-        let wcet = value(Some(&task.wcet));
-        let jitter = value(task.jitter.as_ref());
-        let blocking = value(task.blocking.as_ref());
-        let wcet_hi = value(task.wcet_hi.as_ref());
+        let interval = value(Some(&task.interval))?;
+        let deadline = value(Some(&task.deadline))?;
+        let bcet = value(task.bcet.as_ref())?;
+        let wcet = value(Some(&task.wcet))?;
+        let jitter = value(task.jitter.as_ref())?;
+        let blocking = value(task.blocking.as_ref())?;
+        let wcet_hi = value(task.wcet_hi.as_ref())?;
         let priority = task
             .priority
             .as_ref()
@@ -397,7 +445,6 @@ fn analyse<'f>(
                     None
                 }
             });
-        let zero = zero();
         for (member, quantity, positive) in [
             (TaskTimeMember::Period, &interval, true),
             (TaskTimeMember::Deadline, &deadline, true),
@@ -417,14 +464,14 @@ fn analyse<'f>(
                 TaskTimeMember::Jitter => task.jitter.as_ref().map_or(task.span, |q| q.span),
                 TaskTimeMember::Blocking => task.blocking.as_ref().map_or(task.span, |q| q.span),
             };
-            if positive && *quantity <= zero {
+            if positive && !is_positive(quantity) {
                 findings.push(invalid(
                     set,
                     &[name],
                     TaskSetDefect::NotPositive(member),
                     span,
                 ));
-            } else if !positive && *quantity < zero {
+            } else if !positive && is_negative(quantity) {
                 findings.push(invalid(set, &[name], TaskSetDefect::Negative(member), span));
             }
         }
@@ -435,9 +482,16 @@ fn analyse<'f>(
                 TaskSetDefect::LoDualBudgets,
                 budget.span,
             )),
-            (CriticalityForm::Hi, Some(_), Some(lo), Some(hi)) if lo > hi => findings.push(
-                invalid(set, &[name], TaskSetDefect::BudgetOrder, task.wcet.span),
-            ),
+            (CriticalityForm::Hi, Some(_), Some(lo), Some(hi))
+                if exact.rational_less(hi, lo)? =>
+            {
+                findings.push(invalid(
+                    set,
+                    &[name],
+                    TaskSetDefect::BudgetOrder,
+                    task.wcet.span,
+                ));
+            }
             _ => {}
         }
         if let Some(bcet) = &bcet {
@@ -445,7 +499,11 @@ fn analyse<'f>(
                 CriticalityForm::Lo => wcet.as_ref(),
                 CriticalityForm::Hi => wcet_hi.as_ref().or(wcet.as_ref()),
             };
-            if upper.is_some_and(|upper| bcet > upper) {
+            let exceeds = match upper {
+                Some(upper) => exact.rational_less(upper, bcet)?,
+                None => false,
+            };
+            if exceeds {
                 findings.push(invalid(
                     set,
                     &[name],
@@ -469,72 +527,73 @@ fn analyse<'f>(
         });
     }
     sort_by_span(&mut findings);
-    (SetInfo { form, tasks, unit }, findings)
+    Ok((SetInfo { form, tasks, unit }, findings))
 }
 
 /// The checked task set, when every task's values converted. A task whose
 /// value did not convert has a refusal among the set's findings, and the set
 /// is then not built: a task is never dropped from a set that is.
-fn built(info: &SetInfo<'_>) -> Option<CheckedTaskSet> {
-    let tasks = info
-        .tasks
-        .iter()
-        .map(|task| {
-            let values = &task.values;
-            let interval = values.interval.clone()?;
-            let wcet = values.wcet.clone()?;
-            // A member that is written but did not convert is not defaulted.
-            if (task.form.wcet_hi.is_some() && values.wcet_hi.is_none())
-                || (task.form.bcet.is_some() && values.bcet.is_none())
-                || (task.form.jitter.is_some() && values.jitter.is_none())
-                || (task.form.blocking.is_some() && values.blocking.is_none())
-            {
-                return None;
-            }
-            let (criticality, wcet) = match task.form.criticality {
-                CriticalityForm::Lo => (Criticality::Lo, Wcet::Single(wcet)),
-                CriticalityForm::Hi => (
-                    Criticality::Hi,
-                    match values.wcet_hi.clone() {
-                        Some(hi) => Wcet::Dual { lo: wcet, hi },
-                        None => Wcet::Single(wcet),
+fn built(info: &SetInfo<'_>, exact: Exact<'_>) -> Result<Option<CheckedTaskSet>, Stop> {
+    let mut tasks = Vec::with_capacity(info.tasks.len());
+    for task in &info.tasks {
+        let values = &task.values;
+        let (Some(interval), Some(wcet), Some(deadline)) =
+            (&values.interval, &values.wcet, &values.deadline)
+        else {
+            return Ok(None);
+        };
+        // A member that is written but did not convert is not defaulted.
+        if (task.form.wcet_hi.is_some() && values.wcet_hi.is_none())
+            || (task.form.bcet.is_some() && values.bcet.is_none())
+            || (task.form.jitter.is_some() && values.jitter.is_none())
+            || (task.form.blocking.is_some() && values.blocking.is_none())
+        {
+            return Ok(None);
+        }
+        let interval = exact.copy_rational(interval)?;
+        let wcet = exact.copy_rational(wcet)?;
+        let (criticality, wcet) = match task.form.criticality {
+            CriticalityForm::Lo => (Criticality::Lo, Wcet::Single(wcet)),
+            CriticalityForm::Hi => (
+                Criticality::Hi,
+                match &values.wcet_hi {
+                    Some(hi) => Wcet::Dual {
+                        lo: wcet,
+                        hi: exact.copy_rational(hi)?,
                     },
-                ),
-            };
-            Some(construct::task(
-                task.form.name.name.clone(),
-                match task.form.arrival {
-                    ArrivalForm::Periodic => Arrival::Periodic { period: interval },
-                    ArrivalForm::Sporadic => Arrival::Sporadic {
-                        min_interarrival: interval,
-                    },
+                    None => Wcet::Single(wcet),
                 },
-                values.deadline.clone()?,
-                values.bcet.clone().unwrap_or_else(zero),
-                wcet,
-                values.priority,
-                criticality,
-                values.jitter.clone().unwrap_or_else(zero),
-                values.blocking.clone().unwrap_or_else(zero),
-            ))
-        })
-        .collect::<Option<Vec<_>>>()?;
+            ),
+        };
+        tasks.push(construct::task(
+            task.form.name.name.clone(),
+            match task.form.arrival {
+                ArrivalForm::Periodic => Arrival::Periodic { period: interval },
+                ArrivalForm::Sporadic => Arrival::Sporadic {
+                    min_interarrival: interval,
+                },
+            },
+            exact.copy_rational(deadline)?,
+            or_zero(values.bcet.as_ref(), exact)?,
+            wcet,
+            values.priority,
+            criticality,
+            or_zero(values.jitter.as_ref(), exact)?,
+            or_zero(values.blocking.as_ref(), exact)?,
+        ));
+    }
     let unit = info.unit.as_ref();
-    Some(construct::checked_task_set(
+    Ok(Some(construct::checked_task_set(
         info.form.name.name.clone(),
         unit.map(|(name, _)| name.clone()),
         unit.map(|(_, scale)| scale.unit()),
         unit.map(|(_, scale)| scale.dimension()),
         tasks,
-    ))
+    )))
 }
 
-fn rational_key(value: &Rational) -> String {
-    format!(
-        "{}/{}",
-        value.numerator().as_big(),
-        value.denominator().as_big()
-    )
+fn rational_key(value: &Rational, exact: Exact<'_>) -> Result<String, Stop> {
+    exact.rational_text(value)
 }
 
 /// Derive FR-482's node key from the normalized checked claim body. Claim and
@@ -544,8 +603,11 @@ fn claim_node_id(
     package: &str,
     task_set: &CheckedTaskSet,
     claim: &ScheduleClaim,
-) -> Option<NodeKey> {
-    let unit_node = task_set.unit_node()?.clone();
+    exact: Exact<'_>,
+) -> Result<Option<NodeKey>, Stop> {
+    let Some(unit_node) = task_set.unit_node().cloned() else {
+        return Ok(None);
+    };
     let mut operands = Vec::new();
     macro_rules! text {
         ($value:expr) => {
@@ -554,7 +616,7 @@ fn claim_node_id(
     }
     macro_rules! quantity {
         ($value:expr) => {{
-            operands.push(PathSegment::Text(rational_key($value)));
+            operands.push(PathSegment::Text(rational_key($value, exact)?));
             operands.push(PathSegment::Node(unit_node.clone()));
         }};
     }
@@ -634,13 +696,16 @@ fn claim_node_id(
         "schedulability",
         operands,
         0,
+        exact.bounds(),
+        exact.storage(),
     )
-    .ok()
+    .map(Some)
 }
 
 /// One claim over `info`: its checked form, when its bound converts, and its
 /// defects paired with the declaration index that owns each span.
 #[implements("FR-096-AC-1")]
+#[allow(clippy::type_complexity)]
 fn check_claim(
     claim: ClaimRef<'_>,
     claim_index: usize,
@@ -648,7 +713,8 @@ fn check_claim(
     set_index: usize,
     units: &TimeUnits,
     rational_bits: u64,
-) -> (Option<PendingClaim>, Vec<(usize, Finding)>) {
+    exact: Exact<'_>,
+) -> Result<(Option<PendingClaim>, Vec<(usize, Finding)>), Stop> {
     let set = info.form.name.name.as_str();
     let task_defect = |tasks: &[&str], defect, span| (set_index, invalid(set, tasks, defect, span));
     let mut findings = Vec::new();
@@ -664,7 +730,6 @@ fn check_claim(
         ),
         ClaimRef::Response(form) => (SchedulingPolicy::FixedPriority, &form.name.name, form.span),
     };
-    let zero = zero();
     match policy {
         SchedulingPolicy::Edf => {
             for task in &info.tasks {
@@ -681,7 +746,7 @@ fn check_claim(
                     ),
                 ] {
                     if let (Some(value), Some(form)) = (value, form) {
-                        if *value != zero {
+                        if !value.is_zero() {
                             findings.push(task_defect(
                                 &[task.form.name.name.as_str()],
                                 TaskSetDefect::EdfTerm(member),
@@ -719,7 +784,7 @@ fn check_claim(
                     if let (Some(interval), Some(deadline)) =
                         (&task.values.interval, &task.values.deadline)
                     {
-                        if deadline > interval {
+                        if exact.rational_less(interval, deadline)? {
                             findings.push(task_defect(
                                 &[task_name],
                                 TaskSetDefect::AmcDeadlineBeyondPeriod,
@@ -753,12 +818,13 @@ fn check_claim(
                 units,
                 unit: info.unit.as_ref().map(|(_, scale)| scale),
                 rational_bits,
+                exact,
             }
             .convert(&SignedQuantityForm {
                 negative: false,
                 quantity: form.bound.clone(),
                 span: form.bound.span,
-            });
+            })?;
             match bound {
                 Ok(bound) => Some(ScheduleClaim::Response {
                     task: form.task.name.clone(),
@@ -772,7 +838,7 @@ fn check_claim(
         }
     };
     findings.sort_by_key(|(_, finding)| finding.span().start);
-    (
+    Ok((
         claim.map(|claim| PendingClaim {
             name: name.clone(),
             task_set: set.to_owned(),
@@ -780,7 +846,7 @@ fn check_claim(
             span,
         }),
         findings,
-    )
+    ))
 }
 
 /// A checked claim before its node identity and occurrence are known.
@@ -807,7 +873,8 @@ pub(super) fn check(
     units: &TimeUnits,
     rational_bits: u64,
     package_name: &str,
-) -> Checked {
+    exact: Exact<'_>,
+) -> Result<Checked, Stop> {
     let mut model = TaskSetsDraft::default();
     let mut findings = Vec::new();
     let mut first_of: BTreeMap<&str, Span> = BTreeMap::new();
@@ -816,7 +883,7 @@ pub(super) fn check(
         let TaskSetDeclaration::Taskset(form) = declaration else {
             continue;
         };
-        let (info, mut own) = analyse(form, units, rational_bits);
+        let (info, mut own) = analyse(form, units, rational_bits, exact)?;
         let duplicate = first_of.get(form.name.name.as_str()).copied();
         if let Some(first) = duplicate {
             own.insert(
@@ -832,12 +899,12 @@ pub(super) fn check(
             first_of.insert(form.name.name.as_str(), form.name.span);
         }
         findings.extend(own.into_iter().map(|finding| (index, finding)));
-        let checked_set = built(&info);
-        if let Some(checked_set) = &checked_set {
-            model.task_sets.push((checked_set.clone(), form.span));
-        }
+        let checked_set = built(&info, exact)?;
         if duplicate.is_some() {
             // Its claims resolve to the first task set of the name.
+            model
+                .task_sets
+                .extend(checked_set.map(|checked_set| (checked_set, form.span)));
             continue;
         }
         for (claim_index, declaration) in declarations.iter().enumerate() {
@@ -854,14 +921,21 @@ pub(super) fn check(
                 | TaskSetDeclaration::Release(_)
                 | TaskSetDeclaration::ModeSwitch(_) => continue,
             };
-            let (checked, defects) =
-                check_claim(claim, claim_index, &info, index, units, rational_bits);
+            let (checked, defects) = check_claim(
+                claim,
+                claim_index,
+                &info,
+                index,
+                units,
+                rational_bits,
+                exact,
+            )?;
             findings.extend(defects);
             if let Some(pending) = checked {
                 let mut node_id = None;
                 let mut occurrence = 0;
                 if let Some(task_set) = checked_set.as_ref() {
-                    node_id = claim_node_id(package_name, task_set, &pending.claim);
+                    node_id = claim_node_id(package_name, task_set, &pending.claim, exact)?;
                     if let Some(node_id) = &node_id {
                         let ordinal = claim_ordinals.entry(node_id.clone()).or_default();
                         occurrence = *ordinal;
@@ -880,6 +954,9 @@ pub(super) fn check(
                 ));
             }
         }
+        model
+            .task_sets
+            .extend(checked_set.map(|checked_set| (checked_set, form.span)));
     }
     // A claim over a task set the unit does not declare.
     for (index, declaration) in declarations.iter().enumerate() {
@@ -902,5 +979,5 @@ pub(super) fn check(
         }
     }
     model.claims.sort_by_key(|(_, span)| span.start);
-    Checked { model, findings }
+    Ok(Checked { model, findings })
 }

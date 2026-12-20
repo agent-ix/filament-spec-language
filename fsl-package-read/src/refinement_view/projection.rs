@@ -137,7 +137,7 @@ impl<'a> RefinementProjector<'a> {
         &self,
         name: std::fmt::Arguments<'_>,
     ) -> Result<ExpressionOwner, RefinementRowRefusal> {
-        let admission = crate::bare_slot::SlotAdmission(Some(self.caller));
+        let admission = crate::bare_slot::SlotAdmission::Provision(self.caller);
         admission
             .format(name)
             .map(|name| ExpressionOwner::TypeDeclaration { name })
@@ -187,7 +187,12 @@ impl<'a> RefinementProjector<'a> {
         self.work(1)?;
         let (owner, name) = self
             .package
-            .operation_anchor_ref(node)
+            .operation_anchor_ref(node, self.caller.bounds(), self.caller.storage_budget())
+            .map_err(|stop| {
+                BareProtocolPreparationError::from(
+                    fsl_package_base::wire_id::WireGraphPreparationError::from(stop),
+                )
+            })?
             .ok_or_else(|| unsupported("history operation anchor"))?;
         self.work(name.len())?;
         Ok((owner, name))

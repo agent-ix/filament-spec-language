@@ -13,24 +13,28 @@
 //! allocation or tie order is caught here rather than reproduced (FSL
 //! FR-1051).
 
+use std::cmp::Ordering;
+
 use filament_checked::model::probabilistic::DelayDistribution;
 use filament_checked::model::task::Workload;
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Rational, StorageBox};
 use ix_trace_rs::implements;
 
 use super::{
     check_rewards, draw_difference, drawn_step, Departs, SampledDisagreement, SampledReplayRefusal,
 };
-use crate::simulation::choice::{weighted_choice_counted, ChoicePoint};
+use crate::context::EvalContext;
+use crate::simulation::choice::{weighted_choice_counted, ChoicePoint, WeightsRefusal};
 use crate::simulation::model::{
-    quiescent_end, step_rewards, tick_actions, workload_weight, DelayInterval, GuardedStep,
+    quiescent_end, step_rewards, tick_actions, workload_weight, GuardedStep, ModelKeyError,
     MoveRefusal, ScheduledWindow, TimedBehaviour, TimedRaceStop, TimedSample, TimedSampleStop,
     TimedState, TimedStop, TimedSystem, TransitionId, WindowStart,
 };
 use crate::simulation::sampled::{
-    draw_timed_delay, Draw, DrawValue, SampleEnd, SampleStop, SampledStep, StepAt,
+    draw_timed_delay, held, key_stop, Draw, DrawValue, SampleEnd, SampleStop, SampledStep, StepAt,
     TimedDelayRefusal,
 };
+use crate::temporal::Numbers;
 
 /// A recorded timed run, as a witness keeps it (FSpec FR-410 "Sampled
 /// witness").
@@ -50,14 +54,6 @@ pub enum TimedReplay {
     Reproduced(Box<TimedSample>),
     /// A re-derived draw, a replayed step or the run end disagrees.
     Disagrees(SampledDisagreement),
-}
-
-fn zero() -> Rational {
-    Rational::from_integer(Integer::zero())
-}
-
-fn one() -> Rational {
-    Rational::from_integer(Integer::one())
 }
 
 /// `invalid_runtime_input`/`invalid-value` for a race at `step` no sample
@@ -98,21 +94,49 @@ fn subject_stop(stop: TimedStop) -> Departs {
     SampledReplayRefusal::Timed(stop).into()
 }
 
+/// A refused state key: a kernel stop stays the stop; any other refusal
+/// breaks an invariant of the admitted subject.
+fn key_refused(error: ModelKeyError) -> Departs {
+    key_stop(error).into()
+}
+
+/// A refused move at `step`: the subject's own stop, or a move no sample
+/// takes.
+fn move_refused(step: u64, refusal: MoveRefusal) -> Departs {
+    match refusal {
+        MoveRefusal::Stopped(stop) => subject_stop(stop),
+        MoveRefusal::Delay | MoveRefusal::Step | MoveRefusal::NotDivergent => not_admitted(step),
+        // A move reads no timed trace, so it never stops reading one.
+        MoveRefusal::TraceStopped(_) => broken(),
+    }
+}
+
 /// Whether `delay` lies in `window` and in the support of its law there.
 fn in_support(
     window: &ScheduledWindow,
     distribution: &DelayDistribution,
     delay: &Rational,
-) -> bool {
-    window
-        .intervals
-        .iter()
-        .any(|interval: &DelayInterval| interval.contains(delay))
-        && match distribution {
-            DelayDistribution::Discrete(support) => support.iter().any(|(point, _)| point == delay),
-            DelayDistribution::UniformRange { lower, upper } => lower <= delay && delay <= upper,
-            DelayDistribution::Uniform | DelayDistribution::Exponential { .. } => true,
+    ctx: &EvalContext<'_>,
+) -> Result<bool, Departs> {
+    let mut inside = false;
+    for interval in &window.intervals {
+        if interval.contains(delay, ctx)? {
+            inside = true;
+            break;
         }
+    }
+    if !inside {
+        return Ok(false);
+    }
+    let numbers = Numbers::of(ctx);
+    Ok(match distribution {
+        DelayDistribution::Discrete(support) => support.iter().any(|(point, _)| point == delay),
+        DelayDistribution::UniformRange { lower, upper } => {
+            numbers.order(lower, delay)? != Ordering::Greater
+                && numbers.order(delay, upper)? != Ordering::Greater
+        }
+        DelayDistribution::Uniform | DelayDistribution::Exponential { .. } => true,
+    })
 }
 
 /// One racing identity of a replayed race, with the draws that place it.
@@ -130,7 +154,7 @@ struct Race {
     /// The joint probability of the delay draws.
     delay_mass: Rational,
     /// The least delay.
-    least: Rational,
+    least: StorageBox<Rational>,
     /// The tied identities in their tie order.
     ordered: Vec<Racer>,
     /// Each tied identity's tie-order factor.
@@ -148,16 +172,15 @@ fn race_at(
     at: ChoicePoint,
     q: u32,
     recorded: Option<&SampledStep>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<Race>, Departs> {
     let step = at.step;
-    let windows = system.scheduled_windows(state).map_err(subject_stop)?;
+    let windows = system.scheduled_windows(state, ctx).map_err(subject_stop)?;
+    let ctx: &EvalContext<'_> = ctx;
+    let numbers = Numbers::of(ctx);
     let mut laws = Vec::with_capacity(windows.len());
     for window in &windows {
-        let distribution = window
-            .distribution
-            .as_ref()
-            .ok_or_else(|| not_admitted(step))?;
-        laws.push(distribution.clone());
+        laws.push(system.delay_law(window).ok_or_else(|| not_admitted(step))?);
     }
     for draw in recorded.into_iter().flat_map(|recorded| &recorded.draws) {
         let DrawValue::Delay { identity, delay } = &draw.value else {
@@ -168,15 +191,15 @@ fn race_at(
             .zip(&laws)
             .find(|(window, _)| window.transition.transition() == identity);
         if let Some((window, law)) = raced {
-            if !in_support(window, law, delay) {
+            if !in_support(window, law, delay, ctx)? {
                 return Err(SampledReplayRefusal::DelayOutsideSupport { step }.into());
             }
         }
     }
     let mut choice = at.choice;
-    let mut racers = Vec::new();
+    let mut racers: Vec<(StorageBox<Rational>, Racer)> = Vec::new();
     let mut delays = Vec::new();
-    let mut delay_mass = one();
+    let mut delay_mass = numbers.one()?;
     for (window, law) in windows.into_iter().zip(laws) {
         if matches!(law, DelayDistribution::Uniform)
             && window
@@ -186,10 +209,11 @@ fn race_at(
         {
             return Err(not_admitted(step));
         }
-        let drawn = match draw_timed_delay(&law, &window.intervals, ChoicePoint { choice, ..at }, q)
-        {
+        let point = ChoicePoint { choice, ..at };
+        let drawn = match draw_timed_delay(law, &window.intervals, point, q, ctx) {
             Ok(drawn) => drawn,
             Err(TimedDelayRefusal::NoMass) => continue,
+            Err(TimedDelayRefusal::Stopped(stop)) => return Err(stop.into()),
             Err(TimedDelayRefusal::Internal(_)) => return Err(broken()),
             Err(
                 TimedDelayRefusal::NoGridPoint
@@ -208,7 +232,7 @@ fn race_at(
                 delay: drawn.delay.clone(),
             },
         });
-        delay_mass = delay_mass.mul(&drawn.probability);
+        delay_mass = numbers.mul(&delay_mass, &drawn.probability)?;
         racers.push((
             drawn.delay,
             Racer {
@@ -217,12 +241,19 @@ fn race_at(
             },
         ));
     }
-    let Some(least) = racers.iter().map(|(delay, _)| delay).min().cloned() else {
+    let mut least: Option<&StorageBox<Rational>> = None;
+    for (delay, _) in &racers {
+        least = match least {
+            Some(best) if numbers.order(best, delay)? != Ordering::Greater => Some(best),
+            _ => Some(delay),
+        };
+    }
+    let Some(least) = least.cloned() else {
         return Ok(None);
     };
     let mut tied: Vec<Racer> = racers
         .into_iter()
-        .filter(|(delay, _)| *delay == least)
+        .filter(|(delay, _)| **delay == *least)
         .map(|(_, racer)| racer)
         .collect();
     // The tie order: the operation by the workload's weights among the tied
@@ -238,23 +269,31 @@ fn race_at(
             match operations.iter_mut().find(|(text, _, _)| text == operation) {
                 Some((_, _, identities)) => identities.push(index),
                 None => {
-                    let weight = workload_weight(system, workload, operation)
+                    let weight = workload_weight(system, workload, operation, ctx)
                         .map_err(|stop| race_stop(step, stop))?;
                     operations.push((operation.to_owned(), weight, vec![index]));
                 }
             }
         }
-        let weights: Vec<Rational> = operations
-            .iter()
-            .map(|(_, weight, _)| weight.clone())
-            .collect();
+        let mut weights = Vec::with_capacity(operations.len());
+        for (_, weight, _) in &operations {
+            weights.push(numbers.copy(weight)?);
+        }
         let mut ties = Vec::new();
         let mut pick = |weights: &[Rational], ties: &mut Vec<Draw>| -> Result<usize, Departs> {
             if weights.len() == 1 {
                 return Ok(0);
             }
-            let (selected, _) = weighted_choice_counted(ChoicePoint { choice, ..at }, weights);
-            let selected = selected.map_err(|_| not_admitted(step))?;
+            let (selected, _) = weighted_choice_counted(
+                ChoicePoint { choice, ..at },
+                weights,
+                ctx.bounds(),
+                ctx.builder(),
+            );
+            let selected = selected.map_err(|refusal| match refusal {
+                WeightsRefusal::Stopped(stop) => Departs::from(stop),
+                _ => not_admitted(step),
+            })?;
             ties.push(Draw {
                 choice: Some(choice),
                 value: DrawValue::Item {
@@ -266,17 +305,21 @@ fn race_at(
         };
         let selected = pick(&weights, &mut ties)?;
         let (_, weight, identities) = operations.get(selected).ok_or_else(broken)?;
-        let identity = pick(&vec![one(); identities.len()], &mut ties)?;
-        let total = weights.iter().fold(zero(), |sum, weight| sum.add(weight));
-        let count = Rational::from_integer(Integer::from(
-            u64::try_from(identities.len()).map_err(|_| broken())?,
-        ));
-        factors.push(
-            weight
-                .div(&total)
-                .and_then(|share| share.div(&count))
-                .ok_or_else(broken)?,
-        );
+        let mut unit = Vec::with_capacity(identities.len());
+        for _ in identities {
+            unit.push(numbers.one()?);
+        }
+        let identity = pick(&unit, &mut ties)?;
+        let total = super::super::total_weight(&weights, &numbers)?;
+        let factor = super::super::step_probability(
+            weight,
+            &total,
+            identities.len(),
+            &numbers.one()?,
+            &numbers,
+        )?
+        .ok_or_else(broken)?;
+        factors.push(factor);
         let index = *identities.get(identity).ok_or_else(broken)?;
         let mut racer = tied.remove(index);
         racer.ties = ties;
@@ -298,7 +341,7 @@ struct Replaying<'r, 's, 'a> {
     record: TimedRecord<'r>,
     run: TimedBehaviour,
     steps: Vec<SampledStep>,
-    window_end: Option<Rational>,
+    window_end: Option<StorageBox<Rational>>,
     within: &'r Rational,
 }
 
@@ -331,8 +374,11 @@ impl<'r> Replaying<'r, '_, '_> {
     /// The step the replayed run takes next, stamped `stamp`, placed against
     /// the window: a step that lands after the window's end must be the end's
     /// crossing step, and one inside it the record's next step.
-    fn land(&self, stamp: &Rational) -> Result<Landing<'r>, Departs> {
-        let passes = self.window_end.as_ref().is_some_and(|end| stamp > end);
+    fn land(&self, stamp: &Rational, ctx: &EvalContext<'_>) -> Result<Landing<'r>, Departs> {
+        let passes = match &self.window_end {
+            Some(end) => Numbers::of(ctx).order(stamp, end)? == Ordering::Greater,
+            None => false,
+        };
         match (self.record.steps.get(self.steps.len()), self.record.end) {
             (Some(recorded), _) if !passes => Ok(Landing::Inside(recorded)),
             (None, SampleEnd::Crossing(recorded)) if passes => Ok(Landing::Crossing(recorded)),
@@ -341,12 +387,22 @@ impl<'r> Replaying<'r, '_, '_> {
     }
 
     /// Append the step `recorded`, which reached the run's last position.
-    fn reached(&mut self, recorded: &SampledStep, opens: &mut dyn WindowStart) {
+    fn reached(
+        &mut self,
+        recorded: &SampledStep,
+        opens: &mut dyn WindowStart,
+        ctx: &EvalContext<'_>,
+    ) -> Result<(), Departs> {
+        self.steps
+            .try_reserve(1)
+            .map_err(|_| super::super::allocation_stop::<SampledStep>(1))?;
         self.steps.push(recorded.clone());
         let last = self.run.last();
         if self.window_end.is_none() && opens.starts(last.state()) {
-            self.window_end = Some(last.stamp().add(self.within));
+            let end = Numbers::of(ctx).add(last.stamp(), self.within)?;
+            self.window_end = Some(held(end, ctx)?);
         }
+        Ok(())
     }
 
     /// Check `recorded`, whose draws agree, as the step `transition` taken
@@ -361,17 +417,18 @@ impl<'r> Replaying<'r, '_, '_> {
         delay: &Rational,
         probability: &Rational,
         reached: &TimedState,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), Departs> {
-        let rewards = step_rewards(self.system, before, transition.transition())
+        let rewards = step_rewards(self.system, before, transition.transition(), ctx)
             .map_err(|stop| timed_stop(index, stop))?;
         check_rewards(index, &recorded.rewards, &rewards)?;
-        let post = self.system.state_key(reached).map_err(|_| broken())?;
+        let post = self.system.state_key(reached, ctx).map_err(key_refused)?;
         let agrees = recorded.transition
             == TransitionId::Operation(transition.transition().clone())
-            && recorded.delay.as_ref() == Some(delay)
+            && recorded.delay.as_deref() == Some(delay)
             && recorded.post_state == post
             && recorded.random.is_empty()
-            && recorded.probability == *probability;
+            && *recorded.probability == *probability;
         if agrees {
             Ok(())
         } else {
@@ -389,6 +446,7 @@ impl<'r> Replaying<'r, '_, '_> {
         q: u32,
         opens: &mut dyn WindowStart,
         advanced: &mut bool,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<SampleEnd>, Departs> {
         let index = self.index()?;
         let state = self.run.last().state().clone();
@@ -404,6 +462,7 @@ impl<'r> Replaying<'r, '_, '_> {
             point,
             q,
             self.next_recorded(),
+            ctx,
         )?
         else {
             return Ok(None);
@@ -419,7 +478,7 @@ impl<'r> Replaying<'r, '_, '_> {
         for (tie, (racer, factor)) in ordered.into_iter().zip(race.factors).enumerate() {
             let after_delay = if tie == 0 {
                 self.system
-                    .delay(&current, &race.least)
+                    .delay(&current, &race.least, ctx)
                     .map_err(subject_stop)?
                     .ok_or_else(|| not_admitted(index))?
             } else {
@@ -427,7 +486,7 @@ impl<'r> Replaying<'r, '_, '_> {
             };
             let reached = self
                 .system
-                .steps(&after_delay)
+                .steps(&after_delay, ctx)
                 .map_err(subject_stop)?
                 .into_iter()
                 .find(|(step, _)| step.transition() == racer.step.transition())
@@ -437,9 +496,10 @@ impl<'r> Replaying<'r, '_, '_> {
                 continue;
             };
             let (delay, probability) = if tie == 0 {
-                (race.least.clone(), race.delay_mass.mul(&factor))
+                let probability = Numbers::of(ctx).mul(&race.delay_mass, &factor)?;
+                (race.least.clone(), probability)
             } else {
-                (zero(), factor)
+                (held(Numbers::of(ctx).zero()?, ctx)?, factor)
             };
             let index = self.index()?;
             let Some(recorded) = self.next_recorded() else {
@@ -449,8 +509,8 @@ impl<'r> Replaying<'r, '_, '_> {
             if let Some(disagreement) = draw_difference(index, &recorded.draws, &draws) {
                 return Err(Departs::Parity(disagreement));
             }
-            let stamp = self.run.last().stamp().add(&delay);
-            let landing = self.land(&stamp)?;
+            let stamp = Numbers::of(ctx).add(self.run.last().stamp(), &delay)?;
+            let landing = self.land(&stamp, ctx)?;
             let recorded = match landing {
                 Landing::Inside(recorded) | Landing::Crossing(recorded) => recorded,
             };
@@ -462,19 +522,15 @@ impl<'r> Replaying<'r, '_, '_> {
                 &delay,
                 &probability,
                 &reached,
+                ctx,
             )?;
             if let Landing::Crossing(recorded) = landing {
                 return Ok(Some(SampleEnd::Crossing(Box::new(recorded.clone()))));
             }
             self.run
-                .advance(self.system, &delay, racer.step.transition())
-                .map_err(|refusal| match refusal {
-                    MoveRefusal::Stopped(stop) => subject_stop(stop),
-                    MoveRefusal::Delay | MoveRefusal::Step | MoveRefusal::NotDivergent => {
-                        not_admitted(index)
-                    }
-                })?;
-            self.reached(recorded, opens);
+                .advance(self.system, &delay, racer.step.transition(), ctx)
+                .map_err(|refusal| move_refused(index, refusal))?;
+            self.reached(recorded, opens, ctx)?;
             current = reached;
             *advanced = true;
         }
@@ -489,20 +545,22 @@ impl<'r> Replaying<'r, '_, '_> {
         at: ChoicePoint,
         period: &Rational,
         opens: &mut dyn WindowStart,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<SampleEnd>, Departs> {
         let index = self.index()?;
         let state = self.run.last().state().clone();
-        let stamp = self.run.last().stamp().clone();
+        let stamp = Numbers::of(ctx).copy(self.run.last().stamp())?;
         let Some((actions, successors)) =
-            tick_actions(self.system, &state).map_err(|stop| timed_stop(index, stop))?
+            tick_actions(self.system, &state, ctx).map_err(|stop| timed_stop(index, stop))?
         else {
             // A tick subject's terminal state stutters through the window
             // (FSpec FR-420 "Tick subjects").
             if let Some(end) = &self.window_end {
-                let mut stutter = stamp.add(period);
-                while stutter <= *end {
-                    let next = stutter.add(period);
-                    self.run.push(state.clone(), stutter, None);
+                let numbers = Numbers::of(ctx);
+                let mut stutter = numbers.add(&stamp, period)?;
+                while numbers.order(&stutter, end)? != Ordering::Greater {
+                    let next = numbers.add(&stutter, period)?;
+                    self.run.push(state.clone(), held(stutter, ctx)?, None);
                     stutter = next;
                 }
             }
@@ -511,14 +569,14 @@ impl<'r> Replaying<'r, '_, '_> {
         let Some(recorded) = self.next_recorded() else {
             return Err(Departs::Parity(SampledDisagreement::End));
         };
-        let key = self.system.state_key(&state).map_err(|_| broken())?;
+        let key = self.system.state_key(&state, ctx).map_err(key_refused)?;
         let step_at = StepAt {
             seed: at.seed,
             trace: at.trace,
             step: index,
         };
         let model = self.system.model_system();
-        let taken = drawn_step(model, workload, &actions, &key, step_at, recorded)?;
+        let taken = drawn_step(model, workload, &actions, &key, step_at, recorded, ctx)?;
         let TransitionId::Operation(transition) = &taken.transition else {
             return Err(broken());
         };
@@ -526,50 +584,55 @@ impl<'r> Replaying<'r, '_, '_> {
             .into_iter()
             .find(|(step, _)| step.transition() == transition)
             .ok_or_else(|| not_admitted(index))?;
-        let advance = self.system.tick_of(step.operation());
-        let landing = self.land(&stamp.add(&advance))?;
+        let numbers = Numbers::of(ctx);
+        let landed = match self.system.tick_of(step.operation()) {
+            Some(advance) => numbers.add(&stamp, advance)?,
+            None => stamp,
+        };
+        let landing = self.land(&landed, ctx)?;
         let recorded = match landing {
             Landing::Inside(recorded) | Landing::Crossing(recorded) => recorded,
         };
         check_rewards(index, &recorded.rewards, &taken.rewards)?;
-        let post = self.system.state_key(&reached).map_err(|_| broken())?;
+        let post = self.system.state_key(&reached, ctx).map_err(key_refused)?;
         let agrees = recorded.transition == taken.transition
-            && recorded.delay == Some(zero())
+            && recorded.delay.as_deref().is_some_and(Rational::is_zero)
             && recorded.post_state == post
             && crate::simulation::model::probabilistic::same_values(
                 &recorded.random,
                 &taken.random,
             )
-            && recorded.probability == taken.probability;
+            && *recorded.probability == taken.probability;
         if !agrees {
             return Err(Departs::Parity(SampledDisagreement::Step { step: index }));
         }
         if let Landing::Crossing(recorded) = landing {
             return Ok(Some(SampleEnd::Crossing(Box::new(recorded.clone()))));
         }
+        let zero = Numbers::of(ctx).zero()?;
         self.run
-            .advance(self.system, &zero(), transition)
-            .map_err(|refusal| match refusal {
-                MoveRefusal::Stopped(stop) => subject_stop(stop),
-                MoveRefusal::Delay | MoveRefusal::Step | MoveRefusal::NotDivergent => {
-                    not_admitted(index)
-                }
-            })?;
-        self.reached(recorded, opens);
+            .advance(self.system, &zero, transition, ctx)
+            .map_err(|refusal| move_refused(index, refusal))?;
+        self.reached(recorded, opens, ctx)?;
         Ok(None)
     }
 
     /// The end of a run whose last race took no step, by the sampler's own
     /// rule ([`quiescent_end`]).
-    fn rest(&self, opens: &mut dyn WindowStart) -> Result<SampleEnd, Departs> {
+    fn rest(
+        &self,
+        opens: &mut dyn WindowStart,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<SampleEnd, Departs> {
         let index = self.index()?;
         let last = self.run.last();
         quiescent_end(
             self.system,
             last.state(),
             last.stamp(),
-            self.window_end.as_ref(),
+            self.window_end.as_deref(),
             opens,
+            ctx,
         )
         .map_err(|stop| race_stop(index, stop))
     }
@@ -603,7 +666,8 @@ impl<'r> Replaying<'r, '_, '_> {
 /// [`SampledReplayRefusal::NotAdmitted`] for a race no sample takes (a free
 /// delay among them); [`SampledReplayRefusal::Rewards`] for a malformed
 /// reward list; [`SampledReplayRefusal::Timed`] and
-/// [`SampledReplayRefusal::Sample`] when the subject stops or `cancel` is
+/// [`SampledReplayRefusal::Sample`] when the subject stops, the exact
+/// arithmetic stops under the bounds of `ctx`, or those bounds are
 /// cancelled, checked before each step.
 #[implements("FR-193-AC-7")]
 #[implements("FR-254-AC-10")]
@@ -620,11 +684,9 @@ pub fn replay_timed_record(
     record: TimedRecord<'_>,
     within: &Rational,
     opens: &mut dyn WindowStart,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<TimedReplay, SampledReplayRefusal> {
-    match replay(
-        system, initial, workload, at, q, record, within, opens, cancel,
-    ) {
+    match replay(system, initial, workload, at, q, record, within, opens, ctx) {
         Ok(sample) => Ok(TimedReplay::Reproduced(Box::new(sample))),
         Err(Departs::Parity(disagreement)) => Ok(TimedReplay::Disagrees(disagreement)),
         Err(Departs::Refused(refusal)) => Err(refusal),
@@ -641,33 +703,38 @@ fn replay(
     record: TimedRecord<'_>,
     within: &Rational,
     opens: &mut dyn WindowStart,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<TimedSample, Departs> {
-    let start = system.state_key(initial).map_err(|_| broken())?;
+    let start = system.state_key(initial, ctx).map_err(key_refused)?;
+    let window_end = if opens.starts(initial) {
+        Some(held(Numbers::of(ctx).copy(within)?, ctx)?)
+    } else {
+        None
+    };
     let mut replaying = Replaying {
         system,
         record,
-        run: TimedBehaviour::new(initial.clone()),
+        run: TimedBehaviour::new(initial.clone(), ctx)?,
         steps: Vec::new(),
-        window_end: opens.starts(initial).then(|| within.clone()),
+        window_end,
         within,
     };
     let end = loop {
-        if let Some(cause) = cancel.cause() {
+        if let Some(cause) = ctx.bounds().cancel().cause() {
             return Err(SampleStop::Cancelled(cause).into());
         }
         if let Some(period) = system.tick_period() {
-            if let Some(end) = replaying.tick(workload, at, period, opens)? {
+            if let Some(end) = replaying.tick(workload, at, period, opens, ctx)? {
                 break end;
             }
             continue;
         }
         let mut advanced = false;
-        if let Some(end) = replaying.race(workload, at, q, opens, &mut advanced)? {
+        if let Some(end) = replaying.race(workload, at, q, opens, &mut advanced, ctx)? {
             break end;
         }
         if !advanced {
-            break replaying.rest(opens)?;
+            break replaying.rest(opens, ctx)?;
         }
     };
     if replaying.steps.len() != record.steps.len() || end != *record.end {

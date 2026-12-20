@@ -54,6 +54,8 @@ serde = { version = "1.0.228", features = ["derive"] }
 # The derived `Error` impls of `InputRefusal`, `CallFailure` and
 # `InvalidQualifiedName`.
 thiserror = "2.0.20"
+# The size of the integer image a measured value can grow later (FR-277).
+num-bigint = "0.4.8"
 
 [features]
 # `ProtocolTransition::carrying` and `SendRecord::with_outcome`, with which

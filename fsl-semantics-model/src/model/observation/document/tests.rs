@@ -9,14 +9,75 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::ValueType;
 use filament_semantic_value::declaration::{
-    CompositeDeclaration, CompositeShape, UnionMemberDeclaration,
+    CompositeDeclaration, CompositeShape, TypeEnvironmentLimits, UnionMemberDeclaration,
 };
+use fsl_semantics_value::test_context;
 use ix_trace_rs::trace;
 
 mod collection_elements;
+mod widen;
 
-// Authenticated reference admission retains the native physical error
-// after resolving the actual declared owner and Clock template.
+thread_local! {
+    /// One test thread's bounds and storage owner, alive as long as the
+    /// values built under it.
+    static CONTEXT: &'static (Bounds, StorageBudget) =
+        Box::leak(Box::new(test_context::context()));
+}
+
+/// The bounds and storage owner this test thread builds values under.
+fn ctx() -> (&'static Bounds, &'static StorageBudget) {
+    CONTEXT.with(|context| (&context.0, &context.1))
+}
+
+/// The refusal record of a failed admission; a kernel stop fails the test.
+fn record_of<T: std::fmt::Debug>(admitted: Result<T, RecordFailure>) -> AdmissionRecord {
+    match admitted {
+        Err(RecordFailure::Record(record)) => record,
+        other => panic!("expected a refusal record, got {other:?}"),
+    }
+}
+
+/// An environment declaring nothing.
+fn empty_types() -> TypeEnvironment {
+    let (bounds, storage) = ctx();
+    TypeEnvironment::bounded([], [], TypeEnvironmentLimits::default(), bounds, storage)
+        .expect("an empty environment admits")
+}
+
+/// [`References::over`] under the test bounds.
+fn references_over<'a>(
+    views: &'a [ModelView],
+    types: &'a TypeEnvironment,
+    populations: &'a [RawPopulation],
+) -> References<'a> {
+    let (bounds, storage) = ctx();
+    References::over(views, types, populations, bounds, storage).expect("fixture references admit")
+}
+
+/// A type under the test bounds, built by a bounded constructor.
+fn built<T>(built: Result<T, Stop>) -> T {
+    built.expect("the test bounds admit the fixture type")
+}
+
+/// `Option<payload>` under the test bounds.
+fn option_of(payload: ValueType) -> ValueType {
+    let (bounds, storage) = ctx();
+    built(ValueType::option(payload, bounds, storage))
+}
+
+/// A collection type under the test bounds.
+fn collection_of(
+    kind: CollectionKind,
+    element: ValueType,
+    bound: Option<filament_exact::CardinalityBound>,
+) -> ValueType {
+    let (bounds, storage) = ctx();
+    built(ValueType::collection(
+        filament_exact::CollectionType::new(kind, element, bound),
+        bounds,
+        storage,
+    ))
+}
 
 /// The value form `text` spells, read as the admission reads it.
 fn snapshot(text: &str) -> SnapshotValue {
@@ -37,6 +98,7 @@ fn composite_fixture(
     filament_exact::ValueType,
     filament_exact::ValueType,
 ) {
+    let (bounds, storage) = ctx();
     let tuple = DeclarationKey::fixture("Pair");
     let holder = DeclarationKey::fixture("Holder");
     let records = vec![
@@ -86,16 +148,21 @@ fn composite_fixture(
         records.clone(),
     );
     let view = ModelView::new(
-        normalize_view(&package, ModelNormalizationLimits::default())
-            .expect("fixture model normalizes"),
+        normalize_view(
+            &package,
+            ModelNormalizationLimits::default(),
+            bounds,
+            storage,
+        )
+        .expect("fixture model normalizes"),
     );
-    let tuple_key = crate::model::key::record_node_key(&records[0])
+    let tuple_key = crate::model::key::record_node_key(&records[0], bounds, storage)
         .expect("tuple key resolves")
         .expect("tuple has a model node");
-    let holder_key = crate::model::key::record_node_key(&records[3])
+    let holder_key = crate::model::key::record_node_key(&records[3], bounds, storage)
         .expect("union key resolves")
         .expect("union has a model node");
-    let settled_holder = filament_exact::NodeKey::new(
+    let settled_holder = test_context::node_key(
         "fixture",
         vec![filament_exact::PathSegment::Text(
             "Holder-settled".to_owned(),
@@ -106,11 +173,16 @@ fn composite_fixture(
     let bindings = ["Empty", "Has"]
         .into_iter()
         .map(|name| {
-            filament_exact::UnionMember::from_admitted(settled_holder.clone(), name)
-                .expect("member key")
+            filament_exact::UnionMember::construct(
+                settled_holder.clone(),
+                name.to_owned(),
+                bounds,
+                storage,
+            )
+            .expect("member key")
         })
         .collect::<Vec<_>>();
-    let mut types = TypeEnvironment::new(
+    let mut types = TypeEnvironment::bounded(
         [
             CompositeDeclaration::new(
                 tuple_key.clone(),
@@ -124,23 +196,29 @@ fn composite_fixture(
                 holder_key.clone(),
                 "Holder",
                 CompositeShape::Union(vec![
+                    UnionMemberDeclaration::resolved(test_context::identifier("Empty"), Vec::new()),
                     UnionMemberDeclaration::resolved(
-                        filament_exact::Identifier::new("Empty").expect("identifier"),
-                        Vec::new(),
-                    ),
-                    UnionMemberDeclaration::resolved(
-                        filament_exact::Identifier::new("Has").expect("identifier"),
+                        test_context::identifier("Has"),
                         vec![filament_exact::ValueType::Integer],
                     ),
                 ]),
             ),
         ],
         [],
+        TypeEnvironmentLimits::default(),
+        bounds,
+        storage,
     )
     .expect("fixture types admit");
     if seal_union {
         types
-            .seal_union_verified(holder_key.clone(), settled_holder, bindings)
+            .seal_union_verified(
+                holder_key.clone(),
+                settled_holder,
+                bindings,
+                bounds,
+                storage,
+            )
             .expect("fixture union seals");
     }
     (
@@ -151,9 +229,9 @@ fn composite_fixture(
     )
 }
 
-fn admit_composite(text: &str, slot: &filament_exact::ValueType) -> Result<Value, AdmissionRecord> {
+fn admit_composite(text: &str, slot: &filament_exact::ValueType) -> Result<Value, RecordFailure> {
     let (views, types, _, _) = composite_fixture(true);
-    let mut references = References::over(&views, &types, &[]).expect("fixture references admit");
+    let mut references = references_over(&views, &types, &[]);
     admit_form(&mut references, snapshot(text).form(), slot, None)
 }
 
@@ -196,29 +274,24 @@ fn reference(population: &str, key: &str) -> SnapshotValue {
 #[trace("TC-464")]
 #[test]
 fn raw_clock_data_refusal_keeps_its_typed_value_locus() {
-    let types = TypeEnvironment::default();
+    let types = empty_types();
     let clock = ValueType::ClockReference;
     let raw = reference("ix://model/calls", "place/v1/not-a-v2-identity");
     for (raw, slot, path) in [
-        (raw.clone(), clock.clone(), Vec::new()),
+        (raw.clone(), ValueType::ClockReference, Vec::new()),
         (
             SnapshotValue::present(raw.clone()),
-            ValueType::Option(std::sync::Arc::new(clock.clone())),
+            option_of(ValueType::ClockReference),
             vec![PathStep::OptionValue],
         ),
         (
             SnapshotValue::sequence(vec![raw]),
-            ValueType::collection(filament_exact::CollectionType::new(
-                CollectionKind::Sequence,
-                clock,
-                None,
-            )),
+            collection_of(CollectionKind::Sequence, clock, None),
             vec![PathStep::Index(0)],
         ),
     ] {
-        let mut references = References::over(&[], &types, &[]).expect("empty declared catalog");
-        let record = admit_form(&mut references, raw.form(), &slot, None)
-            .expect_err("raw Clock DATA has no route-neutral place identity here");
+        let mut references = references_over(&[], &types, &[]);
+        let record = record_of(admit_form(&mut references, raw.form(), &slot, None));
         assert_eq!(record.catalog.code(), Code::UnknownRequiredFeature.as_str());
         assert_eq!(record.catalog.cause(), "unsupported-feature");
         assert_eq!(
@@ -235,6 +308,7 @@ fn raw_clock_data_refusal_keeps_its_typed_value_locus() {
 #[trace("TC-3084", "FR-1040-AC-11")]
 #[test]
 fn a_typed_clock_reference_set_rejects_duplicate_members() {
+    let (bounds, storage) = ctx();
     let components = [
         serde_json::json!([]),
         serde_json::json!("k"),
@@ -250,8 +324,8 @@ fn a_typed_clock_reference_set_rejects_duplicate_members() {
             write!(&mut text, "{byte:02x}").expect("write canonical place component");
         }
     }
-    let universe = filament_exact::UniverseId::new(
-        filament_exact::NodeKey::new(
+    let universe = filament_exact::UniverseId::construct(
+        test_context::node_key(
             "fixture",
             vec![filament_exact::PathSegment::Text(
                 "clock-universe".to_owned(),
@@ -259,23 +333,28 @@ fn a_typed_clock_reference_set_rejects_duplicate_members() {
             1,
         )
         .expect("universe node key"),
-    );
-    let reference = filament_exact::Value::ClockReference(
-        filament_exact::ClockPlaceReference::new(
-            universe,
-            &text,
-            &mut fsl_foundation::native_allocation::NoQuotaReservation,
-        )
-        .expect("canonical clock place reference"),
-    );
+        bounds,
+        storage,
+    )
+    .expect("universe");
+    let place = || {
+        filament_exact::ClockPlaceReference::new(universe.clone(), &text, bounds, storage)
+            .map(Value::ClockReference)
+            .expect("canonical clock place reference")
+    };
     let set = filament_exact::CollectionType::new(
         filament_exact::CollectionKind::Set,
         ValueType::ClockReference,
         None,
     );
     let path = vec![PathStep::Field("members".to_owned())];
-    let record = form_collection_value(&set, vec![reference.clone(), reference], &path)
-        .expect_err("a duplicated typed clock-place member refuses");
+    let record = record_of(form_collection_value(
+        &set,
+        vec![place(), place()],
+        &path,
+        bounds,
+        storage,
+    ));
     assert_eq!(record.catalog.code(), Code::InvalidRuntimeInput.as_str());
     assert_eq!(record.catalog.cause(), "duplicate-member");
     assert_eq!(
@@ -309,8 +388,8 @@ fn check_closure_refuses_dangling_and_tolerates_incomplete() {
         empty_population("complete", true),
         empty_population("partial", false),
     ];
-    let types = TypeEnvironment::new([], []).expect("an empty environment admits");
-    let references = References::over(&[], &types, &populations).expect("empty declared catalog");
+    let types = empty_types();
+    let references = references_over(&[], &types, &populations);
 
     let record = references
         .check_closure(&SnapshotValue::present(reference("complete", "k")))
@@ -341,7 +420,7 @@ fn check_closure_refuses_dangling_and_tolerates_incomplete() {
     );
 }
 /// The integer an admitted scalar holds.
-fn integer_of(admitted: Result<Value, AdmissionRecord>) -> Integer {
+fn integer_of(admitted: Result<Value, RecordFailure>) -> Integer {
     match admitted {
         Ok(Value::Integer(integer)) => integer,
         other => panic!("expected an admitted integer, got {other:?}"),
@@ -349,10 +428,13 @@ fn integer_of(admitted: Result<Value, AdmissionRecord>) -> Integer {
 }
 
 fn range_0_1000() -> filament_exact::ValueType {
-    filament_exact::ValueType::Int(
-        filament_exact::IntegerInterval::new(Integer::from(0_i64), Integer::from(1000_i64))
-            .expect("a non-empty interval"),
-    )
+    let (bounds, storage) = ctx();
+    filament_exact::ValueType::Int(built(filament_exact::IntegerInterval::construct(
+        Integer::from(0_i64),
+        Integer::from(1000_i64),
+        bounds,
+        storage,
+    )))
 }
 
 /// FR-106-AC-12: an operation argument (admitted with no witness sink)
@@ -361,15 +443,14 @@ fn range_0_1000() -> filament_exact::ValueType {
 #[trace("TC-465", "FR-106-AC-12")]
 #[test]
 fn an_out_of_range_integer_with_no_witness_sink_refuses() {
-    let types = TypeEnvironment::new([], []).expect("an empty environment admits");
-    let mut references = References::over(&[], &types, &[]).expect("empty declared catalog");
-    let record = admit_form(
+    let types = empty_types();
+    let mut references = references_over(&[], &types, &[]);
+    let record = record_of(admit_form(
         &mut references,
         snapshot(r#"{"integer":"-1"}"#).form(),
         &range_0_1000(),
         None,
-    )
-    .expect_err("-1 is outside [0, 1000]");
+    ));
     assert_eq!(record.catalog.code(), Code::InvalidRuntimeInput.as_str());
     assert_eq!(record.catalog.cause(), "invalid-value");
     let admitted = admit_form(
@@ -381,32 +462,35 @@ fn an_out_of_range_integer_with_no_witness_sink_refuses() {
     assert_eq!(integer_of(admitted), Integer::from(1000_i64));
 }
 
+/// An allocator denial while reading a native integer is the kernel stop,
+/// never a refusal; the same input with the allocator restored meets its
+/// range refusal.
 #[cfg(not(feature = "allocation-counter-tests"))]
 #[trace("FR-106-AC-12")]
 #[test]
-fn a_native_integer_allocation_failure_precedes_its_range_refusal() {
-    let types = TypeEnvironment::new([], []).expect("empty environment");
-    let mut references = References::over(&[], &types, &[]).expect("empty catalog");
+fn a_native_integer_allocation_failure_stops_before_its_range_refusal() {
+    let (bounds, storage) = ctx();
+    let types = empty_types();
+    let mut references = references_over(&[], &types, &[]);
     let input = snapshot(r#"{"integer":"340282366920938463463374607431768211457"}"#);
     let bounded = range_0_1000();
-    let expected =
-        native_integer("340282366920938463463374607431768211457").expect("original native Integer");
+    let expected = native_integer("340282366920938463463374607431768211457", bounds, storage)
+        .expect("original native Integer");
 
     fsv_failing_allocator::arm(0);
     let failed = admit_leaf(&mut references, input.form(), &bounded, None);
-    let requested =
-        fsv_failing_allocator::disarm().expect("the original native limb allocator was reached");
+    fsv_failing_allocator::disarm().expect("the native limb allocator was reached");
 
-    let failed = failed.expect_err("native limb allocation must stop admission");
-    assert_eq!(
-        failed.catalog,
-        fsl_foundation::diagnostic::ALLOCATION_FAILED
+    assert!(
+        matches!(
+            failed,
+            Err(RecordFailure::Stopped(Stop::Physical(
+                filament_exact::PhysicalStop::Allocation { .. }
+            )))
+        ),
+        "an allocator denial stops admission: {failed:?}"
     );
-    assert_eq!(failed.fields.get("requested"), Some(&requested.to_string()));
-    assert!(!failed.fields.contains_key("setting"));
-    assert!(!failed.fields.contains_key("bound"));
-    let outside = admit_leaf(&mut references, input.form(), &bounded, None)
-        .expect_err("disarmed retry retains the original range refusal");
+    let outside = record_of(admit_leaf(&mut references, input.form(), &bounded, None));
     assert_eq!(outside.catalog.code(), Code::InvalidRuntimeInput.as_str());
     assert_eq!(outside.catalog.cause(), "invalid-value");
     assert_eq!(
@@ -426,8 +510,8 @@ fn a_native_integer_allocation_failure_precedes_its_range_refusal() {
 #[trace("TC-465", "FR-106-AC-12")]
 #[test]
 fn an_out_of_range_integer_with_a_witness_sink_is_admitted_exactly() {
-    let types = TypeEnvironment::new([], []).expect("an empty environment admits");
-    let mut references = References::over(&[], &types, &[]).expect("empty declared catalog");
+    let types = empty_types();
+    let mut references = references_over(&[], &types, &[]);
     let mut found = Vec::new();
     let admitted = admit_form(
         &mut references,
@@ -440,7 +524,7 @@ fn an_out_of_range_integer_with_a_witness_sink_is_admitted_exactly() {
     let breach = &found[0];
     assert_eq!(breach.range.lower(), &Integer::from(0_i64));
     assert_eq!(breach.range.upper(), &Integer::from(1000_i64));
-    assert_eq!(breach.observed, Integer::from(1001_i64));
+    assert_eq!(*breach.observed, Integer::from(1001_i64));
     assert_eq!(breach.index, None);
     let in_range = admit_form(
         &mut references,
@@ -457,13 +541,9 @@ fn an_out_of_range_integer_with_a_witness_sink_is_admitted_exactly() {
 #[trace("TC-465", "FR-106-AC-12")]
 #[test]
 fn an_out_of_range_sequence_element_is_witnessed_at_its_index() {
-    let types = TypeEnvironment::new([], []).expect("an empty environment admits");
-    let mut references = References::over(&[], &types, &[]).expect("empty declared catalog");
-    let sequence = filament_exact::ValueType::collection(filament_exact::CollectionType::new(
-        CollectionKind::Sequence,
-        range_0_1000(),
-        None,
-    ));
+    let types = empty_types();
+    let mut references = references_over(&[], &types, &[]);
+    let sequence = collection_of(CollectionKind::Sequence, range_0_1000(), None);
     let raw = snapshot(r#"{"sequence":[{"integer":"5"},{"integer":"1001"}]}"#);
     let mut found = Vec::new();
     admit_object_field(
@@ -476,15 +556,14 @@ fn an_out_of_range_sequence_element_is_witnessed_at_its_index() {
     .expect("a witnessed sequence admits");
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].index, Some(1));
-    assert_eq!(found[0].observed, Integer::from(1001_i64));
-    let record = admit_object_field(
+    assert_eq!(*found[0].observed, Integer::from(1001_i64));
+    let record = record_of(admit_object_field(
         &mut references,
         &raw,
         &sequence,
         filament_exact::Presence::Required,
         None,
-    )
-    .expect_err("an unwitnessed sequence refuses");
+    ));
     assert_eq!(record.catalog.cause(), "invalid-value");
 }
 
@@ -551,30 +630,15 @@ fn a_record_value_reads_by_its_type_and_fields_in_document_order() {
         panic!("defective field envelope")
     };
     assert_eq!(names, &["nope".to_owned()]);
+    let types = empty_types();
+    let mut references = references_over(&[], &types, &[]);
     assert_eq!(
-        admit_form(
-            &mut References {
-                document: None,
-                views: &[],
-                types: &TypeEnvironment::default(),
-                admitted: BTreeMap::new(),
-                completeness: BTreeMap::new(),
-                unresolved: Vec::new(),
-                clock_references: Vec::new(),
-                population_nodes: BTreeMap::new(),
-                population_keys: BTreeMap::new(),
-                population_members: BTreeMap::new(),
-                origins: ReferenceOriginBuilder::default(),
-                parameter_origins: BTreeMap::new(),
-                result_origins: ReferenceOrigins::default(),
-                record_keys: None,
-                variant_keys: None
-            },
+        record_of(admit_form(
+            &mut references,
             field.form(),
             &filament_exact::ValueType::Integer,
             None
-        )
-        .unwrap_err()
+        ))
         .catalog
         .cause(),
         "wrong-value-kind"
@@ -768,8 +832,7 @@ fn tuple_and_union_admission_preserves_refusal_order_and_nullary_cases() {
         ),
     ];
     for (raw, value_type, cause) in refusals {
-        let record =
-            admit_composite(raw, value_type).expect_err("the malformed composite value refuses");
+        let record = record_of(admit_composite(raw, value_type));
         assert_eq!(record.catalog.cause(), cause, "{raw}");
     }
 
@@ -777,8 +840,10 @@ fn tuple_and_union_admission_preserves_refusal_order_and_nullary_cases() {
     let filament_exact::ValueType::Composite(holder_handle) = &unsealed_holder_type else {
         panic!("Holder is a composite type")
     };
+    let (bounds, storage) = ctx();
     let Some(CompositeShape::Union(members)) = types
-        .composite(holder_handle.clone())
+        .composite(holder_handle, bounds, storage)
+        .expect("the composite lookup completes")
         .map(|declared| declared.shape())
     else {
         panic!("Holder is a union")
@@ -789,7 +854,7 @@ fn tuple_and_union_admission_preserves_refusal_order_and_nullary_cases() {
         .expect("Empty is declared")
         .member()
         .is_none());
-    let mut references = References::over(&views, &types, &[]).expect("fixture references admit");
+    let mut references = references_over(&views, &types, &[]);
     let empty = admit_form(
         &mut references,
         snapshot(r#"{"variant":{"type":"Holder","case":"Empty"}}"#).form(),
@@ -836,19 +901,16 @@ fn code() -> filament_exact::ValueType {
 }
 
 /// The Text object of `text`, admitted into `slot`.
-fn admit_text_object(
-    text: &str,
-    slot: &filament_exact::ValueType,
-) -> Result<Value, AdmissionRecord> {
+fn admit_text_object(text: &str, slot: &filament_exact::ValueType) -> Result<Value, RecordFailure> {
     let object = snapshot(&serde_json::json!({"kind": "text", "text": text}).to_string());
     let RawForm::Native(native) = object.form() else {
         panic!("a native object");
     };
-    admit_native(native, slot, &TypeEnvironment::default())
+    admit_native(native, slot, &empty_types(), ctx().0, ctx().1)
 }
 
 /// The retained sequence of an admitted Text value.
-fn retained(admitted: Result<Value, AdmissionRecord>) -> String {
+fn retained(admitted: Result<Value, RecordFailure>) -> String {
     match admitted {
         Ok(Value::Text(text)) => text.retained().to_owned(),
         other => panic!("a Text value, not {other:?}"),
@@ -960,9 +1022,13 @@ fn a_defective_text_object_refuses_in_the_payload_order() {
         let RawForm::Native(native) = object_value.form() else {
             panic!("a native object: {object}");
         };
-        let Err(record) = admit_native(native, &title(), &TypeEnvironment::default()) else {
-            panic!("a refusal: {object}");
-        };
+        let record = record_of(admit_native(
+            native,
+            &title(),
+            &empty_types(),
+            ctx().0,
+            ctx().1,
+        ));
         assert_eq!(
             record.catalog.code(),
             Code::InvalidRuntimeInput.as_str(),
@@ -988,8 +1054,13 @@ fn text_and_string_objects_fit_only_their_own_slots() {
     let RawForm::Native(native) = string_object.form() else {
         panic!("a native object");
     };
-    let refusal = admit_native(native, &title(), &TypeEnvironment::default())
-        .expect_err("a String fits no Text slot");
+    let refusal = record_of(admit_native(
+        native,
+        &title(),
+        &empty_types(),
+        ctx().0,
+        ctx().1,
+    ));
     assert_eq!(refusal.catalog.code(), Code::InvalidRuntimeInput.as_str());
     assert_eq!(refusal.catalog.cause(), "wrong-value-kind");
     assert!(!refusal.fields.contains_key("member"));
@@ -1000,7 +1071,7 @@ fn text_and_string_objects_fit_only_their_own_slots() {
         filament_exact::ValueType::Integer,
     ] {
         for text in ["Ready", "00112233-4455-6677-8899-aabbccddeeff", "aaaaaaaaa"] {
-            let refusal = admit_text_object(text, &slot).expect_err("a Text fits no such slot");
+            let refusal = record_of(admit_text_object(text, &slot));
             assert_eq!(
                 refusal.catalog.cause(),
                 "wrong-value-kind",
@@ -1014,12 +1085,13 @@ fn text_and_string_objects_fit_only_their_own_slots() {
     let RawForm::Native(native) = broken.form() else {
         panic!("a native object");
     };
-    let refusal = admit_native(
+    let refusal = record_of(admit_native(
         native,
         &filament_exact::ValueType::Uuid,
-        &TypeEnvironment::default(),
-    )
-    .expect_err("refused");
+        &empty_types(),
+        ctx().0,
+        ctx().1,
+    ));
     assert_eq!(refusal.catalog.cause(), "wrong-value-kind");
     assert_eq!(
         refusal.fields.get("member").map(String::as_str),
@@ -1046,7 +1118,7 @@ fn a_text_outside_its_declared_length_refuses_with_the_measured_length() {
         ("\u{e9}\u{e9}\u{e9}", code(), "Text[0, 4; binary-utf8]", 6),
         ("\u{1f600}\u{1f600}", code(), "Text[0, 4; binary-utf8]", 8),
     ] {
-        let refusal = admit_text_object(text, &slot).expect_err("outside the bounds");
+        let refusal = record_of(admit_text_object(text, &slot));
         assert_eq!(refusal.catalog.code(), Code::InvalidRuntimeInput.as_str());
         assert_eq!(refusal.catalog.cause(), "invalid-value");
         let field = |name: &str| refusal.fields.get(name).map(String::as_str);
@@ -1060,23 +1132,30 @@ fn a_text_outside_its_declared_length_refuses_with_the_measured_length() {
 /// FR-106-AC-56 (a domain package cannot declare it, so the slot is built
 /// directly).
 fn rational_slot() -> filament_exact::ValueType {
+    let (bounds, storage) = ctx();
     let interval = |low: i64, high: i64| {
-        filament_exact::IntegerInterval::new(Integer::from(low), Integer::from(high))
-            .expect("a non-empty interval")
+        built(filament_exact::IntegerInterval::construct(
+            Integer::from(low),
+            Integer::from(high),
+            bounds,
+            storage,
+        ))
     };
-    filament_exact::ValueType::Rational(
-        filament_exact::RationalDomain::new(interval(-10, 10), interval(1, 12))
-            .expect("the denominators are at least one"),
-    )
+    filament_exact::ValueType::Rational(built(filament_exact::RationalDomain::construct(
+        interval(-10, 10),
+        interval(1, 12),
+        bounds,
+        storage,
+    )))
 }
 
 /// The object `object` admitted into `slot` with no declared unit.
-fn admit_object(object: &str, slot: &filament_exact::ValueType) -> Result<Value, AdmissionRecord> {
+fn admit_object(object: &str, slot: &filament_exact::ValueType) -> Result<Value, RecordFailure> {
     let value = snapshot(object);
     let RawForm::Native(native) = value.form() else {
         panic!("a native object: {object}");
     };
-    admit_native(native, slot, &TypeEnvironment::default())
+    admit_native(native, slot, &empty_types(), ctx().0, ctx().1)
 }
 
 /// The Rational object `numerator` / `denominator`.
@@ -1086,8 +1165,13 @@ fn rational_object(numerator: &str, denominator: &str) -> String {
 }
 
 fn rational_of(numerator: i64, denominator: i64) -> filament_exact::Rational {
-    filament_exact::Rational::new(Integer::from(numerator), Integer::from(denominator))
-        .expect("a nonzero denominator")
+    let (bounds, storage) = ctx();
+    built(filament_exact::Rational::from_parts(
+        &Integer::from(numerator),
+        &Integer::from(denominator),
+        bounds,
+        storage,
+    ))
 }
 
 /// Part of FR-106-AC-55 (TC-1171): a Rational object admits as its
@@ -1122,8 +1206,10 @@ fn a_rational_outside_its_domain_refuses_with_the_normalized_pair() {
         ("22", "2", "11/1"),
         ("1", "13", "1/13"),
     ] {
-        let refusal = admit_object(&rational_object(numerator, denominator), &rational_slot())
-            .expect_err("outside the domain");
+        let refusal = record_of(admit_object(
+            &rational_object(numerator, denominator),
+            &rational_slot(),
+        ));
         assert_eq!(refusal.catalog.code(), Code::InvalidRuntimeInput.as_str());
         assert_eq!(refusal.catalog.cause(), "invalid-value");
         let field = |name: &str| refusal.fields.get(name).map(String::as_str);
@@ -1188,7 +1274,7 @@ fn a_defective_rational_object_refuses_naming_its_member() {
             "kind",
         ),
     ] {
-        let refusal = admit_object(object, &rational_slot()).expect_err(object);
+        let refusal = record_of(admit_object(object, &rational_slot()));
         assert_eq!(
             refusal.catalog.code(),
             Code::InvalidRuntimeInput.as_str(),
@@ -1214,8 +1300,9 @@ fn a_rational_fits_only_a_rational_slot() {
         filament_exact::IeeeWidth::Binary64,
         filament_exact::RoundingMode::Exact,
     ));
-    let quantity =
-        filament_exact::ValueType::Quantity(filament_exact::UnitId::compound(Vec::new()));
+    let quantity = filament_exact::ValueType::Quantity(built(
+        filament_exact::UnitId::from_compound_terms(Vec::new(), ctx().0, ctx().1),
+    ));
     let decimal = r#"{"kind":"decimal","coefficient":"5","scale":"1"}"#;
     let in_quantity = r#"{"kind":"quantity","unit":"s","magnitude":{"kind":"rational","numerator":"1","denominator":"2"}}"#;
     let rational = rational_object("1", "2");
@@ -1225,7 +1312,7 @@ fn a_rational_fits_only_a_rational_slot() {
         (rational.as_str(), float64, "Rational in Float64"),
         (rational.as_str(), quantity, "Rational in Quantity"),
     ] {
-        let refusal = admit_object(object, &slot).expect_err(place);
+        let refusal = record_of(admit_object(object, &slot));
         assert_eq!(
             refusal.catalog.code(),
             Code::InvalidRuntimeInput.as_str(),
@@ -1241,10 +1328,7 @@ fn a_rational_fits_only_a_rational_slot() {
 /// a collection of values.
 #[test]
 fn a_collection_of_a_population_is_refused_by_kind_and_depth() {
-    use filament_exact::{CollectionType, ValueType};
-    let of = |kind: CollectionKind, element: ValueType| {
-        ValueType::collection(CollectionType::new(kind, element, None))
-    };
+    let of = |kind: CollectionKind, element: ValueType| collection_of(kind, element, None);
     let population = || ValueType::Population(Some(3));
     for kind in [
         CollectionKind::Set,
@@ -1256,10 +1340,7 @@ fn a_collection_of_a_population_is_refused_by_kind_and_depth() {
             "{kind:?}"
         );
         assert!(
-            is_population_collection(&of(
-                kind,
-                ValueType::Option(std::sync::Arc::new(population()))
-            )),
+            is_population_collection(&of(kind, option_of(population()))),
             "{kind:?} of an option"
         );
         assert!(

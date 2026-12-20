@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
-use filament_eval::Exec;
 use filament_exact::{evaluate_native_integer_division, NativeInteger};
+use fsl_eval::context::EvalContext;
 use ix_trace_rs::implements;
 /// The quotient is monotone in each operand while the divisor keeps one sign,
 /// so its extremes are found by running the kernel's native division, under
@@ -77,11 +77,11 @@ pub(crate) fn divide(
     selection: Option<&AdmittedIntegerDivision>,
     dividend: &Integer,
     divisor: &Integer,
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
 ) -> Option<Outcome<Integer>> {
     let member = match operator {
         IntegerDivisionOperator::Mod => {
-            return Some(filament_eval::modulo(
+            return Some(filament_exact::modulo(
                 dividend,
                 divisor,
                 &IntegerDomain::Mathematical,

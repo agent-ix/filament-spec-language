@@ -34,19 +34,21 @@ use std::cell::{Ref, RefCell};
 use std::rc::Rc;
 
 use filament_checked::model::temporal::{CheckedFormula, FormulaNodeId, TemporalProfile};
-use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
 
 use crate::automaton::{
     translate_body, AutomatonError, Letter, Monitor, PropertyAutomaton, StateId,
 };
+use crate::context::EvalContext;
 use crate::hyper::joint::{cartesian, Joint, Matched, Options, Reading, Seams};
 use crate::hyper::product::{
     ComponentStep, HyperFinding, HyperKey, HyperProductHalt, HyperState, HyperTransition, Property,
 };
 use crate::hyper::seam::{HyperLetters, ParameterBinding, StepMatch};
-use crate::simulation::model::{ModelRestoreError, ModelSimState, ModelSystem};
-use crate::simulation::{Expansion, ExpansionStop, IdentityMap, StateKey, TransitionSystem};
+use crate::simulation::model::{ModelSimState, ModelSystem};
+use crate::simulation::{
+    Expansion, ExpansionStop, IdentityMap, InitialStream, Plain, StateKey, TransitionSystem,
+};
 use crate::temporal::UndefinedCause;
 
 /// How an existential tuple was reached: the existential half of one joint
@@ -187,7 +189,7 @@ impl PartialEq for WitnessSet {
 impl Eq for WitnessSet {}
 
 /// What [`WitnessProduct::new`] reads.
-pub struct WitnessInputs<'r, 's> {
+pub struct WitnessInputs<'r, 's, 'b> {
     /// The `ModelSystem` of each trace variable's subject, in quantifier
     /// order: the universal variables', then the existential ones'.
     pub systems: Vec<&'r ModelSystem<'s>>,
@@ -209,10 +211,9 @@ pub struct WitnessInputs<'r, 's> {
     pub max_automaton_states: u64,
     /// FR-184's `max_witness_set`.
     pub max_witness_set: u64,
-    /// The budget of each atom or `μ` evaluation.
-    pub meter: ScalarLimits,
-    /// The run's cancellation handle.
-    pub cancel: &'r Cancel,
+    /// The route's execution context, which every atom and `μ` evaluation
+    /// and the automaton translation run under.
+    pub ctx: &'r mut EvalContext<'b>,
 }
 
 /// The members a successor's `X'` has collected, by identity.
@@ -258,21 +259,21 @@ type Unread = (FormulaNodeId, UndefinedCause, Rc<Partner>);
 
 /// The witness-set product of a hyper clause's subjects as a
 /// [`TransitionSystem`] (ADR-023 HC-2).
-pub struct WitnessProduct<'r, 's> {
-    joint: Joint<'r, 's>,
+pub struct WitnessProduct<'r, 's, 'b> {
+    joint: Joint<'r, 's, 'b>,
     universal: usize,
     monitor: RefCell<Monitor<PropertyAutomaton>>,
     max_witness_set: u64,
     initial: Vec<HyperState>,
 }
 
-impl<'r, 's> WitnessProduct<'r, 's> {
+impl<'r, 's, 'b> WitnessProduct<'r, 's, 'b> {
     /// Compact reconstruction metadata for an admitted product state.
     pub fn reconstruction_data(
         &self,
         state: &HyperState,
-    ) -> Result<super::HyperReconstruction, filament_canonical::Error> {
-        super::HyperReconstruction::capture(&self.joint.systems, state)
+    ) -> Result<super::HyperReconstruction, super::HyperReconstructionError> {
+        super::HyperReconstruction::capture(&self.joint.systems, state, &self.joint.ctx())
     }
 
     /// Restore an admitted product state without evaluating model successors
@@ -280,8 +281,8 @@ impl<'r, 's> WitnessProduct<'r, 's> {
     pub fn restore_reconstruction(
         &self,
         reconstruction: &super::HyperReconstruction,
-    ) -> Result<HyperState, ModelRestoreError> {
-        reconstruction.restore(&self.joint.systems, &self.automaton())
+    ) -> Result<HyperState, super::HyperReconstructionError> {
+        reconstruction.restore(&self.joint.systems, &self.automaton(), &self.joint.ctx())
     }
 
     /// Translate the body to its safety automaton and bind the product to its
@@ -291,12 +292,12 @@ impl<'r, 's> WitnessProduct<'r, 's> {
     ///
     /// [`AutomatonError`] when the body has no safety automaton, or
     /// `max_automaton_states` admits no state.
-    pub fn new(inputs: WitnessInputs<'r, 's>) -> Result<Self, AutomatonError> {
+    pub fn new(inputs: WitnessInputs<'r, 's, 'b>) -> Result<Self, AutomatonError> {
         let automaton = translate_body(
             inputs.body,
             inputs.profile,
             inputs.max_automaton_states,
-            Meter::new(inputs.meter).with_cancel(inputs.cancel.clone()),
+            inputs.ctx.bounds().cancel().clone(),
         )?;
         let atoms = automaton.atoms().to_vec();
         let monitor = Monitor::bad_prefix(automaton, inputs.max_automaton_states)?;
@@ -310,8 +311,7 @@ impl<'r, 's> WitnessProduct<'r, 's> {
                     existential: inputs.existential_match,
                 },
                 atoms,
-                inputs.meter,
-                inputs.cancel,
+                inputs.ctx,
             ),
             universal: inputs.universal,
             monitor: RefCell::new(monitor),
@@ -333,7 +333,7 @@ impl<'r, 's> WitnessProduct<'r, 's> {
             .iter()
             .enumerate()
             .map(|(component, system)| {
-                system.try_initial().map_err(|stop| {
+                system.try_initial(&mut self.joint.ctx()).map_err(|stop| {
                     self.joint
                         .record(HyperProductHalt::Expansion { component, stop })
                 })
@@ -343,7 +343,7 @@ impl<'r, 's> WitnessProduct<'r, 's> {
         for (component, system) in existential.iter().enumerate() {
             let mut states = Vec::new();
             for (index, state) in system
-                .try_initial()
+                .try_initial(&mut self.joint.ctx())
                 .map_err(|stop| {
                     self.joint.record(HyperProductHalt::Expansion {
                         component: self.universal + component,
@@ -449,7 +449,6 @@ impl<'r, 's> WitnessProduct<'r, 's> {
         self.joint.record(match error {
             AutomatonError::StateLimit { limit } => HyperProductHalt::Automaton(limit),
             AutomatonError::Cancelled(cause) => HyperProductHalt::Cancelled(cause),
-            AutomatonError::Work { limit_kind, .. } => HyperProductHalt::Meter(limit_kind),
             _ => HyperProductHalt::Fault(InternalFault::new(
                 "witness-product",
                 "a-reached-automaton-state-expands",
@@ -594,7 +593,7 @@ impl<'r, 's> WitnessProduct<'r, 's> {
     }
 }
 
-impl TransitionSystem for WitnessProduct<'_, '_> {
+impl TransitionSystem for WitnessProduct<'_, '_, '_> {
     type State = HyperState;
     type TransitionId = HyperTransition;
     type Key = HyperKey;
@@ -602,8 +601,8 @@ impl TransitionSystem for WitnessProduct<'_, '_> {
 
     type InitialError = std::convert::Infallible;
 
-    fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-        self.initial.iter().cloned().map(Ok)
+    fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
+        Plain(self.initial.iter().cloned().map(Ok))
     }
 
     fn key(&self, state: &HyperState) -> HyperKey {
@@ -617,6 +616,7 @@ impl TransitionSystem for WitnessProduct<'_, '_> {
     fn successors(
         &self,
         state: &HyperState,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<Expansion<HyperTransition, HyperState, HyperFinding>, ExpansionStop> {
         self.joint.poll()?;
         let members = match &state.property {

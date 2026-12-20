@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The original scalar ledger for policy representation and instance storage.
+//! The bounded ledger for policy representation and instance storage.
 use filament_canonical::{Error, Reservation, ReservationDenied, Sink};
-use filament_exact::{CancelCause, Charge, ChargePoint, Incomplete, Integer, Meter};
+use filament_exact::{
+    Bounds, CancelCause, OriginalDeclarationKey, Stop, StorageBudget, StorageLease,
+};
 use std::cell::RefCell;
 use std::mem::size_of;
 
@@ -11,64 +13,118 @@ pub trait PolicyBudgetFailure: Sized {
     fn invalid() -> Self;
     /// The original caller cancellation.
     fn cancelled(cause: CancelCause) -> Self;
-    /// The original scalar accounting failure.
-    fn accounting(incomplete: Incomplete) -> Self;
+    /// A kernel bound or storage stop other than cancellation.
+    fn stopped(stop: Stop) -> Self;
     /// The original encoding or allocation failure.
     fn encoding(error: Error) -> Self;
 }
 
-/// The policy ledger over the caller's meter and error type.
+/// The policy ledger over the caller's bounds, storage owner and error type.
+/// Reserved bytes stay leased until the ledger drops.
 pub struct Budget<'a, E> {
-    meter: RefCell<&'a mut Meter>,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
+    leases: RefCell<Vec<StorageLease>>,
+    retained: RefCell<Vec<StorageLease>>,
     stopped: RefCell<Option<E>>,
 }
-impl<E: PolicyBudgetFailure> Budget<'_, E> {
-    /// Create a policy budget over the caller's existing meter.
-    pub fn new(meter: &mut Meter) -> Budget<'_, E> {
+impl<'a, E: PolicyBudgetFailure> Budget<'a, E> {
+    /// Create a policy budget over the caller's bounds and storage owner.
+    pub fn new(bounds: &'a Bounds, storage: &'a StorageBudget) -> Self {
         Budget {
-            meter: RefCell::new(meter),
+            bounds,
+            storage,
+            leases: RefCell::new(Vec::new()),
+            retained: RefCell::new(Vec::new()),
             stopped: RefCell::new(None),
         }
     }
 
-    /// Admit one charge against the caller's existing meter.
-    pub fn pay(&self, charge: Charge) -> Result<(), E> {
-        let mut meter = self.meter.borrow_mut();
-        if let Some(cause) = meter.cancel().and_then(filament_exact::Cancel::cause) {
-            return Err(E::cancelled(cause));
-        }
-        match meter.charge(charge) {
-            Ok(()) => Ok(()),
-            Err(incomplete) => Err(
-                match meter.cancel().and_then(filament_exact::Cancel::cause) {
-                    Some(cause) => E::cancelled(cause),
-                    None => E::accounting(incomplete),
-                },
-            ),
+    /// The caller's value bounds.
+    pub fn bounds(&self) -> &'a Bounds {
+        self.bounds
+    }
+
+    /// The caller's storage owner.
+    pub fn storage(&self) -> &'a StorageBudget {
+        self.storage
+    }
+
+    /// Convert a kernel stop to the caller's error: cancellation keeps its
+    /// own cause and is never a bound.
+    pub fn stop(stop: Stop) -> E {
+        match stop {
+            Stop::Cancelled { cause } => E::cancelled(cause),
+            other => E::stopped(other),
         }
     }
-    /// Admit model work units.
-    pub fn work(&self, units: usize) -> Result<(), E> {
-        self.pay(Charge::new(ChargePoint::ModelCandidate).work(Integer::from(units)))
+
+    /// Poll the caller's cancellation before work.
+    pub fn poll(&self) -> Result<(), E> {
+        self.bounds.poll().map_err(Self::stop)
     }
-    /// Reserve retained bytes.
+
+    /// Admit model work: poll cancellation. Work is not a counted limit.
+    pub fn work(&self, _units: usize) -> Result<(), E> {
+        self.poll()
+    }
+    /// Reserve retained bytes against the storage owner, held until the
+    /// ledger drops.
     pub fn reserve(&self, bytes: usize) -> Result<(), E> {
-        self.pay(
-            Charge::new(ChargePoint::ModelCandidate)
-                .work(Integer::zero())
-                .results(u64::try_from(bytes).map_err(|_| E::invalid())?),
-        )
+        let lease = self.lease(bytes)?;
+        self.leases.borrow_mut().push(lease);
+        Ok(())
+    }
+    /// Reserve bytes the caller keeps past this ledger: the lease moves to
+    /// [`Budget::take_retained`] instead of dropping with the ledger.
+    pub fn reserve_retained(&self, bytes: usize) -> Result<(), E> {
+        let lease = self.lease(bytes)?;
+        self.retained.borrow_mut().push(lease);
+        Ok(())
+    }
+    /// Move every lease out of the ledger, retained or not, to the caller.
+    pub fn take_all(&self) -> Vec<StorageLease> {
+        let mut all = std::mem::take(&mut *self.leases.borrow_mut());
+        all.append(&mut self.retained.borrow_mut());
+        all
+    }
+    /// Move the leases reserved with [`Budget::reserve_retained`] to the
+    /// caller.
+    pub fn take_retained(&self) -> Vec<StorageLease> {
+        std::mem::take(&mut *self.retained.borrow_mut())
+    }
+    fn lease(&self, bytes: usize) -> Result<StorageLease, E> {
+        self.poll()?;
+        let bytes = u64::try_from(bytes).map_err(|_| E::invalid())?;
+        self.storage.reserve(bytes).map_err(Self::stop)
     }
     /// Admit and perform vector growth before inserting `extra` values.
     pub fn growth<T>(&self, values: &mut Vec<T>, extra: usize) -> Result<(), E> {
+        self.grow(values, extra, Self::reserve)
+    }
+    /// As [`Budget::growth`], for a vector the caller keeps past this ledger.
+    pub fn growth_retained<T>(&self, values: &mut Vec<T>, extra: usize) -> Result<(), E> {
+        self.grow(values, extra, Self::reserve_retained)
+    }
+    fn grow<T>(
+        &self,
+        values: &mut Vec<T>,
+        extra: usize,
+        reserve: fn(&Self, usize) -> Result<(), E>,
+    ) -> Result<(), E> {
         let needed = values.len().checked_add(extra).ok_or_else(E::invalid)?;
-        if needed > values.capacity() {
-            self.reserve(needed.checked_mul(size_of::<T>()).ok_or_else(E::invalid)?)?;
+        let capacity = values.capacity();
+        if needed > capacity {
+            let target = needed.max(capacity.saturating_mul(2));
+            let delta = (target - capacity)
+                .checked_mul(size_of::<T>())
+                .ok_or_else(E::invalid)?;
+            reserve(self, delta)?;
             values
-                .try_reserve_exact(needed - values.len())
+                .try_reserve_exact(target - values.len())
                 .map_err(|_| {
                     E::encoding(Error::Allocation {
-                        requested: needed.saturating_mul(size_of::<T>()),
+                        requested: target.saturating_mul(size_of::<T>()),
                     })
                 })?;
         }
@@ -170,15 +226,26 @@ impl<E: PolicyBudgetFailure> Budget<'_, E> {
             self.work(original.package().len())?;
             self.work(original.node().len())?;
         }
-        effective
-            .try_clone_with(&mut |bytes| self.reserve(bytes))
-            .map_err(|error| match error {
-                filament_exact::IdentityCopyError::Policy(error) => error,
-                filament_exact::IdentityCopyError::Allocation { requested }
-                | filament_exact::IdentityCopyError::Capacity { requested } => {
-                    E::encoding(Error::Allocation { requested })
-                }
-            })
+        let mut copy: Option<filament_exact::EffectiveId> = None;
+        for original in effective.owner_chain() {
+            let key = OriginalDeclarationKey::construct(
+                original.package().to_owned(),
+                original.node().to_owned(),
+                self.bounds,
+                self.storage,
+            )
+            .map_err(Self::stop)?;
+            copy = Some(
+                filament_exact::EffectiveId::construct(
+                    copy.as_ref(),
+                    key,
+                    self.bounds,
+                    self.storage,
+                )
+                .map_err(Self::stop)?,
+            );
+        }
+        copy.ok_or_else(E::invalid)
     }
     /// Preserve the first policy failure while unwinding through a writer.
     pub fn bridge(&self, error: E) -> Error {

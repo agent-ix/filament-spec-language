@@ -6,7 +6,6 @@ use super::admission_corpus::config_version_unit;
 use super::*;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::OperationKey;
-use filament_exact::Identifier;
 use filament_semantic_value::checking::CheckMode;
 use fsl_semantics::check::{
     AbstractionRefusal, AuthoredBinding, CheckCause, FrameBinding, PopulationBinding, RustPath,
@@ -30,7 +29,7 @@ fn relation_unit() -> String {
 }
 
 pub(super) fn checked_graph() -> fsl_semantics::check::SourceCheckedGraph {
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     assemble_with_models(relation_unit().as_bytes(), &packages)
         .expect("the unit assembles")
         .check(
@@ -42,7 +41,7 @@ pub(super) fn checked_graph() -> fsl_semantics::check::SourceCheckedGraph {
 }
 
 fn checked_bound_graph() -> fsl_semantics::check::SourceCheckedGraph {
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     let unit = format!(
         "{}\
          abstraction A using v {{\n\
@@ -62,7 +61,7 @@ fn checked_bound_graph() -> fsl_semantics::check::SourceCheckedGraph {
 }
 
 fn checked_bound_graph_with_state_clauses() -> fsl_semantics::check::SourceCheckedGraph {
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     let unit = format!(
         "{}\
          invariant ConfigInvariant using v on Config::ConfigVersion at current {{ true }}\n\
@@ -308,6 +307,7 @@ fn a_step_relation_emits_and_reads_back_its_execution_body() {
 #[trace("FR-507-AC-7", "FSpec-FR-477", "FSpec-FR-485")]
 #[test]
 fn one_step_relation_claim_occurrence_is_admitted_by_ir() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use filament_checked::model::capability::Capability;
 
     let graph = checked_bound_graph();
@@ -346,11 +346,13 @@ fn one_step_relation_claim_occurrence_is_admitted_by_ir() {
         Capability::OperationContract
     );
     let claim_origins: Vec<_> = graph
-        .occurrences()
+        .occurrences(&bounds, &storage)
+        .expect("an uncancelled occurrence walk")
         .filter(|(node, origin, _)| node == claim.node() && origin.role().as_str() == "claim")
         .collect();
     let declaration_origins: Vec<_> = graph
-        .occurrences()
+        .occurrences(&bounds, &storage)
+        .expect("an uncancelled occurrence walk")
         .filter(|(node, origin, _)| node == claim.node() && origin.role().as_str() == "declaration")
         .collect();
     assert_eq!(claim_origins.len(), 1);
@@ -540,19 +542,25 @@ fn reference_targets(term: &serde_json::Value, targets: &mut Vec<serde_json::Val
 /// Replaces one edited node's dependencies with the distinct references its
 /// body now holds, in structural-key order.
 fn set_body_dependencies(wire: &mut serde_json::Value, position: usize) {
-    let graph = crate::wire_id::WireGraph::of_package_value(wire)
+    let (bounds, storage) = crate::emit::tests::execution();
+    let graph = crate::wire_id::WireGraph::of_package_value(wire, &bounds, &storage)
         .expect("the edited wire has a structural graph");
     let node = &mut wire["semantic_graph"]["nodes"][position];
     let mut targets = Vec::new();
     reference_targets(&node["body"], &mut targets);
-    targets.sort_by_key(|target| graph.key_of_value(target).expect("a referenced node key"));
+    targets.sort_by_key(|target| {
+        graph
+            .key_of_value(target, &bounds, &storage)
+            .expect("a referenced node key")
+    });
     targets.dedup();
     node["dependencies"] = serde_json::Value::Array(targets);
 }
 
 /// Recomputes the direct target dependencies of an FR-451 abstraction body.
 fn set_abstraction_dependencies(wire: &mut serde_json::Value, position: usize) {
-    let graph = crate::wire_id::WireGraph::of_package_value(wire)
+    let (bounds, storage) = crate::emit::tests::execution();
+    let graph = crate::wire_id::WireGraph::of_package_value(wire, &bounds, &storage)
         .expect("the edited wire has a structural graph");
     let body = &wire["semantic_graph"]["nodes"][position]["body"];
     let mut targets = Vec::new();
@@ -572,7 +580,11 @@ fn set_abstraction_dependencies(wire: &mut serde_json::Value, position: usize) {
             .iter()
             .map(|frame| frame["context"].clone()),
     );
-    targets.sort_by_key(|target| graph.key_of_value(target).expect("a referenced node key"));
+    targets.sort_by_key(|target| {
+        graph
+            .key_of_value(target, &bounds, &storage)
+            .expect("a referenced node key")
+    });
     targets.dedup();
     wire["semantic_graph"]["nodes"][position]["dependencies"] = serde_json::Value::Array(targets);
 }
@@ -858,7 +870,7 @@ fn check_declaring(
     bindings: &str,
 ) -> Result<fsl_semantics::check::SourceCheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>>
 {
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     let unit = format!(
         "{}abstraction A using v {{\n{bindings}}}\n",
         relation_unit()
@@ -897,7 +909,11 @@ fn update_binding() -> AuthoredBinding {
                 package: "example/config-version".to_owned(),
                 node: "ix://example/config-version/ConfigVersion".to_owned(),
             },
-            operation: Identifier::new("attemptUpdate").expect("an identifier"),
+            operation: {
+                let (b, s) = crate::emit::tests::execution();
+                filament_exact::Identifier::construct(String::from("attemptUpdate"), &b, &s)
+            }
+            .expect("an identifier"),
         },
         value: FrameBinding {
             function: RustPath::new("store::update"),
@@ -977,12 +993,13 @@ fn emitted_abstraction(package: &CheckedPackage) -> Value {
 /// Rebinds a package declaring `HISTORY` and `UPDATE`, at the sites it
 /// already has, so it still emits.
 fn rebound(binding: AuthoredBinding) -> (CheckedPackage, CheckedPackage) {
+    let (bounds, storage) = crate::emit::tests::execution();
     let declared = format!("{HISTORY}{UPDATE}");
     let original = CheckedPackage::link(checked_graph_declaring(&declared));
     let mut package = CheckedPackage::link(checked_graph_declaring(&declared));
     let sites = package.abstraction().expect("a relation").sites().to_vec();
     package
-        .bind_abstraction_at(&[binding], sites)
+        .bind_abstraction_at(&[binding], sites, &bounds, &storage)
         .expect("the relation binds");
     (original, package)
 }
@@ -993,12 +1010,13 @@ fn rebound(binding: AuthoredBinding) -> (CheckedPackage, CheckedPackage) {
 #[trace("TC-804", "FR-306-AC-5")]
 #[test]
 fn a_rebind_that_drops_a_frame_derives_the_step_relation_again() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let mut package = CheckedPackage::link(checked_graph_declaring(&format!("{HISTORY}{UPDATE}")));
     let shared = package.shared_graph();
     assert!(step_claim(&shared).1);
     let sites = package.abstraction().expect("a relation").sites().to_vec();
     package
-        .bind_abstraction_at(&[history_binding()], sites)
+        .bind_abstraction_at(&[history_binding()], sites, &bounds, &storage)
         .expect("the relation binds");
 
     let (key, code) = step_claim(package.checker_record());
@@ -1054,11 +1072,12 @@ fn a_rebind_that_changes_the_targets_rekeys_the_implementation() {
 #[trace("TC-804", "FR-306-AC-5")]
 #[test]
 fn a_first_binding_derives_the_step_relations_code_claim() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let mut package = CheckedPackage::link(checked_graph());
     let (unbound, code) = step_claim(package.checker_record());
     assert!(!code);
     package
-        .bind_abstraction(&[update_binding()])
+        .bind_abstraction(&[update_binding()], &bounds, &storage)
         .expect("the relation binds");
     let (key, code) = step_claim(package.checker_record());
     assert!(code);
@@ -1104,10 +1123,11 @@ fn assert_empty_segment(refusal: &AbstractionRefusal, at: Option<(usize, usize)>
 #[trace("TC-801", "FR-304-AC-6", "TC-804", "FR-306-AC-6")]
 #[test]
 fn a_binding_a_step_relation_cannot_read_refuses_with_its_cause() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let mut package = CheckedPackage::link(checked_graph_declaring(&format!("{HISTORY}{UPDATE}")));
     let requirements = package.checker_record().requirements().clone();
     let refusals = package
-        .bind_abstraction(&[unsegmented_update_binding()])
+        .bind_abstraction(&[unsegmented_update_binding()], &bounds, &storage)
         .expect_err("the binding refuses");
     let [refusal] = &refusals[..] else {
         panic!("one refusal: {refusals:?}");
@@ -1145,9 +1165,11 @@ fn checking_a_path_a_step_relation_cannot_read_refuses_with_its_cause() {
 fn claim_occurrences(
     graph: &fsl_semantics::check::SourceCheckedGraph,
 ) -> Vec<(String, u64, String)> {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (claim, _) = step_claim(graph);
     graph
-        .occurrences()
+        .occurrences(&bounds, &storage)
+        .expect("an uncancelled occurrence walk")
         .filter(|(node, _, _)| *node == claim)
         .map(|(_, origin, location)| {
             (

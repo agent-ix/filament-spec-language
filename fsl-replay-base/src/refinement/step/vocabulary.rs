@@ -15,7 +15,7 @@ use crate::refinement::history::vocabulary::HistoryValues;
 /// stands for (FR-141 `RefinementPosition`). Without hidden fields the
 /// abstract side is the one state the mapping gives; with them it is the
 /// AX-2 candidate set.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct RefinementPosition {
     /// The concrete state.
     pub concrete: ModelState,
@@ -35,6 +35,27 @@ pub struct RefinementPosition {
 }
 
 impl RefinementPosition {
+    /// A bounded copy of the position: its history values are copied
+    /// under `bounds` and `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of a history value copy.
+    pub fn copy_within(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self {
+            concrete: self.concrete.clone(),
+            concrete_protocol: self.concrete_protocol.clone(),
+            history: self.history.copy_within(bounds, storage)?,
+            abstract_states: self.abstract_states.clone(),
+            candidate_clock_blocks: self.candidate_clock_blocks.clone(),
+            abstract_protocol_states: self.abstract_protocol_states.clone(),
+        })
+    }
+
     /// The number of physically distinct abstract clock blocks.
     pub fn candidate_clock_block_count(&self) -> usize {
         self.candidate_clock_blocks

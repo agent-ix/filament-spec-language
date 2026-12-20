@@ -1,6 +1,130 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
+use filament_exact::{RankedNode, RankedSegment};
 use ix_trace_rs::trace;
+
+fn limits_cell() -> &'static (filament_exact::Bounds, filament_exact::StorageBudget) {
+    static LIMITS: std::sync::OnceLock<(filament_exact::Bounds, filament_exact::StorageBudget)> =
+        std::sync::OnceLock::new();
+    LIMITS.get_or_init(test_limits::limits)
+}
+
+fn b() -> &'static filament_exact::Bounds {
+    &limits_cell().0
+}
+
+fn s() -> &'static filament_exact::StorageBudget {
+    &limits_cell().1
+}
+
+fn native() -> NativeJoinBudget {
+    NativeJoinBudget::new(1_000_000, 1 << 30)
+}
+
+fn read_bytes(bytes: &[u8]) -> Result<WireGraph, WireGraphError> {
+    WireGraph::read_package_bytes_accounted(
+        bytes,
+        &native(),
+        IdentityLimits::default(),
+        &Cancel::new(),
+    )
+}
+
+fn plain_structural_value(
+    graph: &WireGraph,
+    value: &serde_json::Value,
+) -> Result<serde_json::Value, WireGraphError> {
+    graph.structural_value_accounted(value, &native(), IdentityLimits::default(), &Cancel::new())
+}
+
+fn plain_document_value(
+    graph: &WireGraph,
+    value: &serde_json::Value,
+) -> Result<serde_json::Value, WireGraphError> {
+    graph.document_value_accounted(value, &native(), IdentityLimits::default(), &Cancel::new())
+}
+
+fn plain_component_key(
+    graph: &WireGraph,
+    package: Option<&str>,
+    key: &serde_json::Value,
+    assumptions: &[usize],
+) -> Result<serde_json::Value, ComponentKeyRefusal> {
+    component_key_structural(
+        graph,
+        package,
+        key,
+        assumptions,
+        &native(),
+        IdentityLimits::default(),
+        &Cancel::new(),
+    )
+}
+
+fn component_key_held_plain(
+    graph: &WireGraph,
+    key: &serde_json::Value,
+    assumptions: &[usize],
+) -> Result<serde_json::Value, WireGraphError> {
+    component_key_held(
+        graph,
+        key,
+        assumptions,
+        &native(),
+        IdentityLimits::default(),
+        &Cancel::new(),
+    )
+}
+
+trait PlainRow {
+    fn plain_document_value_in_row(
+        &self,
+        row: usize,
+        value: &serde_json::Value,
+    ) -> Result<serde_json::Value, WireGraphError>;
+    fn plain_structural_value_in_row(
+        &self,
+        row: usize,
+        value: &serde_json::Value,
+    ) -> Result<serde_json::Value, WireGraphError>;
+}
+
+impl PlainRow for WireGraph {
+    fn plain_document_value_in_row(
+        &self,
+        row: usize,
+        value: &serde_json::Value,
+    ) -> Result<serde_json::Value, WireGraphError> {
+        self.document_value_in_row(
+            row,
+            value,
+            &native(),
+            IdentityLimits::default(),
+            &Cancel::new(),
+        )
+    }
+    fn plain_structural_value_in_row(
+        &self,
+        row: usize,
+        value: &serde_json::Value,
+    ) -> Result<serde_json::Value, WireGraphError> {
+        self.structural_value_in_row(
+            row,
+            value,
+            &native(),
+            IdentityLimits::default(),
+            &Cancel::new(),
+        )
+    }
+}
+
+fn node_key(
+    package: &str,
+    path: Vec<PathSegment>,
+    ordinal: u64,
+) -> Result<NodeKey, filament_exact::Stop> {
+    NodeKey::construct(package.to_owned(), path, ordinal, b(), s())
+}
 
 /// FR-322-AC-280: only a complete nested node identity is structural; a
 /// path segment with incidental identity-like fields remains ordinary
@@ -35,28 +159,28 @@ fn operand_slots_use_the_holding_rows_and_ambiguous_ids_are_refused() {
     assert_eq!(ids[1], ids[2]);
     let row = |index| vec![CheckedOperandEntry::Node(index)];
     let rows = vec![vec![], row(0), row(1)];
-    let graph = WireGraph::with_operand_rows(&ids, &rows).unwrap();
+    let graph = WireGraph::with_operand_rows(&ids, &rows, b(), s()).unwrap();
     assert_eq!(graph.keys(), keys);
-    assert_eq!(graph.key_in_row(1, &ids[1]).unwrap(), keys[1]);
-    assert_eq!(graph.key_in_row(2, &ids[2]).unwrap(), keys[2]);
+    assert_eq!(graph.key_in_row(1, &ids[1], b(), s()).unwrap(), keys[1]);
+    assert_eq!(graph.key_in_row(2, &ids[2], b(), s()).unwrap(), keys[2]);
     assert!(matches!(
-        graph.key(&ids[1]),
+        graph.key(&ids[1], b(), s()),
         Err(WireIdError::OperandSlot { slot: 0 })
     ));
     assert!(matches!(
-        WireGraph::with_operand_rows(&ids, &[vec![], vec![], row(1)]),
+        WireGraph::with_operand_rows(&ids, &[vec![], vec![], row(1)], b(), s()),
         Err(WireIdError::OperandSlot { slot: 0 })
     ));
     assert!(matches!(
-        WireGraph::with_operand_rows(&ids, &[vec![], row(2), row(1)]),
+        WireGraph::with_operand_rows(&ids, &[vec![], row(2), row(1)], b(), s()),
         Err(WireIdError::Cycle { .. })
     ));
     assert_eq!(
-        WireGraph::with_operand_rows(&ids, &[vec![], row(3), row(1)]).unwrap_err(),
+        WireGraph::with_operand_rows(&ids, &[vec![], row(3), row(1)], b(), s()).unwrap_err(),
         WireIdError::IndexOutOfRange { index: 3, len: 3 }
     );
     assert_eq!(
-        WireGraph::with_operand_rows(&ids, &[]).unwrap_err(),
+        WireGraph::with_operand_rows(&ids, &[], b(), s()).unwrap_err(),
         WireIdError::OperandRowCount { nodes: 3, rows: 0 }
     );
 }
@@ -67,7 +191,8 @@ fn index_holder_graph(row: Vec<CheckedOperandEntry>) -> WireGraph {
         path: vec![CheckedNodePathSegment::Name(name.into())],
         ordinal: 0,
     });
-    WireGraph::with_operand_rows(&ids, &[row, vec![]]).expect("two independent graph nodes")
+    WireGraph::with_operand_rows(&ids, &[row, vec![]], b(), s())
+        .expect("two independent graph nodes")
 }
 
 #[trace("IR-FR-038-AC-671")]
@@ -208,7 +333,7 @@ fn a_dependency_document_view_refuses_its_out_of_range_local_position() {
     });
     assert_eq!(
         graph
-            .document_value_in_row(0, &serde_json::to_value(&id).unwrap())
+            .plain_document_value_in_row(0, &serde_json::to_value(&id).unwrap())
             .unwrap(),
         expected
     );
@@ -217,7 +342,7 @@ fn a_dependency_document_view_refuses_its_out_of_range_local_position() {
     assert_eq!(graph.resolved_in_row(0, &id), Err(error.clone()));
     assert_eq!(
         graph
-            .document_value_in_row(0, &serde_json::to_value(&id).unwrap())
+            .plain_document_value_in_row(0, &serde_json::to_value(&id).unwrap())
             .map_err(|found| found.to_string()),
         Err(error.to_string())
     );
@@ -237,7 +362,7 @@ fn several_holder_faults_are_reported_by_node_then_path_position() {
         id(vec![CheckedNodePathSegment::Operand(0)]),
     ];
     assert_eq!(
-        WireGraph::with_operand_rows(&ids, &rows).unwrap_err(),
+        WireGraph::with_operand_rows(&ids, &rows, b(), s()).unwrap_err(),
         WireIdError::IndexOutOfRange { index: 2, len: 2 }
     );
     for (path, expected) in [
@@ -261,7 +386,7 @@ fn several_holder_faults_are_reported_by_node_then_path_position() {
             id(vec![CheckedNodePathSegment::Name("valid".into())]),
         ];
         assert_eq!(
-            WireGraph::with_operand_rows(&ids, &rows).unwrap_err(),
+            WireGraph::with_operand_rows(&ids, &rows, b(), s()).unwrap_err(),
             expected
         );
     }
@@ -280,11 +405,11 @@ fn a_node_held_id_with_an_index_segment_is_not_held_here() {
     ids[2].path.pop();
     ids[2].path.push(CheckedNodePathSegment::Operand(0));
     let row = |index| vec![CheckedOperandEntry::Node(index)];
-    let graph = WireGraph::with_operand_rows(&ids, &[vec![], row(0), row(1)]).unwrap();
+    let graph = WireGraph::with_operand_rows(&ids, &[vec![], row(0), row(1)], b(), s()).unwrap();
     let slot = by_index[1].path.len() - 1;
     assert_eq!(by_index[1].path[slot], CheckedNodePathSegment::Index(0));
     assert_eq!(
-        graph.key_in_row(1, &by_index[1]).unwrap_err(),
+        graph.key_in_row(1, &by_index[1], b(), s()).unwrap_err(),
         WireIdError::NotHeldHere { slot }
     );
 }
@@ -303,8 +428,9 @@ fn package_bytes_without_operand_rows_read_as_a_resolved_graph() {
     });
     let bytes = serde_json::to_vec(&envelope).expect("the package value encodes");
 
-    let from_bytes = WireGraph::read_package_bytes(&bytes).expect("the graph reads from bytes");
-    let from_value = WireGraph::of_package_value(&envelope).expect("the graph reads from value");
+    let from_bytes = read_bytes(&bytes).expect("the graph reads from bytes");
+    let from_value =
+        WireGraph::of_package_value(&envelope, b(), s()).expect("the graph reads from value");
     assert_eq!(from_bytes.keys(), keys);
     assert_eq!(from_bytes.keys(), from_value.keys());
 }
@@ -314,7 +440,7 @@ fn text(value: &str) -> PathSegment {
 }
 
 fn integer() -> NodeKey {
-    NodeKey::new("p", vec![text("scalar_type"), text("integer")], 0).unwrap()
+    node_key("p", vec![text("scalar_type"), text("integer")], 0).unwrap()
 }
 
 fn chain(length: usize) -> Vec<NodeKey> {
@@ -322,7 +448,7 @@ fn chain(length: usize) -> Vec<NodeKey> {
     for _ in 0..length {
         let previous = keys.last().unwrap().clone();
         keys.push(
-            NodeKey::new(
+            node_key(
                 "p",
                 vec![
                     text("expression"),
@@ -368,7 +494,7 @@ fn a_100000_node_chain_round_trips_through_index_segments() {
     let ids = wire_ids(&keys);
     assert_eq!(ids[1].path.last(), Some(&CheckedNodePathSegment::Index(0)));
     assert!(ids.iter().all(|id| index_segments(id).len() <= 1));
-    let graph = WireGraph::new(&ids).unwrap();
+    let graph = WireGraph::new(&ids, b(), s()).unwrap();
     assert_eq!(graph.keys().len(), keys.len());
     // One deep comparison: two independently built chains compare in
     // time linear in their depth.
@@ -376,10 +502,10 @@ fn a_100000_node_chain_round_trips_through_index_segments() {
     let distinct: std::collections::HashSet<_> = graph.keys().iter().collect();
     assert_eq!(distinct.len(), 100_001);
     for (at, key) in graph.keys().iter().enumerate().skip(1) {
-        assert_eq!(
-            key.path().last(),
-            Some(&PathSegment::Node(graph.keys()[at - 1].clone()))
-        );
+        assert!(matches!(
+            RankedNode::segments(key).last(),
+            Some(RankedSegment::Child(child)) if child == &graph.keys()[at - 1]
+        ));
     }
 }
 
@@ -397,7 +523,7 @@ fn an_index_segment_naming_a_later_node_resolves() {
             }
         }
     }
-    let graph = WireGraph::new(&ids).unwrap();
+    let graph = WireGraph::new(&ids, b(), s()).unwrap();
     let mut expected = keys.clone();
     expected.reverse();
     assert_eq!(graph.keys(), expected.as_slice());
@@ -417,15 +543,15 @@ fn out_of_range_and_cyclic_index_segments_are_refused() {
         ordinal: 0,
     };
     assert_eq!(
-        WireGraph::new([&node(4)]).unwrap_err(),
+        WireGraph::new([&node(4)], b(), s()).unwrap_err(),
         WireIdError::IndexOutOfRange { index: 4, len: 1 }
     );
     assert_eq!(
-        WireGraph::new([&node(0)]).unwrap_err(),
+        WireGraph::new([&node(0)], b(), s()).unwrap_err(),
         WireIdError::Cycle { node: 0 }
     );
     assert!(matches!(
-        WireGraph::new([&node(1), &node(0)]).unwrap_err(),
+        WireGraph::new([&node(1), &node(0)], b(), s()).unwrap_err(),
         WireIdError::Cycle { .. }
     ));
 }
@@ -434,7 +560,7 @@ fn out_of_range_and_cyclic_index_segments_are_refused() {
 #[test]
 fn structural_id_round_trips_and_shares_operands() {
     let integer = integer();
-    let pair = NodeKey::new(
+    let pair = node_key(
         "p",
         vec![
             text("composite_type"),
@@ -452,7 +578,7 @@ fn structural_id_round_trips_and_shares_operands() {
         panic!("two operands");
     };
     assert!(Arc::ptr_eq(left, right));
-    assert_eq!(structural_key(&id).unwrap(), pair);
+    assert_eq!(structural_key(&id, b(), s()).unwrap(), pair);
 }
 
 /// FR-322 "Dependency references": a declared id holds only strings.
@@ -476,9 +602,9 @@ fn emitted_identity_inspection_reuses_original_operand_keys() {
     let keys = chain(2_000);
     let ids = StructuralIds::default();
     let id = ids.id(keys.last().unwrap());
-    let rebuilt = ids.key_reader().key(&id).unwrap();
+    let rebuilt = ids.key_reader().key(&id, b(), s()).unwrap();
     assert_eq!(rebuilt, *keys.last().unwrap());
-    let PathSegment::Node(operand) = rebuilt.path().pop().unwrap() else {
+    let Some(RankedSegment::Child(operand)) = RankedNode::segments(&rebuilt).last() else {
         panic!("the chain ends in its operand");
     };
     assert!(
@@ -490,7 +616,7 @@ fn emitted_identity_inspection_reuses_original_operand_keys() {
 #[test]
 fn charged_structural_materialization_preserves_original_ids_and_shared_operands() {
     let keys = chain(2);
-    let key = NodeKey::new(
+    let key = node_key(
         "example/charged-node",
         vec![
             PathSegment::Node(keys[1].clone()),
@@ -503,9 +629,8 @@ fn charged_structural_materialization_preserves_original_ids_and_shared_operands
         source: filament_contract_model::NativeJoinLocusSource::ReachedRow(37),
         form: "fsl_authority_selection",
     };
-    let mut budget = NativeJoinBudget::new(1_000_000, 1_000_000);
-    budget.resume();
-    let actual = try_structural_id(&key, &mut budget, locus).unwrap();
+    let budget = NativeJoinBudget::new(1_000_000, 1_000_000);
+    let actual = try_structural_id(&key, &budget, locus).unwrap();
     assert_eq!(actual, structural_id(&key));
     let (CheckedNodePathSegment::Node(left), CheckedNodePathSegment::Node(right)) =
         (&actual.path[0], &actual.path[1])
@@ -513,35 +638,18 @@ fn charged_structural_materialization_preserves_original_ids_and_shared_operands
         panic!("original operand paths");
     };
     assert!(Arc::ptr_eq(left, right));
-    let total = budget.consumed();
-    let mut exact = NativeJoinBudget::new(total.work, total.storage);
-    exact.resume();
-    assert_eq!(try_structural_id(&key, &mut exact, locus).unwrap(), actual);
-    assert_eq!(exact.consumed(), total);
-    for kind in [NativeJoinChargeKind::Work, NativeJoinChargeKind::Storage] {
-        let mut short = NativeJoinBudget::new(
-            total.work - u64::from(kind == NativeJoinChargeKind::Work),
-            total.storage - u64::from(kind == NativeJoinChargeKind::Storage),
-        );
-        short.resume();
-        let error = try_structural_id(&key, &mut short, locus).unwrap_err();
-        let StructuralIdMaterializationError::Budget(denied) = error else {
-            panic!("the original native ledger denies before materialization");
-        };
-        assert_eq!(denied.kind, kind);
-        assert_eq!(Some(denied), short.first_unpaid());
-        assert_eq!(short.first_unpaid_locus(), Some(locus));
-    }
-    let mut reused = NativeJoinBudget::new(total.work * 2, total.storage * 2 - 1);
-    reused.resume();
-    try_structural_id(&key, &mut reused, locus).unwrap();
-    let prefix = reused.consumed();
+    // A handle cancelled before the call is the caller's stop, unchanged.
+    let (cancelled, storage) = test_limits::limits_cancelled(filament_exact::CancelCause::Deadline);
+    let stopped = NativeJoinBudget::new(1_000_000, 1_000_000).with_execution(&cancelled, &storage);
     assert!(matches!(
-        try_structural_id(&key, &mut reused, locus),
-        Err(StructuralIdMaterializationError::Budget(_))
+        try_structural_id(&key, &stopped, locus),
+        Err(StructuralIdMaterializationError::Stopped {
+            stop: filament_exact::Stop::Cancelled {
+                cause: filament_exact::CancelCause::Deadline
+            },
+            ..
+        })
     ));
-    assert!(reused.consumed().work >= prefix.work);
-    assert!(reused.consumed().storage >= prefix.storage);
 }
 
 fn dependency_id() -> CheckedNodeId {
@@ -587,7 +695,9 @@ fn canonical_entries_separate_local_and_dependency_segments() {
 #[test]
 fn a_dependency_position_has_no_key() {
     assert_eq!(
-        StructuralKeys::default().key(&dependency_id()).unwrap_err(),
+        StructuralKeys::default()
+            .key(&dependency_id(), b(), s())
+            .unwrap_err(),
         WireIdError::DependencyPosition {
             package: "test/producer".to_owned(),
             node: 7,
@@ -602,21 +712,21 @@ fn the_structural_key_accepts_names_and_nodes_only() {
     let keys = chain(1);
     let ids = wire_ids(&keys);
     let structural = structural_id(&keys[1]);
-    assert_eq!(structural_key(&structural).unwrap(), keys[1]);
+    assert_eq!(structural_key(&structural, b(), s()).unwrap(), keys[1]);
     // The document-held form of the same node holds an index segment.
     assert_eq!(
-        structural_key(&ids[1]).unwrap_err(),
+        structural_key(&ids[1], b(), s()).unwrap_err(),
         WireIdError::NoGraph { index: 0 }
     );
     let mut operand = ids[1].clone();
     operand.path.pop();
     operand.path.push(CheckedNodePathSegment::Operand(3));
     assert_eq!(
-        structural_key(&operand).unwrap_err(),
+        structural_key(&operand, b(), s()).unwrap_err(),
         WireIdError::OperandSlot { slot: 3 }
     );
     assert!(matches!(
-        structural_key(&dependency_id()),
+        structural_key(&dependency_id(), b(), s()),
         Err(WireIdError::DependencyPosition { node: 7, .. })
     ));
 }
@@ -626,12 +736,12 @@ fn the_structural_key_accepts_names_and_nodes_only() {
 #[test]
 fn the_document_view_keeps_a_dependency_position_inline() {
     let ids = wire_ids(&chain(1));
-    let graph = WireGraph::new(&ids).unwrap();
+    let graph = WireGraph::new(&ids, b(), s()).unwrap();
     let held = serde_json::to_value(dependency_id()).unwrap();
     let value = serde_json::json!({"clause": held.clone()});
-    assert_eq!(graph.document_value_in_row(0, &value).unwrap(), value);
+    assert_eq!(graph.plain_document_value_in_row(0, &value).unwrap(), value);
     // The structural view has no key for it.
-    assert!(graph.structural_value_in_row(0, &value).is_err());
+    assert!(graph.plain_structural_value_in_row(0, &value).is_err());
 }
 
 /// The graph of FSpec's `positive-dependency-library.json`
@@ -641,7 +751,7 @@ fn library_graph() -> WireGraph {
         filament_specification::published_files("proposals/checked-package-v2/fixtures/")
             .find(|(path, _)| path.ends_with("positive-dependency-library.json"))
             .expect("the published library fixture");
-    WireGraph::read_package_bytes(bytes).expect("the library's graph")
+    read_bytes(bytes).expect("the library's graph")
 }
 
 const LIBRARY: &str = "test/predicates";
@@ -664,11 +774,12 @@ fn library_key(index: u64, identity: &str) -> serde_json::Value {
 fn a_component_key_resolves_in_the_component_graph() {
     let graph = library_graph();
     let held = library_key(6, "test/predicates using m");
-    let structural = component_key_structural(&graph, Some(LIBRARY), &held, &[]).expect("resolves");
-    let node = fsl_foundation::node_wire::node_key_to_json(&graph.keys()[8]).expect("json");
+    let structural = plain_component_key(&graph, Some(LIBRARY), &held, &[]).expect("resolves");
+    let node =
+        fsl_foundation::node_wire::node_key_to_json(&graph.keys()[8], b(), s()).expect("json");
     assert_eq!(structural["claim"]["node"], node);
     assert_eq!(
-        component_key_held(&graph, &structural, &[]).expect("held"),
+        component_key_held_plain(&graph, &structural, &[]).expect("held"),
         held
     );
 }
@@ -681,12 +792,15 @@ fn an_interface_id_resolves_in_the_component_graph() {
     let graph = library_graph();
     let held = serde_json::json!({"package": LIBRARY, "ordinal": 0,
         "path": ["composite_type", "reference", {"node": 14}]});
-    let structural = graph.structural_value(&held).expect("resolves");
+    let structural = plain_structural_value(&graph, &held).expect("resolves");
     assert_eq!(
         structural,
-        fsl_foundation::node_wire::node_key_to_json(&graph.keys()[15]).expect("json")
+        fsl_foundation::node_wire::node_key_to_json(&graph.keys()[15], b(), s()).expect("json")
     );
-    assert_eq!(graph.document_value(&structural).expect("held"), held);
+    assert_eq!(
+        plain_document_value(&graph, &structural).expect("held"),
+        held
+    );
 }
 
 /// FR-322-AC-520 (NI-27): an index not below the library's 19 nodes is
@@ -695,7 +809,7 @@ fn an_interface_id_resolves_in_the_component_graph() {
 #[test]
 fn a_component_key_index_out_of_range_names_its_member() {
     let held = library_key(19, "test/predicates using m");
-    let refusal = component_key_structural(&library_graph(), Some(LIBRARY), &held, &[]);
+    let refusal = plain_component_key(&library_graph(), Some(LIBRARY), &held, &[]);
     assert!(
         matches!(
             &refusal,
@@ -715,11 +829,11 @@ fn a_component_key_of_another_package_is_refused_before_the_range_check() {
     let graph = library_graph();
     let foreign = library_key(19, "other using m");
     assert!(matches!(
-        component_key_structural(&graph, Some(LIBRARY), &foreign, &[]),
+        plain_component_key(&graph, Some(LIBRARY), &foreign, &[]),
         Err(ComponentKeyRefusal::Package)
     ));
     assert!(matches!(
-        component_key_structural(
+        plain_component_key(
             &graph,
             None,
             &library_key(6, "test/predicates using m"),
@@ -749,7 +863,7 @@ fn a_component_key_without_a_subject_identity_is_read_by_its_component_package()
     let mut foreign = own.clone();
     foreign["component_package"] = serde_json::json!("other");
     assert!(matches!(
-        component_key_structural(&graph, Some(LIBRARY), &foreign, &[]),
+        plain_component_key(&graph, Some(LIBRARY), &foreign, &[]),
         Err(ComponentKeyRefusal::Package)
     ));
     let mut unnamed = own.clone();
@@ -778,11 +892,11 @@ fn the_first_out_of_range_segment_is_in_canonical_order() {
     );
 }
 
-/// Structural conversion pays only newly materialized descendants, keeps
-/// exact finite limits and preserves the original first unpaid charge.
+/// Structural conversion converts a shared descendant once and keeps the
+/// caller's stop and the original structural refusals.
 #[ix_trace_rs::trace("TC-1081", "FR-251-AC-49")]
 #[test]
-fn structural_key_materialization_preserves_paid_cache_and_exact_bounds() {
+fn structural_key_materialization_converts_shared_descendants_once() {
     let child = Arc::new(CheckedNodeId {
         package: "owner".into(),
         path: vec![CheckedNodePathSegment::Name("child".into())],
@@ -801,8 +915,8 @@ fn structural_key_materialization_preserves_paid_cache_and_exact_bounds() {
         source: filament_contract_model::NativeJoinLocusSource::Package,
         form: "composition_slot_key",
     };
-    let child_key = NodeKey::new("owner", vec![text("child")], 0).expect("independent child key");
-    let expected = NodeKey::new(
+    let child_key = node_key("owner", vec![text("child")], 0).expect("independent child key");
+    let expected = node_key(
         "owner",
         vec![
             text("root"),
@@ -813,71 +927,45 @@ fn structural_key_materialization_preserves_paid_cache_and_exact_bounds() {
     )
     .expect("independent root key");
     assert_eq!(
-        StructuralKeys::default().key(&root).expect("legacy key"),
+        StructuralKeys::default().key(&root, b(), s()).expect("key"),
         expected
     );
     let mut keys = StructuralKeys::default();
-    let mut budget = NativeJoinBudget::new(1_000_000, 1_000_000);
+    let budget = NativeJoinBudget::new(1_000_000, 1_000_000);
     assert_eq!(
-        keys.try_key(&root, &mut budget, locus).expect("paid key"),
+        keys.try_key(&root, &budget, locus).expect("paid key"),
         expected
     );
-    let first = budget.consumed();
-    assert!(first.work > 0 && first.storage > 0);
     assert_eq!(
         keys.by_operand.len(),
         1,
         "the shared descendant is converted once"
     );
     assert_eq!(
-        keys.try_key(&root, &mut budget, locus)
+        keys.try_key(&root, &budget, locus)
             .expect("paid cached key"),
         expected
     );
-    let second = budget.consumed();
-    assert!(second.work - first.work < first.work);
-    assert!(second.storage - first.storage < first.storage);
     assert_eq!(keys.by_operand.len(), 1);
-    let mut exact = NativeJoinBudget::new(first.work, first.storage);
-    assert_eq!(
-        StructuralKeys::default()
-            .try_key(&root, &mut exact, locus)
-            .expect("exact allowance"),
-        expected
-    );
-    assert_eq!(exact.consumed(), first);
-    for (work, storage, kind) in [
-        (first.work - 1, 1_000_000, NativeJoinChargeKind::Work),
-        (1_000_000, first.storage - 1, NativeJoinChargeKind::Storage),
-    ] {
-        let mut budget = NativeJoinBudget::new(work, storage);
-        let mut keys = StructuralKeys::default();
-        let error = keys
-            .try_key(&root, &mut budget, locus)
-            .expect_err("one unpaid unit");
-        let StructuralKeyMaterializationError::Budget {
-            denied,
-            configured_bound,
-            locus: original,
-        } = error
-        else {
-            panic!("the native denial remains typed");
-        };
-        assert_eq!(denied.kind, kind);
-        assert_eq!(Some(denied), budget.first_unpaid());
-        assert_eq!(
-            configured_bound,
-            match kind {
-                NativeJoinChargeKind::Work => work,
-                NativeJoinChargeKind::Storage => storage,
-            }
-        );
-        assert_eq!(original, Some(locus));
-        let consumed = budget.consumed();
-        assert!(matches!(keys.try_key(&root, &mut budget, locus),
-            Err(StructuralKeyMaterializationError::Budget { denied: repeated, .. }) if repeated == denied));
-        assert_eq!(budget.consumed(), consumed);
-    }
+    let empty = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
+    let unfunded = NativeJoinBudget::new(1_000_000, 1_000_000).with_execution(b(), &empty);
+    assert!(matches!(
+        StructuralKeys::default().try_key(&root, &unfunded, locus),
+        Err(StructuralKeyMaterializationError::Stopped {
+            stop: filament_exact::Stop::Physical(_),
+            ..
+        })
+    ));
+    assert_eq!(empty.live(), 0);
+    let (cancelled, storage) = test_limits::limits_cancelled(filament_exact::CancelCause::Deadline);
+    let stopped = NativeJoinBudget::new(1_000_000, 1_000_000).with_execution(&cancelled, &storage);
+    assert!(matches!(
+        StructuralKeys::default().try_key(&root, &stopped, locus),
+        Err(StructuralKeyMaterializationError::Stopped {
+            stop: filament_exact::Stop::Cancelled { .. },
+            ..
+        })
+    ));
     let malformed = CheckedNodeId {
         package: "owner".into(),
         path: vec![CheckedNodePathSegment::Index(2)],
@@ -886,7 +974,7 @@ fn structural_key_materialization_preserves_paid_cache_and_exact_bounds() {
     assert!(matches!(
         StructuralKeys::default().try_key(
             &malformed,
-            &mut NativeJoinBudget::new(1_000_000, 1_000_000),
+            &NativeJoinBudget::new(1_000_000, 1_000_000),
             locus
         ),
         Err(StructuralKeyMaterializationError::Wire(

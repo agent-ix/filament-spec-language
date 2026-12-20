@@ -12,25 +12,27 @@
 //! before, because the recurrence is monotone: so "that no smaller value
 //! satisfies it" is the chain check, not a second search.
 
-use filament_exact::{Cancel, CancelCause, Identifier, Integer, Rational};
+
+use filament_exact::{Identifier, Integer, IntegerArithmetic, Rational, RationalArithmetic, Stop};
+use fsl_eval::context::EvalContext;
+use fsl_foundation::stop_record::{NotAStop, StopRecord};
 use ix_trace_rs::implements;
-use num_bigint::BigInt;
-use num_integer::Integer as NumInteger;
 
 use crate::certificate::closed_form::task_set::{
     analysed, analysis, bound, by_priority, higher_priority, ArrivalInterval, ClosedFormTask,
     ScheduleSubject, WcetBudgets,
 };
+use crate::certificate::exact_ops::{self, Route};
+use filament_checked::model::task::Criticality;
 use fsl_replay_base::proof_result::claim_forms::ClosedFormAnalysis;
 use fsl_replay_base::proof_result::closed_form_outcome::{
     AmcEvidence, ClosedFormEvidence, ClosedFormOutcome, DemandWitness, HighModeMiss, MissEvidence,
     TaskFixpoint,
 };
-use filament_checked::model::task::Criticality;
 
 /// Why the checker disagrees with an outcome (FR-248): the first stated
 /// fact that recomputation does not reproduce.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum ClosedFormDisagreement {
     /// The outcome's evidence is of another analysis than the claim names.
     Shape,
@@ -110,25 +112,31 @@ pub enum ClosedFormDisagreement {
 }
 
 /// The checker's answer on an outcome (FR-248).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum ClosedFormCheck {
     /// Recomputation reproduces the outcome. A [`ClosedFormOutcome::Stopped`]
     /// holds no evidence and agrees trivially.
     Agrees,
     /// Recomputation does not reproduce the outcome.
     Disagrees(ClosedFormDisagreement),
-    /// The caller cancelled the check.
-    Cancelled(CancelCause),
+    /// The route stopped the check (cancel, deadline or a bound); it
+    /// establishes nothing about the outcome.
+    Stopped(Box<StopRecord>),
+    /// The kernel ended the recomputation on a semantic refusal or a
+    /// physical allocation or capacity failure, which has no stop record;
+    /// it establishes nothing about the outcome.
+    Kernel(Stop),
 }
 
 enum Halt {
-    Disagree(ClosedFormDisagreement),
-    Cancelled(CancelCause),
+    Disagree(Box<ClosedFormDisagreement>),
+    Stopped(Box<StopRecord>),
+    Kernel(Stop),
 }
 
 impl From<ClosedFormDisagreement> for Halt {
     fn from(disagreement: ClosedFormDisagreement) -> Self {
-        Self::Disagree(disagreement)
+        Self::Disagree(Box::new(disagreement))
     }
 }
 
@@ -141,30 +149,35 @@ type Checked<T> = Result<T, Halt>;
 pub(crate) fn recompute(
     subject: &ScheduleSubject,
     outcome: &ClosedFormOutcome,
-    cancel: &Cancel,
+    exec: &EvalContext<'_>,
 ) -> ClosedFormCheck {
-    match verify(subject, outcome, cancel) {
+    match verify(subject, outcome, exec) {
         Ok(()) => ClosedFormCheck::Agrees,
-        Err(Halt::Disagree(disagreement)) => ClosedFormCheck::Disagrees(disagreement),
-        Err(Halt::Cancelled(cause)) => ClosedFormCheck::Cancelled(cause),
+        Err(Halt::Disagree(disagreement)) => ClosedFormCheck::Disagrees(*disagreement),
+        Err(Halt::Stopped(record)) => ClosedFormCheck::Stopped(record),
+        Err(Halt::Kernel(stop)) => ClosedFormCheck::Kernel(stop),
     }
 }
 
-fn verify(subject: &ScheduleSubject, outcome: &ClosedFormOutcome, cancel: &Cancel) -> Checked<()> {
+fn verify(
+    subject: &ScheduleSubject,
+    outcome: &ClosedFormOutcome,
+    exec: &EvalContext<'_>,
+) -> Checked<()> {
     let analysis = analysis(subject);
     match (outcome, analysis) {
         (ClosedFormOutcome::Stopped(..) | ClosedFormOutcome::StoppedShared(..), _) => Ok(()),
         (
             ClosedFormOutcome::Schedulable(ClosedFormEvidence::FixedPoints(listed)),
             ClosedFormAnalysis::FixedPriorityRta,
-        ) => fixpoints(subject, listed, Mode::Plain, &[], cancel).map(|_| ()),
+        ) => fixpoints(subject, listed, Mode::Plain, &[], exec).map(|_| ()),
         (
             ClosedFormOutcome::Schedulable(ClosedFormEvidence::Demand {
                 busy_period,
                 qpa_sequence,
             }),
             ClosedFormAnalysis::EdfQpa,
-        ) => demand(subject, busy_period, qpa_sequence, cancel),
+        ) => demand(subject, busy_period, qpa_sequence, exec),
         (
             ClosedFormOutcome::Schedulable(ClosedFormEvidence::Amc(AmcEvidence {
                 low,
@@ -172,7 +185,7 @@ fn verify(subject: &ScheduleSubject, outcome: &ClosedFormOutcome, cancel: &Cance
                 failing: None,
             })),
             ClosedFormAnalysis::AmcRtb,
-        ) => amc(subject, low, high, None, cancel),
+        ) => amc(subject, low, high, None, exec),
         (
             ClosedFormOutcome::SufficientTestFailed(ClosedFormEvidence::Amc(AmcEvidence {
                 low,
@@ -180,7 +193,7 @@ fn verify(subject: &ScheduleSubject, outcome: &ClosedFormOutcome, cancel: &Cance
                 failing: Some(failing),
             })),
             ClosedFormAnalysis::AmcRtb,
-        ) => amc(subject, low, high, Some(failing), cancel),
+        ) => amc(subject, low, high, Some(failing), exec),
         (
             ClosedFormOutcome::Miss(MissEvidence::FixedPriority {
                 task,
@@ -188,13 +201,13 @@ fn verify(subject: &ScheduleSubject, outcome: &ClosedFormOutcome, cancel: &Cance
                 iterates,
             }),
             ClosedFormAnalysis::FixedPriorityRta | ClosedFormAnalysis::AmcRtb,
-        ) => fixed_priority_miss(subject, task, *job, iterates, cancel),
+        ) => fixed_priority_miss(subject, task, *job, iterates, exec),
         (
             ClosedFormOutcome::Miss(MissEvidence::Utilization(stated)),
             ClosedFormAnalysis::EdfQpa,
         ) => {
-            let actual = utilization(subject);
-            if actual == *stated && actual > int(1) {
+            let actual = utilization(subject, exec)?;
+            if actual == *stated && greater(&actual, &int(1, exec)?, exec)? {
                 Ok(())
             } else {
                 Err(ClosedFormDisagreement::Utilization.into())
@@ -204,10 +217,13 @@ fn verify(subject: &ScheduleSubject, outcome: &ClosedFormOutcome, cancel: &Cance
             ClosedFormOutcome::Miss(MissEvidence::Edf(DemandWitness { t, demand })),
             ClosedFormAnalysis::EdfQpa,
         ) => {
-            if demand_bound(subject, t) == *demand && *demand > *t && *t > int(0) {
+            if demand_bound(subject, t, exec)? == *demand
+                && greater(demand, t, exec)?
+                && greater(t, &int(0, exec)?, exec)?
+            {
                 Ok(())
             } else {
-                Err(ClosedFormDisagreement::Demand { t: t.clone() }.into())
+                Err(ClosedFormDisagreement::Demand { t: copy(t, exec)? }.into())
             }
         }
         (
@@ -219,38 +235,81 @@ fn verify(subject: &ScheduleSubject, outcome: &ClosedFormOutcome, cancel: &Cance
     }
 }
 
-fn poll(cancel: &Cancel) -> Checked<()> {
-    if cancel.poll() {
-        if let Some(cause) = cancel.cause() {
-            return Err(Halt::Cancelled(cause));
-        }
+fn poll(exec: &EvalContext<'_>) -> Checked<()> {
+    exec.poll().map_err(Halt::Stopped)
+}
+
+/// A kernel stop, carried unchanged: as the route's stop record when it has
+/// one, else as the stop itself.
+fn halt(exec: &EvalContext<'_>, stop: Stop) -> Halt {
+    match exec.route().stop_record(stop) {
+        Ok(record) => Halt::Stopped(record),
+        Err(NotAStop(stop)) => Halt::Kernel(stop),
     }
-    Ok(())
 }
 
-fn int(value: u64) -> Rational {
-    Rational::from_integer(Integer::from(value))
+/// `result`, its stop carried as a [`Halt`].
+fn kernel<T>(exec: &EvalContext<'_>, result: Result<T, Stop>) -> Checked<T> {
+    result.map_err(|stop| halt(exec, stop))
 }
 
-fn from_big(value: BigInt) -> Rational {
-    Rational::from_integer(Integer::from_big(value))
+fn int(value: u64, exec: &EvalContext<'_>) -> Checked<Rational> {
+    kernel(exec, exact_ops::whole(&Integer::from(value), exec))
 }
 
-/// Integer division shared by exact production arithmetic and the bounded
-/// machine-integer Kani model.
+fn add(left: &Rational, right: &Rational, exec: &EvalContext<'_>) -> Checked<Rational> {
+    kernel(exec, exact_ops::rational(RationalArithmetic::Add(left, right), exec))
+}
+
+fn sub(left: &Rational, right: &Rational, exec: &EvalContext<'_>) -> Checked<Rational> {
+    kernel(
+        exec,
+        exact_ops::rational(RationalArithmetic::Subtract(left, right), exec),
+    )
+}
+
+fn mul(left: &Rational, right: &Rational, exec: &EvalContext<'_>) -> Checked<Rational> {
+    kernel(
+        exec,
+        exact_ops::rational(RationalArithmetic::Multiply(left, right), exec),
+    )
+}
+
+fn copy(value: &Rational, exec: &EvalContext<'_>) -> Checked<Rational> {
+    kernel(exec, exact_ops::copy_rational(value, exec))
+}
+
+/// Whether `left > right`.
+fn greater(left: &Rational, right: &Rational, exec: &EvalContext<'_>) -> Checked<bool> {
+    Ok(kernel(exec, exact_ops::order(left, right, exec))?.is_gt())
+}
+
+/// Whether `left < right`.
+fn less(left: &Rational, right: &Rational, exec: &EvalContext<'_>) -> Checked<bool> {
+    Ok(kernel(exec, exact_ops::order(left, right, exec))?.is_lt())
+}
+
+fn ceil(value: &Rational, exec: &EvalContext<'_>) -> Checked<Rational> {
+    kernel(exec, ceil_of(value, exec))
+}
+
+fn floor(value: &Rational, exec: &EvalContext<'_>) -> Checked<Rational> {
+    kernel(exec, floor_of(value, exec))
+}
+
+fn ratio_or_zero(
+    numerator: &Rational,
+    denominator: &Rational,
+    exec: &EvalContext<'_>,
+) -> Checked<Rational> {
+    kernel(exec, ratio_or_zero_of(numerator, denominator, exec))
+}
+
+/// Integer division of the bounded machine-integer Kani model.
+#[cfg(kani)]
 trait PositiveDivision: Sized {
     fn floor_by_positive(&self, denominator: &Self) -> Self;
     fn ceil_by_positive(&self, denominator: &Self) -> Self;
-}
-
-impl PositiveDivision for BigInt {
-    fn floor_by_positive(&self, denominator: &Self) -> Self {
-        self.div_floor(denominator)
-    }
-
-    fn ceil_by_positive(&self, denominator: &Self) -> Self {
-        self.div_ceil(denominator)
-    }
 }
 
 #[cfg(kani)]
@@ -271,28 +330,46 @@ impl PositiveDivision for i64 {
 /// The least integer at or above `value`; a rational's denominator is
 /// positive.
 #[implements("FR-247-AC-1", "FR-247-AC-2", "FR-247-AC-3")]
-fn ceil(value: &Rational) -> Rational {
-    from_big(
-        value
-            .numerator()
-            .as_big()
-            .ceil_by_positive(value.denominator().as_big()),
-    )
+fn ceil_of(value: &Rational, route: &(impl Route + ?Sized)) -> Result<Rational, Stop> {
+    let (quotient, remainder) =
+        exact_ops::floor_div_mod(value.numerator(), value.denominator(), route)?;
+    if remainder.is_zero() {
+        exact_ops::whole(&quotient, route)
+    } else {
+        let above = exact_ops::integer(IntegerArithmetic::Add(&quotient, &Integer::one()), route)?;
+        exact_ops::whole(&above, route)
+    }
 }
 
 /// The greatest integer at or below `value`.
 #[implements("FR-247-AC-1", "FR-247-AC-2", "FR-247-AC-3")]
-fn floor(value: &Rational) -> Rational {
-    from_big(
-        value
-            .numerator()
-            .as_big()
-            .floor_by_positive(value.denominator().as_big()),
-    )
+fn floor_of(value: &Rational, route: &(impl Route + ?Sized)) -> Result<Rational, Stop> {
+    let (quotient, _) = exact_ops::floor_div_mod(value.numerator(), value.denominator(), route)?;
+    exact_ops::whole(&quotient, route)
 }
 
-fn ratio(numerator: &Rational, denominator: &Rational) -> Option<Rational> {
-    numerator.div(denominator)
+/// `numerator / denominator`, or `None` for a zero denominator.
+fn ratio_of(
+    numerator: &Rational,
+    denominator: &Rational,
+    route: &(impl Route + ?Sized),
+) -> Result<Option<Rational>, Stop> {
+    if denominator.numerator().is_zero() {
+        return Ok(None);
+    }
+    exact_ops::rational(RationalArithmetic::Divide(numerator, denominator), route).map(Some)
+}
+
+/// A period is positive by admission, so the division always has a value.
+fn ratio_or_zero_of(
+    numerator: &Rational,
+    denominator: &Rational,
+    route: &(impl Route + ?Sized),
+) -> Result<Rational, Stop> {
+    match ratio_of(numerator, denominator, route)? {
+        Some(ratio) => Ok(ratio),
+        None => exact_ops::whole(&Integer::zero(), route),
+    }
 }
 
 /// How a task's recurrence is built (ADR-026 RT-4, RT-6).
@@ -321,73 +398,103 @@ struct Recurrence<'a> {
 
 impl Recurrence<'_> {
     #[implements("FR-247-AC-1", "FR-247-AC-2", "FR-247-AC-3")]
-    fn step(&self, window: &Rational) -> Rational {
-        recurrence_step(
-            &self.base,
-            window,
-            self.varying
-                .iter()
-                .map(|term| (term.jitter, term.period, term.budget)),
+    fn step(&self, window: &Rational, exec: &EvalContext<'_>) -> Checked<Rational> {
+        kernel(
+            exec,
+            recurrence_step(
+                &self.base,
+                window,
+                self.varying
+                    .iter()
+                    .map(|term| (term.jitter, term.period, term.budget)),
+                exec,
+            ),
         )
     }
 }
 
-/// A period is positive by admission, so the division always has a value.
-fn ratio_or_zero(numerator: &Rational, denominator: &Rational) -> Rational {
-    ratio(numerator, denominator).unwrap_or_else(|| int(0))
-}
-
-trait RecurrenceTerm: Clone {
-    fn add(&self, other: &Self) -> Self;
-    fn ceil_ratio(&self, denominator: &Self) -> Self;
-    fn mul(&self, other: &Self) -> Self;
+/// The arithmetic of a recurrence step, each operation admitted against the
+/// caller's route: exact rationals for the checker, a machine integer only
+/// in the Kani harnesses.
+trait RecurrenceTerm: Sized {
+    fn add(&self, other: &Self, route: &(impl Route + ?Sized)) -> Result<Self, Stop>;
+    fn ceil_ratio(&self, denominator: &Self, route: &(impl Route + ?Sized))
+        -> Result<Self, Stop>;
+    fn mul(&self, other: &Self, route: &(impl Route + ?Sized)) -> Result<Self, Stop>;
+    fn copy(&self, route: &(impl Route + ?Sized)) -> Result<Self, Stop>;
 
     #[implements("FR-247-AC-1", "FR-247-AC-2", "FR-247-AC-3")]
-    fn term(window: &Self, jitter: &Self, period: &Self, budget: &Self) -> Self {
-        window.add(jitter).ceil_ratio(period).mul(budget)
+    fn term(
+        window: &Self,
+        jitter: &Self,
+        period: &Self,
+        budget: &Self,
+        route: &(impl Route + ?Sized),
+    ) -> Result<Self, Stop> {
+        window
+            .add(jitter, route)?
+            .ceil_ratio(period, route)?
+            .mul(budget, route)
     }
 }
 
 impl RecurrenceTerm for Rational {
-    fn add(&self, other: &Self) -> Self {
-        Rational::add(self, other)
+    fn add(&self, other: &Self, route: &(impl Route + ?Sized)) -> Result<Self, Stop> {
+        exact_ops::rational(RationalArithmetic::Add(self, other), route)
     }
 
-    fn ceil_ratio(&self, denominator: &Self) -> Self {
-        ceil(&ratio_or_zero(self, denominator))
+    fn ceil_ratio(
+        &self,
+        denominator: &Self,
+        route: &(impl Route + ?Sized),
+    ) -> Result<Self, Stop> {
+        ceil_of(&ratio_or_zero_of(self, denominator, route)?, route)
     }
 
-    fn mul(&self, other: &Self) -> Self {
-        Rational::mul(self, other)
+    fn mul(&self, other: &Self, route: &(impl Route + ?Sized)) -> Result<Self, Stop> {
+        exact_ops::rational(RationalArithmetic::Multiply(self, other), route)
+    }
+
+    fn copy(&self, route: &(impl Route + ?Sized)) -> Result<Self, Stop> {
+        exact_ops::copy_rational(self, route)
     }
 }
 
 #[cfg(kani)]
 impl RecurrenceTerm for i64 {
-    fn add(&self, other: &Self) -> Self {
-        self + other
+    fn add(&self, other: &Self, _: &(impl Route + ?Sized)) -> Result<Self, Stop> {
+        Ok(self + other)
     }
 
-    fn ceil_ratio(&self, denominator: &Self) -> Self {
-        self.ceil_by_positive(denominator)
+    fn ceil_ratio(&self, denominator: &Self, _: &(impl Route + ?Sized)) -> Result<Self, Stop> {
+        Ok(self.ceil_by_positive(denominator))
     }
 
-    fn mul(&self, other: &Self) -> Self {
-        self * other
+    fn mul(&self, other: &Self, _: &(impl Route + ?Sized)) -> Result<Self, Stop> {
+        Ok(self * other)
+    }
+
+    fn copy(&self, _: &(impl Route + ?Sized)) -> Result<Self, Stop> {
+        Ok(*self)
     }
 }
 
 #[implements("FR-247-AC-1", "FR-247-AC-2", "FR-247-AC-3")]
-fn recurrence_step<'a, W, I>(base: &W, window: &W, terms: I) -> W
+fn recurrence_step<'a, W, I>(
+    base: &W,
+    window: &W,
+    terms: I,
+    route: &(impl Route + ?Sized),
+) -> Result<W, Stop>
 where
     W: RecurrenceTerm + 'a,
     I: IntoIterator<Item = (&'a W, &'a W, &'a W)>,
 {
-    terms
-        .into_iter()
-        .fold(base.clone(), |sum, (jitter, period, budget)| {
-            sum.add(&W::term(window, jitter, period, budget))
-        })
+    let mut sum = base.copy(route)?;
+    for (jitter, period, budget) in terms {
+        sum = sum.add(&W::term(window, jitter, period, budget, route)?, route)?;
+    }
+    Ok(sum)
 }
 
 /// The recurrence for job `job` of `task`. `lows` holds each task's
@@ -398,12 +505,14 @@ fn recurrence<'a>(
     job: u64,
     mode: Mode,
     lows: &[(Identifier, Rational)],
-) -> Recurrence<'a> {
+    exec: &EvalContext<'_>,
+) -> Checked<Recurrence<'a>> {
     let own = match mode {
         Mode::Plain | Mode::High => task.wcet.hi(),
         Mode::Low => task.wcet.lo(),
     };
-    let mut base = int(job).add(&int(1)).mul(own).add(&task.blocking);
+    let jobs = add(&int(job, exec)?, &int(1, exec)?, exec)?;
+    let mut base = add(&mul(&jobs, own, exec)?, &task.blocking, exec)?;
     let mut varying = Vec::new();
     for other in higher_priority(subject, task) {
         let term = |budget| Interferer {
@@ -411,38 +520,47 @@ fn recurrence<'a>(
             jitter: &other.jitter,
             budget,
         };
-        match (mode, other.criticality) {
-            (Mode::Plain, _) => varying.push(term(other.wcet.hi())),
-            (Mode::Low, _) => varying.push(term(other.wcet.lo())),
-            (Mode::High, Criticality::Hi) => varying.push(term(other.wcet.hi())),
+        let budget = match (mode, other.criticality) {
+            (Mode::Plain, _) | (Mode::High, Criticality::Hi) => other.wcet.hi(),
+            (Mode::Low, _) => other.wcet.lo(),
             (Mode::High, Criticality::Lo) => {
-                let low = lows
-                    .iter()
-                    .find(|(name, _)| *name == task.name)
-                    .map_or_else(|| int(0), |(_, response)| response.clone());
-                let count = ceil(&ratio_or_zero(
-                    &low.add(&other.jitter),
-                    other.arrival.interval(),
-                ));
-                base = base.add(&count.mul(other.wcet.lo()));
+                let low = match lows.iter().find(|(name, _)| *name == task.name) {
+                    Some((_, response)) => copy(response, exec)?,
+                    None => int(0, exec)?,
+                };
+                let count = ceil(
+                    &ratio_or_zero(
+                        &add(&low, &other.jitter, exec)?,
+                        other.arrival.interval(),
+                        exec,
+                    )?,
+                    exec,
+                )?;
+                base = add(&base, &mul(&count, other.wcet.lo(), exec)?, exec)?;
+                continue;
             }
-        }
+        };
+        kernel(exec, exact_ops::growth(&mut varying, 1, exec))?;
+        varying.push(term(budget));
     }
-    Recurrence { base, varying }
+    Ok(Recurrence { base, varying })
 }
 
 /// `J_i - q * T_i`, which turns a job's iterate into its response time.
-fn shift(task: &ClosedFormTask, job: u64) -> Rational {
-    task.jitter.sub(&int(job).mul(task.arrival.interval()))
+fn shift(task: &ClosedFormTask, job: u64, exec: &EvalContext<'_>) -> Checked<Rational> {
+    let jobs = mul(&int(job, exec)?, task.arrival.interval(), exec)?;
+    sub(&task.jitter, &jobs, exec)
 }
 
 /// The time the job after `job` is released, relative to the critical
 /// instant: the busy period stays open while `job` completes after it.
-fn next_release(task: &ClosedFormTask, job: u64) -> Rational {
-    int(job)
-        .add(&int(1))
-        .mul(task.arrival.interval())
-        .sub(&task.jitter)
+fn next_release(task: &ClosedFormTask, job: u64, exec: &EvalContext<'_>) -> Checked<Rational> {
+    let jobs = add(&int(job, exec)?, &int(1, exec)?, exec)?;
+    sub(
+        &mul(&jobs, task.arrival.interval(), exec)?,
+        &task.jitter,
+        exec,
+    )
 }
 
 /// Check each listed task's jobs against its recurrence. Returns each
@@ -452,7 +570,7 @@ fn fixpoints(
     listed: &[TaskFixpoint],
     mode: Mode,
     lows: &[(Identifier, Rational)],
-    cancel: &Cancel,
+    exec: &EvalContext<'_>,
 ) -> Checked<Vec<(Identifier, Rational)>> {
     let expected = match mode {
         Mode::Plain => analysed(subject),
@@ -463,16 +581,16 @@ fn fixpoints(
             .collect(),
     };
     covers(&expected, listed, true)?;
-    listed
-        .iter()
-        .map(|entry| {
-            let task = expected
-                .iter()
-                .find(|task| task.name == entry.task)
-                .ok_or_else(|| coverage(&entry.task))?;
-            job_fixpoints(subject, task, entry, mode, lows, cancel)
-        })
-        .collect()
+    let mut found = Vec::new();
+    kernel(exec, exact_ops::growth(&mut found, listed.len(), exec))?;
+    for entry in listed {
+        let task = expected
+            .iter()
+            .find(|task| task.name == entry.task)
+            .ok_or_else(|| coverage(&entry.task))?;
+        found.push(job_fixpoints(subject, task, entry, mode, lows, exec)?);
+    }
+    Ok(found)
 }
 
 fn coverage(task: &Identifier) -> Halt {
@@ -506,7 +624,7 @@ fn job_fixpoints(
     entry: &TaskFixpoint,
     mode: Mode,
     lows: &[(Identifier, Rational)],
-    cancel: &Cancel,
+    exec: &EvalContext<'_>,
 ) -> Checked<(Identifier, Rational)> {
     let bound = bound(subject, task);
     let fault = |job: u64| ClosedFormDisagreement::NotFixpoint {
@@ -515,23 +633,24 @@ fn job_fixpoints(
     };
     let mut first = None;
     for (number, job) in (0_u64..).zip(&entry.jobs) {
-        poll(cancel)?;
-        let recurrence = recurrence(subject, task, number, mode, lows);
-        chain(task, number, &recurrence, &job.0)?;
+        poll(exec)?;
+        let recurrence = recurrence(subject, task, number, mode, lows, exec)?;
+        chain(task, number, &recurrence, &job.0, exec)?;
         let [.., before, last] = job.0.as_slice() else {
             return Err(fault(number).into());
         };
         if before != last {
             return Err(fault(number).into());
         }
-        if last.add(&shift(task, number)) > *bound {
+        let response = add(last, &shift(task, number, exec)?, exec)?;
+        if greater(&response, bound, exec)? {
             return Err(ClosedFormDisagreement::OverBound {
                 task: task.name.clone(),
                 job: number,
             }
             .into());
         }
-        let open = *last > next_release(task, number);
+        let open = greater(last, &next_release(task, number, exec)?, exec)?;
         let final_job = usize::try_from(number).is_ok_and(|n| n + 1 == entry.jobs.len());
         if open == final_job {
             let task_name = task.name.clone();
@@ -549,7 +668,7 @@ fn job_fixpoints(
             .into());
         }
         if first.is_none() {
-            first = Some(last.clone());
+            first = Some(copy(last, exec)?);
         }
     }
     first
@@ -564,6 +683,7 @@ fn chain(
     job: u64,
     recurrence: &Recurrence<'_>,
     iterates: &[Rational],
+    exec: &EvalContext<'_>,
 ) -> Checked<()> {
     let wrong = |index| ClosedFormDisagreement::Iterate {
         task: task.name.clone(),
@@ -576,7 +696,7 @@ fn chain(
     }
     for (index, pair) in iterates.windows(2).enumerate() {
         if let [before, after] = pair {
-            if recurrence.step(before) != *after {
+            if recurrence.step(before, exec)? != *after {
                 return Err(wrong(index + 1).into());
             }
         }
@@ -592,9 +712,10 @@ fn missing_chain(
     recurrence: &Recurrence<'_>,
     iterates: &[Rational],
     bound: &Rational,
+    exec: &EvalContext<'_>,
 ) -> Checked<()> {
-    chain(task, job, recurrence, iterates)?;
-    let shift = shift(task, job);
+    chain(task, job, recurrence, iterates, exec)?;
+    let shift = shift(task, job, exec)?;
     let Some((last, earlier)) = iterates.split_last() else {
         return Err(ClosedFormDisagreement::Iterate {
             task: task.name.clone(),
@@ -603,8 +724,16 @@ fn missing_chain(
         }
         .into());
     };
-    let exceeds = |iterate: &Rational| iterate.add(&shift) > *bound;
-    if earlier.iter().any(exceeds) || !exceeds(last) {
+    let exceeds =
+        |iterate: &Rational| -> Checked<bool> { greater(&add(iterate, &shift, exec)?, bound, exec) };
+    let mut early = false;
+    for iterate in earlier {
+        if exceeds(iterate)? {
+            early = true;
+            break;
+        }
+    }
+    if early || !exceeds(last)? {
         return Err(ClosedFormDisagreement::MissBound {
             task: task.name.clone(),
             job,
@@ -619,7 +748,7 @@ fn fixed_priority_miss(
     named: &Identifier,
     job: u64,
     iterates: &[Rational],
-    cancel: &Cancel,
+    exec: &EvalContext<'_>,
 ) -> Checked<()> {
     let mode = match analysis(subject) {
         ClosedFormAnalysis::AmcRtb => Mode::Low,
@@ -632,24 +761,25 @@ fn fixed_priority_miss(
     missing_chain(
         task,
         job,
-        &recurrence(subject, task, job, mode, &[]),
+        &recurrence(subject, task, job, mode, &[], exec)?,
         iterates,
         bound(subject, task),
+        exec,
     )?;
     // Job `q` is in the busy period only if every earlier job keeps it
     // open; otherwise its recurrence overstates its completion.
     for earlier in 0..job {
-        poll(cancel)?;
-        let recurrence = recurrence(subject, task, earlier, mode, &[]);
-        let release = next_release(task, earlier);
-        let mut window = recurrence.base.clone();
+        poll(exec)?;
+        let recurrence = recurrence(subject, task, earlier, mode, &[], exec)?;
+        let release = next_release(task, earlier, exec)?;
+        let mut window = copy(&recurrence.base, exec)?;
         loop {
             // The iterates rise, so passing the release proves the
             // completion is past it without finding the fixpoint.
-            if window > release {
+            if greater(&window, &release, exec)? {
                 break;
             }
-            let next = recurrence.step(&window);
+            let next = recurrence.step(&window, exec)?;
             if next == window {
                 return Err(ClosedFormDisagreement::BusyPeriodClosed {
                     task: task.name.clone(),
@@ -658,7 +788,7 @@ fn fixed_priority_miss(
                 .into());
             }
             window = next;
-            poll(cancel)?;
+            poll(exec)?;
         }
     }
     Ok(())
@@ -669,12 +799,12 @@ fn amc(
     low: &[TaskFixpoint],
     high: &[TaskFixpoint],
     failing: Option<&HighModeMiss>,
-    cancel: &Cancel,
+    exec: &EvalContext<'_>,
 ) -> Checked<()> {
-    let lows = fixpoints(subject, low, Mode::Low, &[], cancel)?;
+    let lows = fixpoints(subject, low, Mode::Low, &[], exec)?;
     match failing {
         None => {
-            fixpoints(subject, high, Mode::High, &lows, cancel)?;
+            fixpoints(subject, high, Mode::High, &lows, exec)?;
             Ok(())
         }
         Some(failing) => {
@@ -688,7 +818,7 @@ fn amc(
                     .iter()
                     .find(|task| task.name == entry.task)
                     .ok_or_else(|| coverage(&entry.task))?;
-                job_fixpoints(subject, task, entry, Mode::High, &lows, cancel)?;
+                job_fixpoints(subject, task, entry, Mode::High, &lows, exec)?;
             }
             let task = subject
                 .task_set()
@@ -706,49 +836,58 @@ fn amc(
             missing_chain(
                 task,
                 0,
-                &recurrence(subject, task, 0, Mode::High, &lows),
+                &recurrence(subject, task, 0, Mode::High, &lows, exec)?,
                 &failing.iterates,
                 &task.deadline,
+                exec,
             )
         }
     }
 }
 
-fn utilization(subject: &ScheduleSubject) -> Rational {
-    subject.task_set().tasks().iter().fold(int(0), |sum, task| {
-        sum.add(&ratio_or_zero(task.wcet.hi(), task.arrival.interval()))
-    })
+fn utilization(subject: &ScheduleSubject, exec: &EvalContext<'_>) -> Checked<Rational> {
+    let mut sum = int(0, exec)?;
+    for task in subject.task_set().tasks() {
+        let share = ratio_or_zero(task.wcet.hi(), task.arrival.interval(), exec)?;
+        sum = add(&sum, &share, exec)?;
+    }
+    Ok(sum)
 }
 
 /// `dbf(t) = sum of max(0, floor((t - D) / T) + 1) * C`.
-fn demand_bound(subject: &ScheduleSubject, t: &Rational) -> Rational {
-    subject.task_set().tasks().iter().fold(int(0), |sum, task| {
-        let jobs = floor(&ratio_or_zero(
-            &t.sub(&task.deadline),
-            task.arrival.interval(),
-        ))
-        .add(&int(1));
-        if jobs > int(0) {
-            sum.add(&jobs.mul(task.wcet.hi()))
-        } else {
-            sum
+fn demand_bound(
+    subject: &ScheduleSubject,
+    t: &Rational,
+    exec: &EvalContext<'_>,
+) -> Checked<Rational> {
+    let zero = int(0, exec)?;
+    let mut sum = int(0, exec)?;
+    for task in subject.task_set().tasks() {
+        let elapsed = sub(t, &task.deadline, exec)?;
+        let whole = floor(&ratio_or_zero(&elapsed, task.arrival.interval(), exec)?, exec)?;
+        let jobs = add(&whole, &int(1, exec)?, exec)?;
+        if greater(&jobs, &zero, exec)? {
+            sum = add(&sum, &mul(&jobs, task.wcet.hi(), exec)?, exec)?;
         }
-    })
+    }
+    Ok(sum)
 }
 
 /// The synchronous busy period: the least `w` with
 /// `w = sum of ceil(w / T) * C`.
-fn busy_period(subject: &ScheduleSubject, cancel: &Cancel) -> Checked<Rational> {
+fn busy_period(subject: &ScheduleSubject, exec: &EvalContext<'_>) -> Checked<Rational> {
     let tasks = subject.task_set().tasks();
-    let mut window = tasks
-        .iter()
-        .fold(int(0), |sum, task| sum.add(task.wcet.hi()));
+    let mut window = int(0, exec)?;
+    for task in tasks {
+        window = add(&window, task.wcet.hi(), exec)?;
+    }
     loop {
-        poll(cancel)?;
-        let next = tasks.iter().fold(int(0), |sum, task| {
-            let count = ceil(&ratio_or_zero(&window, task.arrival.interval()));
-            sum.add(&count.mul(task.wcet.hi()))
-        });
+        poll(exec)?;
+        let mut next = int(0, exec)?;
+        for task in tasks {
+            let count = ceil(&ratio_or_zero(&window, task.arrival.interval(), exec)?, exec)?;
+            next = add(&next, &mul(&count, task.wcet.hi(), exec)?, exec)?;
+        }
         if next == window {
             return Ok(window);
         }
@@ -757,67 +896,94 @@ fn busy_period(subject: &ScheduleSubject, cancel: &Cancel) -> Checked<Rational> 
 }
 
 /// The greatest absolute deadline strictly below `t`.
-fn deadline_below(subject: &ScheduleSubject, t: &Rational) -> Option<Rational> {
-    subject
-        .task_set()
-        .tasks()
-        .iter()
-        .filter(|task| *t > task.deadline)
-        .map(|task| {
-            let before = ceil(&ratio_or_zero(
-                &t.sub(&task.deadline),
-                task.arrival.interval(),
-            ))
-            .sub(&int(1));
-            task.deadline.add(&before.mul(task.arrival.interval()))
-        })
-        .max()
+fn deadline_below(
+    subject: &ScheduleSubject,
+    t: &Rational,
+    exec: &EvalContext<'_>,
+) -> Checked<Option<Rational>> {
+    let mut greatest: Option<Rational> = None;
+    for task in subject.task_set().tasks() {
+        if !greater(t, &task.deadline, exec)? {
+            continue;
+        }
+        let elapsed = sub(t, &task.deadline, exec)?;
+        let periods = ceil(&ratio_or_zero(&elapsed, task.arrival.interval(), exec)?, exec)?;
+        let before = sub(&periods, &int(1, exec)?, exec)?;
+        let deadline = add(
+            &task.deadline,
+            &mul(&before, task.arrival.interval(), exec)?,
+            exec,
+        )?;
+        let above = match &greatest {
+            Some(current) => greater(&deadline, current, exec)?,
+            None => true,
+        };
+        if above {
+            greatest = Some(deadline);
+        }
+    }
+    Ok(greatest)
+}
+
+/// The least task deadline, or `None` for an empty task set.
+fn shortest_deadline(
+    subject: &ScheduleSubject,
+    exec: &EvalContext<'_>,
+) -> Checked<Option<Rational>> {
+    let mut least: Option<&Rational> = None;
+    for task in subject.task_set().tasks() {
+        let below = match least {
+            Some(current) => less(&task.deadline, current, exec)?,
+            None => true,
+        };
+        if below {
+            least = Some(&task.deadline);
+        }
+    }
+    least.map(|deadline| copy(deadline, exec)).transpose()
 }
 
 fn demand(
     subject: &ScheduleSubject,
     stated_busy_period: &Rational,
     sequence: &[Rational],
-    cancel: &Cancel,
+    exec: &EvalContext<'_>,
 ) -> Checked<()> {
-    if utilization(subject) > int(1) {
+    if greater(&utilization(subject, exec)?, &int(1, exec)?, exec)? {
         return Err(ClosedFormDisagreement::Utilization.into());
     }
-    let length = busy_period(subject, cancel)?;
+    let length = busy_period(subject, exec)?;
     if length != *stated_busy_period {
         return Err(ClosedFormDisagreement::BusyPeriodLength.into());
     }
-    let Some(shortest) = subject
-        .task_set()
-        .tasks()
-        .iter()
-        .map(|task| task.deadline.clone())
-        .min()
-    else {
+    let Some(shortest) = shortest_deadline(subject, exec)? else {
         return Ok(());
     };
-    let mut expected = deadline_below(subject, &length);
+    let mut expected = deadline_below(subject, &length, exec)?;
     for (index, stated) in sequence.iter().enumerate() {
-        poll(cancel)?;
+        poll(exec)?;
         if expected.as_ref() != Some(stated) {
             return Err(ClosedFormDisagreement::QpaSequence { index }.into());
         }
-        let demand = demand_bound(subject, stated);
-        if demand > *stated {
-            return Err(ClosedFormDisagreement::Demand { t: stated.clone() }.into());
+        let demand = demand_bound(subject, stated, exec)?;
+        if greater(&demand, stated, exec)? {
+            return Err(ClosedFormDisagreement::Demand {
+                t: copy(stated, exec)?,
+            }
+            .into());
         }
         let last = index + 1 == sequence.len();
-        if demand <= shortest {
+        if !greater(&demand, &shortest, exec)? {
             return if last {
                 Ok(())
             } else {
                 Err(ClosedFormDisagreement::QpaSequence { index: index + 1 }.into())
             };
         }
-        expected = if demand < *stated {
+        expected = if less(&demand, stated, exec)? {
             Some(demand)
         } else {
-            deadline_below(subject, stated)
+            deadline_below(subject, stated, exec)?
         };
     }
     // The sequence ended with a point still to check, or began with none

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-205: identity-label canonical states, separate from concrete execution.
 
+use crate::context::EvalContext;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::protocol::ProtocolNodeId;
@@ -461,7 +462,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             identity,
         )?;
         self.forget_unread_effect_ordinals(&mut canonical);
-        self.encoded_state_key(&canonical, identity)
+        crate::simulation::key::canonical_state_key(&self.key(&canonical), identity)
     }
 
     /// FR-205-AC-16: drop the occurrence ordinals of every effect node the
@@ -777,8 +778,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         &self,
         state: &ProtocolState<M>,
         identity: IdentityLimits,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Bounded<ProtocolTransition, ProtocolState<M>>, ModelKeyExpansionError> {
-        let (keyed, cut) = self.expand_keyed(state, identity)?;
+        let (keyed, cut) = self.expand_keyed(state, identity, ctx)?;
         let successors = keyed
             .successors
             .into_iter()
@@ -803,9 +805,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     pub fn successors_with_transition_keys(
         &self,
         state: &ProtocolState<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<super::steps::Keyed<M>, ExpansionStop> {
         let (mut expansion, cut) = self
-            .expand_keyed(state, super::identity_limits())
+            .expand_keyed(state, super::identity_limits(), ctx)
             .map_err(super::steps::default_expansion_stop)?;
         self.canonical_successors(&mut expansion)?;
         Ok((expansion, cut))
@@ -853,12 +856,19 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         source: &ProtocolState<M>,
         transition: &ProtocolTransition,
         target: &ProtocolState<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<(ProtocolTransition, ProtocolState<M>)>, super::ExpansionStop> {
-        self.concrete_cycle_step_with_identity(source, transition, target, super::identity_limits())
-            .map_err(|error| match error {
-                ModelKeyExpansionError::Expansion(stop) => stop,
-                ModelKeyExpansionError::Key(_) => super::broken(),
-            })
+        self.concrete_cycle_step_with_identity(
+            source,
+            transition,
+            target,
+            super::identity_limits(),
+            ctx,
+        )
+        .map_err(|error| match error {
+            ModelKeyExpansionError::Expansion(stop) => stop,
+            ModelKeyExpansionError::Key(_) => super::broken(),
+        })
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
@@ -868,6 +878,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         transition: &ProtocolTransition,
         target: &ProtocolState<M>,
         identity: IdentityLimits,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<(ProtocolTransition, ProtocolState<M>)>, ModelKeyExpansionError> {
         let (Some(message_reads), Some(delivery_reads)) =
             (&self.message_reads, &self.delivery_reads)
@@ -888,7 +899,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             delivery_reads,
             identity,
         )?;
-        let expansion = self.expand_bounded_with_identity(source, identity)?.0;
+        let expansion = self.expand_bounded_with_identity(source, identity, ctx)?.0;
         for (candidate, state) in expansion.successors {
             let renamed = candidate.relabel_cycle_labels(
                 &canonical.entries,

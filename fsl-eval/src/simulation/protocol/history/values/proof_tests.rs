@@ -3,8 +3,8 @@
 //! comparison. These do not substitute for the connected H route controls.
 
 use filament_exact::{
-    admit_text, Cancel, CancelCause, CollectionKind, Decimal, Integer, LimitKind, OptionValue,
-    Outcome, ScalarLimits, TextPayload, TextProfile, TextType, Value, ValueType,
+    admit_text, Cancel, CancelCause, CollectionKind, Outcome, TextProfile, TextType, Value,
+    ValueLimits, ValueType,
 };
 use filament_semantic_value::admission::PathStep;
 use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticUsage};
@@ -18,8 +18,8 @@ use ix_trace_rs::trace;
 use super::super::origins::LogicalOriginRetention;
 use super::{BaselineRoots, NativeValues, ProjectionStop, ValueIndex};
 
-fn limits(work: u64) -> ScalarLimits {
-    ScalarLimits {
+fn limits() -> ValueLimits {
+    ValueLimits {
         integer_bits: 100_000,
         decimal_digits: 100_000,
         scale_expansion: 100_000,
@@ -28,16 +28,13 @@ fn limits(work: u64) -> ScalarLimits {
         normalized_scalars: 100_000,
         unit_edges: 100_000,
         value_occurrences: 100_000,
-        work_units: work,
-        result_units: 100_000,
-        projection_bytes: 0,
     }
 }
 
 fn text(owner: &DiagnosticBudget, spelling: &str) -> Value {
-    let payload = TextPayload::from_source_literal("a", spelling);
+    let payload = crate::simulation::protocol::history::test_kit::text_payload("a", Some(spelling));
     let kind = TextType::new(0, 1, TextProfile::UnicodeScalars).expect("native bounds");
-    match owner.with_invocation_meter(|meter| admit_text(&payload, &kind, meter)) {
+    match admit_text(&payload, &kind, owner.bounds(), owner.workspace()) {
         Outcome::Completed(value) => Value::Text(value),
         _ => panic!("the actual native text producer completes"),
     }
@@ -47,7 +44,7 @@ fn text(owner: &DiagnosticBudget, spelling: &str) -> Value {
 #[test]
 fn proof_keeps_original_literal_decimal_and_option_type_metadata() {
     let request = Cancel::new();
-    let owner = DiagnosticBudget::new(1_000_000, limits(1_000_000), &request);
+    let owner = DiagnosticBudget::new(1_000_000, limits(), &request);
     let mut values = NativeValues::new(&owner);
     let first = values
         .promote(text(&owner, r#""\u0061""#))
@@ -77,19 +74,23 @@ fn proof_keeps_original_literal_decimal_and_option_type_metadata() {
         "comparison changes no payload"
     );
     let raw = values
-        .promote(Value::Decimal(Decimal::new(Integer::from(1200_i64), 2)))
+        .promote(Value::Decimal(
+            crate::simulation::protocol::history::test_kit::decimal(1200, 2),
+        ))
         .expect("decimal");
     let canonical = values
-        .promote(Value::Decimal(Decimal::new(Integer::from(12_i64), 0)))
+        .promote(Value::Decimal(
+            crate::simulation::protocol::history::test_kit::decimal(12, 0),
+        ))
         .expect("decimal");
     assert!(!values
         .proof_equal(raw, canonical)
         .expect("authored decimal data stays distinct"));
     let boolean = values
-        .promote(OptionValue::none(ValueType::Boolean))
+        .promote(crate::test_support::option_none(ValueType::Boolean))
         .expect("native option");
     let integer = values
-        .promote(OptionValue::none(ValueType::Integer))
+        .promote(crate::test_support::option_none(ValueType::Integer))
         .expect("native option");
     assert!(!values
         .proof_equal(boolean, integer)
@@ -110,7 +111,7 @@ fn origins(kind: CollectionKind) -> ReferenceOrigins {
 #[test]
 fn proof_compares_distinct_original_origin_backings_views_and_loci() {
     let request = Cancel::new();
-    let owner = DiagnosticBudget::new(1_000_000, limits(1_000_000), &request);
+    let owner = DiagnosticBudget::new(1_000_000, limits(), &request);
     let mut values = NativeValues::new(&owner);
     let mut retained = LogicalOriginRetention::new(&owner);
     let left = origins(CollectionKind::Set).with_locus(ReferenceOriginLocus::Result);
@@ -142,20 +143,19 @@ fn proof_compares_distinct_original_origin_backings_views_and_loci() {
 
 fn probe(
     retained: u64,
-    work: u64,
 ) -> (
     Result<bool, ProjectionStop>,
     DiagnosticUsage,
     DiagnosticUsage,
 ) {
     let request = Cancel::new();
-    let owner = DiagnosticBudget::new(retained, limits(work), &request);
+    let owner = DiagnosticBudget::new(retained, limits(), &request);
     let mut values = NativeValues::new(&owner);
     let left = values
-        .promote(OptionValue::none(ValueType::Boolean))
+        .promote(crate::test_support::option_none(ValueType::Boolean))
         .expect("setup fits the independently measured grant");
     let right = values
-        .promote(OptionValue::none(ValueType::Boolean))
+        .promote(crate::test_support::option_none(ValueType::Boolean))
         .expect("setup fits the independently measured grant");
     let before = owner.usage();
     let result = values.proof_equal(left, right);
@@ -164,31 +164,19 @@ fn probe(
 
 #[trace("FR-226-AC-13")]
 #[test]
-fn proof_comparison_obeys_its_actual_retained_and_work_boundaries() {
-    let (result, before, total) = probe(1_000_000, 1_000_000);
+fn proof_comparison_obeys_its_actual_retained_boundaries() {
+    let (result, before, total) = probe(1_000_000);
     assert!(result.expect("funded native comparison"));
     assert!(total.retained_bytes > before.retained_bytes + 1);
-    assert!(total.work_units > before.work_units + 1);
     let n = total.retained_bytes;
-    let (denied, _, usage) = probe(n - 1, 1_000_000);
+    let (denied, _, usage) = probe(n - 1);
     assert!(
         matches!(denied, Err(ProjectionStop::Owned(BudgetStop::Limit(stop)))
         if stop == LimitExceeded::new(Setting::AnalysisRetainedBytes, n - 1, u128::from(n)))
     );
     assert!(usage.retained_bytes < n);
     for bound in [n, n + 1] {
-        assert!(probe(bound, 1_000_000)
-            .0
-            .expect("exact native retained boundary"));
-    }
-    let n = total.work_units;
-    assert!(matches!(probe(1_000_000, n - 1).0,
-        Err(ProjectionStop::Owned(BudgetStop::Accounting(record)))
-            if record.limit_kind == LimitKind::WorkUnits && record.limit == n - 1));
-    for bound in [n, n + 1] {
-        assert!(probe(1_000_000, bound)
-            .0
-            .expect("exact native work boundary"));
+        assert!(probe(bound).0.expect("exact native retained boundary"));
     }
 }
 
@@ -196,7 +184,7 @@ fn proof_comparison_obeys_its_actual_retained_and_work_boundaries() {
 #[test]
 fn proof_preserves_cancellation_and_rejects_collected_or_foreign_roots() {
     let request = Cancel::new();
-    let owner = DiagnosticBudget::new(1_000_000, limits(1_000_000), &request);
+    let owner = DiagnosticBudget::new(1_000_000, limits(), &request);
     let mut values = NativeValues::new(&owner);
     let mut origins = LogicalOriginRetention::new(&owner);
     let keep = values
@@ -248,7 +236,7 @@ fn proof_preserves_cancellation_and_rejects_collected_or_foreign_roots() {
 #[trace("FR-226-AC-13")]
 #[test]
 fn proof_keeps_native_sequence_marker_distinct_from_readable_data() {
-    let owner = DiagnosticBudget::new(65536, limits(4096), &Cancel::new());
+    let owner = DiagnosticBudget::new(65536, limits(), &Cancel::new());
     let mut values = NativeValues::new(&owner);
     let first = values
         .promote(Value::UnavailableSequenceOccurrence)

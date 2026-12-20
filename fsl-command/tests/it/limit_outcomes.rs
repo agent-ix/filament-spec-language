@@ -248,7 +248,6 @@ fn guard_run(route: RunRoute, path: &Path, expected_exit: u8) {
                 overrides,
                 export,
                 cancel: Some(&cancel),
-                execution_cancel: Some(&cancel),
                 ..command::RunRequest::new(path, negotiation)
             };
             // Only a JIT source call consumes prepare limits.
@@ -265,6 +264,7 @@ fn guard_run(route: RunRoute, path: &Path, expected_exit: u8) {
                     filament_eval::ExecutionBackendChoice::Jit,
                     path,
                     request.limits,
+                    &cancel,
                 )
                 .unwrap();
                 command::run(&command::RunRequest {
@@ -334,6 +334,118 @@ fn run_path(dir: &Path, request: Value) -> PathBuf {
     )
 }
 
+/// Inject a deadline cancellation at the first charged checkpoint of a real route.
+/// The request and every dependency are valid, so cancellation must be
+/// observed through the original handle while the route is doing work.
+fn assert_injected_deadline_route_stop(path: &Path) {
+    fn has_field(value: &Value, field: &str, expected: &str) -> bool {
+        match value {
+            Value::Object(fields) => {
+                fields.get(field).and_then(Value::as_str) == Some(expected)
+                    || fields
+                        .values()
+                        .any(|value| has_field(value, field, expected))
+            }
+            Value::Array(items) => items.iter().any(|item| has_field(item, field, expected)),
+            _ => false,
+        }
+    }
+    let control = command::run(&command::RunRequest::new(path, &Fr290)).unwrap();
+    assert_eq!(control.exit_code, 0, "{}", control.value);
+    let cancel: Arc<Cancel> = Arc::new_cyclic(|handle: &Weak<Cancel>| {
+        let handle = handle.clone();
+        Cancel::observing(move || {
+            handle.upgrade().unwrap().cancel(CancelCause::Deadline);
+        })
+    });
+    let result = command::run(&command::RunRequest {
+        cancel: Some(&cancel),
+        ..command::RunRequest::new(path, &Fr290)
+    });
+    assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
+    let document = match result {
+        Err(error) => {
+            let envelope = error.value().unwrap();
+            assert_eq!(envelope["code"], "cancelled", "{envelope}");
+            assert_eq!(envelope["cause"], "deadline", "{envelope}");
+            assert!(envelope["stage"].is_string(), "{envelope}");
+            assert_eq!(error.category().exit_code(), 22);
+            error.outcome_document()
+        }
+        Ok(result) => {
+            assert_eq!(result.exit_code, 22, "{}", result.value);
+            match result.outcome {
+                Some(document) => document,
+                None => {
+                    let value = &result.value.as_value()["synthesis"];
+                    assert_eq!(value["status"], "incomplete", "{value}");
+                    assert_eq!(
+                        value["cause"],
+                        json!({"kind":"cancelled","cause":"deadline"}),
+                        "{value}"
+                    );
+                    assert_eq!(value["declaration"], "Pick", "{value}");
+                    assert!(value["candidate"].is_null(), "{value}");
+                    return;
+                }
+            }
+        }
+    };
+    let value: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&document).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        matches!(value["operation"].as_str(), Some("execute" | "monitor")),
+        "{value}"
+    );
+    assert_eq!(value["category"], "incomplete", "{value}");
+    assert!(
+        has_field(&value, "cause", "deadline") || has_field(&value, "source", "deadline"),
+        "{value}"
+    );
+    assert!(
+        value["result"].is_null() || value["result"]["kind"] == "incomplete",
+        "{value}"
+    );
+    for (index, item) in value["items"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(item["request_index"], index, "{item}");
+        assert_eq!(item["category"], "incomplete", "{item}");
+    }
+}
+
+#[test]
+#[trace("FR-287-AC-15", "FR-276-AC-7")]
+fn injected_deadline_stops_actual_source_and_package_calls() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = unit(dir.path());
+    let package = compile_package(dir.path(), program.clone());
+    for request in [
+        json!({"models":[],"program":program,"call":add()}),
+        json!({"models":[],"package":package,"call":add()}),
+    ] {
+        assert_injected_deadline_route_stop(&run_path(dir.path(), request));
+    }
+}
+
+#[test]
+#[trace("FR-287-AC-15", "FR-276-AC-7")]
+fn injected_deadline_stops_actual_source_and_package_clauses() {
+    let dir = tempfile::tempdir().unwrap();
+    let models = compile_graph(dir.path());
+    for owner in [
+        json!({"program":{"source":source("program.fsl")}}),
+        json!({"package":{"directory":"handoff"}}),
+    ] {
+        let mut request = json!({"models":models,"clause":graph_clause("Low","a")});
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(owner.as_object().unwrap().clone());
+        assert_injected_deadline_route_stop(&run_path(dir.path(), request));
+    }
+}
+
 #[test]
 #[trace("FR-285-AC-3")]
 fn check() {
@@ -345,7 +457,11 @@ fn check() {
             let SettingName::Stage(setting) = name else {
                 panic!("unexpected accounting setting")
             };
-            assert!(inputs.limits.set_bound(setting, bound));
+            if setting == Setting::EvaluationDeadlineMs {
+                inputs.deadline_ms = bound;
+            } else {
+                assert!(inputs.limits.set_bound(setting, bound));
+            }
         }
         let check = command::check_outcome(&dir.path().join("unit.native"), &inputs);
         Outcome::document(check.document())

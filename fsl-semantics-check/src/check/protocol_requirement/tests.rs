@@ -92,6 +92,8 @@ fn assemble_under(header: &str, declarations: &str) -> (String, PackageDeclarati
         unit,
         vec![obligation_model()],
         Vec::new(),
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
     )
     .unwrap_or_else(|refusal| panic!("{text}: the assembler refuses: {refusal:?}"));
     (text, assembled)
@@ -448,11 +450,12 @@ fn one_package_checks_three_families_and_binds_the_requirement() {
 #[trace("TC-1056", "FR-218-AC-37")]
 #[test]
 fn a_model_type_in_a_clause_binder_resolves_to_the_models_own_type() {
-    use filament_exact::{Integer, IntegerInterval, ValueType};
+    use filament_exact::{Integer, ValueType};
 
     let interval = |lower: i64, upper: i64| {
         ValueType::Int(
-            IntegerInterval::new(Integer::from(lower), Integer::from(upper))
+            crate::check::test_exact::exact()
+                .interval(Integer::from(lower), Integer::from(upper))
                 .expect("a non-empty interval"),
         )
     };
@@ -508,7 +511,6 @@ fn a_model_type_in_a_clause_binder_resolves_to_the_models_own_type() {
 fn three_units_bind_a_predicate_a_clause_and_a_protocol_across_units() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use crate::check::assemble::AssemblyLimits;
-    use filament_exact::Cancel;
 
     let header = |profiles: &str| {
         format!(
@@ -567,7 +569,8 @@ fn three_units_bind_a_predicate_a_clause_and_a_protocol_across_units() {
             vec![obligation_model()],
             Vec::new(),
             AssemblyLimits::default(),
-            &Cancel::new(),
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
         )
         .unwrap_or_else(|refusal| panic!("the units assemble: {refusal:?}"))
     };

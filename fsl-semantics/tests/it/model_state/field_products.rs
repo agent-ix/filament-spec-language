@@ -12,17 +12,21 @@ fn shared_native_fields_preserve_the_original_product_and_its_model_owner() {
     let key = super::config_version_key();
     let original = fixture
         .model
-        .fields(&key)
+        .fields(&key, &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("original field getter")
         .expect("the real declared object type");
     let first = fixture
         .model
-        .fields_shared(&key)
+        .fields_shared(&key, &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("shared native getter")
         .expect("the same declared object type");
     let second = fixture
         .model
-        .fields_shared(&key.clone())
+        .fields_shared(
+            &key.clone(),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
+        )
         .expect("repeat native getter")
         .expect("the same declared object type");
     assert!(
@@ -39,7 +43,7 @@ fn shared_native_fields_preserve_the_original_product_and_its_model_owner() {
     let independent = super::fixture();
     let foreign = independent
         .model
-        .fields_shared(&key)
+        .fields_shared(&key, &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("independent native getter")
         .expect("its actual declared object type");
     assert!(
@@ -52,7 +56,11 @@ fn shared_native_fields_preserve_the_original_product_and_its_model_owner() {
     };
     assert!(fixture
         .model
-        .fields_shared(&missing)
+        .fields_shared(
+            &missing,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage()
+        )
         .expect("native unknown-key result")
         .is_none());
 }

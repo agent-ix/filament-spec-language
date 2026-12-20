@@ -9,15 +9,23 @@ mod retained_owner_tests {
     use crate::model::intake::NormalizedModel;
     use crate::model::observation::admit_current_snapshot_with_provenance;
     use crate::model::observation::{DocumentRef, ObservationLimits};
-    use fsl_semantics_model::model::state::*;
     use filament_checked::key::DeclarationKey;
     use filament_checked::model::domain_package::DomainPackageRef;
-    use filament_contract_model::{NativeJoinBudget, NativeJoinChargeKind};
+    use filament_contract_model::NativeJoinBudget;
+    use filament_exact::CancelCause;
+    use crate::check::test_exact::{bounds, effective_id, storage};
     use filament_semantic_value::declaration::TypeEnvironment;
+    use fsl_semantics_model::model::state::*;
     use ix_trace_rs::trace;
     use serde_json::json;
     use std::collections::BTreeMap;
     use std::sync::Arc;
+
+    fn copy_types(types: &TypeEnvironment) -> TypeEnvironment {
+        types
+            .checked_copy(bounds(), storage())
+            .expect("types copy within the fixture limits")
+    }
 
     fn selection(identity: &str) -> DomainPackageRef {
         DomainPackageRef {
@@ -37,14 +45,21 @@ mod retained_owner_tests {
         )
         .unwrap();
         let package =
-            crate::model::intake::read_domain_package(model_selection, &document).unwrap();
+            crate::model::intake::read_domain_package(model_selection, &document, bounds(), storage())
+            .unwrap()
+            .unwrap();
         let crate::model::normalize::NormalizeOutcome::Completed(view) =
-            crate::model::normalize::normalize(&package, ModelNormalizationLimits::default())
+            crate::model::normalize::normalize(
+                &package,
+                ModelNormalizationLimits::default(),
+                bounds(),
+                storage(),
+            )
         else {
             panic!("fixture view normalizes for its checked type environment")
         };
         let types =
-            crate::check::model_type_environment("M", &view).expect("fixture types assemble");
+            crate::check::model_type_environment("M", &view, bounds(), storage()).expect("fixture types assemble");
         let selected = DocumentRef {
             authority: "test".into(),
             identity: "current".into(),
@@ -64,6 +79,8 @@ mod retained_owner_tests {
             &BTreeMap::from([(selected.clone(), snapshot.to_string().into_bytes())]),
             &selected,
             ObservationLimits::default(),
+            bounds(),
+            storage(),
         )
         .expect("real snapshot producer retains its model");
         assert_eq!(owners.len(), 1);
@@ -73,17 +90,15 @@ mod retained_owner_tests {
     #[test]
     #[trace("FR-104-AC-5", "FR-336-AC-7")]
     fn population_reads_select_stored_domains_and_keep_ordinal_and_bound() {
-        use filament_exact::{EffectiveId, OriginalDeclarationKey};
-
-        let object = EffectiveId::new(None, OriginalDeclarationKey::new("example/model", "Object"));
-        let other = EffectiveId::new(None, OriginalDeclarationKey::new("example/model", "Other"));
+        let object = effective_id(None, "example/model", "Object");
+        let other = effective_id(None, "example/model", "Other");
         let declaration = |node: &str| DeclarationKey {
             package: "example/model".to_owned(),
             node: node.to_owned(),
         };
         let mut model = StateModel::from_views(
             [],
-            &TypeEnvironment::default(),
+            TypeEnvironment::default(),
             ModelNormalizationLimits::default(),
         );
         model.retain_population_domains(vec![
@@ -100,14 +115,17 @@ mod retained_owner_tests {
         ]);
 
         let ambiguity = model
-            .covering_population(object.clone())
+            .covering_population(&object, bounds(), storage())
+            .expect("a conformance query completes")
             .expect_err("two selected populations cover the object");
         assert_eq!(
             ambiguity,
             vec![declaration("a_population"), declaration("z_population")]
         );
 
-        let overlapping = model.overlapping_populations(object);
+        let overlapping = model
+            .overlapping_populations(&object, bounds(), storage())
+            .expect("a conformance query completes");
         assert_eq!(overlapping.len(), 2);
         assert_eq!(overlapping[0].ordinal(), 2);
         assert_eq!(overlapping[0].maximum(), None);
@@ -126,22 +144,31 @@ mod retained_owner_tests {
             fsl_foundation::IntakeLimits::default(),
         )
         .unwrap();
-        let package = crate::model::intake::read_domain_package(reference, &document).unwrap();
+        let package = crate::model::intake::read_domain_package(reference, &document, bounds(), storage())
+            .unwrap()
+            .unwrap();
         let limits = ModelNormalizationLimits::default().with_ancestor_steps(7);
         let crate::model::normalize::NormalizeOutcome::Completed(checked_view) =
-            crate::model::normalize::normalize(&package, limits)
+            crate::model::normalize::normalize(&package, limits, bounds(), storage())
         else {
             panic!("genuine fixture's compile-time view normalizes")
         };
-        let types = crate::check::model_type_environment("M", &checked_view).unwrap();
+        let types = crate::check::model_type_environment("M", &checked_view, bounds(), storage()).unwrap();
         let selected = [selection("example/config-version")];
-        let first = StateModel::new_retaining(&selected, &types, &packages, limits).unwrap();
+        let first = StateModel::new_retaining(
+            &selected,
+            copy_types(&types),
+            &packages,
+            limits,
+            bounds(),
+            storage(),
+        ).unwrap();
         let owners = first.shared_normalized_models().unwrap();
         let original = &owners[0];
         let rows = original.exact_declaration_rows().as_ptr();
         let payload = original.view().domain_package().records.as_ptr();
         let before = original.consumed(NormalizationLimitKind::WorkUnits);
-        let second = StateModel::from_prepared_models(&selected, &types, owners).unwrap();
+        let second = StateModel::from_prepared_models(&selected, copy_types(&types), owners).unwrap();
         assert!(Arc::ptr_eq(
             owners,
             second.shared_normalized_models().unwrap()
@@ -191,11 +218,11 @@ mod retained_owner_tests {
             owner("test/first", ModelNormalizationLimits::default()),
             owner("test/second", ModelNormalizationLimits::default()),
         ];
-        let types = crate::check::model_type_environment("M", models[1].view()).unwrap();
-        let mut budget = NativeJoinBudget::new(10_000_000, 10_000_000);
-        let owners = StateModel::retain_normalized_models(models, &mut budget).unwrap();
+        let types = crate::check::model_type_environment("M", models[1].view(), bounds(), storage()).unwrap();
+        let budget = NativeJoinBudget::new(10_000_000, 10_000_000);
+        let owners = StateModel::retain_normalized_models(models, &budget).unwrap();
         let selected = [selection("test/second")];
-        let scoped = StateModel::from_prepared_models(&selected, &types, &owners).unwrap();
+        let scoped = StateModel::from_prepared_models(&selected, copy_types(&types), &owners).unwrap();
         assert_eq!(scoped.views.len(), 1);
         assert!(Arc::ptr_eq(
             &owners,
@@ -228,22 +255,22 @@ mod retained_owner_tests {
         let records = models[1].view().domain_package().records.as_ptr();
         let exact_rows = models[1].exact_declaration_rows().as_ptr();
         let before = models[1].consumed(NormalizationLimitKind::WorkUnits);
-        let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let owners = StateModel::retain_normalized_models(models, &mut budget).unwrap();
-        let types = Arc::new(crate::check::model_type_environment("M", owners[0].view()).unwrap());
+        let budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let owners = StateModel::retain_normalized_models(models, &budget).unwrap();
+        let types = Arc::new(crate::check::model_type_environment("M", owners[0].view(), bounds(), storage()).unwrap());
         let selected = [selection("test/second"), selection("test/first")];
         let first = StateModel::from_normalized_models_shared_types(
             &selected,
             &types,
             &owners,
-            &mut budget,
+            &budget,
         )
         .unwrap();
         let second = StateModel::from_normalized_models_shared_types(
             &selected,
             &types,
             &owners,
-            &mut budget,
+            &budget,
         )
         .unwrap();
         assert_eq!(first.views.len(), 2);
@@ -261,7 +288,7 @@ mod retained_owner_tests {
         assert!(std::ptr::eq::<TypeEnvironment>(&*second.types, &*types));
         let legacy = StateModel::from_views(
             [owners[0].view().clone()],
-            &types,
+            copy_types(&types),
             *owners[0].view().effective_limits(),
         );
         assert!(!std::ptr::eq::<TypeEnvironment>(&*legacy.types, &*types));
@@ -296,7 +323,7 @@ mod retained_owner_tests {
     #[trace("FR-940-AC-10")]
     #[test]
     fn retained_owner_structural_policy_refuses_mixed_original_bounds_exactly() {
-        let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
         let owners = StateModel::retain_normalized_models(
             vec![
                 owner(
@@ -308,14 +335,14 @@ mod retained_owner_tests {
                     ModelNormalizationLimits::default().with_ancestor_steps(2),
                 ),
             ],
-            &mut budget,
+            &budget,
         )
         .unwrap();
         let result = StateModel::from_normalized_models(
             &[selection("test/second"), selection("test/first")],
             TypeEnvironment::default(),
             &owners,
-            &mut budget,
+            &budget,
         );
         let Err(RetainedModelFailure::IncompatiblePolicy {
             first_owner,
@@ -330,7 +357,6 @@ mod retained_owner_tests {
             (first_owner, first_ancestor_steps, owner, ancestor_steps),
             (1, 2, 0, 4)
         );
-        assert_eq!(budget.first_unpaid(), None);
         assert_eq!(owners[0].view().effective_limits().ancestor_steps, 4);
         assert_eq!(owners[1].view().effective_limits().ancestor_steps, 2);
     }
@@ -338,10 +364,10 @@ mod retained_owner_tests {
     #[trace("FR-940-AC-10")]
     #[test]
     fn retained_owner_selection_refuses_missing_repeated_and_ambiguous_owners() {
-        let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
         let owners = StateModel::retain_normalized_models(
             vec![owner("test/model", ModelNormalizationLimits::default())],
-            &mut budget,
+            &budget,
         )
         .unwrap();
         for selected in [
@@ -353,7 +379,7 @@ mod retained_owner_tests {
                     &selected,
                     TypeEnvironment::default(),
                     &owners,
-                    &mut budget
+                    &budget
                 ),
                 Err(RetainedModelFailure::Selection { .. })
             ));
@@ -363,7 +389,7 @@ mod retained_owner_tests {
                 owner("test/model", ModelNormalizationLimits::default()),
                 owner("test/model", ModelNormalizationLimits::default()),
             ],
-            &mut budget,
+            &budget,
         )
         .unwrap();
         assert!(matches!(
@@ -371,7 +397,7 @@ mod retained_owner_tests {
                 &[selection("test/model")],
                 TypeEnvironment::default(),
                 &ambiguous,
-                &mut budget
+                &budget
             ),
             Err(RetainedModelFailure::Selection { selection: 0 })
         ));
@@ -379,26 +405,10 @@ mod retained_owner_tests {
 
     #[trace("FR-940-AC-10")]
     #[test]
-    fn retained_owner_native_reservation_denial_precedes_model_inspection() {
-        let mut budget = NativeJoinBudget::new(100, 0);
-        let error = StateModel::retain_normalized_models(Vec::new(), &mut budget).unwrap_err();
-        let RetainedModelFailure::Native {
-            denied,
-            locus,
-            configured_bound,
-        } = error
-        else {
-            panic!("native storage denial expected")
-        };
-        assert_eq!(denied.kind, NativeJoinChargeKind::Storage);
-        assert_eq!(
-            denied.amount,
-            (std::mem::size_of::<Vec<NormalizedModel>>() + 2 * std::mem::size_of::<usize>())
-                as u128
-        );
-        assert_eq!(configured_bound, 0);
-        assert_eq!(Some(denied), budget.first_unpaid());
-        assert_eq!(locus, budget.first_unpaid_locus());
+    fn retained_owner_storage_denial_precedes_model_inspection() {
+        let budget = NativeJoinBudget::new(100, 0);
+        let error = StateModel::retain_normalized_models(Vec::new(), &budget).unwrap_err();
+        assert!(matches!(error, RetainedModelFailure::Stopped(_)));
         let owners = Arc::new(vec![owner(
             "test/model",
             ModelNormalizationLimits::default(),
@@ -408,42 +418,27 @@ mod retained_owner_tests {
             &[selection("test/model")],
             TypeEnvironment::default(),
             &owners,
-            &mut budget,
+            &budget,
         );
-        let Err(RetainedModelFailure::Native {
-            denied: retained_denied,
-            locus: retained_locus,
-            configured_bound: retained_bound,
-        }) = result
-        else {
-            panic!("original native denial must remain first")
-        };
-        assert_eq!(retained_denied, denied);
-        assert_eq!(retained_locus, locus);
-        assert_eq!(retained_bound, configured_bound);
+        assert!(matches!(result, Err(RetainedModelFailure::Stopped(_))));
         assert_eq!(
             owners[0].consumed(NormalizationLimitKind::WorkUnits),
             consumed
         );
-        let mut work_short = NativeJoinBudget::new(0, u64::MAX);
+        let cancelled = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        cancelled.bounds().cancel().cancel(CancelCause::Requested);
         let result = StateModel::from_normalized_models(
             &[selection("test/model")],
             TypeEnvironment::default(),
             &owners,
-            &mut work_short,
+            &cancelled,
         );
-        let Err(RetainedModelFailure::Native {
-            denied,
-            configured_bound,
-            ..
-        }) = result
-        else {
-            panic!("wrapper work must be admitted before allocating its vector")
-        };
-        assert_eq!(denied.kind, NativeJoinChargeKind::Work);
-        assert_eq!(denied.amount, 1);
-        assert_eq!(configured_bound, 0);
-        assert_eq!(work_short.consumed().storage, 0);
+        assert!(matches!(
+            result,
+            Err(RetainedModelFailure::Stopped(
+                filament_exact::Stop::Cancelled { .. }
+            ))
+        ));
         assert_eq!(
             owners[0].consumed(NormalizationLimitKind::WorkUnits),
             consumed
@@ -456,16 +451,16 @@ mod retained_owner_tests {
         let baseline = owner("test/model", ModelNormalizationLimits::default())
             .consumed(NormalizationLimitKind::WorkUnits);
         let original = ModelNormalizationLimits::default().with_work_units(baseline + 26);
-        let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
         let owners =
-            StateModel::retain_normalized_models(vec![owner("test/model", original)], &mut budget)
+            StateModel::retain_normalized_models(vec![owner("test/model", original)], &budget)
                 .unwrap();
         for _ in 0..2 {
             StateModel::from_normalized_models(
                 &[selection("test/model")],
                 TypeEnvironment::default(),
                 &owners,
-                &mut budget,
+                &budget,
             )
             .expect("the original allowance admits two retained contexts");
         }
@@ -473,7 +468,7 @@ mod retained_owner_tests {
             &[selection("test/model")],
             TypeEnvironment::default(),
             &owners,
-            &mut budget,
+            &budget,
         );
         let Err(RetainedModelFailure::Normalization {
             owner: index,

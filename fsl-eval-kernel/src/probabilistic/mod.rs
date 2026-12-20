@@ -8,7 +8,8 @@ use crate::automaton::StateId;
 pub mod key;
 use filament_canonical::{Error, Sink, Writer};
 use filament_exact::{
-    Identifier, Incomplete, Integer, Meter, Outcome, Rational, RationalArithmetic, Value,
+    Bounds, Identifier, Integer, Outcome, Rational, RationalArithmetic, Stop, StorageBox,
+    StorageBudget, Value,
 };
 use ix_trace_rs::implements;
 
@@ -34,30 +35,47 @@ pub trait ProbabilisticKeyBudget {
         reference: &filament_exact::ObjectReference,
         writer: &mut Writer<'_, S>,
     ) -> Result<(), Error>;
+
+    /// The kernel stop that refused an [`Self::integer_text`] call, taken
+    /// once. A canonical encoder can report only a canonical error, so the
+    /// caller takes the stop here after the encoder returns that error.
+    fn take_stop(&mut self) -> Option<Stop>;
 }
 
 /// A refusal from the model-owned budget while restoring a probabilistic key.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProbabilisticRestoreBudgetError {
     /// The original caller denied work, storage or integer admission.
     Denied,
     /// A size could not be represented by the current platform.
     SizeOverflow,
+    /// The caller's bounds or storage stopped the restoration.
+    Stopped(Box<Stop>),
+}
+
+impl From<ProbabilisticRestoreBudgetError> for ProbabilisticRestoreError {
+    fn from(error: ProbabilisticRestoreBudgetError) -> Self {
+        match error {
+            ProbabilisticRestoreBudgetError::Denied => Self::Denied,
+            ProbabilisticRestoreBudgetError::SizeOverflow => Self::SizeOverflow,
+            ProbabilisticRestoreBudgetError::Stopped(stop) => Self::Stopped(stop),
+        }
+    }
 }
 
 /// The model-owned operations required to restore a fraction control.
 pub trait ProbabilisticRestoreBudget: ProbabilisticKeyBudget {
-    /// Admit work against the existing caller meter.
+    /// Admit work: poll the caller's cancellation.
     fn work(&mut self, units: u64) -> Result<(), ProbabilisticRestoreBudgetError>;
 
     /// Reserve retained or temporary storage against the existing caller.
     fn reserve(&mut self, bytes: usize) -> Result<(), ProbabilisticRestoreBudgetError>;
 
-    /// Admit a parsed integer using the existing caller's representation policy.
-    fn integer(&mut self, value: &Integer) -> Result<(), ProbabilisticRestoreBudgetError>;
+    /// The caller's value bounds, for exact arithmetic and integer admission.
+    fn bounds(&self) -> &Bounds;
 
-    /// Borrow the actual caller meter for exact arithmetic.
-    fn meter(&mut self) -> &mut Meter;
+    /// The caller's storage owner, for exact arithmetic and integer admission.
+    fn storage(&self) -> &StorageBudget;
 }
 
 /// A malformed or refused probabilistic measure restoration.
@@ -72,9 +90,9 @@ pub enum ProbabilisticRestoreError {
     /// A restoration size could not be represented on this platform.
     #[error("probabilistic key size overflow")]
     SizeOverflow,
-    /// Exact arithmetic stopped under the existing caller meter.
-    #[error("probabilistic measure accounting stopped: {0:?}")]
-    Accounting(Box<Incomplete>),
+    /// Exact arithmetic or integer admission stopped under the caller's bounds.
+    #[error("probabilistic measure stopped: {0:?}")]
+    Stopped(Box<Stop>),
 }
 
 /// What a decided bounded-event monitor concluded.
@@ -200,11 +218,13 @@ impl MonitorState {
 
 /// An accumulated `steps` or `accumulate` amount, normalized so that equal
 /// futures have equal keys (FR-196 "Canonical probability product key").
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+///
+/// An exact amount is a retained payload: cloning shares it and its lease.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Amount {
     /// The amount, at most the claim's threshold; equality to the threshold
     /// is kept exact.
-    Exact(Rational),
+    Exact(StorageBox<Rational>),
     /// Greater than the claim's threshold: every such amount is one value.
     AboveBound,
     /// The horizon ended the measure before its `B`: greater than every
@@ -213,7 +233,7 @@ pub enum Amount {
 }
 
 /// The sums a bounded measure carries.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Accumulator {
     /// `steps from A until B`.
     Steps {
@@ -240,9 +260,9 @@ pub enum Accumulator {
     /// `(2, 4)` are different states.
     WeightedFraction {
         /// The weight of the positions at which `P` held.
-        true_sum: Rational,
+        true_sum: StorageBox<Rational>,
         /// The weight of the positions read.
-        total_sum: Rational,
+        total_sum: StorageBox<Rational>,
     },
 }
 
@@ -255,9 +275,15 @@ pub enum MeasureError {
     /// The checked control, predicates or reward does not match the plan.
     #[error("invalid measure control: {0}")]
     Broken(&'static str),
-    /// The actual caller arithmetic or cancellation charge was denied.
+    /// A kernel bound, storage or cancellation stop of the arithmetic.
     #[error("measure arithmetic stopped: {0:?}")]
-    Accounting(Box<Incomplete>),
+    Stopped(Box<Stop>),
+}
+
+impl From<Stop> for MeasureError {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(Box::new(stop))
+    }
 }
 
 /// The finite control selected from an untimed checked claim.
@@ -268,7 +294,7 @@ pub enum MeasurePlan<'c> {
         /// The reward summed; none for `steps`, which sums 1 per step.
         reward: Option<&'c Identifier>,
         /// The comparison's threshold, above which an amount is one value.
-        threshold: Rational,
+        threshold: StorageBox<Rational>,
         /// The window `h`.
         within: u64,
     },
@@ -281,6 +307,69 @@ pub enum MeasurePlan<'c> {
     },
 }
 
+/// The caller's bounds and storage owner, for the measure's exact values.
+#[derive(Clone, Copy)]
+struct Scope<'a> {
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
+}
+
+impl<'a> Scope<'a> {
+    fn new(bounds: &'a Bounds, storage: &'a StorageBudget) -> Self {
+        Self { bounds, storage }
+    }
+
+    /// One step of progress: poll the caller's cancellation.
+    fn tick(self) -> Result<(), MeasureError> {
+        Ok(self.bounds.poll()?)
+    }
+
+    fn whole(self, value: u64) -> Result<Rational, MeasureError> {
+        Ok(Rational::from_parts(
+            &Integer::from(value),
+            &Integer::one(),
+            self.bounds,
+            self.storage,
+        )?)
+    }
+
+    fn zero(self) -> Result<StorageBox<Rational>, MeasureError> {
+        let value = self.whole(0)?;
+        self.share(value)
+    }
+
+    fn share(self, value: Rational) -> Result<StorageBox<Rational>, MeasureError> {
+        Ok(StorageBox::admitted(value, self.bounds, self.storage)?)
+    }
+
+    fn arithmetic(self, operation: RationalArithmetic<'_>) -> Result<Rational, MeasureError> {
+        completed(filament_exact::evaluate_rational_arithmetic(
+            operation,
+            None,
+            self.bounds,
+            self.storage,
+        ))
+    }
+
+    fn holds(
+        self,
+        operator: filament_exact::OrderingOperator,
+        left: &Rational,
+        right: &Rational,
+    ) -> Result<bool, MeasureError> {
+        completed(filament_exact::order_numbers(
+            operator,
+            filament_exact::OrderedOperands::Rationals(left, right),
+            self.bounds,
+            self.storage,
+        ))
+    }
+
+    fn zero_amount(self) -> Result<Amount, MeasureError> {
+        Ok(Amount::Exact(self.zero()?))
+    }
+}
+
 impl MeasurePlan<'_> {
     /// Read the initial position's predicate truths.
     ///
@@ -289,9 +378,11 @@ impl MeasurePlan<'_> {
     pub fn start(
         &self,
         truths: &[bool],
-        meter: &mut Meter,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<(Option<MonitorState>, Option<Accumulator>), MeasureError> {
-        tick(meter)?;
+        let scope = Scope::new(bounds, storage);
+        scope.tick()?;
         match self {
             Self::Measure {
                 reward,
@@ -310,9 +401,9 @@ impl MeasurePlan<'_> {
                     reward.is_none(),
                     *within,
                     phase,
-                    &Amount::Exact(zero()),
+                    scope.zero_amount()?,
                     threshold,
-                    meter,
+                    scope,
                 )
             }
             Self::Fraction { window, weight } => {
@@ -321,17 +412,7 @@ impl MeasurePlan<'_> {
                     .ok_or(MeasureError::Broken("fraction-window-overflow"))?;
                 Ok((
                     Some(MonitorState::Fraction { remaining }),
-                    Some(if weight.is_some() {
-                        Accumulator::WeightedFraction {
-                            true_sum: zero(),
-                            total_sum: zero(),
-                        }
-                    } else {
-                        Accumulator::CountFraction {
-                            true_count: 0,
-                            position_count: 0,
-                        }
-                    }),
+                    Some(empty_fraction(weight.is_some(), scope)?),
                 ))
             }
         }
@@ -343,9 +424,11 @@ impl MeasurePlan<'_> {
     /// Returns a typed error for a control that cannot be represented.
     pub fn initial_control(
         &self,
-        meter: &mut Meter,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<(Option<MonitorState>, Option<Accumulator>), MeasureError> {
-        tick(meter)?;
+        let scope = Scope::new(bounds, storage);
+        scope.tick()?;
         match self {
             Self::Measure { reward, within, .. } => Ok((
                 Some(MonitorState::Measure {
@@ -355,12 +438,12 @@ impl MeasurePlan<'_> {
                 Some(if reward.is_none() {
                     Accumulator::Steps {
                         activated: false,
-                        amount: Amount::Exact(zero()),
+                        amount: scope.zero_amount()?,
                     }
                 } else {
                     Accumulator::Reward {
                         activated: false,
-                        amount: Amount::Exact(zero()),
+                        amount: scope.zero_amount()?,
                     }
                 }),
             )),
@@ -370,17 +453,7 @@ impl MeasurePlan<'_> {
                         .checked_add(1)
                         .ok_or(MeasureError::Broken("fraction-window-overflow"))?,
                 }),
-                Some(if weight.is_some() {
-                    Accumulator::WeightedFraction {
-                        true_sum: zero(),
-                        total_sum: zero(),
-                    }
-                } else {
-                    Accumulator::CountFraction {
-                        true_count: 0,
-                        position_count: 0,
-                    }
-                }),
+                Some(empty_fraction(weight.is_some(), scope)?),
             )),
         }
     }
@@ -403,6 +476,10 @@ impl MeasurePlan<'_> {
     ///
     /// # Errors
     /// Returns a typed error for decided/mismatched control or a missing reward.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the step reads its control, both truth rows, rewards and the caller's bounds and storage"
+    )]
     pub fn step(
         &self,
         monitor: Option<MonitorState>,
@@ -410,9 +487,11 @@ impl MeasurePlan<'_> {
         source: &[bool],
         post: &[bool],
         rewards: &[(Identifier, Value)],
-        meter: &mut Meter,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<(Option<MonitorState>, Option<Accumulator>), MeasureError> {
-        tick(meter)?;
+        let scope = Scope::new(bounds, storage);
+        scope.tick()?;
         match (self, monitor, accumulator) {
             (
                 Self::Measure {
@@ -446,8 +525,8 @@ impl MeasurePlan<'_> {
                     ),
                     MeasurePhase::Active => {
                         let step = match reward {
-                            Some(name) => magnitude(rewards, name)?,
-                            None => Rational::from_integer(Integer::one()),
+                            Some(name) => magnitude(rewards, name, scope)?,
+                            None => scope.whole(1)?,
                         };
                         (
                             if *until {
@@ -455,19 +534,12 @@ impl MeasurePlan<'_> {
                             } else {
                                 Activation::Active
                             },
-                            add(amount, &step, meter)?,
+                            add(amount, &step, scope)?,
                         )
                     }
                     _ => return Err(MeasureError::Broken("a-decided-state-is-not-stepped")),
                 };
-                measure_state(
-                    reward.is_none(),
-                    remaining,
-                    phase,
-                    &amount,
-                    threshold,
-                    meter,
-                )
+                measure_state(reward.is_none(), remaining, phase, amount, threshold, scope)
             }
             (
                 Self::Fraction { weight, .. },
@@ -502,17 +574,20 @@ impl MeasurePlan<'_> {
                         },
                         Some(name),
                     ) => {
-                        let weight = magnitude(rewards, name)?;
+                        let weight = magnitude(rewards, name, scope)?;
                         Accumulator::WeightedFraction {
                             true_sum: if *holds {
-                                arithmetic(RationalArithmetic::Add(true_sum, &weight), meter)?
+                                let sum =
+                                    scope.arithmetic(RationalArithmetic::Add(true_sum, &weight))?;
+                                scope.share(sum)?
                             } else {
                                 true_sum.clone()
                             },
-                            total_sum: arithmetic(
-                                RationalArithmetic::Add(total_sum, &weight),
-                                meter,
-                            )?,
+                            total_sum: {
+                                let sum = scope
+                                    .arithmetic(RationalArithmetic::Add(total_sum, &weight))?;
+                                scope.share(sum)?
+                            },
                         }
                     }
                     _ => return Err(MeasureError::Broken("a-fraction-holds-its-sums")),
@@ -524,7 +599,7 @@ impl MeasurePlan<'_> {
                     } = &accumulator
                     {
                         if total_sum.is_zero() {
-                            arithmetic(RationalArithmetic::Divide(true_sum, total_sum), meter)?;
+                            scope.arithmetic(RationalArithmetic::Divide(true_sum, total_sum))?;
                         }
                     }
                 }
@@ -538,8 +613,19 @@ impl MeasurePlan<'_> {
     }
 }
 
-fn zero() -> Rational {
-    Rational::from_integer(Integer::zero())
+/// A fraction's accumulator before any position is read.
+fn empty_fraction(weighted: bool, scope: Scope<'_>) -> Result<Accumulator, MeasureError> {
+    Ok(if weighted {
+        Accumulator::WeightedFraction {
+            true_sum: scope.zero()?,
+            total_sum: scope.zero()?,
+        }
+    } else {
+        Accumulator::CountFraction {
+            true_count: 0,
+            position_count: 0,
+        }
+    })
 }
 
 /// The phase of a measure before its horizon decides it.
@@ -551,22 +637,36 @@ enum Activation {
 }
 
 /// The reward `name` of a step, as a magnitude in the reward's own unit.
-fn magnitude(rewards: &[(Identifier, Value)], name: &Identifier) -> Result<Rational, MeasureError> {
+fn magnitude(
+    rewards: &[(Identifier, Value)],
+    name: &Identifier,
+    scope: Scope<'_>,
+) -> Result<Rational, MeasureError> {
     let (_, value) = rewards
         .iter()
         .find(|(reward, _)| reward == name)
         .ok_or(MeasureError::Broken("a-step-carries-every-reward"))?;
     match value {
-        Value::Integer(integer) => Ok(Rational::from_integer(integer.clone())),
-        Value::Quantity(quantity) => Ok(quantity.magnitude().clone()),
+        Value::Integer(integer) => Ok(Rational::from_parts(
+            integer,
+            &Integer::one(),
+            scope.bounds,
+            scope.storage,
+        )?),
+        Value::Quantity(quantity) => Ok(quantity
+            .magnitude()
+            .checked_copy(scope.bounds, scope.storage)?),
         _ => Err(MeasureError::Broken("a-reward-is-an-integer-or-a-quantity")),
     }
 }
 
 /// `amount` plus `step`; an amount above the threshold stays above it.
-fn add(amount: &Amount, step: &Rational, meter: &mut Meter) -> Result<Amount, MeasureError> {
+fn add(amount: &Amount, step: &Rational, scope: Scope<'_>) -> Result<Amount, MeasureError> {
     Ok(match amount {
-        Amount::Exact(sum) => Amount::Exact(arithmetic(RationalArithmetic::Add(sum, step), meter)?),
+        Amount::Exact(sum) => {
+            let total = scope.arithmetic(RationalArithmetic::Add(sum, step))?;
+            Amount::Exact(scope.share(total)?)
+        }
         other => other.clone(),
     })
 }
@@ -575,15 +675,12 @@ fn add(amount: &Amount, step: &Rational, meter: &mut Meter) -> Result<Amount, Me
 fn normalized(
     amount: Amount,
     threshold: &Rational,
-    meter: &mut Meter,
+    scope: Scope<'_>,
 ) -> Result<Amount, MeasureError> {
     match amount {
         Amount::Exact(value) => {
-            let above = completed(filament_exact::order_numbers(
-                filament_exact::OrderingOperator::Greater,
-                filament_exact::OrderedOperands::Rationals(&value, threshold),
-                meter,
-            ))?;
+            let above =
+                scope.holds(filament_exact::OrderingOperator::Greater, &value, threshold)?;
             Ok(if above {
                 Amount::AboveBound
             } else {
@@ -601,17 +698,17 @@ fn measure_state(
     steps: bool,
     remaining: u64,
     phase: Activation,
-    amount: &Amount,
+    amount: Amount,
     threshold: &Rational,
-    meter: &mut Meter,
+    scope: Scope<'_>,
 ) -> Result<(Option<MonitorState>, Option<Accumulator>), MeasureError> {
     let activated = !matches!(phase, Activation::Inactive);
     // An activated measure's amount, zero when it starts, can already be
     // above a negative threshold.
     let amount = if activated {
-        normalized(amount.clone(), threshold, meter)?
+        normalized(amount, threshold, scope)?
     } else {
-        amount.clone()
+        amount
     };
     let (phase, amount) = match (phase, remaining) {
         (Activation::Inactive, 0) => (MeasurePhase::Unactivated, amount),
@@ -628,31 +725,14 @@ fn measure_state(
     Ok((Some(MonitorState::Measure { remaining, phase }), Some(held)))
 }
 
-fn tick(meter: &mut Meter) -> Result<(), MeasureError> {
-    meter
-        .charge(
-            filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                .work(Integer::one()),
-        )
-        .map_err(|error| MeasureError::Accounting(Box::new(error)))
-}
-
 fn completed<T>(outcome: Outcome<T>) -> Result<T, MeasureError> {
     match outcome {
         Outcome::Completed(value) => Ok(value),
-        Outcome::Incomplete(error) => Err(MeasureError::Accounting(Box::new(error))),
-        Outcome::Undefined(cause) => Err(MeasureError::Undefined(Box::new(cause))),
-        Outcome::Refused(_) => Err(MeasureError::Broken("measure-arithmetic-defined")),
+        Outcome::Stopped(Stop::Semantic(filament_exact::SemanticStop::Undefined(cause))) => {
+            Err(MeasureError::Undefined(Box::new(cause)))
+        }
+        Outcome::Stopped(stop) => Err(MeasureError::from(stop)),
     }
-}
-
-fn arithmetic(
-    operation: RationalArithmetic<'_>,
-    meter: &mut Meter,
-) -> Result<Rational, MeasureError> {
-    completed(filament_exact::evaluate_rational_arithmetic(
-        operation, None, meter,
-    ))
 }
 
 /// The comparison encoded by a checked bounded measure claim.
@@ -670,13 +750,17 @@ pub enum MeasureComparison {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MeasurePayoff {
     /// A measure comparison event, with unactivated paths valued zero.
-    Event(MeasureComparison, Rational),
+    Event(MeasureComparison, StorageBox<Rational>),
     /// The numerator of an activation-conditioned quantile.
-    Satisfied(MeasureComparison, Rational),
+    Satisfied(MeasureComparison, StorageBox<Rational>),
     /// The denominator of an activation-conditioned quantile.
     Activated,
     /// The every-scheduler quantile transform.
-    Shifted(MeasureComparison, Rational, Rational),
+    Shifted(
+        MeasureComparison,
+        StorageBox<Rational>,
+        StorageBox<Rational>,
+    ),
     /// The completed fraction.
     Fraction,
 }
@@ -686,35 +770,37 @@ impl MeasurePayoff {
     /// An undecided state returns `None`.
     ///
     /// # Errors
-    /// Mismatched control, zero fraction denominator, or caller arithmetic denial.
+    /// Mismatched control, zero fraction denominator, or a kernel stop.
     pub fn terminal(
         &self,
         control: MonitorState,
         accumulator: &Accumulator,
-        meter: &mut Meter,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Option<Rational>, MeasureError> {
-        tick(meter)?;
+        let scope = Scope::new(bounds, storage);
+        scope.tick()?;
         if !control.is_decided() {
             return Ok(None);
         }
-        let one = Rational::from_integer(Integer::one());
         let fraction = || match accumulator {
             Accumulator::CountFraction {
                 true_count,
                 position_count,
-            } => Ok((
-                Rational::from_integer(Integer::from(*true_count)),
-                Rational::from_integer(Integer::from(*position_count)),
-            )),
+            } => Ok((scope.whole(*true_count)?, scope.whole(*position_count)?)),
             Accumulator::WeightedFraction {
                 true_sum,
                 total_sum,
-            } => Ok((true_sum.clone(), total_sum.clone())),
+            } => Ok((
+                true_sum.checked_copy(bounds, storage)?,
+                total_sum.checked_copy(bounds, storage)?,
+            )),
             _ => Err(MeasureError::Broken("fraction-payoff-holds-fraction")),
         };
         if matches!(self, Self::Fraction) {
             let (numerator, denominator) = fraction()?;
-            return arithmetic(RationalArithmetic::Divide(&numerator, &denominator), meter)
+            return scope
+                .arithmetic(RationalArithmetic::Divide(&numerator, &denominator))
                 .map(Some);
         }
         let (activated, amount) = match accumulator {
@@ -725,10 +811,10 @@ impl MeasurePayoff {
             }
         };
         if matches!(self, Self::Activated) {
-            return Ok(Some(if activated { one } else { zero() }));
+            return scope.whole(u64::from(activated)).map(Some);
         }
         if !activated {
-            return Ok(Some(zero()));
+            return scope.whole(0).map(Some);
         }
         let (comparison, threshold) = match self {
             Self::Event(comparison, threshold)
@@ -744,40 +830,33 @@ impl MeasurePayoff {
             MeasureComparison::Ge => filament_exact::OrderingOperator::GreaterOrEqual,
         };
         let satisfied = match amount {
-            Some(Amount::Exact(value)) => completed(filament_exact::order_numbers(
-                operator,
-                filament_exact::OrderedOperands::Rationals(value, threshold),
-                meter,
-            ))?,
+            Some(Amount::Exact(value)) => scope.holds(operator, value, threshold)?,
             Some(Amount::AboveBound | Amount::Censored) => comparison == MeasureComparison::Ge,
             None => {
                 let (numerator, denominator) = fraction()?;
                 let value =
-                    arithmetic(RationalArithmetic::Divide(&numerator, &denominator), meter)?;
-                completed(filament_exact::order_numbers(
-                    operator,
-                    filament_exact::OrderedOperands::Rationals(&value, threshold),
-                    meter,
-                ))?
+                    scope.arithmetic(RationalArithmetic::Divide(&numerator, &denominator))?;
+                scope.holds(operator, &value, threshold)?
             }
         };
-        let indicator = if satisfied { one } else { zero() };
-        Ok(Some(match self {
-            Self::Shifted(_, _, level) => {
-                arithmetic(RationalArithmetic::Subtract(&indicator, level), meter)?
-            }
-            _ => indicator,
-        }))
+        let indicator = scope.whole(u64::from(satisfied))?;
+        match self {
+            Self::Shifted(_, _, level) => scope
+                .arithmetic(RationalArithmetic::Subtract(&indicator, level))
+                .map(Some),
+            _ => Ok(Some(indicator)),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use filament_exact::{Cancel, CancelCause, StorageClass, ValueLimits};
     use ix_trace_rs::trace;
 
-    fn scalar_limits() -> filament_exact::ScalarLimits {
-        filament_exact::ScalarLimits {
+    fn limits() -> ValueLimits {
+        ValueLimits {
             integer_bits: 256,
             decimal_digits: 256,
             scale_expansion: 256,
@@ -786,19 +865,26 @@ mod tests {
             normalized_scalars: 4096,
             unit_edges: 256,
             value_occurrences: 4096,
-            work_units: 4096,
-            result_units: 4096,
-            projection_bytes: 4096,
         }
     }
-    fn meter() -> Meter {
-        Meter::new(scalar_limits())
+
+    fn context() -> (Bounds, StorageBudget) {
+        (
+            Bounds::new(limits(), Cancel::new()),
+            StorageBudget::new(StorageClass::Workspace, 1 << 20),
+        )
     }
 
-    fn steps(within: u64) -> MeasurePlan<'static> {
+    fn exact(value: u64, bounds: &Bounds, storage: &StorageBudget) -> StorageBox<Rational> {
+        Scope::new(bounds, storage)
+            .share(Scope::new(bounds, storage).whole(value).expect("small"))
+            .expect("small")
+    }
+
+    fn steps(within: u64, bounds: &Bounds, storage: &StorageBudget) -> MeasurePlan<'static> {
         MeasurePlan::Measure {
             reward: None,
-            threshold: Rational::from_integer(Integer::from(2_u64)),
+            threshold: exact(2, bounds, storage),
             within,
         }
     }
@@ -806,9 +892,9 @@ mod tests {
     #[trace("TC-631", "FR-196-AC-7", "FR-196-AC-11")]
     #[test]
     fn terminal_steps_count_and_keep_censoring_distinct_from_above_bound() {
-        let plan = steps(4);
-        let mut meter = meter();
-        let (mut control, mut amount) = plan.start(&[true, false], &mut meter).unwrap();
+        let (bounds, storage) = context();
+        let plan = steps(4, &bounds, &storage);
+        let (mut control, mut amount) = plan.start(&[true, false], &bounds, &storage).unwrap();
         for remaining in (0..4).rev() {
             (control, amount) = plan
                 .step(
@@ -817,7 +903,8 @@ mod tests {
                     &[true, false],
                     &[true, false],
                     &[],
-                    &mut meter,
+                    &bounds,
+                    &storage,
                 )
                 .unwrap();
             assert_eq!(
@@ -836,7 +923,7 @@ mod tests {
             } else if remaining == 1 {
                 Amount::AboveBound
             } else {
-                Amount::Exact(Rational::from_integer(Integer::from(4 - remaining)))
+                Amount::Exact(exact(4 - remaining, &bounds, &storage))
             };
             assert_eq!(
                 amount,
@@ -853,7 +940,8 @@ mod tests {
                 &[true, false],
                 &[true, false],
                 &[],
-                &mut meter
+                &bounds,
+                &storage
             )
             .is_err());
     }
@@ -861,10 +949,10 @@ mod tests {
     #[trace("TC-631", "FR-196-AC-7", "FR-196-AC-11")]
     #[test]
     fn unactivation_and_zero_completion_have_different_controls() {
-        let plan = steps(0);
-        let mut meter = meter();
-        let absent = plan.start(&[false, true], &mut meter).unwrap();
-        let complete = plan.start(&[true, true], &mut meter).unwrap();
+        let (bounds, storage) = context();
+        let plan = steps(0, &bounds, &storage);
+        let absent = plan.start(&[false, true], &bounds, &storage).unwrap();
+        let complete = plan.start(&[true, true], &bounds, &storage).unwrap();
         assert_eq!(
             absent.0,
             Some(MonitorState::Measure {
@@ -883,14 +971,14 @@ mod tests {
             absent.1,
             Some(Accumulator::Steps {
                 activated: false,
-                amount: Amount::Exact(zero())
+                amount: Amount::Exact(exact(0, &bounds, &storage))
             })
         );
         assert_eq!(
             complete.1,
             Some(Accumulator::Steps {
                 activated: true,
-                amount: Amount::Exact(zero())
+                amount: Amount::Exact(exact(0, &bounds, &storage))
             })
         );
     }
@@ -898,15 +986,23 @@ mod tests {
     #[trace("TC-631", "FR-196-AC-11")]
     #[test]
     fn fraction_counts_departing_positions_including_horizon() {
+        let (bounds, storage) = context();
         let plan = MeasurePlan::Fraction {
             window: 2,
             weight: None,
         };
-        let mut meter = meter();
-        let (mut control, mut sums) = plan.start(&[false], &mut meter).unwrap();
+        let (mut control, mut sums) = plan.start(&[false], &bounds, &storage).unwrap();
         for holds in [false, true, true] {
             (control, sums) = plan
-                .step(control, sums.as_ref(), &[holds], &[!holds], &[], &mut meter)
+                .step(
+                    control,
+                    sums.as_ref(),
+                    &[holds],
+                    &[!holds],
+                    &[],
+                    &bounds,
+                    &storage,
+                )
                 .unwrap();
         }
         assert_eq!(control, Some(MonitorState::Fraction { remaining: 0 }));
@@ -921,12 +1017,18 @@ mod tests {
 
     #[trace("TC-3152", "FR-1043-AC-7")]
     #[test]
-    fn shared_control_retains_the_denied_caller_charge() {
-        let mut limits = scalar_limits();
-        limits.work_units = 0;
-        let error = steps(4)
-            .initial_control(&mut Meter::new(limits))
-            .unwrap_err();
-        assert!(matches!(error, MeasureError::Accounting(_)), "{error:?}");
+    fn shared_control_stops_with_the_callers_cancellation_cause() {
+        let (bounds, storage) = context();
+        let plan = steps(4, &bounds, &storage);
+        bounds.cancel().cancel(CancelCause::Deadline);
+        let error = plan.initial_control(&bounds, &storage).unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                MeasureError::Stopped(stop)
+                    if **stop == Stop::Cancelled { cause: CancelCause::Deadline }
+            ),
+            "{error:?}"
+        );
     }
 }

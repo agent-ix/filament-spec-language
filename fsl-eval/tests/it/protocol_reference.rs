@@ -3,9 +3,10 @@
 //! clause it names, and no stage evaluates a protocol clause, so evaluating a
 //! function whose body is a reference refuses, typed, with a catalog cause.
 
+use crate::support::route;
 use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice, SessionLimits};
 use filament_eval::{FamilyOutcome, FamilyResult};
-use filament_exact::{Cancel, Meter, ScalarLimits};
+use filament_exact::Cancel;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
@@ -47,11 +48,18 @@ pub(super) fn no_std_protocol_reference_call() -> Result<Evaluation, CallFailure
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let packages = fsl_model_intake::package_input([MODEL]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [MODEL],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .unwrap();
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("I1 admits the model");
     let package = CheckedPackage::link(
@@ -61,6 +69,8 @@ pub(super) fn no_std_protocol_reference_call() -> Result<Evaluation, CallFailure
             unit,
             models,
             Vec::new(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("the unit assembles")
         .check(
@@ -72,19 +82,29 @@ pub(super) fn no_std_protocol_reference_call() -> Result<Evaluation, CallFailure
     );
     let request = ExecuteRequest {
         selection: ExecuteSelection::Function {
-            name: QualifiedName::unqualified("refers").expect("function name"),
+            name: QualifiedName::unqualified(
+                "refers",
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("function name"),
             arguments: Vec::new(),
             environment: ObjectEnvironment::default(),
         },
         backend: ExecutionBackendChoice::Interpreter,
     };
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let limits = ExecuteLimits {
         prepare: fsl_eval::execution::PrepareLimits::default(),
         session: SessionLimits::default(),
     };
-    let mut run = SuppliedRun::new(SuppliedLimits::default(), Cancel::new())
-        .expect("supplied run initializes");
+    let mut run = SuppliedRun::new(
+        SuppliedLimits::default(),
+        route::bounds(),
+        route::builder(route::STORAGE_BYTES),
+    )
+    .expect("supplied run initializes");
     fsl_eval::execution::execute(
         &package,
         &request,
@@ -96,20 +116,6 @@ pub(super) fn no_std_protocol_reference_call() -> Result<Evaluation, CallFailure
     )
     .map(|executed| executed.evaluation)
 }
-
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
 
 #[test]
 fn evaluating_a_protocol_reference_refuses_unsupported_feature() {
@@ -124,11 +130,18 @@ fn evaluating_a_protocol_reference_refuses_unsupported_feature() {
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let packages = fsl_model_intake::package_input([MODEL]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [MODEL],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .unwrap();
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("I1 admits the model");
     let package = CheckedPackage::link(
@@ -138,6 +151,8 @@ fn evaluating_a_protocol_reference_refuses_unsupported_feature() {
             unit,
             models,
             Vec::new(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("the unit assembles")
         .check(
@@ -147,10 +162,16 @@ fn evaluating_a_protocol_reference_refuses_unsupported_feature() {
         )
         .expect("the package checks"),
     );
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("refers").expect("refers is an identifier"),
+            &QualifiedName::unqualified(
+                "refers",
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("refers is an identifier"),
             Vec::new(),
             &ObjectEnvironment::default(),
             &mut meter,

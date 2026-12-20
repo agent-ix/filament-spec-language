@@ -11,14 +11,13 @@
 //! ordinal, delivery or clock observation: those are the consumer's.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::convert::Infallible;
 use std::marker::PhantomData;
 
 use crate::wire_id::WireIdError;
 use filament_contract_model::{
     CheckedNodeKind, CheckedNodeTag, CheckedPackageV2, CheckedTerm, LiteralKind, ProtocolForm,
 };
-use filament_exact::{Integer, NodeKey};
+use filament_exact::{Bounds, Integer, NodeKey, Stop, StorageBudget};
 use fsl_foundation::ident::PopulationName;
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_semantics::check::{
@@ -62,6 +61,38 @@ pub enum OccurrenceRefusal {
     /// The wire identities of the package do not decode to structural keys.
     #[error("package node identities do not decode to structural keys: {0}")]
     Identity(#[source] WireIdError),
+    /// The caller's bounds stopped the derivation.
+    #[error("the protocol occurrence derivation stopped: {0:?}")]
+    Stopped(Stop),
+}
+
+impl From<Stop> for OccurrenceRefusal {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+impl From<WireIdError> for OccurrenceRefusal {
+    fn from(error: WireIdError) -> Self {
+        match error {
+            WireIdError::Stopped(stop) => Self::Stopped(stop),
+            error => Self::Identity(error),
+        }
+    }
+}
+
+/// The caller's bounds and storage owner for one derivation; every integer
+/// the derivation retains is copied under them.
+#[derive(Clone, Copy)]
+struct Limits<'b> {
+    bounds: &'b Bounds,
+    storage: &'b StorageBudget,
+}
+
+impl Limits<'_> {
+    fn copy(self, value: &Integer) -> Result<Integer, Stop> {
+        value.checked_copy(self.bounds, self.storage)
+    }
 }
 
 /// The thirteen protocol control forms (FSpec FR-465 "Controls"), closed at
@@ -146,7 +177,7 @@ impl RoleLifetime {
 }
 
 /// The repeat dimension a control holds in a runtime key (FR-384 Behavior).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum RepeatDimension {
     /// A control held in a `repeat` body: ordinals in `[0, upper_exclusive)`.
     Iteration {
@@ -177,7 +208,7 @@ pub enum ControlOwner {
 }
 
 /// How many objects a role slot holds.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum RoleReplication {
     /// One role instance for each assessed workflow.
     Static,
@@ -202,7 +233,7 @@ pub struct RoleModelMember {
 }
 
 /// One role slot of a protocol.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct RoleSlot {
     /// The role node's key.
     pub key: NodeKey,
@@ -220,7 +251,7 @@ pub struct RoleSlot {
 }
 
 /// One authored control occurrence of a protocol.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ControlEntry {
     /// The control node's key.
     pub key: NodeKey,
@@ -235,7 +266,7 @@ pub struct ControlEntry {
 }
 
 /// One compensation template of a protocol.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct CompensationEntry {
     /// The template node's key.
     pub key: NodeKey,
@@ -250,7 +281,7 @@ pub struct CompensationEntry {
 }
 
 /// The static occurrence schema of one `protocol_clause` node.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ProtocolOccurrenceSchema {
     /// The `protocol_clause` node's key; the one `workflow-instance` slot.
     pub workflow: NodeKey,
@@ -311,7 +342,7 @@ pub struct RuntimeBindingRequirement {
 }
 
 /// The schema and the binding requirements of one protocol.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ProtocolOccurrence {
     /// The occurrence schema.
     pub schema: ProtocolOccurrenceSchema,
@@ -444,11 +475,39 @@ fn as_ref(term: &Term) -> Option<&NodeKey> {
     }
 }
 
-fn as_integer(term: &Term) -> Option<Integer> {
+fn as_integer(term: &Term, limits: Limits<'_>) -> Result<Option<Integer>, Stop> {
     match term {
-        Term::Integer(integer) => Some(integer.clone()),
-        _ => None,
+        Term::Integer(integer) => limits.copy(integer).map(Some),
+        _ => Ok(None),
     }
+}
+
+/// The integer of an optional field, copied under the caller's bounds.
+fn field_integer(term: Option<&Term>, limits: Limits<'_>) -> Result<Option<Integer>, Stop> {
+    term.map_or(Ok(None), |term| as_integer(term, limits))
+}
+
+/// A repeat dimension copied under the caller's bounds.
+fn copy_dimension(
+    dimension: &RepeatDimension,
+    limits: Limits<'_>,
+) -> Result<RepeatDimension, Stop> {
+    Ok(match dimension {
+        RepeatDimension::Iteration {
+            repeat,
+            upper_exclusive,
+        } => RepeatDimension::Iteration {
+            repeat: repeat.clone(),
+            upper_exclusive: upper_exclusive
+                .as_ref()
+                .map(|upper| limits.copy(upper))
+                .transpose()?,
+        },
+        RepeatDimension::Exhaustion { repeat, value } => RepeatDimension::Exhaustion {
+            repeat: repeat.clone(),
+            value: limits.copy(value)?,
+        },
+    })
 }
 
 /// A group is a non-empty run of named members; every other aggregate, the
@@ -476,78 +535,87 @@ fn aggregate(members: Vec<(Option<String>, Term)>) -> Term {
 
 // --- the in-process adapter ------------------------------------------------
 
-fn leaf(leaf: &LeafTerm) -> Term {
-    match leaf {
+fn leaf(leaf: &LeafTerm, limits: Limits<'_>) -> Result<Term, Stop> {
+    Ok(match leaf {
         LeafTerm::Reference { target } => target.admitted().cloned().map_or(Term::Other, Term::Ref),
         LeafTerm::Literal { value, .. } => match value {
             LiteralValue::Text(text) | LiteralValue::String(text) | LiteralValue::Enum(text) => {
                 Term::Text(text.clone())
             }
-            LiteralValue::Integer(integer) => Term::Integer(integer.clone()),
+            LiteralValue::Integer(integer) => Term::Integer(limits.copy(integer)?),
             LiteralValue::Count(count) => Term::Integer(Integer::from(*count)),
             _ => Term::Other,
         },
         LeafTerm::DependencyReference { .. } => Term::Other,
-    }
+    })
 }
 
-fn group(group: &GroupTerm) -> Term {
-    aggregate(
-        group
-            .members
-            .iter()
-            .map(|member| match member {
-                GroupMember::Leaf(value) => (None, leaf(value)),
-                GroupMember::Binding(binding) => (Some(binding.name.clone()), leaf(&binding.value)),
+fn group(group: &GroupTerm, limits: Limits<'_>) -> Result<Term, Stop> {
+    let members = group
+        .members
+        .iter()
+        .map(|member| {
+            Ok(match member {
+                GroupMember::Leaf(value) => (None, leaf(value, limits)?),
+                GroupMember::Binding(binding) => {
+                    (Some(binding.name.clone()), leaf(&binding.value, limits)?)
+                }
             })
-            .collect(),
-    )
+        })
+        .collect::<Result<_, Stop>>()?;
+    Ok(aggregate(members))
 }
 
 /// The term of a binding's value when it has no nested members.
-fn flat_binding_value(value: &BindingValue) -> Term {
-    match value {
-        BindingValue::Leaf(value) => leaf(value),
-        BindingValue::Group(value) => group(value),
+fn flat_binding_value(value: &BindingValue, limits: Limits<'_>) -> Result<Term, Stop> {
+    Ok(match value {
+        BindingValue::Leaf(value) => leaf(value, limits)?,
+        BindingValue::Group(value) => group(value, limits)?,
         BindingValue::Tuple(tuple) => Term::List(
             tuple
                 .members
                 .iter()
                 .map(|member| match member {
-                    TupleMember::Leaf(value) => leaf(value),
-                    TupleMember::Group(value) => group(value),
+                    TupleMember::Leaf(value) => leaf(value, limits),
+                    TupleMember::Group(value) => group(value, limits),
                 })
-                .collect(),
+                .collect::<Result<_, Stop>>()?,
         ),
         BindingValue::Aggregate(_) | BindingValue::ExecutionPoint(_) => Term::Other,
-    }
+    })
 }
 
 /// Adapts a [`MemberTerm`] bottom-up. Only a binding whose value is an
 /// aggregate has nested members.
-struct AdaptMembers<'t>(PhantomData<&'t MemberTerm>);
+struct AdaptMembers<'t, 'b> {
+    limits: Limits<'b>,
+    members: PhantomData<&'t MemberTerm>,
+}
 
-impl<'t> Fold for AdaptMembers<'t> {
+impl<'t> Fold for AdaptMembers<'t, '_> {
     type Node = &'t MemberTerm;
     /// The name of the binding whose aggregate value is being adapted.
     type Frame = &'t str;
     type Out = (Option<String>, Term);
-    type Err = Infallible;
+    type Err = Stop;
 
     fn enter(
         &mut self,
         member: &'t MemberTerm,
         kids: &mut Kids<'_, '_, &'t MemberTerm>,
-    ) -> Result<Entered<&'t str, (Option<String>, Term)>, Infallible> {
+    ) -> Result<Entered<&'t str, (Option<String>, Term)>, Stop> {
         Ok(match member {
-            MemberTerm::Leaf(value) => Entered::Done((None, leaf(value))),
-            MemberTerm::Group(value) => Entered::Done((None, group(value))),
+            MemberTerm::Leaf(value) => Entered::Done((None, leaf(value, self.limits)?)),
+            MemberTerm::Group(value) => Entered::Done((None, group(value, self.limits)?)),
             MemberTerm::Binding(binding) => match &binding.value {
                 BindingValue::Aggregate(value) => {
                     kids.extend(value.members.iter());
                     Entered::Open(binding.name.as_str())
                 }
-                other => Entered::Done((Some(binding.name.clone()), flat_binding_value(other))),
+                other => Entered::Done((
+                    Some(binding.name.clone()),
+                    flat_binding_value(other, self.limits)?,
+                )),
             },
         })
     }
@@ -556,7 +624,7 @@ impl<'t> Fold for AdaptMembers<'t> {
         &mut self,
         name: &'t str,
         members: &mut [(Option<String>, Term)],
-    ) -> Result<(Option<String>, Term), Infallible> {
+    ) -> Result<(Option<String>, Term), Stop> {
         let members = members
             .iter_mut()
             .map(|member| core::mem::replace(member, (None, Term::Other)))
@@ -565,11 +633,14 @@ impl<'t> Fold for AdaptMembers<'t> {
     }
 }
 
-fn member_term(member: &MemberTerm) -> (Option<String>, Term) {
-    match fold(&mut AdaptMembers(PhantomData), member) {
-        Ok(adapted) => adapted,
-        Err(never) => match never {},
-    }
+fn member_term(member: &MemberTerm, limits: Limits<'_>) -> Result<(Option<String>, Term), Stop> {
+    fold(
+        &mut AdaptMembers {
+            limits,
+            members: PhantomData,
+        },
+        member,
+    )
 }
 
 /// The control operator of a `control` node; every other form has none.
@@ -589,7 +660,10 @@ fn control_operator(
         })
 }
 
-fn in_process_nodes(package: &CheckedPackage) -> Result<Vec<Raw>, OccurrenceRefusal> {
+fn in_process_nodes(
+    package: &CheckedPackage,
+    limits: Limits<'_>,
+) -> Result<Vec<Raw>, OccurrenceRefusal> {
     let mut nodes = Vec::new();
     for node in package.checker_record().semantic_graph().nodes() {
         if node.node_tag() != NodeTag::Protocol {
@@ -617,7 +691,7 @@ fn in_process_nodes(package: &CheckedPackage) -> Result<Vec<Raw>, OccurrenceRefu
         let operator = control_operator(&key, form, operator.as_str())?;
         let mut args = Vec::new();
         for argument in &application.arguments {
-            if let (Some(name), term) = member_term(argument) {
+            if let (Some(name), term) = member_term(argument, limits)? {
                 args.push((name, term));
             }
         }
@@ -640,24 +714,33 @@ fn in_process_nodes(package: &CheckedPackage) -> Result<Vec<Raw>, OccurrenceRefu
 /// A wire literal by its declared kind: an `integer` literal is a number or
 /// its canonical decimal string, a `string`, `text` or `enum` literal is text.
 /// A literal of one kind is never read as the other.
-fn read_literal(kind: LiteralKind, value: &filament_contract_model::CheckedJson) -> Term {
-    match kind {
-        LiteralKind::Integer => value
-            .number_text()
-            .or_else(|| value.as_str())
-            .and_then(|text| text.parse().ok())
-            .map_or(Term::Other, Term::Integer),
+fn read_literal(
+    kind: LiteralKind,
+    value: &filament_contract_model::CheckedJson,
+    limits: Limits<'_>,
+) -> Result<Term, Stop> {
+    Ok(match kind {
+        LiteralKind::Integer => match value.number_text().or_else(|| value.as_str()) {
+            Some(text) => crate::exact::integer(text, limits.bounds, limits.storage)?
+                .map_or(Term::Other, Term::Integer),
+            None => Term::Other,
+        },
         LiteralKind::String | LiteralKind::Text | LiteralKind::Enum => value
             .as_str()
             .map_or(Term::Other, |text| Term::Text(text.to_owned())),
         _ => Term::Other,
-    }
+    })
 }
+
+/// The structural key of a wire identity, `None` when it decodes to none.
+type ReadKeys<'k> =
+    dyn FnMut(&filament_contract_model::CheckedNodeId) -> Result<Option<NodeKey>, Stop> + 'k;
 
 /// Reads a checked term into a [`Term`] bottom-up. A binding yields its name
 /// and its value's term; an aggregate and every other shape yield no name.
-struct ReadTerms<'k, 't> {
-    keys: &'k mut dyn FnMut(&filament_contract_model::CheckedNodeId) -> Option<NodeKey>,
+struct ReadTerms<'k, 't, 'b> {
+    keys: &'k mut ReadKeys<'k>,
+    limits: Limits<'b>,
     terms: PhantomData<&'t CheckedTerm>,
 }
 
@@ -667,24 +750,24 @@ enum OpenTerm<'t> {
     Binding(&'t str),
 }
 
-impl<'t> Fold for ReadTerms<'_, 't> {
+impl<'t> Fold for ReadTerms<'_, 't, '_> {
     type Node = &'t CheckedTerm;
     type Frame = OpenTerm<'t>;
     type Out = (Option<String>, Term);
-    type Err = Infallible;
+    type Err = Stop;
 
     fn enter(
         &mut self,
         term: &'t CheckedTerm,
         kids: &mut Kids<'_, '_, &'t CheckedTerm>,
-    ) -> Result<Entered<OpenTerm<'t>, (Option<String>, Term)>, Infallible> {
+    ) -> Result<Entered<OpenTerm<'t>, (Option<String>, Term)>, Stop> {
         Ok(match term {
             CheckedTerm::Reference { target } => {
-                Entered::Done((None, (self.keys)(target).map_or(Term::Other, Term::Ref)))
+                Entered::Done((None, (self.keys)(target)?.map_or(Term::Other, Term::Ref)))
             }
             CheckedTerm::Literal {
                 value_kind, value, ..
-            } => Entered::Done((None, read_literal(*value_kind, value))),
+            } => Entered::Done((None, read_literal(*value_kind, value, self.limits)?)),
             CheckedTerm::Aggregate { members, .. } => {
                 kids.extend(members);
                 Entered::Open(OpenTerm::Aggregate)
@@ -701,7 +784,7 @@ impl<'t> Fold for ReadTerms<'_, 't> {
         &mut self,
         open: OpenTerm<'t>,
         kids: &mut [(Option<String>, Term)],
-    ) -> Result<(Option<String>, Term), Infallible> {
+    ) -> Result<(Option<String>, Term), Stop> {
         let mut taken = kids
             .iter_mut()
             .map(|kid| core::mem::replace(kid, (None, Term::Other)));
@@ -715,32 +798,32 @@ impl<'t> Fold for ReadTerms<'_, 't> {
     }
 }
 
-fn read_term(
+fn read_term<'k>(
     term: &CheckedTerm,
-    keys: &mut dyn FnMut(&filament_contract_model::CheckedNodeId) -> Option<NodeKey>,
-) -> (Option<String>, Term) {
-    match fold(
+    keys: &'k mut ReadKeys<'k>,
+    limits: Limits<'_>,
+) -> Result<(Option<String>, Term), Stop> {
+    fold(
         &mut ReadTerms {
             keys,
+            limits,
             terms: PhantomData,
         },
         term,
-    ) {
-        Ok(read) => read,
-        Err(never) => match never {},
-    }
+    )
 }
 
-fn read_nodes(package: &CheckedPackageV2) -> Result<Vec<Raw>, OccurrenceRefusal> {
-    let graph = wire_graph(package).map_err(OccurrenceRefusal::Identity)?;
+fn read_nodes(
+    package: &CheckedPackageV2,
+    limits: Limits<'_>,
+) -> Result<Vec<Raw>, OccurrenceRefusal> {
+    let graph = wire_graph(package, limits.bounds, limits.storage)?;
     let mut nodes = Vec::new();
     for node in &package.resolved_graph().nodes {
         if CheckedNodeTag::from_wire(&node.node_tag) != Some(CheckedNodeTag::Protocol) {
             continue;
         }
-        let key = graph
-            .key(&node.node_id)
-            .map_err(OccurrenceRefusal::Identity)?;
+        let key = graph.key(&node.node_id, limits.bounds, limits.storage)?;
         let Some(CheckedNodeKind::Protocol(form)) =
             CheckedNodeKind::decode(CheckedNodeTag::Protocol, &node.semantic_form)
         else {
@@ -775,10 +858,16 @@ fn read_nodes(package: &CheckedPackageV2) -> Result<Vec<Raw>, OccurrenceRefusal>
             });
         };
         let operator = control_operator(&key, form, operator)?;
-        let mut lookup = |id: &filament_contract_model::CheckedNodeId| graph.key(id).ok();
+        let mut lookup = |id: &filament_contract_model::CheckedNodeId| {
+            match graph.key(id, limits.bounds, limits.storage) {
+                Ok(key) => Ok(Some(key)),
+                Err(WireIdError::Stopped(stop)) => Err(stop),
+                Err(_) => Ok(None),
+            }
+        };
         let mut args = Vec::new();
         for argument in arguments {
-            if let (Some(name), term) = read_term(argument, &mut lookup) {
+            if let (Some(name), term) = read_term(argument, &mut lookup, limits)? {
                 args.push((name, term));
             }
         }
@@ -811,6 +900,7 @@ fn read_nodes(package: &CheckedPackageV2) -> Result<Vec<Raw>, OccurrenceRefusal>
 /// the repeat dimension holding it adds.
 fn held<'a>(
     control: &'a Raw,
+    limits: Limits<'_>,
 ) -> Result<Vec<(&'a NodeKey, Option<RepeatDimension>)>, OccurrenceRefusal> {
     let plain =
         |keys: Vec<&'a NodeKey>| keys.into_iter().map(|key| (key, None)).collect::<Vec<_>>();
@@ -824,15 +914,20 @@ fn held<'a>(
             control.reference("timeout")?,
         ]),
         ControlOperator::Repeat => {
-            let maximum = control
-                .optional("maximum")?
-                .map(|term| as_integer(term).ok_or_else(|| control.malformed("maximum")))
-                .transpose()?;
+            let maximum = match control.optional("maximum")? {
+                Some(term) => {
+                    Some(as_integer(term, limits)?.ok_or_else(|| control.malformed("maximum"))?)
+                }
+                None => None,
+            };
             let mut held = vec![(
                 control.reference("body")?,
                 Some(RepeatDimension::Iteration {
                     repeat: control.key.clone(),
-                    upper_exclusive: maximum.clone(),
+                    upper_exclusive: maximum
+                        .as_ref()
+                        .map(|maximum| limits.copy(maximum))
+                        .transpose()?,
                 }),
             )];
             if let Some(exhausted) = control.optional("exhausted")? {
@@ -920,7 +1015,10 @@ fn read_model_member(role: &Raw) -> Result<Option<RoleModelMember>, OccurrenceRe
     }
 }
 
-fn derive(nodes: &[Raw]) -> Result<Vec<ProtocolOccurrence>, OccurrenceRefusal> {
+fn derive(
+    nodes: &[Raw],
+    limits: Limits<'_>,
+) -> Result<Vec<ProtocolOccurrence>, OccurrenceRefusal> {
     let by_key: BTreeMap<&NodeKey, &Raw> = nodes.iter().map(|node| (&node.key, node)).collect();
     let lookup = |from: &Raw, key: &NodeKey| -> Result<&Raw, OccurrenceRefusal> {
         by_key
@@ -947,8 +1045,7 @@ fn derive(nodes: &[Raw]) -> Result<Vec<ProtocolOccurrence>, OccurrenceRefusal> {
                     };
                     RoleReplication::Replicated {
                         population: PopulationName::decode(text("population")?.to_owned()),
-                        max: field(fields, "max")
-                            .and_then(as_integer)
+                        max: field_integer(field(fields, "max"), limits)?
                             .ok_or_else(|| role.malformed("replication"))?,
                         lifetime: RoleLifetime::from_wire(text("lifetime")?)
                             .ok_or_else(|| role.malformed("replication"))?,
@@ -976,8 +1073,11 @@ fn derive(nodes: &[Raw]) -> Result<Vec<ProtocolOccurrence>, OccurrenceRefusal> {
             }
             let control = lookup(clause, &key)?;
             let owner = owner_of(control, &by_key)?;
-            for (child, dimension) in held(control)? {
-                let mut inner = dimensions.clone();
+            for (child, dimension) in held(control, limits)? {
+                let mut inner = dimensions
+                    .iter()
+                    .map(|dimension| copy_dimension(dimension, limits))
+                    .collect::<Result<Vec<_>, Stop>>()?;
                 inner.extend(dimension);
                 pending.push((child.clone(), inner));
             }
@@ -1000,8 +1100,7 @@ fn derive(nodes: &[Raw]) -> Result<Vec<ProtocolOccurrence>, OccurrenceRefusal> {
                 path: template.path.clone(),
                 role: template.reference("role")?.clone(),
                 effect: template.reference("forward")?.clone(),
-                maximum_attempts: field(attempts, "maximum")
-                    .and_then(as_integer)
+                maximum_attempts: field_integer(field(attempts, "maximum"), limits)?
                     .ok_or_else(|| template.malformed("attempts"))?,
             });
         }
@@ -1093,16 +1192,22 @@ fn derive(nodes: &[Raw]) -> Result<Vec<ProtocolOccurrence>, OccurrenceRefusal> {
     /// is read for a node's key, and no runtime value is fabricated.
 pub fn protocol_occurrence_schemas(
     package: &CheckedPackage,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<ProtocolOccurrence>, OccurrenceRefusal> {
-    derive(&in_process_nodes(package)?)
+    let limits = Limits { bounds, storage };
+    derive(&in_process_nodes(package, limits)?, limits)
 }
 
 /// Derives the same result from a package IR's reader admitted (FR-384-AC-3):
 /// the schema and requirements equal those of the in-process package.
 pub fn protocol_occurrence_schemas_from_read(
     package: &CheckedPackageV2,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<ProtocolOccurrence>, OccurrenceRefusal> {
-    derive(&read_nodes(package)?)
+    let limits = Limits { bounds, storage };
+    derive(&read_nodes(package, limits)?, limits)
 }
 
 #[cfg(test)]
@@ -1113,9 +1218,27 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
+    use crate::term_scan::deep::limits as test_limits;
 
     fn key(name: &str) -> NodeKey {
-        NodeKey::new("pkg", vec![PathSegment::Text(name.to_owned())], 0).expect("a structural key")
+        let (bounds, storage) = test_limits();
+        fsl_semantics::check::structural_node_key(
+            "pkg",
+            vec![PathSegment::Text(name.to_owned())],
+            0,
+            &bounds,
+            &storage,
+        )
+        .expect("a structural key")
+    }
+
+    /// Runs `body` under limits generous enough for the test inputs.
+    fn with_limits<R>(body: impl FnOnce(Limits<'_>) -> R) -> R {
+        let (bounds, storage) = test_limits();
+        body(Limits {
+            bounds: &bounds,
+            storage: &storage,
+        })
     }
 
     fn control(name: &str, operator: ControlOperator, args: Vec<(&str, Term)>) -> Raw {
@@ -1149,7 +1272,8 @@ mod tests {
     #[test]
     fn a_string_maximum_is_not_an_integer_maximum() {
         let ok = repeat(Term::Integer(Integer::from(3_i64)));
-        let dimensions = held(&ok).expect("an integer maximum is read");
+        let dimensions =
+            with_limits(|limits| held(&ok, limits)).expect("an integer maximum is read");
         assert_eq!(
             dimensions
                 .into_iter()
@@ -1162,7 +1286,7 @@ mod tests {
         );
         let text = repeat(Term::Text("3".to_owned()));
         assert_eq!(
-            held(&text).err(),
+            with_limits(|limits| held(&text, limits)).err(),
             Some(OccurrenceRefusal::Malformed {
                 node: key("R"),
                 member: "maximum",
@@ -1179,21 +1303,20 @@ mod tests {
         };
         let three = checked(serde_json::json!(3));
         let digits = checked(serde_json::json!("3"));
+        let read = |kind, value: &_| {
+            with_limits(|limits| read_literal(kind, value, limits))
+                .expect("a literal within bounds")
+        };
         assert!(matches!(
-            read_literal(LiteralKind::Integer, &three),
+            read(LiteralKind::Integer, &three),
             Term::Integer(ref value) if *value == Integer::from(3_i64)
         ));
         assert!(matches!(
-            read_literal(LiteralKind::Integer, &digits),
+            read(LiteralKind::Integer, &digits),
             Term::Integer(ref value) if *value == Integer::from(3_i64)
         ));
-        assert!(
-            matches!(read_literal(LiteralKind::String, &digits), Term::Text(ref text) if text == "3")
-        );
-        assert!(matches!(
-            read_literal(LiteralKind::String, &three),
-            Term::Other
-        ));
+        assert!(matches!(read(LiteralKind::String, &digits), Term::Text(ref text) if text == "3"));
+        assert!(matches!(read(LiteralKind::String, &three), Term::Other));
     }
 
     /// An `effect` is owned through the `attempt` it is of; any other node
@@ -1282,7 +1405,8 @@ mod tests {
     }
 
     fn entries(nodes: &[Raw]) -> Vec<ControlEntry> {
-        let mut derived = derive(nodes).expect("a derivable protocol");
+        let mut derived =
+            with_limits(|limits| derive(nodes, limits)).expect("a derivable protocol");
         assert_eq!(derived.len(), 1);
         derived.remove(0).schema.controls
     }
@@ -1335,7 +1459,7 @@ mod tests {
             control("Fin", ControlOperator::Check, Vec::new()),
         ];
         assert_eq!(
-            derive(&nodes).err(),
+            with_limits(|limits| derive(&nodes, limits)).err(),
             Some(OccurrenceRefusal::UnknownNode { node: key("P") })
         );
     }
@@ -1349,18 +1473,41 @@ mod stack_safety {
 
     use super::*;
     use crate::term_scan::deep::{
-        aggregate_chain, binding_chain, dismantle, id, on_small_stack, DEPTH,
+        aggregate_chain, binding_chain, dismantle, id, limits as test_limits, on_small_stack, DEPTH,
     };
 
     fn key(name: &str) -> NodeKey {
-        NodeKey::new("pkg", vec![PathSegment::Text(name.to_owned())], 0).expect("a structural key")
+        let (bounds, storage) = test_limits();
+        fsl_semantics::check::structural_node_key(
+            "pkg",
+            vec![PathSegment::Text(name.to_owned())],
+            0,
+            &bounds,
+            &storage,
+        )
+        .expect("a structural key")
+    }
+
+    /// Runs `body` under limits generous enough for the test inputs.
+    fn with_limits<R>(body: impl FnOnce(Limits<'_>) -> R) -> R {
+        let (bounds, storage) = test_limits();
+        body(Limits {
+            bounds: &bounds,
+            storage: &storage,
+        })
     }
 
     /// A term as text, from the recursion this module's walks replaced.
     fn shape(term: &Term) -> String {
         match term {
             Term::Ref(key) => format!("ref:{key:?}"),
-            Term::Integer(integer) => format!("int:{integer}"),
+            Term::Integer(integer) => {
+                let (bounds, storage) = test_limits();
+                let text = integer
+                    .to_decimal_text(&bounds, &storage)
+                    .expect("an integer within bounds");
+                format!("int:{text}")
+            }
             Term::Text(text) => format!("text:{text}"),
             Term::List(items) => format!(
                 "[{}]",
@@ -1396,6 +1543,7 @@ mod stack_safety {
     fn recursive_read(
         term: &CheckedTerm,
         keys: &mut dyn FnMut(&filament_contract_model::CheckedNodeId) -> Option<NodeKey>,
+        limits: Limits<'_>,
     ) -> (Option<String>, Term) {
         match term {
             CheckedTerm::Reference { target } => {
@@ -1403,19 +1551,23 @@ mod stack_safety {
             }
             CheckedTerm::Literal {
                 value_kind, value, ..
-            } => (None, read_literal(*value_kind, value)),
+            } => (
+                None,
+                read_literal(*value_kind, value, limits).expect("a literal within bounds"),
+            ),
             CheckedTerm::Aggregate { members, .. } => (
                 None,
                 aggregate(
                     members
                         .iter()
-                        .map(|member| recursive_read(member, keys))
+                        .map(|member| recursive_read(member, keys, limits))
                         .collect(),
                 ),
             ),
-            CheckedTerm::Binding { name, value, .. } => {
-                (Some(name.to_string()), recursive_read(value, keys).1)
-            }
+            CheckedTerm::Binding { name, value, .. } => (
+                Some(name.to_string()),
+                recursive_read(value, keys, limits).1,
+            ),
             _ => (None, Term::Other),
         }
     }
@@ -1447,13 +1599,26 @@ mod stack_safety {
     fn read_term_matches_the_recursive_form() {
         let term = ordinary();
         let (mut asked, mut reference_asked) = (Vec::new(), Vec::new());
-        let read = read_term(&term, &mut |target| {
-            asked.push(target.clone());
-            Some(key("k"))
-        });
-        let expected = recursive_read(&term, &mut |target| {
-            reference_asked.push(target.clone());
-            Some(key("k"))
+        let read = with_limits(|limits| {
+            read_term(
+                &term,
+                &mut |target| {
+                    asked.push(target.clone());
+                    Ok(Some(key("k")))
+                },
+                limits,
+            )
+        })
+        .expect("a term within bounds");
+        let expected = with_limits(|limits| {
+            recursive_read(
+                &term,
+                &mut |target| {
+                    reference_asked.push(target.clone());
+                    Some(key("k"))
+                },
+                limits,
+            )
         });
         assert_eq!(read.0, expected.0);
         assert_eq!(shape(&read.1), shape(&expected.1));
@@ -1468,7 +1633,8 @@ mod stack_safety {
         on_small_stack(|| {
             let leaf = CheckedTerm::literal_text(id(1), "x");
             let term = aggregate_chain(DEPTH, binding_chain(1, "b", leaf));
-            let (name, read) = read_term(&term, &mut |_| None);
+            let (name, read) = with_limits(|limits| read_term(&term, &mut |_| Ok(None), limits))
+                .expect("a term within bounds");
             assert_eq!(name, None);
             assert_eq!(spine(&read), DEPTH);
             drop(read);
@@ -1481,7 +1647,8 @@ mod stack_safety {
     fn read_term_reads_a_deep_binding_chain() {
         on_small_stack(|| {
             let term = binding_chain(DEPTH, "b", CheckedTerm::literal_text(id(1), "x"));
-            let (name, read) = read_term(&term, &mut |_| None);
+            let (name, read) = with_limits(|limits| read_term(&term, &mut |_| Ok(None), limits))
+                .expect("a term within bounds");
             assert_eq!(name.as_deref(), Some("b"));
             assert_eq!(shape(&read), "text:x");
             dismantle(term);
@@ -1508,24 +1675,33 @@ mod stack_safety {
     /// recursive form did.
     #[test]
     fn member_term_matches_the_recursive_form() {
-        fn recursive(member: &MemberTerm) -> (Option<String>, Term) {
+        fn recursive(member: &MemberTerm, limits: Limits<'_>) -> (Option<String>, Term) {
             match member {
-                MemberTerm::Leaf(value) => (None, leaf(value)),
-                MemberTerm::Group(value) => (None, group(value)),
+                MemberTerm::Leaf(value) => {
+                    (None, leaf(value, limits).expect("a leaf within bounds"))
+                }
+                MemberTerm::Group(value) => {
+                    (None, group(value, limits).expect("a group within bounds"))
+                }
                 MemberTerm::Binding(binding) => (
                     Some(binding.name.clone()),
                     match &binding.value {
-                        BindingValue::Aggregate(value) => {
-                            aggregate(value.members.iter().map(recursive).collect())
-                        }
-                        other => flat_binding_value(other),
+                        BindingValue::Aggregate(value) => aggregate(
+                            value
+                                .members
+                                .iter()
+                                .map(|member| recursive(member, limits))
+                                .collect(),
+                        ),
+                        other => flat_binding_value(other, limits).expect("a value within bounds"),
                     },
                 ),
             }
         }
         let member = member_chain(3);
-        let (name, term) = member_term(&member);
-        let (expected_name, expected) = recursive(&member);
+        let (name, term) =
+            with_limits(|limits| member_term(&member, limits)).expect("a member within bounds");
+        let (expected_name, expected) = with_limits(|limits| recursive(&member, limits));
         assert_eq!(name, expected_name);
         assert_eq!(shape(&term), shape(&expected));
     }
@@ -1535,7 +1711,8 @@ mod stack_safety {
     fn member_term_adapts_a_deep_member_on_a_small_stack() {
         on_small_stack(|| {
             let member = member_chain(DEPTH);
-            let (name, term) = member_term(&member);
+            let (name, term) =
+                with_limits(|limits| member_term(&member, limits)).expect("a member within bounds");
             assert_eq!(name.as_deref(), Some("b"));
             assert_eq!(spine(&term), DEPTH);
             drop(term);

@@ -3,9 +3,10 @@
 //! successor order. `explore`, `sample` and `replay` walk the same ordered lists,
 //! so this module is the one place that computes them.
 
+use crate::context::EvalContext;
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::explore::TransitionSystem;
-use crate::simulation::key::StateKey;
+use crate::simulation::key::{StateKey, StateKeyError};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_foundation::diagnostic::EncodingRefusal;
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -27,11 +28,12 @@ pub(crate) struct InitialState<S> {
 pub(crate) fn sorted_initial<S: TransitionSystem>(
     system: &S,
     identity: IdentityLimits,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<InitialState<S::State>>, super::NotSimulated> {
     let states = system
-        .try_initial()
+        .try_initial(ctx)
         .map_err(|refusal| super::NotSimulated::initial(refusal.into()))?;
-    sort_initial(system, identity, states).map_err(Into::into)
+    sort_initial(system, identity, states, ctx).map_err(Into::into)
 }
 
 #[implements("FR-101-AC-9", "FR-101-AC-2")]
@@ -39,11 +41,12 @@ pub(crate) fn sort_initial<S: TransitionSystem>(
     system: &S,
     identity: IdentityLimits,
     states: Vec<S::State>,
-) -> Result<Vec<InitialState<S::State>>, EncodingRefusal> {
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<InitialState<S::State>>, StateKeyError> {
     let mut items: Vec<InitialState<S::State>> = states
         .into_iter()
-        .map(|state| -> Result<InitialState<S::State>, EncodingRefusal> {
-            let key = system.encoded_state_key(&state, identity)?;
+        .map(|state| -> Result<InitialState<S::State>, StateKeyError> {
+            let key = system.encoded_state_key(&state, identity, ctx)?;
             Ok(InitialState { state, key })
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -98,17 +101,18 @@ pub(crate) fn expand<S: TransitionSystem>(
     system: &S,
     state: &S::State,
     identity: IdentityLimits,
+    ctx: &mut EvalContext<'_>,
 ) -> ExpandResult<S::TransitionId, S::State, S::Finding> {
-    let expansion = match system.successors(state) {
+    let expansion = match system.successors(state, ctx) {
         Ok(expansion) => expansion,
         Err(stop) => return Ok(Expanded::Stopped(stop)),
     };
-    let mut items: Vec<PendingSuccessor<S::TransitionId, S::State>> = expansion
+    let items = expansion
         .successors
         .into_iter()
-        .map(|(transition, next)| -> Result<_, EncodingRefusal> {
+        .map(|(transition, next)| -> Result<_, StateKeyError> {
             let transition_bytes = system.encoded_transition_key(&transition, identity)?;
-            let key = system.encoded_state_key(&next, identity)?;
+            let key = system.encoded_state_key(&next, identity, ctx)?;
             Ok((
                 transition_bytes,
                 OrderedSuccessor {
@@ -118,7 +122,14 @@ pub(crate) fn expand<S: TransitionSystem>(
                 },
             ))
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<Result<Vec<PendingSuccessor<S::TransitionId, S::State>>, _>>();
+    // A kernel stop of a successor's key encoding ends the expansion as a
+    // stop; an encoding refusal stays the caller's refusal.
+    let mut items = match items {
+        Ok(items) => items,
+        Err(StateKeyError::Encoding(refusal)) => return Err(refusal),
+        Err(StateKeyError::Stopped(stop)) => return Ok(Expanded::Stopped(stop.into())),
+    };
     items.sort_by(|(a_bytes, a_item), (b_bytes, b_item)| {
         a_bytes
             .cmp(b_bytes)
@@ -138,6 +149,7 @@ pub(crate) fn expand<S: TransitionSystem>(
                     allocation_requested: None,
                     cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
                     limit: None,
+                    kernel: None,
                 }));
             }
         }

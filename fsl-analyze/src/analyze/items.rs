@@ -19,10 +19,8 @@ use fsl_package::CheckedPackage;
 use fsl_replay::settle::{settle_statistical, settle_statistical_refusal};
 use fsl_replay::statistical::{StatisticalOutcome, SubjectLimits};
 use fsl_replay::{
-    settle_hyper_form, CertificateCheckLimits, CertificateRequest, DeclineCode,
-    ProofRefusalCause, ReplayRefusal,
-    SubjectRefusal, TerminalValue, UnavailabilityCause,
-    ZoneCertificateRequest,
+    settle_hyper_form, CertificateCheckLimits, CertificateRequest, DeclineCode, ProofRefusalCause,
+    ReplayRefusal, SubjectRefusal, TerminalValue, UnavailabilityCause, ZoneCertificateRequest,
 };
 use fsl_replay::{
     ClauseRootRefusal, ItemRefusal, ModelCheckItem, ModelCheckLimits, ProtocolCertificateRequest,
@@ -553,6 +551,7 @@ where
         (index, kind, engine, claim.cloned()),
         diagnostic.load_buffering,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
+        diagnostic.checkpoint,
         Some(transform),
     )?;
     let record = super::diagnostics::finish_native_protocol_record(original)?;
@@ -760,6 +759,7 @@ pub fn settle_protocol_item_retaining_native(
         context,
         diagnostics,
         identity,
+        &|_| None,
         Some(std::convert::identity),
     )
 }
@@ -779,6 +779,7 @@ pub(crate) fn settle_protocol_item_retaining_native_with<T>(
     ),
     diagnostics: &fsl_eval::simulation::protocol::LoadBufferingDiagnostics<'_>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
+    checkpoint: super::ItemCheckpoint<'_>,
     transform: Option<T>,
 ) -> Result<super::diagnostics::NativeProtocolRecord, AnalyzeRefusal>
 where
@@ -826,6 +827,7 @@ where
         claim,
         cancel,
         diagnostics,
+        checkpoint,
         identity,
         session,
         applicable,
@@ -872,6 +874,7 @@ struct NativeProtocolSettlement<'run, 'owner, 'output, F, T> {
     claim: Option<OccurrenceKey>,
     cancel: &'run Cancel,
     diagnostics: &'run fsl_eval::simulation::protocol::LoadBufferingDiagnostics<'owner>,
+    checkpoint: super::ItemCheckpoint<'run>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     session: filament_eval::SessionLimits,
     applicable: bool,
@@ -931,6 +934,7 @@ where
                 .expect("native main backend moves once before H"),
             self.owner,
             accounting.is_some(),
+            (self.checkpoint)(self.index),
         )?;
         if let Some(accounting) = accounting {
             *record.accounting = std::mem::replace(
@@ -2556,8 +2560,10 @@ fn refinement_owner_refusal(refusal: &fsl_replay::ProtocolSystemsRefusal) -> Ref
     };
     match refusal {
         ProtocolSystemsRefusal::Package(package) => match package.as_ref() {
-            PendingPackageForm::InvalidBinding => Refusal::Failed(
-                CatalogCode::new("invalid_model_binding", "malformed-declaration")),
+            PendingPackageForm::InvalidBinding => Refusal::Failed(CatalogCode::new(
+                "invalid_model_binding",
+                "malformed-declaration",
+            )),
             PendingPackageForm::ImportedUse(failure) => Refusal::Failed(failure.catalog_code()),
             PendingPackageForm::Preparation(failure) => preparation_refusal(failure),
             PendingPackageForm::Task(failure) => match failure.as_ref() {

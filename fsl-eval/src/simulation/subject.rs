@@ -11,8 +11,9 @@ use std::borrow::Cow;
 
 use crate::fairness::{Constraint, Identity, Strength};
 use crate::simulation::expansion::{Expansion, ExpansionStop};
-use crate::simulation::explore::TransitionSystem;
-use crate::simulation::key::StateKey;
+use crate::context::EvalContext;
+use crate::simulation::explore::{InitialStream, TransitionSystem};
+use crate::simulation::key::{StateKey, StateKeyError};
 use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::model::{ModelFinding, ModelSimState, ModelSystem, TerminalClass};
 use crate::simulation::protocol::{
@@ -136,6 +137,22 @@ pub enum InitialStateRefusal {
 
 type InitialRoot<S> = Option<Result<S, InitialStateRefusal>>;
 
+/// An [`InitialStream`] of a subject, its construction failures as the
+/// refusal a check reports.
+struct Construction<I, E>(I, std::marker::PhantomData<E>);
+
+impl<S, E, I> InitialStream<S, InitialStateRefusal> for Construction<I, E>
+where
+    E: Into<crate::simulation::protocol::ProtocolRefusal>,
+    I: InitialStream<S, E>,
+{
+    fn next_with(&mut self, ctx: &mut EvalContext<'_>) -> InitialRoot<S> {
+        self.0
+            .next_with(ctx)
+            .map(|state| state.map_err(|error| InitialStateRefusal::Construction(error.into())))
+    }
+}
+
 /// A subject's transition system as EN-1 and replay read it.
 pub trait SubjectSystem:
     TransitionSystem<Finding = ModelFinding, State: Clone, TransitionId: SubjectTransition>
@@ -160,9 +177,8 @@ pub trait SubjectSystem:
     fn initial_for_check(
         &self,
         _max_states: usize,
-    ) -> impl Iterator<Item = Result<Self::State, InitialStateRefusal>> + '_ {
-        self.initial_iter()
-            .map(|state| state.map_err(|error| InitialStateRefusal::Construction(error.into())))
+    ) -> impl InitialStream<Self::State, InitialStateRefusal> + '_ {
+        Construction(self.initial_iter(), std::marker::PhantomData)
     }
 
     /// [`Self::initial_for_check`] under the symmetry policy this check uses
@@ -172,7 +188,7 @@ pub trait SubjectSystem:
         &'a self,
         max_states: usize,
         _symmetry: &'a crate::simulation::SymmetryGroup,
-    ) -> impl Iterator<Item = Result<Self::State, InitialStateRefusal>> + 'a {
+    ) -> impl InitialStream<Self::State, InitialStateRefusal> + 'a {
         self.initial_for_check(max_states)
     }
 
@@ -182,7 +198,7 @@ pub trait SubjectSystem:
         max_states: usize,
         symmetry: &'a crate::simulation::SymmetryGroup,
         _identity: IdentityLimits,
-    ) -> impl Iterator<Item = Result<Self::State, InitialStateRefusal>> + 'a {
+    ) -> impl InitialStream<Self::State, InitialStateRefusal> + 'a {
         self.initial_for_check_with_symmetry(max_states, symmetry)
     }
 
@@ -197,7 +213,7 @@ pub trait SubjectSystem:
         symmetry: Option<&'a crate::simulation::SymmetryGroup>,
         identity: Option<IdentityLimits>,
         _observed_distinct: Option<&'a std::cell::Cell<usize>>,
-    ) -> Box<dyn Iterator<Item = Result<Self::State, InitialStateRefusal>> + 'a> {
+    ) -> Box<dyn InitialStream<Self::State, InitialStateRefusal> + 'a> {
         match (symmetry, identity) {
             (Some(group), Some(identity)) => {
                 Box::new(self.initial_for_check_with_identity(max_states, group, identity))
@@ -219,14 +235,14 @@ pub trait SubjectSystem:
         identity: IdentityLimits,
         observed_distinct: &'a std::cell::Cell<usize>,
         _state_of: impl Fn(&P) -> &Self::State + 'a,
-    ) -> impl FnMut(&[(usize, P)]) -> InitialRoot<Self::State> + 'a {
+    ) -> impl FnMut(&[(usize, P)], &mut EvalContext<'_>) -> InitialRoot<Self::State> + 'a {
         let mut roots = self.initial_for_search(
             max_states,
             Some(group),
             Some(identity),
             Some(observed_distinct),
         );
-        move |_: &[(usize, P)]| roots.next()
+        move |_: &[(usize, P)], ctx: &mut EvalContext<'_>| roots.next_with(ctx)
     }
 
     /// A target-specific loop-proof violation encoded in `state`, if this
@@ -242,28 +258,51 @@ pub trait SubjectSystem:
     ///
     /// # Errors
     ///
-    /// [`EncodingRefusal`] when the key has no RFC 8785 encoding.
+    /// [`StateKeyError`] when the key has no RFC 8785 encoding, or the kernel
+    /// stops its encoding under `ctx`.
     fn state_key(
         &self,
         state: &Self::State,
-    ) -> Result<(Vec<u8>, crate::simulation::StateKey), EncodingRefusal>;
+        ctx: &EvalContext<'_>,
+    ) -> Result<(Vec<u8>, crate::simulation::StateKey), StateKeyError>;
 
     /// FR-101's canonical state key for internal simulation ordering.
-    fn canonical_state_key(&self, state: &Self::State) -> Result<StateKey, EncodingRefusal>;
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::state_key`].
+    fn canonical_state_key(
+        &self,
+        state: &Self::State,
+        ctx: &EvalContext<'_>,
+    ) -> Result<StateKey, StateKeyError>;
 
     /// The key used only for closing a loop. Protocols canonicalise delivery
     /// labels outside the checked item's read set; step post-states stay concrete.
-    fn loop_state_key(&self, state: &Self::State) -> Result<StateKey, EncodingRefusal> {
-        self.canonical_state_key(state)
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::state_key`].
+    fn loop_state_key(
+        &self,
+        state: &Self::State,
+        ctx: &EvalContext<'_>,
+    ) -> Result<StateKey, StateKeyError> {
+        self.canonical_state_key(state, ctx)
     }
 
     /// The operation-bound key for loop closure, preserving a subject's quotient.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::state_key`].
     fn loop_state_key_with_identity(
         &self,
         state: &Self::State,
         identity: IdentityLimits,
-    ) -> Result<StateKey, EncodingRefusal> {
-        self.encoded_state_key(state, identity)
+        ctx: &EvalContext<'_>,
+    ) -> Result<StateKey, StateKeyError> {
+        self.encoded_state_key(state, identity, ctx)
     }
 
     /// Lift a canonical protocol edge from a concrete source. `None` means
@@ -276,6 +315,7 @@ pub trait SubjectSystem:
         _source: &Self::State,
         _transition: &Self::TransitionId,
         _target: &Self::State,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<LiftedEdge<Self::TransitionId, Self::State>, ExpansionStop> {
         Ok(None)
     }
@@ -287,11 +327,12 @@ pub trait SubjectSystem:
         transition: &Self::TransitionId,
         target: &Self::State,
         _identity: IdentityLimits,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<
         LiftedEdge<Self::TransitionId, Self::State>,
         crate::simulation::model::ModelKeyExpansionError,
     > {
-        self.concrete_cycle_step(source, transition, target)
+        self.concrete_cycle_step(source, transition, target, ctx)
             .map_err(Into::into)
     }
 
@@ -317,6 +358,7 @@ pub trait SubjectSystem:
         state: &Self::State,
         expansion: &Expansion<Self::TransitionId, Self::State, ModelFinding>,
         cut: Cut,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<TerminalClass, ExpansionStop>;
 
     /// Whether `transition` counts for interval distance (ADR-027 PB-3):
@@ -375,6 +417,7 @@ pub trait SubjectSystem:
         &self,
         state: &Self::State,
         prefix: &[&Self::TransitionId],
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<BlockedThread>, ExpansionStop>;
 
     /// The expansion of `state`, and what a method bound left of it
@@ -387,8 +430,9 @@ pub trait SubjectSystem:
     fn successors_bounded(
         &self,
         state: &Self::State,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Bounded<Self::TransitionId, Self::State>, ExpansionStop> {
-        Ok((self.successors(state)?, Cut::default()))
+        Ok((self.successors(state, ctx)?, Cut::default()))
     }
 
     /// Expand under the selected operation identity allowance.
@@ -396,11 +440,12 @@ pub trait SubjectSystem:
         &self,
         state: &Self::State,
         _identity: IdentityLimits,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<
         Bounded<Self::TransitionId, Self::State>,
         crate::simulation::model::ModelKeyExpansionError,
     > {
-        self.successors_bounded(state).map_err(Into::into)
+        self.successors_bounded(state, ctx).map_err(Into::into)
     }
 
     /// Explain a blocked state without resetting its identity allowance.
@@ -409,8 +454,9 @@ pub trait SubjectSystem:
         state: &Self::State,
         prefix: &[&Self::TransitionId],
         _identity: IdentityLimits,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<BlockedThread>, crate::simulation::model::ModelKeyExpansionError> {
-        self.blocked(state, prefix).map_err(Into::into)
+        self.blocked(state, prefix, ctx).map_err(Into::into)
     }
 
     /// Produce a reported transition under the selected identity allowance.
@@ -451,7 +497,7 @@ impl SubjectSystem for ModelSystem<'_> {
     fn initial_for_check(
         &self,
         max_states: usize,
-    ) -> impl Iterator<Item = Result<Self::State, InitialStateRefusal>> + '_ {
+    ) -> impl InitialStream<Self::State, InitialStateRefusal> + '_ {
         self.generated_initial_for_check(max_states, None)
     }
 
@@ -459,7 +505,7 @@ impl SubjectSystem for ModelSystem<'_> {
         &'a self,
         max_states: usize,
         symmetry: &'a crate::simulation::SymmetryGroup,
-    ) -> impl Iterator<Item = Result<Self::State, InitialStateRefusal>> + 'a {
+    ) -> impl InitialStream<Self::State, InitialStateRefusal> + 'a {
         self.generated_initial_for_check(max_states, Some(symmetry))
     }
 
@@ -469,7 +515,7 @@ impl SubjectSystem for ModelSystem<'_> {
         max_states: usize,
         symmetry: &'a crate::simulation::SymmetryGroup,
         identity: IdentityLimits,
-    ) -> impl Iterator<Item = Result<Self::State, InitialStateRefusal>> + 'a {
+    ) -> impl InitialStream<Self::State, InitialStateRefusal> + 'a {
         self.generated_initial_for_check_with_identity(max_states, Some(symmetry), identity)
     }
 
@@ -480,24 +526,29 @@ impl SubjectSystem for ModelSystem<'_> {
         symmetry: Option<&'a crate::simulation::SymmetryGroup>,
         identity: Option<IdentityLimits>,
         observed_distinct: Option<&'a std::cell::Cell<usize>>,
-    ) -> Box<dyn Iterator<Item = Result<Self::State, InitialStateRefusal>> + 'a> {
-        self.generated_initial_for_search(
+    ) -> Box<dyn InitialStream<Self::State, InitialStateRefusal> + 'a> {
+        Box::new(self.generated_initial_for_search(
             max_states,
             symmetry,
             identity.unwrap_or_default(),
             observed_distinct,
-        )
+        ))
     }
 
     fn state_key(
         &self,
         state: &ModelSimState,
-    ) -> Result<(Vec<u8>, crate::simulation::StateKey), EncodingRefusal> {
-        ModelSystem::state_key(self, state, self.identity_limits())
+        ctx: &EvalContext<'_>,
+    ) -> Result<(Vec<u8>, crate::simulation::StateKey), StateKeyError> {
+        ModelSystem::state_key(self, state, self.identity_limits(), ctx)
     }
 
-    fn canonical_state_key(&self, state: &ModelSimState) -> Result<StateKey, EncodingRefusal> {
-        ModelSystem::canonical_state_key(self, state)
+    fn canonical_state_key(
+        &self,
+        state: &ModelSimState,
+        ctx: &EvalContext<'_>,
+    ) -> Result<StateKey, StateKeyError> {
+        ModelSystem::canonical_state_key(self, state, ctx)
     }
 
     fn transition_key(&self, transition: &Self::TransitionId) -> Result<Vec<u8>, EncodingRefusal> {
@@ -509,8 +560,9 @@ impl SubjectSystem for ModelSystem<'_> {
         state: &ModelSimState,
         expansion: &Expansion<Self::TransitionId, ModelSimState, ModelFinding>,
         _cut: Cut,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<TerminalClass, ExpansionStop> {
-        ModelSystem::terminal_class(self, state, !expansion.successors.is_empty())
+        ModelSystem::terminal_class(self, state, !expansion.successors.is_empty(), ctx)
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
@@ -560,6 +612,7 @@ impl SubjectSystem for ModelSystem<'_> {
         &self,
         _state: &ModelSimState,
         _prefix: &[&Self::TransitionId],
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<BlockedThread>, ExpansionStop> {
         Ok(Vec::new())
     }

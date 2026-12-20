@@ -123,6 +123,8 @@ fn assemble_with(
         unit,
         vec![model],
         Vec::new(),
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
     )
     .unwrap_or_else(|refusal| panic!("{declarations}: the assembler refuses: {refusal:?}"));
     let assembled = if unwritten {
@@ -249,17 +251,17 @@ const BASE: &str = "protocol Refunds using p over (view: M::Node)\n\
     role Service on M::Node;\n\
     compensate Refund for Main::Applied as (forward: M::Receipt)\n\
         by Service on M::Node::step using e clock \"refund-clock\" {\n\
-      capture target: M::Total = forward.total;\n\
-      activate first (trigger: M::Flag) when { not trigger.ready and target >= 0 } {\n\
+      capture aim: M::Total = forward.total;\n\
+      activate first (trigger: M::Flag) when { not trigger.ready and aim >= 0 } {\n\
         capture activated: Boolean = trigger.ready;\n\
       }\n\
       within [0,30]; attempts 3 of M::Attempt;\n\
       retry (earlier: M::Attempt, later: M::Attempt) {\n\
         earlier.tally < 3 and later.tally = earlier.tally + 1\n\
-        and target >= 0 and not activated\n\
+        and aim >= 0 and not activated\n\
       };\n\
       commit Main::Committed;\n\
-      recover (recovered: M::Receipt) { recovered.n = 1 and target >= 0 and not activated };\n\
+      recover (recovered: M::Receipt) { recovered.n = 1 and aim >= 0 and not activated };\n\
     }\n\
     run sequence Main {\n\
       attempt Tried by Service on M::Node::step contracts [] as (attempted: M::Flag) { true };\n\
@@ -281,17 +283,17 @@ fn changed(old: &str, new: &str) -> String {
 }
 
 const TRIGGER: &str =
-    "activate first (trigger: M::Flag) when { not trigger.ready and target >= 0 } {\n\
+    "activate first (trigger: M::Flag) when { not trigger.ready and aim >= 0 } {\n\
         capture activated: Boolean = trigger.ready;\n\
       }";
 
 const RETRY: &str = "retry (earlier: M::Attempt, later: M::Attempt) {\n\
         earlier.tally < 3 and later.tally = earlier.tally + 1\n\
-        and target >= 0 and not activated\n\
+        and aim >= 0 and not activated\n\
       };";
 
 const RECOVER: &str =
-    "recover (recovered: M::Receipt) { recovered.n = 1 and target >= 0 and not activated };";
+    "recover (recovered: M::Receipt) { recovered.n = 1 and aim >= 0 and not activated };";
 
 /// A second template `Other` for the base protocol's effect, with the
 /// registration capture the test writes.
@@ -334,10 +336,10 @@ fn the_activation_is_checked_and_recorded() {
     assert!(guard.is_some());
 
     let graph = checked(&plain("on origin", "capture order: M::Total = view.total;"));
-    assert_eq!(
+    assert!(matches!(
         graph.checked().protocols()[0].obligations().activation(),
-        &CheckedActivation::Origin
-    );
+        CheckedActivation::Origin
+    ));
 
     let graph = checked(&plain("on each (opened: M::Tick)", ""));
     let CheckedActivation::OnEach { guard, .. } =
@@ -467,29 +469,29 @@ fn a_capture_cannot_read_itself_a_later_capture_or_another_templates() {
         "run sequence Main",
         &format!(
             "{}run sequence Main",
-            other("capture seen: M::Total = target;")
+            other("capture seen: M::Total = aim;")
         ),
     );
     let (text, cause) = only(&with_other);
     assert_eq!(
         stage_read(&cause),
         (
-            "target",
+            "aim",
             ObligationStage::RegistrationCapture,
             &ObligationOwner::Compensation("Other".to_owned()),
             ReadClass::Foreign
         )
     );
-    assert_eq!(at(&text, &cause), "target");
+    assert_eq!(at(&text, &cause), "aim");
 
     let (_, cause) = only(&changed(
         "capture order: M::Total = view.total;",
-        "capture order: M::Total = target;",
+        "capture order: M::Total = aim;",
     ));
     assert_eq!(
         stage_read(&cause),
         (
-            "target",
+            "aim",
             ObligationStage::ProtocolCapture,
             &ObligationOwner::Protocol,
             ReadClass::Foreign
@@ -503,23 +505,23 @@ fn a_capture_cannot_read_itself_a_later_capture_or_another_templates() {
 #[test]
 fn a_registration_capture_cannot_read_itself() {
     let (text, cause) = only(&changed(
-        "capture target: M::Total = forward.total;",
-        "capture target: M::Total = target;",
+        "capture aim: M::Total = forward.total;",
+        "capture aim: M::Total = aim;",
     ));
     assert_eq!(
         stage_read(&cause),
         (
-            "target",
+            "aim",
             ObligationStage::RegistrationCapture,
             &ObligationOwner::Compensation("Refund".to_owned()),
             ReadClass::Forward
         )
     );
-    assert!(text[cause.span().start..].starts_with("target;"));
+    assert!(text[cause.span().start..].starts_with("aim;"));
 
     let (text, cause) = only(&changed(
-        "capture target: M::Total = forward.total;",
-        "capture target: M::Total = forward.total; capture a: Boolean = b; capture b: Boolean = true;",
+        "capture aim: M::Total = forward.total;",
+        "capture aim: M::Total = forward.total; capture a: Boolean = b; capture b: Boolean = true;",
     ));
     assert_eq!(stage_read(&cause).0, "b");
     assert_eq!(stage_read(&cause).1, ObligationStage::RegistrationCapture);
@@ -536,8 +538,8 @@ fn a_name_outside_its_stage_refuses_with_the_stage_read() {
     let cases = [
         (
             changed(
-                "capture target: M::Total = forward.total;",
-                "capture target: M::Total = recovered.total;",
+                "capture aim: M::Total = forward.total;",
+                "capture aim: M::Total = recovered.total;",
             ),
             "recovered",
             ObligationStage::RegistrationCapture,
@@ -545,8 +547,8 @@ fn a_name_outside_its_stage_refuses_with_the_stage_read() {
         ),
         (
             changed(
-                "not trigger.ready and target >= 0",
-                "target >= 0 and forward.total = target",
+                "not trigger.ready and aim >= 0",
+                "aim >= 0 and forward.total = aim",
             ),
             "forward",
             ObligationStage::TriggerGuard,
@@ -554,7 +556,7 @@ fn a_name_outside_its_stage_refuses_with_the_stage_read() {
         ),
         (
             changed(
-                "and target >= 0 and not activated\n};",
+                "and aim >= 0 and not activated\n};",
                 "and trigger.ready\n};",
             ),
             "trigger",
@@ -562,13 +564,13 @@ fn a_name_outside_its_stage_refuses_with_the_stage_read() {
             ReadClass::Stage,
         ),
         (
-            changed("recovered.n = 1 and target", "earlier.tally = 1 and target"),
+            changed("recovered.n = 1 and aim", "earlier.tally = 1 and aim"),
             "earlier",
             ObligationStage::Recovery,
             ReadClass::Stage,
         ),
         (
-            changed("not trigger.ready and target >= 0", "ghost.ready"),
+            changed("not trigger.ready and aim >= 0", "ghost.ready"),
             "ghost",
             ObligationStage::TriggerGuard,
             ReadClass::Unbound,
@@ -643,8 +645,8 @@ fn a_capture_is_checked_against_its_declared_type() {
     assert_eq!(at(&text, &cause), "view.tally + 1");
 
     let (_, found) = refusals(&changed(
-        "capture target: M::Total = forward.total;",
-        "capture target: M::Total = forward.total;\ncapture forward: Boolean = true;",
+        "capture aim: M::Total = forward.total;",
+        "capture aim: M::Total = forward.total;\ncapture forward: Boolean = true;",
     ));
     let shadows: Vec<_> = found
         .iter()
@@ -767,7 +769,7 @@ fn a_barred_stage_cannot_read_through_a_reference() {
 #[test]
 fn a_barred_stage_cannot_read_the_over_input() {
     let (text, cause) = only(&changed(
-        "target >= 0 and not activated\n};",
+        "aim >= 0 and not activated\n};",
         "view.total >= 0\n};",
     ));
     assert!(matches!(
@@ -789,8 +791,8 @@ fn a_barred_stage_cannot_read_the_over_input() {
 fn a_template_is_checked_against_its_effect_role_and_operation() {
     let declarations = edit(
         &changed("(forward: M::Receipt)", "(forward: M::Flag)"),
-        "capture target: M::Total = forward.total;",
-        "capture target: M::Total = 0;",
+        "capture aim: M::Total = forward.total;",
+        "capture aim: M::Total = 0;",
     );
     let (text, cause) = only(&declarations);
     let ObligationCause::ForwardType {
@@ -983,8 +985,8 @@ fn an_attempt_type_must_be_a_record_or_an_event() {
 #[test]
 fn the_retry_relation_is_a_total_boolean() {
     let (text, cause) = only(&changed(
-        "earlier.tally < 3 and later.tally = earlier.tally + 1\nand target",
-        "later.tally = earlier.tally + 1\nand target",
+        "earlier.tally < 3 and later.tally = earlier.tally + 1\nand aim",
+        "later.tally = earlier.tally + 1\nand aim",
     ));
     let ObligationCause::Clause {
         stage,
@@ -1068,8 +1070,8 @@ fn an_int_equals_a_sum_is_range_obligated_and_other_mixes_keep_the_matrix() {
     assert!(found.is_empty(), "the guarded sum checks: {found:?}");
 
     let (text, cause) = only(&changed(
-        "earlier.tally < 3 and later.tally = earlier.tally + 1\nand target",
-        "later.tally = earlier.tally + 1\nand target",
+        "earlier.tally < 3 and later.tally = earlier.tally + 1\nand aim",
+        "later.tally = earlier.tally + 1\nand aim",
     ));
     assert_eq!(cause.tag(), Some("unproved-range"));
     assert_eq!(at(&text, &cause), "earlier.tally + 1");
@@ -1080,8 +1082,8 @@ fn an_int_equals_a_sum_is_range_obligated_and_other_mixes_keep_the_matrix() {
     );
     let (_, cause) = only(&edit(
         &wide,
-        "later.tally = earlier.tally + 1\nand target",
-        "later.tally = wide\nand target",
+        "later.tally = earlier.tally + 1\nand aim",
+        "later.tally = wide\nand aim",
     ));
     assert_eq!(cause.tag(), Some("type-mismatch"), "{cause:?}");
 
@@ -1195,7 +1197,7 @@ fn a_refused_read_is_classified_in_the_order_the_criteria_state() {
     let universe = Universe {
         protocol: ["order".to_owned()].into_iter().collect(),
         templates: vec![
-            ["target".to_owned(), "later".to_owned()]
+            ["aim".to_owned(), "later".to_owned()]
                 .into_iter()
                 .collect(),
             ["seen".to_owned()].into_iter().collect(),
@@ -1205,14 +1207,14 @@ fn a_refused_read_is_classified_in_the_order_the_criteria_state() {
     let in_first = site(&["later"], Some(0));
     assert_eq!(universe.classify("later", &in_first), ReadClass::Forward);
     assert_eq!(universe.classify("seen", &in_first), ReadClass::Foreign);
-    assert_eq!(universe.classify("target", &in_first), ReadClass::Stage);
+    assert_eq!(universe.classify("aim", &in_first), ReadClass::Stage);
     assert_eq!(universe.classify("order", &in_first), ReadClass::Stage);
     assert_eq!(universe.classify("applied", &in_first), ReadClass::Stage);
     assert_eq!(universe.classify("ghost", &in_first), ReadClass::Unbound);
 
     let at_protocol = site(&[], None);
     assert_eq!(
-        universe.classify("target", &at_protocol),
+        universe.classify("aim", &at_protocol),
         ReadClass::Foreign
     );
     assert_eq!(universe.classify("order", &at_protocol), ReadClass::Stage);

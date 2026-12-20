@@ -149,7 +149,7 @@ fn initial_path(native: &Native<'_, '_, '_>) -> Result<ThreadPath, Stop> {
     let occupied: &[u64] = &[];
     let ordinal = crate::simulation::protocol::roles::free_instance_ordinal_using(
         |candidate| -> Result<bool, Stop> {
-            driver::work(native.owner, occupied.len().saturating_add(1))?;
+            driver::work(native.owner)?;
             Ok(occupied.contains(&candidate))
         },
     )?;

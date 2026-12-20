@@ -240,12 +240,12 @@ fn the_text_leaf_walk_enters_two_visits_per_charged_record() {
     const RECORDS: usize = 1_000;
     let types = TypeEnvironment::new(chain(RECORDS), []).expect("FR-143 admits the chain");
     let location = Location::root(filament_semantic_value::location::ExpressionOwner::Expression);
-    let mut meter = filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+    let mut exec = crate::check::stage_exec::StageExec::roomy();
     let mut reach = HashMap::new();
     let mut walk = LeafWalk {
         types: &types,
         location: &location,
-        meter: &mut meter,
+        exec: &mut exec,
         reach: &mut reach,
         stack: Vec::new(),
         prefixes: Vec::new(),
@@ -272,8 +272,7 @@ fn the_text_leaf_walk_enters_two_visits_per_charged_record() {
     assert_eq!(walk.leaves.len(), 1, "one text leaf");
     // The 1,000 records and `Leaf` are each charged one work unit; the
     // leaf's key bytes are charged on top.
-    let charged = usize::try_from(meter.consumed(filament_exact::LimitKind::WorkUnits))
-        .expect("a work count");
+    let charged = usize::try_from(exec.work_used()).expect("a work count");
     assert!(charged > RECORDS, "each record is charged");
     // Each record and `Leaf`: its type and its field. Then the text type.
     assert_eq!(entered, 2 * (RECORDS + 1) + 1);

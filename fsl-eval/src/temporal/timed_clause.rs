@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Activation and capture selection for the original timed clause evaluator.
 
+use crate::context::EvalContext;
 use filament_checked::model::temporal::{Activation, CheckedTemporalClause, TemporalProfile};
-use filament_exact::Meter;
 use ix_trace_rs::implements;
 
 use super::observed::ObservedLocus;
@@ -24,7 +24,7 @@ pub(crate) fn evaluate_timed_clause<L: TemporalLetters>(
     clause: &CheckedTemporalClause,
     trace: &TimedTrace,
     letters: &mut L,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
     mut note_undefined: impl FnMut(&mut L, ObservedLocus, TemporalPosition, &UndefinedCause),
 ) -> Result<TemporalOutcome, TemporalRefusal> {
     if clause.profile() != TemporalProfile::Timed {
@@ -32,7 +32,7 @@ pub(crate) fn evaluate_timed_clause<L: TemporalLetters>(
             profile: clause.profile(),
         });
     }
-    let activation_positions = match super::timed::activation_positions(clause, trace, meter) {
+    let activation_positions = match super::timed::activation_positions(clause, trace, ctx) {
         Ok(positions) => positions,
         Err(super::timed::Stop::Incomplete(incomplete)) => {
             return Ok(TemporalOutcome::Incomplete(incomplete));
@@ -46,7 +46,7 @@ pub(crate) fn evaluate_timed_clause<L: TemporalLetters>(
     let mut pending = false;
     for index in activation_positions {
         let at = TemporalPosition::new(u64::try_from(index).unwrap_or(u64::MAX));
-        if let Err(stop) = super::letters::enter_position(letters, at, meter) {
+        if let Err(stop) = super::letters::enter_position(letters, at, ctx) {
             return match stop {
                 LetterStop::Refused => Err(TemporalRefusal::ConditionRefused { at }),
                 _ => match super::timed::Stop::from(stop) {
@@ -61,7 +61,7 @@ pub(crate) fn evaluate_timed_clause<L: TemporalLetters>(
             };
         }
         if guarded {
-            match letters.activation(at, meter) {
+            match letters.activation(at, ctx) {
                 Ok(AtomReading::True) => {}
                 Ok(AtomReading::False) => continue,
                 Ok(AtomReading::Undefined(cause)) => {
@@ -100,7 +100,7 @@ pub(crate) fn evaluate_timed_clause<L: TemporalLetters>(
             }
         }
         if !clause.captures().is_empty() {
-            match letters.captures(at, meter) {
+            match letters.captures(at, ctx) {
                 Ok(CaptureReading::Fixed) => {}
                 Ok(CaptureReading::Undefined { capture, cause }) => {
                     note_undefined(letters, ObservedLocus::Capture(capture), at, &cause);
@@ -153,7 +153,7 @@ pub(crate) fn evaluate_timed_clause<L: TemporalLetters>(
                 )),
             })?;
         }
-        match super::timed::evaluate_activation_at(clause, trace, at, &mut *letters, meter)? {
+        match super::timed::evaluate_activation_at(clause, trace, at, &mut *letters, ctx)? {
             TemporalOutcome::Holds => {}
             TemporalOutcome::Pending => pending = true,
             result => return Ok(result),

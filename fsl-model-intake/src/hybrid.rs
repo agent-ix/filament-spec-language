@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Source-form helpers used while lowering hybrid model declarations.
 
-use filament_exact::Rational;
+use filament_exact::{
+    evaluate_integer_arithmetic, Bounds, Integer, IntegerArithmetic, Outcome, Rational, Stop,
+    StorageBudget,
+};
 use fsl_forms::{BinaryOperator, ExprNode};
 use ix_trace_rs::implements;
 
@@ -12,54 +15,92 @@ pub type HybridForm = fsl_forms::HybridForm;
 /// The synthesis source form accepted by the model intake boundary.
 pub type SynthesisForm = fsl_forms::SynthesisForm;
 
+/// The caller's bounds and live storage owner for the exact literals a
+/// hybrid expression is read into.
+#[derive(Clone, Copy)]
+pub struct LiteralLimits<'a> {
+    /// The caller's value limits and cancellation handle.
+    pub bounds: &'a Bounds,
+    /// The caller's live storage owner.
+    pub storage: &'a StorageBudget,
+}
+
 /// Read the exact value assigned to a named variable by a checked equality.
+///
+/// # Errors
+///
+/// The caller's stop while a literal is read; an expression that is not a
+/// recognised equality is `Ok(None)`.
 #[implements("FSpec-FR-819-AC-1")]
-pub fn equality_value(expression: &ExpressionForm, variable: &str) -> Option<Rational> {
-    fn find(root: fsl_forms::ExprRef<'_>, variable: &str) -> Option<Rational> {
+pub fn equality_value(
+    expression: &ExpressionForm,
+    variable: &str,
+    limits: LiteralLimits<'_>,
+) -> Result<Option<Rational>, Stop> {
+    fn find(
+        root: fsl_forms::ExprRef<'_>,
+        variable: &str,
+        limits: LiteralLimits<'_>,
+    ) -> Result<Option<Rational>, Stop> {
         let ExprNode::Binary {
             operator,
             left,
             right,
         } = root.node()
         else {
-            return None;
+            return Ok(None);
         };
         if *operator == BinaryOperator::And {
-            return find(root.at(*left), variable).or_else(|| find(root.at(*right), variable));
+            return match find(root.at(*left), variable, limits)? {
+                Some(found) => Ok(Some(found)),
+                None => find(root.at(*right), variable, limits),
+            };
         }
         if *operator != BinaryOperator::Equal {
-            return None;
+            return Ok(None);
         }
         if expression_name(root.at(*left)) == Some(variable) {
-            return exact_literal_ref(root.at(*right));
+            return exact_literal_ref(root.at(*right), limits);
         }
         if expression_name(root.at(*right)) == Some(variable) {
-            return exact_literal_ref(root.at(*left));
+            return exact_literal_ref(root.at(*left), limits);
         }
-        None
+        Ok(None)
     }
-    find(expression.expression.root(), variable)
+    find(expression.expression.root(), variable, limits)
 }
 
 /// Read the exact upper or lower bound on a named variable from a conjunction.
+///
+/// # Errors
+///
+/// The caller's stop while a literal is read.
 #[implements("FSpec-FR-819-AC-1")]
 pub fn invariant_bound(
     expression: &ExpressionForm,
     variable: &str,
     upper: bool,
-) -> Option<Rational> {
-    fn find(root: fsl_forms::ExprRef<'_>, variable: &str, upper: bool) -> Option<Rational> {
+    limits: LiteralLimits<'_>,
+) -> Result<Option<Rational>, Stop> {
+    fn find(
+        root: fsl_forms::ExprRef<'_>,
+        variable: &str,
+        upper: bool,
+        limits: LiteralLimits<'_>,
+    ) -> Result<Option<Rational>, Stop> {
         let ExprNode::Binary {
             operator,
             left,
             right,
         } = root.node()
         else {
-            return None;
+            return Ok(None);
         };
         if *operator == BinaryOperator::And {
-            return find(root.at(*left), variable, upper)
-                .or_else(|| find(root.at(*right), variable, upper));
+            return match find(root.at(*left), variable, upper, limits)? {
+                Some(found) => Ok(Some(found)),
+                None => find(root.at(*right), variable, upper, limits),
+            };
         }
         let accepted = if upper {
             matches!(operator, BinaryOperator::Less | BinaryOperator::LessOrEqual)
@@ -70,27 +111,82 @@ pub fn invariant_bound(
             )
         };
         if !accepted || expression_name(root.at(*left)) != Some(variable) {
-            return None;
+            return Ok(None);
         }
-        exact_literal_ref(root.at(*right))
+        exact_literal_ref(root.at(*right), limits)
     }
-    find(expression.expression.root(), variable, upper)
+    find(expression.expression.root(), variable, upper, limits)
 }
 
 /// Read an exact rational literal, including unary negation.
+///
+/// # Errors
+///
+/// The caller's stop while the literal is read.
 #[implements("FSpec-FR-819-AC-1")]
-pub fn exact_literal(expression: &ExpressionForm) -> Option<Rational> {
-    exact_literal_ref(expression.expression.root())
+pub fn exact_literal(
+    expression: &ExpressionForm,
+    limits: LiteralLimits<'_>,
+) -> Result<Option<Rational>, Stop> {
+    exact_literal_ref(expression.expression.root(), limits)
 }
 
-fn exact_literal_ref(expression: fsl_forms::ExprRef<'_>) -> Option<Rational> {
+/// A construction the operands refuse (a zero denominator) is no literal;
+/// every other stop is the caller's.
+fn literal_or_none(read: Result<Rational, Stop>) -> Result<Option<Rational>, Stop> {
+    match read {
+        Ok(value) => Ok(Some(value)),
+        Err(Stop::Semantic(_)) => Ok(None),
+        Err(stop) => Err(stop),
+    }
+}
+
+fn exact_literal_ref(
+    expression: fsl_forms::ExprRef<'_>,
+    limits: LiteralLimits<'_>,
+) -> Result<Option<Rational>, Stop> {
+    let LiteralLimits { bounds, storage } = limits;
     match expression.node() {
-        ExprNode::Integer(value) => Some(Rational::from_integer(value.clone())),
-        ExprNode::Rational(numerator, denominator) => {
-            Rational::new(numerator.clone(), denominator.clone()).ok()
+        ExprNode::Integer(value) => {
+            let numerator = value.to_integer(bounds, storage)?;
+            literal_or_none(Rational::from_parts(
+                &numerator,
+                &Integer::one(),
+                bounds,
+                storage,
+            ))
         }
-        ExprNode::Negate(inner) => Some(exact_literal_ref(expression.at(*inner))?.neg()),
-        _ => None,
+        ExprNode::Rational(numerator, denominator) => {
+            let numerator = numerator.to_integer(bounds, storage)?;
+            let denominator = denominator.to_integer(bounds, storage)?;
+            literal_or_none(Rational::from_parts(
+                &numerator,
+                &denominator,
+                bounds,
+                storage,
+            ))
+        }
+        ExprNode::Negate(inner) => {
+            let Some(inner) = exact_literal_ref(expression.at(*inner), limits)? else {
+                return Ok(None);
+            };
+            let negated = match evaluate_integer_arithmetic(
+                IntegerArithmetic::Negate(inner.numerator()),
+                None,
+                bounds,
+                storage,
+            ) {
+                Outcome::Completed(value) => value,
+                Outcome::Stopped(stop) => return Err(stop),
+            };
+            literal_or_none(Rational::from_parts(
+                &negated,
+                inner.denominator(),
+                bounds,
+                storage,
+            ))
+        }
+        _ => Ok(None),
     }
 }
 

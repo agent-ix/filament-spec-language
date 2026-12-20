@@ -214,6 +214,7 @@ fn a_zero_bound_emits_the_node_with_max_zero() {
 #[trace("TC-1054", "FR-380-AC-6", "FR-365-AC-13")]
 #[test]
 fn an_unbounded_walked_population_keeps_its_member_and_node_identity() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let unbounded = lower(NO_LOOP);
     let relation = model_node(&unbounded.wire, "relationship/Order-next-Order");
     assert_eq!(
@@ -231,9 +232,13 @@ fn an_unbounded_walked_population_keeps_its_member_and_node_identity() {
     // FR-322: across two documents only the structural keys compare.
     let plain = super::reachability::lower(NO_LOOP);
     let key = |wire: &Value| {
-        crate::wire_id::WireGraph::of_package_value(wire)
+        crate::wire_id::WireGraph::of_package_value(wire, &bounds, &storage)
             .unwrap()
-            .key_of_value(&applications(wire, "filament.op.model.reaches")[0]["node_id"])
+            .key_of_value(
+                &applications(wire, "filament.op.model.reaches")[0]["node_id"],
+                &bounds,
+                &storage,
+            )
             .unwrap()
     };
     assert_eq!(key(&unbounded.wire), key(&plain.wire));

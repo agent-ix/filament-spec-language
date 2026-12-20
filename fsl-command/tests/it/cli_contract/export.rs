@@ -108,6 +108,200 @@ fn an_assembled_export_exits_0() {
     assert_eq!(document["result"]["kind"], "exported", "{document}");
 }
 
+#[test]
+#[trace("FR-276-AC-7", "FR-620-AC-6", "FR-810-AC-2")]
+fn export_publication_samples_the_deadline_and_preserves_a_committed_target() {
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_command::command::{self, DeadlineCheckpoint, ExportSelection, RunRequest};
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    use std::time::Duration;
+
+    for explicit in [false, true] {
+        for file in [false, true] {
+            for expire in [false, true] {
+                let mut export = member();
+                if file {
+                    export["output"] = json!({"file":"counter.tla"});
+                }
+                let (case, path) = braking(COUNTER.as_bytes(), export);
+                let target = case.path("counter.tla");
+                let reached = Arc::new(AtomicBool::new(false));
+                let observed = reached.clone();
+                let published_target = target.clone();
+                let now = Arc::new(move |checkpoint| {
+                    if checkpoint == DeadlineCheckpoint::RunPublication {
+                        observed.store(true, Ordering::Relaxed);
+                    }
+                    // The clock may reach its deadline after a successful
+                    // file link. The publication decision was already made.
+                    Duration::from_millis(
+                        if (expire && observed.load(Ordering::Relaxed)) || published_target.exists()
+                        {
+                            100
+                        } else {
+                            0
+                        },
+                    )
+                });
+                let cancel = Cancel::new();
+                let mut request = RunRequest::new(&path, &crate::negotiation::Fr290);
+                request.cancel = Some(&cancel);
+                request.limits.deadline_ms = Some(100);
+                request.export = explicit.then_some(ExportSelection::Ordinary);
+                let result = command::run_with_test_clock(&request, now.clone());
+                assert!(
+                    reached.load(Ordering::Relaxed),
+                    "the assembled export reached final publication"
+                );
+                if expire {
+                    let error =
+                        result.expect_err("an expired export publishes no result or target");
+                    assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
+                    assert_eq!(error.category().exit_code(), 22);
+                    let document: Value = serde_json::from_slice(
+                        &fsl_command::outcome_format::outcome_document_bytes(
+                            &error.outcome_document(),
+                        )
+                        .unwrap(),
+                    )
+                    .unwrap();
+                    assert_eq!(document["operation"], "export", "{document}");
+                    assert_eq!(
+                        document["diagnostics"][0]["cause"], "deadline",
+                        "{document}"
+                    );
+                    assert!(document["result"].is_null(), "{document}");
+                    assert!(!target.exists());
+                } else {
+                    let outcome =
+                        result.expect("an export completed within its publication window");
+                    assert_eq!(cancel.cause(), None);
+                    assert_eq!(outcome.exit_code, 0);
+                    assert_eq!(target.is_file(), file);
+                    if file {
+                        assert_eq!(now(DeadlineCheckpoint::Elapsed), Duration::from_millis(100));
+                        cancel.cancel(CancelCause::Requested);
+                        assert!(target.is_file());
+                    }
+                    let document: Value = serde_json::from_slice(
+                        &fsl_command::outcome_format::outcome_document_bytes(
+                            outcome.outcome.as_ref().unwrap(),
+                        )
+                        .unwrap(),
+                    )
+                    .unwrap();
+                    assert_eq!(document["result"]["kind"], "exported", "{document}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[trace("FR-276-AC-7", "FR-810-AC-2")]
+fn an_export_deadline_after_staging_begins_stops_before_the_target_link() {
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_command::command::{self, DeadlineCheckpoint, ExportSelection, RunRequest};
+    use std::sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc,
+    };
+    use std::time::Duration;
+
+    for expire_at in [
+        None,
+        Some(DeadlineCheckpoint::FileStaging),
+        Some(DeadlineCheckpoint::RunPublication),
+    ] {
+        let mut export = member();
+        export["output"] = json!({"file":"counter.tla"});
+        let (case, path) = braking(COUNTER.as_bytes(), export);
+        let target = case.path("counter.tla");
+        let observed_staging = Arc::new(AtomicBool::new(false));
+        let observed_publication = Arc::new(AtomicBool::new(false));
+        let staged = observed_staging.clone();
+        let publication = observed_publication.clone();
+        let staged_directory = case.path("");
+        let observed_target = target.clone();
+        let elapsed = Arc::new(AtomicU64::new(0));
+        let now = elapsed.clone();
+        let clock = Arc::new(move |checkpoint| {
+            if matches!(
+                checkpoint,
+                DeadlineCheckpoint::FileStaging | DeadlineCheckpoint::RunPublication
+            ) {
+                let has_staged_bytes = std::fs::read_dir(&staged_directory).unwrap().any(|entry| {
+                    let entry = entry.unwrap();
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(".counter.tla.")
+                        && entry.metadata().unwrap().len() > 0
+                });
+                if checkpoint == DeadlineCheckpoint::FileStaging && has_staged_bytes {
+                    staged.store(true, Ordering::Relaxed);
+                }
+                if checkpoint == DeadlineCheckpoint::RunPublication {
+                    assert!(
+                        has_staged_bytes,
+                        "publication is sampled only after the complete file was staged"
+                    );
+                    assert!(!observed_target.exists(), "the target has not been linked");
+                    publication.store(true, Ordering::Relaxed);
+                }
+                if expire_at == Some(checkpoint) && has_staged_bytes {
+                    now.store(100, Ordering::Relaxed);
+                }
+            }
+            Duration::from_millis(now.load(Ordering::Relaxed))
+        });
+        let cancel = Cancel::new();
+        let mut request = RunRequest::new(&path, &crate::negotiation::Fr290);
+        request.cancel = Some(&cancel);
+        request.limits.deadline_ms = Some(100);
+        request.export = Some(ExportSelection::Ordinary);
+        let result = command::run_with_test_clock(&request, clock);
+        assert!(
+            observed_staging.load(Ordering::Relaxed),
+            "the staging poll sees actual written bytes"
+        );
+        assert_eq!(
+            observed_publication.load(Ordering::Relaxed),
+            expire_at != Some(DeadlineCheckpoint::FileStaging)
+        );
+        assert!(std::fs::read_dir(case.path("")).unwrap().all(|entry| !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".counter.tla.")));
+        if expire_at.is_some() {
+            let error = result.expect_err("the expired staging operation cannot link its target");
+            assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
+            assert_eq!(error.category().exit_code(), 22);
+            let document: Value = serde_json::from_slice(
+                &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(document["operation"], "export", "{document}");
+            assert_eq!(
+                document["diagnostics"][0]["cause"], "deadline",
+                "{document}"
+            );
+            assert!(document["result"].is_null(), "{document}");
+            assert!(!target.exists());
+        } else {
+            let result = result.expect("the timely control links its complete output");
+            assert_eq!(cancel.cause(), None);
+            assert_eq!(result.exit_code, 0);
+            assert!(std::fs::metadata(&target).unwrap().len() > 0);
+        }
+    }
+}
+
 /// FR-255-AC-51: source export charges its generated package's measured
 /// strict-read heap bytes to the caller's independent byte setting.
 #[test]

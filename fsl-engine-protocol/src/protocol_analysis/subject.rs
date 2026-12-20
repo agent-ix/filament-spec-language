@@ -4,7 +4,6 @@
 //! for a caller that holds the package in process (for example one compiled
 //! back from a checked handoff directory) and the request's bindings.
 
-use filament_exact::ScalarLimits;
 use fsl_eval::model_subject::{
     CapacityBinding, ModelInstance, ModelSubject, ProtocolSubject, RoleBinding,
 };
@@ -53,8 +52,6 @@ pub struct SubjectBindings {
     pub observation: ObservationLimits,
     /// The per-expansion candidate bound.
     pub expansion: ExpansionLimits,
-    /// The evaluation meter budget.
-    pub meter: ScalarLimits,
     /// The ceiling on each package emission the analysis makes.
     pub emit: EmitLimits,
 }
@@ -94,7 +91,6 @@ pub fn protocol_subject(
         normalization,
         observation,
         expansion,
-        meter,
         emit,
     } = bindings;
     let model = ModelSubject {
@@ -108,7 +104,6 @@ pub fn protocol_subject(
                 normalization,
                 observation,
                 expansion,
-                meter,
                 emit,
             },
         },

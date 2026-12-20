@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{EffectiveId, EnumShape, InvalidNodeKey, NodeKey, VariantId};
+use filament_exact::{Bounds, EffectiveId, EnumShape, NodeKey, Stop, StorageBudget, VariantId};
 use filament_semantic_value::enumeration::{EnumDeclaration, EnumValue};
 use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 
@@ -21,15 +21,42 @@ use crate::value::enumeration::mint_variant_id;
 /// name is any non-empty string, kept exactly. `None` when `cases` is empty,
 /// repeats a name or has an empty name, which the model's intake refuses
 /// before a variant type is declared.
-fn variant_type_members(declaration: NodeKey, cases: &[String]) -> Option<Vec<EnumValue>> {
-    let runtime = EnumDeclaration::model_owned(declaration.clone(), cases.to_vec()).ok()?;
-    cases
-        .iter()
-        .map(|case| {
-            let member = declared_member_key(&declaration, case).ok()?;
-            runtime.member(case, member).ok()
-        })
-        .collect()
+fn variant_type_members(
+    declaration: &NodeKey,
+    cases: &[String],
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Vec<EnumValue>>, Stop> {
+    let mut names = Vec::new();
+    for case in cases {
+        names.push(crate::model::key::owned_text(case, bounds)?);
+    }
+    let Ok(runtime) = EnumDeclaration::model_owned(declaration.clone(), names) else {
+        return Ok(None);
+    };
+    let mut members = Vec::with_capacity(cases.len());
+    for case in cases {
+        let Some(member) =
+            semantic_absent(declared_member_key(declaration, case, bounds, storage))?
+        else {
+            return Ok(None);
+        };
+        match runtime.member(case, member, bounds, storage)? {
+            Ok(member) => members.push(member),
+            Err(_) => return Ok(None),
+        }
+    }
+    Ok(Some(members))
+}
+
+/// `Ok(None)` for a construction the kernel refuses on its shape; every other
+/// stop is returned unchanged.
+fn semantic_absent<T>(built: Result<T, Stop>) -> Result<Option<T>, Stop> {
+    match built {
+        Ok(value) => Ok(Some(value)),
+        Err(Stop::Semantic(_)) => Ok(None),
+        Err(stop) => Err(stop),
+    }
 }
 
 /// The member's key (FR-322, a derived node): `["value", "enum_value",
@@ -38,8 +65,10 @@ fn variant_type_members(declaration: NodeKey, cases: &[String]) -> Option<Vec<En
 fn declared_member_key(
     declaration: &NodeKey,
     case: &str,
-) -> Result<NodeKey, filament_exact::InvalidNodeKey> {
-    crate::value::enumeration::enum_value_key(declaration, case)
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<NodeKey, Stop> {
+    crate::value::enumeration::enum_value_key(declaration, case, bounds, storage)
 }
 
 /// A model variant type in the type environment (FR-056 "Variant types",
@@ -57,6 +86,7 @@ pub struct VariantTypeDeclaration {
     node: NodeKey,
     cases: Vec<VariantCaseDeclaration>,
     members: Vec<EnumValue>,
+    shape: EnumShape,
 }
 
 impl DebugWith for VariantTypeDeclaration {
@@ -68,6 +98,7 @@ impl DebugWith for VariantTypeDeclaration {
             node,
             cases,
             members,
+            shape: _,
         } = self;
         f.debug_struct("VariantTypeDeclaration")
             .field("key", &key)
@@ -93,35 +124,59 @@ impl VariantTypeDeclaration {
     /// checked key is the FR-141 member identity over `node` and the case
     /// name. `None` when `cases` is not a valid case set of a model-owned
     /// enumeration (see [`variant_type_members`]).
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] when a key or member exceeds a limit, its storage
+    /// cannot be reserved or the work is cancelled.
     pub(crate) fn new(
         key: EffectiveId,
         name: String,
         declaration: DeclarationKey,
         node: NodeKey,
         mut cases: Vec<(EffectiveId, String)>,
-    ) -> Option<Self> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Self>, Stop> {
         cases.sort_by(|left, right| left.1.cmp(&right.1));
         let names: Vec<String> = cases.iter().map(|(_, case)| case.clone()).collect();
-        let members = variant_type_members(node.clone(), &names)?;
-        let cases = cases
-            .into_iter()
-            .map(|(key, case)| {
-                let variant = mint_variant_id(node.clone(), &case).ok()?;
-                Some(VariantCaseDeclaration {
-                    key,
-                    name: case,
-                    variant,
-                })
-            })
-            .collect::<Option<Vec<_>>>()?;
-        Some(Self {
+        let Some(members) = variant_type_members(&node, &names, bounds, storage)? else {
+            return Ok(None);
+        };
+        let mut declared = Vec::with_capacity(cases.len());
+        for (key, case) in cases {
+            let Some(variant) =
+                semantic_absent(mint_variant_id(node.clone(), &case, bounds, storage))?
+            else {
+                return Ok(None);
+            };
+            declared.push(VariantCaseDeclaration {
+                key,
+                name: case,
+                variant,
+            });
+        }
+        let Some(shape) = semantic_absent(EnumShape::construct(
+            false,
+            declared
+                .iter()
+                .map(VariantCaseDeclaration::variant)
+                .collect(),
+            bounds,
+            storage,
+        ))?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
             key,
             name,
             declaration,
             node,
-            cases,
+            cases: declared,
             members,
-        })
+            shape,
+        }))
     }
 
     /// The variant type's effective identity.
@@ -160,10 +215,7 @@ impl VariantTypeDeclaration {
     /// ascending UTF-8 byte order of the case names, which is FSpec FR-144's
     /// key order for an unordered enumeration.
     pub fn shape(&self) -> EnumShape {
-        EnumShape::new(
-            false,
-            self.cases.iter().map(VariantCaseDeclaration::variant),
-        )
+        self.shape.clone()
     }
 
     /// The runtime members, in the order of [`Self::cases`].
@@ -209,8 +261,9 @@ pub enum VariantTypeFault {
     /// A key the admitted view does not resolve: a broken invariant of I1,
     /// carrying the node.
     Broken(String),
-    /// The type's checked node key has no preimage.
-    Handle(InvalidNodeKey),
+    /// Building a key, identity or member stopped: a malformed key, a
+    /// limit, storage or cancellation, never a verdict on the model.
+    Stopped(Stop),
 }
 
 /// Each payload-free variant type of `view`'s package, declared by its
@@ -220,9 +273,16 @@ pub enum VariantTypeFault {
 /// variants are instead assembled as union composites. The one builder of
 /// the type environment and replay admission, so both agree on every key and
 /// rank. `alias` names the type `alias::<artifact id>`.
+///
+/// # Errors
+///
+/// [`VariantTypeFault::Broken`] for a key the view does not resolve, and
+/// [`VariantTypeFault::Stopped`] when the kernel stops a construction.
 pub fn variant_type_declarations(
     view: &EffectiveView,
     alias: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<(DeclarationKey, VariantTypeDeclaration)>, VariantTypeFault> {
     let package = view.domain_package();
     let identities = view.type_identities();
@@ -253,8 +313,10 @@ pub fn variant_type_declarations(
             "model",
             "variant_type",
             &variant_type.key.node,
+            bounds,
+            storage,
         )
-        .map_err(VariantTypeFault::Handle)?;
+        .map_err(VariantTypeFault::Stopped)?;
         let mut cases = Vec::with_capacity(variant_type.members.len());
         for entry in view
             .declarations()
@@ -262,9 +324,12 @@ pub fn variant_type_declarations(
             .filter(|entry| entry.visible())
         {
             match by_key.get(entry.original()).copied() {
-                Some(DomainPackageRecord::Variant(case)) => {
-                    cases.push((entry.effective_id(), case.case.clone()))
-                }
+                Some(DomainPackageRecord::Variant(case)) => cases.push((
+                    entry
+                        .effective_id(bounds, storage)
+                        .map_err(VariantTypeFault::Stopped)?,
+                    case.case.clone(),
+                )),
                 Some(_) | None => return Err(broken(&entry.original().node)),
             }
         }
@@ -281,11 +346,14 @@ pub fn variant_type_declarations(
             variant_type.key.clone(),
             node,
             cases,
-        ) else {
+            bounds,
+            storage,
+        )
+        .map_err(VariantTypeFault::Stopped)?
+        else {
             return Err(broken(&variant_type.key.node));
         };
         declared.push((variant_type.key.clone(), type_declaration));
     }
     Ok(declared)
 }
-

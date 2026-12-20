@@ -80,7 +80,7 @@ pub(crate) fn observation_of(kind: StateClauseKind) -> Observation {
 /// (`fsl_forms::AttemptForm::contracts`, unresolved): checking it needs the
 /// unit's other state clauses, which are checked at S3, not the assembler
 /// (`check::protocol_clause` binds it).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct AttemptDeclaration {
     /// The index into the owning `ProtocolDeclarationForm::declarations` of
     /// this attempt's own static declaration (`ProtocolNodeKind::Attempt`),
@@ -101,7 +101,7 @@ pub struct AttemptDeclaration {
 /// One invariant, constraint, precondition or postcondition the FR-091
 /// assembler admitted (FR-104 "Inputs"): every
 /// name of its header resolved, its body as S2 built it.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct StateClauseDeclaration {
     /// Invariant, constraint, precondition or postcondition.
     pub kind: StateClauseKind,
@@ -235,26 +235,33 @@ impl ClauseView<'_> {
     /// declares one, then the operation's parameters of a `pre` or `post`
     /// clause, each typed as FR-103 declares it: the slots the body is
     /// typed over, in order. An invariant binds `self` alone.
-    fn parameters(&self) -> (Vec<(String, ValueType)>, bool) {
-        let mut parameters: Vec<(String, ValueType)> = self
-            .receiver
-            .iter()
-            .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))
-            .collect();
+    /// Each type is copied under `exact`.
+    fn parameters(
+        &self,
+        exact: super::exact_ops::Exact<'_>,
+    ) -> Result<(Vec<(String, ValueType)>, bool), filament_exact::Stop> {
+        let (bounds, storage) = (exact.bounds(), exact.storage());
+        let copy = |named: &[(String, ValueType)]| {
+            super::declaration_copy::parameters(named, bounds, storage)
+        };
+        let mut parameters: Vec<(String, ValueType)> = Vec::new();
+        for (name, value_type) in self.receiver.iter() {
+            parameters.push(((*name).to_owned(), value_type.checked_copy(bounds, storage)?));
+        }
         let Some(operation) = self.operation else {
-            parameters.extend(self.binders.iter().cloned());
-            return (parameters, false);
+            parameters.extend(copy(self.binders)?);
+            return Ok((parameters, false));
         };
         let result = match (self.kind, operation.declaration().result()) {
             (StateClauseKind::Postcondition, Some(result)) => {
-                parameters.push(("result".to_owned(), result.clone()));
+                parameters.push(("result".to_owned(), result.checked_copy(bounds, storage)?));
                 true
             }
             _ => false,
         };
-        parameters.extend(operation.declaration().parameters().iter().cloned());
-        parameters.extend(self.binders.iter().cloned());
-        (parameters, result)
+        parameters.extend(copy(operation.declaration().parameters())?);
+        parameters.extend(copy(self.binders)?);
+        Ok((parameters, result))
     }
 }
 
@@ -417,12 +424,11 @@ pub(crate) fn check_type_invariant<'a>(
     functions: &[&CheckedBody],
     cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
 ) -> Result<(super::type_invariant::TypeInvariantDraft, u64), SemanticCheckRefusal> {
-    let typed = check_clause(
-        &invariant.view(),
-        declarations,
-        &mut cx.reborrow(declarations.scope),
-    )
-    .map_err(|refusal| invariant.refusal(refusal))?;
+    let view = invariant
+        .view(cx.exec.bounds(), cx.exec.storage())
+        .map_err(|stop| super::stage_exec::stop_refusal(declarations.location, &stop))?;
+    let typed = check_clause(&view, declarations, &mut cx.reborrow(declarations.scope))
+        .map_err(|refusal| invariant.refusal(refusal))?;
     // A record or event value is evaluated with no object universe (FR-366
     // "Evaluation per reachable value"), so a read of an object, a
     // relationship or a population has nothing to observe.
@@ -473,11 +479,7 @@ pub struct ClauseDeclarations<'a> {
     pub(crate) cancel: Option<&'a filament_exact::Cancel>,
     /// The staged model type admission, which the clause reads through its
     /// immediate parents while the conformance stage has not yet judged them.
-    pub(crate) staged: Option<
-        &'a std::cell::RefCell<
-            filament_semantic_value::declaration::PendingTypeEnvironment<'static>,
-        >,
-    >,
+    pub(crate) staged: Option<&'a dyn super::check::StagedReads>,
     /// The unit that declares the clause, for a unit-level state clause: a
     /// source population is named in its own unit only.
     pub(crate) unit: Option<&'a fsl_foundation::source::provenance::RawSourceRef>,
@@ -577,15 +579,17 @@ pub struct ProtocolClauseFamily;
 
 /// The one population that covers `object`, by conformance (FR-104,
 /// FR-084's `allInstances<T>`: a member type or a proper supertype of it),
-/// whether or not the unit authors a bound on it (FR-380): `Ok(None)` when
-/// none does, and the populations' keys in ascending `DeclarationKey` order
-/// when several do. A domain package population declares no maximum, so
-/// every one counts.
+/// whether or not the unit authors a bound on it (FR-380): `Ok(Ok(None))`
+/// when none does, and the populations' keys in ascending `DeclarationKey`
+/// order when several do. A domain package population declares no maximum,
+/// so every one counts. Conformance runs under `exact`; its stop is the
+/// outer error.
 pub(crate) fn population_of(
     models: &[AdmittedModel],
     object: EffectiveId,
     types: &TypeEnvironment,
-) -> Result<Option<PopulationDomain>, Vec<DeclarationKey>> {
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<Result<Option<PopulationDomain>, Vec<DeclarationKey>>, filament_exact::Stop> {
     let tables: Vec<_> = models
         .iter()
         .map(|model| {
@@ -595,24 +599,30 @@ pub(crate) fn population_of(
             )
         })
         .collect();
-    fsl_semantics_model::model::state::population_candidates(&tables, object, types).map(
-        |candidate| {
-            candidate.map(|(member, ordinal, maximum)| {
-                filament_checked::construct::population_domain(member, ordinal, maximum)
-            })
-        },
-    )
+    let candidates = fsl_semantics_model::model::state::population_candidates(
+        &tables,
+        object,
+        types,
+        exact.bounds(),
+        exact.storage(),
+    )?;
+    Ok(candidates.map(|candidate| {
+        candidate.map(|(member, ordinal, maximum)| {
+            filament_checked::construct::population_domain(member, ordinal, maximum)
+        })
+    }))
 }
 
 /// Every population whose member type overlaps `object` by subtyping, in
 /// ascending declaration-key order. Temporal requirement records use this
 /// relation (FR-336); other population lookups retain their own coverage
-/// rules.
+/// rules. Conformance runs under `exact`.
 pub(crate) fn populations_overlapping(
     models: &[AdmittedModel],
     object: EffectiveId,
     types: &TypeEnvironment,
-) -> Vec<PopulationDomain> {
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<Vec<PopulationDomain>, filament_exact::Stop> {
     let tables: Vec<_> = models
         .iter()
         .map(|model| {
@@ -622,12 +632,19 @@ pub(crate) fn populations_overlapping(
             )
         })
         .collect();
-    fsl_semantics_model::model::state::overlapping_population_candidates(&tables, object, types)
+    let candidates = fsl_semantics_model::model::state::overlapping_population_candidates(
+        &tables,
+        object,
+        types,
+        exact.bounds(),
+        exact.storage(),
+    )?;
+    Ok(candidates
         .into_iter()
         .map(|(member, ordinal, maximum)| {
             filament_checked::construct::population_domain(member, ordinal, maximum)
         })
-        .collect()
+        .collect())
 }
 
 /// The object a reachability `node` walks, when it is one: a field edge's
@@ -647,19 +664,24 @@ fn walked_object(node: CheckedNode<'_>, scope: &Scope) -> Option<EffectiveId> {
 /// The population each reachability under `root` walks among `models`
 /// (FR-104 "Requirements", FR-146 "Claim extent"), or the populations of
 /// the first walked object that more than one covers, ascending by
-/// `DeclarationKey`.
+/// `DeclarationKey`. Conformance runs under `exact`; its stop is the outer
+/// error.
 pub(crate) fn walked_populations(
     root: CheckedNode<'_>,
     models: &[AdmittedModel],
     scope: &Scope,
-) -> Result<BTreeSet<PopulationDomain>, Vec<DeclarationKey>> {
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<Result<BTreeSet<PopulationDomain>, Vec<DeclarationKey>>, filament_exact::Stop> {
     let mut walked = BTreeSet::new();
     for node in root.descendants() {
         if let Some(object) = walked_object(node, scope) {
-            walked.extend(population_of(models, object, scope.types())?);
+            match population_of(models, object, scope.types(), exact)? {
+                Ok(domain) => walked.extend(domain),
+                Err(keys) => return Ok(Err(keys)),
+            }
         }
     }
-    Ok(walked)
+    Ok(Ok(walked))
 }
 
 /// The domain and authored bound of each population of `named` that the
@@ -683,13 +705,19 @@ pub(crate) fn named_domains(
 /// when the unit bounds it: what a reachability over `object` links to.
 fn walked_bound(
     models: &[AdmittedModel],
-    object: EffectiveId,
+    object: &EffectiveId,
     types: &TypeEnvironment,
-) -> Option<AuthoredBound> {
-    models
-        .iter()
-        .flat_map(|model| model.populations_of(object.clone(), |sub, sup| types.conforms(sub, sup)))
-        .find_map(|(_, _, _, bound)| bound.cloned())
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<Option<AuthoredBound>, filament_exact::Stop> {
+    for model in models {
+        let covering = model.populations_of(object.clone(), |sub, sup| {
+            types.conforms(sub, sup, exact.bounds(), exact.storage())
+        })?;
+        if let Some(bound) = covering.into_iter().find_map(|(_, _, _, bound)| bound) {
+            return Ok(Some(bound.clone()));
+        }
+    }
+    Ok(None)
 }
 
 /// `refusal`'s cause attributed to the `StateModel` family.
@@ -775,6 +803,7 @@ fn parent_slot_refusal(
     let cause = match failure {
         ParentSlotFailure::Incomplete(incomplete) => CheckCause::ModelIncomplete(incomplete),
         ParentSlotFailure::Pending(failure) => super::pending_refusal(failure),
+        ParentSlotFailure::Stopped(stop) => CheckCause::Stopped(stop),
     };
     SemanticCheckRefusal {
         location: location.clone(),
@@ -881,7 +910,10 @@ fn check_clause_typed(
 ) -> Result<TypedStateClause, SemanticCheckRefusal> {
     let location = input.location;
     let mut nodes = input.nodes_used;
-    let (parameters, has_result) = form.parameters();
+    let stopped = |stop: filament_exact::Stop| super::stage_exec::stop_refusal(location, &stop);
+    let (parameters, has_result) = form
+        .parameters(super::exact_ops::Exact::new(cx.exec.bounds(), cx.exec.storage()))
+        .map_err(stopped)?;
     let mut typer = Typer::new(
         input.scope,
         input.signatures,
@@ -909,12 +941,26 @@ fn check_clause_typed(
         input.staged,
         form.context.clone(),
     ) {
-        let mut staged = staged.borrow_mut();
-        for model in input.models {
-            let projected = model
-                .parent_projections(context.clone(), operation, &mut staged, u64::MAX)
-                .map_err(|failure| parent_slot_refusal(failure, location))?;
-            parent_projections.extend(projected);
+        let mut failed = None;
+        staged.read(&mut |staged| {
+            for model in input.models {
+                match model.parent_projections(
+                    context.clone(),
+                    operation,
+                    staged,
+                    u64::MAX,
+                    super::exact_ops::Exact::new(typer.bounds(), typer.storage()),
+                ) {
+                    Ok(projected) => parent_projections.extend(projected),
+                    Err(failure) => {
+                        failed = Some(parent_slot_refusal(failure, location));
+                        return;
+                    }
+                }
+            }
+        });
+        if let Some(refusal) = failed {
+            return Err(refusal);
         }
     }
     typer.enter_state_clause(StateContext {
@@ -970,10 +1016,12 @@ fn check_clause_typed(
     let slot_names = typer.slot_names().to_vec();
     let formed_units = typer.into_formed_units();
     let observations = observations_of(body.root(), form.observation(), parameters.len());
+    let exact = super::exact_ops::Exact::new(cx.exec.bounds(), cx.exec.storage());
     let facts = Definedness::new(
         parameters.len(),
         input.dispatch_tables,
         &input.scope.dispatch_operations,
+        exact,
     )
     .with_source_facts(&input.scope.facts)
     .with_observations(&observations)
@@ -994,8 +1042,9 @@ fn check_clause_typed(
     for node in body.root().descendants() {
         if let Some(object) = walked_object(node, input.scope) {
             let end_form = matches!(node.kind(), NodeKind::ReachesEnd { .. });
-            let walked = population_of(input.models, object.clone(), input.scope.types()).map_err(
-                |keys| {
+            let walked = population_of(input.models, object.clone(), input.scope.types(), exact)
+                .map_err(stopped)?
+                .map_err(|keys| {
                     let refusal =
                         ambiguous_population(input.scope, object.clone(), &keys, node.location());
                     // FR-365: a reachability over an end refuses as a
@@ -1005,13 +1054,18 @@ fn check_clause_typed(
                     } else {
                         refusal
                     }
-                },
-            )?;
+                })?;
             if walked
                 .clone()
                 .is_some_and(|domain| domain.maximum().is_some())
             {
-                let bound = walked_bound(input.models, object, input.scope.types());
+                let bound = walked_bound(
+                    input.models,
+                    &object,
+                    input.scope.types(),
+                    super::exact_ops::Exact::new(cx.exec.bounds(), cx.exec.storage()),
+                )
+                .map_err(|stop| super::stage_exec::stop_refusal(location, &stop))?;
                 linked.extend(bound.map(|bound| (node.id(), bound)));
             }
             bound_populations.extend(walked.clone());
@@ -1031,7 +1085,11 @@ fn check_clause_typed(
             named_bounds.extend(bound);
         }
     }
-    let body = input.scope.facts.link_populations(&body, linked);
+    let body = input
+        .scope
+        .facts
+        .link_populations(&body, linked, exact)
+        .map_err(stopped)?;
     let mut claims = vec![ClauseClaim {
         subject: ClaimSubject::Clause,
         populations: clause_populations.into_iter().collect(),
@@ -1042,15 +1100,23 @@ fn check_clause_typed(
             populations: form.frame_population.clone().into_iter().collect(),
         });
     }
-    let mut bounds: Vec<AuthoredBound> = claims
+    let mut bounds: Vec<AuthoredBound> = Vec::new();
+    for domain in claims
         .iter()
         .flat_map(|claim| &claim.populations)
         .filter(|domain| domain.maximum().is_some() && !named_only.contains(*domain))
-        .filter_map(|domain| {
-            walked_bound(input.models, domain.object().clone(), input.scope.types())
-        })
-        .chain(named_bounds)
-        .collect();
+    {
+        bounds.extend(
+            walked_bound(
+                input.models,
+                &domain.object(),
+                input.scope.types(),
+                super::exact_ops::Exact::new(cx.exec.bounds(), cx.exec.storage()),
+            )
+            .map_err(|stop| super::stage_exec::stop_refusal(location, &stop))?,
+        );
+    }
+    bounds.extend(named_bounds);
     bounds.sort_by(|left, right| left.label.cmp(&right.label));
     bounds.dedup();
     let census_populations = if form.kind == StateClauseKind::Constraint {
@@ -1065,11 +1131,10 @@ fn check_clause_typed(
             .filter(|claim| claim.subject == ClaimSubject::Clause)
             .flat_map(|claim| claim.populations.iter().cloned())
             .collect();
-        populations.extend(populations_overlapping(
-            input.models,
-            context.clone(),
-            input.scope.types(),
-        ));
+        populations.extend(
+            populations_overlapping(input.models, context.clone(), input.scope.types(), exact)
+                .map_err(stopped)?,
+        );
         Some(populations.into_iter().collect())
     } else {
         None
@@ -1141,6 +1206,7 @@ pub fn state_clause_named_reads(
 /// ADR-014 §4 classifies, FR-097) and its population domains, each keyed
 /// by its member object type's model node and its ordinal. The record's
 /// result is the clause's `Boolean`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn record(
     roots: &[(NodeKey, &ValueType)],
     root_prefix: Option<NodeKey>,
@@ -1149,6 +1215,7 @@ pub(crate) fn record(
     types: &TypeEnvironment,
     position_limit: u64,
     references: ModelReferences,
+    exact: super::exact_ops::Exact<'_>,
 ) -> Result<RequirementRecord, ClassifyFailure> {
     let mut domains = BTreeMap::new();
     match root_prefix {
@@ -1161,7 +1228,7 @@ pub(crate) fn record(
                 .map(|(node, value_type)| (wire(node.clone()), *value_type))
                 .collect();
             if let ClaimExtent::Unbounded(unbounded) =
-                classify_extent(&wired, types, position_limit)?
+                classify_extent(&wired, types, position_limit, exact.bounds(), exact.storage())?
             {
                 domains.extend(unbounded.iter().map(|(key, kind)| (key.clone(), kind)));
             }
@@ -1172,7 +1239,7 @@ pub(crate) fn record(
         Some(frame) => {
             let root_types: Vec<&ValueType> =
                 roots.iter().map(|(_, value_type)| *value_type).collect();
-            for ((root, path), kind) in classify_domains(&root_types, types, position_limit)? {
+            for ((root, path), kind) in classify_domains(&root_types, types, position_limit, exact.bounds(), exact.storage())? {
                 let position = u32::try_from(root).map_err(|_| {
                     ClassifyFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
                         "check.requirements",
@@ -1202,7 +1269,7 @@ pub(crate) fn record(
             DomainKind::Population,
         );
     }
-    Ok(RequirementRecord::unguarded(
+    RequirementRecord::unguarded(
         Requirements::new(
             Capability::OperationContract,
             ClaimExtent::from_domains(domains),
@@ -1210,7 +1277,9 @@ pub(crate) fn record(
         ValueType::Boolean,
         wire(boolean),
         references,
-    ))
+        exact,
+    )
+    .map_err(ClassifyFailure::Stopped)
 }
 
 /// The declaring object type and name of `operation`, as a record
@@ -1262,6 +1331,8 @@ pub(crate) fn classify_refusal(
                 KeyFault::UnclassifiedExtent(fault),
             ))),
         },
+        // A stop is the observed cause, never an unclassified extent.
+        ClassifyFailure::Stopped(stop) => super::stage_exec::stop_refusal(location, &stop),
     }
 }
 
@@ -1272,6 +1343,7 @@ pub(crate) fn classify_refusal(
 /// `ClaimSubject::Frame` claim and a protocol `attempt` compute this record
 /// with (SR-770 FND-003), so a clause and an attempt naming one operation
 /// always build equal records and the caller's dedup keeps one.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn frame_record(
     operation: &ClauseOperation,
     frame: NodeKey,
@@ -1280,6 +1352,7 @@ pub(crate) fn frame_record(
     types: &TypeEnvironment,
     position_limit: u64,
     location: &Location,
+    exact: super::exact_ops::Exact<'_>,
 ) -> Result<RequirementRecord, SemanticCheckRefusal> {
     let receiver = ValueType::Reference(operation.declaring().clone());
     let mut roots: Vec<(NodeKey, &ValueType)> = vec![(frame.clone(), &receiver)];
@@ -1309,6 +1382,7 @@ pub(crate) fn frame_record(
         types,
         position_limit,
         references,
+        exact,
     )
     .map_err(|failure| classify_refusal(failure, location))
 }
@@ -1339,6 +1413,7 @@ pub(crate) fn clause_records(
     types: &TypeEnvironment,
     position_limit: u64,
     location: &Location,
+    exact: super::exact_ops::Exact<'_>,
 ) -> Result<Vec<KeyedClaim>, SemanticCheckRefusal> {
     let object_of = |object: EffectiveId| {
         clause
@@ -1383,6 +1458,7 @@ pub(crate) fn clause_records(
                     types,
                     position_limit,
                     references,
+                    exact,
                 )
                 .map_err(classify)?;
                 // FSL FR-962: an `invariant` clause's record is the one
@@ -1412,6 +1488,7 @@ pub(crate) fn clause_records(
                     types,
                     position_limit,
                     location,
+                    exact,
                 )?;
                 keyed.push(KeyedClaim {
                     node: binding.frame.clone(),
@@ -1426,7 +1503,6 @@ pub(crate) fn clause_records(
 
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
-    use filament_exact::Role;
     use ix_trace_rs::trace;
 
     use super::*;
@@ -1434,8 +1510,8 @@ mod tests {
     use filament_checked::model::domain_package::OperationEffect;
 
     fn node_key(fill: u8) -> NodeKey {
-        filament_exact::NodeKey::new(
-            "fixture".to_owned(),
+        crate::check::test_exact::node_key_of(
+            "fixture",
             vec![filament_exact::PathSegment::Text(format!("n{fill}"))],
             0,
         )
@@ -1481,17 +1557,14 @@ mod tests {
             ..Default::default()
         };
         let operation = filament_checked::construct::clause_operation(
-            filament_exact::EffectiveId::new(
-                None,
-                filament_exact::OriginalDeclarationKey::new("fixture", "o9"),
-            ),
+            crate::check::test_exact::effective_id(None, "fixture", "o9"),
             filament_checked::construct::operation_declaration("ship", Vec::new(), None, effect),
         );
         let frame = filament_checked::construct::checked_operation_frame(
             operation,
             node_key(1),
             node_key(2),
-            Origin::new(Role::new("state"), 0),
+            crate::check::test_exact::origin("state", 0),
         );
 
         // Step 2: the frame's declared subjects are read straight off the

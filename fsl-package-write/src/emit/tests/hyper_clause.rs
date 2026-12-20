@@ -13,9 +13,49 @@ use fsl_semantics::check::{
 
 use super::admission_corpus::config_version_unit;
 use super::*;
-use crate::read::{
-    clause_roots, hyper_roots, resolve_clause_root, resolve_hyper_root, HyperRootUnresolved,
-};
+use crate::read::{ClauseRoot, ClauseRootUnresolved, HyperRoot, HyperRootUnresolved};
+use filament_semantic_value::catalog::InternalFault;
+
+fn hyper_roots(
+    package: &filament_contract_model::CheckedPackageV2,
+) -> Result<Vec<HyperRoot>, InternalFault> {
+    let (bounds, storage) = execution();
+    crate::read::hyper_roots(package, &bounds, &storage).expect("the read does not stop")
+}
+
+fn resolve_hyper_root(
+    package: &filament_contract_model::CheckedPackageV2,
+    root: &OccurrenceKey,
+) -> Result<HyperRoot, HyperRootUnresolved> {
+    let (bounds, storage) = execution();
+    crate::read::resolve_hyper_root(package, root, &bounds, &storage)
+        .expect("the read does not stop")
+}
+
+fn clause_roots(
+    package: &filament_contract_model::CheckedPackageV2,
+) -> Result<Vec<ClauseRoot>, InternalFault> {
+    let (bounds, storage) = execution();
+    crate::read::clause_roots(package, &bounds, &storage).expect("the read does not stop")
+}
+
+fn resolve_clause_root(
+    package: &filament_contract_model::CheckedPackageV2,
+    root: &OccurrenceKey,
+) -> Result<ClauseRoot, ClauseRootUnresolved> {
+    let (bounds, storage) = execution();
+    crate::read::resolve_clause_root(package, root, &bounds, &storage)
+        .expect("the read does not stop")
+}
+
+/// The `role` occurrence at `ordinal`.
+fn origin(role: &str, ordinal: u64) -> filament_exact::Origin {
+    let (bounds, storage) = execution();
+    let role = filament_exact::Role::construct(role.to_owned(), &bounds, &storage)
+        .expect("an admissible role");
+    filament_exact::Origin::construct(role, ordinal, &bounds, &storage)
+        .expect("an admissible occurrence")
+}
 
 const INFINITE: &str = "filament.temporal.infinite-trace/v1";
 const EVENT: &str = "filament.temporal.event-position.false-extension/v1";
@@ -61,24 +101,24 @@ fn non_interference() -> String {
 }
 
 /// A checked hyper clause and the facts the checker keeps beside it.
-type HyperCheck = (
-    filament_checked::model::hyper::CheckedHyperClause,
-    fsl_semantics::source::HyperClauseFacts,
+type HyperCheck<'a> = (
+    &'a filament_checked::model::hyper::CheckedHyperClause,
+    &'a fsl_semantics::source::HyperClauseFacts,
 );
 
 /// Every checked hyper clause of `graph` with its facts, index-aligned.
-fn hyper_checks(graph: &fsl_semantics::check::SourceCheckedGraph) -> Vec<HyperCheck> {
+fn hyper_checks(package: &crate::CheckedPackage) -> Vec<HyperCheck<'_>> {
+    let graph = package.checker_record();
     graph
         .checked()
         .hyper_clauses()
         .iter()
-        .cloned()
-        .zip(graph.hyper_clause_facts().iter().cloned())
+        .zip(graph.hyper_clause_facts())
         .collect()
 }
 
 struct Compiled {
-    graph_clauses: Vec<HyperCheck>,
+    package: crate::CheckedPackage,
     emission: Emission,
     wire: Value,
 }
@@ -88,7 +128,7 @@ fn compile(unit: &str) -> Compiled {
 }
 
 fn compile_as(unit: &str, source_identity: &str) -> Compiled {
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     let (graph, owner) = check_prepared(
         assemble_with_models_as(unit.as_bytes(), &packages, source_identity)
             .expect("the unit assembles"),
@@ -96,21 +136,19 @@ fn compile_as(unit: &str, source_identity: &str) -> Compiled {
         CheckingLimits::default(),
     )
     .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
-    let graph_clauses = hyper_checks(&graph);
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
     let emission = emit_checked(&package).expect("the package emits");
     assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     Compiled {
-        graph_clauses,
+        package,
         emission,
         wire,
     }
 }
 
 fn compile_as_with_event_clock(unit: &str, source_identity: &str) -> Compiled {
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     let (graph, owner) = check_prepared(
         assemble_with_models_as(unit.as_bytes(), &packages, source_identity)
             .expect("the unit assembles"),
@@ -118,7 +156,6 @@ fn compile_as_with_event_clock(unit: &str, source_identity: &str) -> Compiled {
         CheckingLimits::default(),
     )
     .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
-    let graph_clauses = hyper_checks(&graph);
     let selections = graph
         .checked()
         .hyper_clauses()
@@ -142,16 +179,14 @@ fn compile_as_with_event_clock(unit: &str, source_identity: &str) -> Compiled {
             })
         })
         .collect::<Vec<_>>();
-    let emission = super::temporal_clause::emit_selected(
-        &crate::link_prepared(graph, owner).expect("the original source owner links"),
-        &selections,
-        crate::EmitLimits::fixture(),
-    )
-    .expect("the package emits");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
+    let emission =
+        super::temporal_clause::emit_selected(&package, &selections, crate::EmitLimits::fixture())
+            .expect("the package emits");
     assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     Compiled {
-        graph_clauses,
+        package,
         emission,
         wire,
     }
@@ -230,7 +265,7 @@ fn emit_finite_with_clock<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
     clock: filament_contract_model::ClockConfiguration,
 ) -> Emission {
-    let packages = fsl_model_intake::package_input(documents).expect("selected model packages");
+    let packages = crate::emit::tests::model_input(documents).expect("selected model packages");
     let (graph, owner) = check_prepared(
         assemble_with_models(source.as_bytes(), &packages).expect("the finite unit assembles"),
         CheckMode::Linked,
@@ -249,8 +284,7 @@ fn emit_finite_with_clock<'a>(
             )
         })
         .collect::<Vec<_>>();
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
     let emission =
         super::temporal_clause::emit_selected(&package, &selections, crate::EmitLimits::fixture())
             .expect("the finite clause emits");
@@ -301,7 +335,7 @@ fn a_finite_hyperproperty_names_its_own_profile_not_the_first_lock_selection() {
 
 /// The refusals of `unit`'s check.
 fn refusals(unit: &str) -> Vec<fsl_semantics::check::SemanticCheckRefusal> {
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     assemble_with_models(unit.as_bytes(), &packages)
         .expect("the unit assembles")
         .check(
@@ -396,7 +430,7 @@ fn slots(wire: &Value) -> BTreeMap<String, &Value> {
 #[test]
 fn a_hyper_clause_has_one_name_row_on_its_hyperproperty_node() {
     let compiled = compile(&unit(INFINITE, &non_interference()));
-    let [(clause, _)] = compiled.graph_clauses.as_slice() else {
+    let [(clause, _)] = hyper_checks(&compiled.package)[..] else {
         panic!("one hyper clause");
     };
     let occurrence = clause.occurrence().expect("assembled");
@@ -776,7 +810,7 @@ fn the_occurrence_round_trips_and_the_wrapper_is_no_clause_root() {
     let admitted = admit(&compiled);
     let roots = hyper_roots(&admitted).expect("the roots read");
     assert_eq!(roots.len(), 1);
-    let [(clause, _)] = &compiled.graph_clauses[..] else {
+    let [(clause, _)] = hyper_checks(&compiled.package)[..] else {
         panic!("one clause");
     };
     assert_eq!(clause.occurrence(), Some(roots[0].occurrence()));
@@ -785,7 +819,7 @@ fn the_occurrence_round_trips_and_the_wrapper_is_no_clause_root() {
     assert_eq!(&resolved, &roots[0]);
 
     let wrapper = roots[0].body().expect("a body wrapper").clone();
-    let wrapper_triple = filament_exact::Origin::new(filament_exact::Role::new("claim"), 0);
+    let wrapper_triple = origin("claim", 0);
     let wrapper_key = OccurrenceKey::new(wrapper.clone(), wrapper_triple.clone());
     assert_eq!(
         resolve_hyper_root(&admitted, &wrapper_key),
@@ -794,10 +828,8 @@ fn the_occurrence_round_trips_and_the_wrapper_is_no_clause_root() {
         })
     );
     assert_eq!(HyperRootUnresolved::TAG, "hyper-root-unresolved");
-    let wrong_ordinal = OccurrenceKey::new(
-        roots[0].occurrence().node().clone(),
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), 7),
-    );
+    let wrong_ordinal =
+        OccurrenceKey::new(roots[0].occurrence().node().clone(), origin("claim", 7));
     assert!(resolve_hyper_root(&admitted, &wrong_ordinal).is_err());
 
     assert_eq!(clause_roots(&admitted).expect("reads"), []);
@@ -895,17 +927,32 @@ fn world_unit(profile: &str, aliases: &[&str], declarations: &str) -> (String, V
 }
 
 fn packages_of(documents: &[Vec<u8>]) -> fsl_semantics::model::intake::ModelPackageInput {
-    fsl_model_intake::package_input(documents.iter().map(Vec::as_slice)).unwrap()
+    crate::emit::tests::model_input(documents.iter().map(Vec::as_slice)).unwrap()
 }
 
 /// A built world: the checked clauses, the emission, the wire and the
 /// documents it was admitted against.
 struct Built {
-    clauses: Vec<HyperCheck>,
+    package: crate::CheckedPackage,
     emission: Emission,
     wire: Value,
     documents: Vec<Vec<u8>>,
-    types: TypeEnvironment,
+}
+
+impl Built {
+    fn types(&self) -> &TypeEnvironment {
+        self.package.checker_record().scope().types()
+    }
+}
+
+/// A linked package as the owner of its checked type environment.
+#[derive(Debug)]
+struct TypesOf(crate::CheckedPackage);
+
+impl filament_semantic_value::relationship_extent::TypeEnvironmentOwner for TypesOf {
+    fn type_environment(&self) -> &TypeEnvironment {
+        self.0.checker_record().scope().types()
+    }
 }
 
 fn build(profile: &str, aliases: &[&str], declarations: &str) -> Built {
@@ -958,22 +1005,17 @@ fn build(profile: &str, aliases: &[&str], declarations: &str) -> Built {
                 })
             }),
     );
-    let clauses = hyper_checks(&graph);
-    let types = graph.scope().types().clone();
-    let emission = super::temporal_clause::emit_selected(
-        &crate::link_prepared(graph, owner).expect("the original source owner links"),
-        &selections,
-        crate::EmitLimits::fixture(),
-    )
-    .expect("the package emits");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
+    let emission =
+        super::temporal_clause::emit_selected(&package, &selections, crate::EmitLimits::fixture())
+            .expect("the package emits");
     assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     Built {
-        clauses,
+        package,
         emission,
         wire,
         documents,
-        types,
     }
 }
 
@@ -1016,7 +1058,7 @@ fn a_package_hyper_form_preserves_copy_groups_through_function_calls() {
         forall trace a of V forall trace b of V \
         { always holds(f(c.versionNumber @ a) = f(c.versionNumber @ b)) }";
     let built = build(INFINITE, &["V"], declarations);
-    let (source, _) = &built.clauses[0];
+    let (source, _) = hyper_checks(&built.package)[0];
     assert_eq!(
         source.copy_group().classes(),
         [vec!["a".to_owned(), "b".to_owned()]]
@@ -1026,11 +1068,16 @@ fn a_package_hyper_form_preserves_copy_groups_through_function_calls() {
     let root = hyper_roots(&admitted).expect("hyper roots").remove(0);
     supplied_hyper(&built, &admitted, |bare| {
         let form = bare
-            .hyper_clause_form(root.occurrence())
+            .hyper_clause_form(root.occurrence(), &execution().0, &execution().1)
             .expect("package hyper form");
-        let (rebuilt, _) =
-            fsl_semantics::source::package_hyper_clause(form, &built.types, 1_000_000)
-                .expect("package form rebuilds");
+        let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(
+            form,
+            built.types(),
+            1_000_000,
+            &execution().0,
+            &execution().1,
+        )
+        .expect("package form rebuilds");
         assert_eq!(rebuilt.copy_group(), source.copy_group());
         assert_eq!(
             rebuilt.copy_group().classes(),
@@ -1050,7 +1097,7 @@ fn a_forall_exists_package_hyper_form_rebuilds_the_source_copy_group() {
         forall trace a of V exists trace b of V \
         { always holds(c.versionNumber @ a = c.versionNumber @ b) }";
     let built = build(INFINITE, &["V"], declaration);
-    let (source, _) = &built.clauses[0];
+    let (source, _) = hyper_checks(&built.package)[0];
     assert!(source.copy_group().classes().is_empty());
     assert!(source.copy_group().generators().is_empty());
 
@@ -1058,15 +1105,20 @@ fn a_forall_exists_package_hyper_form_rebuilds_the_source_copy_group() {
     let root = hyper_roots(&admitted).expect("hyper roots").remove(0);
     supplied_hyper(&built, &admitted, |bare| {
         let form = bare
-            .hyper_clause_form(root.occurrence())
+            .hyper_clause_form(root.occurrence(), &execution().0, &execution().1)
             .expect("package hyper form");
         assert!(
             !form.copy_group.classes().is_empty(),
             "the fixture's package facts hold a swap to leave out"
         );
-        let (rebuilt, _) =
-            fsl_semantics::source::package_hyper_clause(form, &built.types, 1_000_000)
-                .expect("package form rebuilds");
+        let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(
+            form,
+            built.types(),
+            1_000_000,
+            &execution().0,
+            &execution().1,
+        )
+        .expect("package form rebuilds");
         assert_eq!(rebuilt.form(), source.form());
         assert_eq!(rebuilt.copy_group(), source.copy_group());
     });
@@ -1085,7 +1137,7 @@ fn a_universal_package_hyper_form_rebuilds_equal_from_emitted_facts() {
     };
     supplied_hyper(&built, &admitted, |bare| {
         let mut form = bare
-            .hyper_clause_form(root.occurrence())
+            .hyper_clause_form(root.occurrence(), &execution().0, &execution().1)
             .expect("Equal package facts");
         // The populations that overlap each parameter's type come from the
         // supplied domain packages, as the analysis entry reads them.
@@ -1096,15 +1148,18 @@ fn a_universal_package_hyper_form_rebuilds_equal_from_emitted_facts() {
             inputs,
             &packages,
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            &execution().0,
+            &execution().1,
         )
         .expect("the selected packages re-admit");
-        let model = fsl_package_read::bare::state_model_with_population_domains(
+        let model = fsl_package_read::bare::state_model_with_population_domains_and_type_owner(
             inputs,
-            &built.types,
+            std::sync::Arc::new(TypesOf(build(INFINITE, &["V"], PACKAGE_EQUAL).package)),
             &owners,
         )
         .expect("the selected packages build a model");
-        form.bind_populations(&model);
+        form.bind_populations(&model, &execution().0, &execution().1)
+            .expect("the populations bind");
         assert_eq!(form.name, "Equal");
         assert_eq!(
             form.profile,
@@ -1127,10 +1182,15 @@ fn a_universal_package_hyper_form_rebuilds_equal_from_emitted_facts() {
         );
         assert_eq!(form.atoms.len(), 1);
         assert_eq!(form.atoms[0].2, 2);
-        let (rebuilt, rebuilt_facts) =
-            fsl_semantics::source::package_hyper_clause(form, &built.types, 1_000_000)
-                .expect("the admitted facts rebuild");
-        let (source, source_facts) = &built.clauses[0];
+        let (rebuilt, rebuilt_facts) = fsl_semantics::source::package_hyper_clause(
+            form,
+            built.types(),
+            1_000_000,
+            &execution().0,
+            &execution().1,
+        )
+        .expect("the admitted facts rebuild");
+        let (source, source_facts) = hyper_checks(&built.package)[0];
         assert_eq!(rebuilt.name(), source.name());
         assert_eq!(rebuilt_facts.span(), source_facts.span());
         let holds_spans: Vec<_> = (0..rebuilt.formula().nodes().len())
@@ -1231,16 +1291,21 @@ fn a_package_hyper_clause_has_the_recorded_fairness_preserving_copy_group() {
     ];
     for (name, declaration, recorded) in corpus {
         let built = build(INFINITE, &["V"], declaration);
-        let (source, _) = &built.clauses[0];
+        let (source, _) = hyper_checks(&built.package)[0];
         let admitted = admitted(&built);
         let root = hyper_roots(&admitted).expect("hyper roots").remove(0);
         supplied_hyper(&built, &admitted, |bare| {
             let form = bare
-                .hyper_clause_form(root.occurrence())
+                .hyper_clause_form(root.occurrence(), &execution().0, &execution().1)
                 .expect("package hyper form");
-            let (rebuilt, _) =
-                fsl_semantics::source::package_hyper_clause(form, &built.types, 1_000_000)
-                    .expect("package form rebuilds");
+            let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(
+                form,
+                built.types(),
+                1_000_000,
+                &execution().0,
+                &execution().1,
+            )
+            .expect("package form rebuilds");
             let kept = rebuilt.fairness_preserving_copy_group();
             let generators: Vec<_> = kept
                 .generators()
@@ -1343,7 +1408,7 @@ fn a_package_hyper_form_refuses_unknown_traces_and_the_reader_refuses_duplicate_
         let root = hyper_roots(&admitted).expect("hyper roots").remove(0);
         supplied_hyper(&built, &admitted, |bare| {
             assert!(matches!(
-                bare.project_hyper_holds(root.occurrence(), 1),
+                bare.project_hyper_holds(root.occurrence(), 1, &execution().0, &execution().1),
                 Err(crate::BareClauseRefusal::Selection(
                     crate::bare_slot::BareSelectionFailure::Slot(
                         crate::protocol_selection::SlotSelectionFailure::MalformedNode(node)
@@ -1351,7 +1416,7 @@ fn a_package_hyper_form_refuses_unknown_traces_and_the_reader_refuses_duplicate_
                 )) if &node == root.occurrence().node()
             ));
             let error = bare
-                .hyper_clause_form(root.occurrence())
+                .hyper_clause_form(root.occurrence(), &execution().0, &execution().1)
                 .expect_err("malformed package hyper slot");
             let crate::BareClauseRefusal::Selection(crate::bare_slot::BareSelectionFailure::Slot(
                 crate::protocol_selection::SlotSelectionFailure::MalformedNode(node),
@@ -1379,10 +1444,15 @@ fn a_package_hyper_atom_refuses_an_admitted_mixed_component_receiver() {
     let root = hyper_roots(&original).expect("hyper roots").remove(0);
     supplied_hyper(&built, &original, |bare| {
         let form = bare
-            .hyper_clause_form(root.occurrence())
+            .hyper_clause_form(root.occurrence(), &execution().0, &execution().1)
             .expect("unmodified form");
         assert!(bare
-            .project_hyper_holds(root.occurrence(), form.atoms[0].0)
+            .project_hyper_holds(
+                root.occurrence(),
+                form.atoms[0].0,
+                &execution().0,
+                &execution().1
+            )
             .is_ok());
     });
     let mut changed = built.wire.clone();
@@ -1394,12 +1464,18 @@ fn a_package_hyper_atom_refuses_an_admitted_mixed_component_receiver() {
         .find(|node| node["body"]["operation"]["identity"] == "filament.op.function.call")
         .expect("the receiver's pure function call");
     call["body"]["arguments"][2]["target"] = slot_b.clone();
-    let graph = fsl_package_read::internal::read::wire_graph(&original).expect("structural keys");
+    let graph =
+        fsl_package_read::internal::read::wire_graph(&original, &execution().0, &execution().1)
+            .expect("structural keys");
     let dependencies = call["dependencies"]
         .as_array_mut()
         .expect("call dependencies");
     dependencies.push(slot_b);
-    dependencies.sort_by_key(|dependency| graph.key_of_value(dependency).expect("dependency key"));
+    dependencies.sort_by_key(|dependency| {
+        graph
+            .key_of_value(dependency, &execution().0, &execution().1)
+            .expect("dependency key")
+    });
     assert_eq!(strict_verdict(&built, &changed), None);
     let mut evidence = read_evidence(&built.emission);
     for document in &built.documents {
@@ -1418,10 +1494,12 @@ fn a_package_hyper_atom_refuses_an_admitted_mixed_component_receiver() {
     .admitted;
     let root = hyper_roots(&admitted).expect("hyper roots").remove(0);
     supplied_hyper(&built, &admitted, |bare| {
-        assert!(matches!(bare.project_hyper_holds(root.occurrence(), 1),
+        assert!(
+            matches!(bare.project_hyper_holds(root.occurrence(), 1, &execution().0, &execution().1),
             Err(crate::BareClauseRefusal::Selection(crate::bare_slot::BareSelectionFailure::Slot(
                 crate::protocol_selection::SlotSelectionFailure::MalformedNode(node))))
-                if &node == root.occurrence().node()));
+                if &node == root.occurrence().node())
+        );
     });
 }
 
@@ -1439,10 +1517,10 @@ fn a_package_hyper_atom_refuses_unowned_function_body_reads() {
     let root = hyper_roots(&admitted).expect("hyper roots").remove(0);
     supplied_hyper(&built, &admitted, |bare| {
         let form = bare
-            .hyper_clause_form(root.occurrence())
+            .hyper_clause_form(root.occurrence(), &execution().0, &execution().1)
             .expect("the package form");
         assert!(
-            matches!(bare.project_hyper_holds(root.occurrence(), form.atoms[0].0),
+            matches!(bare.project_hyper_holds(root.occurrence(), form.atoms[0].0, &execution().0, &execution().1),
             Err(crate::BareClauseRefusal::Selection(crate::bare_slot::BareSelectionFailure::Slot(
                 crate::protocol_selection::SlotSelectionFailure::MalformedNode(node))))
                 if &node == root.occurrence().node())
@@ -1459,11 +1537,10 @@ fn a_package_hyper_constructor_refuses_inconsistent_atom_facts() {
     let admitted = admitted(&built);
     let root = hyper_roots(&admitted).expect("hyper roots").remove(0);
     supplied_hyper(&built, &admitted, |bare| {
-        let form = bare
-            .hyper_clause_form(root.occurrence())
-            .expect("Equal facts");
         for defect in 0..3 {
-            let mut changed = form.clone();
+            let mut changed = bare
+                .hyper_clause_form(root.occurrence(), &execution().0, &execution().1)
+                .expect("Equal facts");
             match defect {
                 0 => changed.atoms.clear(),
                 1 => changed.atoms[0].2 = 1,
@@ -1474,7 +1551,13 @@ fn a_package_hyper_constructor_refuses_inconsistent_atom_facts() {
                 _ => unreachable!(),
             }
             assert!(matches!(
-                fsl_semantics::source::package_hyper_clause(changed, &built.types, 1_000_000),
+                fsl_semantics::source::package_hyper_clause(
+                    changed,
+                    built.types(),
+                    1_000_000,
+                    &execution().0,
+                    &execution().1
+                ),
                 Err(fsl_semantics::source::PackageClauseRefusal::Shape)
             ));
         }
@@ -1489,9 +1572,6 @@ fn a_package_hyper_constructor_refuses_inconsistent_copy_classes() {
     let admitted = admitted(&built);
     let root = hyper_roots(&admitted).expect("hyper roots").remove(0);
     supplied_hyper(&built, &admitted, |bare| {
-        let form = bare
-            .hyper_clause_form(root.occurrence())
-            .expect("Equal facts");
         for defect in [
             "ghost",
             "overlap",
@@ -1500,7 +1580,9 @@ fn a_package_hyper_constructor_refuses_inconsistent_copy_classes() {
             "extra",
             "cross-alias",
         ] {
-            let mut changed = form.clone();
+            let mut changed = bare
+                .hyper_clause_form(root.occurrence(), &execution().0, &execution().1)
+                .expect("Equal facts");
             let mut classes = changed.copy_group.classes().to_vec();
             let mut generators = changed.copy_group.generators().to_vec();
             match defect {
@@ -1521,7 +1603,13 @@ fn a_package_hyper_constructor_refuses_inconsistent_copy_classes() {
             changed.copy_group = filament_checked::construct::copy_group(classes, generators);
             assert!(
                 matches!(
-                    fsl_semantics::source::package_hyper_clause(changed, &built.types, 1_000_000),
+                    fsl_semantics::source::package_hyper_clause(
+                        changed,
+                        built.types(),
+                        1_000_000,
+                        &execution().0,
+                        &execution().1
+                    ),
                     Err(fsl_semantics::source::PackageClauseRefusal::Shape)
                 ),
                 "{defect}"
@@ -1540,7 +1628,7 @@ fn package_hyper_spans_use_only_the_claim_declaration_region() {
     let mut expected = None;
     supplied_hyper(&built, &original, |bare| {
         expected = Some(
-            bare.hyper_clause_form(root.occurrence())
+            bare.hyper_clause_form(root.occurrence(), &execution().0, &execution().1)
                 .expect("Equal facts"),
         );
     });
@@ -1608,7 +1696,7 @@ fn package_hyper_spans_use_only_the_claim_declaration_region() {
     .admitted;
     supplied_hyper(&built, &changed, |bare| {
         let actual = bare
-            .hyper_clause_form(root.occurrence())
+            .hyper_clause_form(root.occurrence(), &execution().0, &execution().1)
             .expect("same facts");
         assert_eq!(actual.formula, expected.formula);
         assert_eq!(actual.atoms, expected.atoms);
@@ -1973,7 +2061,7 @@ fn interleaved_conjuncts_keep_their_written_order() {
          a.step.receiver = a.step.receiver and b.step.op = a.step.op }",
     );
     let built = build(INFINITE, &["V"], &declarations);
-    let [(_, facts)] = &built.clauses[..] else {
+    let [(_, facts)] = hyper_checks(&built.package)[..] else {
         panic!("one clause");
     };
     assert_eq!(
@@ -2022,7 +2110,7 @@ fn a_read_must_stay_in_the_component_its_slot_root_names() {
     let root = hyper_roots(&admitted).expect("Linked hyper root").remove(0);
     supplied_hyper(&built, &admitted, |bare| {
         let form = bare
-            .hyper_clause_form(root.occurrence())
+            .hyper_clause_form(root.occurrence(), &execution().0, &execution().1)
             .unwrap_or_else(|error| {
                 let metadata: Vec<_> = nodes(&built.wire)
                     .iter()
@@ -2035,8 +2123,13 @@ fn a_read_must_stay_in_the_component_its_slot_root_names() {
                     .collect();
                 panic!("Linked package form: {error:?}; operation metadata: {metadata:?}");
             });
-        bare.project_hyper_holds(root.occurrence(), form.atoms[0].0)
-            .unwrap_or_else(|error| panic!("the Linked alias projects: {error:?}"));
+        bare.project_hyper_holds(
+            root.occurrence(),
+            form.atoms[0].0,
+            &execution().0,
+            &execution().1,
+        )
+        .unwrap_or_else(|error| panic!("the Linked alias projects: {error:?}"));
     });
 
     let crossing =
@@ -2059,18 +2152,34 @@ fn a_package_hyper_let_with_symmetric_slot_reads_stays_opaque() {
     let built = build(INFINITE, &["V"], declaration);
     let admitted = admitted(&built);
     let root = hyper_roots(&admitted).expect("hyper root").remove(0);
-    assert!(built.clauses[0].0.copy_group().classes().is_empty());
-    assert!(built.clauses[0].0.copy_group().generators().is_empty());
+    assert!(hyper_checks(&built.package)[0]
+        .0
+        .copy_group()
+        .classes()
+        .is_empty());
+    assert!(hyper_checks(&built.package)[0]
+        .0
+        .copy_group()
+        .generators()
+        .is_empty());
     supplied_hyper(&built, &admitted, |bare| {
         let form = bare
-            .hyper_clause_form(root.occurrence())
+            .hyper_clause_form(root.occurrence(), &execution().0, &execution().1)
             .expect("opaque let form");
         assert!(form.copy_group.classes().is_empty());
         assert!(form.copy_group.generators().is_empty());
-        let (rebuilt, _) =
-            fsl_semantics::source::package_hyper_clause(form, &built.types, 1_000_000)
-                .expect("opaque let clause");
-        assert_eq!(rebuilt.copy_group(), built.clauses[0].0.copy_group());
+        let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(
+            form,
+            built.types(),
+            1_000_000,
+            &execution().0,
+            &execution().1,
+        )
+        .expect("opaque let clause");
+        assert_eq!(
+            rebuilt.copy_group(),
+            hyper_checks(&built.package)[0].0.copy_group()
+        );
     });
 }
 
@@ -2328,27 +2437,25 @@ fn lookups_of_what_is_no_hyper_clause_are_unresolved() {
     let built = build(INFINITE, &["V"], &non_interference_v());
     let package = admitted(&built);
     let root = hyper_roots(&package).unwrap().remove(0);
-    let claim = |node, role: &str, ordinal| {
-        OccurrenceKey::new(
-            node,
-            filament_exact::Origin::new(filament_exact::Role::new(role), ordinal),
-        )
-    };
+    let claim = |node, role: &str, ordinal| OccurrenceKey::new(node, origin(role, ordinal));
     let slot_node = slots(&built.wire)["slot_sc_sa"];
     let holder = nodes(&built.wire)
         .iter()
         .position(|node| node["node_id"] == slot_node["node_id"])
         .expect("the slot is a node of the wire");
-    let slot = crate::wire_id::WireGraph::of_package_value(&built.wire)
-        .unwrap()
-        .key_in_row(
-            holder,
-            &serde_json::from_value(slot_node["node_id"].clone()).expect("a typed slot id"),
-        )
-        .expect("a structural slot key");
+    let slot =
+        crate::wire_id::WireGraph::of_package_value(&built.wire, &execution().0, &execution().1)
+            .unwrap()
+            .key_in_row(
+                holder,
+                &serde_json::from_value(slot_node["node_id"].clone()).expect("a typed slot id"),
+                &execution().0,
+                &execution().1,
+            )
+            .expect("a structural slot key");
     for key in [
         claim(
-            NodeKey::new("pkg", vec![PathSegment::Text("missing".into())], 0).unwrap(),
+            node_key("pkg", vec![PathSegment::Text("missing".into())], 0),
             "claim",
             0,
         ),
@@ -2691,15 +2798,17 @@ fn package_hyper_fairness_keeps_order_and_only_swaps_equal_sets_before_reduction
              {{ always holds(c.versionNumber @ a = c.versionNumber @ b) }}"
         );
         let built = build(INFINITE, &["V"], &declaration);
-        let source = &built.clauses[0].0;
+        let source = hyper_checks(&built.package)[0].0;
         let package = admitted(&built);
         let root = hyper_roots(&package).expect("hyper roots").remove(0);
         supplied_hyper(&built, &package, |bare| {
             let form = bare
-                .hyper_clause_form(root.occurrence())
+                .hyper_clause_form(root.occurrence(), &execution().0, &execution().1)
                 .expect("ordered quantifiers");
             if symmetric && !a.is_empty() {
-                let mut stale = form.clone();
+                let mut stale = bare
+                    .hyper_clause_form(root.occurrence(), &execution().0, &execution().1)
+                    .expect("ordered quantifiers");
                 // Keep both two-member sets and the supplied swap intact.
                 // Change only b's strong each Y to strong whole.
                 assert_eq!(stale.copy_group.classes().len(), 1);
@@ -2719,13 +2828,24 @@ fn package_hyper_fairness_keeps_order_and_only_swaps_equal_sets_before_reduction
                     FairnessGranularity::Whole,
                 );
                 assert!(matches!(
-                    fsl_semantics::source::package_hyper_clause(stale, &built.types, 1_000_000),
+                    fsl_semantics::source::package_hyper_clause(
+                        stale,
+                        built.types(),
+                        1_000_000,
+                        &execution().0,
+                        &execution().1
+                    ),
                     Err(fsl_semantics::source::PackageClauseRefusal::Shape)
                 ));
             }
-            let (rebuilt, _) =
-                fsl_semantics::source::package_hyper_clause(form, &built.types, 1_000_000)
-                    .expect("package hyper clause");
+            let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(
+                form,
+                built.types(),
+                1_000_000,
+                &execution().0,
+                &execution().1,
+            )
+            .expect("package hyper clause");
             assert_eq!(source.identity().prefix(), rebuilt.identity().prefix());
             for (before, after) in source.quantifiers().iter().zip(rebuilt.quantifiers()) {
                 assert_eq!(before.fairness(), after.fairness());
@@ -2748,11 +2868,13 @@ fn package_hyper_fairness_keeps_order_and_only_swaps_equal_sets_before_reduction
                 }
             }
         });
-        source.clone()
+        built
     };
     let forward = check(&xy, &yx, true);
     let reverse = check(&yx, &xy, true);
     let repeat = check(&format!("{x} {y} {x}"), &yx, true);
+    let [forward, reverse, repeat] =
+        [&forward, &reverse, &repeat].map(|built| hyper_checks(&built.package)[0].0);
     assert_eq!(forward.identity().prefix(), reverse.identity().prefix());
     assert_eq!(forward.identity().prefix(), repeat.identity().prefix());
     let ordered = forward.quantifiers()[0].fairness();
@@ -2764,8 +2886,10 @@ fn package_hyper_fairness_keeps_order_and_only_swaps_equal_sets_before_reduction
     );
     let left = check(&xy, x, false);
     let right = check(x, &xy, false);
+    let [left, right] = [&left, &right].map(|built| hyper_checks(&built.package)[0].0);
     assert_ne!(left.identity().prefix(), right.identity().prefix());
     let changed = check(&xy, &format!("{x} {whole}"), false);
+    let changed = hyper_checks(&changed.package)[0].0;
     assert_ne!(forward.identity().prefix(), changed.identity().prefix());
     check("", "", true);
 }

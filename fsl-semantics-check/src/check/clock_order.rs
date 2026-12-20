@@ -8,11 +8,15 @@
 //! step by its kind, then its payload), then the comparison by its rank, then
 //! the bound as a number; the member key of FR-322 reads the same values.
 
-use filament_exact::Rational;
+use std::cmp::Ordering;
+
+use filament_exact::{Bounds, Rational, Stop, StorageBudget};
 use ix_trace_rs::implements;
 
+use super::exact_ops::Exact;
+
 /// The maximum of a slot step: a bounded maximum sorts below `unbounded`.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Debug)]
 pub enum SlotMaximum {
     /// A declared maximum.
     Bounded(Rational),
@@ -22,7 +26,7 @@ pub enum SlotMaximum {
 
 /// One step of a place path, ordered by its kind (field, tuple, union, slot)
 /// and then its payload.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Debug)]
 pub enum ClockStepOrder {
     /// A record field, by name.
     Field(Box<str>),
@@ -42,7 +46,7 @@ pub enum ClockStepOrder {
 }
 
 /// The order key of one place-kind `clock_constraint`.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Debug)]
 pub struct ClockConstraintOrder {
     path: Vec<ClockStepOrder>,
     comparison: u64,
@@ -61,6 +65,120 @@ impl ClockConstraintOrder {
             bound,
         }
     }
+
+    /// The order of `self` and `other`: the place paths step by step, a
+    /// prefix first, then the comparison rank, then the bound. Every number
+    /// is ordered under `bounds` and `storage`; a stop propagates.
+    #[implements("FR-254-AC-14")]
+    pub fn compare(
+        &self,
+        other: &Self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Ordering, Stop> {
+        let exact = Exact::new(bounds, storage);
+        for (left, right) in self.path.iter().zip(&other.path) {
+            let order = step_order(left, right, exact)?;
+            if order.is_ne() {
+                return Ok(order);
+            }
+        }
+        Ok(self
+            .path
+            .len()
+            .cmp(&other.path.len())
+            .then(self.comparison.cmp(&other.comparison))
+            .then(rational_order(&self.bound, &other.bound, exact)?))
+    }
+}
+
+/// Sort `items` in place into ascending [`ClockConstraintOrder::compare`]
+/// order, equal keys by their payload. Each item is placed by a binary
+/// search over the items before it; a stop propagates and leaves `items` in
+/// some permutation.
+#[implements("FR-254-AC-14")]
+pub fn sort_clock_constraints<T: Ord>(
+    items: &mut [(ClockConstraintOrder, T)],
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(), Stop> {
+    for next in 1..items.len() {
+        let (mut low, mut high) = (0, next);
+        while low < high {
+            let middle = low + (high - low) / 2;
+            let order = items[next]
+                .0
+                .compare(&items[middle].0, bounds, storage)?
+                .then_with(|| items[next].1.cmp(&items[middle].1));
+            if order.is_lt() {
+                high = middle;
+            } else {
+                low = middle + 1;
+            }
+        }
+        items[low..=next].rotate_right(1);
+    }
+    Ok(())
+}
+
+fn rational_order(left: &Rational, right: &Rational, exact: Exact<'_>) -> Result<Ordering, Stop> {
+    Ok(if exact.rational_less(left, right)? {
+        Ordering::Less
+    } else if exact.rational_less(right, left)? {
+        Ordering::Greater
+    } else {
+        Ordering::Equal
+    })
+}
+
+fn step_order(
+    left: &ClockStepOrder,
+    right: &ClockStepOrder,
+    exact: Exact<'_>,
+) -> Result<Ordering, Stop> {
+    let rank = |step: &ClockStepOrder| match step {
+        ClockStepOrder::Field(_) => 0u8,
+        ClockStepOrder::Tuple(_) => 1,
+        ClockStepOrder::Union(_) => 2,
+        ClockStepOrder::Slot { .. } => 3,
+    };
+    Ok(match (left, right) {
+        (ClockStepOrder::Field(left), ClockStepOrder::Field(right))
+        | (ClockStepOrder::Union(left), ClockStepOrder::Union(right)) => left.cmp(right),
+        (ClockStepOrder::Tuple(left), ClockStepOrder::Tuple(right)) => {
+            rational_order(left, right, exact)?
+        }
+        (
+            ClockStepOrder::Slot {
+                collection: left_collection,
+                minimum: left_minimum,
+                maximum: left_maximum,
+            },
+            ClockStepOrder::Slot {
+                collection: right_collection,
+                minimum: right_minimum,
+                maximum: right_maximum,
+            },
+        ) => {
+            let collection = left_collection.cmp(right_collection);
+            if collection.is_ne() {
+                return Ok(collection);
+            }
+            let minimum = rational_order(left_minimum, right_minimum, exact)?;
+            if minimum.is_ne() {
+                return Ok(minimum);
+            }
+            match (left_maximum, right_maximum) {
+                (SlotMaximum::Bounded(left), SlotMaximum::Bounded(right)) => {
+                    rational_order(left, right, exact)?
+                }
+                (SlotMaximum::Bounded(_), SlotMaximum::Unbounded) => Ordering::Less,
+                (SlotMaximum::Unbounded, SlotMaximum::Bounded(_)) => Ordering::Greater,
+                (SlotMaximum::Unbounded, SlotMaximum::Unbounded) => Ordering::Equal,
+            }
+        }
+        _ => rank(left).cmp(&rank(right)),
+    })
 }
 
 /// The order of two parts of a `clock_predicate`, each given as its key nodes:

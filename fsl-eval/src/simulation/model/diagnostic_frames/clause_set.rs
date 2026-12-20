@@ -74,14 +74,14 @@ impl Resolved<'_> {
     }
 }
 
-struct Host<'walk, 'state, 'tree, O> {
+struct Host<'walk, 'state, 'tree, 'ctx, O> {
     observations: std::marker::PhantomData<O>,
-    walk: &'walk Walk<'state, 'tree>,
+    walk: &'walk Walk<'state, 'tree, 'ctx>,
     clauses: Clauses<'walk>,
     expansion: RefCell<Option<ExpansionStop>>,
 }
 
-impl<'walk, 'state, 'tree, O> Host<'walk, 'state, 'tree, O> {
+impl<'walk, 'state, 'tree, 'ctx, O> Host<'walk, 'state, 'tree, 'ctx, O> {
     fn unwind(&self, original: ExpansionStop) -> CallFailure {
         self.expansion.borrow_mut().get_or_insert(original);
         // Private synchronous unwind only: conjunction retrieves the original
@@ -101,13 +101,10 @@ impl<'walk, 'state, 'tree, O> Host<'walk, 'state, 'tree, O> {
     fn name_work(&self, left: &QualifiedName, right: &QualifiedName) -> Result<(), CallFailure> {
         self.metadata(&mut |values| {
             for name in [left, right] {
-                let visited = values.work(1);
+                let visited = values.poll();
                 values.required(visited)?;
-                for segment in name.segments() {
-                    let work = u64::try_from(segment.as_str().len())
-                        .map_err(|_| ModelKeyError::SizeOverflow)?;
-                    let visited =
-                        values.work(work.checked_add(1).ok_or(ModelKeyError::SizeOverflow)?);
+                for _ in name.segments() {
+                    let visited = values.poll();
                     values.required(visited)?;
                 }
             }
@@ -115,15 +112,9 @@ impl<'walk, 'state, 'tree, O> Host<'walk, 'state, 'tree, O> {
         })
     }
 
-    fn text_work(&self, left: &str, right: &str) -> Result<(), CallFailure> {
+    fn text_work(&self) -> Result<(), CallFailure> {
         self.metadata(&mut |values| {
-            let units = left
-                .len()
-                .checked_add(right.len())
-                .and_then(|n| n.checked_add(1))
-                .and_then(|n| u64::try_from(n).ok())
-                .ok_or(ModelKeyError::SizeOverflow)?;
-            let work = values.work(units);
+            let work = values.poll();
             values.required(work)
         })
     }
@@ -146,8 +137,7 @@ impl<'walk, 'state, 'tree, O> Host<'walk, 'state, 'tree, O> {
             for _ in 0..2 {
                 let retained = values.storage(length);
                 values.required(retained)?;
-                let work =
-                    values.work(u64::try_from(length).map_err(|_| ModelKeyError::SizeOverflow)?);
+                let work = values.poll();
                 values.required(work)?;
             }
             Ok(name.render_double_colon())
@@ -203,14 +193,13 @@ impl<'walk, 'state, 'tree, O> Host<'walk, 'state, 'tree, O> {
         match &self.clauses {
             Clauses::Source(package) => {
                 for clause in package.checked().state_clauses() {
-                    self.text_work(selected, clause.name())?;
+                    self.text_work()?;
                     if clause.name() != selected {
                         continue;
                     }
                     let identical = self.metadata(&mut |values| {
-                        values
-                            .budget
-                            .nodes_equal(clause.identity(), &observations.clause)
+                        let equal = values.nodes_equal(clause.identity(), &observations.clause);
+                        values.required(equal)
                     })?;
                     if !identical {
                         return Err(InputRefusal::ObservationsMismatch.into());
@@ -224,10 +213,11 @@ impl<'walk, 'state, 'tree, O> Host<'walk, 'state, 'tree, O> {
                 selected,
                 |key| {
                     self.metadata(&mut |values| {
-                        values.budget.nodes_equal(key, &observations.clause)
+                        let equal = values.nodes_equal(key, &observations.clause);
+                        values.required(equal)
                     })
                 },
-                |name| self.text_work(selected, name),
+                |_| self.text_work(),
             )
             .map(Resolved::Package),
         }
@@ -262,8 +252,8 @@ fn resolve_package<'a>(
     Err(InputRefusal::ObservationsMismatch.into())
 }
 
-impl<'walk, 'state, 'tree, O: std::borrow::Borrow<Observation>> ClauseSetPolicy
-    for Host<'walk, 'state, 'tree, O>
+impl<'walk, 'state, 'tree, 'ctx, O: std::borrow::Borrow<Observation>> ClauseSetPolicy
+    for Host<'walk, 'state, 'tree, 'ctx, O>
 {
     type Input = AdmittedObservations<O>;
     type Evaluation = Retained<'state>;
@@ -282,12 +272,7 @@ impl<'walk, 'state, 'tree, O: std::borrow::Borrow<Observation>> ClauseSetPolicy
                 cause.catalog_code() == fsl_foundation::diagnostic::ALLOCATION_FAILED
             }
             DiagnosticEvaluation::Stopped {
-                cause:
-                    DiagnosticStop::Allocation { .. }
-                    | DiagnosticStop::StorageAllocation(_)
-                    | DiagnosticStop::IdentityCopy(filament_exact::IdentityCopyError::Allocation {
-                        ..
-                    }),
+                cause: DiagnosticStop::Allocation { .. },
                 ..
             } => true,
             DiagnosticEvaluation::Completed { .. }
@@ -311,7 +296,7 @@ impl<'walk, 'state, 'tree, O: std::borrow::Borrow<Observation>> ClauseSetPolicy
             } => ClauseSetOutcome::False,
             DiagnosticEvaluation::FamilyIncomplete { .. }
             | DiagnosticEvaluation::Stopped {
-                cause: DiagnosticStop::KernelAccounting { .. } | DiagnosticStop::Budget(_),
+                cause: DiagnosticStop::Budget(_),
                 ..
             } => ClauseSetOutcome::Incomplete,
             DiagnosticEvaluation::Completed { .. }
@@ -324,7 +309,7 @@ impl<'walk, 'state, 'tree, O: std::borrow::Borrow<Observation>> ClauseSetPolicy
 
     fn before_push<T>(&self, values: &mut Vec<T>) -> Result<(), CallFailure> {
         self.metadata(&mut |owner| {
-            let work = owner.work(1);
+            let work = owner.poll();
             owner.required(work)?;
             let admitted = owner.room(values, 1);
             owner.required(admitted)
@@ -483,7 +468,7 @@ impl<'walk, 'state, 'tree, O: std::borrow::Borrow<Observation>> ClauseSetPolicy
                     break;
                 }
                 self.metadata(&mut |values| {
-                    let work = values.work(1);
+                    let work = values.poll();
                     values.required(work)
                 })?;
                 group.swap(at - 1, at);
@@ -513,7 +498,7 @@ impl<'walk, 'state, 'tree, O: std::borrow::Borrow<Observation>> ClauseSetPolicy
 
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub(in crate::simulation::model) fn conjunction<O: std::borrow::Borrow<Observation>>(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     clauses: &[&ClauseInfo],
     observe: impl Fn(&ClauseInfo) -> Result<AdmittedObservations<O>, ExpansionStop>,
 ) -> Result<Conjunction, ExpansionStop> {
@@ -557,7 +542,7 @@ pub(in crate::simulation::model) fn conjunction<O: std::borrow::Borrow<Observati
         })?;
     for (clause, observations) in clauses.iter().zip(&observations) {
         let name =
-            match <Host<'_, '_, '_, O> as ClauseSetPolicy>::clone_name(&host, &clause.qualified) {
+            match <Host<'_, '_, '_, '_, O> as ClauseSetPolicy>::clone_name(&host, &clause.qualified) {
                 Ok(name) => name,
                 Err(original) => return stop_call(walk, &host, original),
             };
@@ -628,8 +613,7 @@ pub(in crate::simulation::model) fn conjunction<O: std::borrow::Borrow<Observati
                     entry.evaluation.original(),
                     DiagnosticEvaluation::FamilyIncomplete { .. }
                         | DiagnosticEvaluation::Stopped {
-                            cause: DiagnosticStop::KernelAccounting { .. }
-                                | DiagnosticStop::Budget(_),
+                            cause: DiagnosticStop::Budget(_),
                             ..
                         }
                 ) {
@@ -644,8 +628,8 @@ pub(in crate::simulation::model) fn conjunction<O: std::borrow::Borrow<Observati
 }
 
 fn stop_call<T, O>(
-    walk: &Walk<'_, '_>,
-    host: &Host<'_, '_, '_, O>,
+    walk: &Walk<'_, '_, '_>,
+    host: &Host<'_, '_, '_, '_, O>,
     original: CallFailure,
 ) -> Result<T, ExpansionStop> {
     if let Some(original) = host.expansion.borrow_mut().take() {

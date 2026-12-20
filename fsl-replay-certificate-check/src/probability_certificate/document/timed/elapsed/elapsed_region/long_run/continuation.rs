@@ -3,7 +3,6 @@
 
 use super::{unavailable, Budget, Error, SourceGraph};
 use crate::ProbabilityProductKey;
-use filament_exact::{Integer, Rational};
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -25,7 +24,7 @@ pub(super) fn predecessors_where(
     graph: &SourceGraph,
     targets: BTreeSet<ProbabilityProductKey>,
     keep: impl Fn(&ProbabilityProductKey, &ProbabilityProductKey) -> bool,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<BTreeSet<ProbabilityProductKey>, Error> {
     let mut borrowed = BTreeSet::new();
     for target in &targets {
@@ -53,15 +52,15 @@ pub(super) fn predecessors_borrowed_where<'a>(
     graph: &'a SourceGraph,
     targets: BTreeSet<&'a ProbabilityProductKey>,
     keep: impl Fn(&ProbabilityProductKey, &ProbabilityProductKey) -> bool,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<BTreeSet<&'a ProbabilityProductKey>, Error> {
     let mut reverse = BTreeMap::<&ProbabilityProductKey, Vec<&ProbabilityProductKey>>::new();
-    let zero = Rational::from_integer(Integer::from(0_u64));
+    let zero = budget.meter.integer(0)?;
     for (source, node) in &graph.nodes {
         for action in &node.actions {
             for (target, probability) in &action.successors {
                 budget.work(1)?;
-                if probability > &zero && keep(source, target) {
+                if budget.meter.gt(probability, &zero)? && keep(source, target) {
                     if !reverse.contains_key(target) {
                         budget.retain(128)?;
                     }
@@ -102,7 +101,7 @@ pub(super) fn predecessors_borrowed_where<'a>(
 #[implements("FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
 pub(super) fn classify<'a>(
     graph: &'a SourceGraph,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Continuations<'a>, Error> {
     let keys = graph.nodes.keys().collect::<Vec<_>>();
     budget.retain(
@@ -125,7 +124,7 @@ pub(super) fn classify<'a>(
             let mut successors = Vec::new();
             for (target, probability) in &action.successors {
                 budget.work(1)?;
-                if probability <= &Rational::from_integer(Integer::from(0_u64)) {
+                if budget.meter.le(probability, &budget.meter.integer(0)?)? {
                     continue;
                 }
                 let target = *positions.get(target).ok_or_else(unavailable)?;
@@ -204,7 +203,9 @@ pub(super) fn classify<'a>(
                 budget.work(successors.len().saturating_add(1))?;
                 if successors.iter().any(|target| which[*target] == index) {
                     let source = &graph.nodes[keys[*state]].actions[action];
-                    elapsed |= source.elapsed > Rational::from_integer(Integer::from(0_u64));
+                    elapsed |= budget
+                        .meter
+                        .gt(&source.elapsed, &budget.meter.integer(0)?)?;
                     observed |= source.observed;
                 }
             }

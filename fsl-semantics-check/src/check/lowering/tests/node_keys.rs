@@ -250,7 +250,7 @@ fn a_cloned_body_keeps_its_owning_graph_context_without_shared_mutation() {
     let scope = empty_scope();
     let owner = SourceOwner::new("different", "owner").expect("valid source owner");
     let mut occurrences = DeclarationOccurrences::default();
-    let mut meter = Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+    let mut exec = crate::check::stage_exec::StageExec::roomy();
     let mut lowering = Lowering::new_with_source_owners(
         &scope,
         &owner,
@@ -261,7 +261,7 @@ fn a_cloned_body_keeps_its_owning_graph_context_without_shared_mutation() {
         None,
         0,
         &mut occurrences,
-        &mut meter,
+        &mut exec,
         "different-package",
     );
     let changed = lowering
@@ -320,7 +320,7 @@ fn resolution_visits(functions: usize, pending: bool) -> usize {
     let scope = empty_scope();
     let owner = SourceOwner::new("node-keys", "unit").expect("valid source owner");
     let mut occurrences = DeclarationOccurrences::default();
-    let mut meter = Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+    let mut exec = crate::check::stage_exec::StageExec::roomy();
     let mut lowering = Lowering::new_with_source_owners(
         &scope,
         &owner,
@@ -331,7 +331,7 @@ fn resolution_visits(functions: usize, pending: bool) -> usize {
         None,
         0,
         &mut occurrences,
-        &mut meter,
+        &mut exec,
         "fixture",
     );
     let mut visits = 0;

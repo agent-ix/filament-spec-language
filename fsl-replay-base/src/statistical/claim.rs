@@ -71,7 +71,7 @@ impl ClaimForm {
 /// quantile claim, its `level`, which a verdict carries (FR-410 `bound`).
 /// The comparison and threshold are the claim's as written, never a
 /// reduction of them.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct VerdictBound {
     /// The claim's form, which names the bound's `type`.
     pub form: ClaimForm,
@@ -126,7 +126,7 @@ pub enum Coverage {
 
 /// One activated sample's bounded measure (FR-189 "Per sample"; ADR-024
 /// PF-2): its value, or censored, with no end within the window.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum MeasureValue {
     /// The measure's value, in the reward's own unit for an `accumulate`.
     Value(Rational),
@@ -139,7 +139,7 @@ pub enum MeasureValue {
 }
 
 /// The finite window that bounds a censored measure (FSpec FR-410).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum MeasureHorizon {
     /// A horizon measured in model steps.
     Steps(u64),

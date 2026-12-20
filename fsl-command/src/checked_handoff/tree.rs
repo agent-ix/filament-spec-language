@@ -5,9 +5,9 @@
 
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 
-use super::{Environment, Error};
+use super::{poll_cancel, Environment, Error};
 
 /// Relative path to exact bytes, in path order.
 #[derive(Debug, Default)]
@@ -136,71 +136,75 @@ fn io(path: &Path) -> impl Fn(std::io::Error) -> Error + '_ {
     }
 }
 
-/// The unused sibling of `directory` the tree is built in.
-fn sibling(directory: &Path) -> PathBuf {
-    let name = directory.file_name().map_or_else(
-        || "handoff".to_owned(),
-        |name| name.to_string_lossy().into_owned(),
-    );
-    let parent = directory.parent().unwrap_or_else(|| Path::new("."));
-    let mut attempt = 0_u32;
-    loop {
-        let candidate = parent.join(format!(".{name}.writing-{}-{attempt}", std::process::id()));
-        if !exists(&candidate) {
-            return candidate;
+/// The complete private handoff tree awaiting the invocation's publication decision.
+pub(crate) struct StagedTree {
+    temporary: tempfile::TempDir,
+}
+
+impl StagedTree {
+    /// Publish the prepared tree without replacing a concurrently created target.
+    pub(crate) fn publish(self, directory: &Path) -> Result<(), Error> {
+        if exists(directory) {
+            return Err(Error::Exists {
+                path: directory.display().to_string(),
+            });
         }
-        attempt += 1;
+        crate::command::rename_noreplace(self.temporary.path(), directory)
+            .map_err(io(directory))?;
+        // The temporary name is now absent. Do not have the TempDir remove
+        // anything that may subsequently be created under that name.
+        let _ = self.temporary.keep();
+        Ok(())
     }
 }
 
-/// Build `files` in a sibling temporary directory and move it to
-/// `directory`. On any failure the temporary directory is removed.
-pub(super) fn publish(
+/// Build the complete private tree, retaining the original cancellation handle.
+pub(super) fn stage(
     directory: &Path,
     files: &Files,
     environment: &dyn Environment,
-) -> Result<(), Error> {
-    let temporary = sibling(directory);
-    std::fs::create_dir(&temporary).map_err(io(&temporary))?;
-    let built =
-        build(&temporary, files, environment).and_then(|()| move_into_place(&temporary, directory));
-    if built.is_err() {
-        // Best effort: the temporary tree is ours, and a failed removal can
-        // only leave that tree behind (a later write picks another name), never
-        // anything at `directory`.
-        let _ = std::fs::remove_dir_all(&temporary);
-    }
-    built
-}
-
-/// Move the finished tree to `directory`, which must not exist.
-///
-/// The writer relies on POSIX `rename` semantics (this repository is built and
-/// tested on macOS and Linux only; see the Makefile). Renaming a directory onto
-/// a path that does not exist is atomic, so a crash leaves either the finished
-/// tree or nothing at `directory`, and never an empty claim that every later
-/// write would refuse. The check and the rename are two calls, so a creator
-/// that races between them with a non-empty directory makes the rename fail
-/// (`ENOTEMPTY`, reported as an I/O error) and the temporary tree is removed;
-/// one that races with an empty directory is replaced.
-fn move_into_place(temporary: &Path, directory: &Path) -> Result<(), Error> {
+    cancel: &filament_exact::Cancel,
+) -> Result<StagedTree, Error> {
+    poll_cancel(cancel)?;
     if exists(directory) {
         return Err(Error::Exists {
             path: directory.display().to_string(),
         });
     }
-    std::fs::rename(temporary, directory).map_err(io(directory))
+    let parent = directory
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let temporary = tempfile::Builder::new()
+        .prefix(".handoff-writing-")
+        .tempdir_in(parent)
+        .map_err(io(parent))?;
+    build(temporary.path(), files, environment, cancel)?;
+    poll_cancel(cancel)?;
+    Ok(StagedTree { temporary })
 }
 
-fn build(root: &Path, files: &Files, environment: &dyn Environment) -> Result<(), Error> {
+fn build(
+    root: &Path,
+    files: &Files,
+    environment: &dyn Environment,
+    cancel: &filament_exact::Cancel,
+) -> Result<(), Error> {
     for (index, (path, contents)) in files.iter().enumerate() {
+        poll_cancel(cancel)?;
         let target = root.join(path);
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(io(parent))?;
         }
         environment
-            .write_file(index, &target, contents)
-            .map_err(io(&target))?;
+            .write_file_with_cancel(index, &target, contents, cancel)
+            .map_err(|error| {
+                if let Some(cause) = cancel.cause() {
+                    Error::Cancelled(cause)
+                } else {
+                    io(&target)(error)
+                }
+            })?;
     }
     Ok(())
 }

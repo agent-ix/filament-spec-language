@@ -15,13 +15,13 @@
 //! as environments. Position 0's bytes are kept to resolve `over` again from
 //! the state's bytes.
 
-use fsl_replay_spine::spine::native_failure::NativeConstructionFailureExt as _;
 use filament_checked::model::temporal::FormulaNode;
 use filament_exact::Meter;
 use fsl_eval::temporal::{
     descend_positions, push_object, read_object_letter, read_object_stop, ClauseStream,
     DecisiveAtom, DescentSlice, ObservedRun, StreamStop, TapeEntry, TapeReading,
 };
+use fsl_replay_spine::spine::native_failure::NativeConstructionFailureExt as _;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
     admit_trace_snapshot, AdmissionFailure, DocumentProvision, DocumentRef, Provisions,
@@ -79,6 +79,7 @@ impl<'a> ClauseState<'a> {
     /// The compiled run the state's own reads go through.
     pub(super) fn compiled<'b>(&'b self, provision: &'b DocumentProvision) -> CompiledRun<'b> {
         CompiledRun {
+            cancel: None,
             consequent_limits: None,
             packages: self.open.packages,
             model_limits: self.open.limits.model,
@@ -235,7 +236,12 @@ impl<'a> ClauseState<'a> {
                         ))
                     }
                     Err(StreamStop::Incomplete(incomplete)) => self.exhausted = Some(incomplete),
-                    Err(StreamStop::PopulationRefused { at, refusal }) => return Err(ClauseRefusal::PopulationRefused { position: at.index(), refusal }),
+                    Err(StreamStop::PopulationRefused { at, refusal }) => {
+                        return Err(ClauseRefusal::PopulationRefused {
+                            position: at.index(),
+                            refusal,
+                        })
+                    }
                 }
             }
             let mut letter_meter = Meter::new(self.open.limits.accounting);

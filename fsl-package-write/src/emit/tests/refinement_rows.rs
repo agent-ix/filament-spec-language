@@ -11,7 +11,7 @@ use filament_semantic_value::checking::CheckMode;
 #[test]
 fn a_package_without_a_refinement_writes_no_step_row_member() {
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let packages = crate::emit::tests::model_input([document]).unwrap();
     let text = String::from(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -44,7 +44,7 @@ fn an_induction_declaration_emits_a_typed_public_node() {
         predicate Extends(a: Integer, b: Integer): Boolean { b = a + 1 }\n\
         function Measure(x: Integer): Integer pure { x }\n\
         induction I of Holds { base IsBase; step Extends; order Measure; }\n";
-    let inputs = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let inputs = crate::emit::tests::model_input(std::iter::empty::<&[u8]>()).unwrap();
     let graph = assemble_with_models(text, &inputs)
         .unwrap()
         .check(

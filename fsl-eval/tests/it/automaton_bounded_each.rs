@@ -13,14 +13,12 @@
 //! whose terminal state stutters the last real letter for ever.
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Meter, Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{BoundedState, BoundedTranslation, OnEachStep, StateContext};
 use fsl_eval::temporal::{
     evaluate, AtomReading, CaptureReading, LetterStop, TemporalLetters, TemporalOutcome,
     TemporalPosition, TemporalTrace,
 };
-use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 
 use crate::temporal_trace::{fixture, Fixture, EVENT, INFINITE};
@@ -45,7 +43,7 @@ impl TemporalLetters for Script {
         &mut self,
         _atom: FormulaNodeId,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         Ok(reading(
             self.holds[usize::try_from(position.index()).expect("small")],
@@ -55,7 +53,7 @@ impl TemporalLetters for Script {
     fn activation(
         &mut self,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         Ok(reading(
             self.guard[usize::try_from(position.index()).expect("small")],
@@ -65,7 +63,7 @@ impl TemporalLetters for Script {
     fn captures(
         &mut self,
         _position: TemporalPosition,
-        _meter: &mut Meter,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<CaptureReading, LetterStop> {
         Ok(CaptureReading::Fixed)
     }
@@ -82,7 +80,7 @@ impl TemporalLetters for Script {
 fn translation(fixture: &Fixture) -> BoundedTranslation {
     let occurrence = OccurrenceKey::new(
         crate::support::ids::node_key([0xab]),
-        Origin::new(Role::new("temporal"), 0),
+        crate::origin("temporal", 0),
     );
     let context = StateContext::clause(&fixture.clause, occurrence, Vec::new());
     BoundedTranslation::clause(&fixture.clause, &context).expect("a bounded translation")
@@ -90,7 +88,7 @@ fn translation(fixture: &Fixture) -> BoundedTranslation {
 
 /// Whether the evaluator reports a violation of the clause on `trace`.
 fn violated(fixture: &Fixture, trace: TemporalTrace, script: &mut Script) -> bool {
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     match evaluate(&fixture.clause, trace, script, &mut meter).expect("a readable trace") {
         TemporalOutcome::Holds => false,
         TemporalOutcome::Violated { .. } => true,

@@ -113,7 +113,9 @@ fn outcome(forms: &Forms<'_>, result: Result<Value, ReadStop>) -> Result<Json, S
 #[trace("FR-650-AC-11", "FR-650-AC-13")]
 fn typed_reader_matches_prior_body_for_mixed_shapes_and_first_errors() {
     let (types, cases) = fixtures();
-    let forms = Forms::new(&types, &[]);
+    let bounds = crate::route::test_bounds();
+    let exec = crate::route::route_exec(&bounds);
+    let forms = Forms::new(&types, &[], &exec);
     for (ty, native, _) in cases {
         assert_eq!(
             outcome(&forms, forms.read(&native, &ty)),

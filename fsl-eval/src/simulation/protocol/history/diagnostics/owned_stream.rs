@@ -339,6 +339,11 @@ fn project_native_cause<Where>(
                 AdmissionFailure::Refused(record) => DiagnosticStop::AdmissionRefused(record),
                 AdmissionFailure::Incomplete(record) => DiagnosticStop::AdmissionIncomplete(record),
                 AdmissionFailure::Fault(original) => DiagnosticStop::Fault(original),
+                AdmissionFailure::Stopped(stop) => {
+                    return project_budget_cause(BudgetStop::from(stop), point, grant, |stop| {
+                        native::Stop::Projection(ProjectionStop::Owned(stop))
+                    });
+                }
             };
             DiagnosticCause::from_native_preserving(stop, point, grant).map_err(
                 |(error, stop, point)| {

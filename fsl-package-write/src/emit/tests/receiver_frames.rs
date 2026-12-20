@@ -40,7 +40,7 @@ struct UnitParts {
 fn unit_of(operations: &[&str], overrides: &[(&str, Value)]) -> UnitParts {
     let document = crate::emit::tests::wire_bytes(&fixture::document(operations, overrides))
         .expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -65,7 +65,7 @@ fn emit(operations: &[&str], overrides: &[(&str, Value)]) -> Emitted {
 
 fn emit_document(document: Value, operations: &[&str]) -> Emitted {
     let document = crate::emit::tests::wire_bytes(&document).expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -101,7 +101,7 @@ fn emit_document(document: Value, operations: &[&str]) -> Emitted {
 fn emit_without_operation_posts(operations: &[&str], overrides: &[(&str, Value)]) -> Emitted {
     let document = crate::emit::tests::wire_bytes(&fixture::document(operations, overrides))
         .expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -454,7 +454,7 @@ fn ledger_operation_effects_read_back_with_selected_type_projection() {
         .expect("Ledger declares pay");
     pay["frame"]["modifies"] = json!([ledger_fixture::id("Ledger/ledger_id")]);
     let document = crate::emit::tests::wire_bytes(&document).expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -624,7 +624,7 @@ fn same_operation_name_keeps_its_document_and_declaring_identity() {
     let first_bytes = crate::emit::tests::wire_bytes(&first).unwrap();
     let second_bytes = crate::emit::tests::wire_bytes(&second).unwrap();
     let packages =
-        fsl_model_intake::package_input([first_bytes.as_slice(), second_bytes.as_slice()]).unwrap();
+        crate::emit::tests::model_input([first_bytes.as_slice(), second_bytes.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -692,7 +692,7 @@ fn process_and_state_machine_operations_are_carried_without_persistence_rows() {
     k2_fixture::type_named_mut(&mut document, "Fulfilment")["operations"] =
         json!([k2_fixture::operation("Fulfilment", "start")]);
     let document = crate::emit::tests::wire_bytes(&document).expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -745,7 +745,7 @@ fn inherited_operations_have_no_subtype_effect_row() {
 fn systems_interface_and_inherited_operations_are_not_effect_declarations() {
     let document = abstraction_fixture::document();
     let document = crate::emit::tests::wire_bytes(&document).unwrap();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -802,6 +802,7 @@ fn a_scope_or_a_scoped_delete_changes_the_node_id() {
 #[trace("TC-573", "FR-154-AC-4")]
 #[test]
 fn the_two_scopes_of_one_field_differ_in_the_node_and_both_at_once_refuse_at_intake() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use filament_checked::key::DeclarationKey;
     use fsl_semantics::model::intake::{admit_unit, UnitIntakeCause};
@@ -832,6 +833,8 @@ fn the_two_scopes_of_one_field_differ_in_the_node_and_both_at_once_refuse_at_int
         &built.selections().models,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
     )
     .expect_err("both scopes of one field refuse at intake");
     let UnitIntakeCause::Refused(refusals) = refusal.cause else {
@@ -1049,6 +1052,7 @@ fn both_scopes_of_one_field_refuse_conflicting_binding_in_either_order() {
 #[trace("TC-572", "FR-154-AC-5")]
 #[test]
 fn a_deletes_self_frame_grants_the_receiver_only_and_differs_from_deletes_type() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use filament_checked::key::DeclarationKey;
     use filament_checked::model::domain_package::DomainPackageRef;
     use fsl_semantics::model::domain_package::DomainPackageRecord;
@@ -1081,7 +1085,9 @@ fn a_deletes_self_frame_grants_the_receiver_only_and_differs_from_deletes_type()
         fsl_foundation::IntakeLimits::default(),
     )
     .expect("the package is admitted");
-    let package = read_domain_package(selection, &document).expect("the package reads");
+    let package = read_domain_package(selection, &document, &bounds, &storage)
+        .expect("the package reads")
+        .expect("the package is not refused");
     let effect_of = |operation: &str| -> OperationEffect {
         let wanted = fixture::id(&format!("Counter/{operation}"));
         package

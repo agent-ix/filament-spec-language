@@ -15,7 +15,7 @@
 use filament_checked::key::DeclarationKey;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
-use fsl_semantics::model::intake::{admit_unit, UnitIntakeCause};
+use fsl_semantics::model::intake::UnitIntakeCause;
 use fsl_semantics::model::refusal::ModelRefusalCause;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -213,7 +213,7 @@ fn t_effect(
     let declarations = admit_and_assemble(&document).expect("the frame admits and assembles");
     let (unit, packages) = config_unit(&document);
     let built = parse_and_build(&unit);
-    let views = admit_unit(
+    let views = crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),

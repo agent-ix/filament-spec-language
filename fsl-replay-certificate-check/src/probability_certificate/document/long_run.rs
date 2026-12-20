@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Independent gain–bias checking of the closed DTMC long-run profiles.
 
+use super::refutation::untimed;
 use super::*;
+use crate::probability_certificate::{copy_bound, negative, positive};
 use filament_canonical::{Encode, Error, Sink, Writer};
 use ix_trace_rs::implements;
 use std::cell::RefCell;
@@ -44,7 +46,7 @@ enum PolicyWire {
 }
 
 /// Candidate evidence for one complete recurrent component.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct LongRunProbabilityComponent {
     /// Long-run fraction, or the positive-denominator optimum in a mixed weighted MEC.
     pub value: Rational,
@@ -62,7 +64,7 @@ pub struct LongRunProbabilityComponent {
 }
 
 /// Scalar evidence over the independently rebuilt zero-weight subcomponents.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct LongRunClassPair {
     /// The extremal unweighted fraction of the zero subcomponents.
     pub value: Rational,
@@ -75,7 +77,7 @@ pub struct LongRunClassPair {
 }
 
 /// One state's action in a component's policy.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct LongRunPolicyRow {
     /// The complete product key of the state.
     pub state: ProbabilityProductKey,
@@ -86,7 +88,7 @@ pub struct LongRunPolicyRow {
 
 /// A deterministic or randomized stationary choice for a component or reset role.
 /// `ProductAction::Reset` is admitted only by the contextual reset-role codec.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum LongRunPolicyChoice {
     /// One product action with probability one.
     Deterministic(crate::ProductAction),
@@ -132,7 +134,7 @@ impl LongRunOptimization {
 }
 
 /// Canonical long-run document; construction alone grants no acceptance.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct LongRunProbabilityDocument {
     /// Structural checked claim identity.
     pub identity: ObligationIdentity,
@@ -149,7 +151,7 @@ pub struct LongRunProbabilityDocument {
 }
 
 /// Weighted long-run evidence, retaining the original unweighted row representation.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct WeightedLongRunProbabilityDocument {
     /// Common identity, predicate, values and recurrent-component evidence.
     pub certificate: LongRunProbabilityDocument,
@@ -227,7 +229,9 @@ pub(super) fn certificate_identity(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<ObligationIdentity, ProbabilityDocumentError> {
-    let mut cx = Context::new(limits, cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let mut cx = Context::new(limits, cancel, &own_check);
     Ok(read(bytes, &mut cx)?.document.identity)
 }
 
@@ -237,7 +241,9 @@ pub fn read_long_run_probability_certificate(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<LongRunProbabilityDocument, ProbabilityDocumentError> {
-    let mut cx = Context::new(limits, cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let mut cx = Context::new(limits, cancel, &own_check);
     let decoded = read(bytes, &mut cx)?;
     if decoded.weight.is_some() {
         return Err(ProbabilityDocumentError::Unsupported);
@@ -251,7 +257,9 @@ pub fn read_weighted_long_run_probability_certificate(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<WeightedLongRunProbabilityDocument, ProbabilityDocumentError> {
-    let mut cx = Context::new(limits, cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let mut cx = Context::new(limits, cancel, &own_check);
     let decoded = read(bytes, &mut cx)?;
     Ok(WeightedLongRunProbabilityDocument {
         certificate: decoded.document,
@@ -263,7 +271,7 @@ pub fn read_weighted_long_run_probability_certificate(
 
 #[ix_trace_rs::string_edge]
 #[implements("FR-201-AC-92")]
-fn read(bytes: &[u8], cx: &mut Context<'_>) -> Result<Decoded, ProbabilityDocumentError> {
+fn read(bytes: &[u8], cx: &mut Context<'_, '_>) -> Result<Decoded, ProbabilityDocumentError> {
     #[cfg(feature = "test-support")]
     cx.phase(LongRunProbabilityPhase::Admission)?;
     if profile_dispatch(bytes, cx.limits, cx.cancel)? != ProfileDispatch::LongRun {
@@ -296,11 +304,24 @@ fn read(bytes: &[u8], cx: &mut Context<'_>) -> Result<Decoded, ProbabilityDocume
             return Err(ProbabilityDocumentError::Noncanonical);
         }
         let weight = ProbabilityRewardObjective {
-            model: fsl_foundation::node_wire::node_key_from_text(wire.objective.weight.0.get())
-                .map_err(|_| ProbabilityDocumentError::Malformed)?,
-            name: filament_exact::Identifier::new(wire.objective.weight.1)
-                .map_err(|_| ProbabilityDocumentError::Malformed)?,
-            unit: unit::read(wire.objective.unit.get().as_bytes(), cx.limits, cx.cancel)?,
+            model: cx
+                .meter
+                .kernel(fsl_foundation::node_wire::node_key_from_text(
+                    wire.objective.weight.0.get(),
+                    cx.meter.bounds(),
+                    cx.meter.storage(),
+                ))?,
+            name: cx.meter.kernel(filament_exact::Identifier::construct(
+                wire.objective.weight.1,
+                cx.meter.bounds(),
+                cx.meter.storage(),
+            ))?,
+            unit: unit::read(
+                wire.objective.unit.get().as_bytes(),
+                cx.limits,
+                cx.cancel,
+                cx.meter,
+            )?,
         };
         (
             Document {
@@ -346,7 +367,7 @@ fn read(bytes: &[u8], cx: &mut Context<'_>) -> Result<Decoded, ProbabilityDocume
         &wire.objective.fairness,
         cx.limits,
         cx.cancel,
-        &mut cx.meter,
+        cx.meter,
         &mut cx.storage,
     )?;
     cx.rows(wire.values.len())?;
@@ -360,8 +381,13 @@ fn read(bytes: &[u8], cx: &mut Context<'_>) -> Result<Decoded, ProbabilityDocume
         }
     }
     cx.rows(total)?;
-    let node = fsl_foundation::node_wire::node_key_from_text(wire.identity.node_id.get())
-        .map_err(|_| ProbabilityDocumentError::Malformed)?;
+    let node = cx
+        .meter
+        .kernel(fsl_foundation::node_wire::node_key_from_text(
+            wire.identity.node_id.get(),
+            cx.meter.bounds(),
+            cx.meter.storage(),
+        ))?;
     let identity = ObligationIdentity::new(
         node,
         wire.identity.model.map(crate::ModelIdentity::new),
@@ -378,16 +404,11 @@ fn read(bytes: &[u8], cx: &mut Context<'_>) -> Result<Decoded, ProbabilityDocume
     let mut components = Vec::new();
     for component in wire.components {
         cx.work(1)?;
-        let value = ratio(
-            component.value,
-            cx.limits.scalar_bits,
-            &mut cx.meter,
-            cx.cancel,
-        )?;
+        let value = ratio(component.value, cx.limits.scalar_bits, cx.meter, cx.cancel)?;
         let gain = ratio_checked(
             component.gain,
             cx.limits.scalar_bits,
-            &mut cx.meter,
+            cx.meter,
             cx.cancel,
             false,
         )?;
@@ -455,12 +476,12 @@ fn read(bytes: &[u8], cx: &mut Context<'_>) -> Result<Decoded, ProbabilityDocume
 #[implements("FR-201-AC-92")]
 fn admit_members(
     root: filament_canonical::NodeRef<'_>,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<(), ProbabilityDocumentError> {
     fn rows(
         node: Option<filament_canonical::NodeRef<'_>>,
         member: &'static str,
-        cx: &mut Context<'_>,
+        cx: &mut Context<'_, '_>,
     ) -> Result<(), ProbabilityDocumentError> {
         let Some(filament_canonical::Node::Array(rows)) = node.map(|node| node.node()) else {
             return Err(ProbabilityDocumentError::MalformedMember(member));
@@ -511,7 +532,7 @@ fn admit_members(
 fn read_rows(
     rows: Vec<WireValue>,
     probability: bool,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<Vec<ExactProbabilityValue>, ProbabilityDocumentError> {
     let mut values = Vec::new();
     for row in rows {
@@ -530,7 +551,7 @@ fn read_rows(
         let value = ratio_checked(
             row.value,
             cx.limits.scalar_bits,
-            &mut cx.meter,
+            cx.meter,
             cx.cancel,
             probability,
         )?;
@@ -543,7 +564,7 @@ fn read_rows(
 #[implements("FSpec-FR-412-AC-29", "FSpec-FR-412-AC-30")]
 fn parse_long_run_policy_choice(
     bytes: &str,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<LongRunPolicyChoice, ProbabilityDocumentError> {
     let choice = match cx.policy_wire {
         PolicyWire::Weighted => ordinary_choice::read(bytes.as_bytes(), cx)?,
@@ -551,7 +572,7 @@ fn parse_long_run_policy_choice(
             bytes.as_bytes(),
             cx.limits,
             cx.cancel,
-            (&mut cx.meter, &mut cx.storage),
+            (cx.meter, &mut cx.storage),
         )?,
     };
     Ok(match choice {
@@ -572,6 +593,38 @@ struct Events<'a> {
     choices: Vec<Vec<filament_canonical::Document>>,
 }
 
+/// An owned copy of a randomized choice, under the check's bounds.
+pub(super) fn copy_distribution(
+    distribution: &[(crate::ProductAction, Rational)],
+    meter: &ProbabilityCheck<'_>,
+) -> Result<Vec<(crate::ProductAction, Rational)>, ProbabilityDocumentError> {
+    let mut copy = Vec::new();
+    meter.kernel(crate::certificate::exact_ops::growth(
+        &mut copy,
+        distribution.len(),
+        meter,
+    ))?;
+    for (action, probability) in distribution {
+        copy.push((action.clone(), meter.copy(probability)?));
+    }
+    Ok(copy)
+}
+
+/// An owned copy of a policy choice, under the check's bounds.
+pub(super) fn copy_choice(
+    choice: &LongRunPolicyChoice,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<LongRunPolicyChoice, ProbabilityDocumentError> {
+    Ok(match choice {
+        LongRunPolicyChoice::Deterministic(action) => {
+            LongRunPolicyChoice::Deterministic(action.clone())
+        }
+        LongRunPolicyChoice::Randomized(distribution) => {
+            LongRunPolicyChoice::Randomized(copy_distribution(distribution, meter)?)
+        }
+    })
+}
+
 /// Every policy choice of `document` as a canonical document, ready to embed.
 #[implements("FSpec-FR-412-AC-29", "FSpec-FR-412-AC-30")]
 fn policy_choices(
@@ -580,6 +633,8 @@ fn policy_choices(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<Vec<Vec<filament_canonical::Document>>, ProbabilityDocumentError> {
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let check = ProbabilityCheck::start(&own_bounds);
     let mut all = Vec::new();
     for component in &document.components {
         let mut rows = Vec::new();
@@ -594,7 +649,10 @@ fn policy_choices(
                     super::super::ProbabilisticSchedulerChoice::Deterministic(action.clone())
                 }
                 LongRunPolicyChoice::Randomized(distribution) => {
-                    super::super::ProbabilisticSchedulerChoice::Randomized(distribution.clone())
+                    super::super::ProbabilisticSchedulerChoice::Randomized(copy_distribution(
+                        distribution,
+                        &check,
+                    )?)
                 }
             };
             let bytes = match policy_wire {
@@ -769,10 +827,17 @@ pub fn write_long_run_probability_certificate(
         return Err(ProbabilityDocumentError::OptimizationMismatch);
     }
     poll(cancel)?;
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
     let events = Events {
         document,
         weight: None,
-        text: writer::Text::new(limits, cancel),
+        text: writer::Text::new(
+            limits,
+            cancel,
+            own_check.bounds(),
+            own_check.storage().clone(),
+        ),
         choices: policy_choices(document, PolicyWire::Native, limits, cancel)?,
     };
     let admission = RefCell::new(writer::Admission::new(limits.storage_bytes, cancel));
@@ -799,10 +864,17 @@ pub fn write_weighted_long_run_probability_certificate(
         return Err(ProbabilityDocumentError::OptimizationMismatch);
     }
     poll(cancel)?;
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
     let events = Events {
         document: &document.certificate,
         weight: Some(&document.weight),
-        text: writer::Text::new(limits, cancel),
+        text: writer::Text::new(
+            limits,
+            cancel,
+            own_check.bounds(),
+            own_check.storage().clone(),
+        ),
         choices: policy_choices(&document.certificate, PolicyWire::Weighted, limits, cancel)?,
     };
     let admission = RefCell::new(writer::Admission::new(limits.storage_bytes, cancel));
@@ -829,12 +901,12 @@ struct Subject {
     action_weights: BTreeMap<ProbabilityProductKey, Vec<Rational>>,
 }
 
-struct Context<'a> {
+struct Context<'a, 'c> {
     policy_wire: PolicyWire,
     ordinary_operations: Option<crate::written_operation::OperationIdentities>,
     limits: ProbabilityDocumentLimits,
     cancel: &'a Cancel,
-    meter: filament_exact::Meter,
+    meter: &'a ProbabilityCheck<'c>,
     storage: u64,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     /// The initial state a witness names, in the counterexample role: the
@@ -843,23 +915,25 @@ struct Context<'a> {
     witness_root: Option<ProbabilityProductKey>,
     /// The chain is the one a scheduler witness induces over every scheduler.
     scheduled: bool,
-    work_scope: Option<&'a filament_exact::WorkScope>,
     #[cfg(feature = "test-support")]
     observe: Option<&'a mut dyn FnMut(LongRunProbabilityPhase)>,
 }
-impl<'a> Context<'a> {
-    fn new(limits: ProbabilityDocumentLimits, cancel: &'a Cancel) -> Self {
+impl<'a, 'c> Context<'a, 'c> {
+    fn new(
+        limits: ProbabilityDocumentLimits,
+        cancel: &'a Cancel,
+        meter: &'a ProbabilityCheck<'c>,
+    ) -> Self {
         Self {
             policy_wire: PolicyWire::Native,
             ordinary_operations: None,
             limits,
             cancel,
-            meter: limits.accounting_meter(cancel),
+            meter,
             storage: 0,
             identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
             witness_root: None,
             scheduled: false,
-            work_scope: None,
             #[cfg(feature = "test-support")]
             observe: None,
         }
@@ -896,15 +970,10 @@ impl<'a> Context<'a> {
     }
     fn work(&mut self, n: u64) -> Result<(), ProbabilityDocumentError> {
         poll(self.cancel)?;
-        self.meter
-            .charge(
-                filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                    .work(Integer::from(n)),
-            )
-            .map_err(|error| match self.cancel.tripped() {
-                Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-                None => ProbabilityDocumentError::Accounting(Box::new(error)),
-            })
+        for _ in 0..n {
+            self.meter.visit()?;
+        }
+        Ok(())
     }
     /// Every enabled action of `state` as one distribution each, under the
     /// document's meter and storage.
@@ -914,7 +983,7 @@ impl<'a> Context<'a> {
         state: &ModelSimState,
     ) -> Result<Vec<super::super::ModelDistribution>, ProbabilityDocumentError> {
         let mut admission = ProbabilityKeyAdmission::new(
-            &mut self.meter,
+            self.meter,
             &mut self.storage,
             self.limits.storage_bytes,
             self.cancel,
@@ -932,17 +1001,18 @@ impl<'a> Context<'a> {
     fn model<T>(
         &mut self,
         operation: impl FnOnce(
-            &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+            &mut fsl_eval::context::EvalContext<'_>,
         )
             -> Result<T, fsl_eval::simulation::model::ModelKeyExpansionError>,
     ) -> Result<T, ProbabilityDocumentError> {
+        let result = operation(&mut self.meter.ctx_mut());
         let mut admission = ProbabilityKeyAdmission::new(
-            &mut self.meter,
+            self.meter,
             &mut self.storage,
             self.limits.storage_bytes,
             self.cancel,
         );
-        operation(&mut admission).map_err(|error| admission.expansion_refusal(error))
+        result.map_err(|error| admission.expansion_refusal(error))
     }
 
     fn arithmetic(
@@ -951,7 +1021,7 @@ impl<'a> Context<'a> {
     ) -> Result<Rational, ProbabilityDocumentError> {
         #[cfg(feature = "test-support")]
         self.phase(LongRunProbabilityPhase::Arithmetic)?;
-        let value = arithmetic(operation, &mut self.meter, self.cancel)?;
+        let value = arithmetic(operation, self.meter, self.cancel)?;
         check_scalar(&value, self.limits)?;
         Ok(value)
     }
@@ -962,9 +1032,8 @@ fn subject(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<Subject, ProbabilityDocumentError> {
-    use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
     if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
@@ -983,13 +1052,11 @@ fn subject(
             filament_checked::model::temporal::TemporalProfile::InfiniteTrace
                 | filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
         )
-    ) || !matches!(
-        TimedSystem::for_subject(system, claim.subject()),
-        Err(TimedSubjectRefusal::NoTimedModel { .. })
-    ) {
+    ) || !untimed(system, claim, cx.meter)?
+    {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    let binding = claim_binding(system, claim)?;
+    let binding = claim_binding(system, claim, cx.meter.bounds(), cx.meter.storage())?;
     let reference = binding.as_ref().map(|b| &b.reference);
     // `None` is `under every scheduler`: the graph keeps every action as a choice.
     let workload = claim_workload(system, claim)?;
@@ -1002,7 +1069,7 @@ fn subject(
             claim,
             cx.limits,
             cx.cancel,
-            &mut cx.meter,
+            cx.meter,
             &mut cx.storage,
             &super::fairness::Control::new(cx.cancel),
         )?
@@ -1027,6 +1094,7 @@ fn subject(
                 limits,
                 cancel,
                 &mut cx.storage,
+                cx.meter,
             )?)
         }
         None => None,
@@ -1047,9 +1115,9 @@ fn subject(
             cx.borrow_mut().model(|budget| {
                 use fsl_eval::simulation::model::ModelKeyExpansionError as Error;
                 let bytes = system
-                    .state_key_bytes_with_budget(state, identity, budget, cancel)
+                    .state_key_bytes_with_budget(state, identity, budget)
                     .map_err(Error::Key)?;
-                model_product_key_with_budget(reference, &bytes, identity, budget, cancel)
+                model_product_key_with_budget(reference, &bytes, identity, budget)
                     .map_err(Error::Key)
             })
         })();
@@ -1067,6 +1135,7 @@ fn subject(
         limits.states,
         limits.edges,
         cancel,
+        cx.borrow().meter,
         false,
         &key_of,
         &mut |bytes| {
@@ -1087,7 +1156,7 @@ fn subject(
                     return cx.borrow_mut().distributions(system, state);
                 };
                 let steps = cx.borrow_mut().model(|budget| {
-                    system.weighted_steps_with_budget(state, workload, identity, budget, cancel)
+                    system.weighted_steps_with_budget(state, workload, identity, budget)
                 })?;
                 let steps = steps.map_err(|stop| {
                     failure(match stop {
@@ -1133,9 +1202,7 @@ fn subject(
                     if let Some(workload) = workload {
                         let steps = context
                             .model(|budget| {
-                                system.weighted_steps_with_budget(
-                                    state, workload, identity, budget, cancel,
-                                )
+                                system.weighted_steps_with_budget(state, workload, identity, budget)
                             })?
                             .map_err(|stop| {
                                 ProbabilityDocumentError::Build(Box::new(match stop {
@@ -1147,7 +1214,7 @@ fn subject(
                                     ) => crate::ExactProbBuildIssue::UndecidedSuccessor,
                                 }))
                             })?;
-                        let mut total = rational(0);
+                        let mut total = context.meter.integer(0)?;
                         for step in steps {
                             context.work(1)?;
                             if matches!(
@@ -1167,10 +1234,10 @@ fn subject(
                                     cancel,
                                     &mut context.storage,
                                     &mut remaining_weight_edges,
-                                    &mut context.meter,
+                                    context.meter,
                                 )?
                             };
-                            if step.probability == rational(0) {
+                            if step.probability.is_zero() {
                                 continue;
                             }
                             let term = context.arithmetic(
@@ -1188,9 +1255,8 @@ fn subject(
                         ))?;
                         weights.insert(key.clone(), total);
                     } else {
-                        let actions = context.model(|budget| {
-                            system.actions_with_budget(state, identity, budget, cancel)
-                        })?;
+                        let actions = context
+                            .model(|budget| system.actions_with_budget(state, identity, budget))?;
                         let actions = actions.map_err(|_| {
                             ProbabilityDocumentError::Build(Box::new(
                                 crate::ExactProbBuildIssue::UndecidedSuccessor,
@@ -1198,7 +1264,7 @@ fn subject(
                         })?;
                         let mut action_values = Vec::with_capacity(actions.len());
                         for action in actions {
-                            let mut total = rational(0);
+                            let mut total = context.meter.integer(0)?;
                             for draw in action.draws {
                                 context.work(1)?;
                                 #[cfg(feature = "test-support")]
@@ -1212,7 +1278,7 @@ fn subject(
                                         cancel,
                                         &mut context.storage,
                                         &mut remaining_weight_edges,
-                                        &mut context.meter,
+                                        context.meter,
                                     )?
                                 };
                                 let term = context.arithmetic(
@@ -1246,8 +1312,9 @@ fn subject(
                 #[cfg(feature = "test-support")]
                 cx.borrow_mut().phase(LongRunProbabilityPhase::Predicate)?;
                 cx.borrow_mut().work(1)?;
+                let meter = cx.borrow().meter;
                 let readings = system
-                    .state_predicates_with_cancel(state, &[(predicate, reference)], cancel)
+                    .state_predicates(state, &[(predicate, reference)], &mut meter.ctx_mut())
                     .map_err(|stop| {
                         ProbabilityDocumentError::Build(Box::new(
                             crate::ExactProbBuildIssue::Expansion(stop),
@@ -1287,11 +1354,18 @@ fn subject(
         &mut |error| issue = Some(error),
     );
     if let Some(error) = stopped.borrow_mut().take() {
-        return Err(error.retain_reference_output(system, cancel));
+        let meter = cx.borrow().meter;
+        return Err(error.retain_reference_output(system, meter.bounds(), meter.storage()));
     }
     if let Some(issue) = issue {
-        return Err(ProbabilityDocumentError::Build(Box::new(issue))
-            .retain_reference_output(system, cancel));
+        let meter = cx.borrow().meter;
+        return Err(
+            ProbabilityDocumentError::Build(Box::new(issue)).retain_reference_output(
+                system,
+                meter.bounds(),
+                meter.storage(),
+            ),
+        );
     }
     let mut graph = graph.map_err(|error| match error {
         ExactProbabilityGraphError::LimitReached => exceeded(
@@ -1312,13 +1386,14 @@ fn subject(
             state.terminal = Some(true);
         }
     }
+    let meter = cx.borrow().meter;
     Ok(Subject {
         graph,
         optimization,
         fairness,
         constraints: claim.fairness().to_vec(),
         reference: reference.cloned(),
-        bound: bound.clone(),
+        bound: copy_bound(bound, meter)?,
         weight: objective,
         weights,
         action_weights,
@@ -1334,12 +1409,13 @@ pub(super) fn check(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let mut cx = Context::new(limits, cancel);
-    cx.meter = limits.accounting_meter_in_scope(cancel, work);
-    cx.work_scope = work;
-    check_with_context(system, claims, item, bytes, &mut cx)
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    ProbabilityCheck::within(work, &own_bounds, |meter| {
+        let mut cx = Context::new(limits, cancel, meter);
+        check_with_context(system, claims, item, bytes, &mut cx)
+    })
 }
 
 /// FR-202's counterexample role: every proof-side condition over the rebuilt
@@ -1361,12 +1437,14 @@ pub(in crate::probability_certificate) fn check_refutation(
     witness_root: &ProbabilityProductKey,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<LongRunRefutation, ProbabilityDocumentError> {
-    let mut cx = Context::new(limits, cancel);
-    cx.meter = limits.accounting_meter_in_scope(cancel, work);
-    cx.witness_root = Some(witness_root.clone());
-    check_scheduled(system, claims, item, bytes, scheduler, &mut cx)
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    ProbabilityCheck::within(work, &own_bounds, |meter| {
+        let mut cx = Context::new(limits, cancel, meter);
+        cx.witness_root = Some(witness_root.clone());
+        check_scheduled(system, claims, item, bytes, scheduler, &mut cx)
+    })
 }
 
 /// The outcome of checking long-run evidence in its counterexample role.
@@ -1387,7 +1465,9 @@ pub(in crate::probability_certificate) fn admit(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<(), ProbabilityDocumentError> {
-    let mut cx = Context::new(limits, cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let mut cx = Context::new(limits, cancel, &own_check);
     read(bytes, &mut cx).map(|_| ())
 }
 
@@ -1402,7 +1482,9 @@ pub(crate) fn check_long_run_probability_certificate_observing(
     cancel: &Cancel,
     observe: &mut dyn FnMut(LongRunProbabilityPhase),
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let mut cx = Context::new(limits, cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let mut cx = Context::new(limits, cancel, &own_check);
     cx.observe = Some(observe);
     check_with_context(system, claims, item, bytes, &mut cx)
 }
@@ -1418,7 +1500,9 @@ pub(crate) fn check_long_run_probability_certificate_with_identity(
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     cancel: &Cancel,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let mut cx = Context::new(limits, cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let mut cx = Context::new(limits, cancel, &own_check);
     cx.identity = identity;
     check_with_context(system, claims, item, bytes, &mut cx)
 }
@@ -1429,7 +1513,7 @@ fn check_with_context(
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
     bytes: &[u8],
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     match check_scheduled(system, claims, item, bytes, &[], cx)? {
         LongRunRefutation::Checked(check) => {
@@ -1440,9 +1524,9 @@ fn check_with_context(
                     item,
                     cx.limits,
                     cx.cancel,
-                    cx.work_scope,
+                    Some(cx.meter),
                 )?;
-                super::super::initial_roots::retain_checked(*check, roots, &[])
+                super::super::initial_roots::retain_checked(*check, roots, &[], cx.meter)
             } else {
                 Ok(*check)
             }
@@ -1457,18 +1541,18 @@ fn check_with_context(
 #[implements("FSpec-FR-412-AC-27", "FSpec-FR-412-AC-29")]
 fn induced_graph(
     system: &ModelSystem<'_>,
-    graph: CheckerGraph,
+    graph: &CheckerGraph,
     reference: Option<&ObjectReference>,
     rows: &[(ProbabilityProductKey, LongRunPolicyChoice)],
     with_enabled: bool,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<Option<Induced>, ProbabilityDocumentError> {
     let mut enabled = BTreeMap::new();
     let distributions = rows
         .iter()
         .map(|(key, choice)| {
             let distribution = match ordinary_choice::restore(choice, system, cx)? {
-                LongRunPolicyChoice::Deterministic(action) => vec![(action, rational(1))],
+                LongRunPolicyChoice::Deterministic(action) => vec![(action, cx.meter.integer(1)?)],
                 LongRunPolicyChoice::Randomized(distribution) => distribution,
             };
             Ok((key.clone(), distribution))
@@ -1477,13 +1561,13 @@ fn induced_graph(
     let Some(chosen) = super::refutation::randomized_scheduled_choices(
         system,
         super::refutation::ScheduleEvidence {
-            graph: &graph,
+            graph,
             reference,
             rows: &distributions,
         },
         cx.limits,
         cx.cancel,
-        &mut cx.meter,
+        cx.meter,
         &mut cx.storage,
         with_enabled.then_some(&mut enabled),
     )?
@@ -1497,29 +1581,33 @@ fn induced_graph(
         if states.contains_key(&key) {
             continue;
         }
-        let mut state = graph
+        let source = graph
             .states
             .get(&key)
-            .ok_or(ProbabilityDocumentError::Malformed)?
-            .clone();
-        if !state.choices.is_empty() {
+            .ok_or(ProbabilityDocumentError::Malformed)?;
+        let mut state = CheckerState {
+            terminal: source.terminal,
+            choices: Vec::new(),
+        };
+        if !source.choices.is_empty() {
             let Some(distribution) = chosen.get(&key) else {
                 return Ok(None);
             };
             let mut choice = Vec::new();
             for (index, scheduler_probability) in distribution {
-                let edges = state
+                let edges = source
                     .choices
                     .get(*index)
                     .ok_or(ProbabilityDocumentError::Malformed)?;
                 for edge in edges {
                     cx.work(1)?;
-                    if edge.probability > rational(0) {
+                    if positive(&edge.probability) {
                         pending.push_back(edge.target.clone());
                     }
-                    let mut edge = edge.clone();
-                    edge.probability = edge.probability.mul(scheduler_probability);
-                    choice.push(edge);
+                    choice.push(ProbabilityEdge {
+                        target: edge.target.clone(),
+                        probability: cx.meter.mul(&edge.probability, scheduler_probability)?,
+                    });
                 }
             }
             state.choices = vec![choice];
@@ -1534,7 +1622,7 @@ fn induced_graph(
     Ok(Some(Induced {
         graph: CheckerGraph {
             initial_states: graph.initial_states.clone(),
-            initial: graph.initial,
+            initial: graph.initial.clone(),
             states,
             scheduler_actions: Default::default(),
             actions_by_state: None,
@@ -1556,14 +1644,16 @@ fn induced_graph(
 /// scheduler by rebuilding its induced graph and every bottom component.
 pub(super) fn scheduler_is_fair(
     system: &ModelSystem<'_>,
-    graph: CheckerGraph,
+    graph: &CheckerGraph,
     reference: Option<&ObjectReference>,
     rows: &[(ProbabilityProductKey, crate::ProductAction)],
     constraints: &[filament_semantic_value::fairness::FairnessConstraint],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<Option<bool>, ProbabilityDocumentError> {
-    let mut cx = Context::new(limits, cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let mut cx = Context::new(limits, cancel, &own_check);
     let rows = rows
         .iter()
         .map(|(key, action)| {
@@ -1602,7 +1692,7 @@ fn has_unfair_bottom(
     system: &ModelSystem<'_>,
     induced: &Induced,
     constraints: &[filament_semantic_value::fairness::FairnessConstraint],
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<bool, ProbabilityDocumentError> {
     use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
     let graph = &induced.graph;
@@ -1624,7 +1714,7 @@ fn has_unfair_bottom(
         };
         for edge in choice {
             cx.work(1)?;
-            if edge.probability > rational(0) {
+            if positive(&edge.probability) {
                 let next = *positions
                     .get(&edge.target)
                     .ok_or(ProbabilityDocumentError::Malformed)?;
@@ -1713,7 +1803,7 @@ fn check_scheduled(
     item: &ObligationIdentity,
     bytes: &[u8],
     scheduler: &[(ProbabilityProductKey, LongRunPolicyChoice)],
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<LongRunRefutation, ProbabilityDocumentError> {
     let decoded = match read(bytes, cx) {
         Ok(document) => document,
@@ -1738,7 +1828,7 @@ fn check_scheduled(
         &document.fairness,
         cx.limits,
         cx.cancel,
-        &mut cx.meter,
+        cx.meter,
         &mut cx.storage,
     )? {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
@@ -1801,7 +1891,7 @@ fn check_scheduled(
         let fair = !subject.constraints.is_empty();
         let Some(induced) = induced_graph(
             system,
-            graph,
+            &graph,
             subject.reference.as_ref(),
             scheduler,
             fair,
@@ -1835,7 +1925,7 @@ fn scheduler_weights(
     graph: &CheckerGraph,
     action_weights: &BTreeMap<ProbabilityProductKey, Vec<Rational>>,
     scheduler: &[(ProbabilityProductKey, LongRunPolicyChoice)],
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<BTreeMap<ProbabilityProductKey, Rational>, ProbabilityDocumentError> {
     let actions_by_state = graph
         .actions_by_state
@@ -1853,39 +1943,42 @@ fn scheduler_weights(
             // The counterexample scheduler only names states reachable from
             // the initial state. `induced_graph` prunes all other states, so
             // their reward values are unused by the chain checker.
-            weights.insert(key.clone(), rational(0));
+            weights.insert(key.clone(), cx.meter.integer(0)?);
             continue;
         };
         let values = action_weights
             .get(key)
             .ok_or(ProbabilityDocumentError::Malformed)?;
-        let mut total = rational(0);
-        let distribution: Vec<(&crate::ProductAction, Rational)> = match policy {
+        let mut total = cx.meter.integer(0)?;
+        let one = cx.meter.integer(1)?;
+        let deterministic;
+        let distribution: &[(crate::ProductAction, Rational)] = match policy {
             LongRunPolicyChoice::Deterministic(action) => {
-                vec![(action, rational(1))]
+                deterministic = [(action.clone(), one)];
+                &deterministic
             }
-            LongRunPolicyChoice::Randomized(distribution) => distribution
-                .iter()
-                .map(|(action, probability)| (action, probability.clone()))
-                .collect(),
+            LongRunPolicyChoice::Randomized(distribution) => distribution,
         };
         for (action, probability) in distribution {
             let value = match action {
-                crate::ProductAction::TerminalStutter if offered.is_empty() => rational(0),
+                crate::ProductAction::TerminalStutter if offered.is_empty() => {
+                    cx.meter.integer(0)?
+                }
                 crate::ProductAction::Identity(schedule) => {
                     let index = offered
                         .iter()
                         .position(|offered| offered.as_ref() == Some(schedule))
                         .ok_or(ProbabilityDocumentError::Malformed)?;
-                    values
-                        .get(index)
-                        .cloned()
-                        .ok_or(ProbabilityDocumentError::Malformed)?
+                    cx.meter.copy(
+                        values
+                            .get(index)
+                            .ok_or(ProbabilityDocumentError::Malformed)?,
+                    )?
                 }
                 _ => return Err(ProbabilityDocumentError::Malformed),
             };
             let term = cx.arithmetic(filament_exact::RationalArithmetic::Multiply(
-                &probability,
+                probability,
                 &value,
             ))?;
             total = cx.arithmetic(filament_exact::RationalArithmetic::Add(&total, &term))?;
@@ -1901,7 +1994,7 @@ fn check_graph(
     document: &LongRunProbabilityDocument,
     bound: &Bound,
     weights: Option<&BTreeMap<ProbabilityProductKey, Rational>>,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     cx.reserve(
         graph.states.len().saturating_mul(256).saturating_add(
@@ -1932,18 +2025,18 @@ fn check_graph(
         let [choice] = state.choices.as_slice() else {
             return Err(ProbabilityDocumentError::Unsupported);
         };
-        let mut mass = rational(0);
+        let mut mass = cx.meter.integer(0)?;
         for edge in choice {
             cx.work(1)?;
             check_scalar(&edge.probability, cx.limits)?;
-            if edge.probability < rational(0) {
+            if negative(&edge.probability) {
                 return Err(ProbabilityDocumentError::Malformed);
             }
             mass = cx.arithmetic(filament_exact::RationalArithmetic::Add(
                 &mass,
                 &edge.probability,
             ))?;
-            if edge.probability > rational(0) {
+            if positive(&edge.probability) {
                 let next = *positions
                     .get(&edge.target)
                     .ok_or(ProbabilityDocumentError::Malformed)?;
@@ -1951,7 +2044,7 @@ fn check_graph(
                 reverse[next].push(i);
             }
         }
-        if mass != rational(1) {
+        if mass != cx.meter.integer(1)? {
             return Err(ProbabilityDocumentError::Malformed);
         }
     }
@@ -1977,11 +2070,11 @@ fn check_graph(
                 let mut positive = false;
                 for &state in component {
                     cx.work(1)?;
-                    if weights
-                        .get(keys[state])
-                        .ok_or(ProbabilityDocumentError::Malformed)?
-                        > &rational(0)
-                    {
+                    if crate::probability_certificate::positive(
+                        weights
+                            .get(keys[state])
+                            .ok_or(ProbabilityDocumentError::Malformed)?,
+                    ) {
                         positive = true;
                     }
                 }
@@ -2050,8 +2143,7 @@ fn check_graph(
         let expected_value = if let Some(index) = source[state] {
             let component = &document.components[index];
             let first = &component.bias[0];
-            if *key == &first.state
-                && (component.gain != component.value || first.value != rational(0))
+            if *key == &first.state && (component.gain != component.value || !first.value.is_zero())
             {
                 return Ok(rejected(
                     ProbabilityCertificateRule::InequalityFails,
@@ -2064,23 +2156,22 @@ fn check_graph(
                 .ok()
                 .and_then(|index| component.bias.get(index))
                 .ok_or(ProbabilityDocumentError::Malformed)?;
-            let mut sum = if current.terminal == Some(true) {
-                rational(1)
-            } else {
-                rational(0)
-            };
+            let mut sum = cx
+                .meter
+                .integer(i64::from(current.terminal == Some(true)))?;
             sum = cx.arithmetic(filament_exact::RationalArithmetic::Subtract(
                 &sum,
                 &component.value,
             ))?;
             if let Some(weights) = weights {
                 let effective_weight = if unweighted_zero_component[state] {
-                    rational(1)
+                    cx.meter.integer(1)?
                 } else {
-                    weights
-                        .get(*key)
-                        .ok_or(ProbabilityDocumentError::Malformed)?
-                        .clone()
+                    cx.meter.copy(
+                        weights
+                            .get(*key)
+                            .ok_or(ProbabilityDocumentError::Malformed)?,
+                    )?
                 };
                 sum = cx.arithmetic(filament_exact::RationalArithmetic::Multiply(
                     &sum,
@@ -2111,9 +2202,9 @@ fn check_graph(
                     (*key).clone(),
                 ));
             }
-            component.value.clone()
+            cx.meter.copy(&component.value)?
         } else {
-            let mut sum = rational(0);
+            let mut sum = cx.meter.integer(0)?;
             for edge in &current.choices[0] {
                 cx.work(1)?;
                 let next = values
@@ -2134,40 +2225,27 @@ fn check_graph(
             ));
         }
     }
-    let (initial_state, initial) = graph
-        .initial_states
-        .iter()
-        .filter_map(|key| values.get(key).map(|value| (key, value)))
-        .reduce(|left, right| match bound {
-            Bound::AtLeast(_) => {
-                if left.1 <= right.1 {
-                    left
-                } else {
-                    right
-                }
-            }
-            Bound::AtMost(_) => {
-                if left.1 >= right.1 {
-                    left
-                } else {
-                    right
-                }
-            }
-        })
-        .ok_or(ProbabilityDocumentError::Malformed)?;
+    let (initial_state, initial) = extreme_initial(
+        graph
+            .initial_states
+            .iter()
+            .filter_map(|key| values.get(key).map(|value| (key, *value))),
+        bound,
+        cx.meter,
+    )?;
     let threshold = match bound {
         Bound::AtLeast(v) | Bound::AtMost(v) => v,
     };
     check_scalar(threshold, cx.limits)?;
     let on_side = if cx.witness_root.is_some() {
         match bound {
-            Bound::AtLeast(v) => *initial < v,
-            Bound::AtMost(v) => *initial > v,
+            Bound::AtLeast(v) => cx.meter.lt(initial, v)?,
+            Bound::AtMost(v) => cx.meter.gt(initial, v)?,
         }
     } else {
         match bound {
-            Bound::AtLeast(v) => *initial >= v,
-            Bound::AtMost(v) => *initial <= v,
+            Bound::AtLeast(v) => cx.meter.ge(initial, v)?,
+            Bound::AtMost(v) => cx.meter.le(initial, v)?,
         }
     };
     if !on_side {
@@ -2187,16 +2265,43 @@ fn check_graph(
             bound: None,
             policy: Vec::new(),
             certificate: ExactProbabilityCertificate {
-                values: document.values.clone(),
+                values: super::refutation::copy_values(&document.values, cx.meter)?,
             },
             document: None,
-            value: (*initial).clone(),
+            value: cx.meter.copy(initial)?,
             side: match bound {
                 Bound::AtLeast(_) => ProbabilityBoundSide::AtLeast,
                 Bound::AtMost(_) => ProbabilityBoundSide::AtMost,
             },
         }),
     ))
+}
+
+/// The initial state whose value is extreme on the bound's failing side: the
+/// least under `at least`, the greatest under `at most`, the first on a tie.
+fn extreme_initial<'v>(
+    candidates: impl Iterator<Item = (&'v ProbabilityProductKey, &'v Rational)>,
+    bound: &Bound,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<(&'v ProbabilityProductKey, &'v Rational), ProbabilityDocumentError> {
+    let mut chosen: Option<(&ProbabilityProductKey, &Rational)> = None;
+    for right in candidates {
+        chosen = Some(match chosen {
+            None => right,
+            Some(left) => {
+                let keep = match bound {
+                    Bound::AtLeast(_) => meter.le(left.1, right.1)?,
+                    Bound::AtMost(_) => meter.ge(left.1, right.1)?,
+                };
+                if keep {
+                    left
+                } else {
+                    right
+                }
+            }
+        });
+    }
+    chosen.ok_or(ProbabilityDocumentError::Malformed)
 }
 
 /// The maximal end components of an MDP given as, per state, each action's
@@ -2207,7 +2312,7 @@ fn check_graph(
 #[implements("FR-199-AC-6", "FR-921-AC-33")]
 fn maximal_end_components(
     actions: &[Vec<Vec<usize>>],
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<Vec<Vec<usize>>, ProbabilityDocumentError> {
     reconstructed_end_components(actions, &mut || cx.work(1))
 }
@@ -2329,7 +2434,7 @@ fn check_mdp(
     system: &ModelSystem<'_>,
     document: &LongRunProbabilityDocument,
     subject: &Subject,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let graph = &subject.graph;
     let bound = &subject.bound;
@@ -2343,7 +2448,7 @@ fn check_mdp(
         .enumerate()
         .map(|(index, key)| (*key, index))
         .collect::<BTreeMap<_, _>>();
-    let one = rational(1);
+    let one = cx.meter.integer(1)?;
     // Per state, per action: the successors with positive probability. A state
     // with no action stutters forever: one action to itself.
     let mut actions: Vec<Vec<Vec<(usize, Rational)>>> = Vec::with_capacity(keys.len());
@@ -2351,7 +2456,7 @@ fn check_mdp(
         cx.work(1)?;
         let state = &graph.states[*key];
         if state.choices.is_empty() {
-            actions.push(vec![vec![(index, one.clone())]]);
+            actions.push(vec![vec![(index, cx.meter.copy(&one)?)]]);
             continue;
         }
         let mut per_action = Vec::with_capacity(state.choices.len());
@@ -2360,11 +2465,11 @@ fn check_mdp(
             for edge in choice {
                 cx.work(1)?;
                 check_scalar(&edge.probability, cx.limits)?;
-                if edge.probability > rational(0) {
+                if positive(&edge.probability) {
                     let next = *positions
                         .get(&edge.target)
                         .ok_or(ProbabilityDocumentError::Malformed)?;
-                    successors.push((next, edge.probability.clone()));
+                    successors.push((next, cx.meter.copy(&edge.probability)?));
                 }
             }
             per_action.push(successors);
@@ -2394,7 +2499,7 @@ fn check_mdp(
             cx.limits,
             cx.cancel,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &mut cx.meter,
+            cx.meter,
             &mut cx.storage,
             None,
         )?;
@@ -2435,9 +2540,7 @@ fn check_mdp(
                     if successors
                         .iter()
                         .all(|(next, _)| mecs[index].contains(next))
-                        && per_action
-                            .get(action)
-                            .is_some_and(|weight| weight > &rational(0))
+                        && per_action.get(action).is_some_and(positive)
                     {
                         has_positive_internal_weight = true;
                     }
@@ -2490,7 +2593,7 @@ fn check_mdp(
         reference,
         cx.limits,
         cx.cancel,
-        &mut cx.meter,
+        cx.meter,
         &mut cx.storage,
     )?;
     let mut values = vec![None; keys.len()];
@@ -2664,11 +2767,9 @@ fn check_mdp(
         for &state in &mecs[mec] {
             cx.work(1)?;
             let own = bias(state).ok_or(ProbabilityDocumentError::Malformed)?;
-            let indicator = if graph.states[keys[state]].terminal == Some(true) {
-                rational(1)
-            } else {
-                rational(0)
-            };
+            let indicator = cx
+                .meter
+                .integer(i64::from(graph.states[keys[state]].terminal == Some(true)))?;
             let centered = cx.arithmetic(filament_exact::RationalArithmetic::Subtract(
                 &indicator,
                 &component.value,
@@ -2681,15 +2782,17 @@ fn check_mdp(
                     continue;
                 }
                 let action_weight = if zero_weight_component[mec] {
-                    rational(1)
+                    cx.meter.integer(1)?
                 } else if let Some(weights) = action_weights {
                     match weights.get(keys[state]).and_then(|rows| rows.get(index)) {
-                        Some(weight) => weight.clone(),
-                        None if graph.states[keys[state]].choices.is_empty() => rational(0),
+                        Some(weight) => cx.meter.copy(weight)?,
+                        None if graph.states[keys[state]].choices.is_empty() => {
+                            cx.meter.integer(0)?
+                        }
                         None => return Err(ProbabilityDocumentError::Malformed),
                     }
                 } else {
-                    rational(1)
+                    cx.meter.integer(1)?
                 };
                 let reward = cx.arithmetic(filament_exact::RationalArithmetic::Multiply(
                     &action_weight,
@@ -2705,7 +2808,11 @@ fn check_mdp(
                     ))?;
                     sum = cx.arithmetic(filament_exact::RationalArithmetic::Add(&sum, &term))?;
                 }
-                let optimal = if minimum { *own <= sum } else { *own >= sum };
+                let optimal = if minimum {
+                    cx.meter.le(own, &sum)?
+                } else {
+                    cx.meter.ge(own, &sum)?
+                };
                 let attained = !policy
                     .get(&state)
                     .is_some_and(|selected| selected.contains(&index))
@@ -2727,16 +2834,17 @@ fn check_mdp(
         let component = &document.components[entry.ok_or(ProbabilityDocumentError::Malformed)?];
         let first = mecs[mec][0];
         let shared = values[first];
-        let rho = zero_weight::combined(component, minimum);
+        let rho = zero_weight::combined(component, minimum, cx.meter)?;
         let mut attained = *shared == rho;
-        let on_side = |sum: &Rational| {
+        let meter = cx.meter;
+        let on_side = |sum: &Rational| -> Result<bool, ProbabilityDocumentError> {
             if minimum {
-                shared <= sum
+                meter.le(shared, sum)
             } else {
-                shared >= sum
+                meter.ge(shared, sum)
             }
         };
-        if !on_side(&rho) {
+        if !on_side(&rho)? {
             return Ok(rejected(
                 ProbabilityCertificateRule::InequalityFails,
                 keys[first].clone(),
@@ -2757,7 +2865,7 @@ fn check_mdp(
                 {
                     continue;
                 }
-                let mut sum = rational(0);
+                let mut sum = cx.meter.integer(0)?;
                 for (next, probability) in successors {
                     cx.work(1)?;
                     let term = cx.arithmetic(filament_exact::RationalArithmetic::Multiply(
@@ -2766,7 +2874,7 @@ fn check_mdp(
                     ))?;
                     sum = cx.arithmetic(filament_exact::RationalArithmetic::Add(&sum, &term))?;
                 }
-                if !on_side(&sum) {
+                if !on_side(&sum)? {
                     return Ok(rejected(
                         ProbabilityCertificateRule::InequalityFails,
                         keys[state].clone(),
@@ -2791,7 +2899,7 @@ fn check_mdp(
             None => {
                 let mut best: Option<Rational> = None;
                 for successors in &actions[state] {
-                    let mut sum = rational(0);
+                    let mut sum = cx.meter.integer(0)?;
                     for (next, probability) in successors {
                         cx.work(1)?;
                         let term = cx.arithmetic(filament_exact::RationalArithmetic::Multiply(
@@ -2802,7 +2910,12 @@ fn check_mdp(
                             cx.arithmetic(filament_exact::RationalArithmetic::Add(&sum, &term))?;
                     }
                     best = Some(match best {
-                        Some(best) if (minimum && best <= sum) || (!minimum && best >= sum) => best,
+                        Some(best)
+                            if (minimum && cx.meter.le(&best, &sum)?)
+                                || (!minimum && cx.meter.ge(&best, &sum)?) =>
+                        {
+                            best
+                        }
                         _ => sum,
                     });
                 }
@@ -2816,34 +2929,21 @@ fn check_mdp(
             ));
         }
     }
-    let (initial_state, initial) = graph
-        .initial_states
-        .iter()
-        .filter_map(|key| positions.get(key).map(|position| (key, values[*position])))
-        .reduce(|left, right| match bound {
-            Bound::AtLeast(_) => {
-                if left.1 <= right.1 {
-                    left
-                } else {
-                    right
-                }
-            }
-            Bound::AtMost(_) => {
-                if left.1 >= right.1 {
-                    left
-                } else {
-                    right
-                }
-            }
-        })
-        .ok_or(ProbabilityDocumentError::Malformed)?;
+    let (initial_state, initial) = extreme_initial(
+        graph
+            .initial_states
+            .iter()
+            .filter_map(|key| positions.get(key).map(|position| (key, values[*position]))),
+        bound,
+        cx.meter,
+    )?;
     let threshold = match bound {
         Bound::AtLeast(v) | Bound::AtMost(v) => v,
     };
     check_scalar(threshold, cx.limits)?;
     let holds = match bound {
-        Bound::AtLeast(v) => initial >= v,
-        Bound::AtMost(v) => initial <= v,
+        Bound::AtLeast(v) => cx.meter.ge(initial, v)?,
+        Bound::AtMost(v) => cx.meter.le(initial, v)?,
     };
     if !holds {
         return Ok(rejected(
@@ -2857,10 +2957,10 @@ fn check_mdp(
             initial_values: None,
             bound: None,
             certificate: ExactProbabilityCertificate {
-                values: document.values.clone(),
+                values: super::refutation::copy_values(&document.values, cx.meter)?,
             },
             document: None,
-            value: initial.clone(),
+            value: cx.meter.copy(initial)?,
             policy: Vec::new(),
             side: match bound {
                 Bound::AtLeast(_) => ProbabilityBoundSide::AtLeast,
@@ -2878,7 +2978,7 @@ fn policy_matches_scheduler(
     document: &LongRunProbabilityDocument,
     scheduler: &[(ProbabilityProductKey, LongRunPolicyChoice)],
     system: &ModelSystem<'_>,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<bool, ProbabilityDocumentError> {
     let rows = scheduler
         .iter()

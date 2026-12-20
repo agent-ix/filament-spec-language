@@ -14,9 +14,6 @@ pub(crate) mod support;
 #[allow(dead_code)]
 mod tc235_k2;
 
-#[path = "../support/quantity_limits.rs"]
-mod quantity_literals;
-
 mod application_observation;
 mod machine_contexts;
 mod qualification_enum_rows;

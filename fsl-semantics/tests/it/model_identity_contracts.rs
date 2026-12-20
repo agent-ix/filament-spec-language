@@ -5,8 +5,8 @@ use filament_checked::model::domain_package::DomainPackageRef;
 use fsl_foundation::IntakeLimits;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::DomainPackage;
-use fsl_semantics::model::intake::{admit, read_domain_package};
-use fsl_semantics::model::normalize::{normalize, EffectiveView, NormalizeOutcome};
+use fsl_semantics::model::intake::admit;
+use fsl_semantics::model::normalize::{EffectiveView, NormalizeOutcome};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::process::Command;
@@ -26,11 +26,11 @@ fn domain_package(document: &Value) -> DomainPackage {
         IntakeLimits::default(),
     )
     .expect("the package bytes admit");
-    read_domain_package(selection, &admitted).expect("the domain package reads")
+    crate::kernel::read_domain_package(selection, &admitted).expect("the domain package reads")
 }
 
 fn normalized(document: &Value) -> EffectiveView {
-    match normalize(
+    match crate::kernel::normalize(
         &domain_package(document),
         ModelNormalizationLimits::UNLIMITED,
     ) {

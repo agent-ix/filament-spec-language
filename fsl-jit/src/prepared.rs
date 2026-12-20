@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use filament_eval::{
-    CallFailure, EnvironmentRefusal, Evaluation, Exec, ExecutionBackendChoice, FamilyOutcome,
+    CallFailure, EnvironmentRefusal, Evaluation, ExecutionBackendChoice, FamilyOutcome,
     FamilyResult, FrameRecord, SessionLimits, StopRecord, UnsupportedCause, UnsupportedEntry,
     UntranslatableConstruct,
 };
@@ -31,6 +31,7 @@ use crate::coverage::coverage;
 use crate::exec::{Entry, EntryFrame, EntryRefusal, Halt, Machine, Status};
 use crate::kernel::frame_occurrences;
 use crate::translate::{register_kind, type_of, Compiler, Failure, Op, RegisterKind};
+use fsl_eval::context::EvalContext;
 use fsl_eval::execution::coverage::OutsideCoverage as Outside;
 
 /// The just-in-time backend (ADR-029 EB-1): it translates the entries inside
@@ -89,7 +90,7 @@ pub struct PreparedJit<'p> {
     package: &'p CheckedPackage,
     compiled: BTreeMap<QualifiedName, Compiled>,
     compiled_clauses: BTreeMap<QualifiedName, Compiled>,
-    ops: Vec<Op>,
+    ops: Vec<Op<'p>>,
     unsupported: Vec<(EntrySelection, UnsupportedEntry)>,
     // Declared last: it is dropped last, after nothing can call an entry.
     _machine: Option<Machine>,
@@ -117,21 +118,22 @@ impl<'a> CallableEntry<'a> {
         &self,
         arguments: &[Value],
         environment: &ObjectEnvironment,
-        exec: &mut Exec<'_>,
+        exec: &mut EvalContext<'_>,
         run: &mut SuppliedRun,
     ) -> Result<Evaluation, CallFailure> {
-        self.prepared.call_with_exec(
-            PreparedCall {
-                entry: self.name,
-                arguments,
-                environment,
-                limits: &CallLimits {
-                    session: SessionLimits::default(),
-                },
-                run,
+        // The route's own cancellation handle, which its bounds poll.
+        let cancel = exec.bounds().cancel();
+        self.prepared.call_with_exec(PreparedCall {
+            entry: self.name,
+            arguments,
+            environment,
+            limits: &CallLimits {
+                session: SessionLimits::default(),
             },
-            exec,
-        )
+            ctx: exec,
+            run,
+            cancel,
+        })
     }
 }
 
@@ -429,7 +431,7 @@ fn stopped(
 fn stopped_before_entry(
     stop: Stop,
     site: &ExpressionLocation,
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
     peak_live_occurrences: u64,
 ) -> Result<Evaluation, CallFailure> {
     if let Stop::Cancelled { cause } = stop {
@@ -449,12 +451,8 @@ impl PreparedEntries for PreparedJit<'_> {
     }
 
     #[implements("NFR-130-AC-4", "NFR-130-AC-5")]
-    fn call(
-        &self,
-        request: PreparedCall<'_>,
-        exec: &mut Exec<'_>,
-    ) -> Result<Evaluation, CallFailure> {
-        self.call_with_exec(request, exec)
+    fn call(&self, request: PreparedCall<'_, '_>) -> Result<Evaluation, CallFailure> {
+        self.call_with_exec(request)
     }
 
     #[implements("FR-568-AC-3")]
@@ -462,15 +460,16 @@ impl PreparedEntries for PreparedJit<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
-        exec: &mut Exec<'_>,
+        exec: &mut EvalContext<'_>,
+        cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        if let Some(cause) = exec.bounds().cancel().cause() {
+        if let Some(cause) = cancel.cause() {
             return Err(CallFailure::Cancelled(cause));
         }
         if let Some((_, reason)) = self.unsupported.iter().find(|(selection, _)| {
             selection.kind() == EntryKind::Clause && selection.name() == Some(clause)
         }) {
-            return Err(CallFailure::Unsupported(reason.clone()));
+            return unsupported_copy(reason, exec);
         }
         let Some(compiled) = self.compiled_clauses.get(clause) else {
             return Err(InputRefusal::UnknownClause(clause.render_double_colon()).into());
@@ -529,9 +528,10 @@ impl PreparedEntries for PreparedJit<'_> {
         _arguments: &[Value],
         _environment: &ObjectEnvironment,
         _limits: &CallLimits,
-        exec: &mut Exec<'_>,
+        exec: &mut EvalContext<'_>,
+        cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        if let Some(cause) = exec.bounds().cancel().cause() {
+        if let Some(cause) = cancel.cause() {
             return Err(CallFailure::Cancelled(cause));
         }
         if let Some((_, reason)) = self
@@ -539,7 +539,7 @@ impl PreparedEntries for PreparedJit<'_> {
             .iter()
             .find(|(selection, _)| selection.kind() == EntryKind::Expression)
         {
-            return Err(CallFailure::Unsupported(reason.clone()));
+            return unsupported_copy(reason, exec);
         }
         Err(CallFailure::Unsupported(UnsupportedEntry {
             backend: ExecutionBackendChoice::Jit,
@@ -621,25 +621,23 @@ impl<'p> PreparedJit<'p> {
     /// As [`PreparedEntries::call`].
     #[implements("NFR-130-AC-4", "NFR-130-AC-5", "FR-294-AC-4")]
     #[implements("FR-568-AC-3")]
-    pub fn call_with_exec(
-        &self,
-        request: PreparedCall<'_>,
-        exec: &mut Exec<'_>,
-    ) -> Result<Evaluation, CallFailure> {
+    pub fn call_with_exec(&self, request: PreparedCall<'_, '_>) -> Result<Evaluation, CallFailure> {
         let PreparedCall {
             entry: function,
             arguments,
             environment,
             limits,
+            ctx: exec,
             run,
+            cancel,
         } = request;
-        if let Some(cause) = exec.bounds().cancel().cause() {
+        if let Some(cause) = cancel.cause() {
             return Err(CallFailure::Cancelled(cause));
         }
         if let Some((_, reason)) = self.unsupported.iter().find(|(selection, _)| {
             selection.kind() == EntryKind::Function && selection.name() == Some(function)
         }) {
-            return Err(CallFailure::Unsupported(reason.clone()));
+            return unsupported_copy(reason, exec);
         }
         let graph = self.package.checker_record();
         let callable = graph
@@ -660,6 +658,8 @@ impl<'p> PreparedJit<'p> {
             environment,
             graph.scope().types(),
             run,
+            exec.bounds(),
+            exec.builder(),
         )?;
         let arguments: Vec<&Value> = arguments.iter().collect();
         let initial_live_occurrences = match frame_occurrences(&arguments, exec) {
@@ -694,7 +694,7 @@ impl<'p> PreparedJit<'p> {
         arguments: &[&Value],
         environment: Option<&ObjectEnvironment>,
         (live, live_limit): (u64, u64),
-        exec: &mut Exec<'_>,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
         let base = exec.frame_height();
         exec.push_frame(FrameRecord {
@@ -710,7 +710,9 @@ impl<'p> PreparedJit<'p> {
             live_limit,
         );
         let evaluation = drive(compiled, arguments, frame);
-        exec.truncate_frames(base);
+        while exec.frame_height() > base {
+            exec.pop_frame();
+        }
         evaluation
     }
 }
@@ -848,4 +850,26 @@ pub(crate) fn fault(invariant: &'static str) -> PrepareFailure {
     PrepareFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
         "FR-560", invariant,
     ))
+}
+
+/// The listed unsupported cause of an entry, copied under the route's bounds
+/// for the call that reports it. A stop copying it is the evaluation's stop,
+/// or the call failure of a cancelled call, as before any entry runs.
+fn unsupported_copy(
+    reason: &UnsupportedEntry,
+    ctx: &EvalContext<'_>,
+) -> Result<Evaluation, CallFailure> {
+    match reason.checked_copy(ctx.bounds(), ctx.builder()) {
+        Ok(reason) => Err(CallFailure::Unsupported(reason)),
+        Err(stop) => {
+            if let Stop::Cancelled { cause } = stop {
+                return Err(CallFailure::Cancelled(cause));
+            }
+            let site = match &reason.cause {
+                UnsupportedCause::Untranslatable { location, .. } => Some(location.clone()),
+                _ => None,
+            };
+            stopped(stop, site, Box::new(ctx.stop_record(None)), 0)
+        }
+    }
 }

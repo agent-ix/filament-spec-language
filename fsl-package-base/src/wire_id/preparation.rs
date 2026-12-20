@@ -4,50 +4,42 @@
 use ix_trace_rs::implements;
 
 use super::*;
-use filament_exact::{IntegerDecimalBudget, NodePathIter};
-use fsl_foundation::budget::{admit_value_funding_request, DiagnosticPreparationBudget};
+use crate::native_row::NativeLedger;
+use filament_exact::{NodePathIter, Stop};
 
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
 use filament_contract_model::{
-    with_checked_node_order, CheckedNodeComparisonError, CheckedTraversalBudget,
-    CheckedTraversalCharge, NativeJoinLocus, NativeJoinLocusSource,
+    with_checked_node_order, CheckedNodeComparisonError, CheckedTraversalBudget, NativeJoinLocus,
+    NativeJoinLocusSource,
 };
 
 use fsl_foundation::node_identity::{project_node_key, NodeIdentitySink};
 
-/// Borrows the same diagnostic construction adapter; it owns no counters.
-/// IR publishes its initialized owned LENGTH separately from native logical
-/// units and allocator reservation capacity. This caller's retention policy
-/// consumes only that owned LENGTH. An allocator reservation checks the same
-/// caller's existing first-stop/cancellation state without relabelling capacity
-/// as retained data. The SDK performs and reports its actual fallible reserve.
-struct TraversalAdmission<'a, B: IntegerDecimalBudget + ?Sized> {
-    budget: &'a mut B,
+/// The caller's bounds and storage owner, lent to the native traversals; a
+/// stop of either is returned as [`WireGraphPreparationError::Stopped`].
+struct Admission<'a> {
+    bounds: &'a filament_exact::Bounds,
+    storage: &'a filament_exact::StorageBudget,
 }
 
-impl<B: IntegerDecimalBudget + ?Sized> CheckedTraversalBudget for TraversalAdmission<'_, B> {
-    type Error = WireGraphPreparationError;
-
-    #[implements("FR-226-AC-13")]
-    fn charge(&mut self, event: CheckedTraversalCharge) -> Result<(), Self::Error> {
-        match event {
-            CheckedTraversalCharge::Work { units, .. } => self
-                .budget
-                .work(u64::try_from(units).map_err(|_| Self::Error::SizeOverflow)?)
-                .map_err(|_| Self::Error::Denied),
-            CheckedTraversalCharge::Storage { footprint, .. } => self
-                .budget
-                .reserve(
-                    usize::try_from(footprint.owned_bytes)
-                        .map_err(|_| Self::Error::SizeOverflow)?,
-                )
-                .map_err(|_| Self::Error::Denied),
-            CheckedTraversalCharge::AllocationReservation { .. } => {
-                self.budget.work(0).map_err(|_| Self::Error::Denied)
-            }
+impl<'a> Admission<'a> {
+    fn of<B: CheckedTraversalBudget + ?Sized>(budget: &'a B) -> Self {
+        Self {
+            bounds: budget.bounds(),
+            storage: budget.storage(),
         }
+    }
+}
+
+impl CheckedTraversalBudget for Admission<'_> {
+    type Error = WireGraphPreparationError;
+    fn bounds(&self) -> &filament_exact::Bounds {
+        self.bounds
+    }
+    fn storage(&self) -> &filament_exact::StorageBudget {
+        self.storage
     }
 }
 
@@ -61,7 +53,7 @@ impl<B: IntegerDecimalBudget + ?Sized> CheckedTraversalBudget for TraversalAdmis
 /// length, or the original native continuation allocation request and failure.
 #[implements("FR-226-AC-13")]
 #[doc(hidden)]
-pub fn compare_node_ids_with<B: IntegerDecimalBudget + ?Sized>(
+pub fn compare_node_ids_with<B: CheckedTraversalBudget + ?Sized>(
     left: &CheckedNodeId,
     right: &CheckedNodeId,
     budget: &mut B,
@@ -71,7 +63,7 @@ pub fn compare_node_ids_with<B: IntegerDecimalBudget + ?Sized>(
         form: "reader_preparation",
     };
     let ids = [left, right];
-    let mut admission = TraversalAdmission { budget };
+    let mut admission = Admission::of(&*budget);
     with_checked_node_order(&ids, &mut admission, locus, |index, budget| {
         let left = index
             .rank_at(0, budget, locus)?
@@ -89,7 +81,7 @@ pub fn compare_node_ids_with<B: IntegerDecimalBudget + ?Sized>(
     })
 }
 
-/// Visit original borrowed reference targets through the SDK's same charged
+/// Visit original borrowed reference targets through the SDK's bounded
 /// selected/reference machine, including specialized and nominal bodies.
 /// The visitor receives the same caller; no intermediate reference Vec, ID
 /// clone, replacement traversal or allowance is constructed by this wrapper.
@@ -99,37 +91,26 @@ pub fn compare_node_ids_with<B: IntegerDecimalBudget + ?Sized>(
 /// carrier, including the native owner's declared overflow representation.
 #[implements("FR-226-AC-13")]
 #[doc(hidden)]
-pub fn visit_node_references_with<'term, B: IntegerDecimalBudget + ?Sized>(
+pub fn visit_node_references_with<'term, B: CheckedTraversalBudget + ?Sized>(
     term: &'term filament_contract_model::CheckedTerm,
     budget: &mut B,
-    visitor: &mut impl FnMut(&'term CheckedNodeId, &mut B) -> Result<(), WireGraphPreparationError>,
-) -> Result<(), WireGraphPreparationError> {
+    visitor: &mut impl FnMut(&'term CheckedNodeId, &mut B) -> Result<(), B::Error>,
+) -> Result<(), filament_contract_model::CheckedReferenceTraversalError<B::Error>> {
     let locus = NativeJoinLocus {
         source: NativeJoinLocusSource::Package,
         form: "reader_preparation",
     };
-    let mut admission = TraversalAdmission { budget };
-    term.visit_reference_targets_with_budget(&mut admission, locus, |id, admission| {
-        visitor(id, &mut *admission.budget)
-    })
-    .map_err(|original| match original {
-        filament_contract_model::CheckedReferenceTraversalError::Budget(original) => original,
-        filament_contract_model::CheckedReferenceTraversalError::Allocation { requested } => {
-            WireGraphPreparationError::References(
-                filament_contract_model::CheckedReferenceTraversalError::Allocation { requested },
-            )
-        }
-    })
+    term.visit_reference_targets_with_budget(budget, locus, |id, budget| visitor(id, budget))
 }
 
 /// Original graph-conversion and storage failures under an explicit caller.
-/// `Denied` leaves the first original charge/cancellation with that caller's
-/// IntegerDecimalBudget adapter. No allowance or cancellation token is minted.
+/// `Stopped` carries the first original stop of that caller's bounds or storage
+/// owner. No allowance or cancellation token is minted.
 #[derive(Debug, thiserror::Error)]
 pub enum WireGraphPreparationError {
-    /// The caller denied storage/work before the operation.
-    #[error("wire graph preparation admission denied")]
-    Denied,
+    /// The caller's bounds, cancellation or storage owner stopped the operation.
+    #[error("wire graph preparation stopped: {0:?}")]
+    Stopped(Stop),
     /// The paid native Vec/String/HashMap reservation failed. Preserve the
     /// original TryReserveError; HashMap exposes no portable bucket byte size.
     #[error(transparent)]
@@ -152,14 +133,6 @@ pub enum WireGraphPreparationError {
     /// budget errors are returned directly and never wrapped with a new cause.
     #[error(transparent)]
     Body(filament_contract_model::CheckedBodyLocationCursorError<core::convert::Infallible>),
-    /// Original IR literal-owner allocation failure, without erasing its
-    /// integer/buffer distinction or request data. Caller errors return direct.
-    #[error(transparent)]
-    Literal(filament_contract_model::CheckedLiteralReadError<core::convert::Infallible>),
-    /// The original native identity-copy allocation/layout refusal. Its
-    /// policy marker is returned directly after preserving the caller stop.
-    #[error("native identity copy failed: {0:?}")]
-    IdentityCopy(filament_exact::IdentityCopyError<core::convert::Infallible>),
     /// The original native integer/unit copy allocation refusal.
     #[error(transparent)]
     Integer(filament_exact::IntegerReserveError),
@@ -179,6 +152,17 @@ pub enum WireGraphPreparationError {
     /// The unchanged original structural graph refusal.
     #[error(transparent)]
     Wire(#[from] WireIdError),
+}
+
+impl From<Stop> for WireGraphPreparationError {
+    fn from(stop: Stop) -> Self {
+        match stop {
+            Stop::Semantic(filament_exact::SemanticStop::NodeKey(error)) => {
+                Self::Wire(WireIdError::Key(error))
+            }
+            stop => Self::Stopped(stop),
+        }
+    }
 }
 
 pub(super) trait GraphProvision: KeyWork {
@@ -292,18 +276,18 @@ pub(super) trait RowProvision: GraphProvision {
     }
 }
 
-impl<B: DiagnosticPreparationBudget + ?Sized> RowProvision for CallerKey<'_, B> {
+impl RowProvision for CallerKey<'_> {
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
     fn compare_ids(
         &mut self,
         left: &CheckedNodeId,
         right: &CheckedNodeId,
     ) -> Result<Ordering, Self::Error> {
-        compare_node_ids_with(left, right, self.budget)
+        compare_node_ids_with(left, right, &mut self.ledger)
     }
 }
 
-impl GraphProvision for UnmeteredKey {
+impl GraphProvision for BoundedKey<'_> {
     fn id_reference(&mut self, id: &Arc<CheckedNodeId>) -> Result<Arc<CheckedNodeId>, Self::Error> {
         Ok(Arc::clone(id))
     }
@@ -441,11 +425,13 @@ fn build_with_indices<'a, P: GraphProvision>(
 }
 
 #[implements("FR-226-AC-13", "FR-356-AC-5")]
-pub(super) fn new_unmetered<'a>(
+pub(super) fn new_bounded<'a>(
     ids: impl IntoIterator<Item = &'a CheckedNodeId>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<WireGraph, WireIdError> {
     let mut index_free = HashSet::new();
-    build_with_indices(ids, &mut UnmeteredKey, |id, _| {
+    build_with_indices(ids, &mut BoundedKey { bounds, storage }, |id, _| {
         Ok(indices_with_empty_memo(id, &mut index_free))
     })
 }
@@ -493,9 +479,13 @@ fn indices_with_empty_memo(
     dead_code,
     reason = "used by the wire ID index-segment stress test through the parent module"
 )]
-pub(super) fn index_segments_unmetered(id: &CheckedNodeId) -> Vec<u64> {
-    indices(id, &mut UnmeteredKey)
-        .expect("unmetered index enumeration makes no fallible conversion")
+pub(super) fn index_segments_unmetered(
+    id: &CheckedNodeId,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Vec<u64> {
+    indices(id, &mut BoundedKey { bounds, storage })
+        .expect("index enumeration makes no fallible conversion under test limits")
 }
 
 #[implements("FR-226-AC-13")]
@@ -528,23 +518,28 @@ fn indices<P: KeyWork>(id: &CheckedNodeId, provision: &mut P) -> Result<Vec<u64>
     Ok(found)
 }
 
-struct CallerKey<'a, B: ?Sized> {
-    budget: &'a mut B,
+struct CallerKey<'a> {
+    ledger: NativeLedger<'a>,
 }
 
-impl<B: DiagnosticPreparationBudget + ?Sized> CallerKey<'_, B> {
+impl<'a> CallerKey<'a> {
+    fn of<B: CheckedTraversalBudget + ?Sized>(
+        budget: &'a B,
+    ) -> Result<Self, WireGraphPreparationError> {
+        Ok(Self {
+            ledger: NativeLedger::of(budget)?,
+        })
+    }
+}
+
+impl CallerKey<'_> {
     #[implements("FR-226-AC-13")]
     fn storage(&mut self, bytes: usize) -> Result<(), WireGraphPreparationError> {
-        self.budget
-            .reserve(bytes)
-            .map_err(|_| WireGraphPreparationError::Denied)
+        Ok(self.ledger.charge_bytes(bytes as u128)?)
     }
     #[implements("FR-226-AC-13")]
-    fn work_amount(&mut self, amount: usize) -> Result<(), WireGraphPreparationError> {
-        let amount = u64::try_from(amount).map_err(|_| WireGraphPreparationError::SizeOverflow)?;
-        self.budget
-            .work(amount)
-            .map_err(|_| WireGraphPreparationError::Denied)
+    fn work_amount(&mut self, _amount: usize) -> Result<(), WireGraphPreparationError> {
+        Ok(self.ledger.work()?)
     }
     #[implements("FR-226-AC-13")]
     fn compare_keys(
@@ -552,31 +547,12 @@ impl<B: DiagnosticPreparationBudget + ?Sized> CallerKey<'_, B> {
         left: &NodeKey,
         right: &NodeKey,
     ) -> Result<Ordering, WireGraphPreparationError> {
-        left.compare_with_funding(right, &mut |request| {
-            admit_value_funding_request(
-                request,
-                self.budget,
-                &mut || WireGraphPreparationError::Denied,
-                &mut || WireGraphPreparationError::SizeOverflow,
-            )
-        })
-        .map_err(|error| match error {
-            filament_exact::IdentityCopyError::Policy(error) => error,
-            filament_exact::IdentityCopyError::Allocation { requested } => {
-                WireGraphPreparationError::IdentityCopy(
-                    filament_exact::IdentityCopyError::Allocation { requested },
-                )
-            }
-            filament_exact::IdentityCopyError::Capacity { requested } => {
-                WireGraphPreparationError::IdentityCopy(
-                    filament_exact::IdentityCopyError::Capacity { requested },
-                )
-            }
-        })
+        self.ledger.work()?;
+        Ok(left.cmp(right))
     }
 }
 
-impl<B: DiagnosticPreparationBudget + ?Sized> KeyProvision for CallerKey<'_, B> {
+impl KeyProvision for CallerKey<'_> {
     type Error = WireGraphPreparationError;
     #[implements("FR-226-AC-13")]
     fn work(&mut self) -> Result<(), Self::Error> {
@@ -584,10 +560,8 @@ impl<B: DiagnosticPreparationBudget + ?Sized> KeyProvision for CallerKey<'_, B> 
     }
     #[implements("FR-226-AC-13")]
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
-    fn work_units(&mut self, units: u128) -> Result<(), Self::Error> {
-        self.budget
-            .work(u64::try_from(units).map_err(|_| Self::Error::SizeOverflow)?)
-            .map_err(|_| Self::Error::Denied)
+    fn work_units(&mut self, _units: u128) -> Result<(), Self::Error> {
+        Ok(self.ledger.work()?)
     }
     fn room<T>(&mut self, list: &mut Vec<T>) -> Result<(), Self::Error> {
         self.work()?;
@@ -636,24 +610,17 @@ impl<B: DiagnosticPreparationBudget + ?Sized> KeyProvision for CallerKey<'_, B> 
                 .checked_mul(std::mem::size_of::<PathSegment>())
                 .ok_or(Self::Error::SizeOverflow)?,
         )?;
-        let mut inputs = Some((package, path));
-        self.budget
-            .construct_node_input(&mut |permit| {
-                let (package, path) = inputs
-                    .take()
-                    .expect("the controlled original node constructor runs once");
-                NodeKey::try_new_with(package, path, ordinal, &mut |requested| permit(requested))
-            })
-            .map_err(|error| match error {
-                filament_exact::NodeKeyConstructionError::Policy(_) => Self::Error::Denied,
-                filament_exact::NodeKeyConstructionError::Construction(error) => {
-                    Self::Error::Wire(WireIdError::Key(error))
-                }
-            })
+        Ok(NodeKey::construct(
+            package,
+            path,
+            ordinal,
+            self.ledger.bounds(),
+            self.ledger.owner(),
+        )?)
     }
 }
 
-impl<B: DiagnosticPreparationBudget + ?Sized> KeyWork for CallerKey<'_, B> {
+impl KeyWork for CallerKey<'_> {
     #[implements("FR-226-AC-13")]
     fn shared_text(&mut self, value: &Arc<str>) -> Result<Arc<str>, Self::Error> {
         self.work()?;
@@ -662,7 +629,7 @@ impl<B: DiagnosticPreparationBudget + ?Sized> KeyWork for CallerKey<'_, B> {
     }
 }
 
-impl<B: DiagnosticPreparationBudget + ?Sized> GraphProvision for CallerKey<'_, B> {
+impl GraphProvision for CallerKey<'_> {
     fn id_reference(&mut self, id: &Arc<CheckedNodeId>) -> Result<Arc<CheckedNodeId>, Self::Error> {
         self.work()?;
         self.storage(8)?;
@@ -694,10 +661,10 @@ impl<B: DiagnosticPreparationBudget + ?Sized> GraphProvision for CallerKey<'_, B
         self.work()?;
         let hash = graph_index_hash(key);
         if let Some(bucket) = index.get_mut(&hash) {
-            for at in 0..bucket.len() {
-                if self.compare_keys(&bucket[at].0, key)?.is_eq() {
+            for entry in bucket.iter_mut() {
+                if self.compare_keys(&entry.0, key)?.is_eq() {
                     self.work()?;
-                    bucket[at].1 = position;
+                    entry.1 = position;
                     return Ok(());
                 }
             }
@@ -718,12 +685,12 @@ impl<B: DiagnosticPreparationBudget + ?Sized> GraphProvision for CallerKey<'_, B
     }
 }
 
-fn comparison_profile_with<B: IntegerDecimalBudget + ?Sized>(
+fn comparison_profile_with<B: CheckedTraversalBudget + ?Sized>(
     key: &NodeKey,
-    budget: &mut B,
+    budget: &B,
 ) -> Result<(usize, usize), WireGraphPreparationError> {
     let mut sink = KeyComparison {
-        budget,
+        ledger: NativeLedger::of(budget)?,
         structure: 0,
         text: 0,
         depth: 0,
@@ -737,17 +704,17 @@ fn comparison_profile_with<B: IntegerDecimalBudget + ?Sized>(
     Ok((amount, sink.depth))
 }
 
-struct KeyComparison<'a, B: ?Sized> {
-    budget: &'a mut B,
+struct KeyComparison<'a> {
+    ledger: NativeLedger<'a>,
     structure: usize,
     text: usize,
     depth: usize,
 }
-impl<B: IntegerDecimalBudget + ?Sized> NodeIdentitySink for KeyComparison<'_, B> {
+impl NodeIdentitySink for KeyComparison<'_> {
     type Error = WireGraphPreparationError;
     #[implements("FR-226-AC-13")]
     fn visit(&mut self) -> Result<(), Self::Error> {
-        self.budget.work(1).map_err(|_| Self::Error::Denied)?;
+        self.ledger.work()?;
         self.structure = self
             .structure
             .checked_add(2)
@@ -798,10 +765,9 @@ impl<B: IntegerDecimalBudget + ?Sized> NodeIdentitySink for KeyComparison<'_, B>
                 .checked_add(1)
                 .ok_or(Self::Error::SizeOverflow)?,
         );
-        self.budget.work(1).map_err(|_| Self::Error::Denied)?;
-        self.budget
-            .reserve(std::mem::size_of::<NodePathIter<'a>>())
-            .map_err(|_| Self::Error::Denied)?;
+        self.ledger.work()?;
+        self.ledger
+            .charge_bytes(std::mem::size_of::<NodePathIter<'a>>() as u128)?;
         stack.try_reserve_exact(1)?;
         stack.push(path);
         Ok(())
@@ -821,9 +787,9 @@ impl WireGraph {
     #[implements("FR-226-AC-13")]
     pub fn try_new_with<'a>(
         ids: impl IntoIterator<Item = &'a CheckedNodeId>,
-        budget: &mut (impl DiagnosticPreparationBudget + ?Sized),
+        budget: &mut (impl CheckedTraversalBudget + ?Sized),
     ) -> Result<Self, WireGraphPreparationError> {
-        build(ids, &mut CallerKey { budget })
+        build(ids, &mut CallerKey::of(&*budget)?)
     }
 }
 
@@ -840,9 +806,9 @@ impl WireGraph {
     pub fn try_with_operand_rows<'a>(
         ids: impl IntoIterator<Item = &'a CheckedNodeId>,
         rows: &[Vec<CheckedOperandEntry>],
-        budget: &mut (impl DiagnosticPreparationBudget + ?Sized),
+        budget: &mut (impl CheckedTraversalBudget + ?Sized),
     ) -> Result<Self, WireGraphPreparationError> {
-        with_rows(ids, rows, &mut CallerKey { budget })
+        with_rows(ids, rows, &mut CallerKey::of(&*budget)?)
     }
 }
 
@@ -925,43 +891,30 @@ pub(super) fn with_rows<'a, P: RowProvision>(
 #[doc(hidden)]
 pub fn try_clone_node_id_with(
     id: &CheckedNodeId,
-    budget: &mut (impl IntegerDecimalBudget + ?Sized),
+    budget: &mut (impl CheckedTraversalBudget + ?Sized),
 ) -> Result<CheckedNodeId, WireGraphPreparationError> {
-    budget
-        .work(1)
-        .map_err(|_| WireGraphPreparationError::Denied)?;
-    budget
-        .reserve(8)
-        .map_err(|_| WireGraphPreparationError::Denied)?;
+    let mut ledger = NativeLedger::of(&*budget)?;
+    ledger.work()?;
+    ledger.charge_bytes(8)?;
     let package = Arc::clone(&id.package);
     let mut path = Vec::new();
     for segment in &id.path {
-        budget
-            .work(1)
-            .map_err(|_| WireGraphPreparationError::Denied)?;
-        budget
-            .reserve(std::mem::size_of::<CheckedNodePathSegment>())
-            .map_err(|_| WireGraphPreparationError::Denied)?;
+        ledger.work()?;
+        ledger.charge_bytes(std::mem::size_of::<CheckedNodePathSegment>() as u128)?;
         path.try_reserve_exact(1)?;
         path.push(match segment {
             CheckedNodePathSegment::Name(text) => {
-                budget
-                    .reserve(8)
-                    .map_err(|_| WireGraphPreparationError::Denied)?;
+                ledger.charge_bytes(8)?;
                 CheckedNodePathSegment::Name(Arc::clone(text))
             }
             CheckedNodePathSegment::Node(node) => {
-                budget
-                    .reserve(8)
-                    .map_err(|_| WireGraphPreparationError::Denied)?;
+                ledger.charge_bytes(8)?;
                 CheckedNodePathSegment::Node(Arc::clone(node))
             }
             CheckedNodePathSegment::Index(index) => CheckedNodePathSegment::Index(*index),
             CheckedNodePathSegment::Operand(slot) => CheckedNodePathSegment::Operand(*slot),
             CheckedNodePathSegment::Dependency { package, node } => {
-                budget
-                    .reserve(8)
-                    .map_err(|_| WireGraphPreparationError::Denied)?;
+                ledger.charge_bytes(8)?;
                 CheckedNodePathSegment::Dependency {
                     package: Arc::clone(package),
                     node: *node,
@@ -987,9 +940,9 @@ impl WireGraph {
     pub fn try_key_with(
         &self,
         id: &CheckedNodeId,
-        budget: &mut (impl DiagnosticPreparationBudget + ?Sized),
+        budget: &mut (impl CheckedTraversalBudget + ?Sized),
     ) -> Result<NodeKey, WireGraphPreparationError> {
-        self.key_with_provision(id, &mut CallerKey { budget })
+        self.key_with_provision(id, &mut CallerKey::of(&*budget)?)
     }
 
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
@@ -1032,132 +985,24 @@ impl WireGraph {
 pub fn admit_node_key_comparisons_with(
     key: &NodeKey,
     entries: usize,
-    budget: &mut (impl IntegerDecimalBudget + ?Sized),
+    budget: &mut (impl CheckedTraversalBudget + ?Sized),
 ) -> Result<(), WireGraphPreparationError> {
     if entries == 0 {
         return Ok(());
     }
-    let (one, _) = comparison_profile_with(key, budget)?;
-    let amount = one
-        .checked_mul(entries)
+    let (one, _) = comparison_profile_with(key, &*budget)?;
+    one.checked_mul(entries)
         .ok_or(WireGraphPreparationError::SizeOverflow)?;
-    budget
-        .work(u64::try_from(amount).map_err(|_| WireGraphPreparationError::SizeOverflow)?)
-        .map_err(|_| WireGraphPreparationError::Denied)
+    Ok(budget.bounds().poll()?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::{
-        Cancel, CancelCause, Charge, ChargePoint, EffectiveId, Integer, NodeKey,
-        NodeKeyConstructionError, ObjectReference, Reservation, ReservationDenied, ScalarLimits,
-        UnitId, Value, ValueType,
-    };
-    use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticPreparationBudget};
+    use crate::wire_id::test_limits::limits;
+    use filament_contract_model::CheckedNativeTraversalBudget;
     use ix_trace_rs::trace;
 
-    struct Admission<'a> {
-        owner: &'a DiagnosticBudget,
-        stopped: Option<BudgetStop>,
-    }
-    impl Admission<'_> {
-        fn admit(&mut self, result: Result<(), BudgetStop>) -> Result<(), ReservationDenied> {
-            result.map_err(|stop| {
-                if self.stopped.is_none() {
-                    self.stopped = Some(stop);
-                }
-                ReservationDenied
-            })
-        }
-    }
-    impl Reservation for Admission<'_> {
-        fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-            self.admit(
-                self.owner
-                    .retain(u64::try_from(bytes).expect("fixture request fits u64")),
-            )
-        }
-    }
-    impl IntegerDecimalBudget for Admission<'_> {
-        fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-            self.admit(
-                self.owner
-                    .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units))),
-            )
-        }
-    }
-    impl DiagnosticPreparationBudget for Admission<'_> {
-        fn retain_value_input(&mut self, _: &Value) -> Result<(), ReservationDenied> {
-            unreachable!("the original graph codec copies no native Value")
-        }
-
-        fn retain_reference_input(&mut self, _: &ObjectReference) -> Result<(), ReservationDenied> {
-            unreachable!("the original graph codec constructs references")
-        }
-
-        fn retain_enum_members_input(
-            &mut self,
-            _: &filament_semantic_value::enumeration::EnumMemberIndex,
-        ) -> Result<(), ReservationDenied> {
-            unreachable!("the original graph codec copies no enum index")
-        }
-
-        fn retain_type_input(&mut self, _: &ValueType) -> Result<(), ReservationDenied> {
-            unreachable!("the original graph codec moves type descriptors")
-        }
-
-        fn retain_node_input(&mut self, _: &NodeKey) -> Result<(), ReservationDenied> {
-            unreachable!("the original graph codec constructs node keys")
-        }
-
-        fn retain_effective_input(&mut self, _: &EffectiveId) -> Result<(), ReservationDenied> {
-            unreachable!("the original graph codec has no effective identity input")
-        }
-
-        fn retain_unit_input(&mut self, _: &UnitId) -> Result<(), ReservationDenied> {
-            unreachable!("the original graph codec has no unit input")
-        }
-
-        fn permit_allocation(&mut self, _: usize) -> Result<(), ReservationDenied> {
-            self.work(0)
-        }
-
-        fn construct_type_input(
-            &mut self,
-            _: &mut dyn FnMut(
-                &mut dyn DiagnosticPreparationBudget,
-            ) -> Result<ValueType, ReservationDenied>,
-        ) -> Result<ValueType, ReservationDenied> {
-            unreachable!("the original graph codec has no type constructor")
-        }
-
-        fn construct_node_input(
-            &mut self,
-            build: &mut dyn FnMut(
-                &mut dyn FnMut(usize) -> Result<(), ReservationDenied>,
-            )
-                -> Result<NodeKey, NodeKeyConstructionError<ReservationDenied>>,
-        ) -> Result<NodeKey, NodeKeyConstructionError<ReservationDenied>> {
-            let this = std::cell::RefCell::new(self);
-            build(&mut |requested| this.borrow_mut().permit_allocation(requested))
-        }
-    }
-    fn limits(work_units: u64) -> ScalarLimits {
-        ScalarLimits {
-            integer_bits: 64,
-            decimal_digits: 64,
-            scale_expansion: 64,
-            text_input_bytes: 1_000_000,
-            text_scalars: 1_000_000,
-            normalized_scalars: 1_000_000,
-            unit_edges: 1_000_000,
-            value_occurrences: 1_000_000,
-            work_units,
-            result_units: 1_000_000,
-            projection_bytes: 1_000_000,
-        }
-    }
     fn id(name: &str, tail: Vec<CheckedNodePathSegment>) -> CheckedNodeId {
         let mut path = vec![CheckedNodePathSegment::Name(Arc::from(name))];
         path.extend(tail);
@@ -1168,8 +1013,17 @@ mod tests {
         }
     }
 
+    fn node(name: &str, children: Vec<NodeKey>) -> NodeKey {
+        let (bounds, storage) = limits();
+        let mut path = vec![PathSegment::Text(name.to_owned())];
+        path.extend(children.into_iter().map(PathSegment::Node));
+        NodeKey::construct("paid-native-graph".to_owned(), path, 0, &bounds, &storage)
+            .expect("native expected identity")
+    }
+
     fn assert_index_memo_matches_scanner_across_shared_positive_and_empty_roots() {
         use CheckedNodePathSegment::{Dependency, Index, Node, Operand};
+        let (bounds, storage) = limits();
         let empty = Arc::new(id("empty", Vec::new()));
         let positive = Arc::new(id(
             "positive",
@@ -1199,7 +1053,14 @@ mod tests {
         ];
         let mut memo = HashSet::new();
         for (root, expected) in roots.iter().zip([vec![3, 1, 3, 1], vec![], vec![2, 3, 1]]) {
-            let original = indices(root, &mut UnmeteredKey).unwrap();
+            let original = indices(
+                root,
+                &mut BoundedKey {
+                    bounds: &bounds,
+                    storage: &storage,
+                },
+            )
+            .unwrap();
             assert_eq!(original, expected);
             assert_eq!(indices_with_empty_memo(root, &mut memo), original);
         }
@@ -1212,45 +1073,26 @@ mod tests {
     fn ordinary_index_memo_admits_forward_reference_with_original_resolved_key() {
         assert_index_memo_matches_scanner_across_shared_positive_and_empty_roots();
         use CheckedNodePathSegment::{Index, Node};
+        let (bounds, storage) = limits();
         let shared = Arc::new(id("shared", Vec::new()));
         let ids = [
             id("root", vec![Index(1), Node(shared.clone())]),
             id("later", vec![Node(shared)]),
         ];
-        let shared = NodeKey::new(
-            "paid-native-graph",
-            vec![PathSegment::Text("shared".into())],
-            0,
-        )
-        .unwrap();
-        let later = NodeKey::new(
-            "paid-native-graph",
-            vec![
-                PathSegment::Text("later".into()),
-                PathSegment::Node(shared.clone()),
-            ],
-            0,
-        )
-        .unwrap();
-        let root = NodeKey::new(
-            "paid-native-graph",
-            vec![
-                PathSegment::Text("root".into()),
-                PathSegment::Node(later.clone()),
-                PathSegment::Node(shared),
-            ],
-            0,
-        )
-        .unwrap();
-        let graph = WireGraph::new(ids.iter()).expect("ordinary forward index admits");
+        let shared = node("shared", Vec::new());
+        let later = node("later", vec![shared.clone()]);
+        let root = node("root", vec![later.clone(), shared]);
+        let graph =
+            WireGraph::new(ids.iter(), &bounds, &storage).expect("ordinary forward index admits");
         assert_eq!(graph.keys(), &[root.clone(), later]);
-        assert_eq!(graph.key(&ids[0]).unwrap(), root);
+        assert_eq!(graph.key(&ids[0], &bounds, &storage).unwrap(), root);
     }
 
     #[trace("FSpec-FR-322-AC-279", "FSpec-FR-322-AC-280")]
     #[test]
     fn ordinary_index_memo_preserves_first_cycle_range_and_index_free_validation() {
         use CheckedNodePathSegment::{Dependency, Index, Node, Operand};
+        let (bounds, storage) = limits();
         for (first, second, expected) in [
             (1, 9, WireIdError::Cycle { node: 0 }),
             (9, 1, WireIdError::IndexOutOfRange { index: 9, len: 2 }),
@@ -1259,7 +1101,7 @@ mod tests {
                 id("root", vec![Index(first), Index(second)]),
                 id("back", vec![Index(0)]),
             ];
-            match WireGraph::new(ids.iter()) {
+            match WireGraph::new(ids.iter(), &bounds, &storage) {
                 Ok(_) => panic!("ordinary graph must refuse"),
                 Err(error) => assert_eq!(error, expected),
             }
@@ -1282,7 +1124,7 @@ mod tests {
                 id("first", vec![Node(shared.clone())]),
                 id("second", vec![Node(shared)]),
             ];
-            match WireGraph::new(ids.iter()) {
+            match WireGraph::new(ids.iter(), &bounds, &storage) {
                 Ok(_) => panic!("ordinary graph must refuse"),
                 Err(error) => assert_eq!(error, expected),
             }
@@ -1290,7 +1132,7 @@ mod tests {
         let mut malformed = id("bad", Vec::new());
         malformed.package = "".into();
         assert!(
-            WireGraph::new([&malformed]).is_err(),
+            WireGraph::new([&malformed], &bounds, &storage).is_err(),
             "absence of indices is not native identity validity"
         );
     }
@@ -1298,36 +1140,23 @@ mod tests {
     #[trace("FR-226-AC-13", "FR-226-AC-16")]
     #[test]
     fn paid_original_graph_keeps_forward_operand_keys_and_last_index() {
+        let (bounds, storage) = limits();
         let ids = [
             id("root", vec![CheckedNodePathSegment::Operand(0)]),
             id("leaf", Vec::new()),
             id("leaf", Vec::new()),
         ];
         let rows = [vec![CheckedOperandEntry::Node(1)], Vec::new(), Vec::new()];
-        let ordinary = WireGraph::with_operand_rows(&ids, &rows).expect("original native graph");
-        let cancel = Cancel::new();
-        let owner = DiagnosticBudget::new(1_000_000, limits(10_000_000), &cancel);
-        let mut budget = Admission {
-            owner: &owner,
-            stopped: None,
-        };
-        let paid = WireGraph::try_with_operand_rows(ids.iter(), &rows, &mut budget)
-            .expect("paid same original constructor");
-        let leaf = NodeKey::new(
-            "paid-native-graph",
-            vec![PathSegment::Text("leaf".to_owned())],
-            0,
+        let ordinary =
+            WireGraph::with_operand_rows(&ids, &rows, &bounds, &storage).expect("original graph");
+        let paid = WireGraph::try_with_operand_rows(
+            ids.iter(),
+            &rows,
+            &mut CheckedNativeTraversalBudget::new(&bounds, &storage),
         )
-        .expect("native expected identity");
-        let root = NodeKey::new(
-            "paid-native-graph",
-            vec![
-                PathSegment::Text("root".to_owned()),
-                PathSegment::Node(leaf.clone()),
-            ],
-            0,
-        )
-        .expect("native expected operand identity");
+        .expect("paid same original constructor");
+        let leaf = node("leaf", Vec::new());
+        let root = node("root", vec![leaf.clone()]);
         assert_eq!(paid.keys(), &[root, leaf.clone(), leaf.clone()]);
         assert_eq!(paid.keys(), ordinary.keys());
         assert_eq!(
@@ -1336,392 +1165,18 @@ mod tests {
             "original duplicate-key index remains last graph position"
         );
         assert_eq!(
-            paid.key(&ids[0]).expect("original slot-form lookup"),
+            paid.key(&ids[0], &bounds, &storage)
+                .expect("original slot-form lookup"),
             paid.keys()[0]
         );
-        assert!(budget.stopped.is_none());
-        assert!(owner.usage().retained_bytes > 0);
-        assert_eq!(cancel.tripped(), None);
-    }
-
-    #[trace("FR-226-AC-13")]
-    #[test]
-    fn paid_wire_graph_insert_work_tracks_entries_in_both_orders() {
-        fn insertion_work(entries: usize, reverse: bool) -> (u64, GraphIndex) {
-            let cancel = Cancel::new();
-            let owner = DiagnosticBudget::new(1_000_000, limits(100_000_000), &cancel);
-            let mut budget = Admission {
-                owner: &owner,
-                stopped: None,
-            };
-            let keys = (0..entries)
-                .map(|at| {
-                    NodeKey::new(
-                        "paid-native-graph",
-                        vec![PathSegment::Text(format!("key-{at:04}"))],
-                        0,
-                    )
-                    .expect("fixed-size comparison key")
-                })
-                .collect::<Vec<_>>();
-            let mut provision = CallerKey {
-                budget: &mut budget,
-            };
-            let mut index = HashMap::new();
-            let mut ordered_index = Vec::new();
-            for position in 0..entries {
-                let at = if reverse {
-                    entries - position - 1
-                } else {
-                    position
-                };
-                let key = &keys[at];
-                provision
-                    .add_index(&mut index, &mut ordered_index, key, at as u64)
-                    .expect("sufficient comparison grant");
-            }
-            assert_eq!(ordered_index.len(), 0, "bucket map is the caller index");
-            assert_eq!(index.values().map(Vec::len).sum::<usize>(), entries);
-            (owner.usage().work_units, index)
-        }
-
-        let (sixteen, _) = insertion_work(16, false);
-        let (thirty_two, _) = insertion_work(32, false);
-        let (reverse_thirty_two, _) = insertion_work(32, true);
-        assert!(sixteen > 0);
-        assert!(thirty_two > sixteen);
-        assert!(
-            thirty_two < sixteen * 3,
-            "doubling entries should have proportional work, not quadratic movement: 16={sixteen}, 32={thirty_two}"
-        );
-        assert_eq!(
-            reverse_thirty_two, thirty_two,
-            "reverse insertion performs no ordered-Vec shifts"
-        );
-    }
-
-    #[trace("FR-226-AC-13")]
-    #[test]
-    fn paid_wire_graph_funded_key_comparison_stops_before_unpaid_work() {
-        fn compare(
-            work_limit: u64,
-            cancelled: bool,
-        ) -> (
-            Result<Ordering, WireGraphPreparationError>,
-            Option<BudgetStop>,
-            fsl_foundation::budget::DiagnosticUsage,
-        ) {
-            let cancel = Cancel::new();
-            if cancelled {
-                cancel.cancel(CancelCause::Deadline);
-            }
-            let owner = DiagnosticBudget::new(1_000_000, limits(work_limit), &cancel);
-            let mut budget = Admission {
-                owner: &owner,
-                stopped: None,
-            };
-            let left = NodeKey::new(
-                "paid-native-graph",
-                vec![PathSegment::Text("shared-prefix-left".to_owned())],
-                0,
-            )
-            .expect("valid left key");
-            let right = NodeKey::new(
-                "paid-native-graph",
-                vec![PathSegment::Text("shared-prefix-right".to_owned())],
-                0,
-            )
-            .expect("valid right key");
-            let result = CallerKey {
-                budget: &mut budget,
-            }
-            .compare_keys(&left, &right);
-            let stopped = budget.stopped.clone();
-            drop(budget);
-            (result, stopped, owner.usage())
-        }
-
-        let (funded, funded_stop, measured) = compare(100_000, false);
-        assert!(matches!(funded, Ok(Ordering::Less)));
-        assert_eq!(funded_stop, None);
-        assert!(measured.work_units > 1);
-
-        let (one_short, short_stop, short_usage) = compare(measured.work_units - 1, false);
-        assert!(matches!(one_short, Err(WireGraphPreparationError::Denied)));
-        assert!(matches!(short_stop, Some(BudgetStop::Accounting(_))));
-        assert!(short_usage.work_units <= measured.work_units - 1);
-
-        let key = NodeKey::new(
-            "paid-native-graph",
-            vec![PathSegment::Text("s".repeat(128))],
-            0,
-        )
-        .expect("valid duplicate key");
-        let equal_compare_work = {
-            let cancel = Cancel::new();
-            let owner = DiagnosticBudget::new(1_000_000, limits(100_000), &cancel);
-            let mut budget = Admission {
-                owner: &owner,
-                stopped: None,
-            };
-            let comparison = CallerKey {
-                budget: &mut budget,
-            }
-            .compare_keys(&key, &key)
-            .expect("funded duplicate comparison");
-            assert_eq!(comparison, Ordering::Equal);
-            owner.usage().work_units
-        };
-        let cancel = Cancel::new();
-        // The insertion spends one work unit on its index entry before the
-        // comparator. This leaves the comparator exactly one unit short.
-        let owner = DiagnosticBudget::new(1_000_000, limits(equal_compare_work), &cancel);
-        let mut budget = Admission {
-            owner: &owner,
-            stopped: None,
-        };
-        let mut index = GraphIndex::from([(graph_index_hash(&key), vec![(key.clone(), 7)])]);
-        let mut provision = CallerKey {
-            budget: &mut budget,
-        };
-        let error = provision.add_index(&mut index, &mut Vec::new(), &key, 9);
-        assert!(matches!(error, Err(WireGraphPreparationError::Denied)));
-        drop(provision);
-        assert!(matches!(budget.stopped, Some(BudgetStop::Accounting(_))));
-        assert_eq!(index[&graph_index_hash(&key)][0].1, 7);
-        drop(budget);
-        assert!(owner.usage().work_units <= equal_compare_work);
-
-        let (cancelled, cancel_stop, cancel_usage) = compare(100_000, true);
-        assert!(matches!(cancelled, Err(WireGraphPreparationError::Denied)));
-        assert_eq!(
-            cancel_stop,
-            Some(BudgetStop::Cancelled(CancelCause::Deadline))
-        );
-        assert_eq!(cancel_usage.work_units, 0);
-    }
-
-    type PaidFixtureOutcome = (
-        Option<Vec<NodeKey>>,
-        Option<BudgetStop>,
-        fsl_foundation::budget::DiagnosticUsage,
-        Option<CancelCause>,
-    );
-
-    /// Bypass the public paid dispatch and explicitly select its original scanner.
-    /// The empty-row fixture needs only the owner's copy/container protocol;
-    /// it has no slot-bearing ID and needs no slot-index state machine.
-    fn original_scanner_fixture_reference(
-        ids: &[CheckedNodeId],
-        empty_rows: bool,
-        budget: &mut Admission<'_>,
-    ) -> Result<WireGraph, WireGraphPreparationError> {
-        let mut provision = CallerKey { budget };
-        if !empty_rows {
-            return build_with_indices(ids.iter(), &mut provision, indices);
-        }
-        let mut borrowed = Vec::new();
-        for id in ids {
-            provision.work()?;
-            provision.room(&mut borrowed)?;
-            borrowed.push(id);
-        }
-        let mut copied = Vec::new();
-        for id in borrowed {
-            provision.work()?;
-            let mut copy = provision.copy_id(id)?;
-            resolve_slots_using(&mut copy, &[], &mut provision)?;
-            provision.room(&mut copied)?;
-            copied.push(copy);
-        }
-        let mut graph = build_with_indices(copied.iter(), &mut provision, indices)?;
-        for _ in ids {
-            let row = provision.copy_row(&[])?;
-            provision.room(&mut graph.rows)?;
-            graph.rows.push(row);
-        }
-        graph.slots = SlotIndex::Caller(Vec::new());
-        for id in ids {
-            for _ in &id.path {
-                provision.work()?;
-            }
-        }
-        Ok(graph)
-    }
-
-    fn run_paid_shared_fixture(
-        ids: &[CheckedNodeId],
-        reference: bool,
-        empty_rows: bool,
-        bytes: u64,
-        work: u64,
-        cancelled: bool,
-    ) -> PaidFixtureOutcome {
-        let cancel = Cancel::new();
-        if cancelled {
-            cancel.cancel(CancelCause::Deadline);
-        }
-        let owner = DiagnosticBudget::new(bytes, limits(work), &cancel);
-        let mut budget = Admission {
-            owner: &owner,
-            stopped: None,
-        };
-        let result = if reference {
-            original_scanner_fixture_reference(ids, empty_rows, &mut budget)
-        } else if empty_rows {
-            let rows = vec![Vec::new(); ids.len()];
-            WireGraph::try_with_operand_rows(ids.iter(), &rows, &mut budget)
-        } else {
-            WireGraph::try_new_with(ids.iter(), &mut budget)
-        };
-        let keys = match result {
-            Ok(graph) => Some(graph.keys().to_vec()),
-            Err(WireGraphPreparationError::Denied) => None,
-            Err(error) => panic!("the finite paid fixture has no structural refusal: {error:?}"),
-        };
-        assert_eq!(cancel.cause(), cancelled.then_some(CancelCause::Deadline));
-        (keys, budget.stopped, owner.usage(), cancel.tripped())
-    }
-
-    fn assert_original_scanner_schedule_for_paid_fixture(empty_rows: bool) {
-        let shared = Arc::new(id(
-            "shared",
-            vec![CheckedNodePathSegment::Node(Arc::new(id(
-                "leaf",
-                Vec::new(),
-            )))],
-        ));
-        let ids = [
-            id("a", vec![CheckedNodePathSegment::Node(shared.clone())]),
-            id("b", vec![CheckedNodePathSegment::Node(shared)]),
-        ];
-        let run = |reference, bytes, work, cancelled| {
-            run_paid_shared_fixture(&ids, reference, empty_rows, bytes, work, cancelled)
-        };
-        use fsl_foundation::budget::DiagnosticUsage;
-        let reference = run(true, 1_000_000, 10_000_000, false);
-        assert!(reference.0.is_some());
-        assert_eq!(reference.1, None);
-        let exact = reference.2;
-        assert!(exact.work_units > 0 && exact.retained_bytes > 0);
-        eprintln!("original-scanner reference empty_rows={empty_rows}: {exact:?}");
-        for (bytes, work) in [
-            (exact.retained_bytes, exact.work_units),
-            (exact.retained_bytes + 1, exact.work_units),
-            (exact.retained_bytes, exact.work_units + 1),
-        ] {
-            let expected = run(true, bytes, work, false);
-            assert_eq!(expected, reference);
-            assert_eq!(run(false, bytes, work, false), expected);
-        }
-        for bytes in [0, exact.retained_bytes - 1] {
-            let expected = run(true, bytes, 10_000_000, false);
-            assert!(expected.0.is_none());
-            assert!(matches!(&expected.1, Some(BudgetStop::Limit(_))));
-            assert_eq!(run(false, bytes, 10_000_000, false), expected);
-        }
-        for work in [0, exact.work_units - 1] {
-            let expected = run(true, 1_000_000, work, false);
-            assert!(expected.0.is_none());
-            assert!(matches!(&expected.1, Some(BudgetStop::Accounting(_))));
-            assert_eq!(run(false, 1_000_000, work, false), expected);
-        }
-        let cancelled = run(true, 1_000_000, 10_000_000, true);
-        assert_eq!(cancelled.0, None);
-        assert_eq!(
-            cancelled.1,
-            Some(BudgetStop::Cancelled(CancelCause::Deadline))
-        );
-        assert_eq!(
-            cancelled.2,
-            DiagnosticUsage {
-                work_units: 0,
-                retained_bytes: 0
-            }
-        );
-        // DiagnosticBudget forwards the request cause to its own meter.
-        assert_eq!(cancelled.3, None);
-        assert_eq!(run(false, 1_000_000, 10_000_000, true), cancelled);
-    }
-
-    #[trace("FR-226-AC-13")]
-    #[test]
-    fn paid_shared_index_free_subtree_keeps_frozen_charge_schedule() {
-        assert_original_scanner_schedule_for_paid_fixture(false);
-    }
-
-    #[trace("FR-226-AC-13")]
-    #[test]
-    fn paid_empty_rows_keep_original_scanner_charge_schedule() {
-        assert_original_scanner_schedule_for_paid_fixture(true);
-    }
-
-    #[trace("FR-226-AC-13")]
-    #[test]
-    fn paid_original_graph_has_exact_storage_work_and_original_cancel_stops() {
-        let ids = [
-            id("root", vec![CheckedNodePathSegment::Index(1)]),
-            id("leaf", Vec::new()),
-        ];
-        let run = |bytes, work| {
-            let cancel = Cancel::new();
-            let owner = DiagnosticBudget::new(bytes, limits(work), &cancel);
-            let mut budget = Admission {
-                owner: &owner,
-                stopped: None,
-            };
-            let result = WireGraph::try_new_with(ids.iter(), &mut budget);
-            (result, budget.stopped, owner.usage(), cancel.tripped())
-        };
-        let (result, stopped, measured, _) = run(1_000_000, 10_000_000);
-        assert!(result.is_ok());
-        assert!(stopped.is_none());
-        for bound in [0, measured.retained_bytes - 1] {
-            let (result, stopped, used, cancel) = run(bound, 10_000_000);
-            assert!(matches!(result, Err(WireGraphPreparationError::Denied)));
-            assert!(matches!(stopped, Some(BudgetStop::Limit(_))));
-            assert!(used.retained_bytes <= bound);
-            assert_eq!(cancel, None);
-        }
-        for bound in [measured.retained_bytes, measured.retained_bytes + 1] {
-            let (result, stopped, used, _) = run(bound, measured.work_units);
-            assert!(result.is_ok());
-            assert!(stopped.is_none());
-            assert_eq!(used, measured);
-        }
-        let (result, stopped, used, _) = run(1_000_000, measured.work_units - 1);
-        assert!(matches!(result, Err(WireGraphPreparationError::Denied)));
-        assert!(matches!(stopped, Some(BudgetStop::Accounting(_))));
-        assert!(used.work_units < measured.work_units);
-        let cancel = Cancel::new();
-        cancel.cancel(CancelCause::Deadline);
-        let owner = DiagnosticBudget::new(1_000_000, limits(10_000_000), &cancel);
-        let mut budget = Admission {
-            owner: &owner,
-            stopped: None,
-        };
-        assert!(matches!(
-            WireGraph::try_new_with(ids.iter(), &mut budget),
-            Err(WireGraphPreparationError::Denied)
-        ));
-        assert!(matches!(
-            budget.stopped,
-            Some(BudgetStop::Cancelled(CancelCause::Deadline))
-        ));
-        assert_eq!(owner.usage().retained_bytes, 0);
-        assert_eq!(owner.usage().work_units, 0);
     }
 
     #[trace("FR-226-AC-16")]
     #[test]
     fn paid_original_graph_preserves_cycle_slot_and_deep_ambiguity_refusals() {
+        let (bounds, storage) = limits();
+        let mut budget = CheckedNativeTraversalBudget::new(&bounds, &storage);
         let cyclic = [id("cycle", vec![CheckedNodePathSegment::Index(0)])];
-        let cancel = Cancel::new();
-        let owner = DiagnosticBudget::new(10_000_000, limits(100_000_000), &cancel);
-        let mut budget = Admission {
-            owner: &owner,
-            stopped: None,
-        };
         assert!(matches!(
             WireGraph::try_new_with(cyclic.iter(), &mut budget),
             Err(WireGraphPreparationError::Wire(WireIdError::Cycle {
@@ -1779,116 +1234,73 @@ mod tests {
                 slot: 0
             }))
         ));
-        assert!(
-            budget.stopped.is_none(),
-            "structural refusals are not fabricated budget denials"
-        );
     }
-    #[trace("FR-226-AC-13", "FR-226-AC-16")]
+
+    #[trace("FR-226-AC-13")]
     #[test]
-    fn native_deep_slot_disambiguation_keeps_the_original_refusal_at_exact_bounds() {
-        let nested = || {
-            let mut current = id("nested", Vec::new());
-            for _ in 0..96 {
-                current = id(
-                    "nested",
-                    vec![CheckedNodePathSegment::Node(Arc::new(current))],
-                );
-            }
-            current
-        };
+    fn paid_original_graph_observes_a_pre_cancelled_handle() {
+        let ids = [id("leaf", Vec::new())];
+        let (bounds, storage) =
+            crate::wire_id::test_limits::limits_cancelled(filament_exact::CancelCause::Deadline);
+        let result = WireGraph::try_new_with(
+            ids.iter(),
+            &mut CheckedNativeTraversalBudget::new(&bounds, &storage),
+        );
+        assert!(matches!(
+            result,
+            Err(WireGraphPreparationError::Stopped(
+                filament_exact::Stop::Cancelled {
+                    cause: filament_exact::CancelCause::Deadline
+                }
+            ))
+        ));
+    }
+
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn paid_original_graph_stops_on_a_small_storage_budget() {
         let ids = [
-            id(
-                "slot",
-                vec![
-                    CheckedNodePathSegment::Node(Arc::new(nested())),
-                    CheckedNodePathSegment::Operand(0),
-                ],
-            ),
-            id(
-                "slot",
-                vec![
-                    CheckedNodePathSegment::Node(Arc::new(nested())),
-                    CheckedNodePathSegment::Operand(0),
-                ],
-            ),
+            id("root", vec![CheckedNodePathSegment::Index(1)]),
             id("leaf", Vec::new()),
         ];
-        let rows = [
-            vec![CheckedOperandEntry::Node(2)],
-            vec![CheckedOperandEntry::Node(2)],
-            Vec::new(),
-        ];
-        let run = |retained, work| {
-            let cancel = Cancel::new();
-            let _counting = cancel.count_charges();
-            let owner = DiagnosticBudget::new(retained, limits(work), &cancel);
-            let mut budget = Admission {
-                owner: &owner,
-                stopped: None,
-            };
-            let result = (|| {
-                let graph = WireGraph::try_with_operand_rows(ids.iter(), &rows, &mut budget)?;
-                match graph.try_key_with(&ids[0], &mut budget) {
-                    Err(WireGraphPreparationError::Wire(WireIdError::OperandSlot { slot: 0 })) => {
-                        Ok(())
-                    }
-                    Err(original) => Err(original),
-                    Ok(_) => panic!("equal raw slot forms from different holders remain ambiguous"),
+        let (bounds, funded) = limits();
+        WireGraph::try_new_with(
+            ids.iter(),
+            &mut CheckedNativeTraversalBudget::new(&bounds, &funded),
+        )
+        .expect("a funded owner builds the graph");
+        let empty = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
+        let result = WireGraph::try_new_with(
+            ids.iter(),
+            &mut CheckedNativeTraversalBudget::new(&bounds, &empty),
+        );
+        assert!(matches!(
+            result,
+            Err(WireGraphPreparationError::Stopped(
+                filament_exact::Stop::Physical(_)
+            ))
+        ));
+        assert_eq!(empty.live(), 0);
+    }
+
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn paid_wire_graph_key_comparison_stops_before_the_index_changes() {
+        let key = node("duplicate", Vec::new());
+        let (bounds, storage) =
+            crate::wire_id::test_limits::limits_cancelled(filament_exact::CancelCause::Deadline);
+        let budget = CheckedNativeTraversalBudget::new(&bounds, &storage);
+        let mut index = GraphIndex::from([(graph_index_hash(&key), vec![(key.clone(), 7)])]);
+        let result = CallerKey::of(&budget)
+            .and_then(|mut provision| provision.add_index(&mut index, &mut Vec::new(), &key, 9));
+        assert!(matches!(
+            result,
+            Err(WireGraphPreparationError::Stopped(
+                filament_exact::Stop::Cancelled {
+                    cause: filament_exact::CancelCause::Deadline
                 }
-            })();
-            assert_eq!(cancel.charges(), 0);
-            (result, owner.usage(), budget.stopped)
-        };
-        let (result, measured, stopped) = run(10_000_000, 100_000_000);
-        result.expect("the original typed ambiguity was preserved after paid inspection");
-        assert!(stopped.is_none());
-        assert!(measured.retained_bytes > 0);
-        assert!(measured.work_units > 0);
-        for retained in [
-            0,
-            measured.retained_bytes - 1,
-            measured.retained_bytes,
-            measured.retained_bytes + 1,
-        ] {
-            let (result, used, stopped) = run(retained, 100_000_000);
-            if retained < measured.retained_bytes {
-                assert!(matches!(result, Err(WireGraphPreparationError::Denied)));
-                let Some(BudgetStop::Limit(original)) = stopped else {
-                    panic!("original retention stop");
-                };
-                assert_eq!(
-                    original.setting(),
-                    fsl_foundation::Setting::AnalysisRetainedBytes
-                );
-                assert_eq!(original.configured_bound(), retained);
-                assert!(used.retained_bytes <= retained);
-            } else {
-                result.expect("exact retained prefix reaches the same native ambiguity");
-                assert!(stopped.is_none());
-                assert_eq!(used, measured);
-            }
-        }
-        for work in [
-            0,
-            measured.work_units - 1,
-            measured.work_units,
-            measured.work_units + 1,
-        ] {
-            let (result, used, stopped) = run(10_000_000, work);
-            if work < measured.work_units {
-                assert!(matches!(result, Err(WireGraphPreparationError::Denied)));
-                let Some(BudgetStop::Accounting(original)) = stopped else {
-                    panic!("original work stop");
-                };
-                assert_eq!(original.limit_kind, filament_exact::LimitKind::WorkUnits);
-                assert_eq!(original.limit, work);
-                assert!(used.work_units <= work);
-            } else {
-                result.expect("exact work prefix reaches the same native ambiguity");
-                assert!(stopped.is_none());
-                assert_eq!(used, measured);
-            }
-        }
+            ))
+        ));
+        assert_eq!(index[&graph_index_hash(&key)], [(key.clone(), 7)]);
     }
 }

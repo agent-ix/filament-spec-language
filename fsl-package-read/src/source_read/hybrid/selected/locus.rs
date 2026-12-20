@@ -307,7 +307,7 @@ impl Reader<'_, '_> {
         root: &CheckedTerm,
         owner: ClaimUse<'_>,
     ) -> Result<(), HybridReadError> {
-        let native = shape(self.native)?;
+        let native = shape(self.prepared())?;
         let rows = self.native_result(native.apply(|input| {
             use crate::bare_term::ImportedClauseFailure;
             use crate::occurrence_source::{OccurrenceSourceRefusal, UseSourceRefusal};
@@ -470,7 +470,7 @@ impl Reader<'_, '_> {
         &self,
         region: &CheckedSourceRegion,
     ) -> Result<CheckedSourceRegion, HybridReadError> {
-        let Some(native) = self.native else {
+        let Some(native) = self.prepared() else {
             return Ok(region.clone());
         };
         let authority = self

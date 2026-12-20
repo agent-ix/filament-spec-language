@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Membership proofs for explicit numeric narrowing, separate from classification.
-use super::{Definedness, End, Facts, Interval};
+use super::{Definedness, End, Facts, Interval, Stop};
+use crate::check::exact_ops::Exact;
 use crate::check::numeric_conversion::{classify, Class};
 use crate::check::refusal::{Obligation, OperandText, SemanticCheckRefusal};
 use filament_checked::node::{CheckedLiteral, NodeKind};
 use filament_checked::CheckedNode;
 use filament_exact::{
-    ArithmeticOperator, DecimalType, Integer, IntegerInterval, NonZeroInteger, RationalDomain,
-    RoundingMode, Value, ValueType,
+    ArithmeticOperator, DecimalType, DivisionProfile, Integer, RationalDomain, RoundingMode, Value,
+    ValueType,
 };
 use filament_semantic_value::declaration::admits_equality_conversion;
 use filament_semantic_value::quantity::{UnitScope, UnitTable};
@@ -16,12 +17,16 @@ use std::marker::PhantomData;
 
 impl Definedness<'_> {
     pub(super) fn numeric_literal(&self, mut node: CheckedNode<'_>) -> Option<Value> {
+        let copy = |value: &Value| {
+            self.latch
+                .ok(value.checked_copy(self.exact.bounds(), self.exact.storage()))
+        };
         loop {
             match node.kind() {
                 NodeKind::Literal(CheckedLiteral(
                     value @ (Value::Integer(_) | Value::Rational(_) | Value::Decimal(_)),
-                )) => return Some(value.clone()),
-                NodeKind::Local(slot) => return self.numeric_literals.get(slot).cloned(),
+                )) => return copy(value),
+                NodeKind::Local(slot) => return self.numeric_literals.get(slot).and_then(copy),
                 NodeKind::ConvertScalar(_, operand) => node = node.at(*operand),
                 NodeKind::Coerce(operand, _) => node = node.at(*operand),
                 _ => return None,
@@ -35,8 +40,9 @@ impl Definedness<'_> {
         operand: CheckedNode<'_>,
         facts: &Facts,
     ) -> Result<(), SemanticCheckRefusal> {
+        let exact = self.exact;
         if !matches!(
-            classify(operand.value_type(), node.value_type()),
+            Self::completed(node, classify(operand.value_type(), node.value_type(), exact))?,
             Some(Class::RangeNarrowing | Class::RationalNarrowing)
         ) {
             return Ok(());
@@ -44,10 +50,11 @@ impl Definedness<'_> {
         // An integer guard refines the value interval, never the conversion class.
         let interval = self.interval(operand, facts);
         let proved = match (&interval.lower, &interval.upper) {
-            (End::Finite(lower), End::Finite(upper)) => {
-                IntegerInterval::new(lower.clone(), upper.clone())
-                    .ok()
-                    .map(ValueType::Int)
+            (End::Finite(lower), End::Finite(upper)) if lower <= upper => {
+                let domain = exact
+                    .copy(lower)
+                    .and_then(|lower| exact.interval(lower, exact.copy(upper)?));
+                Some(ValueType::Int(Self::completed(node, domain)?))
             }
             _ => None,
         };
@@ -57,14 +64,21 @@ impl Definedness<'_> {
         if let (Some(Value::Decimal(value)), ValueType::Rational(target)) =
             (&literal, node.value_type())
         {
-            if target.contains(&value.representation().to_rational()) {
+            let held = value
+                .representation()
+                .to_rational(exact.bounds(), exact.storage())
+                .and_then(|value| exact.contains_rational(target, &value));
+            if Self::completed(node, held)? {
                 return Ok(());
             }
         }
         if let (Some(Value::Decimal(value)), ValueType::Decimal(target)) =
             (&literal, node.value_type())
         {
-            if target.contains(value) {
+            if Self::completed(
+                node,
+                target.try_contains(value, exact.bounds(), exact.storage()),
+            )? {
                 return Ok(());
             }
         }
@@ -72,141 +86,170 @@ impl Definedness<'_> {
         // the declared ranges of its typed operands under exact interval
         // arithmetic, never by the type the sum is written at.
         if let ValueType::Decimal(target) = node.value_type() {
-            if DecimalBounds::of(operand).is_some_and(|bounds| bounds.within(target)) {
+            let within = DecimalBounds::of(operand, exact).and_then(|bounds| match bounds {
+                Some(bounds) => bounds.within(target, exact),
+                None => Ok(false),
+            });
+            if Self::completed(node, within)? {
                 return Ok(());
             }
         }
-        let literal_type = literal.and_then(|value| match value {
-            Value::Integer(value) => IntegerInterval::new(value.clone(), value)
-                .ok()
-                .map(ValueType::Int),
-            Value::Rational(value) => {
-                let numerator =
-                    IntegerInterval::new(value.numerator().clone(), value.numerator().clone())
-                        .ok()?;
-                let denominator =
-                    IntegerInterval::new(value.denominator().clone(), value.denominator().clone())
-                        .ok()?;
-                RationalDomain::new(numerator, denominator)
-                    .ok()
-                    .map(ValueType::Rational)
-            }
-            Value::Decimal(value) => {
-                let value = value.normalized();
-                if value.scale() == 0 {
-                    return IntegerInterval::new(
-                        value.coefficient().clone(),
-                        value.coefficient().clone(),
-                    )
-                    .ok()
-                    .map(ValueType::Int);
-                }
-                DecimalType::new(
-                    value.coefficient().clone(),
-                    value.coefficient().clone(),
-                    u64::from(value.scale()),
-                    u64::from(value.scale()),
-                    filament_exact::RoundingMode::Exact,
-                )
-                .ok()
-                .map(ValueType::Decimal)
-            }
-            _ => None,
-        });
+        let literal_type = match literal {
+            Some(value) => Self::completed(node, literal_type(value, exact))?,
+            None => None,
+        };
         let units = UnitTable::default();
         let units = UnitScope::new(&units);
-        if literal_type
-            .or(proved)
-            .as_ref()
-            .is_some_and(|source| admits_equality_conversion(source, node.value_type(), &units))
-        {
-            return Ok(());
+        if let Some(source) = literal_type.or(proved) {
+            let admitted = admits_equality_conversion(
+                &source,
+                node.value_type(),
+                &units,
+                exact.bounds(),
+                exact.storage(),
+            );
+            if Self::completed(node, admitted)? {
+                return Ok(());
+            }
         }
         if matches!(node.value_type(), ValueType::Rational(_)) {
             return Err(Self::refuse(node, Obligation::RationalRange));
         }
         let required = match node.value_type() {
-            ValueType::Int(target) => Interval::of_domain(target),
-            ValueType::Decimal(target) => decimal_hull(target),
-            _ => Interval::unbounded(),
+            ValueType::Int(target) => Interval::of_domain(target, exact),
+            ValueType::Decimal(target) => decimal_hull(target, exact),
+            _ => Ok(Interval::unbounded()),
         };
+        let required = Self::completed(node, required)?;
         Err(Self::refuse(
             node,
             Obligation::Range {
-                required: Box::new(required.proved()),
-                proved: Box::new(interval.proved()),
+                required: Box::new(Self::completed(node, required.proved(exact))?),
+                proved: Box::new(Self::completed(node, interval.proved(exact))?),
                 operand: OperandText::default(),
             },
         ))
     }
 }
 
+/// The point type of a numeric literal: an integer or a whole decimal is an
+/// `Int` point, a rational its point domain, any other decimal the point
+/// `Decimal` type at its normalized scale.
+fn literal_type(value: Value, exact: Exact<'_>) -> Result<Option<ValueType>, Stop> {
+    let point = |end: &Integer| exact.interval(exact.copy(end)?, exact.copy(end)?);
+    Ok(match value {
+        Value::Integer(value) => Some(ValueType::Int(point(&value)?)),
+        Value::Rational(value) => Some(ValueType::Rational(RationalDomain::construct(
+            point(value.numerator())?,
+            point(value.denominator())?,
+            exact.bounds(),
+            exact.storage(),
+        )?)),
+        Value::Decimal(value) => {
+            let value = value.normalized();
+            if value.scale() == 0 {
+                return Ok(Some(ValueType::Int(point(value.coefficient())?)));
+            }
+            DecimalType::from_bounds(
+                exact.copy(value.coefficient())?,
+                exact.copy(value.coefficient())?,
+                u64::from(value.scale()),
+                u64::from(value.scale()),
+                RoundingMode::Exact,
+                exact.bounds(),
+                exact.storage(),
+            )?
+            .ok()
+            .map(ValueType::Decimal)
+        }
+        _ => None,
+    })
+}
+
+/// `value / 10^scale` rounded toward negative infinity.
+fn floor_shifted(value: &Integer, scale: u32, exact: Exact<'_>) -> Result<Integer, Stop> {
+    let power = Integer::power_of_ten(u64::from(scale), exact.bounds(), exact.storage())?;
+    exact.quotient(DivisionProfile::Floor, value, &power)
+}
+
+/// `value / 10^scale` rounded toward positive infinity.
+fn ceiling_shifted(value: &Integer, scale: u32, exact: Exact<'_>) -> Result<Integer, Stop> {
+    exact.neg(&floor_shifted(&exact.neg(value)?, scale, exact)?)
+}
+
 /// The integer interval spanning every value a `Decimal` target admits: its
 /// coefficient bounds read at the smallest and the largest membership scale,
 /// rounded outward.
-fn decimal_hull(target: &DecimalType) -> Interval {
-    let at = |scale: u32| {
-        let power = Integer::power_of_ten(u64::from(scale));
-        let divisor = NonZeroInteger::try_from(&power).ok()?;
-        let lower = target.lower().div_mod_floor(divisor).0;
-        let upper = target.upper().neg().div_mod_floor(divisor).0.neg();
-        Some((lower, upper))
+fn decimal_hull(target: &DecimalType, exact: Exact<'_>) -> Result<Interval, Stop> {
+    let at = |scale: u32| -> Result<(Integer, Integer), Stop> {
+        Ok((
+            floor_shifted(target.lower(), scale, exact)?,
+            ceiling_shifted(target.upper(), scale, exact)?,
+        ))
     };
-    match (at(target.min_scale()), at(target.max_scale())) {
-        (Some((low_a, high_a)), Some((low_b, high_b))) => Interval {
-            lower: End::Finite(low_a.min(low_b)),
-            upper: End::Finite(high_a.max(high_b)),
-        },
-        _ => Interval::unbounded(),
-    }
+    let (low_a, high_a) = at(target.min_scale())?;
+    let (low_b, high_b) = at(target.max_scale())?;
+    Ok(Interval {
+        lower: End::Finite(low_a.min(low_b)),
+        upper: End::Finite(high_a.max(high_b)),
+    })
 }
 
 /// An exact decimal value `numerator / 10^scale`, the endpoint of a
 /// [`DecimalBounds`] interval.
-#[derive(Clone)]
 struct Scaled {
     numerator: Integer,
     scale: u32,
 }
 
 impl Scaled {
+    fn copy(&self, exact: Exact<'_>) -> Result<Self, Stop> {
+        Ok(Self {
+            numerator: exact.copy(&self.numerator)?,
+            scale: self.scale,
+        })
+    }
+
     /// This value and `other` over their larger common scale.
-    fn aligned(&self, other: &Self) -> (Integer, Integer, u32) {
+    fn aligned(&self, other: &Self, exact: Exact<'_>) -> Result<(Integer, Integer, u32), Stop> {
         let scale = self.scale.max(other.scale);
         let lift = |value: &Self| {
-            value
-                .numerator
-                .mul(&Integer::power_of_ten(u64::from(scale - value.scale)))
+            let power = Integer::power_of_ten(
+                u64::from(scale - value.scale),
+                exact.bounds(),
+                exact.storage(),
+            )?;
+            exact.mul(&value.numerator, &power)
         };
-        (lift(self), lift(other), scale)
+        Ok((lift(self)?, lift(other)?, scale))
     }
 
-    fn add(&self, other: &Self) -> Self {
-        let (a, b, scale) = self.aligned(other);
-        Self {
-            numerator: a.add(&b),
+    fn add(&self, other: &Self, exact: Exact<'_>) -> Result<Self, Stop> {
+        let (a, b, scale) = self.aligned(other, exact)?;
+        Ok(Self {
+            numerator: exact.add(&a, &b)?,
             scale,
-        }
+        })
     }
 
-    fn sub(&self, other: &Self) -> Self {
-        let (a, b, scale) = self.aligned(other);
-        Self {
-            numerator: a.sub(&b),
+    fn sub(&self, other: &Self, exact: Exact<'_>) -> Result<Self, Stop> {
+        let (a, b, scale) = self.aligned(other, exact)?;
+        Ok(Self {
+            numerator: exact.sub(&a, &b)?,
             scale,
-        }
+        })
     }
 
-    fn mul(&self, other: &Self) -> Self {
-        Self {
-            numerator: self.numerator.mul(&other.numerator),
+    fn mul(&self, other: &Self, exact: Exact<'_>) -> Result<Self, Stop> {
+        Ok(Self {
+            numerator: exact.mul(&self.numerator, &other.numerator)?,
             scale: self.scale.saturating_add(other.scale),
-        }
+        })
     }
 
-    fn at_least(&self, other: &Self) -> bool {
-        let (a, b, _) = self.aligned(other);
-        a >= b
+    fn at_least(&self, other: &Self, exact: Exact<'_>) -> Result<bool, Stop> {
+        let (a, b, _) = self.aligned(other, exact)?;
+        Ok(a >= b)
     }
 }
 
@@ -219,27 +262,87 @@ struct DecimalBounds {
 }
 
 impl DecimalBounds {
-    fn of(node: CheckedNode<'_>) -> Option<Self> {
-        fold(&mut BoundsWalk(PhantomData), node).ok()
+    /// The bounds of `node`, or `None` when it has no exact interval.
+    fn of(node: CheckedNode<'_>, exact: Exact<'_>) -> Result<Option<Self>, Stop> {
+        let mut walk = BoundsWalk {
+            exact,
+            nodes: PhantomData,
+        };
+        match fold(&mut walk, node) {
+            Ok(bounds) => Ok(Some(bounds)),
+            Err(None) => Ok(None),
+            Err(Some(stop)) => Err(stop),
+        }
+    }
+
+    /// The point interval of a decimal literal's authored value.
+    fn point(value: &filament_exact::Decimal, exact: Exact<'_>) -> Result<Self, Stop> {
+        let point = Scaled {
+            numerator: exact.copy(value.representation().coefficient())?,
+            scale: value.representation().scale(),
+        };
+        Ok(Self {
+            lower: point.copy(exact)?,
+            upper: point,
+        })
+    }
+
+    /// The interval of `operator` over `left` and `right`, or `None` for a
+    /// quotient, which has no exact decimal interval.
+    fn combine(
+        operator: ArithmeticOperator,
+        left: &Self,
+        right: &Self,
+        exact: Exact<'_>,
+    ) -> Result<Option<Self>, Stop> {
+        Ok(Some(match operator {
+            ArithmeticOperator::Add => Self {
+                lower: left.lower.add(&right.lower, exact)?,
+                upper: left.upper.add(&right.upper, exact)?,
+            },
+            ArithmeticOperator::Subtract => Self {
+                lower: left.lower.sub(&right.upper, exact)?,
+                upper: left.upper.sub(&right.lower, exact)?,
+            },
+            ArithmeticOperator::Multiply => {
+                let [first, second, third, fourth] = [
+                    left.lower.mul(&right.lower, exact)?,
+                    left.lower.mul(&right.upper, exact)?,
+                    left.upper.mul(&right.lower, exact)?,
+                    left.upper.mul(&right.upper, exact)?,
+                ];
+                let mut lower = first.copy(exact)?;
+                let mut upper = first;
+                for corner in [second, third, fourth] {
+                    if lower.at_least(&corner, exact)? {
+                        lower = corner.copy(exact)?;
+                    }
+                    if corner.at_least(&upper, exact)? {
+                        upper = corner;
+                    }
+                }
+                Self { lower, upper }
+            }
+            ArithmeticOperator::Divide => return Ok(None),
+        }))
     }
 
     /// These bounds with the lower rounded down and the upper rounded up onto
     /// the grid of multiples of `10^-scale`.
-    fn rounded_outward(self, scale: u32) -> Option<Self> {
-        let onto_grid = |value: Scaled, up: bool| -> Option<Scaled> {
+    fn rounded_outward(self, scale: u32, exact: Exact<'_>) -> Result<Self, Stop> {
+        let onto_grid = |value: Scaled, up: bool| -> Result<Scaled, Stop> {
             if value.scale <= scale {
-                return Some(value);
+                return Ok(value);
             }
-            let power = Integer::power_of_ten(u64::from(value.scale - scale));
-            let divisor = NonZeroInteger::try_from(&power).ok()?;
+            let shift = value.scale - scale;
             let numerator = if up {
-                value.numerator.neg().div_mod_floor(divisor).0.neg()
+                ceiling_shifted(&value.numerator, shift, exact)?
             } else {
-                value.numerator.div_mod_floor(divisor).0
+                floor_shifted(&value.numerator, shift, exact)?
             };
-            Some(Scaled { numerator, scale })
+            Ok(Scaled { numerator, scale })
         };
-        Some(Self {
+        Ok(Self {
             lower: onto_grid(self.lower, false)?,
             upper: onto_grid(self.upper, true)?,
         })
@@ -247,88 +350,85 @@ impl DecimalBounds {
 
     /// The values a declared `Decimal[..]` type admits: its coefficient
     /// bounds read at its smallest and its largest scale.
-    fn declared(declared: &DecimalType) -> Self {
-        let at = |coefficient: &Integer, scale: u32| Scaled {
-            numerator: coefficient.clone(),
-            scale,
+    fn declared(declared: &DecimalType, exact: Exact<'_>) -> Result<Self, Stop> {
+        let at = |coefficient: &Integer, scale: u32| -> Result<Scaled, Stop> {
+            Ok(Scaled {
+                numerator: exact.copy(coefficient)?,
+                scale,
+            })
         };
         let (min, max) = (declared.min_scale(), declared.max_scale());
-        let lowers = [at(declared.lower(), min), at(declared.lower(), max)];
-        let uppers = [at(declared.upper(), min), at(declared.upper(), max)];
-        let [lower_a, lower_b] = lowers;
-        let [upper_a, upper_b] = uppers;
-        Self {
-            lower: if lower_a.at_least(&lower_b) {
+        let (lower_a, lower_b) = (at(declared.lower(), min)?, at(declared.lower(), max)?);
+        let (upper_a, upper_b) = (at(declared.upper(), min)?, at(declared.upper(), max)?);
+        Ok(Self {
+            lower: if lower_a.at_least(&lower_b, exact)? {
                 lower_b
             } else {
                 lower_a
             },
-            upper: if upper_a.at_least(&upper_b) {
+            upper: if upper_a.at_least(&upper_b, exact)? {
                 upper_a
             } else {
                 upper_b
             },
-        }
+        })
     }
 
     /// Whether every value of this interval is a member of `target` at the
     /// target's smallest and its largest scale.
-    fn within(&self, target: &DecimalType) -> bool {
-        [target.min_scale(), target.max_scale()]
-            .into_iter()
-            .all(|scale| {
-                let lower = Scaled {
-                    numerator: target.lower().clone(),
-                    scale,
-                };
-                let upper = Scaled {
-                    numerator: target.upper().clone(),
-                    scale,
-                };
-                self.lower.at_least(&lower) && upper.at_least(&self.upper)
-            })
+    fn within(&self, target: &DecimalType, exact: Exact<'_>) -> Result<bool, Stop> {
+        for scale in [target.min_scale(), target.max_scale()] {
+            let lower = Scaled {
+                numerator: exact.copy(target.lower())?,
+                scale,
+            };
+            let upper = Scaled {
+                numerator: exact.copy(target.upper())?,
+                scale,
+            };
+            if !(self.lower.at_least(&lower, exact)? && upper.at_least(&self.upper, exact)?) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 }
 
 /// [`DecimalBounds::of`] on the heap stack of [`fold`]: a `+ - *` node's
 /// operands are entered left then right, and the first node with no exact
-/// interval ends the walk (`None`), so the right operand of a failed left
-/// is never read.
-struct BoundsWalk<'n>(PhantomData<&'n ()>);
+/// interval ends the walk (`Err(None)`), so the right operand of a failed
+/// left is never read. A stop ends it as `Err(Some(stop))`.
+struct BoundsWalk<'n, 'e> {
+    exact: Exact<'e>,
+    nodes: PhantomData<&'n ()>,
+}
 
-impl<'n> Fold for BoundsWalk<'n> {
+impl<'n> Fold for BoundsWalk<'n, '_> {
     type Node = CheckedNode<'n>;
     /// The decimal operation node, whose operator and type `exit` reads.
     type Frame = CheckedNode<'n>;
     type Out = DecimalBounds;
-    type Err = ();
+    type Err = Option<Stop>;
 
     fn enter(
         &mut self,
         node: CheckedNode<'n>,
         kids: &mut Kids<'_, '_, CheckedNode<'n>>,
-    ) -> Result<Entered<CheckedNode<'n>, DecimalBounds>, ()> {
+    ) -> Result<Entered<CheckedNode<'n>, DecimalBounds>, Option<Stop>> {
         match node.kind() {
-            NodeKind::Literal(CheckedLiteral(Value::Decimal(value))) => {
-                let point = Scaled {
-                    numerator: value.representation().coefficient().clone(),
-                    scale: value.representation().scale(),
-                };
-                Ok(Entered::Done(DecimalBounds {
-                    lower: point.clone(),
-                    upper: point,
-                }))
-            }
+            NodeKind::Literal(CheckedLiteral(Value::Decimal(value))) => Ok(Entered::Done(
+                DecimalBounds::point(value, self.exact).map_err(Some)?,
+            )),
             NodeKind::Decimal { left, right, .. } => {
                 kids.push(node.at(*left));
                 kids.push(node.at(*right));
                 Ok(Entered::Open(node))
             }
             _ => match node.value_type() {
-                ValueType::Decimal(declared) => {
-                    Ok(Entered::Done(DecimalBounds::declared(declared)))
-                }
-                _ => Err(()),
+                ValueType::Decimal(declared) => Ok(Entered::Done(
+                    DecimalBounds::declared(declared, self.exact).map_err(Some)?,
+                )),
+                _ => Err(None),
             },
         }
     }
@@ -337,51 +437,23 @@ impl<'n> Fold for BoundsWalk<'n> {
         &mut self,
         node: CheckedNode<'n>,
         kids: &mut [DecimalBounds],
-    ) -> Result<DecimalBounds, ()> {
+    ) -> Result<DecimalBounds, Option<Stop>> {
         let NodeKind::Decimal { operator, .. } = node.kind() else {
-            return Err(());
+            return Err(None);
         };
         let [left, right] = kids else {
-            return Err(());
+            return Err(None);
         };
-        let bounds = match operator {
-            ArithmeticOperator::Add => DecimalBounds {
-                lower: left.lower.add(&right.lower),
-                upper: left.upper.add(&right.upper),
-            },
-            ArithmeticOperator::Subtract => DecimalBounds {
-                lower: left.lower.sub(&right.upper),
-                upper: left.upper.sub(&right.lower),
-            },
-            ArithmeticOperator::Multiply => {
-                let corners = [
-                    left.lower.mul(&right.lower),
-                    left.lower.mul(&right.upper),
-                    left.upper.mul(&right.lower),
-                    left.upper.mul(&right.upper),
-                ];
-                let mut lower = corners[0].clone();
-                let mut upper = corners[0].clone();
-                for corner in &corners[1..] {
-                    if lower.at_least(corner) {
-                        lower = corner.clone();
-                    }
-                    if corner.at_least(&upper) {
-                        upper = corner.clone();
-                    }
-                }
-                DecimalBounds { lower, upper }
-            }
-            // A quotient has no exact decimal interval.
-            ArithmeticOperator::Divide => return Err(()),
-        };
+        let bounds = DecimalBounds::combine(*operator, left, right, self.exact)
+            .map_err(Some)?
+            .ok_or(None)?;
         // A node whose own type rounds stores a grid value at its maximum
         // scale, which lies between the exact bounds rounded outward onto
         // that grid.
         match node.value_type() {
-            ValueType::Decimal(own) if own.rounding() != RoundingMode::Exact => {
-                bounds.rounded_outward(own.max_scale()).ok_or(())
-            }
+            ValueType::Decimal(own) if own.rounding() != RoundingMode::Exact => bounds
+                .rounded_outward(own.max_scale(), self.exact)
+                .map_err(Some),
             _ => Ok(bounds),
         }
     }
@@ -391,9 +463,11 @@ impl<'n> Fold for BoundsWalk<'n> {
 mod stack_safe_tests {
     use super::*;
     use crate::check::source_facts::{BodyBuilder, NodeDraft, SourceFactsCell};
+    use crate::check::stage_exec::StageExec;
     use crate::small_stack::on_small_stack;
     use filament_checked::node::NodeId;
     use filament_checked::CheckedBody;
+    use filament_exact::Decimal;
     use filament_semantic_value::location::{
         ExpressionLocation as Location, ExpressionOwner as Origin,
     };
@@ -412,9 +486,33 @@ mod stack_safe_tests {
         }
     }
 
-    fn decimal_type(lower: i64, upper: i64, rounding: RoundingMode) -> DecimalType {
-        DecimalType::new(Integer::from(lower), Integer::from(upper), 0, 2, rounding)
-            .expect("a well-formed decimal type")
+    fn decimal_type(
+        lower: i64,
+        upper: i64,
+        rounding: RoundingMode,
+        exact: Exact<'_>,
+    ) -> DecimalType {
+        DecimalType::from_bounds(
+            Integer::from(lower),
+            Integer::from(upper),
+            0,
+            2,
+            rounding,
+            exact.bounds(),
+            exact.storage(),
+        )
+        .expect("within the fixture limits")
+        .expect("a well-formed decimal type")
+    }
+
+    fn decimal(coefficient: i64, scale: u32, exact: Exact<'_>) -> Decimal {
+        Decimal::from_coefficient(
+            Integer::from(coefficient),
+            scale,
+            exact.bounds(),
+            exact.storage(),
+        )
+        .expect("within the fixture limits")
     }
 
     /// A tree of decimal nodes: a literal, a node of a declared `Decimal`
@@ -427,59 +525,53 @@ mod stack_safe_tests {
         Operation(ArithmeticOperator, RoundingMode, Box<Tree>, Box<Tree>),
     }
 
-    fn build(tree: &Tree, body: &mut BodyBuilder) -> NodeDraft {
+    fn build(tree: &Tree, body: &mut BodyBuilder, exact: Exact<'_>) -> NodeDraft {
         match tree {
             Tree::Literal(coefficient, scale) => node(
-                NodeKind::Literal(CheckedLiteral(Value::Decimal(
-                    filament_exact::Decimal::new(Integer::from(*coefficient), *scale),
-                ))),
-                ValueType::Decimal(decimal_type(-9, 9, RoundingMode::Exact)),
+                NodeKind::Literal(CheckedLiteral(Value::Decimal(decimal(
+                    *coefficient,
+                    *scale,
+                    exact,
+                )))),
+                ValueType::Decimal(decimal_type(-9, 9, RoundingMode::Exact, exact)),
             ),
             Tree::Declared => node(
                 NodeKind::Literal(CheckedLiteral(Value::Integer(Integer::from(0_i64)))),
-                ValueType::Decimal(decimal_type(-5, 7, RoundingMode::Exact)),
+                ValueType::Decimal(decimal_type(-5, 7, RoundingMode::Exact, exact)),
             ),
             Tree::NoInterval => node(
                 NodeKind::Literal(CheckedLiteral(Value::Integer(Integer::from(0_i64)))),
                 ValueType::Integer,
             ),
             Tree::Operation(operator, rounding, left, right) => {
-                let left = build(left, body);
+                let left = build(left, body, exact);
                 let left = body.push(left);
-                let right = build(right, body);
+                let right = build(right, body, exact);
                 let right = body.push(right);
-                let target = decimal_type(-9, 9, *rounding);
                 node(
                     NodeKind::Decimal {
                         operator: *operator,
                         left,
                         right,
-                        target: target.clone(),
+                        target: decimal_type(-9, 9, *rounding, exact),
                     },
-                    ValueType::Decimal(target),
+                    ValueType::Decimal(decimal_type(-9, 9, *rounding, exact)),
                 )
             }
         }
     }
 
-    fn body_of(tree: &Tree) -> CheckedBody {
+    fn body_of(tree: &Tree, exact: Exact<'_>) -> CheckedBody {
         let mut body = BodyBuilder::default();
-        let root = build(tree, &mut body);
+        let root = build(tree, &mut body, exact);
         body.finish(root, &SourceFactsCell::default())
     }
 
     /// The old recursive body of [`DecimalBounds::of`].
-    fn of_recursive(node: CheckedNode<'_>) -> Option<DecimalBounds> {
+    fn of_recursive(node: CheckedNode<'_>, exact: Exact<'_>) -> Option<DecimalBounds> {
         match node.kind() {
             NodeKind::Literal(CheckedLiteral(Value::Decimal(value))) => {
-                let point = Scaled {
-                    numerator: value.representation().coefficient().clone(),
-                    scale: value.representation().scale(),
-                };
-                Some(DecimalBounds {
-                    lower: point.clone(),
-                    upper: point,
-                })
+                Some(DecimalBounds::point(value, exact).expect("within the fixture limits"))
             }
             NodeKind::Decimal {
                 operator,
@@ -488,52 +580,25 @@ mod stack_safe_tests {
                 ..
             } => {
                 let (left, right) = (
-                    of_recursive(node.at(*left))?,
-                    of_recursive(node.at(*right))?,
+                    of_recursive(node.at(*left), exact)?,
+                    of_recursive(node.at(*right), exact)?,
                 );
-                let bounds = match operator {
-                    ArithmeticOperator::Add => Some(DecimalBounds {
-                        lower: left.lower.add(&right.lower),
-                        upper: left.upper.add(&right.upper),
-                    }),
-                    ArithmeticOperator::Subtract => Some(DecimalBounds {
-                        lower: left.lower.sub(&right.upper),
-                        upper: left.upper.sub(&right.lower),
-                    }),
-                    ArithmeticOperator::Multiply => {
-                        let corners = [
-                            left.lower.mul(&right.lower),
-                            left.lower.mul(&right.upper),
-                            left.upper.mul(&right.lower),
-                            left.upper.mul(&right.upper),
-                        ];
-                        let mut lower = corners[0].clone();
-                        let mut upper = corners[0].clone();
-                        for corner in &corners[1..] {
-                            if lower.at_least(corner) {
-                                lower = corner.clone();
-                            }
-                            if corner.at_least(&upper) {
-                                upper = corner.clone();
-                            }
-                        }
-                        Some(DecimalBounds { lower, upper })
-                    }
-                    // A quotient has no exact decimal interval.
-                    ArithmeticOperator::Divide => None,
-                }?;
+                let bounds = DecimalBounds::combine(*operator, &left, &right, exact)
+                    .expect("within the fixture limits")?;
                 // A node whose own type rounds stores a grid value at its maximum
                 // scale, which lies between the exact bounds rounded outward onto
                 // that grid.
                 Some(match node.value_type() {
-                    ValueType::Decimal(own) if own.rounding() != RoundingMode::Exact => {
-                        bounds.rounded_outward(own.max_scale())?
-                    }
+                    ValueType::Decimal(own) if own.rounding() != RoundingMode::Exact => bounds
+                        .rounded_outward(own.max_scale(), exact)
+                        .expect("within the fixture limits"),
                     _ => bounds,
                 })
             }
             _ => match node.value_type() {
-                ValueType::Decimal(declared) => Some(DecimalBounds::declared(declared)),
+                ValueType::Decimal(declared) => Some(
+                    DecimalBounds::declared(declared, exact).expect("within the fixture limits"),
+                ),
                 _ => None,
             },
         }
@@ -591,11 +656,14 @@ mod stack_safe_tests {
     #[trace("FR-356-AC-11")]
     #[test]
     fn stack_safe_decimal_bounds_matches_recursive() {
+        let exec = StageExec::roomy();
+        let exact = Exact::new(exec.bounds(), exec.storage());
         let (mut some, mut none) = (0_usize, 0_usize);
         for tree in trees(2) {
-            let body = body_of(&tree);
-            let walked = parts(DecimalBounds::of(body.root()));
-            let recursed = parts(of_recursive(body.root()));
+            let body = body_of(&tree, exact);
+            let walked =
+                parts(DecimalBounds::of(body.root(), exact).expect("within the fixture limits"));
+            let recursed = parts(of_recursive(body.root(), exact));
             assert_eq!(walked, recursed, "{tree:?}");
             if walked.is_some() {
                 some += 1;
@@ -613,13 +681,12 @@ mod stack_safe_tests {
     fn stack_safe_decimal_bounds_deep() {
         const DEPTH: i64 = 100_000;
         on_small_stack(|| {
-            let target = decimal_type(-9, 9, RoundingMode::Exact);
+            let exec = StageExec::roomy();
+            let exact = Exact::new(exec.bounds(), exec.storage());
             let literal = || {
                 node(
-                    NodeKind::Literal(CheckedLiteral(Value::Decimal(
-                        filament_exact::Decimal::new(Integer::from(1_i64), 0),
-                    ))),
-                    ValueType::Decimal(target.clone()),
+                    NodeKind::Literal(CheckedLiteral(Value::Decimal(decimal(1, 0, exact)))),
+                    ValueType::Decimal(decimal_type(-9, 9, RoundingMode::Exact, exact)),
                 )
             };
             let mut body = BodyBuilder::default();
@@ -631,13 +698,15 @@ mod stack_safe_tests {
                         operator: ArithmeticOperator::Add,
                         left: sum,
                         right: one,
-                        target: target.clone(),
+                        target: decimal_type(-9, 9, RoundingMode::Exact, exact),
                     },
-                    ValueType::Decimal(target.clone()),
+                    ValueType::Decimal(decimal_type(-9, 9, RoundingMode::Exact, exact)),
                 ));
             }
             let body = body.finish_pushed(&SourceFactsCell::default());
-            let bounds = DecimalBounds::of(body.root()).expect("a sum of literals is bounded");
+            let bounds = DecimalBounds::of(body.root(), exact)
+                .expect("within the fixture limits")
+                .expect("a sum of literals is bounded");
             assert_eq!(bounds.lower.numerator, Integer::from(DEPTH + 1));
             assert_eq!(bounds.upper.numerator, Integer::from(DEPTH + 1));
         });

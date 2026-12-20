@@ -4,16 +4,16 @@
 use super::prefix::Position;
 use super::refused;
 use crate::execute::ReplayRefusal;
-use fsl_replay_base::model_check::counterexample::{Lasso, TemporalCounterexample, UndefinedLocus};
-use fsl_replay_certificate_check::model_check::replay::ModelTraceRefusal;
-use filament_exact::Meter;
 use filament_semantic_value::catalog::InternalFault;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::SubjectSystem;
 use fsl_eval::temporal::{
     AtomReading, CaptureReading, LetterStop, TemporalLetters, TemporalPosition, TemporalTrace,
     UndefinedCause,
 };
+use fsl_replay_base::model_check::counterexample::{Lasso, TemporalCounterexample, UndefinedLocus};
+use fsl_replay_certificate_check::model_check::replay::ModelTraceRefusal;
 use ix_trace_rs::implements;
 
 fn position_of(index: usize) -> u64 {
@@ -26,7 +26,8 @@ pub(crate) struct ReplayedLetters<'a, S: SubjectSystem> {
     pub(crate) instance: &'a ModelInstance,
     pub(crate) positions: &'a [Position<S::State>],
     /// The steps into the positions after the first.
-    pub(crate) prefix: &'a [fsl_replay_base::model_check::counterexample::ModelStep<S::TransitionId>],
+    pub(crate) prefix:
+        &'a [fsl_replay_base::model_check::counterexample::ModelStep<S::TransitionId>],
     /// Whether the step that closes the lasso's loop counts: the last step
     /// of the prefix, which returns to the loop entry, or the terminal
     /// stutter step, which counts.
@@ -82,7 +83,7 @@ impl<S: SubjectSystem> ReplayedLetters<'_, S> {
     /// The lasso `lasso` over a prefix of `positions` positions, as the
     /// evaluator reads it, with the terminal stutter position appended when
     /// the letters read it.
-    pub(crate) fn trace_of(&self, lasso: Lasso, closure: bool, positions: usize) -> TemporalTrace {
+    pub(crate) fn trace_of(&self, lasso: &Lasso, closure: bool, positions: usize) -> TemporalTrace {
         let steps = positions.saturating_sub(1);
         let appended = usize::from(self.stutter_position);
         TemporalTrace::Lasso {
@@ -107,9 +108,14 @@ impl<S: SubjectSystem> ReplayedLetters<'_, S> {
 }
 
 impl<S: SubjectSystem> TemporalLetters for ReplayedLetters<'_, S> {
-    fn begin_position(&mut self, position: TemporalPosition) -> Result<(), LetterStop> {
+    fn begin_position(
+        &mut self,
+        position: TemporalPosition,
+        ctx: &EvalContext<'_>,
+    ) -> Result<(), LetterStop> {
         let state = self.state_at(position)?;
-        self.letters.begin_temporal_position(&self.system.atom_state(&state.state), position)
+        self.letters
+            .begin_temporal_position(&self.system.atom_state(&state.state), position, ctx)
     }
 
     fn counts_step(&self, position: TemporalPosition) -> bool {
@@ -128,14 +134,14 @@ impl<S: SubjectSystem> TemporalLetters for ReplayedLetters<'_, S> {
         &mut self,
         atom: filament_checked::model::temporal::FormulaNodeId,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let state = self.state_at(position)?;
         let reading = self.letters.atom(
             atom,
             self.instance,
             &self.system.atom_state(&state.state),
-            meter,
+            ctx,
         )?;
         if matches!(&reading, AtomReading::Undefined(cause) if !matches!(cause, UndefinedCause::InsufficientData(_)))
         {
@@ -153,12 +159,12 @@ impl<S: SubjectSystem> TemporalLetters for ReplayedLetters<'_, S> {
     fn activation(
         &mut self,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let state = self.state_at(position)?;
         let reading =
             self.letters
-                .activation(self.instance, &self.system.atom_state(&state.state), meter)?;
+                .activation(self.instance, &self.system.atom_state(&state.state), ctx)?;
         if matches!(reading, AtomReading::Undefined(_)) {
             self.note(position, || UndefinedLocus::Activation);
         }
@@ -168,12 +174,12 @@ impl<S: SubjectSystem> TemporalLetters for ReplayedLetters<'_, S> {
     fn captures(
         &mut self,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<CaptureReading, LetterStop> {
         let state = self.state_at(position)?;
         let reading =
             self.letters
-                .captures(self.instance, &self.system.atom_state(&state.state), meter)?;
+                .captures(self.instance, &self.system.atom_state(&state.state), ctx)?;
         if let CaptureReading::Undefined { capture, .. } = &reading {
             self.note(position, || UndefinedLocus::Capture(capture.clone()));
         }

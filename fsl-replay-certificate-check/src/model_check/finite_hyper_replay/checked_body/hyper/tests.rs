@@ -4,7 +4,7 @@
 use super::*;
 use crate::spine::{self, ComposedUnit};
 use filament_eval::FamilyOutcome;
-use filament_exact::{FieldValue, Integer, ObjectId, Outcome, ScalarLimits, UniverseId};
+use filament_exact::{FieldValue, Integer, ObjectId, Outcome, UniverseId};
 use filament_semantic_value::catalog::UndefinedCoded;
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::simulation::model::PackageModelInput;
@@ -21,9 +21,8 @@ fn fixture(
     ComposedUnit,
     fsl_semantics::model::intake::ModelPackageInput,
 ) {
-    let packages =
-        package_input([crate::reference_fixture::DOMAIN_PACKAGE.as_bytes()])
-            .expect("the real ConfigVersion domain admits");
+    let packages = package_input([crate::reference_fixture::DOMAIN_PACKAGE.as_bytes()])
+        .expect("the real ConfigVersion domain admits");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -43,22 +42,6 @@ fn fixture(
     )
     .expect("the actual model hyper clause checks and emits");
     (unit, packages)
-}
-
-fn limits() -> ScalarLimits {
-    ScalarLimits {
-        integer_bits: 4096,
-        decimal_digits: 1000,
-        scale_expansion: 1000,
-        text_input_bytes: 1000,
-        text_scalars: 1000,
-        normalized_scalars: 1000,
-        unit_edges: 100,
-        value_occurrences: 10000,
-        work_units: 10000,
-        result_units: 10000,
-        projection_bytes: 10000,
-    }
 }
 
 fn clause(unit: &ComposedUnit) -> &CheckedHyperClause {
@@ -125,13 +108,13 @@ fn source_atom_reads_each_actual_component_with_one_shared_reference() {
     let reference = reference(&unit, clause);
     let zero = environment(&unit, &reference, 0);
     let one = environment(&unit, &reference, 1);
-    let cancel = Cancel::new();
+    let root = crate::exec_fixture::Root::new();
+    let exec = root.exec();
     let package = SubjectPackage::Source {
         package: &unit.package,
         read: None,
     };
     for (components, expected) in [([&zero, &zero], true), ([&zero, &one], false)] {
-        let mut meter = Meter::new(limits()).with_cancel(cancel.clone());
         truth(
             evaluate_hyper_atom(
                 &package,
@@ -140,7 +123,7 @@ fn source_atom_reads_each_actual_component_with_one_shared_reference() {
                 bindings(clause, &reference),
                 &components,
                 None,
-                &mut meter,
+                &exec,
             )
             .expect("the real source atom evaluates"),
             expected,
@@ -172,8 +155,8 @@ fn absent_parameter_survives_helper_argument_and_let_until_its_actual_read() {
             }
         })
         .collect();
-    let cancel = Cancel::new();
-    let mut meter = Meter::new(limits()).with_cancel(cancel.clone());
+    let root = crate::exec_fixture::Root::new();
+    let exec = root.exec();
     let result = evaluate_hyper_atom(
         &SubjectPackage::Source {
             package: &unit.package,
@@ -184,7 +167,7 @@ fn absent_parameter_survives_helper_argument_and_let_until_its_actual_read() {
         slots,
         &[&absent, &present],
         None,
-        &mut meter,
+        &exec,
     )
     .expect("absence is a typed evaluation result");
     let FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) = result.outcome else {
@@ -197,14 +180,6 @@ fn absent_parameter_survives_helper_argument_and_let_until_its_actual_read() {
             key: render_identity(b"v"),
         }
         .undefined_record()
-    );
-    assert_eq!(
-        meter
-            .admitted_charges()
-            .iter()
-            .filter(|charge| charge.point == filament_exact::ChargePoint::FunctionCall)
-            .count(),
-        1
     );
 }
 
@@ -219,23 +194,32 @@ fn admitted_package_atom_uses_its_own_projection_and_component_slots() {
     let read_limits =
         fsl_package_base::V2ReadLimits::bounded(16_777_216).with_artifact_bytes(1_048_576);
     let mut joins = read_limits.native_join_budget();
-    let evidence =
-        fsl_package_read::internal::package_admission::checked_package_evidence(&packages, &std::collections::BTreeMap::new())
-            .expect("the actual selected domain supplies native admission evidence");
-    let admitted = fsl_package_read::internal::package_admission::admit_checked_package_with_catalog(
-        unit.emitted.bytes(),
-        &evidence,
-        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
-        read_limits,
+    let evidence = fsl_package_read::internal::package_admission::checked_package_evidence(
+        &packages,
+        &std::collections::BTreeMap::new(),
+    )
+    .expect("the actual selected domain supplies native admission evidence");
+    let admitted =
+        fsl_package_read::internal::package_admission::admit_checked_package_with_catalog(
+            unit.emitted.bytes(),
+            &evidence,
+            &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+            read_limits,
+            &mut joins,
+        )
+        .expect("the genuine emitted package admits");
+    let identities = fsl_package_read::source_read::identity_rows(
+        unit.emitted_unit.emission(),
+        &admitted,
         &mut joins,
     )
-    .expect("the genuine emitted package admits");
-    let identities =
-        fsl_package_read::source_read::identity_rows(unit.emitted_unit.emission(), &admitted, &mut joins)
-            .expect("the actual emission identity rows join");
-    let equality =
-        fsl_package_read::source_read::equality_witness(unit.emitted_unit.emission(), &admitted, &mut joins)
-            .expect("the actual equality witness joins");
+    .expect("the actual emission identity rows join");
+    let equality = fsl_package_read::source_read::equality_witness(
+        unit.emitted_unit.emission(),
+        &admitted,
+        &mut joins,
+    )
+    .expect("the actual equality witness joins");
     let bare = BarePackage::new(&admitted)
         .with_canonical_bytes(unit.emitted.bytes())
         .with_supply(
@@ -254,8 +238,8 @@ fn admitted_package_atom_uses_its_own_projection_and_component_slots() {
     let rebuilt = input
         .hyper_clause(claim, 10000)
         .expect("the admitted clause rebuilds");
-    let cancel = Cancel::new();
-    let mut meter = Meter::new(limits()).with_cancel(cancel.clone());
+    let root = crate::exec_fixture::Root::new();
+    let exec = root.exec();
     truth(
         evaluate_hyper_atom(
             &SubjectPackage::Package(&input),
@@ -264,7 +248,7 @@ fn admitted_package_atom_uses_its_own_projection_and_component_slots() {
             bindings(&rebuilt, &reference),
             &[&zero, &one],
             None,
-            &mut meter,
+            &exec,
         )
         .expect("the actual bytes-only atom evaluates"),
         false,

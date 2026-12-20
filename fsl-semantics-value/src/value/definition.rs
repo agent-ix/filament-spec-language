@@ -42,8 +42,8 @@ use filament_semantic_value::definition::{PackageCause, PackageRefusal, Selectio
 
 use super::layer::HeaderLayer;
 use filament_exact::{
-    ieee_intrinsic_identities, DivisionMember, DivisionProfile, Integer, IntegerDomain, Meter,
-    Outcome,
+    ieee_intrinsic_identities, Bounds, DivisionMember, DivisionProfile, Integer, IntegerDomain,
+    Outcome, StorageBudget,
 };
 
 /// FSpec's closed package-selection `trigger_vocabulary`.
@@ -623,7 +623,8 @@ pub fn divide(
     dividend: &Integer,
     divisor: &Integer,
     domain: &IntegerDomain,
-    meter: &mut Meter,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Outcome<Integer> {
     filament_exact::divide(
         selection.profile(),
@@ -631,7 +632,8 @@ pub fn divide(
         dividend,
         divisor,
         domain,
-        meter,
+        bounds,
+        storage,
     )
 }
 

@@ -2,9 +2,7 @@
 //! TC-186 enum identity vectors executed through the real source checker.
 
 use filament_eval::FamilyOutcome;
-use filament_exact::{
-    ComparisonOperator, IllTyped, IllTypedCause, Meter, Outcome, ScalarLimits, Value,
-};
+use filament_exact::{ComparisonOperator, IllTyped, IllTypedCause, Outcome, Value};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::enumeration::{compare_enum, EnumValue};
 use filament_specification::{QualificationVector, TestCase, QUALIFICATION_VECTORS};
@@ -15,19 +13,7 @@ use fsl_semantics::check::{CheckCause, PackageDeclarations};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
+use crate::support::{kernel, route};
 
 fn source_declarations(body: &str) -> PackageDeclarations {
     source_declarations_for("enum-row", body)
@@ -53,7 +39,7 @@ fn source_declarations_for(source_name: &str, body: &str) -> PackageDeclarations
         parsed.diagnostics()
     );
     let unit = fsl_forms::build_unit(&parsed).expect("admitted source builds forms");
-    let declarations = PackageDeclarations::assemble(
+    let declarations = kernel::assemble(
         parsed.source().reference().clone(),
         format!("qualification-enum-rows-{source_name}"),
         unit,
@@ -116,10 +102,11 @@ fn published_vector(id: &str) -> &'static QualificationVector {
 fn boolean(package: &CheckedPackage, name: &str) -> bool {
     let result = package
         .call(
-            &QualifiedName::unqualified(name).expect("valid function name"),
+            &QualifiedName::unqualified(name, &kernel::bounds(), &kernel::storage())
+                .expect("valid function name"),
             Vec::new(),
             &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .expect("checked enum function runs");
     let FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(value))) = result.outcome else {
@@ -148,7 +135,8 @@ fn t07_t09_cross_declaration_members_are_ill_typed() {
             ComparisonOperator::Equal,
             enum_member(&original, "READY"),
             enum_member(&original_again, "READY"),
-            &mut Meter::new(UNLIMITED),
+            &kernel::bounds(),
+            &kernel::storage(),
         ),
         Ok(Outcome::Completed(true)),
         "unchanged declaration identity and shape compare equal"
@@ -187,7 +175,8 @@ fn t07_t09_cross_declaration_members_are_ill_typed() {
                 ComparisonOperator::Equal,
                 enum_member(&original, "READY"),
                 enum_member(&changed, "READY"),
-                &mut Meter::new(UNLIMITED),
+                &kernel::bounds(),
+                &kernel::storage(),
             ),
             Err(IllTyped {
                 cause: IllTypedCause::DistinctEnumDeclarations
@@ -213,7 +202,8 @@ fn t09_changed_enum_owner_is_a_distinct_identity() {
             ComparisonOperator::Equal,
             enum_member(&original, "READY"),
             enum_member(&changed_owner, "READY"),
-            &mut Meter::new(UNLIMITED),
+            &kernel::bounds(),
+            &kernel::storage(),
         ),
         Err(IllTyped {
             cause: IllTypedCause::DistinctEnumDeclarations
@@ -258,17 +248,23 @@ fn t10_text_profiles_remain_distinct_types() {
 #[trace("FSpec-TC-942", "FSpec-FR-141-AC-8")]
 #[test]
 fn ordinary_enum_member_rows_reject_non_identifier_case_names() {
-    let declaration = filament_exact::NodeKey::new(
+    let declaration = kernel::built(kernel::node_key(
         "qualification-enum-rows",
         vec![filament_exact::PathSegment::Text("enum".to_owned())],
         0,
+    ));
+    let refusal = fsl_semantics::value::enumeration::EnumMemberPreimage::new(
+        declaration,
+        "Gold Plus",
+        &kernel::bounds(),
+        &kernel::storage(),
     )
-    .expect("fixture declaration node key");
-    let refusal =
-        fsl_semantics::value::enumeration::EnumMemberPreimage::new(declaration, "Gold Plus")
-            .expect_err("ordinary enum cases are identifiers");
+    .expect_err("ordinary enum cases are identifiers");
+    let fsl_semantics::value::NominalRefusal::Graph(graph) = refusal else {
+        panic!("a graph refusal, not {refusal:?}");
+    };
     assert_eq!(
-        refusal.cause,
+        graph.cause,
         filament_semantic_value::semantic_node::SemanticGraphCause::NonCanonicalPreimage
     );
     assert_eq!(

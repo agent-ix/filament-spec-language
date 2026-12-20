@@ -3,24 +3,26 @@
 
 use super::bare_cursor::Cursor;
 use super::bare_cursor::World;
-use super::collections::charge_visit;
 use super::hyper::Stack;
-use super::stop::{fault as invariant, Halt};
+use super::stop::{admit_size, fault as invariant, model_query_halt, poll, Halt};
 use super::{composite, slot_admission};
 use filament_checked::key::DeclarationKey;
 use filament_checked::node::{AuthoredBound, EndSide, NodeKind};
+use filament_eval::Exec;
 use filament_eval::{
     FamilyResult, ProtocolReferenceUnsupported, ReferenceUnresolved, StateModelUndefined,
 };
+use filament_exact::SemanticStop;
+use filament_exact::Stop;
 use filament_exact::{
-    form, form_grouped, BoundViolation, CardinalityBound, Charge, ChargePoint, CollectionKind,
-    FieldValue, LimitKind, Meter, NodeKey, ObjectReference, OptionValue, PathSegmentView,
-    PopulationId, Refusal, Value, ValueType,
+    form, form_grouped, BoundViolation, CardinalityBound, CollectionKind, FieldValue, LimitKind,
+    NodeKey, ObjectReference, OptionValue, PathSegmentView, PopulationId, Refusal, Value,
+    ValueType,
 };
 use filament_semantic_value::catalog::{render_identity, InternalFault};
-use filament_semantic_value::declaration::{FieldDeclaration, FieldRef};
+use filament_semantic_value::declaration::{EnvironmentError, FieldDeclaration, FieldRef};
 use filament_semantic_value::relationship_extent::Resolution;
-use filament_semantic_value::stop::{outcome_into_stop, Stop};
+use fsl_eval::value::stop::into_stop as outcome_into_stop;
 use fsl_eval::value::{
     ClockOriginUnavailable, HistoryUnresolved, ModelQueryRefusal, NamedPopulationIncomplete,
     NavigationRefusal, ObjectFieldIllTyped,
@@ -35,7 +37,7 @@ use std::collections::{BTreeSet, VecDeque};
 pub(super) struct Model<'a, 'run> {
     pub(super) world: World<'a>,
     pub(super) objects: &'a ObjectEnvironment,
-    pub(super) meter: &'run mut Meter,
+    pub(super) exec: &'run Exec<'run>,
     pub(super) stack: Stack<'a, 'run>,
 }
 
@@ -85,26 +87,8 @@ fn same_node_key(left: &NodeKey, right: &NodeKey) -> bool {
     true
 }
 
-fn charge_named(meter: &mut Meter, point: ChargePoint) -> Result<(), Stop> {
-    Ok(meter.charge(Charge::new(point))?)
-}
-
-fn charge_model_read(meter: &mut Meter, point: ChargePoint) -> Result<(), Stop> {
-    Ok(meter.charge(Charge::new(point).size(LimitKind::ValueOccurrences, 1))?)
-}
-
-fn charge_graph_expand(meter: &mut Meter, discovered: u64) -> Result<(), Stop> {
-    Ok(meter.charge(
-        Charge::new(ChargePoint::GraphExpand).size(LimitKind::ValueOccurrences, discovered),
-    )?)
-}
-
 fn discovered_count(discovered: &BTreeSet<ObjectReference>) -> u64 {
     u64::try_from(discovered.len()).unwrap_or(u64::MAX)
-}
-
-fn charge_graph_result_retain(meter: &mut Meter) -> Result<(), Stop> {
-    Ok(meter.charge(Charge::new(ChargePoint::GraphResultRetain).results(1))?)
 }
 
 fn single_target(
@@ -124,23 +108,25 @@ fn single_target(
     if let Some(violation) = violation {
         let bound = CardinalityBound::new(lower, upper)
             .map_err(|_| invariant("navigate-single-valued-bound-invalid"))?;
-        return Err(Halt::Stop(Stop::Refused(Refusal::CardinalityOutOfBound {
-            violation,
-            kind: if unique {
-                CollectionKind::Set
-            } else {
-                CollectionKind::Bag
+        return Err(Halt::Stop(Stop::Semantic(SemanticStop::Refused(
+            Refusal::CardinalityOutOfBound {
+                violation,
+                kind: if unique {
+                    CollectionKind::Set
+                } else {
+                    CollectionKind::Bag
+                },
+                bound,
+                count,
             },
-            bound,
-            count,
-        })));
+        ))));
     }
     Ok(elements.pop())
 }
 
 fn check_authored_bound(objects: &ObjectEnvironment, bound: &AuthoredBound) -> Result<(), Halt> {
     match authored_bound_refusal(objects, bound).map_err(Halt::from)? {
-        Some(refusal) => Err(Halt::Stop(Stop::Refused(refusal))),
+        Some(refusal) => Err(Halt::Stop(Stop::Semantic(SemanticStop::Refused(refusal)))),
         None => Ok(()),
     }
 }
@@ -187,21 +173,20 @@ impl<'a> Model<'a, '_> {
                     *optional,
                     node.value_type(),
                     witnessed,
+                    (self.exec.bounds(), self.exec.builder()),
                 )
-                .map_err(|fault| invariant(fault.invariant()))
+                .map_err(Halt::from)
             }
             NodeKind::History { field, .. } => {
                 let Value::Reference(reference) = self.pop()? else {
                     return Err(invariant("history-reference-value-expected"));
                 };
-                self.objects
-                    .history(&reference, field)
-                    .cloned()
-                    .ok_or_else(|| {
-                        Halt::Family(FamilyResult::Refused(Box::new(HistoryUnresolved {
-                            field: field.clone(),
-                        })))
-                    })
+                let held = self.objects.history(&reference, field).ok_or_else(|| {
+                    Halt::Family(FamilyResult::Refused(Box::new(HistoryUnresolved {
+                        field: field.clone(),
+                    })))
+                })?;
+                Ok(held.checked_copy(self.exec.bounds(), self.exec.builder())?)
             }
             NodeKind::PlacePresence { field, case, .. } => {
                 let Value::Reference(reference) = self.pop()? else {
@@ -265,7 +250,8 @@ impl<'a> Model<'a, '_> {
                 };
                 let binding = self.resolve_population(id, *maximum)?;
                 Self::require_complete_population(self.objects, binding.population_key())?;
-                Ok(evaluate_all_instances(binding, collection, self.meter)?)
+                evaluate_all_instances(binding, collection, self.exec.bounds(), self.exec.builder())
+                    .map_err(|halt| model_query_halt(halt, self.exec))
             }
             NodeKind::Lookup {
                 population,
@@ -291,22 +277,24 @@ impl<'a> Model<'a, '_> {
                 };
                 let target = match node.value_type() {
                     ValueType::Reference(key) => key,
-                    ValueType::Option(payload) => match &**payload {
+                    ValueType::Option(payload) => match payload.payload() {
                         ValueType::Reference(key) => key,
                         _ => return Err(invariant("lookup-reference-result-expected")),
                     },
                     _ => return Err(invariant("lookup-reference-result-expected")),
                 };
                 let binding = self.resolve_population(id, *maximum)?;
-                Ok(evaluate_lookup(
+                evaluate_lookup(
                     binding,
                     target.clone(),
                     static_key.clone(),
                     value,
                     *absence,
                     node.value_type(),
-                    self.meter,
-                )?)
+                    self.exec.bounds(),
+                    self.exec.builder(),
+                )
+                .map_err(|halt| model_query_halt(halt, self.exec))
             }
             NodeKind::Navigate {
                 relationship,
@@ -365,7 +353,12 @@ impl<'a> Model<'a, '_> {
         };
 
         let elements = members.iter().cloned().map(Value::Reference).collect();
-        Ok(outcome_into_stop(form(result_type, elements, self.meter))?)
+        Ok(outcome_into_stop(form(
+            result_type,
+            elements,
+            self.exec.bounds(),
+            self.exec.builder(),
+        ))?)
     }
 
     fn named_all_instances<C: Cursor<'a>>(
@@ -385,17 +378,25 @@ impl<'a> Model<'a, '_> {
         let listed = self.named_members(node, population)?;
         let mut selected = Vec::new();
         for reference in listed {
-            charge_named(self.meter, ChargePoint::PopulationVisit)?;
-            if types.conforms(reference.object_type().clone(), target.clone()) {
+            poll(self.exec)?;
+            if types.conforms(
+                reference.object_type(),
+                target,
+                self.exec.bounds(),
+                self.exec.builder(),
+            )? {
                 selected.push(Value::Reference(reference.clone()));
             }
         }
         let count = u64::try_from(selected.len()).unwrap_or(u64::MAX);
-        self.meter.charge(
-            Charge::new(ChargePoint::CollectionBound).size(LimitKind::ValueOccurrences, count),
-        )?;
+        admit_size(self.exec, LimitKind::ValueOccurrences, count)?;
 
-        Ok(outcome_into_stop(form(result_type, selected, self.meter))?)
+        Ok(outcome_into_stop(form(
+            result_type,
+            selected,
+            self.exec.bounds(),
+            self.exec.builder(),
+        ))?)
     }
 
     fn named_covers(
@@ -404,20 +405,21 @@ impl<'a> Model<'a, '_> {
         target: filament_exact::EffectiveId,
     ) -> Result<(), Halt> {
         let types = self.world.types();
-        if members
-            .iter()
-            .any(|member| types.conforms(target.clone(), member.clone()))
-        {
-            return Ok(());
+        for member in members {
+            if types.conforms(&target, member, self.exec.bounds(), self.exec.builder())? {
+                return Ok(());
+            }
         }
         let queried = self
             .object_type_node(target)
             .ok_or_else(|| invariant("named-queried-type-declared"))?;
-        Err(ModelQueryHalt::IncompleteClosure {
-            queried_type: queried.clone(),
-            uncovered_subtypes: vec![queried],
-        }
-        .into())
+        Err(model_query_halt(
+            ModelQueryHalt::IncompleteClosure {
+                queried_type: queried.clone(),
+                uncovered_subtypes: vec![queried],
+            },
+            self.exec,
+        ))
     }
 
     fn named_members<C: Cursor<'a>>(
@@ -445,18 +447,19 @@ impl<'a> Model<'a, '_> {
             return Err(invariant("lookup-reference-value-expected"));
         };
         let target = match node.value_type() {
-            ValueType::Option(payload) => &**payload,
+            ValueType::Option(payload) => payload.payload(),
             other => other,
         };
         let ValueType::Reference(target) = target else {
             return Err(invariant("lookup-reference-result-expected"));
         };
         self.named_covers(members, target.clone())?;
-        if !self
-            .world
-            .types()
-            .conforms(reference.object_type().clone(), target.clone())
-        {
+        if !self.world.types().conforms(
+            reference.object_type(),
+            target,
+            self.exec.bounds(),
+            self.exec.builder(),
+        )? {
             return Err(Halt::Family(FamilyResult::Refused(Box::new(
                 query_refusal(
                     fsl_semantics::model::normalize::ModelRefusal::type_mismatch(
@@ -468,37 +471,30 @@ impl<'a> Model<'a, '_> {
                 ),
             ))));
         }
-        self.meter
-            .charge(Charge::new(ChargePoint::LookupKey).size(LimitKind::ValueOccurrences, 1))?;
+        poll(self.exec)?;
         let present = self.named_members(node, population)?.contains(&reference);
 
-        let retain = |meter: &mut Meter, occurrences: u64| -> Result<(), Halt> {
-            Ok(meter.charge(
-                Charge::new(ChargePoint::LookupResultRetain)
-                    .size(LimitKind::ValueOccurrences, occurrences)
-                    .results(occurrences),
-            )?)
+        let retain = |exec: &Exec<'_>, occurrences: u64| -> Result<(), Halt> {
+            admit_size(exec, LimitKind::ValueOccurrences, occurrences)?;
+            Ok(poll(exec)?)
         };
         let payload = || match node.value_type() {
-            ValueType::Option(payload) => Ok((**payload).clone()),
+            ValueType::Option(payload) => Ok(&**payload),
             _ => Err(invariant("lookup-option-result-expected")),
         };
         let key = render_identity(reference.object().as_str().as_bytes());
         match (present, absence) {
             (true, AbsenceMode::Empty) => {
-                retain(self.meter, 2)?;
-                Ok(OptionValue::from_admitted(
-                    payload()?,
-                    Some(Value::Reference(reference)),
-                ))
+                retain(self.exec, 2)?;
+                option_of(payload()?, Some(Value::Reference(reference)), self.exec)
             }
             (true, AbsenceMode::Undefined | AbsenceMode::Refused) => {
-                retain(self.meter, 1)?;
+                retain(self.exec, 1)?;
                 Ok(Value::Reference(reference))
             }
             (false, AbsenceMode::Empty) => {
-                retain(self.meter, 1)?;
-                Ok(OptionValue::from_admitted(payload()?, None))
+                retain(self.exec, 1)?;
+                option_of(payload()?, None, self.exec)
             }
             (false, AbsenceMode::Undefined) => Err(Halt::Family(FamilyResult::Undefined(
                 Box::new(StateModelUndefined::AbsentKey {
@@ -562,7 +558,7 @@ impl<'a> Model<'a, '_> {
         let Value::Reference(receiver) = self.pop()? else {
             return Err(invariant("navigate-reference-value-expected"));
         };
-        charge_model_read(self.meter, ChargePoint::ModelNavigate)?;
+        poll(self.exec)?;
         let objects = self.objects_for(node)?;
         let refuse =
             |cause: NavigationRefusal| Halt::Family(FamilyResult::Refused(Box::new(cause)));
@@ -581,8 +577,8 @@ impl<'a> Model<'a, '_> {
         };
         let types = self.world.types();
         let manifest = extents
-            .manifest(types)
-            .map_err(|_| invariant("navigate-manifest-unavailable"))?;
+            .manifest(types, self.exec.bounds(), self.exec.builder())
+            .map_err(manifest_halt("navigate-manifest-unavailable"))?;
         let multi_valued = matches!(node.value_type(), ValueType::Collection(_));
         let mut elements = Vec::with_capacity(selected.len());
         for target in selected {
@@ -602,7 +598,7 @@ impl<'a> Model<'a, '_> {
                 }
             }
             if multi_valued {
-                charge_visit(self.meter)?;
+                poll(self.exec)?;
             }
             elements.push(Value::Reference(target.clone()));
         }
@@ -610,7 +606,8 @@ impl<'a> Model<'a, '_> {
             ValueType::Collection(collection_type) => Ok(outcome_into_stop(form_grouped(
                 collection_type,
                 elements,
-                self.meter,
+                self.exec.bounds(),
+                self.exec.builder(),
             ))?),
             ValueType::Reference(_) => {
                 let reference = single_target(elements, 1, 1, unique)?;
@@ -618,7 +615,7 @@ impl<'a> Model<'a, '_> {
             }
             ValueType::Option(payload) => {
                 let target = single_target(elements, 0, 1, unique)?;
-                Ok(OptionValue::from_admitted((**payload).clone(), target))
+                option_of(payload, target, self.exec)
             }
             // The checker types a navigation to exactly the three shapes
             // above (`state_model::navigation`); any other type is an
@@ -635,7 +632,7 @@ impl<'a> Model<'a, '_> {
         target: &ObjectReference,
         edge: &FieldRef,
     ) -> Result<bool, Halt> {
-        charge_named(self.meter, ChargePoint::GraphExpand)?;
+        poll(self.exec)?;
         let mut discovered: BTreeSet<ObjectReference> = BTreeSet::new();
         discovered.insert(source.clone());
         let mut queue: VecDeque<ObjectReference> = VecDeque::new();
@@ -643,18 +640,18 @@ impl<'a> Model<'a, '_> {
         let mut found = false;
         'walk: while let Some(current) = queue.pop_front() {
             for next in self.edge_targets(node, &current, edge)? {
-                charge_named(self.meter, ChargePoint::GraphEdge)?;
+                poll(self.exec)?;
                 if next == *target {
                     found = true;
                     break 'walk;
                 }
                 if discovered.insert(next.clone()) {
-                    charge_named(self.meter, ChargePoint::GraphExpand)?;
+                    poll(self.exec)?;
                     queue.push_back(next);
                 }
             }
         }
-        charge_named(self.meter, ChargePoint::GraphResultRetain)?;
+        poll(self.exec)?;
         Ok(found)
     }
 
@@ -670,7 +667,7 @@ impl<'a> Model<'a, '_> {
         let objects = self.objects_for(node)?;
         // FR-380: a population with an authored bound holds at most that
         // many objects; more refuses `cardinality_out_of_bound` before any
-        // charge, and is no resource outcome (ADR-014 B-1).
+        // evaluation step, and is no resource outcome (ADR-014 B-1).
         if let Some(bound) = population {
             check_authored_bound(objects, bound)?;
         }
@@ -679,9 +676,9 @@ impl<'a> Model<'a, '_> {
         let extents = objects.extents();
         let types = self.world.types();
         let manifest = extents
-            .map(|extents| extents.manifest(types))
+            .map(|extents| extents.manifest(types, self.exec.bounds(), self.exec.builder()))
             .transpose()
-            .map_err(|_| invariant("reaches-manifest-unavailable"))?;
+            .map_err(manifest_halt("reaches-manifest-unavailable"))?;
         // A neighbour or the start decided as `navigate` decides a target.
         let decide = |reference: &ObjectReference| match &manifest {
             Some(manifest) => match objects.objects().resolve(reference, types, manifest) {
@@ -698,7 +695,7 @@ impl<'a> Model<'a, '_> {
             None => Ok(()),
         };
         decide(source)?;
-        charge_graph_expand(self.meter, 1)?;
+        admit_size(self.exec, LimitKind::ValueOccurrences, 1)?;
         let Some(extents) = extents.filter(|extents| extents.complete(relationship)) else {
             return Err(refuse(NavigationRefusal::ExtentIncomplete {
                 relationship: relationship.clone(),
@@ -717,18 +714,22 @@ impl<'a> Model<'a, '_> {
             };
             for next in neighbours {
                 decide(next)?;
-                charge_named(self.meter, ChargePoint::GraphEdge)?;
+                poll(self.exec)?;
                 if next == target {
                     found = true;
                     break 'walk;
                 }
                 if discovered.insert(next.clone()) {
-                    charge_graph_expand(self.meter, discovered_count(&discovered))?;
+                    admit_size(
+                        self.exec,
+                        LimitKind::ValueOccurrences,
+                        discovered_count(&discovered),
+                    )?;
                     queue.push_back(next.clone());
                 }
             }
         }
-        charge_graph_result_retain(self.meter)?;
+        poll(self.exec)?;
         Ok(found)
     }
 
@@ -848,10 +849,15 @@ impl<'a> Model<'a, '_> {
             slot,
             &witnesses,
             objects.holds_out_of_range(),
+            self.exec.bounds(),
+            self.exec.builder(),
         ) {
             Ok(true) => Ok((slot, !witnesses.is_empty())),
             Ok(false) => Err(refuse()),
-            Err(failure) => Err(invariant(slot_admission::fault_identifier(&failure))),
+            Err(EnvironmentError::Stopped(stop)) => Err(Halt::Stop(stop)),
+            Err(EnvironmentError::Failure(failure)) => {
+                Err(invariant(slot_admission::fault_identifier(&failure)))
+            }
         }
     }
 
@@ -863,5 +869,29 @@ impl<'a> Model<'a, '_> {
     }
     fn pop(&mut self) -> Result<Value, Halt> {
         self.stack.pop()
+    }
+}
+
+/// The option of `payload` type holding `value`, retained under the route.
+fn option_of(payload: &ValueType, value: Option<Value>, exec: &Exec<'_>) -> Result<Value, Halt> {
+    let (bounds, storage) = (exec.bounds(), exec.builder());
+    Ok(outcome_into_stop(OptionValue::construct_admitted(
+        payload.checked_copy(bounds, storage)?,
+        value,
+        bounds,
+        storage,
+    ))?)
+}
+
+/// The halt of a population manifest that could not be formed: its stop is
+/// carried, and any other failure is the named invariant.
+fn manifest_halt(
+    identifier: &'static str,
+) -> impl FnOnce(fsl_semantics::model::observation::AdmissionFailure) -> Halt {
+    move |failure| match failure {
+        fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => Halt::Stop(stop),
+        fsl_semantics::model::observation::AdmissionFailure::Refused(_)
+        | fsl_semantics::model::observation::AdmissionFailure::Incomplete(_)
+        | fsl_semantics::model::observation::AdmissionFailure::Fault(_) => invariant(identifier),
     }
 }

@@ -198,6 +198,13 @@ pub(super) fn run_model(
         decisive: None,
         counterexample: None,
     };
+    let cancel = run.cancel.cloned().unwrap_or_default();
+    if let Some(cause) = cancel.cause() {
+        return stopped(
+            ClauseDisposition::Temporal(TemporalVerdict::Cancelled(cause)),
+            admitted,
+        );
+    }
     let Some(over) = over else {
         return stopped(
             refused(
@@ -225,6 +232,12 @@ pub(super) fn run_model(
     // by FR-106 before the behaviour is simulated over their populations.
     let graph = run.package.checker_record();
     for document in universe_documents {
+        if let Some(cause) = cancel.cause() {
+            return stopped(
+                ClauseDisposition::Temporal(TemporalVerdict::Cancelled(cause)),
+                admitted,
+            );
+        }
         match admit_trace_snapshot(
             graph.model_inputs(),
             graph.scope().types(),
@@ -263,9 +276,16 @@ pub(super) fn run_model(
             emit: run.emit,
         },
     };
-    let system = match ModelSystem::new(request) {
-        Ok(system) => system,
-        Err(failure) => return stopped(ClauseDisposition::Admit(failure), admitted),
+    let system = ModelSystem::new_with_cancel(request, &cancel);
+    let system = match (cancel.cause(), system) {
+        (Some(cause), _) => {
+            return stopped(
+                ClauseDisposition::Temporal(TemporalVerdict::Cancelled(cause)),
+                admitted,
+            );
+        }
+        (None, Ok(system)) => system,
+        (None, Err(failure)) => return stopped(ClauseDisposition::Admit(failure), admitted),
     };
     let instances = match claim_instances(&system, over_type) {
         Ok(instances) => instances,
@@ -303,6 +323,7 @@ pub(super) fn run_model(
         evaluator_clause,
         &letters,
         run.accounting,
+        &cancel,
     ) {
         Ok(ModelTraceEnd::Evaluated(evaluated)) => *evaluated,
         Ok(ModelTraceEnd::Stopped(stop)) => {
@@ -740,6 +761,9 @@ pub(super) fn claim_instances(
 /// admission failure, or `invalid_runtime_input`/`invalid-value` naming why.
 pub(super) fn replay_refusal(refusal: ReplayRefusal) -> ClauseDisposition {
     match refusal {
+        ReplayRefusal::Cancelled(cause) => {
+            ClauseDisposition::Temporal(TemporalVerdict::Cancelled(cause))
+        }
         ReplayRefusal::Admission(failure) => ClauseDisposition::Admit(failure),
         ReplayRefusal::ObservedTemporalRefusal(TemporalRefusal::PopulationRefused { refusal, .. }) => {
             use fsl_replay_spine::spine::{CallOutcome, CallRefusal};

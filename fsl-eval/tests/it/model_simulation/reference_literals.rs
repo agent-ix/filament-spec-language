@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-1000 hyper-evaluator coverage for subject-bound reference literals.
 
+use crate::support::route;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::Meter;
 use fsl_eval::hyper::{HyperLetters, ParameterBinding};
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::CheckedHyperLetters;
@@ -24,8 +24,12 @@ fn hyper_fixture(
          forall trace a of M forall trace b of M {{ {body} }}"
     );
     let document = counters_document(operations.clone(), false);
-    let packages =
-        fsl_model_intake::package_input([document.as_slice()]).expect("the Counter package admits");
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("the Counter package admits");
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -47,6 +51,8 @@ fn hyper_fixture(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the model selection admits");
     let declarations = PackageDeclarations::assemble(
@@ -55,6 +61,8 @@ fn hyper_fixture(
         built,
         models,
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the unit assembles");
     let mut checked = check_hyper_clauses(&declarations);
@@ -88,19 +96,20 @@ fn a_fixed_reference_literal_is_constant_in_hyper_evaluation() {
     let evaluator_clause = clause;
     let start_a = world.start("reference-literal-fixed-a", &[Obj("a", 4, 0, None)]);
     let start_b = world.start("reference-literal-fixed-b", &[Obj("a", 5, 0, None)]);
-    let system_a = system(&world, vec![start_a], &["a", "b"], UNLIMITED);
-    let system_b = system(&world, vec![start_b], &["a", "b"], UNLIMITED);
+    let system_a = system(&world, vec![start_a], &["a", "b"]);
+    let system_b = system(&world, vec![start_b], &["a", "b"]);
     let letters = CheckedHyperLetters::new(
         &world.package,
         &evaluator_clause,
         vec![&system_a, &system_b],
+        &route::root(&route::bounds()),
     )
     .expect("fixed references are admitted in hyper atoms");
     let initial_a = system_a
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs");
     let initial_b = system_b
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs");
     assert_eq!(super::int_field(initial_a[0].state(), "a", "value"), "4");
     assert_eq!(super::int_field(initial_b[0].state(), "a", "value"), "5");
@@ -112,7 +121,8 @@ fn a_fixed_reference_literal_is_constant_in_hyper_evaluation() {
             key: "a".to_owned(),
         },
     }];
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let reading = letters
         .atom(
             first_holds_atom(&evaluator_clause),
@@ -138,15 +148,19 @@ fn a_created_reference_literal_uses_its_indexed_hyper_component() {
         let (mut world, clause) = hyper_fixture(body, vec![spawn.clone()]);
         let evaluator_clause = clause;
         let start = world.start("reference-literal-created", &[Obj("a", 0, 0, None)]);
-        let system = system(&world, vec![start], &["a", "b"], UNLIMITED);
-        let letters =
-            CheckedHyperLetters::new(&world.package, &evaluator_clause, vec![&system, &system])
-                .expect("a created reference with an index is admitted");
+        let system = system(&world, vec![start], &["a", "b"]);
+        let letters = CheckedHyperLetters::new(
+            &world.package,
+            &evaluator_clause,
+            vec![&system, &system],
+            &route::root(&route::bounds()),
+        )
+        .expect("a created reference with an index is admitted");
         let initial = system
-            .try_initial()
+            .try_initial(&mut route::root(&route::bounds()))
             .expect("the fixture native initial domain constructs");
         let spawned = system
-            .successors(&initial[0])
+            .successors(&initial[0], &mut route::root(&route::bounds()))
             .expect("the Counter state expands")
             .successors
             .into_iter()
@@ -161,7 +175,8 @@ fn a_created_reference_literal_uses_its_indexed_hyper_component() {
                 key: "a".to_owned(),
             },
         }];
-        let mut meter = Meter::new(UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         let reading = letters
             .atom(
                 first_holds_atom(&evaluator_clause),

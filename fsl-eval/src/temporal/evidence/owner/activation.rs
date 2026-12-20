@@ -134,7 +134,6 @@ impl OwnerObservation {
                 qualified,
                 subject,
                 authority: self.authority.clone(),
-                time_factor: self.time_factor.clone(),
                 side_map: BTreeMap::new(),
                 partial_facts: Vec::new(),
             },

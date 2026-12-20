@@ -19,7 +19,7 @@ use ix_trace_rs::implements;
 pub(super) fn derive(
     graph: &SourceGraph,
     timed: &TimedSystem<'_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<BTreeSet<ProbabilityProductKey>, Error> {
     if !graph.pending_nodes.is_empty() || graph.roots.is_empty() {
         return Err(unavailable());
@@ -59,14 +59,16 @@ pub(super) fn derive(
                         .guarded_expansion_with_budget(
                             &node.frame.state,
                             IdentityLimits::default(),
-                            &mut admission,
-                            budget.cancel,
+                            &mut admission.meter().ctx_mut(),
                         )
                         .map_err(|error| admission.refusal(error))?
-                        .map_err(reset_long_run::timed_stop)?
+                        .map_err(|stop| timed_stop_error(budget.meter, stop))?
                 };
                 if let Some(finding) = expansion.undefined {
-                    return Err(reset_long_run::timed_stop(timed.undefined_stop(finding)));
+                    return Err(timed_stop_error(
+                        budget.meter,
+                        timed.undefined_stop(finding, &budget.meter.ctx()),
+                    ));
                 }
                 if let Some(finding) = expansion.refused {
                     return Err(reset_long_run::refused_finding(&finding, budget.cancel));
@@ -75,7 +77,12 @@ pub(super) fn derive(
                 // decides where time stops: a strict one is only approached, so
                 // its flow ends at no attained endpoint (FR-204-AC-44). This is
                 // the producer's rule, read from the one timed owner.
-                if expansion.steps.is_empty() && !TimedSystem::upper_bounds_attained(&bounds) {
+                if expansion.steps.is_empty()
+                    && !budget.meter.kernel(TimedSystem::upper_bounds_attained(
+                        &bounds,
+                        &budget.meter.ctx(),
+                    ))?
+                {
                     eligible = false;
                 }
                 for step in &expansion.steps {
@@ -129,7 +136,6 @@ pub(super) fn derive(
 
 #[cfg(test)]
 mod tests {
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use super::*;
     use ix_trace_rs::trace;
 
@@ -208,14 +214,15 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let cancel = filament_exact::Cancel::new();
         let limits = crate::probability_certificate::document::ProbabilityDocumentLimits::for_exact(
             &crate::ExactProbLimits::default(),
-            system.meter_limits(),
         );
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
@@ -270,14 +277,15 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             let limits =
                 crate::probability_certificate::document::ProbabilityDocumentLimits::for_exact(
                     &crate::ExactProbLimits::default(),
-                    system.meter_limits(),
                 );
-            let mut meter = limits.accounting_meter(&cancel);
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 0;
             let mut budget = Budget {
                 limits,
                 cancel: &cancel,
-                meter: &mut meter,
+                meter,
                 storage: &mut storage,
             };
             let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();

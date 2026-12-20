@@ -6,13 +6,14 @@
 //! the state holds a position by value only where a reading did not reduce to
 //! a letter ([`TapeEntry::Held`]).
 
+use crate::context::EvalContext;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::{Activation, FormulaNode};
-use filament_exact::{Meter, ObjectReference, Value};
+use filament_exact::{ObjectReference, StorageBox, Value};
 use fsl_package_base::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 
-use super::letters::{AtomReading, CaptureReading, TemporalLetters, UndefinedCause};
+use super::letters::{AtomReading, CaptureReading, LetterStop, TemporalLetters, UndefinedCause};
 use super::observed::{ObservedLetters, ObservedPositions};
 use super::window::InsufficientData;
 use super::{TemporalPosition, TemporalTrace};
@@ -107,13 +108,13 @@ pub enum TapeEntry {
     /// The position held by value: some reading there did not reduce to a
     /// letter (an undefined atom, a refused condition or a failed read), so an
     /// evaluation reads the value again exactly as the batch run does.
-    Held(Value),
+    Held(StorageBox<Value>),
     /// A position held by value whose letter is also known: an aggregate clause's
     /// sample that a later window may still read, though no activation reads
     /// its own atoms any more (FR-820 "Summarized positions"). The letter
     /// stands for the position as an anchor; once no window reads the sample,
     /// the entry becomes [`TapeEntry::Read`] of the letter.
-    Anchored(Value, TapeLetter),
+    Anchored(StorageBox<Value>, TapeLetter),
     /// A snapshot position held by value: the object environment its snapshot
     /// admitted, read again as the batch run reads it.
     Object(Box<ObjectEnvironment>),
@@ -221,20 +222,36 @@ impl LetterTape {
 /// that reads samples through FR-330's observed letters (the infinite-trace
 /// route, and FR-504's open-scope reading of a closed-trace clause): each
 /// `holds` atom, the guard of a guarded clause and the captures of a captured
-/// clause, each read once on `meter`. A reading that does not reduce to a
+/// clause, each read once under `ctx`. A reading that does not reduce to a
 /// letter (an undefined atom, a refused condition, a failed or stopped read)
 /// keeps the sample by value. Window aggregates are not read here.
+///
+/// # Errors
+///
+/// The stop of the copy that holds a sample by value.
 pub fn read_sample_letter(
     package: &CheckedPackage,
     clause: &CheckedTemporalClauseNode,
     sample: &Value,
-    meter: &mut Meter,
-) -> TapeEntry {
+    ctx: &mut EvalContext<'_>,
+) -> Result<TapeEntry, LetterStop> {
     let samples = std::slice::from_ref(sample);
-    match read_letter(package, clause, ObservedPositions::Samples(samples), meter) {
-        Some(letter) => TapeEntry::Read(letter),
-        None => TapeEntry::Held(sample.clone()),
+    match read_letter(package, clause, ObservedPositions::Samples(samples), ctx) {
+        Some(letter) => Ok(TapeEntry::Read(letter)),
+        None => Ok(TapeEntry::Held(share_value(ctx, sample)?)),
     }
+}
+
+/// A copy of `value` shared under the storage owner of `ctx`, which a tape
+/// holds and clones without copying again.
+///
+/// # Errors
+///
+/// The stop of the copy.
+pub fn share_value(ctx: &EvalContext<'_>, value: &Value) -> Result<StorageBox<Value>, LetterStop> {
+    let copy = super::letters::copy_value(ctx, value)?;
+    StorageBox::admitted(copy, ctx.bounds(), ctx.builder())
+        .map_err(|stop| LetterStop::of_kernel(ctx, stop))
 }
 
 /// FR-820: [`read_sample_letter`] for a snapshot position: the letter of the
@@ -246,7 +263,7 @@ pub fn read_object_letter(
     clause: &CheckedTemporalClauseNode,
     environment: ObjectEnvironment,
     over: &ObjectReference,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> TapeEntry {
     let read = read_letter(
         package,
@@ -255,7 +272,7 @@ pub fn read_object_letter(
             environments: std::slice::from_ref(&environment),
             over,
         },
-        meter,
+        ctx,
     );
     match read {
         Some(letter) => TapeEntry::Read(letter),
@@ -269,12 +286,12 @@ fn read_letter(
     package: &CheckedPackage,
     clause: &CheckedTemporalClauseNode,
     positions: ObservedPositions<'_>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Option<TapeLetter> {
     let mut letters =
         ObservedLetters::over(package, clause, positions, TemporalTrace::Finite { len: 1 });
     let at = TemporalPosition::new(0);
-    super::letters::enter_position(&mut letters, at, meter).ok()?;
+    super::letters::enter_position(&mut letters, at, ctx).ok()?;
     let checked = clause.clause();
     let formula = checked.formula();
     let mut atoms = Vec::new();
@@ -282,7 +299,7 @@ fn read_letter(
         match node {
             FormulaNode::Holds => {
                 let id = formula.node_id(index)?;
-                let reading = letters.atom(id, at, meter).ok()?;
+                let reading = letters.atom(id, at, ctx).ok()?;
                 atoms.push((index, TapeReading::of(&reading)?));
             }
             FormulaNode::Aggregate => return None,
@@ -290,7 +307,7 @@ fn read_letter(
         }
     }
     let activation = match checked.activation() {
-        Activation::Each { guarded: true } => match letters.activation(at, meter) {
+        Activation::Each { guarded: true } => match letters.activation(at, ctx) {
             Ok(AtomReading::True) => Some(true),
             Ok(AtomReading::False) => Some(false),
             _ => return None,
@@ -300,7 +317,7 @@ fn read_letter(
     let captures = if checked.captures().is_empty() {
         false
     } else {
-        match letters.captures(at, meter) {
+        match letters.captures(at, ctx) {
             Ok(CaptureReading::Fixed) => true,
             _ => return None,
         }

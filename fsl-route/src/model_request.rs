@@ -28,6 +28,7 @@
 use std::collections::BTreeSet;
 
 use filament_checked::model::capability::Capability;
+use filament_exact::{Bounds, Stop, StorageBudget};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::memory::MemoryModelName;
@@ -47,7 +48,7 @@ use crate::{NegotiationOutcome, Registry};
 
 /// The caller's items of one request over model subjects `S`, in index
 /// order, each with its obligation identity and its subject's reading.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ModelRequest<S> {
     writer: RequestWriter,
     /// `obligations[i]` is the obligation of the item at index `i`.
@@ -211,13 +212,19 @@ impl<S: Clone + Eq> ModelRequest<S> {
     /// reductions (FR-159); it carries `limits`, the caller's settings, and
     /// no `max_depth`. A subject with no stated anchor gets no request item
     /// and an [`UnanchoredItem`] per derived item instead.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop, unchanged, while an anchor or a declared item is
+    /// built under `bounds` and `storage`.
     pub fn derived(
         self,
         registry: &Registry,
         named: Option<&BackendId>,
         limits: &DerivedLimits,
-    ) -> WrittenRequest<S> {
-        self.derived_with(registry, named, limits, None)
+        (bounds, storage): (&Bounds, &StorageBudget),
+    ) -> Result<WrittenRequest<S>, Stop> {
+        self.derived_with(registry, named, limits, None, (bounds, storage))
     }
 
     /// [`Self::derived`], then the premise items the guarantee and
@@ -231,8 +238,9 @@ impl<S: Clone + Eq> ModelRequest<S> {
         named: Option<&BackendId>,
         limits: &DerivedLimits,
         graph: &SourceCheckedGraph,
-    ) -> WrittenRequest<S> {
-        self.derived_with(registry, named, limits, Some(graph))
+        (bounds, storage): (&Bounds, &StorageBudget),
+    ) -> Result<WrittenRequest<S>, Stop> {
+        self.derived_with(registry, named, limits, Some(graph), (bounds, storage))
     }
 
     fn derived_with(
@@ -241,7 +249,8 @@ impl<S: Clone + Eq> ModelRequest<S> {
         named: Option<&BackendId>,
         limits: &DerivedLimits,
         graph: Option<&SourceCheckedGraph>,
-    ) -> WrittenRequest<S> {
+        (bounds, storage): (&Bounds, &StorageBudget),
+    ) -> Result<WrittenRequest<S>, Stop> {
         let Self {
             mut writer,
             mut obligations,
@@ -255,9 +264,9 @@ impl<S: Clone + Eq> ModelRequest<S> {
                 let property_form = derived.property_form();
                 let anchored = match derived.repeat_node() {
                     Some(repeat) => reading
-                        .protocol_loop_anchor(repeat)
+                        .protocol_loop_anchor(repeat, bounds, storage)?
                         .ok_or(crate::deadlock::NoAnchor::NoProtocolProfile),
-                    None => reading.anchor(),
+                    None => reading.anchor(bounds, storage)?,
                 };
                 let claim = match anchored {
                     Ok(claim) => claim,
@@ -303,13 +312,16 @@ impl<S: Clone + Eq> ModelRequest<S> {
                 );
             }
         }
-        let declared = graph.map_or_else(Vec::new, |graph| writer.declaration_items(graph));
-        WrittenRequest {
+        let declared = match graph {
+            Some(graph) => writer.declaration_items(graph, bounds, storage)?,
+            None => Vec::new(),
+        };
+        Ok(WrittenRequest {
             items: writer.finish(),
             obligations,
             unanchored,
             declared,
-        }
+        })
     }
 }
 
@@ -498,7 +510,7 @@ fn index_of<S: Eq>(
 
 /// A finished request over model subjects `S`: the caller's items, then
 /// the derived items, in index order, each with its obligation identity.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct WrittenRequest<S> {
     items: Vec<RequestItem>,
     obligations: Vec<ItemObligation<S>>,

@@ -49,11 +49,12 @@ pub use timed::{
 use std::collections::BTreeMap;
 
 use filament_checked::construct;
-use filament_checked::node::{AuthoredBound, BodyIdentity, BodyLookupKey, NodeId};
+use filament_checked::node::{AuthoredBound, BodyIdentity, BodyLookupKey, CheckedLiteral, NodeId};
 use filament_checked::{CheckedBody, Node, NodeKind};
-use filament_exact::ValueType;
+use filament_exact::{Stop, StorageBox, ValueType};
 use filament_semantic_value::location::ExpressionLocation as Location;
 
+use crate::check::exact_ops::Exact;
 use crate::check::ir::{EqualityProducerData, EqualityRangeContext};
 use crate::value::member::TypeArgumentAlias;
 
@@ -61,7 +62,7 @@ use crate::value::member::TypeArgumentAlias;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct NodeFacts {
     /// Pre-wire equality facts retained from typing through lowering.
-    pub(crate) equality_producer: Option<Box<EqualityProducerData>>,
+    pub(crate) equality_producer: Option<StorageBox<EqualityProducerData>>,
     /// The authored bound of the population a field-edge `Reaches` walks.
     pub(crate) field_population: Option<Box<AuthoredBound>>,
     /// The peer that supplied a bounded integer type to an equality operand.
@@ -69,7 +70,7 @@ pub(crate) struct NodeFacts {
     /// The alias the source wrote as an aggregate's type argument.
     pub(crate) type_argument: Option<TypeArgumentAlias>,
     /// The type an annotated `let` declares for its binder.
-    pub(crate) binder_annotation: Option<ValueType>,
+    pub(crate) binder_annotation: Option<StorageBox<ValueType>>,
 }
 
 impl NodeFacts {
@@ -102,7 +103,7 @@ pub(crate) type StateClauseKey = (filament_exact::NodeKey, filament_exact::Origi
 pub(crate) type OperationClauseKey = (filament_checked::key::DeclarationKey, bool, usize);
 
 /// The FSL facts of one kept operation clause.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub(crate) struct OperationClauseFacts {
     /// The source unit identity retained by intake.
     pub(crate) artifact: Option<String>,
@@ -212,25 +213,42 @@ impl SourceFacts {
 /// provider as a checked node.
 ///
 /// Only `check` builds or edits a draft, and a draft is never public.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub(in crate::check) struct NodeDraft {
     pub(in crate::check) kind: NodeKind<NodeId>,
     pub(in crate::check) value_type: ValueType,
     pub(in crate::check) location: Location,
-    pub(in crate::check) equality_producer: Option<Box<EqualityProducerData>>,
+    pub(in crate::check) equality_producer: Option<StorageBox<EqualityProducerData>>,
     pub(in crate::check) field_population: Option<Box<AuthoredBound>>,
     pub(in crate::check) equality_range_context: Option<EqualityRangeContext>,
     pub(in crate::check) type_argument: Option<TypeArgumentAlias>,
-    pub(in crate::check) binder_annotation: Option<ValueType>,
+    pub(in crate::check) binder_annotation: Option<StorageBox<ValueType>>,
 }
 
 impl NodeDraft {
     pub(in crate::check) fn with_binder_annotation(
         mut self,
-        annotation: Option<ValueType>,
+        annotation: Option<StorageBox<ValueType>>,
     ) -> Self {
         self.binder_annotation = annotation;
         self
+    }
+
+    /// A copy of this draft: its operation and type copied under `exact`,
+    /// its facts shared or cloned.
+    pub(in crate::check) fn checked_copy(&self, exact: Exact<'_>) -> Result<Self, Stop> {
+        Ok(Self {
+            kind: copy_kind(&self.kind, exact)?,
+            value_type: self
+                .value_type
+                .checked_copy(exact.bounds(), exact.storage())?,
+            location: self.location.clone(),
+            equality_producer: self.equality_producer.clone(),
+            field_population: self.field_population.clone(),
+            equality_range_context: self.equality_range_context.clone(),
+            type_argument: self.type_argument.clone(),
+            binder_annotation: self.binder_annotation.clone(),
+        })
     }
 
     pub(in crate::check) fn with_type_argument(mut self, alias: Option<TypeArgumentAlias>) -> Self {
@@ -331,8 +349,8 @@ impl SourceFactsCell {
     pub(crate) fn equality_producer(
         &self,
         node: filament_checked::CheckedNode<'_>,
-    ) -> Option<EqualityProducerData> {
-        self.node_facts(node)?.equality_producer.map(|data| *data)
+    ) -> Option<StorageBox<EqualityProducerData>> {
+        self.node_facts(node)?.equality_producer
     }
 
     /// The authored bound a field-edge `Reaches` is linked to (FR-380).
@@ -363,7 +381,7 @@ impl SourceFactsCell {
     pub(crate) fn binder_annotation(
         &self,
         node: filament_checked::CheckedNode<'_>,
-    ) -> Option<ValueType> {
+    ) -> Option<StorageBox<ValueType>> {
         self.node_facts(node)?.binder_annotation
     }
 
@@ -373,11 +391,12 @@ impl SourceFactsCell {
     pub(crate) fn lowered_value_type<'a>(
         &self,
         node: filament_checked::CheckedNode<'a>,
-    ) -> std::borrow::Cow<'a, ValueType> {
+    ) -> &'a ValueType {
+        static INTEGER: ValueType = ValueType::Integer;
         if self.with(|facts| facts.lowered_integer(node.body(), node.id())) {
-            std::borrow::Cow::Owned(ValueType::Integer)
+            &INTEGER
         } else {
-            std::borrow::Cow::Borrowed(node.value_type())
+            node.value_type()
         }
     }
 
@@ -388,8 +407,10 @@ impl SourceFactsCell {
         &self,
         body: &CheckedBody,
         linked: impl IntoIterator<Item = (NodeId, AuthoredBound)>,
-    ) -> CheckedBody {
-        let mut kinds: Vec<Option<NodeKind<NodeId>>> = vec![None; body.len()];
+        exact: Exact<'_>,
+    ) -> Result<CheckedBody, Stop> {
+        let mut kinds: Vec<Option<NodeKind<NodeId>>> =
+            std::iter::repeat_with(|| None).take(body.len()).collect();
         let mut populated = Vec::new();
         for (id, bound) in linked {
             let Some(slot) = kinds.get_mut(id.index()) else {
@@ -397,7 +418,7 @@ impl SourceFactsCell {
             };
             match body.node(id).kind() {
                 NodeKind::ReachesEnd { .. } => {
-                    let mut kind = body.node(id).kind().clone();
+                    let mut kind = copy_kind(body.node(id).kind(), exact)?;
                     if let NodeKind::ReachesEnd { population, .. } = &mut kind {
                         *population = Some(bound);
                     }
@@ -407,9 +428,12 @@ impl SourceFactsCell {
                 _ => {}
             }
         }
-        let rebuilt = self.rebuild_with(body, |index, kind| {
-            kinds.get_mut(index).and_then(Option::take).unwrap_or(kind)
-        });
+        let rebuilt = self.rebuild_with(
+            body,
+            |index| kinds.get_mut(index).and_then(Option::take),
+            Location::clone,
+            exact,
+        )?;
         for (id, bound) in populated {
             self.with(|facts| {
                 let mut current = facts.node_facts(&rebuilt, id).cloned().unwrap_or_default();
@@ -417,7 +441,7 @@ impl SourceFactsCell {
                 facts.set_node_facts(&rebuilt, id, current);
             });
         }
-        rebuilt
+        Ok(rebuilt)
     }
 
     /// Replace the location of every node of `body` for which `relocate`
@@ -427,61 +451,102 @@ impl SourceFactsCell {
         &self,
         body: &CheckedBody,
         relocate: impl Fn(&Location) -> Option<Location>,
-    ) -> CheckedBody {
-        let nodes = (0..body.len())
-            .map(|index| {
-                let node = body.node(construct::node_id(index));
-                construct::node(
-                    node.kind().clone(),
-                    node.value_type().clone(),
-                    relocate(node.location()).unwrap_or_else(|| node.location().clone()),
-                )
-            })
-            .collect();
-        // `None` is for no nodes only, and `body` has at least its root: a
-        // body with no node would have nothing to relocate.
-        self.with(|facts| facts.rebuild(body, nodes))
-            .unwrap_or_else(|| body.clone())
+        exact: Exact<'_>,
+    ) -> Result<CheckedBody, Stop> {
+        self.rebuild_with(
+            body,
+            |_| None,
+            |location| relocate(location).unwrap_or_else(|| location.clone()),
+            exact,
+        )
     }
 
     /// Cut `body` back to the node `root` and the nodes stored before it,
     /// making `root` the root: a test's hand-built body, without the context
     /// around `root` that discharged its obligations. Never shipped.
     #[cfg(any(test, feature = "test-support"))]
-    pub(in crate::check) fn cut_back_to(&self, body: &CheckedBody, root: NodeId) -> CheckedBody {
-        let nodes = (0..=root.index())
-            .map(|index| {
-                let node = body.node(construct::node_id(index));
-                construct::node(
-                    node.kind().clone(),
-                    node.value_type().clone(),
-                    node.location().clone(),
-                )
-            })
-            .collect();
-        self.with(|facts| facts.rebuild(body, nodes))
-            .expect("a body holds its root node")
+    pub(in crate::check) fn cut_back_to(
+        &self,
+        body: &CheckedBody,
+        root: NodeId,
+        exact: Exact<'_>,
+    ) -> Result<CheckedBody, Stop> {
+        let mut nodes = Vec::with_capacity(root.index() + 1);
+        for index in 0..=root.index() {
+            let node = body.node(construct::node_id(index));
+            nodes.push(construct::node(
+                copy_kind(node.kind(), exact)?,
+                node.value_type()
+                    .checked_copy(exact.bounds(), exact.storage())?,
+                node.location().clone(),
+            ));
+        }
+        Ok(self
+            .with(|facts| facts.rebuild(body, nodes))
+            .expect("a body holds its root node"))
     }
 
+    /// `body` rebuilt under its identity: each node's operation is `edit`'s
+    /// replacement or a copy, its type a copy, and its location `locate`'s.
     fn rebuild_with(
         &self,
         body: &CheckedBody,
-        edit: impl FnMut(usize, NodeKind<NodeId>) -> NodeKind<NodeId>,
-    ) -> CheckedBody {
-        let mut edit = edit;
-        let nodes = (0..body.len())
-            .map(|index| {
-                let node = body.node(construct::node_id(index));
-                construct::node(
-                    edit(index, node.kind().clone()),
-                    node.value_type().clone(),
-                    node.location().clone(),
-                )
-            })
-            .collect();
-        self.with(|facts| facts.rebuild(body, nodes))
-            .expect("a body holds its root node")
+        mut edit: impl FnMut(usize) -> Option<NodeKind<NodeId>>,
+        locate: impl Fn(&Location) -> Location,
+        exact: Exact<'_>,
+    ) -> Result<CheckedBody, Stop> {
+        let mut nodes = Vec::with_capacity(body.len());
+        for index in 0..body.len() {
+            let node = body.node(construct::node_id(index));
+            let kind = match edit(index) {
+                Some(kind) => kind,
+                None => copy_kind(node.kind(), exact)?,
+            };
+            nodes.push(construct::node(
+                kind,
+                node.value_type()
+                    .checked_copy(exact.bounds(), exact.storage())?,
+                locate(node.location()),
+            ));
+        }
+        // `None` is for no nodes only, and `body` has at least its root.
+        Ok(self
+            .with(|facts| facts.rebuild(body, nodes))
+            .expect("a body holds its root node"))
     }
+}
+
+/// A bounded copy of `body` under its own identity, so the facts kept for
+/// the body stay its copy's.
+pub(crate) fn copy_body(body: &CheckedBody, exact: Exact<'_>) -> Result<CheckedBody, Stop> {
+    let mut nodes = Vec::with_capacity(body.len());
+    for index in 0..body.len() {
+        let node = body.node(construct::node_id(index));
+        nodes.push(construct::node(
+            copy_kind(node.kind(), exact)?,
+            node.value_type()
+                .checked_copy(exact.bounds(), exact.storage())?,
+            node.location().clone(),
+        ));
+    }
+    // `None` is for no nodes only, and `body` has at least its root.
+    Ok(construct::checked_body(body.identity().clone(), nodes)
+        .expect("a body holds its root node"))
+}
+
+/// A copy of a checked node's operation.
+fn copy_kind(kind: &NodeKind<NodeId>, exact: Exact<'_>) -> Result<NodeKind<NodeId>, Stop> {
+    Ok(match kind {
+        NodeKind::Literal(CheckedLiteral(value)) => NodeKind::Literal(CheckedLiteral(
+            value.checked_copy(exact.bounds(), exact.storage())?,
+        )),
+        other => other.map_ref(
+            |child| *child,
+            |_| unreachable!("only a literal operation holds a literal"),
+            exact.bounds(),
+            exact.storage(),
+        )?,
+    })
 }
 
 /// Compute integer lowering types once per body. Local reads may precede the
@@ -540,7 +605,6 @@ fn lowered_integer_types(body: &CheckedBody) -> Vec<bool> {
 
 #[cfg(test)]
 mod tests {
-    use filament_checked::node::CheckedLiteral;
     use filament_exact::Value;
     use filament_semantic_value::location::ExpressionOwner;
     use ix_trace_rs::trace;
@@ -571,52 +635,60 @@ mod tests {
         )
     }
 
-    fn annotated() -> NodeFacts {
-        NodeFacts {
-            binder_annotation: Some(ValueType::Integer),
-            ..NodeFacts::default()
-        }
+    fn annotation(exact: Exact<'_>) -> StorageBox<ValueType> {
+        exact
+            .retain(ValueType::Integer)
+            .expect("within the fixture limits")
     }
 
-    fn two_node_body(cell: &SourceFactsCell) -> (CheckedBody, NodeId) {
+    fn two_node_body(cell: &SourceFactsCell, exact: Exact<'_>) -> (CheckedBody, NodeId) {
         let mut builder = BodyBuilder::default();
         let first = builder.push(literal(ValueType::Boolean));
         let body = builder.finish(
-            literal(ValueType::Boolean).with_binder_annotation(Some(ValueType::Integer)),
+            literal(ValueType::Boolean).with_binder_annotation(Some(annotation(exact))),
             cell,
         );
         (body, first)
     }
 
-    /// The accumulator finds a node's facts through a clone of the body,
-    /// through a relocation under the same identity, and answers nothing for
-    /// a body it did not publish.
+    fn annotated(facts: Option<NodeFacts>) -> bool {
+        facts
+            .and_then(|facts| facts.binder_annotation)
+            .is_some_and(|annotation| *annotation == ValueType::Integer)
+    }
+
+    /// The accumulator finds a node's facts through a relocation under the
+    /// same identity, and answers nothing for a body it did not publish.
     #[trace("FR-400-AC-58")]
     #[test]
-    fn facts_follow_the_body_identity_through_clone_and_relocation() {
+    fn facts_follow_the_body_identity_through_relocation() {
+        let exec = crate::check::stage_exec::StageExec::roomy();
+        let exact = Exact::new(exec.bounds(), exec.storage());
         let cell = SourceFactsCell::default();
-        let (body, first) = two_node_body(&cell);
+        let (body, first) = two_node_body(&cell, exact);
         let last = construct::node_id(1);
 
         assert!(cell.node_facts(body.node(first)).is_none());
-        assert_eq!(cell.node_facts(body.node(last)), Some(annotated()));
+        assert!(annotated(cell.node_facts(body.node(last))));
 
-        let clone = body.clone();
-        assert!(clone.identity().ptr_eq(body.identity()));
-        assert_eq!(cell.node_facts(clone.node(last)), Some(annotated()));
-
-        let relocated = cell.relocate(&body, |_| {
-            Some(Location::root(ExpressionOwner::Measure {
-                function: "f".to_owned(),
-                index: 0,
-            }))
-        });
+        let relocated = cell
+            .relocate(
+                &body,
+                |_| {
+                    Some(Location::root(ExpressionOwner::Measure {
+                        function: "f".to_owned(),
+                        index: 0,
+                    }))
+                },
+                exact,
+            )
+            .expect("within the fixture limits");
         assert!(relocated.identity().ptr_eq(body.identity()));
-        assert_eq!(cell.node_facts(relocated.node(last)), Some(annotated()));
+        assert!(annotated(cell.node_facts(relocated.node(last))));
         assert_ne!(relocated.node(last).location(), body.node(last).location());
 
         let other = SourceFactsCell::default();
-        let (stranger, _) = two_node_body(&other);
+        let (stranger, _) = two_node_body(&other, exact);
         assert!(cell.node_facts(stranger.node(last)).is_none());
     }
 
@@ -641,9 +713,9 @@ mod tests {
             ),
             &cell,
         );
-        let lowered = |id| cell.lowered_value_type(body.node(id)).into_owned();
-        assert_eq!(lowered(wide), ValueType::Integer);
-        assert_eq!(lowered(narrow), ValueType::Boolean);
-        assert_eq!(lowered(construct::node_id(2)), ValueType::Integer);
+        let lowered = |id| cell.lowered_value_type(body.node(id));
+        assert_eq!(lowered(wide), &ValueType::Integer);
+        assert_eq!(lowered(narrow), &ValueType::Boolean);
+        assert_eq!(lowered(construct::node_id(2)), &ValueType::Integer);
     }
 }

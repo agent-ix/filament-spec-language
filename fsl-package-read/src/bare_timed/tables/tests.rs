@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use super::*;
-use crate::input_preparation::InputPreparationStop;
 use filament_contract_model::{
-    CheckedNodePathSegment, CheckedSourceRef, CheckedTraversalBudgetError, NativeJoinBudget,
-    NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
+    CheckedNodePathSegment, CheckedSourceRef, NativeJoinBudget, NativeJoinLocus,
+    NativeJoinLocusSource,
 };
-use filament_exact::Cancel;
+use filament_exact::{CancelCause, Stop};
 use ix_trace_rs::trace;
 
 fn node(name: &str) -> CheckedNodeId {
@@ -108,9 +107,8 @@ fn locus() -> NativeJoinLocus {
 fn shared_time_source_selects_a_distinct_expression_occurrence_for_each_owner() {
     let (roots, source, mut rows) = shared_fixture();
     rows.reverse();
-    let cancel = Cancel::new();
-    let mut ledger = NativeJoinBudget::new(u64::MAX, u64::MAX);
-    let mut preparation = InputPreparation::new(Some(&mut ledger), &cancel, locus());
+    let ledger = NativeJoinBudget::new(u64::MAX, u64::MAX);
+    let mut preparation = InputPreparation::of(&ledger, locus());
     for (index, root) in roots.iter().enumerate() {
         let (region, ordinal) =
             shared_time_source_region(&rows, root, &source, &mut preparation).unwrap();
@@ -134,10 +132,9 @@ fn shared_time_source_refuses_missing_wrong_owner_or_duplicate_matching_occurren
     wrong_edge[1].node_id = node("another-time-source");
     let mut wrong_ordinal = rows;
     wrong_ordinal[1].ordinal = 8;
-    let cancel = Cancel::new();
     for rows in [missing, wrong_owner, duplicate, wrong_edge, wrong_ordinal] {
-        let mut ledger = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let mut preparation = InputPreparation::new(Some(&mut ledger), &cancel, locus());
+        let ledger = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let mut preparation = InputPreparation::of(&ledger, locus());
         assert!(matches!(
             shared_time_source_region(&rows, root, &source, &mut preparation),
             Err(BareTimedModelFailure::Unread(original)) if original == root.node_id
@@ -147,99 +144,25 @@ fn shared_time_source_refuses_missing_wrong_owner_or_duplicate_matching_occurren
 
 #[trace("FR-940-AC-67")]
 #[test]
-fn shared_time_source_join_preserves_the_original_first_unpaid_unit() {
+fn shared_time_source_join_stops_on_the_original_cancellation() {
     let (roots, source, rows) = shared_fixture();
-    let cancel = Cancel::new();
-    let mut ledger = NativeJoinBudget::new(0, u64::MAX);
-    let mut preparation = InputPreparation::new(Some(&mut ledger), &cancel, locus());
+    let ledger = NativeJoinBudget::new(u64::MAX, u64::MAX);
+    ledger.bounds().cancel().cancel(CancelCause::Deadline);
+    let mut preparation = InputPreparation::of(&ledger, locus());
     let failure = shared_time_source_region(&rows, &roots[0], &source, &mut preparation);
+    let cancelled = Stop::Cancelled {
+        cause: CancelCause::Deadline,
+    };
     assert!(matches!(
         failure,
-        Err(BareTimedModelFailure::Stopped(original)) if Some(original) == preparation.first_stop()
+        Err(BareTimedModelFailure::Stopped(original)) if original == cancelled
     ));
-    assert_eq!(ledger.consumed().work, 0);
-}
-
-fn assert_original_work_stop(
-    failure: BareTimedModelFailure,
-    preparation: &mut InputPreparation<'_>,
-    allowance: u64,
-    expected_locus: NativeJoinLocus,
-) {
-    let BareTimedModelFailure::Stopped(original) = failure else {
-        panic!("expected the original preparation stop, got {failure:?}");
-    };
-    let InputPreparationStop::Native(CheckedTraversalBudgetError::Exhausted {
-        denied,
-        bound,
-        paid,
-        locus: original_locus,
-    }) = original
-    else {
-        panic!("expected native work exhaustion, got {original:?}");
-    };
-    assert_eq!(denied.kind, NativeJoinChargeKind::Work);
-    assert_eq!(bound, allowance);
-    assert_eq!(original_locus, expected_locus);
-    assert!(u128::from(paid.work) + denied.amount > u128::from(allowance));
-    assert_eq!(preparation.first_stop(), Some(original));
-    assert_eq!(preparation.work(0), Err(original));
+    assert_eq!(preparation.first_stop(), Some(cancelled));
 }
 
 #[trace("FR-940-AC-67")]
 #[test]
-fn shared_time_source_pays_the_later_source_identity_comparison() {
-    let (mut roots, source, mut rows) = shared_fixture();
-    // Put the selected expression last so only its ordinal lookup follows the join.
-    rows.swap(1, 3);
-    let cancel = Cancel::new();
-    let measure = |root: &TimedNodeMetadata, rows: &[CheckedSourceMapEntry]| {
-        let mut ledger = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let mut preparation = InputPreparation::new(Some(&mut ledger), &cancel, locus());
-        assert_eq!(
-            shared_time_source_region(rows, root, &source, &mut preparation)
-                .unwrap()
-                .1,
-            0
-        );
-        ledger.consumed().work
-    };
-    let short = measure(&roots[0], &rows);
-    let Some(CheckedNodeOwner::Source { identity, .. }) = &mut roots[0].owner else {
-        panic!("fixture declares an original source owner");
-    };
-    let suffix = "x".repeat(192);
-    *identity = format!("{identity}{suffix}").into_boxed_str();
-    for index in [0, 3] {
-        rows[index].regions[0].source.identity = identity.clone();
-    }
-    let exact = measure(&roots[0], &rows);
-    assert_eq!(exact - short, 2 * suffix.len() as u64);
-
-    let mut ledger = NativeJoinBudget::new(exact, u64::MAX);
-    let mut preparation = InputPreparation::new(Some(&mut ledger), &cancel, locus());
-    let (region, ordinal) =
-        shared_time_source_region(&rows, &roots[0], &source, &mut preparation).unwrap();
-    assert_eq!(region, &rows[3].regions[0]);
-    assert_eq!(ordinal, 0);
-    assert_eq!(ledger.consumed().work, exact);
-
-    // One unit follows the identity comparison to find declared ordinal 0.
-    // Stop one unit short of the comparison as well as one short of the full join.
-    for allowance in [exact - 2, exact - 1] {
-        let mut ledger = NativeJoinBudget::new(allowance, u64::MAX);
-        let mut preparation = InputPreparation::new(Some(&mut ledger), &cancel, locus());
-        let failure =
-            shared_time_source_region(&rows, &roots[0], &source, &mut preparation).unwrap_err();
-        assert_original_work_stop(failure, &mut preparation, allowance, locus());
-        assert_eq!(ledger.consumed().work, allowance);
-        assert_eq!(ledger.first_unpaid().unwrap().amount, 1);
-    }
-}
-
-#[trace("FR-940-AC-67")]
-#[test]
-fn shared_time_source_pays_occurrence_insertion_and_lookup_comparisons() {
+fn shared_time_source_occurrence_operations_stop_on_the_original_cancellation() {
     fn operation<'a>(
         entries: &mut ConsumedSourceOccurrences<'a>,
         node: &'a CheckedNodeId,
@@ -255,37 +178,23 @@ fn shared_time_source_pays_occurrence_insertion_and_lookup_comparisons() {
 
     let first = node(&"same-source".repeat(24));
     let other_occurrence = first.clone();
-    let setup = || ConsumedSourceOccurrences(BTreeSet::from([(&first, 0)]));
-    let cancel = Cancel::new();
     for insert in [true, false] {
-        let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let mut preparation = InputPreparation::new(Some(&mut original), &cancel, locus());
-        assert!(operation(&mut setup(), &other_occurrence, insert, &mut preparation).unwrap());
-        let exact = original.consumed().work;
-        assert!(exact > 1, "the structural comparison is charged");
-        for allowance in [exact, exact - 1] {
-            let mut entries = setup();
-            let mut ledger = NativeJoinBudget::new(allowance, u64::MAX);
-            let mut preparation = InputPreparation::new(Some(&mut ledger), &cancel, locus());
-            if allowance == exact {
-                assert!(
-                    operation(&mut entries, &other_occurrence, insert, &mut preparation).unwrap()
-                );
-                assert_eq!(entries.0.len(), 1 + usize::from(insert));
-            } else {
-                let failure = operation(&mut entries, &other_occurrence, insert, &mut preparation)
-                    .unwrap_err();
-                let comparison_locus = if insert {
-                    locus()
-                } else {
-                    NativeJoinLocus {
-                        source: NativeJoinLocusSource::Package,
-                        form: "model-input-graph",
-                    }
-                };
-                assert_original_work_stop(failure, &mut preparation, allowance, comparison_locus);
-                assert_eq!(entries.0.len(), 1, "unpaid ownership is not published");
-            }
-        }
+        let mut entries = ConsumedSourceOccurrences(BTreeSet::from([(&first, 0)]));
+        let ledger = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let mut preparation = InputPreparation::of(&ledger, locus());
+        assert!(operation(&mut entries, &other_occurrence, insert, &mut preparation).unwrap());
+        assert_eq!(entries.0.len(), 1 + usize::from(insert));
+
+        let mut entries = ConsumedSourceOccurrences(BTreeSet::from([(&first, 0)]));
+        ledger.bounds().cancel().cancel(CancelCause::Deadline);
+        let failure =
+            operation(&mut entries, &other_occurrence, insert, &mut preparation).unwrap_err();
+        assert!(matches!(
+            failure,
+            BareTimedModelFailure::Stopped(Stop::Cancelled {
+                cause: CancelCause::Deadline
+            })
+        ));
+        assert_eq!(entries.0.len(), 1, "a stopped operation publishes nothing");
     }
 }

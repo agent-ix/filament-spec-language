@@ -7,13 +7,15 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::slice;
 
-use filament_exact::{Integer, Rational};
+use filament_exact::{Integer, IntegerArithmetic, Rational, RationalArithmetic, Stop};
 use ix_trace_rs::implements;
 
+use super::super::exact_ops::{self, Route};
 use super::fold::{run, Advance, Entered, Fold};
 use super::{
-    application_sort, atom, boolean_literal, op, sorted_vars, Check, Linear, Names, Op, Operator,
-    Polynomial, Query, Sexpr, Sort, Term, Unsorted,
+    add_term, application_sort, atom, boolean_literal, negated, negated_integer, op, sorted_vars,
+    Check, Interrupt, Linear, Meter, Names, Op, Operator, Polynomial, Query, Sexpr, Sort, Term,
+    Unsorted,
 };
 
 /// The nodes directly below `term`, in order.
@@ -432,8 +434,8 @@ pub(super) fn render(sexpr: &Sexpr) -> String {
 // Names::term
 // ---------------------------------------------------------------------
 
-struct Reader<'n> {
-    names: &'n mut Names,
+struct Reader<'n, 'r> {
+    names: &'n mut Names<'r>,
 }
 
 enum ReadFrame<'t> {
@@ -462,7 +464,7 @@ enum ReadFrame<'t> {
     },
 }
 
-impl Reader<'_> {
+impl Reader<'_, '_> {
     /// The `:named` and other attributes after an annotated term.
     fn annotate(&mut self, term: &Rc<Term>, attributes: &[Sexpr]) -> bool {
         let mut attributes = attributes.iter();
@@ -489,17 +491,17 @@ impl Reader<'_> {
         true
     }
 
-    /// The application of `head` to read `args`.
-    fn apply(&self, head: &Rc<str>, args: Vec<Rc<Term>>) -> Option<Rc<Term>> {
+    /// The application of `head` to read `args`. A literal the route stops
+    /// is held for the read, which returns the stop.
+    fn apply(&mut self, head: &Rc<str>, args: Vec<Rc<Term>>) -> Option<Rc<Term>> {
+        let route = self.names.route;
         // `(- n)` of a literal is the literal `-n`, as the query printer
         // writes negatives.
         if &**head == "-" {
             if let [arg] = args.as_slice() {
                 if let Term::Number { value, real } = &**arg {
-                    return Some(Rc::new(Term::Number {
-                        value: value.neg(),
-                        real: *real,
-                    }));
+                    let value = self.names.held(negated(value, route))?;
+                    return Some(Rc::new(Term::Number { value, real: *real }));
                 }
             }
         }
@@ -508,7 +510,10 @@ impl Reader<'_> {
                 if let (Term::Number { value: n, .. }, Term::Number { value: d, .. }) =
                     (&**numerator, &**denominator)
                 {
-                    if let Some(value) = n.div(d) {
+                    if !d.is_zero() {
+                        let value = self
+                            .names
+                            .held(exact_ops::rational(RationalArithmetic::Divide(n, d), route))?;
                         return Some(Rc::new(Term::Number { value, real: true }));
                     }
                 }
@@ -527,7 +532,7 @@ impl Reader<'_> {
     }
 }
 
-impl<'t> Fold<'t> for Reader<'_> {
+impl<'t> Fold<'t> for Reader<'_, '_> {
     type Node = &'t Sexpr;
     type Frame = ReadFrame<'t>;
     type Out = Option<Rc<Term>>;
@@ -670,7 +675,7 @@ impl<'t> Fold<'t> for Reader<'_> {
 
 /// Read `sexpr` as a term, recording each `:named` proxy it introduces.
 #[implements("FR-356-AC-5")]
-pub(super) fn read_term(names: &mut Names, sexpr: &Sexpr) -> Option<Rc<Term>> {
+pub(super) fn read_term(names: &mut Names<'_>, sexpr: &Sexpr) -> Option<Rc<Term>> {
     run(&mut Reader { names }, sexpr)
 }
 
@@ -802,7 +807,9 @@ pub(super) fn sort_of(
 // evaluate_integer
 // ---------------------------------------------------------------------
 
-struct Evaluate;
+struct Evaluate<'r> {
+    route: &'r dyn Route,
+}
 
 struct EvaluateFrame<'t> {
     operator: Operator,
@@ -811,15 +818,15 @@ struct EvaluateFrame<'t> {
     value: Integer,
 }
 
-impl<'t> Fold<'t> for Evaluate {
+impl<'t> Fold<'t> for Evaluate<'_> {
     type Node = &'t Term;
     type Frame = EvaluateFrame<'t>;
-    type Out = Option<Integer>;
+    type Out = Result<Option<Integer>, Stop>;
 
-    fn enter(&mut self, term: &'t Term) -> Entered<EvaluateFrame<'t>, Option<Integer>> {
+    fn enter(&mut self, term: &'t Term) -> Entered<EvaluateFrame<'t>, Self::Out> {
         match term {
             Term::Number { value, real: false } if value.is_integer() => {
-                Entered::Leaf(Some(value.numerator().clone()))
+                Entered::Leaf(exact_ops::copy_integer(value.numerator(), self.route).map(Some))
             }
             Term::App(name, args) if !args.is_empty() => match Operator::of(name) {
                 Some(operator @ (Operator::Add | Operator::Sub | Operator::Mul)) => {
@@ -834,45 +841,59 @@ impl<'t> Fold<'t> for Evaluate {
                         },
                     })
                 }
-                _ => Entered::Leaf(None),
+                _ => Entered::Leaf(Ok(None)),
             },
-            _ => Entered::Leaf(None),
+            _ => Entered::Leaf(Ok(None)),
         }
     }
 
     fn advance(
         &mut self,
         frame: &mut EvaluateFrame<'t>,
-        child: Option<Option<Integer>>,
-    ) -> Advance<&'t Term, Option<Integer>> {
+        child: Option<Self::Out>,
+    ) -> Advance<&'t Term, Self::Out> {
         if let Some(child) = child {
-            let Some(child) = child else {
-                return Advance::Return(None);
+            let child = match child {
+                Ok(Some(child)) => child,
+                other => return Advance::Return(other),
             };
-            frame.value = match (frame.operator, frame.index) {
-                (Operator::Add, _) => frame.value.add(&child),
-                (Operator::Mul, _) => frame.value.mul(&child),
-                (_, 1) => child,
-                _ => frame.value.sub(&child),
+            let value = match (frame.operator, frame.index) {
+                (Operator::Add, _) => {
+                    exact_ops::integer(IntegerArithmetic::Add(&frame.value, &child), self.route)
+                }
+                (Operator::Mul, _) => exact_ops::integer(
+                    IntegerArithmetic::Multiply(&frame.value, &child),
+                    self.route,
+                ),
+                (_, 1) => Ok(child),
+                _ => exact_ops::integer(
+                    IntegerArithmetic::Subtract(&frame.value, &child),
+                    self.route,
+                ),
             };
+            match value {
+                Ok(value) => frame.value = value,
+                Err(stop) => return Advance::Return(Err(stop)),
+            }
         }
         match frame.args.get(frame.index) {
             Some(next) => {
                 frame.index += 1;
                 Advance::Descend(&**next)
             }
-            None if frame.operator == Operator::Sub && frame.args.len() == 1 => {
-                Advance::Return(Some(frame.value.neg()))
-            }
-            None => Advance::Return(Some(frame.value.clone())),
+            None if frame.operator == Operator::Sub && frame.args.len() == 1 => Advance::Return(
+                exact_ops::integer(IntegerArithmetic::Negate(&frame.value), self.route).map(Some),
+            ),
+            None => Advance::Return(Ok(Some(std::mem::take(&mut frame.value)))),
         }
     }
 }
 
-/// Evaluate only closed integer-literal arithmetic expressions.
+/// Evaluate only closed integer-literal arithmetic expressions, each
+/// operation admitted against `route`.
 #[implements("FR-356-AC-5")]
-pub(super) fn evaluate_integer(term: &Term) -> Option<Integer> {
-    run(&mut Evaluate, term)
+pub(super) fn evaluate_integer(term: &Term, route: &dyn Route) -> Result<Option<Integer>, Stop> {
+    run(&mut Evaluate { route }, term)
 }
 
 // ---------------------------------------------------------------------
@@ -919,19 +940,19 @@ fn junction(conjunction: bool, mut pending: Vec<Rc<Term>>) -> Rc<Term> {
 }
 
 impl<'t> Fold<'t> for Aci {
-    type Node = &'t Term;
+    type Node = &'t Rc<Term>;
     type Frame = AciFrame<'t>;
     type Out = Option<Rc<Term>>;
 
-    fn enter(&mut self, term: &'t Term) -> Entered<AciFrame<'t>, Option<Rc<Term>>> {
-        match term {
+    fn enter(&mut self, term: &'t Rc<Term>) -> Entered<AciFrame<'t>, Option<Rc<Term>>> {
+        match &**term {
             Term::App(..) | Term::Binder { .. } => Entered::Node(AciFrame {
                 node: term,
                 rest: kids(term),
                 done: Vec::new(),
             }),
             Term::Symbol(_) | Term::Number { .. } | Term::Other(_) => {
-                Entered::Leaf(Some(Rc::new(term.clone())))
+                Entered::Leaf(Some(Rc::clone(term)))
             }
         }
     }
@@ -940,14 +961,14 @@ impl<'t> Fold<'t> for Aci {
         &mut self,
         frame: &mut AciFrame<'t>,
         child: Option<Option<Rc<Term>>>,
-    ) -> Advance<&'t Term, Option<Rc<Term>>> {
+    ) -> Advance<&'t Rc<Term>, Option<Rc<Term>>> {
         match child {
             None => {}
             Some(None) => return Advance::Return(None),
             Some(Some(done)) => frame.done.push(done),
         }
         if let Some(next) = frame.rest.next() {
-            return Advance::Descend(&**next);
+            return Advance::Descend(next);
         }
         let done = std::mem::take(&mut frame.done);
         Advance::Return(match frame.node {
@@ -976,7 +997,7 @@ impl<'t> Fold<'t> for Aci {
 /// Canonicalize just the associative, commutative and idempotent Boolean
 /// junctions, with their neutral and absorbing constants.
 #[implements("FR-356-AC-5")]
-pub(super) fn aci_normal(term: &Term) -> Option<Rc<Term>> {
+pub(super) fn aci_normal(term: &Rc<Term>) -> Option<Rc<Term>> {
     run(&mut Aci, term)
 }
 
@@ -991,9 +1012,9 @@ enum Combine {
     Mul,
 }
 
-struct Normalizing<'a, C> {
+struct Normalizing<'a, 'm> {
     query: &'a Query,
-    charge: &'a mut C,
+    admit: &'a mut Meter<'m>,
 }
 
 struct PolynomialFrame<'t> {
@@ -1007,23 +1028,14 @@ fn add_into(
     into: &mut Polynomial,
     from: Polynomial,
     factor: &Integer,
-    charge: &mut impl FnMut(u64) -> bool,
-) -> Result<(), ()> {
+    admit: &mut Meter<'_>,
+) -> Result<(), Interrupt> {
     for (monomial, coefficient) in from {
-        if !charge(1) {
-            return Err(());
-        }
-        let coefficient = coefficient.mul(factor);
-        let value = into
-            .get(&monomial)
-            .cloned()
-            .unwrap_or_else(Integer::zero)
-            .add(&coefficient);
-        if value.is_zero() {
-            into.remove(&monomial);
-        } else {
-            into.insert(monomial, value);
-        }
+        admit.admit(1)?;
+        let route = admit.route();
+        let coefficient =
+            exact_ops::integer(IntegerArithmetic::Multiply(&coefficient, factor), route)?;
+        add_term(into, monomial, coefficient, route)?;
     }
     Ok(())
 }
@@ -1031,57 +1043,50 @@ fn add_into(
 fn multiply(
     result: &Polynomial,
     part: &Polynomial,
-    charge: &mut impl FnMut(u64) -> bool,
-) -> Result<Polynomial, ()> {
+    admit: &mut Meter<'_>,
+) -> Result<Polynomial, Interrupt> {
     let mut product = Polynomial::new();
     for (left, a) in result {
         for (right, b) in part {
-            if !charge(1) {
-                return Err(());
-            }
-            let mut monomial = left.clone();
+            admit.admit(1)?;
+            let route = admit.route();
+            let mut monomial = Vec::new();
+            exact_ops::growth(&mut monomial, left.len() + right.len(), route)?;
+            monomial.extend(left.iter().cloned());
             monomial.extend(right.iter().cloned());
             monomial.sort();
-            if !charge(1) {
-                return Err(());
-            }
-            let coefficient = a.mul(b);
-            let total = product
-                .get(&monomial)
-                .cloned()
-                .unwrap_or_else(Integer::zero)
-                .add(&coefficient);
-            if total.is_zero() {
-                product.remove(&monomial);
-            } else {
-                product.insert(monomial, total);
-            }
+            admit.admit(1)?;
+            let coefficient = exact_ops::integer(IntegerArithmetic::Multiply(a, b), route)?;
+            add_term(&mut product, monomial, coefficient, route)?;
         }
     }
     Ok(product)
 }
 
-impl<'t, C: FnMut(u64) -> bool> Fold<'t> for Normalizing<'_, C> {
+impl<'t> Fold<'t> for Normalizing<'_, '_> {
     type Node = &'t Term;
     type Frame = PolynomialFrame<'t>;
-    type Out = Result<Option<Polynomial>, ()>;
+    type Out = Result<Option<Polynomial>, Interrupt>;
 
     fn enter(&mut self, term: &'t Term) -> Entered<PolynomialFrame<'t>, Self::Out> {
-        if !(self.charge)(1) {
-            return Entered::Leaf(Err(()));
+        if let Err(interrupt) = self.admit.admit(1) {
+            return Entered::Leaf(Err(interrupt));
         }
         match term {
             Term::Number { value, real: false } if value.is_integer() => {
                 let mut result = Polynomial::new();
                 if !value.numerator().is_zero() {
-                    result.insert(Vec::new(), value.numerator().clone());
+                    match exact_ops::copy_integer(value.numerator(), self.admit.route()) {
+                        Ok(coefficient) => result.insert(Vec::new(), coefficient),
+                        Err(stop) => return Entered::Leaf(Err(stop.into())),
+                    };
                 }
                 Entered::Leaf(Ok(Some(result)))
             }
             Term::Number { .. } => Entered::Leaf(Ok(None)),
-            Term::Symbol(_) if sort_of(term, self.query, &mut Vec::new()) == Ok(Sort::Int) => {
+            Term::Symbol(name) if sort_of(term, self.query, &mut Vec::new()) == Ok(Sort::Int) => {
                 let mut result = Polynomial::new();
-                result.insert(vec![Rc::new(term.clone())], Integer::one());
+                result.insert(vec![Rc::new(Term::Symbol(name.clone()))], Integer::one());
                 Entered::Leaf(Ok(Some(result)))
             }
             Term::Symbol(_) | Term::Binder { .. } | Term::Other(_) => Entered::Leaf(Ok(None)),
@@ -1113,13 +1118,12 @@ impl<'t, C: FnMut(u64) -> bool> Fold<'t> for Normalizing<'_, C> {
     ) -> Advance<&'t Term, Self::Out> {
         if let Some(child) = child {
             let part = match child {
-                Err(()) => return Advance::Return(Err(())),
-                Ok(None) => return Advance::Return(Ok(None)),
                 Ok(Some(part)) => part,
+                other => return Advance::Return(other),
             };
             let combined = match (frame.combine, frame.index) {
                 (Combine::Add, _) => {
-                    add_into(&mut frame.result, part, &Integer::one(), &mut *self.charge)
+                    add_into(&mut frame.result, part, &Integer::one(), &mut *self.admit)
                 }
                 (Combine::Sub, 1) => {
                     frame.result = part;
@@ -1129,13 +1133,13 @@ impl<'t, C: FnMut(u64) -> bool> Fold<'t> for Normalizing<'_, C> {
                     &mut frame.result,
                     part,
                     &Integer::from(-1_i64),
-                    &mut *self.charge,
+                    &mut *self.admit,
                 ),
-                (Combine::Mul, _) => multiply(&frame.result, &part, &mut *self.charge)
+                (Combine::Mul, _) => multiply(&frame.result, &part, &mut *self.admit)
                     .map(|product| frame.result = product),
             };
-            if combined.is_err() {
-                return Advance::Return(Err(()));
+            if let Err(interrupt) = combined {
+                return Advance::Return(Err(interrupt));
             }
         }
         if let Some(next) = frame.args.get(frame.index) {
@@ -1144,7 +1148,10 @@ impl<'t, C: FnMut(u64) -> bool> Fold<'t> for Normalizing<'_, C> {
         }
         if frame.combine == Combine::Sub && frame.args.len() == 1 {
             for value in frame.result.values_mut() {
-                *value = value.neg();
+                match negated_integer(value, self.admit.route()) {
+                    Ok(negative) => *value = negative,
+                    Err(stop) => return Advance::Return(Err(stop.into())),
+                }
             }
         }
         Advance::Return(Ok(Some(std::mem::take(&mut frame.result))))
@@ -1157,9 +1164,9 @@ impl<'t, C: FnMut(u64) -> bool> Fold<'t> for Normalizing<'_, C> {
 pub(super) fn polynomial(
     term: &Term,
     query: &Query,
-    charge: &mut impl FnMut(u64) -> bool,
-) -> Result<Option<Polynomial>, ()> {
-    run(&mut Normalizing { query, charge }, term)
+    admit: &mut Meter<'_>,
+) -> Result<Option<Polynomial>, Interrupt> {
+    run(&mut Normalizing { query, admit }, term)
 }
 
 // ---------------------------------------------------------------------
@@ -1175,26 +1182,97 @@ enum Shape2 {
     Divide,
 }
 
-struct Linearize;
+struct Linearize<'r> {
+    route: &'r dyn Route,
+}
 
 struct LinearFrame<'t> {
     shape: Shape2,
     args: &'t [Rc<Term>],
     index: usize,
-    sum: Linear,
+    sum: Option<Linear>,
     factor: Rational,
     variable: Option<Linear>,
 }
 
-impl<'t> Fold<'t> for Linearize {
+impl Linearize<'_> {
+    /// The frame of `shape` over `args`: an empty sum and a unit factor.
+    fn frame<'t>(&self, shape: Shape2, args: &'t [Rc<Term>]) -> Result<LinearFrame<'t>, Stop> {
+        Ok(LinearFrame {
+            shape,
+            args,
+            index: 0,
+            sum: Some(Linear::zero(self.route)?),
+            factor: exact_ops::whole(&Integer::one(), self.route)?,
+            variable: None,
+        })
+    }
+
+    /// Fold the read `part` into `frame`: `Some` when the frame returns.
+    fn fold_part(
+        &self,
+        frame: &mut LinearFrame<'_>,
+        part: Linear,
+    ) -> Result<Option<Option<Linear>>, Stop> {
+        let route = self.route;
+        let minus = || negated(&exact_ops::whole(&Integer::one(), route)?, route);
+        match (frame.shape, frame.index) {
+            (Shape2::Plus, _) => {
+                if let Some(sum) = &mut frame.sum {
+                    sum.plus(&part, route)?;
+                }
+            }
+            (Shape2::Negate, _) => return Ok(Some(Some(part.scaled(&minus()?, route)?))),
+            (Shape2::Minus, 1) => frame.sum = Some(part),
+            (Shape2::Minus, _) => {
+                let negative = part.scaled(&minus()?, route)?;
+                if let Some(sum) = &mut frame.sum {
+                    sum.plus(&negative, route)?;
+                }
+            }
+            (Shape2::Times, _) => {
+                if part.is_constant() {
+                    frame.factor = exact_ops::rational(
+                        RationalArithmetic::Multiply(&frame.factor, &part.constant),
+                        route,
+                    )?;
+                } else if frame.variable.is_none() {
+                    frame.variable = Some(part);
+                } else {
+                    return Ok(Some(None));
+                }
+            }
+            (Shape2::Divide, 1) => {
+                // The denominator was read first.
+                if !part.is_constant() || part.constant.is_zero() {
+                    return Ok(Some(None));
+                }
+                frame.factor = exact_ops::rational(
+                    RationalArithmetic::Divide(
+                        &exact_ops::whole(&Integer::one(), route)?,
+                        &part.constant,
+                    ),
+                    route,
+                )?;
+            }
+            (Shape2::Divide, _) => return Ok(Some(Some(part.scaled(&frame.factor, route)?))),
+        }
+        Ok(None)
+    }
+}
+
+impl<'t> Fold<'t> for Linearize<'_> {
     type Node = &'t Rc<Term>;
     type Frame = LinearFrame<'t>;
-    type Out = Option<Linear>;
+    type Out = Result<Option<Linear>, Stop>;
 
-    fn enter(&mut self, term: &'t Rc<Term>) -> Entered<LinearFrame<'t>, Option<Linear>> {
+    fn enter(&mut self, term: &'t Rc<Term>) -> Entered<LinearFrame<'t>, Self::Out> {
         let shape = match &**term {
             Term::Number { value, .. } => {
-                return Entered::Leaf(Some(Linear::constant(value.clone())));
+                return Entered::Leaf(
+                    exact_ops::copy_rational(value, self.route)
+                        .map(|value| Some(Linear::constant(value))),
+                );
             }
             Term::App(head, args) => match (&**head, args.as_slice()) {
                 ("+", [_, ..]) => Some((Shape2::Plus, args)),
@@ -1207,54 +1285,28 @@ impl<'t> Fold<'t> for Linearize {
             _ => None,
         };
         match shape {
-            Some((shape, args)) => Entered::Node(LinearFrame {
-                shape,
-                args,
-                index: 0,
-                sum: Linear::default(),
-                factor: Rational::from_integer(Integer::one()),
-                variable: None,
-            }),
-            None => Entered::Leaf(Some(atom(term))),
+            Some((shape, args)) => match self.frame(shape, args) {
+                Ok(frame) => Entered::Node(frame),
+                Err(stop) => Entered::Leaf(Err(stop)),
+            },
+            None => Entered::Leaf(atom(term, self.route).map(Some)),
         }
     }
 
     fn advance(
         &mut self,
         frame: &mut LinearFrame<'t>,
-        child: Option<Option<Linear>>,
-    ) -> Advance<&'t Rc<Term>, Option<Linear>> {
-        let minus = Rational::from_integer(Integer::one()).neg();
+        child: Option<Self::Out>,
+    ) -> Advance<&'t Rc<Term>, Self::Out> {
         if let Some(child) = child {
-            let Some(part) = child else {
-                return Advance::Return(None);
+            let part = match child {
+                Ok(Some(part)) => part,
+                other => return Advance::Return(other),
             };
-            match (frame.shape, frame.index) {
-                (Shape2::Plus, _) => frame.sum.plus(&part),
-                (Shape2::Negate, _) => return Advance::Return(Some(part.scaled(&minus))),
-                (Shape2::Minus, 1) => frame.sum = part,
-                (Shape2::Minus, _) => frame.sum.plus(&part.scaled(&minus)),
-                (Shape2::Times, _) => {
-                    if part.is_constant() {
-                        frame.factor = frame.factor.mul(&part.constant);
-                    } else if frame.variable.is_none() {
-                        frame.variable = Some(part);
-                    } else {
-                        return Advance::Return(None);
-                    }
-                }
-                (Shape2::Divide, 1) => {
-                    // The denominator was read first.
-                    if !part.is_constant() {
-                        return Advance::Return(None);
-                    }
-                    let Some(inverse) = Rational::from_integer(Integer::one()).div(&part.constant)
-                    else {
-                        return Advance::Return(None);
-                    };
-                    frame.factor = inverse;
-                }
-                (Shape2::Divide, _) => return Advance::Return(Some(part.scaled(&frame.factor))),
+            match self.fold_part(frame, part) {
+                Ok(None) => {}
+                Ok(Some(done)) => return Advance::Return(Ok(done)),
+                Err(stop) => return Advance::Return(Err(stop)),
             }
         }
         let position = if frame.shape == Shape2::Divide {
@@ -1267,23 +1319,24 @@ impl<'t> Fold<'t> for Linearize {
             frame.index += 1;
             return Advance::Descend(&frame.args[at]);
         }
-        Advance::Return(Some(match frame.shape {
-            Shape2::Plus | Shape2::Minus => std::mem::take(&mut frame.sum),
+        Advance::Return(match frame.shape {
+            Shape2::Plus | Shape2::Minus => Ok(frame.sum.take()),
             Shape2::Times => match frame.variable.take() {
-                Some(variable) => variable.scaled(&frame.factor),
-                None => Linear::constant(frame.factor.clone()),
+                Some(variable) => variable.scaled(&frame.factor, self.route).map(Some),
+                None => exact_ops::copy_rational(&frame.factor, self.route)
+                    .map(|factor| Some(Linear::constant(factor))),
             },
             Shape2::Negate | Shape2::Divide => unreachable!("these return with their child"),
-        }))
+        })
     }
 }
 
-/// `term` as a linear combination of atoms, or `None` when it is not
-/// linear (a product of two non-constant terms, a division by a
-/// non-constant).
+/// `term` as a linear combination of atoms, its exact arithmetic admitted
+/// against `route`, or `None` when it is not linear (a product of two
+/// non-constant terms, a division by a non-constant or by zero).
 #[implements("FR-356-AC-5")]
-pub(super) fn linear(term: &Rc<Term>) -> Option<Linear> {
-    run(&mut Linearize, term)
+pub(super) fn linear(term: &Rc<Term>, route: &dyn Route) -> Result<Option<Linear>, Stop> {
+    run(&mut Linearize { route }, term)
 }
 
 // ---------------------------------------------------------------------

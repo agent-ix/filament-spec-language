@@ -8,6 +8,7 @@ use filament_semantic_value::catalog::CatalogCoded;
 use filament_semantic_value::supplied_stop::SuppliedCause;
 use fsl_eval::temporal::TemporalRefusal;
 use fsl_eval::value::{input_refusal_code, supplied_stop_cause, supplied_stop_code};
+use fsl_replay_base::shared_wire::diagnostic::{stop_catalog, stop_record_catalog};
 use fsl_foundation::Code;
 use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_semantics::value::environment_stage::{membership_failure_cause, membership_failure_code};
@@ -16,6 +17,13 @@ use ix_trace_rs::implements;
 use super::{PackageReadRefusal, ReplayRefusal};
 use crate::outcome::hint::MissingSelection;
 use crate::request::ReplayRequestRefusal;
+
+fn cancellation_label(cause: filament_exact::CancelCause) -> &'static str {
+    match cause {
+        filament_exact::CancelCause::Requested => "requested",
+        filament_exact::CancelCause::Deadline => "deadline",
+    }
+}
 
 /// Preserve the native key operation's established denial categories.
 #[implements("FR-1051-AC-43", "FR-991-AC-5")]
@@ -26,27 +34,13 @@ fn native_protocol_key_catalog(
     use fsl_foundation::diagnostic::EncodingRefusal as E;
     use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal as P;
     match original {
-        P::Cancelled(_) | P::Key(K::Cancelled(_)) => (Code::Cancelled, Some("caller-cancelled")),
-        P::Budget { denied, .. } => (
+        P::Stopped { stop, .. } | P::Key(K::Stopped(stop)) => {
+            let (code, cause) = stop_catalog(stop);
+            (code, Some(cause))
+        }
+        P::Visits { .. } => (
             Code::StageLimitExceeded,
-            Some(match denied.kind {
-                filament_contract_model::NativeJoinChargeKind::Work => {
-                    fsl_foundation::Setting::I2WorkUnits.kind().catalog_cause()
-                }
-                filament_contract_model::NativeJoinChargeKind::Storage => {
-                    fsl_foundation::Setting::I2NativeJoinStorage
-                        .kind()
-                        .catalog_cause()
-                }
-            }),
-        ),
-        P::ReadStorage { .. } => (
-            Code::StageLimitExceeded,
-            Some(
-                fsl_foundation::Setting::I2ReadStorageBytes
-                    .kind()
-                    .catalog_cause(),
-            ),
+            Some(fsl_foundation::Setting::I2WorkUnits.kind().catalog_cause()),
         ),
         P::Key(K::Encoding(E::Limit(limit))) => (
             Code::from_code(limit.catalog_code().code()).unwrap_or(Code::RuntimeInvariant),
@@ -56,9 +50,7 @@ fn native_protocol_key_catalog(
             Code::ResourceExhausted,
             Some(fsl_foundation::diagnostic::ALLOCATION_FAILED.cause()),
         ),
-        P::Key(K::Denied | K::SizeOverflow) => {
-            (Code::ResourceExhausted, Some("insufficient-next-charge"))
-        }
+        P::Key(K::SizeOverflow) => (Code::ResourceExhausted, Some("insufficient-next-charge")),
         P::Key(
             K::Unsupported(_)
             | K::Encoding(E::NoEncoding(_))
@@ -110,9 +102,13 @@ fn native_clause_catalog(
     use fsl_semantics::source::PackageClauseRefusal as Build;
     match original {
         Pending::Use(Form::Use(error)) => error.catalog_code(),
-        Pending::Use(Form::Native(error)) => {
-            fsl_package_read::occurrence_source::UseSourceRefusal::Native(*error).catalog_code()
-        }
+        Pending::Use(Form::Native(error)) => match error.stop() {
+            Some(stop) => {
+                let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
+                CatalogCode::new(code.as_str(), cause)
+            }
+            None => CatalogCode::new(Code::InvalidPackage.as_str(), "invalid-value"),
+        },
         Pending::Use(Form::Allocation(_) | Form::NativeAllocation { .. }) => {
             fsl_foundation::diagnostic::ALLOCATION_FAILED
         }
@@ -184,7 +180,10 @@ fn native_package_input_catalog(
             | fsl_package_read::TaskInputRefusal::Graph(
                 fsl_package_base::wire_id::NativeWireGraphError::Funding(stop),
             ) => {
-                fsl_package_read::input_preparation::InputPreparationFailure::Stop(*stop).catalog()
+                {
+                let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
+                (code, Some(cause))
+            }
             }
             fsl_package_read::TaskInputRefusal::Graph(_)
             | fsl_package_read::TaskInputRefusal::Codec(_) => {
@@ -212,6 +211,10 @@ fn native_package_input_catalog(
         ),
         Input::Model(AdmissionFailure::Fault(_)) => {
             (Code::RuntimeInvariant, Some("established-invariant-broken"))
+        }
+        Input::Model(AdmissionFailure::Stopped(stop)) => {
+            let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
+            (code, Some(cause))
         }
         Input::Operations(refusal) => {
             let Some(catalog) = refusal
@@ -250,6 +253,10 @@ fn native_package_input_catalog(
             Selection::Slot(
                 Slot::MissingNode(_) | Slot::MalformedNode(_) | Slot::MissingMember { .. },
             ) => (Code::InvalidRuntimeInput, Some("invalid-value")),
+            Selection::Slot(Slot::Stopped(stop)) => {
+                let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
+                (code, Some(cause))
+            }
         },
         Input::Form { .. }
         | Input::MultipleTimedPreconditions { .. }
@@ -277,14 +284,6 @@ impl ReplayRefusal {
                     failure,
                 ),
             ) => Some(failure),
-            Self::RuntimeValuePathComparison(
-                fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure::ValueFunding(
-                    filament_exact::ValueFundingError::Policy(failure),
-                ),
-            ) => Some(failure),
-            Self::ValueMaterialization(filament_exact::ValueFundingError::Policy(failure)) => {
-                Some(failure)
-            }
             Self::WitnessCodec(error) => error.output_admission_failure(),
             _ => None,
         }
@@ -306,19 +305,15 @@ impl super::ReplayAllocation for ReplayRefusal {
                 ) => Some(*requested),
                 _ => None,
             },
-            Self::RuntimeValuePathComparison(
-                fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure::ValueFunding(
-                    filament_exact::ValueFundingError::Allocation { requested },
-                ),
-            )
-            | Self::ReplayMaterializationHostAllocationFailed { requested } => Some(*requested),
+            Self::ReplayMaterializationHostAllocationFailed { requested } => Some(*requested),
             Self::PackageWireRead(filament_canonical::ReadError::Allocation { requested }) => {
                 Some(*requested)
             }
             Self::WitnessCodec(error) => error.native_allocation_requested(),
-            Self::ValueMaterialization(filament_exact::ValueFundingError::Allocation {
-                requested,
-            }) => Some(*requested),
+            Self::ValueMaterialization(stop)
+            | Self::RuntimeValuePathComparison(
+                fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure::Stopped(stop),
+            ) => fsl_replay_base::shared_wire::diagnostic::stop_allocation_bytes(stop),
             Self::Admission(failure) => failure.allocation_requested(),
             Self::ObservedTemporalRefusal(TemporalRefusal::NativeConstruction(outcome)) => outcome
                 .allocation_stop()
@@ -383,7 +378,7 @@ impl ReplayRefusal {
             Self::RuntimeValuePathComparison(failure) => {
                 runtime_value_path_comparison_catalog(failure).0
             }
-            Self::ValueMaterialization(failure) => value_materialization_catalog(failure).0,
+            Self::ValueMaterialization(failure) => stop_catalog(failure).0,
             Self::WitnessCodec(error) => error.catalog().0,
             Self::CertificateRetention { failure, .. } => output_admission_catalog(failure).0,
             Self::OutputAdmission(failure) => output_admission_catalog(failure).0,
@@ -403,7 +398,6 @@ impl ReplayRefusal {
             Self::PackageWireRead(error) => package_wire_read_catalog(error).0,
             Self::CatalogPackage(refusal) => refusal.code,
             Self::CatalogUnavailable(_) => Code::RuntimeInvariant,
-            Self::HostAllocationFailed(_) => Code::RuntimeInvariant,
             Self::DependencySources { .. } => Code::InvalidPackage,
             Self::InvalidPackageName(_) => Code::InvalidRequest,
             Self::Recompile { refusal, .. } => refusal.code(),
@@ -463,6 +457,9 @@ impl ReplayRefusal {
                             Code::from_code(record.catalog.code()).unwrap_or(Code::RuntimeInvariant)
                         }
                         AdmissionFailure::Fault(_) => Code::RuntimeInvariant,
+                        AdmissionFailure::Stopped(stop) => {
+                            fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0
+                        }
                     },
                     Open::Subject(Subject::Stopped(stop)) => {
                         Code::from_code(stop.cause.code()).unwrap_or(Code::RuntimeInvariant)
@@ -495,6 +492,9 @@ impl ReplayRefusal {
                 AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record),
             ) => Code::from_code(record.catalog.code()).unwrap_or(Code::RuntimeInvariant),
             Self::Admission(AdmissionFailure::Fault(_)) => Code::RuntimeInvariant,
+            Self::Admission(AdmissionFailure::Stopped(stop)) => {
+                fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0
+            }
             Self::UnfairLasso { .. }
             | Self::UnknownParameter(_)
             | Self::DuplicateArgument(_)
@@ -507,7 +507,7 @@ impl ReplayRefusal {
             Self::Storage { failure, .. } => membership_failure_code(failure),
             Self::Supplied(stop) => supplied_stop_code(stop),
             Self::UnsupportedHelper(_) => Code::UnsupportedConstruct,
-            Self::Cancelled(_) => Code::Cancelled,
+            Self::Stopped(record) => stop_record_catalog(record).0,
             Self::ModelTrace(refusal) => refusal.code(),
             Self::HybridTrace(_) => Code::InvalidRuntimeInput,
             Self::HybridCertificate(_) => Code::InvalidRuntimeInput,
@@ -541,6 +541,7 @@ impl ReplayRefusal {
     /// or request check names one.
     #[implements("FR-531-AC-69")]
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    #[implements("FR-276-AC-7")]
     pub fn cause(&self) -> Option<&str> {
         match self {
             Self::NativeProtocolKey(original) => native_protocol_key_catalog(original).1,
@@ -566,7 +567,7 @@ impl ReplayRefusal {
             Self::DomainPackages(refusal) => Some(refusal.cause.as_str()),
             Self::DependencySelections(_) => Some("invalid-value"),
             Self::PackageSources(_) => Some("invalid-value"),
-            Self::PackageRead(_) | Self::HostAllocationFailed(_) => None,
+            Self::PackageRead(_) => None,
             Self::PackageWireRead(error) => package_wire_read_catalog(error).1,
             Self::CatalogUnavailable(_) => Some("operation-catalog-unavailable"),
             Self::CatalogPackage(refusal) => refusal.reader_cause(),
@@ -586,6 +587,9 @@ impl ReplayRefusal {
                         AdmissionFailure::Refused(record)
                         | AdmissionFailure::Incomplete(record) => Some(record.catalog.cause()),
                         AdmissionFailure::Fault(_) => None,
+                        AdmissionFailure::Stopped(stop) => {
+                            Some(fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).1)
+                        }
                     },
                     Open::Subject(Subject::Stopped(stop)) => Some(stop.cause.cause()),
                     Open::Subject(Subject::InitialStateLimit(_)) => {
@@ -649,10 +653,23 @@ impl ReplayRefusal {
             Self::Input(refusal) => Some(refusal.cause()),
             Self::NativePayload { .. } | Self::UnfairLasso { .. } => Some("invalid-value"),
             Self::Storage { failure, .. } => membership_failure_cause(failure),
-            Self::Supplied(stop) => supplied_stop_cause(stop),
+            Self::Supplied(stop) => {
+                use filament_semantic_value::supplied_stop::SuppliedCause;
+                match &stop.cause {
+                    SuppliedCause::Cancelled(cause) => Some(cancellation_label(*cause)),
+                    SuppliedCause::Input { .. }
+                    | SuppliedCause::Storage(_)
+                    | SuppliedCause::Capacity(_)
+                    | SuppliedCause::Limit(_) => supplied_stop_cause(stop),
+                }
+            }
+            Self::Stopped(record) => Some(stop_record_catalog(record).1),
             Self::Admission(
                 AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record),
             ) => Some(record.catalog.cause()),
+            Self::Admission(AdmissionFailure::Stopped(stop)) => {
+                Some(fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).1)
+            }
             Self::LimitAboveReader(_)
             | Self::SourceCount(_)
             | Self::InvalidPackageName(_)
@@ -665,12 +682,11 @@ impl ReplayRefusal {
             | Self::NotAValueFunction { .. }
             | Self::ParityBound(_)
             | Self::UnsupportedHelper(_)
-            | Self::Cancelled(_)
             | Self::Fault(_) => None,
             Self::RuntimeValuePathComparison(failure) => {
                 Some(runtime_value_path_comparison_catalog(failure).1)
             }
-            Self::ValueMaterialization(failure) => Some(value_materialization_catalog(failure).1),
+            Self::ValueMaterialization(failure) => Some(stop_catalog(failure).1),
             Self::WitnessCodec(error) => Some(error.catalog().1),
             Self::CertificateRetention { failure, .. } => Some(output_admission_catalog(failure).1),
             Self::OutputAdmission(failure) => Some(output_admission_catalog(failure).1),
@@ -729,12 +745,6 @@ impl ReplayRefusal {
             Self::Request(refusal) => refusal
                 .pointer()
                 .map(|pointer| Cow::Owned(pointer.to_owned())),
-            Self::HostAllocationFailed(_) => None,
-            Self::Package(crate::ReplayPackageAdmissionRefusal::HostAllocationFailed(_))
-            | Self::PackageWithIdentity {
-                refusal: crate::ReplayPackageAdmissionRefusal::HostAllocationFailed(_),
-                ..
-            } => None,
             Self::Package(refusal) => Some(Cow::Owned(refusal.pointer())),
             Self::PackageWithIdentity { refusal, .. } => Some(Cow::Owned(refusal.pointer())),
             Self::ModelTrace(refusal) => match refusal.as_ref() {
@@ -819,23 +829,9 @@ fn runtime_value_path_comparison_catalog(
 
     match failure {
         CompareFailure::Admission(failure) => output_admission_catalog(failure),
-        CompareFailure::ValueFunding(failure) => value_materialization_catalog(failure),
+        CompareFailure::Stopped(stop) => stop_catalog(stop),
         CompareFailure::IncomparableMapKey => (Code::InvalidRuntimeInput, "invalid-value"),
         CompareFailure::InvalidStepRank => (Code::RuntimeInvariant, "established-invariant-broken"),
-    }
-}
-
-fn value_materialization_catalog(
-    failure: &filament_exact::ValueFundingError<fsl_foundation::budget::OutputAdmissionFailure>,
-) -> (Code, &'static str) {
-    match failure {
-        filament_exact::ValueFundingError::Policy(failure) => output_admission_catalog(failure),
-        filament_exact::ValueFundingError::Allocation { .. } => {
-            replay_materialization_catalog(ReplayMaterializationFailure::HostAllocation)
-        }
-        filament_exact::ValueFundingError::Capacity { .. } => {
-            replay_materialization_catalog(ReplayMaterializationFailure::ReservationSizeOverflow)
-        }
     }
 }
 

@@ -329,8 +329,8 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
         })?;
         let keys = source
             .checked()
-            .diagnostic_protocol_keys_with_work(system.protocol_name, &mut |units| {
-                source_work(self.owner, units)
+            .diagnostic_protocol_keys_with_work(system.protocol_name, &mut |_| {
+                source_work(self.owner)
             })
             .map_err(before)?
             .ok_or_else(|| {
@@ -338,14 +338,9 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
                     "the-original-source-protocol-retains-its-lowered-key-table",
                 ))
             })?;
-        let points = prepare_program_source_points(
-            source.checked(),
-            system.program,
-            self.owner,
-            producers,
-            session,
-        )
-        .map_err(before)?;
+        let points =
+            prepare_program_source_points(source.checked(), system.program, self.owner, producers)
+                .map_err(before)?;
         let mut wire = prepare_wire_points(&points, self.owner, project)
             .map_err(|original| (Box::new(original), None, None))?;
         let mut data = PreparedDataRoots::new(self.owner, producers).map_err(before)?;
@@ -399,23 +394,21 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
         field_setup_slot(self.owner, &mut states)
             .map_err(|original| before(native::Stop::Projection(original)))?;
         states.push(observed.state());
-        driver::work(self.owner, 1)
-            .map_err(|original| before(native::Stop::Projection(original)))?;
+        driver::work(self.owner).map_err(|original| before(native::Stop::Projection(original)))?;
         let declaration = system
             .selected_diagnostic_over()
             .map_err(|original| before(native::Stop::Invariant(original)))?
             .map(|(declaration, _original_reference)| declaration);
         let borrowed_population = match (declaration, observed.origin_custody()) {
             (Some(declaration), Some((indices, _))) => indices
-                .population_node_with_work(declaration, &mut |units| source_work(self.owner, units))
+                .population_node_with_work(declaration, &mut |_| source_work(self.owner))
                 .map_err(before)?,
             _ => None,
         };
         let generated_population = match (declaration, borrowed_population) {
-            (Some(declaration), None) => Some(
-                mint_source_population(declaration, self.owner, producers, session)
-                    .map_err(before)?,
-            ),
+            (Some(declaration), None) => {
+                Some(mint_source_population(declaration, self.owner).map_err(before)?)
+            }
             _ => None,
         };
         let population = borrowed_population.or(generated_population.as_ref());
@@ -586,6 +579,7 @@ pub(super) fn run_stored_over(
         &construct_origins,
         &construct_value,
         &visitor,
+        &mut super::super::admission::diagnostic_context(native.owner),
     );
     let mut stop = first.into_inner().or_else(|| {
         result
@@ -626,14 +620,12 @@ pub(super) fn run_stored_over(
 fn mint_source_population(
     declaration: &filament_checked::key::DeclarationKey,
     owner: &DiagnosticBudget,
-    producers: &mut Producers<'_>,
-    session: SessionLimits,
 ) -> Result<NodeKey, native::Stop> {
-    use crate::simulation::model::{ModelKeyError, ModelKeyExpansionError};
-    use filament_exact::{InvalidNodeKey, NodeKeyConstructionError};
+    use crate::simulation::model::ModelKeyError;
+    use filament_exact::InvalidNodeKey;
     use fsl_foundation::diagnostic::EncodingRefusal;
 
-    source_work(owner, 1)?;
+    source_work(owner)?;
     let view =
         fsl_semantics::model::key::population_node_identity(declaration).map_err(|original| {
             match original {
@@ -649,54 +641,14 @@ fn mint_source_population(
                 ),
             }
         })?;
-    let mut node = None;
-    let mut shape_failure = None;
-    let built = producers.construct_value(
-        &mut |_, _, admission| {
-            let result = view.try_to_node_key_prepared_with(
-                admission,
-                &mut |original| -> ModelKeyExpansionError {
-                    match original {
-                        NodeKeyConstructionError::Policy(_) => ModelKeyError::Denied.into(),
-                        NodeKeyConstructionError::Construction(InvalidNodeKey::Allocation { requested }) => {
-                            ModelKeyError::Encoding(EncodingRefusal::Allocation { requested }).into()
-                        }
-                        NodeKeyConstructionError::Construction(
-                            InvalidNodeKey::EmptyPackage | InvalidNodeKey::EmptyPath | InvalidNodeKey::OrdinalOutOfRange,
-                        ) => {
-                            shape_failure = Some(source_invariant(
-                                "the-original-admitted-source-population-mint-preserves-its-validated-shape",
-                            ));
-                            ModelKeyError::Denied.into()
-                        }
-                    }
-                },
-                &mut || ModelKeyExpansionError::Key(ModelKeyError::SizeOverflow),
-            );
-            match result {
-                Ok(created) => node = Some(created),
-                Err(original) => return Err(original),
-            }
-            Ok(None)
-        },
-        session,
-    );
-    // An actual first owner error precedes generic unwind. Only a closed
-    // invalid shape of this already-admitted constant-path/ordinal source
-    // mint is its producer invariant; physical Allocation remains original.
-    match built {
-        Err(ValueConstructionStop::Projection(original)) => match (original, shape_failure) {
-            (ProjectionStop::Native(ModelKeyError::Denied), Some(original)) => Err(original),
-            (original, _) => Err(native::Stop::Projection(original)),
-        },
-        Err(ValueConstructionStop::Expansion(original)) => Err(native::Stop::Expansion(original)),
-        Ok(None) => node.ok_or_else(|| {
-            source_invariant("the-controlled-original-source-population-constructor-runs-once")
-        }),
-        Ok(Some(_)) => Err(source_invariant(
-            "source-population-metadata-construction-returns-no-runtime-value",
-        )),
-    }
+    // The minted key's bytes are leased from the owner's workspace for as
+    // long as the key lives.
+    view.to_node_key(owner.bounds(), owner.workspace())
+        .map_err(|stop| {
+            native::Stop::Projection(ProjectionStop::Owned(
+                fsl_foundation::budget::BudgetStop::from(stop),
+            ))
+        })
 }
 
 #[implements("FR-226-AC-13")]
@@ -707,12 +659,11 @@ fn remember(first: &RefCell<Option<driver::Stop>>, original: driver::Stop) {
     }
 }
 #[implements("FR-226-AC-13")]
-fn source_work(owner: &DiagnosticBudget, units: u64) -> Result<(), native::Stop> {
+fn source_work(owner: &DiagnosticBudget) -> Result<(), native::Stop> {
     owner
-        .charge(
-            filament_exact::Charge::new(filament_exact::ChargePoint::CollectionVisit)
-                .work(filament_exact::Integer::from(units)),
-        )
+        .bounds()
+        .poll()
+        .map_err(fsl_foundation::budget::BudgetStop::from)
         .map_err(|original| native::Stop::Projection(ProjectionStop::Owned(original)))
 }
 #[implements("FR-226-AC-13")]
@@ -753,5 +704,6 @@ fn unwind() -> ExpansionStop {
         cause: crate::simulation::model::EXHAUSTED,
         limit: None,
         allocation_requested: None,
+        kernel: None,
     }
 }

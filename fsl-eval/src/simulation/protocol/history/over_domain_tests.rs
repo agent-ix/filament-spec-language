@@ -9,7 +9,6 @@ use filament_exact::{Cancel, CancelCause, Value};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticStop, DiagnosticUsage};
 use fsl_package::{AnalysisView, BarePackage, BareSupply, CheckedPackage, V2ReadLimits};
-use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::object_environment::ReferenceOrigins;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
@@ -51,7 +50,7 @@ pub(super) fn fixture_source(
     text: &str,
     run: impl FnOnce(ProtocolSystem<'_, Sc>, ProtocolSystem<'_, Sc>),
 ) {
-    let models = fsl_model_intake::package_input([include_bytes!(
+    let models = crate::simulation::protocol::history::test_kit::package_input([include_bytes!(
         "../../../../../examples/config-version/model.semantic-ir.json"
     )
     .as_slice()])
@@ -164,14 +163,14 @@ fn fixture_source_using_snapshot(
     .expect("authored protocol parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("actual forms");
-    let selected = fsl_semantics::model::intake::admit_unit(
+    let selected = crate::simulation::protocol::history::test_kit::admit_unit(
         &unit.selections().models,
         models,
         ModelNormalizationLimits::default(),
     )
     .expect("actual selected model");
     let source = CheckedPackage::link(
-        PackageDeclarations::assemble(
+        crate::simulation::protocol::history::test_kit::assemble(
             parsed.source().reference().clone(),
             "stored-over-domain".to_owned(),
             unit,
@@ -208,15 +207,17 @@ fn fixture_source_using_snapshot(
             expansion: ExpansionLimits {
                 max_candidates: 100,
             },
-            meter: LIMITS,
             emit: fsl_package::EmitLimits::fixture(),
         },
     };
+    let bounds = crate::simulation::test_route::bounds();
+    let mut ctx = crate::simulation::test_route::root(&bounds);
     let original_protocol = source
         .checked()
         .protocol("Flow")
         .expect("actual source protocol");
-    let source_model = ModelSystem::new(request.clone()).expect("actual source model admission");
+    let source_model =
+        ModelSystem::new(request.clone(), &mut ctx).expect("actual source model admission");
     let source_roles = original_protocol
         .roles()
         .iter()
@@ -246,7 +247,7 @@ fn fixture_source_using_snapshot(
         memory: ResolvedMemory::resolve(original_protocol, &[])
             .expect("actual source SC selection"),
     };
-    let ordinary_source = ProtocolSystem::new(source_model, &subject, Sc)
+    let ordinary_source = ProtocolSystem::new(source_model, &subject, Sc, &mut ctx)
         .expect("original source protocol constructor");
     let read = fsl_package::read_evaluation_package(
         &source,
@@ -277,16 +278,21 @@ fn fixture_source_using_snapshot(
             &mut V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("strict native Bare supply");
-    let input = PackageModelInput::of(&bare, models, ModelNormalizationLimits::default())
-        .expect("actual package model context");
+    let input = PackageModelInput::of(
+        &bare,
+        models,
+        ModelNormalizationLimits::default(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("actual package model context");
     let mut package_request = request;
     package_request.input = input.input();
     let package_protocol = bare
         .protocol_execution_named("Flow")
         .expect("actual admitted protocol selection")
         .expect("Flow");
-    let package_model =
-        ModelSystem::new(package_request.clone()).expect("actual package model admission");
+    let package_model = ModelSystem::new(package_request.clone(), &mut ctx)
+        .expect("actual package model admission");
     let package_memory = ResolvedMemory::resolve_package(&package_protocol, &[])
         .expect("actual package SC selection");
     let program =
@@ -294,6 +300,7 @@ fn fixture_source_using_snapshot(
             &package_request.input,
             package_protocol,
             package_memory.clone(),
+            &ctx,
         )
         .expect("the admitted original protocol program");
     let package_roles = program
@@ -323,8 +330,9 @@ fn fixture_source_using_snapshot(
         capacities: Vec::new(),
         memory: package_memory,
     };
-    let ordinary_package = ProtocolSystem::new_package(package_model, &package_subject, Sc)
-        .expect("original admitted protocol constructor");
+    let ordinary_package =
+        ProtocolSystem::new_package(package_model, &package_subject, Sc, &mut ctx)
+            .expect("original admitted protocol constructor");
     assert!(package_subject.model.simulation.source_package().is_none());
     run(
         ordinary_source,
@@ -345,14 +353,23 @@ struct Attempt {
 fn attempt(
     system: ProtocolSystem<'_, Sc>,
     retained: u64,
-    work: u64,
     maximum: u64,
     cancelled: bool,
 ) -> Attempt {
-    let expected: Vec<_> = system.over_values.iter().collect();
+    let bounds = crate::simulation::test_route::bounds();
+    let ctx = crate::simulation::test_route::root(&bounds);
+    let expected: Vec<_> = (0..system.over_values.len())
+        .map(|index| {
+            system
+                .over_values
+                .nth(index, &ctx)
+                .expect("the stored OVER value builds under the fixture bounds")
+                .expect("an index below the cardinality names a value")
+        })
+        .collect();
     let state = system
         .model
-        .precheck_observation()
+        .precheck_observation(&ctx)
         .expect("original first-state generation succeeds")
         .expect("the constructor retained its actual first state");
     assert!(
@@ -364,10 +381,7 @@ fn attempt(
         "the actual admitted O contains an object reference, even for scalar OVER"
     );
     let request = Cancel::new();
-    let _polls = request.count_charges();
-    let mut limits = LIMITS;
-    limits.work_units = work;
-    let owner = DiagnosticBudget::new(retained, limits, &request);
+    let owner = DiagnosticBudget::new(retained, LIMITS, &request);
     if cancelled {
         owner.cancel(CancelCause::Requested);
     }
@@ -416,9 +430,9 @@ fn attempt(
         &construct_origins,
         &construct_value,
         &visitor,
+        &mut super::admission::diagnostic_context(&owner),
     );
     let native = model.take_diagnostic_stop();
-    assert_eq!(request.charges(), 0, "the verdict token remains untouched");
     assert_eq!(request.tripped(), None);
     Attempt {
         result,
@@ -439,8 +453,8 @@ fn stored_over_native_choices_match_original_source_and_strict_bare_domains() {
         "Option<Option<Reference<M::ConfigVersion>>>",
     ] {
         fixture(ty, |source, package| {
-            let source = attempt(source, 100_000_000, 10_000_000, 100, false);
-            let package = attempt(package, 100_000_000, 10_000_000, 100, false);
+            let source = attempt(source, 100_000_000, 100, false);
+            let package = attempt(package, 100_000_000, 100, false);
             for actual in [&source, &package] {
                 assert!(actual.result.is_ok(), "{:?}", actual.result);
                 assert!(actual.first.is_none(), "{:?}", actual.first);
@@ -479,19 +493,18 @@ fn stored_over_native_choices_match_original_source_and_strict_bare_domains() {
 #[trace("FR-882-AC-3", "FR-226-AC-13")]
 #[test]
 fn stored_over_candidate_and_owner_denials_keep_original_prefixes_on_both_routes() {
-    for (retained, work, maximum, cancelled) in [
-        (100_000_000, 10_000_000, 0, false),
-        (100_000_000, 10_000_000, 1, false),
-        (0, 10_000_000, 100, false),
-        (100_000_000, 0, 100, false),
-        (100_000_000, 10_000_000, 100, true),
+    for (retained, maximum, cancelled) in [
+        (100_000_000, 0, false),
+        (100_000_000, 1, false),
+        (0, 100, false),
+        (100_000_000, 100, true),
     ] {
         fixture(
             "Option<Option<Reference<M::ConfigVersion>>>",
             |source, package| {
                 for actual in [
-                    attempt(source, retained, work, maximum, cancelled),
-                    attempt(package, retained, work, maximum, cancelled),
+                    attempt(source, retained, maximum, cancelled),
+                    attempt(package, retained, maximum, cancelled),
                 ] {
                     assert!(actual.result.is_err());
                     assert_eq!(actual.values.len(), usize::from(maximum == 1));
@@ -508,12 +521,6 @@ fn stored_over_candidate_and_owner_denials_keep_original_prefixes_on_both_routes
                                 CancelCause::Requested
                             )))
                         ));
-                    } else if work == 0 {
-                        assert!(
-                            matches!(actual.native, Some(DiagnosticStop::Budget(BudgetStop::Accounting(original)))
-                        if original.limit_kind == filament_exact::LimitKind::WorkUnits
-                            && original.limit == 0 && original.consumed == 0)
-                        );
                     } else {
                         assert!(
                             matches!(&actual.first, Some(ValueConstructionStop::Projection(
@@ -539,5 +546,6 @@ fn unwind() -> ExpansionStop {
         cause: crate::simulation::model::EXHAUSTED,
         limit: None,
         allocation_requested: None,
+        kernel: None,
     }
 }

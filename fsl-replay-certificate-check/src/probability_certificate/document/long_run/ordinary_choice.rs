@@ -71,10 +71,15 @@ fn wire_error(error: crate::shared_wire::WireDefect) -> ProbabilityDocumentError
 fn read_action(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<crate::ProductAction, ProbabilityDocumentError> {
     // Terminal rows retain the explicit stutter action rather than a transition identity.
-    if let Ok(crate::ProductAction::TerminalStutter) = crate::ProductAction::parse(bytes) {
-        return Ok(crate::ProductAction::TerminalStutter);
+    match crate::ProductAction::parse(bytes, meter.bounds(), meter.storage()) {
+        Ok(Ok(crate::ProductAction::TerminalStutter)) => {
+            return Ok(crate::ProductAction::TerminalStutter);
+        }
+        Ok(_) => {}
+        Err(stop) => return Err(meter.stop_error(stop)),
     }
     let value = serde_json::from_slice(bytes)
         .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
@@ -122,14 +127,15 @@ fn write_action(
 #[implements("FR-201-AC-92", "FSpec-FR-412-AC-29")]
 pub(super) fn read(
     bytes: &[u8],
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<super::super::super::ProbabilisticSchedulerChoice, ProbabilityDocumentError> {
+    let meter = cx.meter;
     let choice = super::super::scheduler_choice::read_using(
         bytes,
         cx.limits,
         cx.cancel,
-        (&mut cx.meter, &mut cx.storage),
-        read_action,
+        (meter, &mut cx.storage),
+        |bytes, limits| read_action(bytes, limits, meter),
     )?;
     if matches!(&choice, super::super::super::ProbabilisticSchedulerChoice::Randomized(rows)
         if rows.iter().any(|(action, _)| matches!(action, crate::ProductAction::TerminalStutter)))
@@ -145,8 +151,11 @@ pub(super) fn write(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    let bytes = super::super::scheduler_choice::write_using(choice, limits, cancel, write_action)?;
-    let mut cx = Context::new(limits, cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let bytes =
+        super::super::scheduler_choice::write_using(choice, limits, &own_check, write_action)?;
+    let mut cx = Context::new(limits, cancel, &own_check);
     read(&bytes, &mut cx)?;
     Ok(bytes)
 }
@@ -156,11 +165,12 @@ pub(super) fn write(
 pub(super) fn restore(
     choice: &LongRunPolicyChoice,
     system: &ModelSystem<'_>,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<LongRunPolicyChoice, ProbabilityDocumentError> {
     if cx.policy_wire == PolicyWire::Native {
-        return Ok(choice.clone());
+        return super::copy_choice(choice, cx.meter);
     }
+    let meter = cx.meter;
     if cx.ordinary_operations.is_none() {
         let mut texts = Vec::new();
         for text in system.operation_identity_texts() {
@@ -203,12 +213,17 @@ pub(super) fn restore(
         LongRunPolicyChoice::Deterministic(selected) => {
             action(selected).map(LongRunPolicyChoice::Deterministic)
         }
-        LongRunPolicyChoice::Randomized(rows) => rows
-            .iter()
-            .map(|(selected, probability)| {
-                action(selected).map(|selected| (selected, probability.clone()))
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .map(LongRunPolicyChoice::Randomized),
+        LongRunPolicyChoice::Randomized(rows) => {
+            let mut restored = Vec::new();
+            meter.kernel(crate::certificate::exact_ops::growth(
+                &mut restored,
+                rows.len(),
+                meter,
+            ))?;
+            for (selected, probability) in rows {
+                restored.push((action(selected)?, meter.copy(probability)?));
+            }
+            Ok(LongRunPolicyChoice::Randomized(restored))
+        }
     }
 }

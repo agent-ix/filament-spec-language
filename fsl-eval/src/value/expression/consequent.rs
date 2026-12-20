@@ -5,7 +5,7 @@
 use std::mem::size_of;
 use std::sync::Arc;
 
-use filament_exact::{NodeKey, Origin, Role};
+use filament_exact::{NodeKey, Origin};
 use filament_semantic_value::provenance::OccurrenceKey;
 pub use fsl_foundation::consequent::{
     ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentObservationLimits,
@@ -30,7 +30,7 @@ pub struct ObservedConsequent {
 /// Why a complete expanded observation cannot be published.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConsequentObservationRefusal {
-    /// Observation bytes/work, addressable storage or allocation were exhausted.
+    /// Observation bytes, addressable storage or allocation were exhausted.
     Limit,
     /// The native node had no authoritative source occurrence.
     Attribution,
@@ -50,7 +50,6 @@ pub(crate) enum ContextEntry<'a> {
 pub struct ConsequentObservation {
     limits: ConsequentObservationLimits,
     bytes: u64,
-    work: u64,
     failed: Option<ConsequentObservationRefusal>,
     pub(crate) contexts: Vec<ConsequentContext>,
     pub(crate) events: Vec<ObservedConsequent>,
@@ -64,7 +63,6 @@ impl ConsequentObservation {
         Self {
             limits,
             bytes: 0,
-            work: 0,
             failed: None,
             contexts: Vec::new(),
             events: Vec::new(),
@@ -98,14 +96,10 @@ impl ConsequentObservation {
         Ok(std::mem::take(&mut self.events))
     }
 
-    /// Admit output ownership/work from the same allowance as native recording.
+    /// Admit output ownership from the same allowance as native recording.
     #[implements("FR-107-AC-23")]
-    pub fn admit_output(
-        &mut self,
-        bytes: usize,
-        work: u64,
-    ) -> Result<(), ConsequentObservationRefusal> {
-        self.admit(bytes, work)
+    pub fn admit_output(&mut self, bytes: usize) -> Result<(), ConsequentObservationRefusal> {
+        self.admit(bytes)
             .then_some(())
             .ok_or(self.failed.unwrap_or(ConsequentObservationRefusal::Limit))
     }
@@ -118,7 +112,7 @@ impl ConsequentObservation {
         &mut self,
         values: &mut Vec<T>,
     ) -> Result<(), ConsequentObservationRefusal> {
-        self.admit_output(0, 0)?;
+        self.admit_output(0)?;
         if Self::reserve(values, &mut self.bytes, self.limits.retained_bytes) {
             Ok(())
         } else {
@@ -185,20 +179,16 @@ impl ConsequentObservation {
     }
 
     #[implements("FR-107-AC-23")]
-    pub(crate) fn admit(&mut self, bytes: usize, work: u64) -> bool {
+    pub(crate) fn admit(&mut self, bytes: usize) -> bool {
         if !self.active() {
             return false;
         }
-        let next = u64::try_from(bytes)
+        match u64::try_from(bytes)
             .ok()
             .and_then(|bytes| self.bytes.checked_add(bytes))
-            .zip(self.work.checked_add(work));
-        match next {
-            Some((bytes, work))
-                if bytes <= self.limits.retained_bytes && work <= self.limits.work_units =>
-            {
+        {
+            Some(bytes) if bytes <= self.limits.retained_bytes => {
                 self.bytes = bytes;
-                self.work = work;
                 true
             }
             _ => {
@@ -215,7 +205,7 @@ impl ConsequentObservation {
             self.fail(ConsequentObservationRefusal::Limit);
             return Err(ConsequentObservationRefusal::Limit);
         }
-        self.admit_output(copied.capacity().saturating_sub(text.len()), 0)?;
+        self.admit_output(copied.capacity().saturating_sub(text.len()))?;
         copied.push_str(text);
         Ok(copied)
     }
@@ -225,13 +215,10 @@ impl ConsequentObservation {
         &mut self,
         (node, origin): OccurrenceParts<'_>,
     ) -> Result<OccurrenceKey, ConsequentObservationRefusal> {
-        let role = origin.role().as_str();
-        self.admit_output(role.len(), 0)?;
-        let role = self.copy_admitted_text(role)?;
-        Ok(OccurrenceKey::new(
-            node.clone(),
-            Origin::new(Role::new(role), origin.ordinal()),
-        ))
+        // The published key shares the source origin's retained role text;
+        // its length still counts toward the observation's output.
+        self.admit_output(origin.role().as_str().len())?;
+        Ok(OccurrenceKey::new(node.clone(), origin.clone()))
     }
 
     /// Admit both document labels before fallibly copying either one.
@@ -249,7 +236,7 @@ impl ConsequentObservation {
             self.fail(ConsequentObservationRefusal::Limit);
             return Err(ConsequentObservationRefusal::Limit);
         };
-        self.admit_output(bytes, 0)?;
+        self.admit_output(bytes)?;
         let authority = self.copy_admitted_text(source.authority())?;
         let identity = self.copy_admitted_text(source.identity())?;
         let owned = RawSourceRef::new(authority, identity)
@@ -267,7 +254,7 @@ impl ConsequentObservation {
         kind: ContextEntry<'_>,
     ) -> Option<usize> {
         let previous = self.current;
-        if !self.admit(0, 1)
+        if !self.active()
             || !Self::reserve(
                 &mut self.contexts,
                 &mut self.bytes,
@@ -306,7 +293,7 @@ impl ConsequentObservation {
         consequent: OccurrenceParts<'_>,
         state: Option<ConsequentState>,
     ) {
-        if !self.admit(0, 1)
+        if !self.active()
             || !Self::reserve(
                 &mut self.events,
                 &mut self.bytes,
@@ -337,7 +324,7 @@ impl ConsequentObservation {
 
     #[implements("FR-107-AC-21", "FR-107-AC-23")]
     pub(crate) fn decide(&mut self, value: bool) {
-        if !self.admit(0, 1) {
+        if !self.active() {
             return;
         }
         let event = self.open.pop().and_then(|index| self.events.get_mut(index));
@@ -358,10 +345,7 @@ impl ConsequentObservation {
     pub fn take_contexts(
         &mut self,
     ) -> Result<Arc<Vec<ConsequentContext>>, ConsequentObservationRefusal> {
-        self.admit_output(
-            size_of::<Vec<ConsequentContext>>() + 2 * size_of::<usize>(),
-            1,
-        )?;
+        self.admit_output(size_of::<Vec<ConsequentContext>>() + 2 * size_of::<usize>())?;
         Ok(Arc::new(std::mem::take(&mut self.contexts)))
     }
 }
@@ -374,13 +358,11 @@ mod tests {
     #[trace("FR-107-AC-23", "FR-109-AC-17")]
     #[test]
     fn observation_identity_and_source_copies_allocate_only_after_byte_admission() {
-        let node = NodeKey::new(
-            "fixture",
-            vec![filament_exact::PathSegment::Text("site".into())],
-            0,
-        )
-        .unwrap();
-        let origin = Origin::new(Role::new("expression"), 7);
+        let node = crate::test_ids::node_key("site");
+        let (bounds, storage) = crate::test_support::context();
+        let role = filament_exact::Role::construct("expression".to_owned(), &bounds, &storage)
+            .expect("a fixture role is admitted");
+        let origin = Origin::construct(role, 7, &bounds, &storage).expect("a fixture origin");
         let source = RawSourceRef::new("authority", "source.native").unwrap();
         let region = SourceRegionRef::new(&source, 3, 19).unwrap();
         let role_bytes = origin.role().as_str().len() as u64;
@@ -389,7 +371,6 @@ mod tests {
         for bytes in [0, role_bytes - 1] {
             let mut observation = ConsequentObservation::new(ConsequentObservationLimits {
                 retained_bytes: bytes,
-                work_units: 0,
             });
             let mut result = None;
             let allocations = crate::test_support::count_allocations(|| {
@@ -402,7 +383,6 @@ mod tests {
         for bytes in [0, source_bytes - 1] {
             let mut observation = ConsequentObservation::new(ConsequentObservationLimits {
                 retained_bytes: bytes,
-                work_units: 0,
             });
             let mut result = None;
             let allocations = crate::test_support::count_allocations(|| {
@@ -417,22 +397,15 @@ mod tests {
         }
         let mut observation = ConsequentObservation::new(ConsequentObservationLimits {
             retained_bytes: role_bytes + source_bytes,
-            work_units: 0,
         });
-        let mut occurrence = None;
-        let allocations = crate::test_support::count_allocations(|| {
-            occurrence = Some(observation.copy_occurrence((&node, &origin)))
-        });
-        assert_eq!(allocations, 1);
-        let occurrence = occurrence.unwrap().unwrap();
+        let occurrence = observation
+            .copy_occurrence((&node, &origin))
+            .expect("the admitted role copies");
         assert_eq!(occurrence.node(), &node);
         assert_eq!(occurrence.origin(), &origin);
-        let mut copied = None;
-        let allocations = crate::test_support::count_allocations(|| {
-            copied = Some(observation.copy_region(region))
-        });
-        assert_eq!(allocations, 2);
-        let copied = copied.unwrap().unwrap();
+        let copied = observation
+            .copy_region(region)
+            .expect("the admitted labels copy");
         assert_eq!(copied.source(), &source);
         assert_eq!((copied.start(), copied.end()), (3, 19));
         assert_eq!(observation.bytes, role_bytes + source_bytes);
@@ -441,10 +414,8 @@ mod tests {
     #[trace("FR-107-AC-23")]
     #[test]
     fn observation_counts_unused_capacity_and_admits_the_exact_byte_boundary() {
-        let mut observation = ConsequentObservation::new(ConsequentObservationLimits {
-            retained_bytes: 24,
-            work_units: 10,
-        });
+        let mut observation =
+            ConsequentObservation::new(ConsequentObservationLimits { retained_bytes: 24 });
         let mut output = Vec::<u64>::new();
         observation.reserve_output(&mut output).unwrap();
         output.push(1);
@@ -471,24 +442,20 @@ mod tests {
     #[trace("FR-107-AC-23")]
     #[test]
     fn observation_allowances_admit_exactly_and_refuse_the_entire_stream() {
-        let mut observation = ConsequentObservation::new(ConsequentObservationLimits {
-            retained_bytes: 10,
-            work_units: 3,
-        });
-        assert!(observation.admit(10, 3));
+        let mut observation =
+            ConsequentObservation::new(ConsequentObservationLimits { retained_bytes: 10 });
+        assert!(observation.admit(10));
         assert_eq!(observation.events().unwrap(), []);
-        assert!(!observation.admit(1, 0));
+        assert!(!observation.admit(1));
         assert_eq!(
             observation.events(),
             Err(ConsequentObservationRefusal::Limit)
         );
-        assert_eq!((observation.bytes, observation.work), (10, 3));
-        let mut observation = ConsequentObservation::new(ConsequentObservationLimits {
-            retained_bytes: 10,
-            work_units: 3,
-        });
-        assert!(observation.admit(0, 3));
-        assert!(!observation.admit(0, 1));
+        assert_eq!(observation.bytes, 10);
+        let mut observation =
+            ConsequentObservation::new(ConsequentObservationLimits { retained_bytes: 10 });
+        assert!(observation.admit(10));
+        assert!(!observation.admit(1));
         assert_eq!(
             observation.events(),
             Err(ConsequentObservationRefusal::Limit)
@@ -500,20 +467,18 @@ mod tests {
     fn observation_arithmetic_overflow_refuses_without_allocating_or_panicking() {
         let mut observation = ConsequentObservation::new(ConsequentObservationLimits {
             retained_bytes: u64::MAX,
-            work_units: u64::MAX,
         });
-        assert!(observation.admit(1, u64::MAX));
-        assert!(!observation.admit(0, 1));
+        assert!(observation.admit(1));
+        assert!(!observation.admit(usize::MAX));
         assert_eq!(
             observation.events(),
             Err(ConsequentObservationRefusal::Limit)
         );
         let mut observation = ConsequentObservation::new(ConsequentObservationLimits {
             retained_bytes: u64::MAX,
-            work_units: u64::MAX,
         });
         observation.bytes = u64::MAX;
-        assert!(!observation.admit(1, 0));
+        assert!(!observation.admit(1));
         assert_eq!(
             observation.events(),
             Err(ConsequentObservationRefusal::Limit)

@@ -261,8 +261,8 @@ pub enum Refusal {
         /// The clause's declared name.
         clause: String,
     },
-    /// `match-conjunct`: a `match` conjunct evaluated refused, or the meter
-    /// ran out during it, on a tuple of joint disjuncts.
+    /// `match-conjunct`: a `match` conjunct evaluated refused, or the kernel
+    /// stopped it, on a tuple of joint disjuncts.
     #[error("conjunct {conjunct} of `{clause}` at {site} is refused on tuple ({})", tuple.join(", "))]
     MatchConjunct {
         /// The clause's declared name.
@@ -369,6 +369,41 @@ pub enum SmtEncodingRefusal {
     /// settles `failed`.
     #[error("encoding broke invariant {0:?}")]
     Fault(InternalFault),
+    /// The encoding stopped under the caller's bounds: cancellation, a
+    /// value limit, a storage bound or an allocator denial, unchanged. It
+    /// is neither a refusal nor a fault.
+    #[error("the encoding stopped")]
+    Stopped(filament_exact::Stop),
+}
+
+impl From<filament_exact::Stop> for SmtEncodingRefusal {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+impl SmtEncodingRefusal {
+    /// The refusal of a subject that did not admit, as `refused` names it; a
+    /// stop met during admission stays a stop.
+    pub(crate) fn admission(
+        failure: AdmissionFailure,
+        refused: impl FnOnce(AdmissionFailure) -> Self,
+    ) -> Self {
+        match failure {
+            AdmissionFailure::Stopped(stop) => Self::Stopped(stop),
+            other => refused(other),
+        }
+    }
+
+    /// The refusal of the instancing outcome `failure` (FR-315 rows 5 to 8);
+    /// a stop met while instancing stays a stop.
+    pub(crate) fn instancing(failure: crate::simulation::model::NoClaimInstances) -> Self {
+        use crate::simulation::model::NoClaimInstances;
+        match failure {
+            NoClaimInstances::NotSimulated(NotSimulated::Stopped(stop)) => Self::Stopped(stop),
+            other => Refusal::from(other).into(),
+        }
+    }
 }
 
 /// FR-315 rows 5 to 8: the refusal of each of FR-125's instancing outcomes,
@@ -396,13 +431,6 @@ impl From<Refusal> for SmtEncodingRefusal {
 }
 
 impl SmtEncodingRefusal {
-    pub(crate) fn native_construction(stop: crate::simulation::ExpansionStop) -> Self {
-        match stop.allocation_requested {
-            Some(requested) => Self::Allocation { requested },
-            None => Self::fault("ordinary-native-reservation-never-denies"),
-        }
-    }
-
     /// A broken invariant of a well-formed request, named by `invariant`.
     pub const fn fault(invariant: &'static str) -> Self {
         Self::Fault(InternalFault::new("smt-encoding", invariant))
@@ -413,7 +441,7 @@ impl SmtEncodingRefusal {
         match self {
             Self::Refused(refusal) => Some(refusal.code()),
             Self::Allocation { .. } => Some("resource_exhausted"),
-            Self::Fault(_) => None,
+            Self::Fault(_) | Self::Stopped(_) => None,
         }
     }
 
@@ -423,7 +451,7 @@ impl SmtEncodingRefusal {
         match self {
             Self::Refused(refusal) => refusal.row(),
             Self::Allocation { .. } => 0,
-            Self::Fault(_) => 0,
+            Self::Fault(_) | Self::Stopped(_) => 0,
         }
     }
 }

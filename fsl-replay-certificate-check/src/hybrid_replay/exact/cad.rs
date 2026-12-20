@@ -22,48 +22,28 @@ use std::collections::BTreeMap;
 use filament_exact::Rational;
 use ix_trace_rs::implements;
 
-use super::super::poly::{square_of_words, Poly};
+use super::super::poly::{one, Poly};
 use super::super::real::ExactReal;
 use super::super::trace::zero;
-use super::super::{HybridReplayMeter, HybridReplayRefusal};
+use super::super::{HybridCheck, HybridReplayRefusal};
 
 type Result<T> = std::result::Result<T, HybridReplayRefusal>;
 
-fn one() -> Rational {
-    Rational::from_integer(1_i64.into())
-}
-
-/// Keep admission and materialization in that order even when the operation
-/// allocates a dense result from sparse operands.
-fn prepaid<T>(
-    meter: &mut HybridReplayMeter,
-    weight: u64,
-    operation: impl FnOnce() -> T,
-) -> Result<T> {
-    meter.charge_by(weight)?;
-    Ok(operation())
-}
-
-/// Rational arithmetic and comparisons can cross-multiply both operands.
-/// Charge their combined word length before entering the operation.
-fn rational_step<T>(
-    meter: &mut HybridReplayMeter,
-    operands: &[&Rational],
-    operation: impl FnOnce() -> T,
-) -> Result<T> {
-    let words = operands
-        .iter()
-        .map(|q| 1 + q.max_part_bits() / 64)
-        .fold(0, u64::saturating_add);
-    prepaid(meter, square_of_words(words), operation)
-}
-
 /// Sparse rational polynomial. Trailing zero exponents and zero terms are
 /// absent; coordinate zero is time. Missing coordinates have exponent zero.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub(super) struct Polynomial(BTreeMap<Vec<usize>, Rational>);
 
 impl Polynomial {
+    /// A copy under the check's bounds and storage.
+    pub(super) fn copy(&self, meter: &HybridCheck<'_>) -> Result<Self> {
+        let mut terms = BTreeMap::new();
+        for (powers, c) in &self.0 {
+            terms.insert(powers.clone(), meter.copy(c)?);
+        }
+        Ok(Self(terms))
+    }
+
     pub(super) fn constant(value: Rational) -> Self {
         if value.is_zero() {
             Self(BTreeMap::new())
@@ -91,26 +71,14 @@ impl Polynomial {
         Self(BTreeMap::from([(powers, one())]))
     }
 
-    pub(super) fn time(poly: &Poly) -> Self {
-        Self(
-            poly.coefficients()
-                .iter()
-                .enumerate()
-                .filter(|(_, c)| !c.is_zero())
-                .map(|(i, c)| (if i == 0 { vec![] } else { vec![i] }, c.clone()))
-                .collect(),
-        )
-    }
-
-    fn size(&self) -> u64 {
-        self.0
-            .iter()
-            .map(|(powers, c)| {
-                square_of_words(1 + c.max_part_bits() / 64)
-                    .saturating_add(u64::try_from(powers.len()).unwrap_or(u64::MAX))
-            })
-            .fold(0, u64::saturating_add)
-            .max(1)
+    pub(super) fn time(poly: &Poly, meter: &HybridCheck<'_>) -> Result<Self> {
+        let mut terms = BTreeMap::new();
+        for (i, c) in poly.coefficients().iter().enumerate() {
+            if !c.is_zero() {
+                terms.insert(if i == 0 { vec![] } else { vec![i] }, meter.copy(c)?);
+            }
+        }
+        Ok(Self(terms))
     }
 
     fn degree(&self, coordinate: usize) -> Option<usize> {
@@ -120,32 +88,32 @@ impl Polynomial {
             .max()
     }
 
-    fn coefficient(&self, coordinate: usize, degree: usize) -> Self {
-        Self(
-            self.0
-                .iter()
-                .filter_map(|(powers, c)| {
-                    if powers.get(coordinate).copied().unwrap_or(0) != degree {
-                        return None;
-                    }
-                    let mut powers = powers.clone();
-                    if let Some(power) = powers.get_mut(coordinate) {
-                        *power = 0;
-                    }
-                    while powers.last() == Some(&0) {
-                        powers.pop();
-                    }
-                    Some((powers, c.clone()))
-                })
-                .collect(),
-        )
+    fn coefficient(&self, coordinate: usize, degree: usize, meter: &HybridCheck<'_>) -> Result<Self> {
+        let mut terms = BTreeMap::new();
+        for (powers, c) in &self.0 {
+            if powers.get(coordinate).copied().unwrap_or(0) != degree {
+                continue;
+            }
+            let mut powers = powers.clone();
+            if let Some(power) = powers.get_mut(coordinate) {
+                *power = 0;
+            }
+            while powers.last() == Some(&0) {
+                powers.pop();
+            }
+            terms.insert(powers, meter.copy(c)?);
+        }
+        Ok(Self(terms))
     }
 
-    pub(super) fn add(&self, other: &Self, meter: &mut HybridReplayMeter) -> Result<Self> {
-        meter.charge_by(self.size().saturating_add(other.size()))?;
-        let mut terms = self.0.clone();
+    pub(super) fn add(&self, other: &Self, meter: &HybridCheck<'_>) -> Result<Self> {
+        meter.poll()?;
+        let mut terms = self.copy(meter)?.0;
         for (powers, c) in &other.0 {
-            let next = terms.get(powers).map_or_else(|| c.clone(), |a| a.add(c));
+            let next = match terms.get(powers) {
+                Some(a) => meter.add(a, c)?,
+                None => meter.copy(c)?,
+            };
             if next.is_zero() {
                 terms.remove(powers);
             } else {
@@ -155,29 +123,33 @@ impl Polynomial {
         Ok(Self(terms))
     }
 
-    pub(super) fn neg(&self, meter: &mut HybridReplayMeter) -> Result<Self> {
-        meter.charge_by(self.size())?;
+    pub(super) fn neg(&self, meter: &HybridCheck<'_>) -> Result<Self> {
+        meter.poll()?;
         Ok(Self(
-            self.0.iter().map(|(p, c)| (p.clone(), c.neg())).collect(),
+            self.0
+                .iter()
+                .map(|(p, c)| Ok((p.clone(), meter.neg(c)?)))
+                .collect::<Result<_>>()?,
         ))
     }
 
-    pub(super) fn sub(&self, other: &Self, meter: &mut HybridReplayMeter) -> Result<Self> {
+    pub(super) fn sub(&self, other: &Self, meter: &HybridCheck<'_>) -> Result<Self> {
         self.add(&other.neg(meter)?, meter)
     }
 
-    pub(super) fn mul(&self, other: &Self, meter: &mut HybridReplayMeter) -> Result<Self> {
-        meter.charge_by(self.size().saturating_mul(other.size()))?;
+    pub(super) fn mul(&self, other: &Self, meter: &HybridCheck<'_>) -> Result<Self> {
+        meter.poll()?;
         let mut terms = BTreeMap::<Vec<usize>, Rational>::new();
         for (a, ac) in &self.0 {
             for (b, bc) in &other.0 {
                 let powers = (0..a.len().max(b.len()))
                     .map(|i| a.get(i).copied().unwrap_or(0) + b.get(i).copied().unwrap_or(0))
                     .collect::<Vec<_>>();
-                let c = ac.mul(bc);
-                let c = terms
-                    .get(&powers)
-                    .map_or_else(|| c.clone(), |old| old.add(&c));
+                let c = meter.mul(ac, bc)?;
+                let c = match terms.get(&powers) {
+                    Some(old) => meter.add(old, &c)?,
+                    None => c,
+                };
                 if c.is_zero() {
                     terms.remove(&powers);
                 } else {
@@ -188,98 +160,69 @@ impl Polynomial {
         Ok(Self(terms))
     }
 
-    fn derivative(&self, coordinate: usize, meter: &mut HybridReplayMeter) -> Result<Self> {
-        meter.charge_by(self.size())?;
-        Ok(Self(
-            self.0
-                .iter()
-                .filter_map(|(p, c)| {
-                    let degree = p.get(coordinate).copied().unwrap_or(0);
-                    if degree == 0 {
-                        return None;
-                    }
-                    let mut powers = p.clone();
-                    powers[coordinate] -= 1;
-                    while powers.last() == Some(&0) {
-                        powers.pop();
-                    }
-                    Some((powers, c.mul(&Rational::from_integer(degree.into()))))
-                })
-                .collect(),
-        ))
+    fn derivative(&self, coordinate: usize, meter: &HybridCheck<'_>) -> Result<Self> {
+        meter.poll()?;
+        let mut terms = BTreeMap::new();
+        for (p, c) in &self.0 {
+            let degree = p.get(coordinate).copied().unwrap_or(0);
+            if degree == 0 {
+                continue;
+            }
+            let mut powers = p.clone();
+            powers[coordinate] -= 1;
+            while powers.last() == Some(&0) {
+                powers.pop();
+            }
+            terms.insert(powers, meter.mul(c, &meter.rational_usize(degree)?)?);
+        }
+        Ok(Self(terms))
     }
 
-    fn shifted(
-        &self,
-        coordinate: usize,
-        degree: usize,
-        meter: &mut HybridReplayMeter,
-    ) -> Result<Self> {
-        meter.charge_by(self.size())?;
-        Ok(Self(
-            self.0
-                .iter()
-                .map(|(p, c)| {
-                    let mut powers = p.clone();
-                    powers.resize(powers.len().max(coordinate + 1), 0);
-                    powers[coordinate] += degree;
-                    while powers.last() == Some(&0) {
-                        powers.pop();
-                    }
-                    (powers, c.clone())
-                })
-                .collect(),
-        ))
+    fn shifted(&self, coordinate: usize, degree: usize, meter: &HybridCheck<'_>) -> Result<Self> {
+        meter.poll()?;
+        let mut terms = BTreeMap::new();
+        for (p, c) in &self.0 {
+            let mut powers = p.clone();
+            powers.resize(powers.len().max(coordinate + 1), 0);
+            powers[coordinate] += degree;
+            while powers.last() == Some(&0) {
+                powers.pop();
+            }
+            terms.insert(powers, meter.copy(c)?);
+        }
+        Ok(Self(terms))
     }
 
-    fn at(
-        &self,
-        coordinate: usize,
-        value: &Rational,
-        meter: &mut HybridReplayMeter,
-    ) -> Result<Self> {
+    fn at(&self, coordinate: usize, value: &Rational, meter: &HybridCheck<'_>) -> Result<Self> {
         let mut result = Self::constant(zero());
         for degree in (0..=self.degree(coordinate).unwrap_or(0)).rev() {
-            meter.charge_by(self.size())?;
+            meter.poll()?;
             result = result
-                .mul(&Self::constant(value.clone()), meter)?
-                .add(&self.coefficient(coordinate, degree), meter)?;
+                .mul(&Self::constant(meter.copy(value)?), meter)?
+                .add(&self.coefficient(coordinate, degree, meter)?, meter)?;
         }
         Ok(result)
     }
 
     /// Positive rational scaling keeps signs and limits rational content in
     /// pseudo-remainder sequences without any quotient-ring assumption.
-    fn primitive(&self, meter: &mut HybridReplayMeter) -> Result<Self> {
-        meter.charge_by(self.size())?;
-        let mut gcd = zero();
-        let mut lcm = one();
-        for c in self.0.values() {
-            gcd = Rational::from_integer(gcd.numerator().gcd(&c.numerator().abs()));
-            let denominator = Rational::from_integer(c.denominator().clone());
-            let shared = Rational::from_integer(lcm.numerator().gcd(denominator.numerator()));
-            lcm = lcm
-                .mul(&denominator)
-                .div(&shared)
-                .expect("a denominator gcd is nonzero");
-        }
-        match lcm.div(&gcd) {
+    fn primitive(&self, meter: &HybridCheck<'_>) -> Result<Self> {
+        meter.poll()?;
+        match meter.primitive_factor(self.0.values())? {
             Some(factor) => self.mul(&Self::constant(factor), meter),
-            None => Ok(self.clone()),
+            None => self.copy(meter),
         }
     }
 
-    fn univariate(&self, meter: &mut HybridReplayMeter) -> Result<Poly> {
+    fn univariate(&self, meter: &HybridCheck<'_>) -> Result<Poly> {
         let degree = self.degree(0).unwrap_or(0);
         let mut coefficients = Vec::new();
         for i in 0..=degree {
-            meter.charge_by(self.size())?;
-            coefficients.push(
-                self.0
-                    .get(&if i == 0 { vec![] } else { vec![i] })
-                    .cloned()
-                    .unwrap_or_else(zero),
-            );
+            meter.poll()?;
+            coefficients.push(match self.0.get(&if i == 0 { vec![] } else { vec![i] }) {
+                Some(c) => meter.copy(c)?,
+                None => zero(),
+            });
         }
         Ok(Poly::new(coefficients))
     }
@@ -287,29 +230,38 @@ impl Polynomial {
 
 /// An isolated root is defined over all earlier coordinates, not an
 /// independent algebraic number. The rational ends are not defining roots.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct Root {
     polynomial: Polynomial,
     low: Rational,
     high: Rational,
 }
 
-#[derive(Clone, Debug)]
+impl Root {
+    fn copy(&self, meter: &HybridCheck<'_>) -> Result<Self> {
+        Ok(Self {
+            polynomial: self.polynomial.copy(meter)?,
+            low: meter.copy(&self.low)?,
+            high: meter.copy(&self.high)?,
+        })
+    }
+}
+
+#[derive(Debug)]
 enum Coordinate {
     Rational(Rational),
     Root(Root),
 }
 
-#[derive(Clone)]
-enum Bound {
+enum Bound<'a> {
     Below,
-    At(Rational),
+    At(&'a Rational),
     Above,
 }
 
 pub(super) struct Kernel<'a> {
     pub(super) time: &'a ExactReal,
-    pub(super) meter: &'a mut HybridReplayMeter,
+    pub(super) meter: &'a HybridCheck<'a>,
     prefix: Vec<Coordinate>,
 }
 
@@ -344,7 +296,7 @@ enum Endpoint<'p> {
 }
 
 impl<'p> Endpoint<'p> {
-    fn of(bound: &'p Bound) -> Self {
+    fn of(bound: &Bound<'p>) -> Self {
         match bound {
             Bound::Below => Self::Below,
             Bound::At(value) => Self::At(value),
@@ -450,7 +402,7 @@ enum QueryStep<'p> {
 fn run_query<'p>(
     time: &ExactReal,
     prefix: &'p [Coordinate],
-    meter: &mut HybridReplayMeter,
+    meter: &HybridCheck<'_>,
     query: Query<'p>,
 ) -> Result<QueryValue> {
     use std::rc::Rc;
@@ -462,13 +414,13 @@ fn run_query<'p>(
             QueryStep::Call(query) => match query {
                 Query::Sign(mut polynomial, mut depth) => loop {
                     let p = polynomial.as_ref();
-                    meter.charge_by(p.size())?;
+                    meter.poll()?;
                     if p.0.is_empty() {
                         break QueryStep::Return(QueryValue::Sign(Ordering::Equal));
                     }
                     if depth == 0 {
                         let p = p.univariate(meter)?;
-                        let sign = time.sign_with(&p, &mut |weight| meter.charge_by(weight))?;
+                        let sign = time.sign_of(&p, meter)?;
                         break QueryStep::Return(QueryValue::Sign(sign));
                     }
                     if p.degree(depth) == Some(0) {
@@ -495,12 +447,12 @@ fn run_query<'p>(
                     }
                 },
                 Query::Trim(polynomial, coordinate) => {
-                    QueryStep::Call(Query::TrimNext(polynomial.as_ref().clone(), coordinate))
+                    QueryStep::Call(Query::TrimNext(polynomial.as_ref().copy(meter)?, coordinate))
                 }
                 Query::TrimNext(polynomial, coordinate) => {
                     if let Some(degree) = polynomial.degree(coordinate) {
-                        meter.charge_by(polynomial.size())?;
-                        let coefficient = polynomial.coefficient(coordinate, degree);
+                        meter.poll()?;
+                        let coefficient = polynomial.coefficient(coordinate, degree, meter)?;
                         pending.push(Resume::Trim(polynomial, coordinate, degree));
                         QueryStep::Call(Query::Sign(
                             PolynomialArg::owned(coefficient),
@@ -522,7 +474,7 @@ fn run_query<'p>(
                             }
                             QueryStep::Call(Query::Sign(
                                 PolynomialArg::owned(
-                                    polynomial.as_ref().coefficient(coordinate, degree),
+                                    polynomial.as_ref().coefficient(coordinate, degree, meter)?,
                                 ),
                                 coordinate - 1,
                             ))
@@ -541,8 +493,8 @@ fn run_query<'p>(
                         .filter(|top| *top >= state.degree)
                     {
                         let divisor = state.divisor.as_ref();
-                        meter.charge_by(remainder.size().saturating_mul(divisor.size()))?;
-                        let factor = remainder.coefficient(state.coordinate, top);
+                        meter.poll()?;
+                        let factor = remainder.coefficient(state.coordinate, top, meter)?;
                         let subtrahend = divisor
                             .shifted(state.coordinate, top - state.degree, meter)?
                             .mul(&factor, meter)?;
@@ -557,7 +509,7 @@ fn run_query<'p>(
                     }
                 }
                 Query::Tarski(p, q, coordinate, ends) => {
-                    meter.charge_by(p.as_ref().size().saturating_mul(q.as_ref().size()))?;
+                    meter.poll()?;
                     pending.push(Resume::TarskiStart(q, coordinate, ends));
                     QueryStep::Call(Query::Trim(p, coordinate))
                 }
@@ -627,7 +579,7 @@ fn run_query<'p>(
                             .as_ref()
                             .degree(coordinate)
                             .expect("a PRS divisor is nonzero");
-                        let lead = Rc::new(divisor.as_ref().coefficient(coordinate, degree));
+                        let lead = Rc::new(divisor.as_ref().coefficient(coordinate, degree, meter)?);
                         let sign = PolynomialArg::Owned(Rc::clone(&lead));
                         pending.push(Resume::RemainderLead(
                             remainder,
@@ -700,7 +652,7 @@ fn run_query<'p>(
 }
 
 impl<'a> Kernel<'a> {
-    pub(super) fn new(time: &'a ExactReal, meter: &'a mut HybridReplayMeter) -> Self {
+    pub(super) fn new(time: &'a ExactReal, meter: &'a HybridCheck<'a>) -> Self {
         Self {
             time,
             meter,
@@ -814,25 +766,20 @@ impl<'a> Kernel<'a> {
         low: &Rational,
         high: &Rational,
     ) -> Result<Rational> {
-        let width = rational_step(self.meter, &[high, low], || high.sub(low))?;
+        let meter = self.meter;
+        let width = meter.sub(high, low)?;
         // The candidate sequence converges to low and therefore eventually
-        // avoids the finitely many roots. Its rational size is metered.
-        let mut denominator = Rational::from_integer(2_i64.into());
+        // avoids the finitely many roots. Its rational size is capped by the
+        // coefficient bits.
+        let mut denominator = meter.rational_i64(2)?;
         loop {
-            self.meter.charge_by(
-                p.size()
-                    .saturating_add(square_of_words(1 + denominator.max_part_bits() / 64)),
-            )?;
-            let offset = rational_step(self.meter, &[&width, &denominator], || {
-                width.div(&denominator).expect("a positive denominator")
-            })?;
-            let candidate = rational_step(self.meter, &[low, &offset], || low.add(&offset))?;
-            if self.sign_at(p, coordinate, &Bound::At(candidate.clone()))? != Ordering::Equal {
+            meter.poll()?;
+            let offset = meter.div(&width, &denominator)?;
+            let candidate = meter.add(low, &offset)?;
+            if self.sign_at(p, coordinate, &Bound::At(&candidate))? != Ordering::Equal {
                 return Ok(candidate);
             }
-            denominator = rational_step(self.meter, &[&denominator, &one()], || {
-                denominator.add(&one())
-            })?;
+            denominator = meter.add(&denominator, &one())?;
         }
     }
 
@@ -844,46 +791,49 @@ impl<'a> Kernel<'a> {
         let total = self.count(&p, coordinate, &Bound::Below, &Bound::Above)?;
         let mut radius = one();
         let (low, high) = loop {
-            self.meter.charge_by(
-                p.size()
-                    .saturating_add(square_of_words(1 + radius.max_part_bits() / 64)),
-            )?;
-            let low = rational_step(self.meter, &[&radius], || radius.neg())?;
-            let high = radius.clone();
-            if self.sign_at(&p, coordinate, &Bound::At(low.clone()))? != Ordering::Equal
-                && self.sign_at(&p, coordinate, &Bound::At(high.clone()))? != Ordering::Equal
+            self.meter.poll()?;
+            let low = self.meter.neg(&radius)?;
+            let high = self.meter.copy(&radius)?;
+            if self.sign_at(&p, coordinate, &Bound::At(&low))? != Ordering::Equal
+                && self.sign_at(&p, coordinate, &Bound::At(&high))? != Ordering::Equal
                 && self.count(
                     &p,
                     coordinate,
-                    &Bound::At(low.clone()),
-                    &Bound::At(high.clone()),
+                    &Bound::At(&low),
+                    &Bound::At(&high),
                 )? == total
             {
                 break (low, high);
             }
-            let two = Rational::from_integer(2_i64.into());
-            radius = rational_step(self.meter, &[&radius, &two], || radius.mul(&two))?;
+            let two = self.meter.rational_i64(2)?;
+            radius = self.meter.mul(&radius, &two)?;
         };
-        let mut pending = vec![(low, high, total)];
+        let mut pending = Vec::new();
+        self.meter.growth(&mut pending, 1)?;
+        pending.push((low, high, total));
         let mut roots = Vec::new();
         while let Some((low, high, count)) = pending.pop() {
-            self.meter.charge()?;
+            self.meter.visit()?;
             match count {
                 0 => {}
-                1 => roots.push(Root {
-                    polynomial: p.clone(),
-                    low,
-                    high,
-                }),
+                1 => {
+                    self.meter.growth(&mut roots, 1)?;
+                    roots.push(Root {
+                        polynomial: p.copy(self.meter)?,
+                        low,
+                        high,
+                    });
+                }
                 _ => {
                     let middle = self.nonroot_between(&p, coordinate, &low, &high)?;
                     let left = self.count(
                         &p,
                         coordinate,
-                        &Bound::At(low.clone()),
-                        &Bound::At(middle.clone()),
+                        &Bound::At(&low),
+                        &Bound::At(&middle),
                     )?;
-                    pending.push((middle.clone(), high, count - left));
+                    self.meter.growth(&mut pending, 2)?;
+                    pending.push((self.meter.copy(&middle)?, high, count - left));
                     pending.push((low, middle, left));
                 }
             }
@@ -892,13 +842,13 @@ impl<'a> Kernel<'a> {
     }
 
     fn refine(&mut self, root: &mut Root, coordinate: usize) -> Result<()> {
-        self.meter.charge_by(root.polynomial.size())?;
+        self.meter.poll()?;
         let middle = self.nonroot_between(&root.polynomial, coordinate, &root.low, &root.high)?;
         if self.count(
             &root.polynomial,
             coordinate,
-            &Bound::At(root.low.clone()),
-            &Bound::At(middle.clone()),
+            &Bound::At(&root.low),
+            &Bound::At(&middle),
         )? == 1
         {
             root.high = middle;
@@ -909,27 +859,26 @@ impl<'a> Kernel<'a> {
     }
 
     fn compare(&mut self, a: &Root, b: &Root, coordinate: usize) -> Result<Ordering> {
-        let (mut a, mut b) = (a.clone(), b.clone());
+        let (mut a, mut b) = (a.copy(self.meter)?, b.copy(self.meter)?);
         loop {
-            self.meter
-                .charge_by(a.polynomial.size().saturating_add(b.polynomial.size()))?;
-            if rational_step(self.meter, &[&a.high, &b.low], || a.high <= b.low)? {
+            self.meter.poll()?;
+            if self.meter.compare(&a.high, &b.low)? != Ordering::Greater {
                 return Ok(Ordering::Less);
             }
-            if rational_step(self.meter, &[&b.high, &a.low], || b.high <= a.low)? {
+            if self.meter.compare(&b.high, &a.low)? != Ordering::Greater {
                 return Ok(Ordering::Greater);
             }
             if self.tarski(
                 &a.polynomial,
                 &b.polynomial,
                 coordinate,
-                &Bound::At(a.low.clone()),
-                &Bound::At(a.high.clone()),
+                &Bound::At(&a.low),
+                &Bound::At(&a.high),
             )? == 0
             {
-                if rational_step(self.meter, &[&a.low, &b.low, &a.high, &b.high], || {
-                    a.low >= b.low && a.high <= b.high
-                })? {
+                if self.meter.compare(&a.low, &b.low)? != Ordering::Less
+                    && self.meter.compare(&a.high, &b.high)? != Ordering::Greater
+                {
                     return Ok(Ordering::Equal);
                 }
                 self.refine(&mut a, coordinate)?;
@@ -957,6 +906,7 @@ impl<'a> Kernel<'a> {
                     }
                 }
                 if !duplicate {
+                    self.meter.growth(&mut roots, 1)?;
                     roots.insert(index, root);
                 }
             }
@@ -964,15 +914,19 @@ impl<'a> Kernel<'a> {
         if roots.is_empty() {
             return Ok(vec![Coordinate::Rational(zero())]);
         }
-        let mut samples = vec![Coordinate::Rational(
+        let mut samples = Vec::new();
+        self.meter
+            .growth(&mut samples, roots.len().saturating_mul(2).saturating_add(1))?;
+        samples.push(Coordinate::Rational(
             self.sector(None, Some(&roots[0].low))?,
-        )];
+        ));
         for (i, root) in roots.iter().enumerate() {
-            self.meter.charge()?;
-            samples.push(Coordinate::Root(root.clone()));
+            self.meter.visit()?;
+            samples.push(Coordinate::Root(root.copy(self.meter)?));
             if let Some(next) = roots.get(i + 1) {
-                let (mut a, mut b) = (root.clone(), next.clone());
-                while rational_step(self.meter, &[&a.high, &b.low], || a.high > b.low)? {
+                let (mut a, mut b) = (root.copy(self.meter)?, next.copy(self.meter)?);
+                while self.meter.compare(&a.high, &b.low)? == Ordering::Greater {
+                    self.meter.poll()?;
                     self.refine(&mut a, coordinate)?;
                     self.refine(&mut b, coordinate)?;
                 }
@@ -987,18 +941,16 @@ impl<'a> Kernel<'a> {
     }
 
     /// A rational sector sample between finite ends, or one unit beyond a
-    /// finite end. Each individual arithmetic step prepays its operands.
+    /// finite end.
     fn sector(&mut self, low: Option<&Rational>, high: Option<&Rational>) -> Result<Rational> {
+        let meter = self.meter;
         match (low, high) {
             (Some(low), Some(high)) => {
-                let sum = rational_step(self.meter, &[low, high], || low.add(high))?;
-                let two = Rational::from_integer(2_i64.into());
-                rational_step(self.meter, &[&sum, &two], || {
-                    sum.div(&two).expect("two is nonzero")
-                })
+                let sum = meter.add(low, high)?;
+                meter.div(&sum, &meter.rational_i64(2)?)
             }
-            (Some(low), None) => rational_step(self.meter, &[low, &one()], || low.add(&one())),
-            (None, Some(high)) => rational_step(self.meter, &[high, &one()], || high.sub(&one())),
+            (Some(low), None) => meter.add(low, &one()),
+            (None, Some(high)) => meter.sub(high, &one()),
             (None, None) => Ok(zero()),
         }
     }
@@ -1023,7 +975,7 @@ impl<'a> Kernel<'a> {
                 }
                 continue;
             };
-            self.meter.charge()?;
+            self.meter.visit()?;
             self.prefix.push(sample);
             if self.prefix.len() == levels.len() {
                 let found = predicate(self)?;
@@ -1042,10 +994,11 @@ impl<'a> Kernel<'a> {
 }
 
 /// Division-free determinant over the polynomial coefficient ring. Expansion
-/// is expensive but complete; every minor and arithmetic operation is charged
-/// before execution, so caller WorkUnits bound it without a degree cutoff.
+/// is expensive but complete; every minor polls the caller's cancellation and
+/// every arithmetic operation runs under the coefficient cap, so it needs no
+/// degree cutoff.
 #[implements("FR-356-AC-5")]
-fn determinant(rows: &[Vec<Polynomial>], meter: &mut HybridReplayMeter) -> Result<Polynomial> {
+fn determinant(rows: &[Vec<Polynomial>], meter: &HybridCheck<'_>) -> Result<Polynomial> {
     /// One expansion along a first row: the minors' determinants are folded
     /// in as the explicit stack returns them.
     struct Frame {
@@ -1058,13 +1011,8 @@ fn determinant(rows: &[Vec<Polynomial>], meter: &mut HybridReplayMeter) -> Resul
         Done(Polynomial),
         Open(Frame),
     }
-    fn open(rows: Vec<Vec<Polynomial>>, meter: &mut HybridReplayMeter) -> Result<Opened> {
-        meter.charge_by(
-            rows.iter()
-                .flatten()
-                .map(Polynomial::size)
-                .fold(1, u64::saturating_add),
-        )?;
+    fn open(rows: Vec<Vec<Polynomial>>, meter: &HybridCheck<'_>) -> Result<Opened> {
+        meter.poll()?;
         if rows.is_empty() {
             return Ok(Opened::Done(Polynomial::constant(one())));
         }
@@ -1076,7 +1024,12 @@ fn determinant(rows: &[Vec<Polynomial>], meter: &mut HybridReplayMeter) -> Resul
         }))
     }
     let mut frames: Vec<Frame> = Vec::new();
-    match open(rows.to_vec(), meter)? {
+    let mut copied = Vec::new();
+    meter.growth(&mut copied, rows.len())?;
+    for row in rows {
+        copied.push(copy_row(row, meter)?);
+    }
+    match open(copied, meter)? {
         Opened::Done(value) => return Ok(value),
         Opened::Open(frame) => frames.push(frame),
     }
@@ -1098,24 +1051,19 @@ fn determinant(rows: &[Vec<Polynomial>], meter: &mut HybridReplayMeter) -> Resul
             if frame.rows[0][column].0.is_empty() {
                 continue;
             }
-            let weight = frame
-                .rows
-                .iter()
-                .flatten()
-                .map(Polynomial::size)
-                .fold(1, u64::saturating_add);
-            let minor = prepaid(meter, weight, || {
-                frame.rows[1..]
-                    .iter()
-                    .map(|row| {
-                        row.iter()
-                            .enumerate()
-                            .filter(|(i, _)| *i != column)
-                            .map(|(_, p)| p.clone())
-                            .collect()
-                    })
-                    .collect::<Vec<_>>()
-            })?;
+            meter.poll()?;
+            let mut minor = Vec::new();
+            meter.growth(&mut minor, frame.rows.len() - 1)?;
+            for row in &frame.rows[1..] {
+                let mut kept = Vec::new();
+                meter.growth(&mut kept, row.len().saturating_sub(1))?;
+                for (i, p) in row.iter().enumerate() {
+                    if i != column {
+                        kept.push(p.copy(meter)?);
+                    }
+                }
+                minor.push(kept);
+            }
             child = Some((column, minor));
             break;
         }
@@ -1138,12 +1086,22 @@ fn determinant(rows: &[Vec<Polynomial>], meter: &mut HybridReplayMeter) -> Resul
     }
 }
 
+/// A copy of `row`.
+fn copy_row(row: &[Polynomial], meter: &HybridCheck<'_>) -> Result<Vec<Polynomial>> {
+    let mut copied = Vec::new();
+    meter.growth(&mut copied, row.len())?;
+    for p in row {
+        copied.push(p.copy(meter)?);
+    }
+    Ok(copied)
+}
+
 fn principal_subresultant(
     a: &Polynomial,
     b: &Polynomial,
     coordinate: usize,
     order: usize,
-    meter: &mut HybridReplayMeter,
+    meter: &HybridCheck<'_>,
 ) -> Result<Polynomial> {
     let rows = principal_subresultant_matrix(a, b, coordinate, order, meter)?;
     determinant(&rows, meter)
@@ -1154,41 +1112,35 @@ fn principal_subresultant_matrix(
     b: &Polynomial,
     coordinate: usize,
     order: usize,
-    meter: &mut HybridReplayMeter,
+    meter: &HybridCheck<'_>,
 ) -> Result<Vec<Vec<Polynomial>>> {
     let (m, n) = (
         a.degree(coordinate).unwrap_or(0),
         b.degree(coordinate).unwrap_or(0),
     );
     let size = m + n - 2 * order;
-    let side = u64::try_from(size).unwrap_or(u64::MAX);
-    let weight = a
-        .size()
-        .saturating_add(b.size())
-        .saturating_mul(side.saturating_mul(side));
-    // There are size squared Polynomial cells, including zero entries;
-    // sparse input size alone cannot pay for this dense materialization.
-    prepaid(meter, weight, || {
-        let mut rows = Vec::new();
-        for (shifts, p) in [(n - order, a), (m - order, b)] {
-            for shift in (0..shifts).rev() {
-                rows.push(
-                    (0..size)
-                        .map(|column| {
-                            (m + n - order - 1 - column).checked_sub(shift).map_or_else(
-                                || Polynomial::constant(zero()),
-                                |power| p.coefficient(coordinate, power),
-                            )
-                        })
-                        .collect(),
-                );
+    // There are size squared Polynomial cells, including zero entries; each
+    // row polls before it is built.
+    let mut rows = Vec::new();
+    for (shifts, p) in [(n - order, a), (m - order, b)] {
+        for shift in (0..shifts).rev() {
+            meter.poll()?;
+            let mut row = Vec::new();
+            meter.growth(&mut row, size)?;
+            for column in 0..size {
+                row.push(match (m + n - order - 1 - column).checked_sub(shift) {
+                    Some(power) => p.coefficient(coordinate, power, meter)?,
+                    None => Polynomial::constant(zero()),
+                });
             }
+            meter.growth(&mut rows, 1)?;
+            rows.push(row);
         }
-        rows
-    })
+    }
+    Ok(rows)
 }
 
-fn keep(set: &mut Vec<Polynomial>, p: Polynomial, meter: &mut HybridReplayMeter) -> Result<()> {
+fn keep(set: &mut Vec<Polynomial>, p: Polynomial, meter: &HybridCheck<'_>) -> Result<()> {
     let p = p.primitive(meter)?;
     if p.0.keys().all(Vec::is_empty) {
         return Ok(());
@@ -1198,11 +1150,9 @@ fn keep(set: &mut Vec<Polynomial>, p: Polynomial, meter: &mut HybridReplayMeter)
             .next()
             .is_some_and(|c| c.numerator().is_negative());
     let p = if negative { p.neg(meter)? } else { p };
-    meter.charge_by(
-        p.size()
-            .saturating_mul(u64::try_from(set.len()).unwrap_or(u64::MAX).max(1)),
-    )?;
+    meter.poll()?;
     if !set.contains(&p) {
+        meter.growth(set, 1)?;
         set.push(p);
     }
     Ok(())
@@ -1214,35 +1164,38 @@ fn keep(set: &mut Vec<Polynomial>, p: Polynomial, meter: &mut HybridReplayMeter)
 pub(super) fn project(
     mut set: Vec<Polynomial>,
     dimensions: usize,
-    meter: &mut HybridReplayMeter,
+    meter: &HybridCheck<'_>,
 ) -> Result<(Vec<Vec<Polynomial>>, Vec<Poly>)> {
-    let mut levels = vec![Vec::new(); dimensions];
+    let mut levels: Vec<Vec<Polynomial>> = Vec::new();
+    meter.growth(&mut levels, dimensions)?;
+    levels.resize_with(dimensions, Vec::new);
     let mut time = Vec::new();
     for coordinate in (1..=dimensions).rev() {
         let mut unique = Vec::new();
         for p in set {
             keep(&mut unique, p, meter)?;
         }
-        levels[coordinate - 1] = unique.clone();
+        levels[coordinate - 1] = copy_row(&unique, meter)?;
         let mut projected = Vec::new();
         let mut reducta = Vec::new();
         for p in &unique {
-            meter.charge_by(p.size())?;
-            let mut reductum = p.clone();
+            meter.poll()?;
+            let mut reductum = p.copy(meter)?;
             for degree in (0..=p.degree(coordinate).unwrap_or(0)).rev() {
-                let coefficient = p.coefficient(coordinate, degree);
+                let coefficient = p.coefficient(coordinate, degree, meter)?;
                 // Retain the signed time coefficients read by elimination,
                 // including constant decisions. Canonical scaling below is
                 // only for projection deduplication, not their provenance.
                 if coordinate == 1 {
                     let decision = coefficient.univariate(meter)?;
                     if !time.contains(&decision) {
+                        meter.growth(&mut time, 1)?;
                         time.push(decision);
                     }
                 }
                 keep(&mut projected, coefficient, meter)?;
                 if degree > 0 && reductum.degree(coordinate) == Some(degree) {
-                    keep(&mut reducta, reductum.clone(), meter)?;
+                    keep(&mut reducta, reductum.copy(meter)?, meter)?;
                 }
                 reductum
                     .0
@@ -1279,6 +1232,7 @@ pub(super) fn project(
     for p in &set {
         let decision = p.univariate(meter)?;
         if !time.contains(&decision) {
+            meter.growth(&mut time, 1)?;
             time.push(decision);
         }
     }
@@ -1293,139 +1247,13 @@ mod tests {
     use super::*;
 
     fn n(i: i64) -> Rational {
-        Rational::from_integer(i.into())
+        crate::hybrid_replay::check::q(i)
     }
     fn c(i: i64) -> Polynomial {
         Polynomial::constant(n(i))
     }
 
-    /// A denied prepaid operation must not enter its materialization or
-    /// arithmetic closure, even when the operation would return an error.
-    #[ix_trace_rs::trace("FR-450")]
-    #[test]
-    fn cad_denied_admission_never_enters_the_operation() {
-        let mut entered = false;
-        let mut meter = HybridReplayMeter::new(1);
-        let result = prepaid(&mut meter, 201, || {
-            entered = true;
-            vec![c(1); 49]
-        });
-        assert!(matches!(
-            result,
-            Err(HybridReplayRefusal::ResourceExhausted { .. })
-        ));
-        assert!(!entered, "denial must precede matrix materialization");
-        let mut entered = false;
-        let low = n(1);
-        let high = n(2);
-        let result = rational_step(&mut HybridReplayMeter::new(0), &[&low, &high], || {
-            entered = true;
-            high.sub(&low)
-        });
-        assert!(matches!(
-            result,
-            Err(HybridReplayRefusal::ResourceExhausted { .. })
-        ));
-        assert!(!entered, "denial must precede endpoint arithmetic");
-        assert_eq!(meter.consumed(), 0);
-    }
-
-    /// Sparse operands have one term each, but a degree-32 derivative pair
-    /// needs 63^2 dense cells. A fixed 100-unit budget admits the old linear
-    /// precharge (28 units) and denies the quadratic one before construction.
-    #[ix_trace_rs::trace("FR-450")]
-    #[test]
-    fn cad_sparse_psc_matrix_denies_dense_construction_before_materialization() {
-        let monomial = |degree: usize, coefficient: i64| {
-            Polynomial(BTreeMap::from([(vec![0, degree], n(coefficient))]))
-        };
-        let (a, b) = (monomial(32, 1), monomial(31, 32));
-        let mut meter = HybridReplayMeter::new(100);
-        let result = principal_subresultant_matrix(&a, &b, 1, 0, &mut meter);
-        assert!(matches!(
-            result,
-            Err(HybridReplayRefusal::ResourceExhausted { .. })
-        ));
-        assert_eq!(
-            meter.consumed(),
-            0,
-            "the first admission must cover every dense cell"
-        );
-
-        // Each one-term operand costs 41 scalar words plus two exponent
-        // words. A 7x7 matrix therefore prepays ceil(86*49/200)=22 units.
-        let mut meter = HybridReplayMeter::new(22);
-        let rows =
-            principal_subresultant_matrix(&monomial(4, 1), &monomial(3, 4), 1, 0, &mut meter)
-                .unwrap();
-        assert_eq!(meter.consumed(), 22);
-        assert_eq!(rows.len(), 7);
-        assert!(rows.iter().all(|row| row.len() == 7));
-        assert_eq!(rows[0][0], c(1));
-        assert_eq!(rows[3][0], c(4));
-    }
-
-    /// The endpoints carry 4097-bit denominators. Their combined word
-    /// count is 130, so subtraction alone costs ceil((130^2+40)/200)=85
-    /// units, independently of subsequent sign or root work.
-    #[ix_trace_rs::trace("FR-450")]
-    #[test]
-    fn cad_separator_and_sector_arithmetic_prepay_large_endpoint_operands() {
-        let denominator = n(2).pow(&filament_exact::Integer::from(4096_i64)).unwrap();
-        let low = n(1).div(&denominator).unwrap();
-        let high = n(3).div(&denominator).unwrap();
-        let time = ExactReal::Rational(n(0));
-        let p = c(1);
-        let mut denied = HybridReplayMeter::new(84);
-        assert!(matches!(
-            Kernel::new(&time, &mut denied).nonroot_between(&p, 1, &low, &high),
-            Err(HybridReplayRefusal::ResourceExhausted { .. })
-        ));
-        assert_eq!(
-            denied.consumed(),
-            0,
-            "endpoint subtraction must be the first admitted work"
-        );
-        let mut width_only = HybridReplayMeter::new(85);
-        assert!(matches!(
-            Kernel::new(&time, &mut width_only).nonroot_between(&p, 1, &low, &high),
-            Err(HybridReplayRefusal::ResourceExhausted { .. })
-        ));
-        assert_eq!(
-            width_only.consumed(),
-            85,
-            "the width charge cannot be dropped in favor of a later candidate charge"
-        );
-
-        for (lower, upper, budget) in [
-            (Some(&low), Some(&high), 84),
-            (Some(&low), None, 21),
-            (None, Some(&high), 21),
-        ] {
-            let mut meter = HybridReplayMeter::new(budget);
-            assert!(matches!(
-                Kernel::new(&time, &mut meter).sector(lower, upper),
-                Err(HybridReplayRefusal::ResourceExhausted { .. })
-            ));
-            assert_eq!(
-                meter.consumed(),
-                0,
-                "sector endpoint arithmetic must prepay its operands"
-            );
-        }
-        let mut small = HybridReplayMeter::new(100);
-        assert_eq!(
-            Kernel::new(&time, &mut small)
-                .nonroot_between(&p, 1, &n(1), &n(3))
-                .unwrap(),
-            n(2)
-        );
-        assert!(
-            small.consumed() < 85,
-            "equal polynomial size does not make large endpoints cheap"
-        );
-    }
-    fn square(p: &Polynomial, meter: &mut HybridReplayMeter) -> Polynomial {
+    fn square(p: &Polynomial, meter: &HybridCheck<'_>) -> Polynomial {
         p.mul(p, meter).expect("unlimited algebra")
     }
 
@@ -1437,7 +1265,8 @@ mod tests {
     #[test]
     fn cad_specialized_degree_and_nullified_fiber_are_decided_before_prs() {
         let time = ExactReal::Rational(n(0));
-        let mut meter = HybridReplayMeter::new(u64::MAX);
+        let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
+        let meter = HybridCheck::replay(&meter_bounds);
         let x = Polynomial::variable(1);
         let y = Polynomial::variable(2);
         let vanishing = square(&x, &mut meter).sub(&c(2), &mut meter).unwrap();
@@ -1477,7 +1306,8 @@ mod tests {
     #[test]
     fn cad_correlated_algebraic_tower_preserves_signs_and_root_branches() {
         let time = ExactReal::Rational(n(0));
-        let mut meter = HybridReplayMeter::new(u64::MAX);
+        let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
+        let meter = HybridCheck::replay(&meter_bounds);
         let x = Polynomial::variable(1);
         let y = Polynomial::variable(2);
         let p = square(&x, &mut meter).sub(&c(2), &mut meter).unwrap();
@@ -1511,7 +1341,8 @@ mod tests {
     #[ix_trace_rs::trace("FR-450")]
     #[test]
     fn cad_projection_carries_coefficients_and_lower_degree_discriminants() {
-        let mut meter = HybridReplayMeter::new(u64::MAX);
+        let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
+        let meter = HybridCheck::replay(&meter_bounds);
         let t = Polynomial::variable(0);
         let x = Polynomial::variable(1);
         let y = Polynomial::variable(2);
@@ -1528,8 +1359,8 @@ mod tests {
         let (levels, time) = project(vec![p, fixed], 2, &mut meter).unwrap();
         assert!(levels[0].iter().any(|p| p.degree(1).unwrap_or(0) > 0));
         assert!(
-            time.iter()
-                .any(|p| p.degree().unwrap_or(0) > 0 && p.eval(&n(0)).is_zero()),
+            time.iter().any(|p| p.degree().unwrap_or(0) > 0
+                && p.eval(&n(0), &meter).expect("unlimited algebra").is_zero()),
             "t=0 degree drop must remain a partition boundary"
         );
     }
@@ -1541,7 +1372,8 @@ mod tests {
     #[test]
     fn cad_signed_prs_matches_known_roots_with_both_parities_and_leading_signs() {
         let time = ExactReal::Rational(n(0));
-        let mut meter = HybridReplayMeter::new(u64::MAX);
+        let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
+        let meter = HybridCheck::replay(&meter_bounds);
         let x = Polynomial::variable(1);
         let base = x
             .add(&c(2), &mut meter)
@@ -1600,10 +1432,11 @@ mod deep_tests {
     #[test]
     fn deep_coordinate_prefixes_finish_on_a_small_stack() {
         on_small_stack(|| {
-            let time = ExactReal::Rational(Rational::from_integer(0_i64.into()));
-            let mut meter = HybridReplayMeter::new(u64::MAX);
+            let time = ExactReal::Rational(crate::hybrid_replay::check::q(0));
+            let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
+            let meter = HybridCheck::replay(&meter_bounds);
             let mut kernel = Kernel::new(&time, &mut meter);
-            let one = Rational::from_integer(1_i64.into());
+            let one = crate::hybrid_replay::check::q(1);
             kernel.prefix = vec![Coordinate::Rational(one.clone()); DEPTH];
             // The top coordinate itself, `x_DEPTH`, at 1.
             let mut powers = vec![0; DEPTH + 1];
@@ -1631,9 +1464,10 @@ mod deep_tests {
     #[test]
     fn a_deep_determinant_expansion_finishes_on_a_small_stack() {
         on_stack(TIGHT_STACK, || {
-            let mut meter = HybridReplayMeter::new(u64::MAX);
+            let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
+            let meter = HybridCheck::replay(&meter_bounds);
             let size = 400;
-            let two = Polynomial::constant(Rational::from_integer(2_i64.into()));
+            let two = Polynomial::constant(crate::hybrid_replay::check::q(2));
             let rows: Vec<Vec<Polynomial>> = (0..size)
                 .map(|row| {
                     (0..size)
@@ -1653,7 +1487,7 @@ mod deep_tests {
             let eight = determinant(&small, &mut meter).expect("a determinant");
             assert_eq!(
                 eight,
-                Polynomial::constant(Rational::from_integer(8_i64.into()))
+                Polynomial::constant(crate::hybrid_replay::check::q(8))
             );
         });
     }

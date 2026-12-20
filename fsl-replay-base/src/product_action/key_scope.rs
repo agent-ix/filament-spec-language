@@ -3,92 +3,96 @@
 //! actions and the checkers that read and write those keys.
 
 use filament_canonical::{Encode, Error, Reservation, ReservationDenied, Sink};
-use filament_exact::Cancel;
+use filament_exact::{Bounds, StorageBudget, StorageLease};
+use fsl_eval::simulation::model::ModelKeyError;
 use ix_trace_rs::implements;
 use std::cell::RefCell;
 
-/// Borrowed model-key admission, shared by region, activation and control owners.
-/// It owns no work or storage counter; refusals remain with the supplied caller.
+/// Borrowed model-key admission, shared by region, activation and control
+/// owners. Work polls the caller's route bounds; every byte the scope's
+/// documents and buffers retain is reserved from the caller's storage owner
+/// first and released when the scope ends.
 #[doc(hidden)]
 pub struct ModelKeyScope<'a> {
     #[doc(hidden)]
     pub identity: filament_semantic_value::identity_limits::IdentityLimits,
-    #[doc(hidden)]
-    pub budget: RefCell<&'a mut dyn fsl_eval::simulation::model::ModelKeyBudget>,
-    cancel: &'a Cancel,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
+    held: RefCell<Option<StorageLease>>,
+    failure: RefCell<Option<ModelKeyError>>,
 }
 
 impl<'a> ModelKeyScope<'a> {
     #[doc(hidden)]
     pub fn new(
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &'a mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &'a Cancel,
+        bounds: &'a Bounds,
+        storage: &'a StorageBudget,
     ) -> Self {
         Self {
             identity,
-            budget: RefCell::new(budget),
-            cancel,
+            bounds,
+            storage,
+            held: RefCell::new(None),
+            failure: RefCell::new(None),
         }
     }
 
+    /// The caller's route bounds.
     #[doc(hidden)]
-    pub fn poll(&self) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
-        self.cancel.poll();
-        match self.cancel.tripped() {
-            Some(cause) => Err(fsl_eval::simulation::model::ModelKeyError::Cancelled(cause)),
-            None => Ok(()),
-        }
+    pub fn bounds(&self) -> &'a Bounds {
+        self.bounds
+    }
+
+    /// The caller's storage owner.
+    #[doc(hidden)]
+    pub fn storage(&self) -> &'a StorageBudget {
+        self.storage
+    }
+
+    #[doc(hidden)]
+    pub fn poll(&self) -> Result<(), ModelKeyError> {
+        self.bounds.poll().map_err(ModelKeyError::Stopped)
     }
 
     #[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
     #[doc(hidden)]
-    pub fn work(
-        &self,
-        units: usize,
-    ) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
-        use fsl_eval::simulation::model::ModelKeyError;
-        self.poll()?;
-        let result = self
-            .budget
-            .borrow_mut()
-            .work(u64::try_from(units).map_err(|_| ModelKeyError::SizeOverflow)?);
-        self.poll()?;
-        result.map_err(|_| ModelKeyError::Denied)
+    pub fn work(&self, units: usize) -> Result<(), ModelKeyError> {
+        u64::try_from(units).map_err(|_| ModelKeyError::SizeOverflow)?;
+        self.poll()
     }
 
-    /// Apply the same caller's original integer representation policy before
-    /// inspecting or normalizing a constructed exact scalar.
+    /// Apply the caller's integer bound before inspecting or normalizing a
+    /// constructed exact scalar.
     #[implements("FR-204-AC-45")]
     #[doc(hidden)]
-    pub fn integer(
-        &self,
-        value: &filament_exact::Integer,
-    ) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
+    pub fn integer(&self, value: &filament_exact::Integer) -> Result<(), ModelKeyError> {
         self.poll()?;
-        let result = self.budget.borrow_mut().integer(value);
-        self.poll()?;
-        result.map_err(|_| fsl_eval::simulation::model::ModelKeyError::Denied)
+        self.bounds
+            .check(
+                filament_exact::LimitKind::IntegerBits,
+                value.magnitude_bits(),
+            )
+            .map_err(ModelKeyError::Stopped)
     }
 
     #[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
     #[doc(hidden)]
-    pub fn reserve(
-        &self,
-        bytes: usize,
-    ) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
+    pub fn reserve(&self, bytes: usize) -> Result<(), ModelKeyError> {
         self.poll()?;
-        let result = self.budget.borrow_mut().reserve(bytes);
-        self.poll()?;
-        result.map_err(|_| fsl_eval::simulation::model::ModelKeyError::Denied)
-    }
-
-    /// Native Exact allocations use the same original reservation. Callers
-    /// poll after the operation so cancellation retains its original cause.
-    #[implements("FR-204-AC-45")]
-    #[doc(hidden)]
-    pub fn exact_reservation(&self) -> impl filament_exact::Reservation + '_ + use<'_, 'a> {
-        ModelKeyReserve(self)
+        let bytes = u64::try_from(bytes).map_err(|_| ModelKeyError::SizeOverflow)?;
+        let mut held = self.held.borrow_mut();
+        match held.as_mut() {
+            Some(lease) => {
+                let total = lease
+                    .bytes()
+                    .checked_add(bytes)
+                    .ok_or(ModelKeyError::SizeOverflow)?;
+                lease.resize(total)?;
+            }
+            None => *held = Some(self.storage.reserve(bytes)?),
+        }
+        Ok(())
     }
 
     #[doc(hidden)]
@@ -120,16 +124,24 @@ impl<'a> ModelKeyScope<'a> {
         Ok(left.cmp(right))
     }
 
+    /// The refusal behind a reservation the canonical codec saw denied.
+    fn denial(&self) -> ModelKeyError {
+        match self.failure.borrow_mut().take() {
+            Some(error) => error,
+            None => match self.poll() {
+                Err(error) => error,
+                Ok(()) => ModelKeyError::Unsupported("canonical product-key reservation"),
+            },
+        }
+    }
+
     pub(crate) fn encoding(
         &self,
         error: filament_canonical::Error,
     ) -> fsl_eval::simulation::model::ModelKeyError {
         use fsl_eval::simulation::model::ModelKeyError;
         match error {
-            filament_canonical::Error::ReservationDenied { .. } => match self.poll() {
-                Err(error) => error,
-                Ok(()) => ModelKeyError::Denied,
-            },
+            filament_canonical::Error::ReservationDenied { .. } => self.denial(),
             other => ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::of(
                 &other,
                 self.identity,
@@ -158,32 +170,28 @@ impl<'a> ModelKeyScope<'a> {
     ) -> Result<filament_canonical::Document, fsl_eval::simulation::model::ModelKeyError> {
         use fsl_eval::simulation::model::ModelKeyError;
         self.work(bytes.len())?;
-        let parsed = filament_canonical::read_with_reservation(
-            bytes,
-            self.identity.input_bytes,
-            &mut ModelKeyReserve(self),
-        )
-        .map_err(|error| match error {
-            filament_canonical::ReadError::ReservationDenied { .. } => match self.poll() {
-                Err(error) => error,
-                Ok(()) => ModelKeyError::Denied,
-            },
-            filament_canonical::ReadError::Allocation { requested } => {
-                ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                    requested,
-                })
-            }
-            filament_canonical::ReadError::Limit(limit) => {
-                ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(
-                    fsl_foundation::diagnostic::LimitExceeded::new(
-                        fsl_foundation::Setting::IdentityInputBytes,
-                        self.identity.input_bytes,
-                        u128::from(limit.required),
-                    ),
-                ))
-            }
-            _ => ModelKeyError::Unsupported("canonical product-key JSON"),
-        })?;
+        let parsed =
+            filament_canonical::read_with_reservation(
+                bytes,
+                self.identity.input_bytes,
+                &mut ModelKeyReserve(self),
+            )
+            .map_err(|error| match error {
+                filament_canonical::ReadError::ReservationDenied { .. } => self.denial(),
+                filament_canonical::ReadError::Allocation { requested } => ModelKeyError::Encoding(
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+                ),
+                filament_canonical::ReadError::Limit(limit) => {
+                    ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(
+                        fsl_foundation::diagnostic::LimitExceeded::new(
+                            fsl_foundation::Setting::IdentityInputBytes,
+                            self.identity.input_bytes,
+                            u128::from(limit.required),
+                        ),
+                    ))
+                }
+                _ => ModelKeyError::Unsupported("canonical product-key JSON"),
+            })?;
         if !self.compare(&self.encode(&parsed)?, bytes)?.is_eq() {
             return Err(ModelKeyError::Unsupported("canonical product-key octets"));
         }
@@ -192,19 +200,18 @@ impl<'a> ModelKeyScope<'a> {
 }
 
 struct ModelKeyReserve<'a, 'b>(&'a ModelKeyScope<'b>);
-impl filament_exact::Reservation for ModelKeyReserve<'_, '_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
-        self.0
-            .reserve(bytes)
-            .map_err(|_| filament_exact::ReservationDenied)
-    }
-}
 impl filament_canonical::Reservation for ModelKeyReserve<'_, '_> {
     fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
         self.0
             .work(bytes)
             .and_then(|()| self.0.reserve(bytes))
-            .map_err(|_| filament_canonical::ReservationDenied)
+            .map_err(|error| {
+                let mut failure = self.0.failure.borrow_mut();
+                if failure.is_none() {
+                    *failure = Some(error);
+                }
+                filament_canonical::ReservationDenied
+            })
     }
 }
 

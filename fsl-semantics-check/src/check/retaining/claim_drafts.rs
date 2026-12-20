@@ -114,7 +114,7 @@ pub(in crate::check) fn check(
         clauses,
         protocols,
     } = earlier;
-    let environment = claim_scope(unit, environment, protocols)?;
+    let environment = claim_scope(unit, environment, protocols, &budget.contract_exec)?;
     let time_units = time_units::TimeUnits::new(
         &unit.units,
         &unit.nominal_spans,
@@ -122,7 +122,17 @@ pub(in crate::check) fn check(
         &unit.dimension_equivalences,
         &environment.source,
         &environment.package_name,
-    );
+        crate::check::exact_ops::Exact::new(
+            budget.contract_exec.bounds(),
+            budget.contract_exec.storage(),
+        ),
+    )
+    .map_err(|stop| {
+        vec![crate::check::stage_exec::stop_refusal(
+            &root(Origin::Expression),
+            &stop,
+        )]
+    })?;
     let mut typing = Typing {
         unit,
         environment: &environment,
@@ -217,6 +227,7 @@ fn claim_scope(
     unit: &Declarations,
     environment: Environment,
     protocols: &Protocols,
+    exec: &crate::check::stage_exec::StageExec,
 ) -> Result<Environment<ClaimScope>, Vec<SemanticCheckRefusal>> {
     let reads_steps = !protocols.checked_protocols.is_empty() && !unit.temporal_clauses.is_empty();
     let package_name = environment.package_name.clone();
@@ -224,12 +235,14 @@ fn claim_scope(
         if !reads_steps {
             return Ok(ClaimScope(scope));
         }
+        let location = root(Origin::Expression);
         scope
-            .with_step_identity_types(&package_name)
+            .with_step_identity_types(&package_name, exec.bounds(), exec.storage())
+            .map_err(|stop| vec![crate::check::stage_exec::stop_refusal(&location, &stop)])?
             .map(ClaimScope)
             .ok_or_else(|| {
                 vec![SemanticCheckRefusal {
-                    location: root(Origin::Expression),
+                    location,
                     cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
                         filament_semantic_value::catalog::InternalFault::new(
                             "step-identity",
@@ -282,7 +295,7 @@ fn check_temporal(
         let mut contract_cx = crate::family::CheckContext::new(
             &temporal_declarations,
             budget.contract_limits,
-            &mut budget.contract_meter,
+            &mut budget.contract_exec,
             &mut budget.contract_diagnostics,
             &mut budget.contract_scopes,
         )
@@ -317,7 +330,7 @@ fn check_temporal(
             let mut condition_cx = crate::family::CheckContext::new(
                 &condition_declarations,
                 budget.contract_limits,
-                &mut budget.contract_meter,
+                &mut budget.contract_exec,
                 &mut budget.contract_diagnostics,
                 &mut budget.contract_scopes,
             );
@@ -339,14 +352,16 @@ fn check_temporal(
         match outcome {
             Ok(staged) => {
                 let checked = staged.into_value();
-                if let Some(query) = scope.authoring.as_ref().filter(|query|
-                    unit.source_owners.get(&clause.form.name.name)
+                if let Some(query) = scope.authoring.as_ref().filter(|query| {
+                    unit.source_owners
+                        .get(&clause.form.name.name)
                         .is_none_or(|owner| owner == query.source().reference())
-                ) {
+                }) {
                     let profile = checked.0.profile();
-                    if let Some(provider) = unit.temporal_selections.iter().find(|selection|
-                        selection.alias == clause.form.profile.alias && selection.profile == Some(profile)
-                    ) {
+                    if let Some(provider) = unit.temporal_selections.iter().find(|selection| {
+                        selection.alias == clause.form.profile.alias
+                            && selection.profile == Some(profile)
+                    }) {
                         query.direct_context(clause.span, profile.identity(), &provider.identity);
                     }
                 }
@@ -367,7 +382,7 @@ fn check_temporal(
                 let mut condition_cx = crate::family::CheckContext::new(
                     &condition_declarations,
                     budget.contract_limits,
-                    &mut budget.contract_meter,
+                    &mut budget.contract_exec,
                     &mut budget.contract_diagnostics,
                     &mut budget.contract_scopes,
                 );
@@ -488,7 +503,7 @@ fn check_declared(
     let mut probabilistic_cx = crate::family::CheckContext::new(
         scope,
         budget.contract_limits,
-        &mut budget.contract_meter,
+        &mut budget.contract_exec,
         &mut budget.contract_diagnostics,
         &mut budget.contract_scopes,
     );
@@ -524,12 +539,29 @@ fn check_declared(
     // against the task sets and the operations of the admitted models.
     if admitted {
         let mut causes =
-            task_set::check_releases(&unit.task_set_forms, &probabilistic_input, &mut task_sets);
-        causes.extend(task_set::check_mode_switches(
+            task_set::check_releases(
             &unit.task_set_forms,
             &probabilistic_input,
             &mut task_sets,
-        ));
+            crate::check::exact_ops::Exact::new(
+                budget.contract_exec.bounds(),
+                budget.contract_exec.storage(),
+            ),
+        );
+        if !causes
+            .iter()
+            .any(|(_, cause)| matches!(cause, crate::check::TemporalCause::Stopped(_)))
+        {
+            causes.extend(task_set::check_mode_switches(
+                &unit.task_set_forms,
+                &probabilistic_input,
+                &mut task_sets,
+                crate::check::exact_ops::Exact::new(
+                    budget.contract_exec.bounds(),
+                    budget.contract_exec.storage(),
+                ),
+            ));
+        }
         // Each located in the unit that declares it (QSL-4663).
         refusals.extend(
             causes
@@ -658,7 +690,7 @@ fn check_state_graph(
         let mut contract_cx = crate::family::CheckContext::new(
             &declarations,
             budget.contract_limits,
-            &mut budget.contract_meter,
+            &mut budget.contract_exec,
             &mut budget.contract_diagnostics,
             &mut budget.contract_scopes,
         )
@@ -747,6 +779,10 @@ fn check_hybrids(
         &hybrid_callees,
         run.limits.nodes(),
         &mut budget.nodes_used,
+        crate::check::exact_ops::Exact::new(
+            budget.contract_exec.bounds(),
+            budget.contract_exec.storage(),
+        ),
     );
     let checked_hybrid_claims = hybrid::check_claims(
         &unit.hybrid_claims,
@@ -758,6 +794,8 @@ fn check_hybrids(
             rational_bits: run.limits.rational_bits(),
             callees: &hybrid_callees,
             node_limit: run.limits.nodes(),
+            bounds: budget.contract_exec.bounds(),
+            storage: budget.contract_exec.storage(),
         },
         &mut budget.nodes_used,
     );
@@ -765,7 +803,12 @@ fn check_hybrids(
         .refusals
         .iter()
         .chain(&checked_hybrid_claims.refusals)
-        .any(|refusal| matches!(refusal.cause.as_ref(), CheckCause::ResourceExhausted(_)));
+        .any(|refusal| {
+            matches!(
+                refusal.cause.as_ref(),
+                CheckCause::ResourceExhausted(_) | CheckCause::Stopped(_)
+            )
+        });
     refusals.extend(checked_hybrid.refusals);
     refusals.extend(checked_hybrid_claims.refusals);
     if hybrid_exhausted {
@@ -780,6 +823,10 @@ fn check_hybrids(
             scope,
             source_owners: &unit.source_owners,
             node_limit: run.limits.nodes(),
+            exact: crate::check::exact_ops::Exact::new(
+                budget.contract_exec.bounds(),
+                budget.contract_exec.storage(),
+            ),
         },
         &mut budget.nodes_used,
     )
@@ -850,7 +897,7 @@ fn check_hyper(
         let mut contract_cx = crate::family::CheckContext::new(
             &hyper_declarations,
             budget.contract_limits,
-            &mut budget.contract_meter,
+            &mut budget.contract_exec,
             &mut budget.contract_diagnostics,
             &mut budget.contract_scopes,
         )

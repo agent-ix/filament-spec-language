@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Common-delay partition over the native positive histories of one plan action.
 
-use std::sync::Arc;
-
-use filament_exact::{Rational, Value};
+use filament_exact::{
+    evaluate_rational_arithmetic, Outcome, Rational, RationalArithmetic, StorageBox, Value,
+};
 use ix_trace_rs::implements;
 
-use crate::automaton::{
-    fund_plan_matrix, grow_policy_storage, policy_number, AutomatonError, PolicyStateError,
-};
+use crate::automaton::{grow_policy_storage, AutomatonError, PolicyStateError};
+use crate::context::EvalContext;
 use crate::simulation::model::plan_zone::{partition_native_histories, JointClockZone};
 use crate::simulation::model::{Action, Draw, ModelSimState, ScheduledIdentity};
 
@@ -18,11 +17,11 @@ use super::{native_plan_regions, TimedState, TimedStop, TimedSystem};
 #[derive(Clone, Debug)]
 pub struct NativeWeightedPlanHistory {
     /// Actual states in predecessor order, starting with the original initial.
-    pub states: Vec<Arc<ModelSimState>>,
+    pub states: Vec<StorageBox<ModelSimState>>,
     /// The native last-reset timestamp and exact offset of each live place.
-    offsets: Vec<(usize, Rational)>,
+    offsets: StorageBox<Vec<(usize, Rational)>>,
     /// Exact probability of this history in its adversarial scenario.
-    pub probability: Arc<Rational>,
+    pub probability: StorageBox<Rational>,
     /// The original parent scenario and history from which this draw was read.
     pub predecessor: Option<(usize, usize)>,
 }
@@ -37,34 +36,33 @@ impl NativeWeightedPlanHistory {
         timed: &TimedSystem<'_, '_>,
         start: &TimedState,
         offsets: Vec<(usize, Rational)>,
-    ) -> Result<Arc<Self>, PolicyStateError> {
-        let system = timed.system();
+        ctx: &EvalContext<'_>,
+    ) -> Result<StorageBox<Self>, PolicyStateError> {
         let mut states = Vec::new();
-        grow_policy_storage(&mut states, 1, &mut system.evaluation_meter())?;
-        let state = copy_state(timed, start.discrete())?;
-        states.push(retain(timed, state)?);
-        let probability = retain(
-            timed,
-            Rational::from_integer(filament_exact::Integer::one()),
-        )?;
+        grow_policy_storage(&mut states, 1, ctx)?;
+        let state = copy_state(timed, start.discrete(), ctx)?;
+        states.push(retain(state, ctx)?);
+        let one = crate::temporal::Numbers::of(ctx).one()?;
+        let probability = retain(one, ctx)?;
+        let offsets = retain(offsets, ctx)?;
         retain(
-            timed,
             Self {
                 states,
                 offsets,
                 probability,
                 predecessor: None,
             },
+            ctx,
         )
     }
 }
 
 /// One original adversarial scenario's complete positive support.
-pub type NativeWeightedPlanScenario = Vec<Arc<NativeWeightedPlanHistory>>;
+pub type NativeWeightedPlanScenario = Vec<StorageBox<NativeWeightedPlanHistory>>;
 
 struct Alternative {
     obligation: usize,
-    history: Arc<NativeWeightedPlanHistory>,
+    history: StorageBox<NativeWeightedPlanHistory>,
 }
 
 /// Extend a common timestamp domain by an action's complete positive support.
@@ -78,13 +76,14 @@ struct Alternative {
 pub fn weighted_plan_regions<Z>(
     timed: &TimedSystem<'_, '_>,
     initial: &TimedState,
-    parent: &[NativeWeightedPlanScenario],
-    actions: &[&Action],
+    (parent, actions): (&[NativeWeightedPlanScenario], &[&Action]),
     position: usize,
-    owner: &mut Z,
-    domain: Z::Zone,
-    bound: impl FnMut(&mut Z, &Z::Zone, usize, usize) -> Result<Option<(Rational, bool)>, Z::Stop>,
-    mut emit: impl FnMut(&mut Z, Z::Zone, Vec<NativeWeightedPlanScenario>) -> Result<(), Z::Stop>,
+    (owner, domain): (&mut Z, Z::Zone),
+    (bound, mut emit): (
+        impl FnMut(&mut Z, &Z::Zone, usize, usize) -> Result<Option<(Rational, bool)>, Z::Stop>,
+        impl FnMut(&mut Z, Z::Zone, Vec<NativeWeightedPlanScenario>) -> Result<(), Z::Stop>,
+    ),
+    ctx: &mut EvalContext<'_>,
 ) -> Result<(), Z::Stop>
 where
     Z: JointClockZone,
@@ -118,7 +117,7 @@ where
                     (scenario, history),
                     owner,
                     &domain,
-                    |owner, zone, ordinal, history| {
+                    |owner, zone, ordinal, history, _| {
                         let branch = first
                             .checked_add(ordinal)
                             .ok_or_else(inconsistent_actions)?;
@@ -126,13 +125,14 @@ where
                             owner.reserve(&mut alternatives, 1)?;
                             alternatives.push(Alternative {
                                 obligation,
-                                history: Arc::clone(history),
+                                history: history.clone(),
                             });
                         }
                         owner.reserve(&mut parts, 1)?;
                         parts.push((branch, zone));
                         Ok(())
                     },
+                    ctx,
                 )?;
             }
         }
@@ -175,36 +175,47 @@ pub fn native_weighted_draw_regions<Z>(
     predecessor: (usize, usize),
     owner: &mut Z,
     domain: &Z::Zone,
-    mut emit: impl FnMut(&mut Z, Z::Zone, usize, &Arc<NativeWeightedPlanHistory>) -> Result<(), Z::Stop>,
+    mut emit: impl FnMut(
+        &mut Z,
+        Z::Zone,
+        usize,
+        &StorageBox<NativeWeightedPlanHistory>,
+        &EvalContext<'_>,
+    ) -> Result<(), Z::Stop>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<(), Z::Stop>
 where
     Z: JointClockZone,
     Z::Stop: From<TimedStop> + From<PolicyStateError>,
 {
     let before = prior.states.last().ok_or_else(inconsistent_actions)?;
-    let probability = policy_number(timed.system(), |mut fund| {
-        prior
-            .probability
-            .mul_with_funding(&draw.probability, &mut fund)
-    })?;
-    let probability = retain(timed, probability)?;
-    let arguments = action_arguments(timed, owner, identity, draw)?;
+    let probability = match evaluate_rational_arithmetic(
+        RationalArithmetic::Multiply(&prior.probability, &draw.probability),
+        None,
+        ctx.bounds(),
+        ctx.builder(),
+    ) {
+        Outcome::Completed(probability) => probability,
+        Outcome::Stopped(stop) => return Err(PolicyStateError::from(stop).into()),
+    };
+    let probability = retain(probability, ctx)?;
+    let arguments = action_arguments(timed, owner, identity, draw, ctx)?;
     let mut first = 0_usize;
     for (_, post) in &draw.successors {
-        let post = retain(timed, copy_state(timed, post)?)?;
+        let post = retain(copy_state(timed, post, ctx)?, ctx)?;
         let mut lineages = Vec::new();
         let input = owner.copy_zone(domain)?;
         native_plan_regions(
             timed,
             initial,
-            Some((previous, &prior.offsets)),
+            Some((previous, prior.offsets.as_slice())),
             [before.as_ref(), post.as_ref()].into_iter(),
             std::iter::once((&draw.transition, &identity.receiver, arguments.as_slice())),
             owner,
             input,
-            |owner, zone, retain_lineage| {
+            |owner, zone, retain_lineage, ctx| {
                 let offsets = retain_lineage(owner)?;
-                let index = match matching_offsets(timed, owner, &offsets, &lineages)? {
+                let index = match matching_offsets(owner, &offsets, &lineages)? {
                     Some(index) => index,
                     None => {
                         let mut states = Vec::new();
@@ -215,25 +226,27 @@ where
                             .ok_or_else(inconsistent_actions)?;
                         owner.reserve(&mut states, len)?;
                         states.extend(prior.states.iter().cloned());
-                        states.push(Arc::clone(&post));
+                        states.push(post.clone());
                         let index = lineages.len();
                         owner.reserve(&mut lineages, 1)?;
+                        let offsets = retain(offsets, ctx)?;
                         lineages.push(retain(
-                            timed,
                             NativeWeightedPlanHistory {
                                 states,
                                 offsets,
-                                probability: Arc::clone(&probability),
+                                probability: probability.clone(),
                                 predecessor: Some(predecessor),
                             },
+                            ctx,
                         )?);
                         index
                     }
                 };
                 let ordinal = first.checked_add(index).ok_or_else(inconsistent_actions)?;
                 let history = lineages.get(index).ok_or_else(inconsistent_actions)?;
-                emit(owner, zone, ordinal, history)
+                emit(owner, zone, ordinal, history, ctx)
             },
+            ctx,
         )?;
         first = first
             .checked_add(lineages.len())
@@ -250,10 +263,9 @@ fn inconsistent_actions() -> AutomatonError {
 
 #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
 fn matching_offsets<Z>(
-    timed: &TimedSystem<'_, '_>,
     owner: &mut Z,
     offsets: &[(usize, Rational)],
-    lineages: &[Arc<NativeWeightedPlanHistory>],
+    lineages: &[StorageBox<NativeWeightedPlanHistory>],
 ) -> Result<Option<usize>, Z::Stop>
 where
     Z: JointClockZone,
@@ -268,11 +280,7 @@ where
         let mut matching = true;
         for ((time, value), (prior_time, prior_value)) in offsets.iter().zip(candidate) {
             owner.visit()?;
-            if time != prior_time
-                || !policy_number(timed.system(), |mut fund| {
-                    value.same_with_funding(prior_value, &mut fund)
-                })?
-            {
+            if time != prior_time || value != prior_value {
                 matching = false;
                 break;
             }
@@ -329,7 +337,7 @@ fn collect_supports<Z: JointClockZone>(
                         .ok_or_else(inconsistent_actions)?;
                     owner.reserve(&mut next, requested)?;
                     next.extend(support.iter().cloned());
-                    next.push(Arc::clone(&alternative.history));
+                    next.push(alternative.history.clone());
                     owner.reserve(&mut extended, 1)?;
                     extended.push(next);
                 }
@@ -348,6 +356,7 @@ fn action_arguments<Z>(
     owner: &mut Z,
     identity: &ScheduledIdentity,
     draw: &Draw,
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<Value>, Z::Stop>
 where
     Z: JointClockZone,
@@ -369,10 +378,9 @@ where
             scheduled.next()
         }
         .ok_or_else(inconsistent_actions)?;
-        let copied = fund_plan_matrix(system, |admission, cancel| {
-            system.clone_value_with_budget(original, system.identity_limits(), admission, cancel)
-        })?
-        .map_err(PolicyStateError::NativeKey)?;
+        let copied = original
+            .checked_copy(ctx.bounds(), ctx.builder())
+            .map_err(PolicyStateError::from)?;
         arguments.push(copied);
     }
     if random.next().is_some() || scheduled.next().is_some() || parameters.next().is_some() {
@@ -382,23 +390,18 @@ where
 }
 
 #[implements("FSpec-FR-809-AC-1", "FR-1012-AC-19")]
-fn retain<T>(timed: &TimedSystem<'_, '_>, value: T) -> Result<Arc<T>, PolicyStateError> {
-    // Pay for the owning handle before crossing the same Arc allocation
-    // boundary used by original model states. The charge is authorization to
-    // construct, rather than a system allocator receipt.
-    let bytes = std::alloc::Layout::new::<(usize, usize, T)>().size();
-    crate::automaton::fund_plan_matrix(timed.system(), |admission, _| admission.reserve(bytes))??;
-    Ok(Arc::new(value))
+fn retain<T>(value: T, ctx: &EvalContext<'_>) -> Result<StorageBox<T>, PolicyStateError> {
+    Ok(StorageBox::admitted(value, ctx.bounds(), ctx.builder())?)
 }
 
 #[implements("FSpec-FR-809-AC-1", "FR-1012-AC-19")]
 fn copy_state(
     timed: &TimedSystem<'_, '_>,
     original: &ModelSimState,
+    ctx: &EvalContext<'_>,
 ) -> Result<ModelSimState, PolicyStateError> {
     let system = timed.system();
-    fund_plan_matrix(system, |admission, cancel| {
-        system.clone_state_with_budget(original, system.identity_limits(), admission, cancel)
-    })?
-    .map_err(PolicyStateError::NativeKey)
+    system
+        .clone_state_with_budget(original, system.identity_limits(), ctx)
+        .map_err(PolicyStateError::NativeKey)
 }

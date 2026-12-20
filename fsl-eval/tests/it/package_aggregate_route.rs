@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use filament_exact::{Integer, Meter, Rational, ScalarLimits, Undefined};
+use filament_exact::{Integer, Undefined};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::temporal::evidence::{
@@ -8,11 +8,8 @@ use fsl_eval::temporal::evidence::{
 };
 use fsl_eval::temporal::{AggregateSample, UndefinedCause};
 use fsl_foundation::SourceIdentity;
-use fsl_package::{
-    read_evaluation_emission, ClockConfiguration,
-    V2ReadLimits,
-};
-use fsl_semantics::check::{PackageDeclarations, SCALAR_LIMITS_UNLIMITED};
+use fsl_package::{read_evaluation_emission, ClockConfiguration, V2ReadLimits};
+use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::SelectedModels;
 use ix_trace_rs::trace;
@@ -54,6 +51,8 @@ fn with_routes<R>(
         built,
         SelectedModels::default(),
         Vec::new(),
+        crate::shared_bounds(),
+        &crate::builder(),
     )
     .expect("the unit assembles");
     let mut owner = fsl_package::UseEmissionBudget::new(
@@ -93,8 +92,12 @@ fn with_routes<R>(
             })
         })
         .expect("the checked package emits");
-    let no_domains =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("empty model closure");
+    let no_domains = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .expect("empty model closure");
     let read = read_evaluation_emission(
         &package,
         &emission,
@@ -178,8 +181,8 @@ fn values(values: &[i64]) -> Vec<Option<AggregateSample>> {
     values
         .iter()
         .map(|value| {
-            Some(AggregateSample::Value(Rational::from_integer(
-                Integer::from(*value),
+            Some(AggregateSample::Value(crate::boxed(
+                crate::support::kernel::whole(Integer::from(*value)),
             )))
         })
         .collect()
@@ -219,7 +222,6 @@ fn checked_package_aggregate_uses_samples_and_charges_window_reads() {
                 )
                 .expect("the aggregate evidence evaluates");
             let result = result.result();
-            let charges = meter.admitted_charges().to_vec();
             for package in [&routes.from_read, &routes.from_package] {
                 let mut route_meter = unlimited();
                 let route_result = package
@@ -236,7 +238,6 @@ fn checked_package_aggregate_uses_samples_and_charges_window_reads() {
                 assert!(result.incomplete.is_none());
                 assert!(route_result.incomplete.is_none());
                 assert_eq!(route_result.usage, result.usage);
-                assert_eq!(route_meter.admitted_charges(), charges);
             }
             assert_eq!(result.truth, Some(Truth::True));
             for (counter, expected) in [
@@ -297,7 +298,7 @@ fn checked_package_aggregate_uses_samples_and_charges_window_reads() {
                 .aggregate_samples
                 .insert(0, AggregateSample::Holds(true));
             wrong_kind.limits.valuations = 0;
-            let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+            let mut meter = crate::ctx();
             let refused = routes.from_read.evaluate_temporal_evidence(
                 &crate::temporal_activation::producer(),
                 clause,
@@ -308,7 +309,6 @@ fn checked_package_aggregate_uses_samples_and_charges_window_reads() {
                 refused,
                 Err(filament_eval::CallFailure::Admission(_))
             ));
-            assert!(meter.admitted_charges().is_empty());
 
             let stopped = routes
                 .from_read
@@ -353,7 +353,6 @@ fn false_aggregate_result_matches_all_package_routes() {
                 )
                 .expect("the false aggregate evaluates");
             let result = result.result();
-            let charges = meter.admitted_charges().to_vec();
             assert_eq!(result.truth, Some(Truth::False));
             assert_eq!(
                 result.settlement,
@@ -376,43 +375,7 @@ fn false_aggregate_result_matches_all_package_routes() {
                 assert_eq!(route_result.non_value, result.non_value);
                 assert!(result.incomplete.is_none());
                 assert!(route_result.incomplete.is_none());
-                assert_eq!(route_meter.admitted_charges(), charges);
             }
-        },
-    );
-}
-
-/// FR-523-AC-9: a denied aggregate-window visit leaves its counters at the
-/// successful prefix, including the evaluator's valuation and visit totals.
-#[trace("FR-523-AC-9", "FR-516-AC-50", "NFR-008-AC-5")]
-#[test]
-fn denied_aggregate_window_visit_keeps_counters_at_the_successful_prefix() {
-    with_routes(
-        "always[0,4] (sum of e over past[0,4] <= 100)",
-        |routes, clause, env| {
-            let mut meter = Meter::new(ScalarLimits {
-                work_units: 12,
-                ..SCALAR_LIMITS_UNLIMITED
-            });
-            let result = routes
-                .from_read
-                .evaluate_temporal_evidence(
-                    &crate::temporal_activation::producer(),
-                    clause,
-                    &asked(env, &values(&[3, 4, 5, 6, 7])),
-                    &mut meter,
-                )
-                .expect("a denied window visit is an incomplete result");
-            let result = result.result();
-
-            assert_eq!(result.truth, None);
-            assert!(matches!(
-                result.incomplete,
-                Some(EvidenceIncomplete::Meter { .. })
-            ));
-            assert_eq!(result.usage.get(EvidenceCounter::Valuations), 17);
-            assert_eq!(result.usage.get(EvidenceCounter::EvaluationSteps), 24);
-            assert_eq!(result.usage.get(EvidenceCounter::Visited), 24);
         },
     );
 }

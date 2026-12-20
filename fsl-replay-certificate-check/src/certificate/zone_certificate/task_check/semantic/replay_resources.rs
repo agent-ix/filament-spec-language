@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Concrete task replay over the common caller-owned resource scope.
 
-use filament_exact::{Rational, RationalArithmetic};
+use crate::certificate::exact_ops;
+use filament_exact::{Rational, RationalArithmetic, StorageBox};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
-    ModelKeyEncoder, ModelKeyError, ModelKeyPurpose, ModelSimState, ModelSystem, TimedSystem,
+    ModelKeyEncoder, ModelKeyError, ModelSimState, ModelSystem, TimedSystem,
 };
 use fsl_foundation::task_transition::{
     TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity,
@@ -27,7 +28,6 @@ pub(in super::super) enum Diagnostic<'a> {
     Transition(&'a ModelTransition),
     OptionalTransition(&'a Option<ModelTransition>),
     BorrowedTransition(Option<&'a ModelTransition>),
-    Budget(&'a Option<Rational>),
     BorrowedBudget(Option<&'a Rational>),
     Step(&'a TaskProductTransition),
     Action(&'a TaskTransitionAction),
@@ -75,10 +75,11 @@ impl Scope<'_, '_> {
             super::funding::Stop::Automaton(error) => Refused::Lowering(error),
             super::funding::Stop::Key(error) => Refused::TaskKey(error),
             super::funding::Stop::Work => Refused::Resources(self.denied()),
-            super::funding::Stop::IdentityCopy(original) => Refused::IdentityCopy(original),
             super::funding::Stop::Allocation => {
                 Refused::Resources(TaskReplayResourceRefusal::Allocation)
             }
+            super::funding::Stop::Kernel(stop) => Refused::Resources(self.kernel_stop(stop)),
+            super::funding::Stop::SourceKey(error) => Refused::Resources(self.key_stop(error)),
         }
     }
 
@@ -88,7 +89,7 @@ impl Scope<'_, '_> {
         &self,
         transition: &TaskProductTransition,
     ) -> Result<(), TaskReplayResourceRefusal> {
-        self.work(1)?;
+        self.poll()?;
         match transition {
             TaskProductTransition::Source(source) => {
                 self.canonical_text(source)?;
@@ -121,7 +122,7 @@ impl Scope<'_, '_> {
         let mut steps = Vec::new();
         let mut keys = Vec::new();
         for (index, step) in counterexample.prefix.iter().enumerate() {
-            self.work(1).map_err(Refused::Resources)?;
+            self.poll().map_err(Refused::Resources)?;
             let delay = step.delay.as_ref().ok_or_else(|| Refused::MissingDelay {
                 pointer: format!("/prefix/{index}/delay"),
             })?;
@@ -178,13 +179,8 @@ impl Scope<'_, '_> {
     #[implements("FR-237-AC-16")]
     fn admit_delay(&self, value: &Rational) -> Result<(), TaskReplayResourceRefusal> {
         for part in [value.numerator(), value.denominator()] {
-            self.work(1)?;
-            self.charge(
-                filament_exact::Charge::new(filament_exact::ChargePoint::GraphResultRetain).size(
-                    filament_exact::LimitKind::IntegerBits,
-                    part.magnitude_bits(),
-                ),
-            )?;
+            self.poll()?;
+            self.admit_size(filament_exact::LimitKind::IntegerBits, part.magnitude_bits())?;
         }
         Ok(())
     }
@@ -193,44 +189,52 @@ impl Scope<'_, '_> {
     fn source_ceilings(
         &self,
         source: &TimedSystem<'_, '_>,
-    ) -> Result<Vec<Rational>, TaskReplayResourceRefusal> {
-        let mut budget = self.budget();
-        let compared = source.compared_constraints_with_budget(&mut budget, self.cancel());
-        drop(budget);
-        let compared = compared.map_err(|error| match error {
-            ModelKeyError::Denied => self.denied(),
-            ModelKeyError::Cancelled(cause) => {
-                self.stop(TaskReplayResourceRefusal::Cancelled(cause))
-            }
-            other => TaskReplayResourceRefusal::Identity(other),
-        })?;
+    ) -> Result<Vec<StorageBox<Rational>>, TaskReplayResourceRefusal> {
+        let compared = self
+            .exec()
+            .read(|ctx| source.compared_constraints_with_budget(ctx))
+            .map_err(|error| self.key_stop(error))?;
         let count = source.model().clocks().len();
         let bytes = count
-            .checked_mul(size_of::<Rational>())
+            .checked_mul(size_of::<StorageBox<Rational>>())
             .ok_or(TaskReplayResourceRefusal::SizeOverflow)?;
         self.retain(bytes)?;
         let mut ceilings = Vec::new();
         ceilings
             .try_reserve_exact(count)
             .map_err(|_| TaskReplayResourceRefusal::Allocation)?;
+        let zero = super::kernel::zero(self.exec())
+            .and_then(|zero| exact_ops::boxed(zero, self.exec()))
+            .map_err(|stop| self.kernel_stop(stop))?;
         for _ in 0..count {
-            self.work(1)?;
-            ceilings.push(super::kernel::zero());
+            self.poll()?;
+            ceilings.push(zero.clone());
         }
         for constraint in compared {
-            self.work(1)?;
+            self.poll()?;
             let current = ceilings
                 .get_mut(constraint.clock().index())
                 .ok_or_else(|| Self::fault("source-constraint-clock-in-layout"))?;
             if self.compare(constraint.bound(), current)?.is_gt() {
-                *current = self.copy_rational(constraint.bound())?;
+                *current = exact_ops::boxed(self.copy_rational(constraint.bound())?, self.exec())
+                    .map_err(|stop| self.kernel_stop(stop))?;
             }
         }
-        self.work(1)?;
-        source.raise_by_carries(&mut ceilings);
+        self.poll()?;
+        let route = self.exec();
+        self.exec()
+            .read(|ctx| {
+                source.raise_by_carries_with_budget(
+                    &mut ceilings,
+                    |left, right| Ok(exact_ops::order(left, right, route)?.is_gt()),
+                    ctx,
+                )
+            })
+            .map_err(|error| self.key_stop(error))?;
         self.poll()?;
         Ok(ceilings)
     }
+
 
     fn rational_debug(&self, value: &Rational) -> Result<RationalDebug, TaskReplayResourceRefusal> {
         Ok(RationalDebug {
@@ -268,12 +272,6 @@ impl Scope<'_, '_> {
             Diagnostic::BorrowedBudget(value) => {
                 self.format(&value.map(|value| self.rational_debug(value)).transpose()?)
             }
-            Diagnostic::Budget(value) => self.format(
-                &value
-                    .as_ref()
-                    .map(|value| self.rational_debug(value))
-                    .transpose()?,
-            ),
             Diagnostic::Action(value) => self.format(value),
             Diagnostic::Activation {
                 task,
@@ -320,14 +318,9 @@ impl ReplayResources for Scope<'_, '_> {
         source: &'s ModelSystem<'a>,
     ) -> Result<ModelKeyEncoder<'s, 'a>, ReplayStop<Self::Stop>> {
         self.poll().map_err(ReplayStop::Resource)?;
-        let mut budget = self.budget();
-        let result = fsl_eval::simulation::model::ModelSystem::state_key_encoder(
-            source,
-            self.identity(),
-            &mut budget,
-            self.cancel(),
-        );
-        drop(budget);
+        let result = self.exec().read(|ctx| {
+            fsl_eval::simulation::model::ModelSystem::state_key_encoder(source, self.identity(), ctx)
+        });
         result.map_err(|error| self.native_key_stop(error))
     }
 
@@ -338,14 +331,7 @@ impl ReplayResources for Scope<'_, '_> {
         state: &ModelSimState,
     ) -> Result<Vec<u8>, ReplayStop<Self::Stop>> {
         self.poll().map_err(ReplayStop::Resource)?;
-        let mut budget = self.budget();
-        let bytes = fsl_eval::simulation::model::ModelKeyEncoder::encode(
-            encoder,
-            state,
-            ModelKeyPurpose::Temporary(&mut budget),
-            self.cancel(),
-        );
-        drop(budget);
+        let bytes = self.exec().read(|ctx| encoder.encode(state, ctx));
         bytes.map_err(|error| self.native_key_stop(error))
     }
 
@@ -370,20 +356,28 @@ impl ReplayResources for Scope<'_, '_> {
     fn copy_rational(&self, value: &Rational) -> Result<Rational, Self::Stop> {
         Scope::copy_rational(self, value)
     }
+    fn kernel(&self, stop: filament_exact::Stop) -> Self::Stop {
+        self.kernel_stop(stop)
+    }
 }
 
 impl Scope<'_, '_> {
+    /// A key primitive's refusal. A denial or cancellation is the stop the
+    /// route's context reports, never a verdict.
+    fn key_stop(&self, error: ModelKeyError) -> TaskReplayResourceRefusal {
+        match error {
+            ModelKeyError::Stopped(stop) => self.kernel_stop(stop),
+            other => TaskReplayResourceRefusal::Identity(other),
+        }
+    }
+
     #[implements("FR-237-AC-16")]
     fn native_key_stop(&self, error: ModelKeyError) -> ReplayStop<TaskReplayResourceRefusal> {
         match error {
-            ModelKeyError::Denied => ReplayStop::Resource(self.denied()),
-            ModelKeyError::Cancelled(cause) => {
-                ReplayStop::Resource(self.stop(TaskReplayResourceRefusal::Cancelled(cause)))
-            }
             ModelKeyError::Encoding(error) => ReplayStop::StateKey(
                 fsl_eval::simulation::model::TaskProductStateKeyRefusal::Source(error),
             ),
-            other => ReplayStop::Resource(TaskReplayResourceRefusal::Identity(other)),
+            other => ReplayStop::Resource(self.key_stop(other)),
         }
     }
 }
@@ -459,8 +453,8 @@ impl fmt::Debug for StepDebug<'_> {
 }
 
 impl Funding for Scope<'_, '_> {
-    fn charge(&self) -> bool {
-        self.work(1).is_ok()
+    fn visit(&self) -> bool {
+        Scope::poll(self).is_ok()
     }
 
     fn retain(&self, bytes: usize) -> bool {
@@ -470,102 +464,63 @@ impl Funding for Scope<'_, '_> {
     fn poll(&self) -> bool {
         Scope::poll(self).is_ok()
     }
+
+    fn route(&self) -> &dyn crate::certificate::exact_ops::Route {
+        self.exec()
+    }
+
+    fn with_context(&self, body: &mut dyn FnMut(&mut fsl_eval::context::EvalContext<'_>)) {
+        self.exec().eval(|ctx| body(ctx));
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::funding::{self, Stop};
     use super::*;
-    use filament_exact::{
-        Cancel, CancelCause, Charge, ChargePoint, Integer, LimitKind, Meter, ScalarLimits,
-    };
+    use crate::exec_fixture::Root;
+    use filament_exact::{Cancel, CancelCause};
     use filament_semantic_value::identity_limits::IdentityLimits;
+    use fsl_foundation::stop_record::StopCause;
     use ix_trace_rs::trace;
 
-    fn limits(work_units: u64) -> ScalarLimits {
-        ScalarLimits {
-            integer_bits: 4096,
-            decimal_digits: 1000,
-            scale_expansion: 1000,
-            text_input_bytes: 1000,
-            text_scalars: 1000,
-            normalized_scalars: 1000,
-            unit_edges: 100,
-            value_occurrences: 1000,
-            work_units,
-            result_units: 1000,
-            projection_bytes: 1000,
-        }
-    }
-
-    /// The funding the task-prefix replay spends from is the caller's own
-    /// meter and handle: an already cancelled handle returns its cause before
-    /// any work; a meter with zero available work stops natively on the first
-    /// charge; a meter the caller already charged is continued, not reset; and
-    /// an ample meter funds the same work (the control). This tests the
-    /// replay's resource scope; the honest and forged-step outcomes of the
-    /// replayed prefix are exercised by the analyze task-product tests.
+    /// The funding the task-prefix replay spends from is the route's own
+    /// context: an already cancelled handle returns its cause before any
+    /// work, a route that is cancelled part way stops the next unit with that
+    /// cause, and an uncancelled route funds the same work (the control).
+    /// This tests the replay's resource scope; the honest and forged-step
+    /// outcomes of the replayed prefix are exercised by the analyze
+    /// task-product tests.
     #[trace("FR-237-AC-16")]
     #[test]
-    fn task_replay_funding_is_the_callers_handle_and_meter() {
-        let new = |work| {
-            let cancel = Cancel::new();
-            let meter = Meter::new(limits(work)).with_cancel(cancel.clone());
-            (cancel, meter)
-        };
-
-        let (cancel, mut meter) = new(10);
+    fn task_replay_funding_is_the_routes_context() {
+        let cancel = Cancel::new();
         cancel.cancel(CancelCause::Deadline);
-        let mut resources = TaskReplayResources {
-            accounting: &mut meter,
+        let root = Root::with_cancel(&cancel);
+        let exec = root.exec();
+        let resources = TaskReplayResources {
+            exec: &exec,
             identity: IdentityLimits::default(),
-            cancel: &cancel,
         };
-        assert!(matches!(
-            Scope::borrow(&mut resources),
-            Err(TaskReplayResourceRefusal::Cancelled(CancelCause::Deadline))
-        ));
-        assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
+        let Err(TaskReplayResourceRefusal::Stopped(record)) = Scope::borrow(&resources) else {
+            panic!("a cancelled route opens no scope");
+        };
+        assert_eq!(record.cause, StopCause::Deadline);
 
-        let (cancel, mut meter) = new(0);
-        let mut resources = TaskReplayResources {
-            accounting: &mut meter,
+        let cancel = Cancel::new();
+        let root = Root::with_cancel(&cancel);
+        let exec = root.exec();
+        let resources = TaskReplayResources {
+            exec: &exec,
             identity: IdentityLimits::default(),
-            cancel: &cancel,
         };
-        let scope = Scope::borrow(&mut resources).expect("an uncancelled handle");
-        assert!(matches!(funding::spend(&scope, 1), Err(Stop::Work)));
-        assert!(matches!(
-            scope.denied(),
-            TaskReplayResourceRefusal::Accounting(_)
-        ));
-        drop(scope);
-        assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
-
-        let (cancel, mut meter) = new(3);
-        meter
-            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(2_u64)))
-            .expect("caller prefix");
-        let mut resources = TaskReplayResources {
-            accounting: &mut meter,
-            identity: IdentityLimits::default(),
-            cancel: &cancel,
-        };
-        let scope = Scope::borrow(&mut resources).expect("an uncancelled handle");
-        assert!(funding::spend(&scope, 1).is_ok());
-        assert!(matches!(funding::spend(&scope, 1), Err(Stop::Work)));
-        drop(scope);
-        assert_eq!(meter.consumed(LimitKind::WorkUnits), 3);
-
-        let (cancel, mut meter) = new(1000);
-        let mut resources = TaskReplayResources {
-            accounting: &mut meter,
-            identity: IdentityLimits::default(),
-            cancel: &cancel,
-        };
-        let scope = Scope::borrow(&mut resources).expect("an uncancelled handle");
+        let scope = Scope::borrow(&resources).expect("an uncancelled handle");
         assert!(funding::spend(&scope, 10).is_ok());
-        drop(scope);
-        assert_eq!(meter.consumed(LimitKind::WorkUnits), 10);
+        cancel.cancel(CancelCause::Requested);
+        assert!(matches!(funding::spend(&scope, 1), Err(Stop::Work)));
+        let TaskReplayResourceRefusal::Stopped(record) = scope.denied() else {
+            panic!("the stop is the route's cancellation");
+        };
+        assert_eq!(record.cause, StopCause::Cancelled);
     }
 }

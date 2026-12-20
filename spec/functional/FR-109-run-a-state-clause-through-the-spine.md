@@ -238,7 +238,7 @@ A clause with no implication reports `Produced` with an empty list. These
 refusals remain the behavior of the ordinary `run_clause` entry.
 
 `run_clause` of a `ClauseRun` with `consequent_limits` SHALL run the same pipeline with
-FR-107's explicit caller-owned consequent observation byte and visit limits.
+FR-107's explicit caller-owned consequent observation byte limit.
 When the ordinary static derivation can produce a stream, this entry SHALL
 preserve that entire stream, including indices and states, even if unused
 additional observation exhausted a limit. Root static metadata remains
@@ -263,7 +263,7 @@ attribution SHALL report `consequent-events-source-region-unavailable`.
 Neither case SHALL publish a partial Produced stream or change the run's
 truth, first stop or witness. Missing native decisions SHALL remain a
 typed refusal, never guessed NotReached. Event conversion SHALL consume the
-remaining FR-107 observation byte/visit allowance before retaining each
+remaining FR-107 observation byte allowance before retaining each
 expanded output event. Temporal and direct Function selection behavior
 remains as defined below.
 
@@ -287,7 +287,7 @@ remains as defined below.
 | FR-109-AC-14 | Over the outcomes FR-100-AC-9 constructs, as AC-5 checks them, a constructed `Outcome::Undefined(Undefined::SumOutOfDomain)` passed through `run_clause`'s mapping reports stage `evaluate`, category `violation`, `truth` false and `UndefinedEvaluation{cause: sum-out-of-domain}`, exit 10, and its cause is present, never null. A state clause `invariant S using v on Config::ConfigVersion at current { sum<Int[1, 9]>(x in seq(i in 0 .. 1: i): x) >= 1 }` added to the step 1 unit reports stage `compile`, `undefined_expression`/`unproved-range` at the `sum`, exit 20, and admits and evaluates nothing; a `sum<Int[0, 9]>` over the same sequence runs and holds, exit 0. | Test (TC-2830) |
 | FR-109-AC-15 | The observed entry over forall, exists, comprehension, fold and seq with alternating antecedents reports complete ordered native per-element Entered/Skipped/NotReached events, exact owning occurrence/source regions and distinct actual contexts, including equal elements and nested binders. Empty domains and early quantifier exits report no fictional later contexts/events. | Test (TC-1269) |
 | FR-109-AC-16 | The observed entry over repeated/nested local calls, calls under binders, an imported call and selected dispatch bodies/preconditions reports the actual entered bodies with their own package/source identity and distinct contexts. A short-circuited call contributes no callee context. Indices equal stream positions; root report package identity is unchanged. | Test (TC-1269) |
-| FR-109-AC-17 | Exhausted observation byte or visit bounds, or missing/ambiguous attribution, refuses the whole required expanded stream, with no partial Produced and unchanged truth and witness. At the smallest successful native bounds, a clause with many statically NotReached implications, skipped binder/call subtrees or a binder with no implication retains its full legacy Produced stream even with both observation limits zero. Native non-Boolean outcomes, temporal selections and direct Function selections retain AC-13 behavior. | Test (TC-1269) |
+| FR-109-AC-17 | An exhausted observation byte bound, or missing/ambiguous attribution, refuses the whole required expanded stream, with no partial Produced and unchanged truth and witness. At the smallest successful native bounds, a clause with many statically NotReached implications, skipped binder/call subtrees or a binder with no implication retains its full legacy Produced stream even with a zero observation limit. Native non-Boolean outcomes, temporal selections and direct Function selections retain AC-13 behavior. | Test (TC-1269) |
 
 ## Dependencies
 

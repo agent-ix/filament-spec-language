@@ -36,7 +36,6 @@ protocol Flow using p over (input: Boolean) on origin {{
                 produce_with_candidate_limit(
                     system,
                     CALIBRATION_CEILING,
-                    CALIBRATION_CEILING,
                     false,
                     super::CALIBRATION_CANDIDATE_LIMIT,
                 )

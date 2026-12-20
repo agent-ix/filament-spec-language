@@ -8,6 +8,7 @@
 mod evidence;
 mod request;
 
+use super::analyze::deadline::{DeadlineCheckpoint, RouteDeadline};
 use super::{
     check_sources, intake_with_bytes, output::NativeResult, output_file, wire, ExportSelection,
     FileCounts, RequestOverrides, Result, RunCause, RunLimits, RunResult,
@@ -57,9 +58,13 @@ pub(super) fn run_bytes(
     bytes: &[u8],
     limits: RunLimits,
     overrides: &RequestOverrides<'_>,
+    cancel: &filament_exact::Cancel,
+    deadline: &RouteDeadline<'_>,
 ) -> Result<Option<RunResult>> {
     let document = admitted_document(bytes)?;
-    run_document(directory, bytes, document, limits, overrides)
+    run_document(
+        directory, bytes, document, limits, overrides, cancel, deadline,
+    )
 }
 
 /// Execute an explicit export selection from the same bounded raw bytes.
@@ -69,6 +74,8 @@ pub(super) fn run_selected_bytes(
     selection: ExportSelection,
     limits: RunLimits,
     overrides: &RequestOverrides<'_>,
+    cancel: &filament_exact::Cancel,
+    deadline: &RouteDeadline<'_>,
 ) -> Result<RunResult> {
     let document = admitted_document(bytes)?;
     // FR-1015: a defect inside a present `export` member keeps its own refusal.
@@ -86,7 +93,9 @@ pub(super) fn run_selected_bytes(
         }
     }
     super::request_shape::admit(super::request_shape::Family::Export(selection), bytes)?;
-    if let Some(result) = run_document(directory, bytes, document, limits, overrides)? {
+    if let Some(result) = run_document(
+        directory, bytes, document, limits, overrides, cancel, deadline,
+    )? {
         return Ok(result);
     }
     // No `export` member to run: the request's own reader names its defect.
@@ -108,6 +117,8 @@ fn run_document(
     document: fsl_foundation::unique_json::Deep,
     limits: RunLimits,
     overrides: &RequestOverrides<'_>,
+    cancel: &filament_exact::Cancel,
+    deadline: &RouteDeadline<'_>,
 ) -> Result<Option<RunResult>> {
     if document.get("format").and_then(Value::as_str)
         != Some(fsl_foundation::wire_format::WireFormat::RunRequest.as_str())
@@ -124,11 +135,16 @@ fn run_document(
                 reason: "export_evidence is exclusive with export".to_owned(),
             });
         }
-        return evidence::run(directory, bytes, member, limits, overrides).map(Some);
+        super::poll_cancel(cancel)?;
+        let result = evidence::run(directory, bytes, member, limits, overrides, cancel)?;
+        deadline.commit_at(DeadlineCheckpoint::RunPublication);
+        super::poll_cancel(cancel)?;
+        return Ok(Some(result));
     }
     let Some(member) = body.get("export") else {
         return Ok(None);
     };
+    super::poll_cancel(cancel)?;
     // FR-255 Behavior 16: an export applies each override its form reads.
     super::overrides::admit(
         if body.contains_key("package") {
@@ -180,7 +196,8 @@ fn run_document(
         };
         // FR-1015: the observer is admitted once the request is, and before
         // the package is read, mapped or metered.
-        let observer = match admitted_observer(&request, output.as_deref())? {
+        let observer = match admitted_observer(&request, output.as_deref(), cancel, Some(deadline))?
+        {
             Ok(observer) => observer,
             Err(refused) => return Ok(Some(*refused)),
         };
@@ -191,7 +208,9 @@ fn run_document(
             limits.dependent_bytes,
             request.initial.as_deref(),
             &overrides.spine_limits(),
+            cancel,
         )?;
+        super::poll_cancel(cancel)?;
         let clauses = fsl_export::package_clauses(&admitted.package).map_err(producer_error)?;
         let models = admitted
             .models
@@ -239,6 +258,8 @@ fn run_document(
             &program,
             observer.as_ref(),
             output.as_deref(),
+            cancel,
+            Some(deadline),
         );
     }
     let compile = request_without_export(
@@ -249,17 +270,19 @@ fn run_document(
         super::request_shape::export_reader_refusal(ExportSelection::Ordinary, cause)
     })?;
     admit_compile(&compile)?;
-    let observer = match admitted_observer(&request, output.as_deref())? {
+    let observer = match admitted_observer(&request, output.as_deref(), cancel, Some(deadline))? {
         Ok(observer) => observer,
         Err(refused) => return Ok(Some(*refused)),
     };
-    let mapped = compile_and_map(directory, &compile, &request, limits, overrides)?;
+    let mapped = compile_and_map(directory, &compile, &request, limits, overrides, cancel)?;
     finish(
         &request,
         &mapped.0,
         &mapped.1,
         observer.as_ref(),
         output.as_deref(),
+        cancel,
+        Some(deadline),
     )
 }
 
@@ -483,6 +506,7 @@ fn compile_and_map(
     request: &Request,
     limits: RunLimits,
     overrides: &RequestOverrides<'_>,
+    cancel: &filament_exact::Cancel,
 ) -> Result<(Mapped, Program, ReplayDerivation)> {
     let counts = FileCounts {
         programs: compile
@@ -494,7 +518,8 @@ fn compile_and_map(
         observations: usize::from(request.initial.is_some()),
         extensions: compile.extensions.len(),
     };
-    let mut intake = intake_with_bytes(directory, counts, limits.dependent_bytes)?;
+    let mut intake =
+        intake_with_bytes(directory, counts, limits.dependent_bytes)?.with_cancel(cancel);
     let selection = compile
         .program
         .sources
@@ -566,12 +591,11 @@ fn compile_and_map(
          _inventory,
          definition_catalog,
          failure| {
-            let cancel = filament_exact::Cancel::new();
             let result = fsl_replay::spine::package_with_temporal_selections(
                 &checked,
                 selections,
                 spine_limits.package,
-                &cancel,
+                cancel,
             );
             let emitted = result.map_err(failure)?.into_value();
             let mut evidence = fsl_package::checked_package_evidence(
@@ -597,7 +621,7 @@ fn compile_and_map(
                 !request.universes.is_empty(),
             );
             fsl_export::produce_compiled_source_export(
-                cancel,
+                cancel.clone(),
                 checked,
                 packages,
                 initial,
@@ -641,6 +665,7 @@ fn assemble_for_evidence(
     request: &Request,
     limits: RunLimits,
     overrides: &RequestOverrides<'_>,
+    cancel: &filament_exact::Cancel,
 ) -> Result<Rederived> {
     let compile = request_without_export(
         bytes,
@@ -648,13 +673,22 @@ fn assemble_for_evidence(
     )?;
     let compile: wire::CompileRequest = super::request(&compile)?;
     admit_compile(&compile)?;
-    let observer = match admitted_observer(request, None)? {
+    let observer = match admitted_observer(request, None, cancel, None)? {
         Ok(observer) => observer,
         Err(refused) => return Ok(Rederived::Outcome(refused)),
     };
     let (mapped, program, replay) =
-        compile_and_map(directory, &compile, request, limits, overrides)?;
-    let Some(result) = finish(request, &mapped, &program, observer.as_ref(), None)? else {
+        compile_and_map(directory, &compile, request, limits, overrides, cancel)?;
+    let Some(result) = finish(
+        request,
+        &mapped,
+        &program,
+        observer.as_ref(),
+        None,
+        cancel,
+        None,
+    )?
+    else {
         return Err(RunCause::ExportMapper {
             construct: "export_evidence".to_owned(),
             reason: "the export wrote no outcome".to_owned(),
@@ -678,6 +712,8 @@ fn finish(
     program: &Program,
     observer: Option<&AdmittedObserver>,
     output: Option<&Path>,
+    cancel: &filament_exact::Cancel,
+    deadline: Option<&RouteDeadline<'_>>,
 ) -> Result<Option<RunResult>> {
     let application = fsl_replay::Application::BUILD;
     let composed = fsl_export::outcome::compose(
@@ -695,7 +731,7 @@ fn finish(
         &request.obligations,
     )
     .map_err(producer_error)?;
-    written(request, Some(mapped), composed, output).map(Some)
+    written(request, Some(mapped), composed, output, cancel, deadline).map(Some)
 }
 
 /// Admit the export's observer before anything is compiled, mapped or
@@ -703,10 +739,20 @@ fn finish(
 fn admitted_observer(
     request: &Request,
     output: Option<&Path>,
+    cancel: &filament_exact::Cancel,
+    deadline: Option<&RouteDeadline<'_>>,
 ) -> Result<std::result::Result<Option<AdmittedObserver>, Box<RunResult>>> {
-    match fsl_export::outcome::admit_observer(request.target, request.observer.as_deref()) {
+    let admitted = fsl_export::outcome::admit_observer_with_cancel(
+        request.target,
+        request.observer.as_deref(),
+        cancel,
+    );
+    super::poll_cancel(cancel)?;
+    match admitted {
         Ok(observer) => Ok(Ok(observer)),
-        Err(refused) => Ok(Err(Box::new(written(request, None, *refused, output)?))),
+        Err(refused) => Ok(Err(Box::new(written(
+            request, None, *refused, output, cancel, deadline,
+        )?))),
     }
 }
 
@@ -718,15 +764,40 @@ fn written(
     mapped: Option<&Mapped>,
     composed: fsl_export::outcome::ComposedOutcome,
     output: Option<&Path>,
+    cancel: &filament_exact::Cancel,
+    deadline: Option<&RouteDeadline<'_>>,
 ) -> Result<RunResult> {
+    if let Some(deadline) = deadline {
+        deadline.poll();
+    }
+    super::poll_cancel(cancel)?;
     let (mut export, category, output_bytes, unsupported_observer, diagnostic) =
         composed.into_parts();
+    let mut file_committed = false;
     if let (Some(Mapped::Assembled { text, .. }), Category::Success) = (mapped, category) {
         if let Some(path) = output {
-            output_file::write_new_file(path, text.as_bytes()).map_err(|cause| match cause {
+            output_file::write_new_file_cancellable(
+                path,
+                text.as_bytes(),
+                cancel,
+                &|| {
+                    if let Some(deadline) = deadline {
+                        deadline.poll_at(DeadlineCheckpoint::FileStaging);
+                    }
+                },
+                &|| {
+                    if let Some(deadline) = deadline {
+                        deadline.commit_at(DeadlineCheckpoint::RunPublication);
+                    }
+                },
+            )
+            .map_err(|cause| match cause {
                 RunCause::Io { path, error } => RunCause::ExportOutput { path, error },
                 other => other,
             })?;
+            file_committed = true;
+        } else {
+            super::poll_cancel(cancel)?;
         }
     }
     if let Some(named) = output_name(request, output) {
@@ -746,13 +817,22 @@ fn written(
         )
         .with_details(details)]);
     }
-    Ok(RunResult {
+    let result = RunResult {
         exit_code: category.exit_code(),
         value: NativeResult::export_document(json!({"export": export})),
         outcome: Some(document),
         requirements: None,
         sources: crate::Sources::default(),
-    })
+    };
+    if !file_committed {
+        // A re-derivation for evidence is intermediate work. Its caller's
+        // original route remains active through evidence settlement.
+        if let Some(deadline) = deadline {
+            deadline.commit_at(DeadlineCheckpoint::RunPublication);
+        }
+        super::poll_cancel(cancel)?;
+    }
+    Ok(result)
 }
 
 /// The cause of an admission refusal of the compiled package: the refusal's
@@ -843,6 +923,8 @@ mod tests {
                 bytes,
                 RunLimits::default(),
                 &RequestOverrides::default(),
+                &filament_exact::Cancel::new(),
+                &|| {},
             )
             .expect_err("the repeated key must be refused");
             assert_eq!(cause.code(), Code::InvalidRequest);
@@ -906,6 +988,8 @@ mod tests {
                 },
                 None,
                 None,
+                &filament_exact::Cancel::new(),
+                &|| {},
             )
             .unwrap()
             .unwrap();

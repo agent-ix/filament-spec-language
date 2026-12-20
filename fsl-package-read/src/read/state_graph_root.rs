@@ -24,7 +24,7 @@ use filament_contract_model::{
 
 use crate::wire_id::{WireGraph, WireIdError};
 use filament_contract_model::CheckedNodeId;
-use filament_exact::{NodeKey, Origin, Role};
+use filament_exact::{Bounds, NodeKey, Stop, StorageBudget};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 
@@ -141,16 +141,47 @@ fn kind_of(node: &CheckedSemanticNodeV2) -> Option<StateGraphKind> {
     }
 }
 
+/// A reading's broken admission invariant, or the caller's stop.
+enum Failure {
+    Fault(InternalFault),
+    Stopped(Stop),
+}
+
+impl From<InternalFault> for Failure {
+    fn from(fault: InternalFault) -> Self {
+        Self::Fault(fault)
+    }
+}
+
+impl From<Stop> for Failure {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+/// A reading split into the caller's stop (outer) and its fault (inner).
+fn split<T>(result: Result<T, Failure>) -> Result<Result<T, InternalFault>, Stop> {
+    match result {
+        Ok(value) => Ok(Ok(value)),
+        Err(Failure::Fault(fault)) => Ok(Err(fault)),
+        Err(Failure::Stopped(stop)) => Err(stop),
+    }
+}
+
 #[implements("FR-621-AC-31")]
 fn reference(
     node: &CheckedSemanticNodeV2,
     name: &str,
     resolve: &impl Fn(&CheckedNodeId) -> Result<NodeKey, WireIdError>,
-) -> Result<Option<NodeKey>, InternalFault> {
+) -> Result<Option<NodeKey>, Failure> {
     match slot(node, name) {
-        Some(Slot::Reference(id)) => resolve(id).map(Some).map_err(|_| BODY_FAULT),
+        Some(Slot::Reference(id)) => match resolve(id) {
+            Ok(key) => Ok(Some(key)),
+            Err(WireIdError::Stopped(stop)) => Err(stop.into()),
+            Err(_) => Err(BODY_FAULT.into()),
+        },
         Some(Slot::Empty) => Ok(None),
-        Some(Slot::Other) | None => Err(BODY_FAULT),
+        Some(Slot::Other) | None => Err(BODY_FAULT.into()),
     }
 }
 
@@ -161,26 +192,19 @@ fn root(
     node: &CheckedSemanticNodeV2,
     id: &NodeKey,
     ordinal: u64,
-) -> Result<StateGraphRoot, InternalFault> {
-    root_reading(node, id, ordinal, &|id| graph.key(id))
-}
-
-#[implements("FR-621-AC-31")]
-fn root_reading(
-    node: &CheckedSemanticNodeV2,
-    id: &NodeKey,
-    ordinal: u64,
-    resolve: &impl Fn(&CheckedNodeId) -> Result<NodeKey, WireIdError>,
-) -> Result<StateGraphRoot, InternalFault> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<StateGraphRoot, Failure> {
     Ok(StateGraphRoot {
         occurrence: OccurrenceKey::new(
             id.clone(),
-            Origin::new(Role::new(CheckedOccurrenceRole::Claim.as_wire()), ordinal),
+            crate::exact::origin(CheckedOccurrenceRole::Claim.as_wire(), ordinal, bounds, storage)?,
         ),
         kind: kind_of(node).ok_or(BODY_FAULT)?,
-        over: reference(node, "over", resolve)?,
-        from: reference(node, "from", resolve)?,
-        target: reference(node, "target", resolve)?.ok_or(BODY_FAULT)?,
+        over: reference(node, "over", &|id| graph.key(id, bounds, storage))?,
+        from: reference(node, "from", &|id| graph.key(id, bounds, storage))?,
+        target: reference(node, "target", &|id| graph.key(id, bounds, storage))?
+            .ok_or(BODY_FAULT)?,
     })
 }
 
@@ -189,88 +213,121 @@ pub(crate) fn emitted_identity(
     graph: &WireGraph,
     holder: usize,
     node: &CheckedSemanticNodeV2,
-) -> Result<Option<fsl_package_base::EmissionIdentity>, InternalFault> {
-    if !is_state_graph(node) {
-        return Ok(None);
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<Option<fsl_package_base::EmissionIdentity>, InternalFault>, Stop> {
+    split((|| {
+        if !is_state_graph(node) {
+            return Ok(None);
+        }
+        if !node
+            .occurrences
+            .iter()
+            .any(|occurrence| occurrence.role == CheckedOccurrenceRole::Claim)
+        {
+            return Ok(None);
+        }
+        graph.keys().get(holder).ok_or(NODE_ID_FAULT)?;
+        let resolve = |id: &CheckedNodeId| graph.key_in_row(holder, id, bounds, storage);
+        kind_of(node).ok_or(BODY_FAULT)?;
+        let over = reference(node, "over", &resolve)?;
+        reference(node, "from", &resolve)?;
+        reference(node, "target", &resolve)?.ok_or(BODY_FAULT)?;
+        Ok(Some(fsl_package_base::internal::emission_identity(
+            fsl_package_base::EmissionIdentityKind::StateGraph,
+            over,
+        )))
+    })())
+}
+
+/// The canonical graph of `package`: a key failure other than a stop is a
+/// broken admission invariant.
+fn graph_of(
+    package: &CheckedPackageV2,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<WireGraph, Failure> {
+    match super::wire_graph(package, bounds, storage) {
+        Ok(graph) => Ok(graph),
+        Err(WireIdError::Stopped(stop)) => Err(stop.into()),
+        Err(_) => Err(NODE_ID_FAULT.into()),
     }
-    if !node
-        .occurrences
-        .iter()
-        .any(|occurrence| occurrence.role == CheckedOccurrenceRole::Claim)
-    {
-        return Ok(None);
-    }
-    graph.keys().get(holder).ok_or(NODE_ID_FAULT)?;
-    let resolve = |id: &CheckedNodeId| graph.key_in_row(holder, id);
-    kind_of(node).ok_or(BODY_FAULT)?;
-    let over = reference(node, "over", &resolve)?;
-    reference(node, "from", &resolve)?;
-    reference(node, "target", &resolve)?.ok_or(BODY_FAULT)?;
-    Ok(Some(fsl_package_base::internal::emission_identity(
-        fsl_package_base::EmissionIdentityKind::StateGraph,
-        over,
-    )))
 }
 
 /// Every declaration of every state-graph claim of `package`: one
 /// [`StateGraphRoot`] per `claim` occurrence, in graph order and then
 /// occurrence order.
-pub fn state_graph_roots(package: &CheckedPackageV2) -> Result<Vec<StateGraphRoot>, InternalFault> {
-    let mut roots = Vec::new();
-    let graph = super::wire_graph(package).map_err(|_| NODE_ID_FAULT)?;
-    for (node, id) in package
-        .resolved_graph()
-        .nodes
-        .iter()
-        .zip(graph.keys())
-        .filter(|(node, _)| is_state_graph(node))
-    {
-        for occurrence in node
-            .occurrences
+///
+/// # Errors
+/// A broken admission invariant (inner); a stop of `bounds` or `storage`
+/// (outer).
+pub fn state_graph_roots(
+    package: &CheckedPackageV2,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<Vec<StateGraphRoot>, InternalFault>, Stop> {
+    split((|| {
+        let mut roots = Vec::new();
+        let graph = graph_of(package, bounds, storage)?;
+        for (node, id) in package
+            .resolved_graph()
+            .nodes
             .iter()
-            .filter(|occurrence| occurrence.role == CheckedOccurrenceRole::Claim)
+            .zip(graph.keys())
+            .filter(|(node, _)| is_state_graph(node))
         {
-            roots.push(root(&graph, node, id, occurrence.ordinal)?);
+            for occurrence in node
+                .occurrences
+                .iter()
+                .filter(|occurrence| occurrence.role == CheckedOccurrenceRole::Claim)
+            {
+                roots.push(root(&graph, node, id, occurrence.ordinal, bounds, storage)?);
+            }
         }
-    }
-    Ok(roots)
+        Ok(roots)
+    })())
 }
 
 /// Resolve the state-graph claim `triple` in `package`: the declaration it
 /// names, or [`ClauseRootUnresolved`] at `triple` when it names no `claim`
 /// occurrence of a `claim`/`state_graph` node of the package (FR-410
 /// "Behavior"). A body the reader admitted but this reading cannot follow is
-/// an [`InternalFault`] in the outer `Result`.
+/// an [`InternalFault`] in the middle `Result`; a stop of `bounds` or
+/// `storage` is the outer one.
 pub fn resolve_state_graph_root(
     package: &CheckedPackageV2,
     triple: &OccurrenceKey,
-) -> Result<Result<StateGraphRoot, ClauseRootUnresolved>, InternalFault> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<Result<StateGraphRoot, ClauseRootUnresolved>, InternalFault>, Stop> {
     let unresolved = || ClauseRootUnresolved {
         root: triple.clone(),
     };
-    let graph = super::wire_graph(package).map_err(|_| NODE_ID_FAULT)?;
-    let Some(node) = graph
-        .index_of(triple.node())
-        .and_then(|at| {
-            package
-                .resolved_graph()
-                .nodes
-                .get(usize::try_from(at).ok()?)
-        })
-        .filter(|node| is_state_graph(node))
-    else {
-        return Ok(Err(unresolved()));
-    };
-    if CheckedOccurrenceRole::from_wire(triple.origin().role().as_str())
-        != Some(CheckedOccurrenceRole::Claim)
-    {
-        return Ok(Err(unresolved()));
-    }
-    let Some(occurrence) = node.occurrences.iter().find(|occurrence| {
-        occurrence.role == CheckedOccurrenceRole::Claim
-            && occurrence.ordinal == triple.origin().ordinal()
-    }) else {
-        return Ok(Err(unresolved()));
-    };
-    root(&graph, node, triple.node(), occurrence.ordinal).map(Ok)
+    split((|| {
+        let graph = graph_of(package, bounds, storage)?;
+        let Some(node) = graph
+            .index_of(triple.node())
+            .and_then(|at| {
+                package
+                    .resolved_graph()
+                    .nodes
+                    .get(usize::try_from(at).ok()?)
+            })
+            .filter(|node| is_state_graph(node))
+        else {
+            return Ok(Err(unresolved()));
+        };
+        if CheckedOccurrenceRole::from_wire(triple.origin().role().as_str())
+            != Some(CheckedOccurrenceRole::Claim)
+        {
+            return Ok(Err(unresolved()));
+        }
+        let Some(occurrence) = node.occurrences.iter().find(|occurrence| {
+            occurrence.role == CheckedOccurrenceRole::Claim
+                && occurrence.ordinal == triple.origin().ordinal()
+        }) else {
+            return Ok(Err(unresolved()));
+        };
+        root(&graph, node, triple.node(), occurrence.ordinal, bounds, storage).map(Ok)
+    })())
 }

@@ -15,17 +15,19 @@ fn limits() -> ProbabilityDocumentLimits {
         states: 100,
         edges: 100,
         scalar_bits: 128,
-        accounting: crate::AccountingLimits::default().0,
+        state_edge_visits: 10_000_000,
     }
 }
 
 fn key(tag: u8) -> ProbabilityProductKey {
     const MODEL: &[u8] = br#"{"bounds":[],"control":[],"memory":[],"observations":[],"queues":[],"roles":[],"semantic":[],"type":"simulation-state"}"#;
     let cancel = Cancel::new();
-    let mut meter = filament_exact::Meter::new(limits().accounting);
+    let own_bounds = ProbabilityBounds::new(&limits(), &Cancel::new());
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
     let mut storage = 0;
     let mut admission =
-        ProbabilityKeyAdmission::new(&mut meter, &mut storage, limits().storage_bytes, &cancel);
+        ProbabilityKeyAdmission::new(meter, &mut storage, limits().storage_bytes, &cancel);
     measure_probability_product_key(
         None,
         MODEL,

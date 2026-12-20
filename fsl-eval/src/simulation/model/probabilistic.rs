@@ -18,13 +18,14 @@
 //! one (PM-6).
 
 use filament_checked::model::probabilistic::CheckedReward;
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use filament_checked::model::probabilistic::CheckedProbabilisticModel;
 use filament_checked::model::task::Workload;
 use filament_exact::{
-    EffectiveId, Identifier, Integer, ObjectReference, Outcome, Quantity, Rational, Value,
-    ValueType,
+    Bounds, EffectiveId, Identifier, Integer, ObjectReference, Outcome, Quantity, Rational, Stop,
+    StorageBudget, Value, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -38,17 +39,19 @@ use super::domain::{Domain, Odometer};
 use super::encode::{canonical_json, value_enc, values_equal, Typing};
 use super::frames::{identity_bytes, text_of};
 use super::input::PackageRewards;
-use super::walk::{exhausted, expand_enabled, stop};
+use super::walk::{expand_enabled, stop, stopped};
 use super::{refused, ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
-use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
+use crate::context::EvalContext;
+use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::StateKey;
+use crate::temporal::Numbers;
 use crate::value::ProjectedReward;
 
 mod refusal_keys;
 
 /// A transition identity without its random arguments (ADR-024 PM-2): the
 /// operation, the receiver and the non-random arguments.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ScheduledIdentity {
     /// The operation's declaration identity text, as
     /// [`ModelTransition::operation`] carries it.
@@ -68,7 +71,7 @@ impl PartialEq for ScheduledIdentity {
 }
 
 /// One scheduled identity enabled at a state, with its draws (FR-187).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Action {
     /// The scheduled identity.
     pub identity: ScheduledIdentity,
@@ -79,7 +82,7 @@ pub struct Action {
 }
 
 /// One vector of a scheduled identity's random arguments (FR-187).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Draw {
     /// The complete operation identity, with every argument in declared order,
     /// retained even when this draw has no successor.
@@ -115,7 +118,7 @@ pub enum TransitionId {
 
 /// One transition of a state under a workload, with its exact step
 /// probability (FR-187, ADR-024 PM-3).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct WeightedStep {
     /// The transition.
     pub transition: TransitionId,
@@ -138,7 +141,7 @@ pub struct WeightedStep {
 /// A scheduled identity and drawn vector with no post-state, or with
 /// several under a workload: the subject is not a Markov chain at the state
 /// (ADR-024 PM-3).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct NotMarkov {
     /// The state's canonical key.
     pub state: StateKey,
@@ -187,7 +190,7 @@ pub struct UndecidedSuccessor {
 
 /// Why [`ModelSystem::weighted_steps`] gives a state no step probabilities
 /// (FR-187).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub enum Unsteppable {
     /// A scheduled identity and drawn vector has no post-state or several.
     NotMarkov(Box<NotMarkov>),
@@ -231,7 +234,7 @@ pub fn same_rewards(left: &[(Identifier, Value)], right: &[(Identifier, Value)])
 /// quantities share a unit) numerically; enum members by their canonical
 /// rank; every other value by its typed canonical form's bytes. Values of
 /// one type always have keys of one variant.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Debug)]
 pub(crate) enum OrderKey {
     Boolean(bool),
     Number(Rational),
@@ -239,84 +242,211 @@ pub(crate) enum OrderKey {
     Bytes(Vec<u8>),
 }
 
-/// `value`'s [`OrderKey`].
+impl OrderKey {
+    const fn variant(&self) -> u8 {
+        match self {
+            Self::Boolean(_) => 0,
+            Self::Number(_) => 1,
+            Self::Rank(_) => 2,
+            Self::Bytes(_) => 3,
+        }
+    }
+
+    /// The order of `self` and `other`: by variant, then by value, numbers
+    /// compared under `numbers`' bounds.
+    fn compare(&self, other: &Self, numbers: &Numbers<'_>) -> Result<Ordering, Stop> {
+        Ok(match (self, other) {
+            (Self::Boolean(left), Self::Boolean(right)) => left.cmp(right),
+            (Self::Number(left), Self::Number(right)) => numbers.order(left, right)?,
+            (Self::Rank(left), Self::Rank(right)) => left.cmp(right),
+            (Self::Bytes(left), Self::Bytes(right)) => left.cmp(right),
+            _ => self.variant().cmp(&other.variant()),
+        })
+    }
+}
+
+/// The lexicographic order of two key vectors, the first key most significant.
+fn compare_keys(
+    left: &[OrderKey],
+    right: &[OrderKey],
+    numbers: &Numbers<'_>,
+) -> Result<Ordering, Stop> {
+    for (left, right) in left.iter().zip(right) {
+        let order = left.compare(right, numbers)?;
+        if !order.is_eq() {
+            return Ok(order);
+        }
+    }
+    Ok(left.len().cmp(&right.len()))
+}
+
+/// `value`'s [`OrderKey`], built under the bounds and builder storage of
+/// `ctx`.
 ///
 /// # Errors
 ///
+/// The kernel stop of a numeric key or of the canonical bytes;
 /// `runtime_invariant`/`established-invariant-broken` when a value ordered
 /// by its bytes has no typed canonical form.
-pub(crate) fn order_key(value: &Value, typing: Typing<'_>) -> Result<OrderKey, ExpansionStop> {
+pub(crate) fn order_key(
+    value: &Value,
+    typing: Typing<'_>,
+    ctx: &EvalContext<'_>,
+) -> Result<OrderKey, ExpansionStop> {
+    let numbers = Numbers::of(ctx);
     Ok(match value {
         Value::Boolean(flag) => OrderKey::Boolean(*flag),
-        Value::Integer(integer) => OrderKey::Number(Rational::from_integer(integer.clone())),
-        Value::Rational(rational) => OrderKey::Number(rational.clone()),
-        Value::Decimal(decimal) => OrderKey::Number(decimal.normalized().to_rational()),
-        Value::Quantity(quantity) => OrderKey::Number(quantity.magnitude().clone()),
+        Value::Integer(integer) => OrderKey::Number(numbers.rational(integer).map_err(stopped)?),
+        Value::Rational(rational) => OrderKey::Number(numbers.copy(rational).map_err(stopped)?),
+        Value::Decimal(decimal) => OrderKey::Number(
+            decimal
+                .representation()
+                .to_rational(ctx.bounds(), ctx.builder())
+                .map_err(stopped)?,
+        ),
+        Value::Quantity(quantity) => {
+            OrderKey::Number(numbers.copy(quantity.magnitude()).map_err(stopped)?)
+        }
         Value::Enum(member) => OrderKey::Rank(member.rank()),
         _ => OrderKey::Bytes(
-            filament_canonical::to_vec(
-                &value_enc(value, typing),
-                filament_canonical::Limits::new(u64::MAX),
-            )
-            .map_err(|_| stop(BROKEN))?,
+            super::encode::bounded::value_bytes(value, typing, super::identity_limits(), ctx)
+                .map_err(key_stop)?,
         ),
     })
 }
 
-/// `items` sorted by `key`, every key computed first so the sort compares
-/// total, infallible keys.
-pub(crate) fn sorted_by_key<T, K: Ord>(
+/// The expansion stop of a key refusal: a kernel stop stays the stop.
+fn key_stop(error: super::ModelKeyError) -> ExpansionStop {
+    match error {
+        super::ModelKeyError::Stopped(kernel) => stopped(kernel),
+        super::ModelKeyError::Encoding(
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+        ) => ExpansionStop::allocation(requested),
+        _ => stop(BROKEN),
+    }
+}
+
+/// `keyed` sorted by its keys under `compare`.
+fn sort_keyed<K, T>(
+    keyed: &mut [(K, T)],
+    compare: impl Fn(&K, &K) -> Result<Ordering, Stop>,
+) -> Result<(), ExpansionStop> {
+    fsl_eval_kernel::try_sort_by(keyed, |left, right| compare(&left.0, &right.0)).map_err(stopped)
+}
+
+/// `items` sorted by `key`, every key computed first and compared under the
+/// bounds and builder storage of `ctx`.
+pub(crate) fn sorted_by_key<T>(
     items: Vec<T>,
-    key: impl Fn(&T) -> Result<K, ExpansionStop>,
+    key: impl Fn(&T) -> Result<OrderKey, ExpansionStop>,
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<T>, ExpansionStop> {
+    let numbers = Numbers::of(ctx);
     let mut keyed = items
         .into_iter()
         .map(|item| key(&item).map(|key| (key, item)))
         .collect::<Result<Vec<_>, _>>()?;
-    keyed.sort_by(|left, right| left.0.cmp(&right.0));
+    sort_keyed(&mut keyed, |left, right| left.compare(right, &numbers))?;
     Ok(keyed.into_iter().map(|(_, item)| item).collect())
 }
 
-/// One value of a random parameter's support, in declared order.
-pub(crate) struct SupportItem {
+/// One value of a random parameter's support, in declared order, borrowed
+/// from the checked declarations.
+pub(crate) struct SupportItem<'a> {
     /// The value.
-    pub(crate) value: Value,
+    pub(crate) value: &'a Value,
     /// Its declared weight.
-    pub(crate) weight: Rational,
+    pub(crate) weight: &'a Rational,
     /// Its PM-1 probability.
-    pub(crate) probability: Rational,
+    pub(crate) probability: &'a Rational,
 }
 
 /// A random parameter of an operation: its position among the operation's
 /// parameters and its support.
-pub(crate) struct RandomSupport {
+pub(crate) struct RandomSupport<'a> {
     /// The parameter's 0-based position.
     pub(crate) position: usize,
     /// Its support, in declared order.
-    pub(crate) items: Vec<SupportItem>,
+    pub(crate) items: Vec<SupportItem<'a>>,
 }
 
-impl RandomSupport {
-    /// The support's values, in declared order.
-    pub(super) fn values(&self) -> Vec<Value> {
-        self.items.iter().map(|item| item.value.clone()).collect()
+impl RandomSupport<'_> {
+    /// Bounded copies of the support's values, in declared order.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of a copy under the bounds and builder storage of
+    /// `ctx`.
+    pub(super) fn values(&self, ctx: &EvalContext<'_>) -> Result<Vec<Value>, Stop> {
+        let mut values = Vec::new();
+        values
+            .try_reserve_exact(self.items.len())
+            .map_err(|_| allocation::<Value>(self.items.len()))?;
+        for item in &self.items {
+            values.push(item.value.checked_copy(ctx.bounds(), ctx.builder())?);
+        }
+        Ok(values)
     }
 
     /// The probability of `value`, a value of the support.
     fn probability(&self, value: &Value) -> Option<&Rational> {
         self.items
             .iter()
-            .find(|item| same_value(&item.value, value))
-            .map(|item| &item.probability)
+            .find(|item| same_value(item.value, value))
+            .map(|item| item.probability)
     }
 }
 
-/// What [`ModelSystem`] reads from FR-185's checked declarations.
+/// The physical stop of a refused buffer of `count` items of `T`.
+fn allocation<T>(count: usize) -> Stop {
+    Stop::Physical(filament_exact::PhysicalStop::Allocation {
+        requested_bytes: count.saturating_mul(size_of::<T>()),
+    })
+}
+
+/// Bounded copies of `values` under the bounds and builder storage of `ctx`,
+/// their buffer admitted by `key_policy` when there is one.
+fn copied_values(
+    values: &[Value],
+    key_policy: Option<&dyn super::key_budget::KeyPolicy>,
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<Value>, ExpansionStop> {
+    let mut copies = Vec::new();
+    super::key_budget::reserve(key_policy, &mut copies, values.len())?;
+    for value in values {
+        copies.push(
+            value
+                .checked_copy(ctx.bounds(), ctx.builder())
+                .map_err(stopped)?,
+        );
+    }
+    Ok(copies)
+}
+
+/// A bounded copy of `scheduled` under the bounds and builder storage of
+/// `ctx`.
+fn copied_identity(
+    scheduled: &ScheduledIdentity,
+    key_policy: Option<&dyn super::key_budget::KeyPolicy>,
+    ctx: &EvalContext<'_>,
+) -> Result<ScheduledIdentity, ExpansionStop> {
+    if let Some(policy) = key_policy {
+        policy.admit(scheduled.operation.len())?;
+    }
+    Ok(ScheduledIdentity {
+        operation: scheduled.operation.clone(),
+        receiver: scheduled.receiver.clone(),
+        arguments: copied_values(&scheduled.arguments, key_policy, ctx)?,
+    })
+}
+
+/// What [`ModelSystem`] reads from FR-185's checked declarations: the random
+/// supports are borrowed from them, the reward zeros built once.
 #[derive(Default)]
-pub(super) struct Tables {
+pub(super) struct Tables<'a> {
     /// Each operation's random parameters, by (declaring type, name), in
     /// ascending position.
-    random: BTreeMap<(EffectiveId, String), Vec<RandomSupport>>,
+    random: BTreeMap<(EffectiveId, String), Vec<RandomSupport<'a>>>,
     /// Every reward name of the model, ascending, with the zero of its type
     /// (the type of its first declaration).
     names: Vec<(Identifier, Value)>,
@@ -324,14 +454,17 @@ pub(super) struct Tables {
     rewards: Vec<RewardSlot>,
 }
 
-impl Tables {
-    /// The tables of `model`.
+impl<'a> Tables<'a> {
+    /// The tables of `model`, the reward names and zeros built under
+    /// `bounds` and `storage`.
     pub(super) fn of(
-        model: &CheckedProbabilisticModel,
+        model: &'a CheckedProbabilisticModel,
         source_model: Option<&filament_checked::model::probabilistic::CheckedProbabilisticModel>,
         read_rewards: Option<&PackageRewards>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, AdmissionFailure> {
-        let mut random: BTreeMap<(EffectiveId, String), Vec<RandomSupport>> = BTreeMap::new();
+        let mut random: BTreeMap<(EffectiveId, String), Vec<RandomSupport<'a>>> = BTreeMap::new();
         for parameter in model.random_parameters() {
             let operation = parameter.operation();
             random
@@ -343,9 +476,9 @@ impl Tables {
                         .support()
                         .iter()
                         .map(|value| SupportItem {
-                            value: value.value().0.clone(),
-                            weight: value.weight().clone(),
-                            probability: value.probability().clone(),
+                            value: &value.value().0,
+                            weight: value.weight(),
+                            probability: value.probability(),
                         })
                         .collect(),
                 });
@@ -367,16 +500,21 @@ impl Tables {
                 let value_type = reward
                     .value_type()
                     .ok_or_else(|| super::fault("reward-type"))?;
-                let zero = zero_of(value_type).ok_or_else(|| super::fault("reward-type"))?;
+                let zero = zero_of(value_type, bounds, storage)
+                    .map_err(AdmissionFailure::Stopped)?
+                    .ok_or_else(|| super::fault("reward-type"))?;
                 names.insert(reward.name().to_owned(), zero);
             }
         }
         let names = names
             .into_iter()
             .map(|(name, zero)| {
-                Identifier::new(name)
+                Identifier::construct(name, bounds, storage)
                     .map(|name| (name, zero))
-                    .map_err(|_| super::fault("reward-name"))
+                    .map_err(|stop| match stop {
+                        Stop::Semantic(_) => super::fault("reward-name"),
+                        stop => AdmissionFailure::Stopped(stop),
+                    })
             })
             .collect::<Result<_, _>>()?;
         Ok(Self {
@@ -393,14 +531,14 @@ impl Tables {
         declaring: EffectiveId,
         name: &str,
         position: usize,
-    ) -> Option<&RandomSupport> {
+    ) -> Option<&RandomSupport<'a>> {
         self.random_of(declaring, name)
             .iter()
             .find(|support| support.position == position)
     }
 
     /// Every random parameter of the operation, in ascending position.
-    pub(crate) fn random_of(&self, declaring: EffectiveId, name: &str) -> &[RandomSupport] {
+    pub(crate) fn random_of(&self, declaring: EffectiveId, name: &str) -> &[RandomSupport<'a>] {
         self.random
             .get(&(declaring, name.to_owned()))
             .map_or(&[], Vec::as_slice)
@@ -530,22 +668,30 @@ impl<'m> DeclaredReward<'m> {
 
 /// The zero of a reward type: `0` of an integer type, `0` of a quantity's
 /// unit.
-fn zero_of(value_type: &ValueType) -> Option<Value> {
-    match value_type {
+fn zero_of(
+    value_type: &ValueType,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<Value>, Stop> {
+    Ok(match value_type {
         ValueType::Integer | ValueType::Int(_) => Some(Value::Integer(Integer::zero())),
         ValueType::Quantity(unit) => Some(Value::Quantity(Quantity::new(
-            Rational::from_integer(Integer::zero()),
+            Numbers::under(bounds, storage).zero()?,
             unit.clone(),
         ))),
         _ => None,
-    }
+    })
 }
 
 /// `value` as a record field renders it: an integer in decimal, a Boolean
 /// as `true` or `false`, anything else by its typed canonical text.
-fn rendered_value(value: &Value, typing: Typing<'_>) -> Result<String, ExpansionStop> {
+fn rendered_value(
+    value: &Value,
+    typing: Typing<'_>,
+    ctx: &EvalContext<'_>,
+) -> Result<String, ExpansionStop> {
     match value {
-        Value::Integer(integer) => Ok(integer.to_string()),
+        Value::Integer(integer) => Numbers::of(ctx).decimal(integer).map_err(stopped),
         Value::Boolean(flag) => Ok(flag.to_string()),
         _ => text_of(value, typing),
     }
@@ -566,43 +712,35 @@ impl ModelSystem<'_> {
     /// caller. Arc-backed value graphs remain shared as in ordinary Clone.
     ///
     /// # Errors
-    /// The caller's original storage, work, integer or cancellation denial.
+    /// The caller's original storage, value-limit or cancellation stop.
     #[implements("FR-196-AC-28", "FR-204-AC-45")]
     pub fn clone_scheduled_identity_with_budget(
         &self,
         scheduled: &ScheduledIdentity,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn super::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &EvalContext<'_>,
     ) -> Result<ScheduledIdentity, super::ModelKeyError> {
-        use super::key_budget::KeyPolicy;
-        let scope = super::key_budget::KeyScope {
+        clone_scheduled_identity_in(scheduled, identity, ctx)
+    }
+
+    /// [`Self::clone_scheduled_identity_with_budget`] under the caller's
+    /// bounds and a handle on its builder storage, for a caller whose context
+    /// is lent to a running walk.
+    ///
+    /// # Errors
+    /// The caller's original storage, value-limit or cancellation stop.
+    pub fn clone_scheduled_identity_within(
+        &self,
+        scheduled: &ScheduledIdentity,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<ScheduledIdentity, super::ModelKeyError> {
+        clone_scheduled_identity_in(
+            scheduled,
             identity,
-            budget: std::cell::RefCell::new(budget),
-            cancel,
-            refused: std::cell::RefCell::new(None),
-        };
-        let result = (|| {
-            scope.work(
-                u64::try_from(scheduled.operation.len())
-                    .unwrap_or(u64::MAX)
-                    .saturating_add(u64::try_from(scheduled.arguments.len()).unwrap_or(u64::MAX))
-                    .saturating_add(1),
-            )?;
-            let bytes = scheduled
-                .arguments
-                .len()
-                .checked_mul(std::mem::size_of::<Value>())
-                .ok_or_else(|| scope.fail(super::ModelKeyError::SizeOverflow))?;
-            scope.admit(scheduled.operation.len())?;
-            scope.admit(bytes)?;
-            super::key_budget::admit_reference_clone(&scheduled.receiver, Some(&scope))?;
-            for value in &scheduled.arguments {
-                super::key_budget::admit_value_clone(value, Some(&scope))?;
-            }
-            Ok(scheduled.clone())
-        })();
-        scope.finish_key(result)
+            &super::key_budget::KeyBounds::new(bounds, storage),
+        )
     }
 
     /// The checked declarations this system reads.
@@ -632,7 +770,7 @@ impl ModelSystem<'_> {
 
     /// The random parameters of the operation whose identity text is `text`,
     /// in ascending position.
-    pub(crate) fn random_of_text(&self, text: &str) -> &[RandomSupport] {
+    pub(crate) fn random_of_text(&self, text: &str) -> &[RandomSupport<'_>] {
         match self.operation_of_text(text) {
             Some((declaring, name)) => self.probabilistic.random_of(declaring, name),
             None => &[],
@@ -661,12 +799,11 @@ impl ModelSystem<'_> {
         text: &str,
         position: usize,
         value: &Value,
-    ) -> Option<Rational> {
+    ) -> Option<&Rational> {
         self.random_of_text(text)
             .iter()
             .find(|support| support.position == position)?
             .probability(value)
-            .cloned()
     }
 
     /// `value` in FR-181 typed canonical form under this system's
@@ -721,22 +858,16 @@ impl ModelSystem<'_> {
         actual: &ModelTransition,
         random: &[Value],
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn super::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<u8>, super::ModelKeyError> {
         use super::key_budget::KeyPolicy;
         use super::ModelKeyError;
         let supports = {
-            let scope = super::key_budget::KeyScope {
-                identity,
-                budget: std::cell::RefCell::new(&mut *budget),
-                cancel,
-                refused: std::cell::RefCell::new(None),
-            };
+            let scope = super::key_budget::KeyScope::new(identity, ctx);
             let result = (|| {
                 let mut selected = None;
                 for application in self.applications.values().flatten() {
-                    scope.work(1)?;
+                    scope.poll()?;
                     if scope
                         .compare(application.text.as_bytes(), actual.operation().as_bytes())?
                         .is_eq()
@@ -750,7 +881,7 @@ impl ModelSystem<'_> {
                 })?;
                 let mut supports = &[][..];
                 for ((declaring, name), values) in &self.probabilistic.random {
-                    scope.work(1)?;
+                    scope.poll()?;
                     if Self::operation_declaration_order(
                         declaring,
                         name,
@@ -772,7 +903,7 @@ impl ModelSystem<'_> {
                 // These are DATA argument positions. Native timed invocation
                 // documents append Clock selectors after the data prefix.
                 for support in supports {
-                    scope.work(1)?;
+                    scope.poll()?;
                     if support.position >= application.declaration.parameters().len() {
                         return Err(scope.fail(ModelKeyError::Unsupported(
                             "original random data parameter position",
@@ -789,8 +920,7 @@ impl ModelSystem<'_> {
             random,
             self.typing(),
             identity,
-            budget,
-            cancel,
+            ctx,
         )
     }
 
@@ -822,57 +952,55 @@ impl ModelSystem<'_> {
     }
 
     /// The reward `reward` evaluated on `arguments`.
-    fn reward_value_with_cancel(
+    fn reward_value(
         &self,
         reward: DeclaredReward<'_>,
         arguments: Vec<Value>,
-        cancel: Option<&filament_exact::Cancel>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Value, ExpansionStop> {
-        self.reward_read_with_cancel(reward, arguments, cancel)
+        self.reward_read(reward, arguments, ctx)
             .map_err(|failure| match failure {
                 super::ProbabilityAdmissionFailure::NativeConstruction(stop) => stop,
-                super::ProbabilityAdmissionFailure::Evaluation(incomplete) => {
-                    exhausted(ExpansionLimit::EvaluationMeter(incomplete.limit_kind))
+                super::ProbabilityAdmissionFailure::Evaluation(stop) => stopped(stop),
+                super::ProbabilityAdmissionFailure::Admission(AdmissionFailure::Stopped(stop)) => {
+                    stopped(stop)
                 }
                 super::ProbabilityAdmissionFailure::Admission(_) => stop(BROKEN),
             })
     }
 
-    fn reward_read_with_cancel(
+    fn reward_read(
         &self,
         reward: DeclaredReward<'_>,
         arguments: Vec<Value>,
-        cancel: Option<&filament_exact::Cancel>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Value, super::ProbabilityAdmissionFailure> {
-        let mut meter = self.evaluation_meter();
-        if let Some(cancel) = cancel {
-            meter = meter.with_cancel(cancel.clone());
-        }
         let evaluation = match reward {
-            DeclaredReward::Source(reward) => self
-                .evaluator()
-                .evaluate_reward(reward, arguments, &mut meter),
+            DeclaredReward::Source(reward) => {
+                self.evaluator().evaluate_reward(reward, arguments, ctx)
+            }
             DeclaredReward::Read {
                 projected, index, ..
             } => projected
                 .reward(index)
                 .ok_or(InternalFault::new("FR-187", "reward-is-projected"))
-                .and_then(|reward| reward.evaluate(projected.world(), arguments, &mut meter)),
+                .and_then(|reward| reward.evaluate(projected.world(), arguments, ctx)),
         }
         .map_err(|_| super::fault("reward-evaluation"))?;
-        if let filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(value)) =
-            &evaluation.outcome
-        {
-            return Ok(value.clone());
-        }
-        match verdict(evaluation.outcome, evaluation.location.as_ref()) {
+        let outcome = match evaluation.outcome {
+            filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(value)) => {
+                return Ok(value);
+            }
+            outcome => outcome,
+        };
+        match verdict(outcome, evaluation.location.as_ref()) {
             ClauseEvaluationVerdict::Undecided(ClauseOutcome::Allocation { requested, .. }) => {
                 Err(super::ProbabilityAdmissionFailure::NativeConstruction(
                     ExpansionStop::allocation(requested),
                 ))
             }
-            ClauseEvaluationVerdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => {
-                Err(super::ProbabilityAdmissionFailure::Evaluation(incomplete))
+            ClauseEvaluationVerdict::Undecided(ClauseOutcome::KernelStopped(stop)) => {
+                Err(super::ProbabilityAdmissionFailure::Evaluation(stop))
             }
             _ => Err(super::fault("reward-evaluation").into()),
         }
@@ -886,56 +1014,98 @@ impl ModelSystem<'_> {
         declaring: EffectiveId,
         name: &str,
         arguments: &[(String, Value)],
-        cancel: Option<&filament_exact::Cancel>,
+        key_policy: Option<&dyn super::key_budget::KeyPolicy>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<(Identifier, Value)>, ExpansionStop> {
-        self.probabilistic
-            .names
-            .iter()
-            .map(|(reward_name, zero)| {
-                let declared = self.declared_rewards().find(|reward| {
-                    reward.operation_declaring() == declaring
-                        && reward.operation_name() == name
-                        && reward.name() == reward_name.as_str()
-                });
-                let value = match declared {
-                    Some(reward) => self.reward_value_with_cancel(
-                        reward,
-                        arguments.iter().map(|(_, value)| value.clone()).collect(),
-                        cancel,
-                    )?,
-                    None => zero.clone(),
-                };
-                Ok((reward_name.clone(), value))
-            })
-            .collect()
+        let mut rewards = Vec::new();
+        super::key_budget::reserve(key_policy, &mut rewards, self.probabilistic.names.len())?;
+        for (reward_name, zero) in &self.probabilistic.names {
+            let declared = self.declared_rewards().find(|reward| {
+                reward.operation_declaring() == declaring
+                    && reward.operation_name() == name
+                    && reward.name() == reward_name.as_str()
+            });
+            let value = match declared {
+                Some(reward) => {
+                    let mut copies = Vec::new();
+                    super::key_budget::reserve(key_policy, &mut copies, arguments.len())?;
+                    for (_, value) in arguments {
+                        copies.push(
+                            value
+                                .checked_copy(ctx.bounds(), ctx.builder())
+                                .map_err(stopped)?,
+                        );
+                    }
+                    self.reward_value(reward, copies, &mut *ctx)?
+                }
+                None => zero
+                    .checked_copy(ctx.bounds(), ctx.builder())
+                    .map_err(stopped)?,
+            };
+            rewards.push((reward_name.clone(), value));
+        }
+        Ok(rewards)
     }
 
     /// The rewards among `rewards` that the operation whose identity text is
-    /// `operation` declares, in their order: a sampled step's rewards (FSpec
-    /// FR-410 "Sampled witness", FR-405).
+    /// `operation` declares, in their order, copied under the bounds and
+    /// builder storage of `ctx`: a sampled step's rewards (FSpec FR-410
+    /// "Sampled witness", FR-405).
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of a copy.
     #[implements("FSpec-FR-410-AC-15")]
     pub(crate) fn declared_rewards_of(
         &self,
         operation: &str,
         rewards: &[(Identifier, Value)],
-    ) -> Vec<(Identifier, Value)> {
-        rewards
-            .iter()
-            .filter(|(name, _)| {
-                self.declared_rewards().any(|reward| {
-                    reward.name() == name.as_str()
-                        && self
-                            .operation_text(reward.operation_declaring(), reward.operation_name())
-                            == Some(operation)
-                })
-            })
-            .cloned()
-            .collect()
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<(Identifier, Value)>, Stop> {
+        let mut declared = Vec::new();
+        for (name, value) in rewards {
+            ctx.bounds().poll()?;
+            if self.declared_rewards().any(|reward| {
+                reward.name() == name.as_str()
+                    && self.operation_text(reward.operation_declaring(), reward.operation_name())
+                        == Some(operation)
+            }) {
+                declared
+                    .try_reserve(1)
+                    .map_err(|_| allocation::<(Identifier, Value)>(declared.len() + 1))?;
+                declared.push((
+                    name.clone(),
+                    value.checked_copy(ctx.bounds(), ctx.builder())?,
+                ));
+            }
+        }
+        Ok(declared)
     }
 
-    /// Every reward of the model at 0: the stutter step's rewards.
-    pub fn zero_rewards(&self) -> Vec<(Identifier, Value)> {
-        self.probabilistic.names.clone()
+    /// Whether the model declares any reward.
+    pub(crate) fn has_rewards(&self) -> bool {
+        !self.probabilistic.names.is_empty()
+    }
+
+    /// Every reward of the model at 0, copied under the bounds and builder
+    /// storage of `ctx`: the stutter step's rewards.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of a copy.
+    pub fn zero_rewards(&self, ctx: &EvalContext<'_>) -> Result<Vec<(Identifier, Value)>, Stop> {
+        let names = &self.probabilistic.names;
+        let mut zeros = Vec::new();
+        zeros
+            .try_reserve_exact(names.len())
+            .map_err(|_| allocation::<(Identifier, Value)>(names.len()))?;
+        for (name, zero) in names {
+            zeros.push((
+                name.clone(),
+                zero.checked_copy(ctx.bounds(), ctx.builder())?,
+            ));
+        }
+        Ok(zeros)
     }
 
     /// FR-187 admission: every reward evaluated on every argument vector of
@@ -947,62 +1117,84 @@ impl ModelSystem<'_> {
     /// or of an object type (a reward reads no state, so no object), leaves
     /// its reward unchecked. The vectors count against the expansion's
     /// candidate bound.
-    pub(super) fn check_rewards_with_cancel(
-        &self,
-        cancel: Option<&filament_exact::Cancel>,
-    ) -> Result<(), AdmissionFailure> {
-        self.check_rewards_metered(cancel)
+    pub(super) fn check_rewards(&self, ctx: &mut EvalContext<'_>) -> Result<(), AdmissionFailure> {
+        self.check_rewards_stopping(ctx)
             .map_err(|failure| match failure {
                 super::ProbabilityAdmissionFailure::NativeConstruction(stop) => {
-                    match stop.allocation_record() {
-                        Some(record) => AdmissionFailure::Incomplete(Box::new(record)),
-                        None => super::fault("ordinary-native-construction-fault"),
+                    match stop.into_kernel_stop() {
+                        Ok(kernel) => AdmissionFailure::Stopped(kernel),
+                        Err(stop) => match stop.allocation_record() {
+                            Some(record) => AdmissionFailure::Incomplete(Box::new(record)),
+                            None => super::fault("ordinary-native-construction-fault"),
+                        },
                     }
                 }
                 super::ProbabilityAdmissionFailure::Admission(failure) => failure,
-                super::ProbabilityAdmissionFailure::Evaluation(_) => {
-                    AdmissionFailure::Incomplete(Box::new(super::record(
-                        Code::ResourceExhausted,
-                        "insufficient-next-charge",
-                        &[("limit", "evaluation_meter".to_owned())],
-                    )))
+                super::ProbabilityAdmissionFailure::Evaluation(stop) => {
+                    stop_admission_failure(&stop)
                 }
             })
     }
 
-    /// Check the same rewards while preserving the owner's original scalar
-    /// stop for the probability constructor's existing engine settlement.
-    /// Check the rewards while retaining an owner's original scalar stop.
-    pub(super) fn check_rewards_metered(
+    /// Check the rewards while retaining the kernel stop that interrupted an
+    /// evaluation, for the probability constructor's engine settlement.
+    pub(super) fn check_rewards_stopping(
         &self,
-        cancel: Option<&filament_exact::Cancel>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), super::ProbabilityAdmissionFailure> {
+        let construction = |error| {
+            super::ProbabilityAdmissionFailure::NativeConstruction(
+                super::clock_domain::construction_stop(error),
+            )
+        };
         let mut budget = 0u64;
         for reward in self.declared_rewards() {
-            let domains: Option<Vec<Domain>> = reward
-                .parameters()
-                .iter()
-                .enumerate()
-                .map(|(position, (_, value_type))| {
-                    match self.probabilistic.support(
-                        reward.operation_declaring(),
-                        reward.operation_name(),
-                        position,
-                    ) {
-                        Some(support) => Some(Domain::Listed(support.values())),
-                        // A reward reads no state, so a Clock reference (a place of an
-                        // object) has no domain here and leaves its reward unchecked.
-                        None if !super::domain::clock_reference_paths(value_type, self.types)
-                            .is_empty() =>
-                        {
-                            None
-                        }
-                        None => Domain::of(value_type, &[], self.types, &self.record_orders),
+            let mut domains = Vec::new();
+            let mut finite = true;
+            for (position, (_, value_type)) in reward.parameters().iter().enumerate() {
+                let domain = match self.probabilistic.support(
+                    reward.operation_declaring(),
+                    reward.operation_name(),
+                    position,
+                ) {
+                    Some(support) => Some(Domain::Listed(
+                        support
+                            .values(ctx)
+                            .map_err(super::ProbabilityAdmissionFailure::Evaluation)?,
+                    )),
+                    // A reward reads no state, so a Clock reference (a place of an
+                    // object) has no domain here and leaves its reward unchecked.
+                    None if !super::domain::clock_reference_paths(value_type, self.types, ctx)
+                        .map_err(construction)?
+                        .is_empty() =>
+                    {
+                        None
                     }
-                })
-                .collect();
-            let Some(domains) = domains else { continue };
-            let mut vectors = Odometer::new(domains.iter().map(Domain::len).collect());
+                    None => Domain::of(value_type, &[], self.types, &self.record_orders, ctx)
+                        .map_err(construction)?,
+                };
+                let Some(domain) = domain else {
+                    finite = false;
+                    break;
+                };
+                domains.try_reserve(1).map_err(|_| {
+                    super::ProbabilityAdmissionFailure::Evaluation(allocation::<Domain>(
+                        domains.len() + 1,
+                    ))
+                })?;
+                domains.push(domain);
+            }
+            if !finite {
+                continue;
+            }
+            let mut radices = Vec::new();
+            radices.try_reserve_exact(domains.len()).map_err(|_| {
+                super::ProbabilityAdmissionFailure::Evaluation(allocation::<u128>(domains.len()))
+            })?;
+            for domain in &domains {
+                radices.push(domain.len(ctx).map_err(construction)?);
+            }
+            let mut vectors = Odometer::new(radices);
             while let Some(digits) = vectors.next_digits() {
                 budget = budget.saturating_add(1);
                 if budget > self.limits.max_candidates {
@@ -1013,26 +1205,39 @@ impl ModelSystem<'_> {
                     )))
                     .into());
                 }
-                let arguments = domains
-                    .iter()
-                    .zip(&digits)
-                    .map(|(domain, digit)| domain.nth(*digit))
-                    .collect::<Option<Vec<Value>>>()
-                    .ok_or_else(|| super::fault("reward-domain"))?;
+                let mut arguments = Vec::new();
+                arguments.try_reserve_exact(domains.len()).map_err(|_| {
+                    super::ProbabilityAdmissionFailure::Evaluation(allocation::<Value>(
+                        domains.len(),
+                    ))
+                })?;
+                for (domain, digit) in domains.iter().zip(&digits) {
+                    arguments.push(
+                        domain
+                            .nth(*digit, ctx)
+                            .map_err(construction)?
+                            .ok_or_else(|| super::fault("reward-domain"))?,
+                    );
+                }
                 // A reward that does not complete on a vector refuses
                 // admission: its sign there is unknown.
-                let value = self.reward_read_with_cancel(reward, arguments.clone(), cancel)?;
+                let copies = copied_values(&arguments, None, ctx)
+                    .map_err(super::ProbabilityAdmissionFailure::NativeConstruction)?;
+                let value = self.reward_read(reward, copies, &mut *ctx)?;
                 if is_negative(&value) {
                     let rendered = reward
                         .parameters()
                         .iter()
                         .zip(&arguments)
                         .map(|((name, _), value)| {
-                            rendered_value(value, self.typing())
+                            rendered_value(value, self.typing(), ctx)
                                 .map(|text| format!("{name} = {text}"))
                         })
                         .collect::<Result<Vec<_>, _>>()
-                        .map_err(|_| super::fault("reward-argument-text"))?;
+                        .map_err(|stop| match stop.kernel_stop() {
+                            Some(_) => super::ProbabilityAdmissionFailure::NativeConstruction(stop),
+                            None => super::fault("reward-argument-text").into(),
+                        })?;
                     let (code, cause) = NEGATIVE_REWARD;
                     return Err(refused(
                         code,
@@ -1068,28 +1273,15 @@ impl ModelSystem<'_> {
     /// # Errors
     ///
     /// The [`ExpansionStop`] FR-120's expansion stops with;
-    /// `resource_exhausted`/`insufficient-next-charge` when a reward
-    /// evaluation exhausts the meter.
+    /// The stop of a reward evaluation or of the expansion, with a
+    /// cancellation keeping the cause the context observed.
     #[implements("FR-187-AC-1", "FR-187-AC-2")]
     pub fn actions(
         &self,
         state: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
-        self.actions_impl(state, None, None)
-    }
-
-    /// [`Self::actions`] with the caller's cancellation shared by each
-    /// qualified reward-expression meter. The supplied token retains its
-    /// cancellation cause when evaluation stops.
-    ///
-    /// # Errors
-    /// The same expansion/evaluation stops as [`Self::actions`].
-    pub fn actions_with_cancel(
-        &self,
-        state: &ModelSimState,
-        cancel: &filament_exact::Cancel,
-    ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
-        self.actions_impl(state, Some(cancel), None)
+        self.actions_impl(state, None, ctx)
     }
 
     /// Actions with cumulative admission for internal raw model-state keys.
@@ -1100,16 +1292,10 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelSimState,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn super::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, super::ModelKeyExpansionError> {
-        let scope = super::key_budget::KeyScope {
-            identity,
-            budget: std::cell::RefCell::new(budget),
-            cancel,
-            refused: std::cell::RefCell::new(None),
-        };
-        scope.finish(self.actions_impl(state, Some(cancel), Some(&scope)))
+        let scope = super::key_budget::KeyScope::new(identity, ctx);
+        scope.finish(self.actions_impl(state, Some(&scope), ctx))
     }
 
     /// The same complete action construction with its original model findings
@@ -1126,27 +1312,21 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelSimState,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn super::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(Option<Vec<Action>>, Vec<super::ModelFinding>), super::ModelKeyExpansionError>
     {
-        let scope = super::key_budget::KeyScope {
-            identity,
-            budget: std::cell::RefCell::new(budget),
-            cancel,
-            refused: std::cell::RefCell::new(None),
-        };
+        let scope = super::key_budget::KeyScope::new(identity, ctx);
         let result = super::walk::expand_enabled_with_context(
             self,
             state,
             None,
             None,
             None,
-            Some(cancel),
             Some(&scope),
+            &mut *ctx,
         )
         .and_then(|expansion| {
-            self.actions_and_findings_from_expansion(state, Some(cancel), Some(&scope), expansion)
+            self.actions_and_findings_from_expansion(state, Some(&scope), expansion, ctx)
         });
         scope.finish(result)
     }
@@ -1154,11 +1334,11 @@ impl ModelSystem<'_> {
     fn actions_impl(
         &self,
         state: &ModelSimState,
-        cancel: Option<&filament_exact::Cancel>,
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
         Ok(self
-            .enabled_actions_impl(state, cancel, key_policy, SuccessorOrdering::Canonical)?
+            .enabled_actions_impl(state, key_policy, SuccessorOrdering::Canonical, ctx)?
             .map(|mut actions| {
                 actions
                     .retain(|action| action.draws.iter().any(|draw| !draw.successors.is_empty()));
@@ -1172,8 +1352,8 @@ impl ModelSystem<'_> {
         state: &'s ModelSimState,
         post_presence: super::walk::PostPresence<'s>,
         clock_selectors: &'s super::domain::ClockSelectorMaxima,
-        cancel: &filament_exact::Cancel,
         key_policy: Option<&'s dyn super::key_budget::KeyPolicy>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
         let expansion = super::walk::expand_enabled_with_context(
             self,
@@ -1181,16 +1361,16 @@ impl ModelSystem<'_> {
             Some(post_presence),
             Some(clock_selectors),
             None,
-            Some(cancel),
             key_policy,
+            &mut *ctx,
         )?;
         Ok(self
             .actions_from_expansion(
                 state,
-                Some(cancel),
                 key_policy,
                 SuccessorOrdering::Canonical,
                 expansion,
+                ctx,
             )?
             .map(|mut actions| {
                 actions
@@ -1205,8 +1385,8 @@ impl ModelSystem<'_> {
         state: &'s ModelSimState,
         post_presence: super::walk::PostPresence<'s>,
         clock_selectors: &'s super::domain::ClockSelectorMaxima,
-        cancel: &filament_exact::Cancel,
         key_policy: Option<&'s dyn super::key_budget::KeyPolicy>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(Option<Vec<Action>>, Vec<super::ModelFinding>), ExpansionStop> {
         let expansion = super::walk::expand_enabled_with_context(
             self,
@@ -1214,19 +1394,19 @@ impl ModelSystem<'_> {
             Some(post_presence),
             Some(clock_selectors),
             None,
-            Some(cancel),
             key_policy,
+            &mut *ctx,
         )?;
-        self.actions_and_findings_from_expansion(state, Some(cancel), key_policy, expansion)
+        self.actions_and_findings_from_expansion(state, key_policy, expansion, ctx)
     }
 
     #[implements("FR-204-AC-44", "FR-204-AC-45")]
     fn actions_and_findings_from_expansion(
         &self,
         state: &ModelSimState,
-        cancel: Option<&filament_exact::Cancel>,
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
         (mut expansion, enabled): (super::ModelExpansion, Vec<super::frames::EnabledVector>),
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(Option<Vec<Action>>, Vec<super::ModelFinding>), ExpansionStop> {
         let findings = std::mem::take(&mut expansion.findings);
         // Do not perform even the undecided result's state-key conversion
@@ -1238,11 +1418,11 @@ impl ModelSystem<'_> {
         let actions = self
             .actions_from_expansion_findings(
                 state,
-                cancel,
                 key_policy,
                 SuccessorOrdering::Canonical,
                 (expansion, enabled),
                 &findings,
+                ctx,
             )?
             .ok()
             .map(|mut actions| {
@@ -1259,33 +1439,33 @@ impl ModelSystem<'_> {
     pub(crate) fn enabled_actions(
         &self,
         state: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
-        self.enabled_actions_impl(state, None, None, SuccessorOrdering::Canonical)
+        self.enabled_actions_impl(state, None, SuccessorOrdering::Canonical, ctx)
     }
 
     #[implements("FR-187-AC-3", "FR-187-AC-7", "FR-187-AC-8", "FSpec-FR-406-AC-2")]
     fn enabled_actions_impl(
         &self,
         state: &ModelSimState,
-        cancel: Option<&filament_exact::Cancel>,
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
         successor_ordering: SuccessorOrdering,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
         // The ordinary model entry has no authenticated timed frame context.
         // TimedSystem supplies that context through actions_with_timed_context.
-        let (expansion, enabled) = match (cancel, key_policy) {
-            (Some(cancel), Some(policy)) => {
-                super::walk::expand_enabled_with_key_policy(self, state, cancel, policy)?
+        let (expansion, enabled) = match key_policy {
+            Some(policy) => {
+                super::walk::expand_enabled_with_key_policy(self, state, policy, &mut *ctx)?
             }
-            (Some(cancel), None) => super::walk::expand_enabled_with_cancel(self, state, cancel)?,
-            (None, _) => expand_enabled(self, state, None)?,
+            None => expand_enabled(self, state, None, &mut *ctx)?,
         };
         self.actions_from_expansion(
             state,
-            cancel,
             key_policy,
             successor_ordering,
             (expansion, enabled),
+            ctx,
         )
     }
 
@@ -1293,19 +1473,19 @@ impl ModelSystem<'_> {
     fn actions_from_expansion(
         &self,
         state: &ModelSimState,
-        cancel: Option<&filament_exact::Cancel>,
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
         successor_ordering: SuccessorOrdering,
         (mut expansion, enabled): (super::ModelExpansion, Vec<super::frames::EnabledVector>),
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
         let findings = std::mem::take(&mut expansion.findings);
         self.actions_from_expansion_findings(
             state,
-            cancel,
             key_policy,
             successor_ordering,
             (expansion, enabled),
             &findings,
+            ctx,
         )
     }
 
@@ -1313,17 +1493,13 @@ impl ModelSystem<'_> {
     fn actions_from_expansion_findings(
         &self,
         state: &ModelSimState,
-        cancel: Option<&filament_exact::Cancel>,
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
         successor_ordering: SuccessorOrdering,
         (expansion, enabled): (super::ModelExpansion, Vec<super::frames::EnabledVector>),
         findings: &[super::ModelFinding],
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
-        if cancel.is_some_and(|cancel| cancel.tripped().is_some()) {
-            return Err(exhausted(ExpansionLimit::EvaluationMeter(
-                filament_exact::LimitKind::WorkUnits,
-            )));
-        }
+        ctx.bounds().poll().map_err(stopped)?;
         if let Some(classified) = super::guard_stop(findings) {
             // A model expansion records no protocol finding.
             let undefined = match classified {
@@ -1335,13 +1511,18 @@ impl ModelSystem<'_> {
             };
             let key = match key_policy {
                 Some(policy) => policy.key(self, state.state())?,
-                None => self.canonical_state_key(state).map_err(|_| stop(BROKEN))?,
+                None => self
+                    .canonical_state_key(state, ctx)
+                    .map_err(super::state_key_stop)?,
             };
             return Ok(Err(UndecidedSuccessor {
                 state: key,
                 undefined,
             }));
         }
+        // The builder budget is shared, so its handle outlives the context borrow.
+        let builder = ctx.builder().clone();
+        let numbers = Numbers::under(ctx.bounds(), &builder);
         let mut successors: Vec<Option<(ModelTransition, ModelSimState)>> =
             expansion.successors.into_iter().map(Some).collect();
         let mut groups: Vec<(Vec<u8>, Action)> = Vec::new();
@@ -1349,26 +1530,43 @@ impl ModelSystem<'_> {
             let supports = self
                 .probabilistic
                 .random_of(vector.declaring.clone(), &vector.name);
-            let mut random = Vec::with_capacity(supports.len());
-            let mut probability = Rational::from_integer(Integer::one());
+            let mut probability = numbers.one().map_err(stopped)?;
             for support in supports {
                 let (_, value) = vector
                     .args
                     .get(support.position)
                     .ok_or_else(|| stop(BROKEN))?;
-                probability =
-                    probability.mul(support.probability(value).ok_or_else(|| stop(BROKEN))?);
-                random.push(value.clone());
+                probability = numbers
+                    .mul(
+                        &probability,
+                        support.probability(value).ok_or_else(|| stop(BROKEN))?,
+                    )
+                    .map_err(stopped)?;
             }
-            let arguments: Vec<Value> = vector
-                .args
-                .iter()
-                .enumerate()
-                .filter(|(position, _)| {
-                    supports.iter().all(|support| support.position != *position)
-                })
-                .map(|(_, (_, value))| value.clone())
-                .collect();
+            let rewards = self.rewards_of(
+                vector.declaring.clone(),
+                &vector.name,
+                &vector.args,
+                key_policy,
+                &mut *ctx,
+            )?;
+            // The drawn values and the scheduled arguments move out of the
+            // vector, each in ascending position.
+            let mut random = Vec::new();
+            super::key_budget::reserve(key_policy, &mut random, supports.len())?;
+            let mut arguments = Vec::new();
+            super::key_budget::reserve(
+                key_policy,
+                &mut arguments,
+                vector.args.len().saturating_sub(supports.len()),
+            )?;
+            for (position, (_, value)) in vector.args.into_iter().enumerate() {
+                if supports.iter().any(|support| support.position == position) {
+                    random.push(value);
+                } else {
+                    arguments.push(value);
+                }
+            }
             let order = identity_bytes(
                 &vector.operation,
                 &vector.receiver,
@@ -1386,8 +1584,8 @@ impl ModelSystem<'_> {
                     .then(|| match key_policy {
                         Some(policy) => policy.key(self, successor.1.state()),
                         None => self
-                            .canonical_state_key(&successor.1)
-                            .map_err(|_| stop(BROKEN)),
+                            .canonical_state_key(&successor.1, ctx)
+                            .map_err(super::state_key_stop),
                     })
                     .transpose()?;
                 reached.push((key, successor));
@@ -1413,7 +1611,7 @@ impl ModelSystem<'_> {
                     .into_iter()
                     .map(|(_, successor)| successor)
                     .collect(),
-                rewards: self.rewards_of(vector.declaring, &vector.name, &vector.args, cancel)?,
+                rewards,
             };
             match groups.iter_mut().find(|(key, _)| *key == order) {
                 Some((_, action)) => action.draws.push(draw),
@@ -1431,21 +1629,27 @@ impl ModelSystem<'_> {
             }
         }
         groups.sort_by(|left, right| left.0.cmp(&right.0));
-        groups
-            .into_iter()
-            .map(|(_, mut action)| {
-                // A vector's key is its values' keys, the first most
-                // significant.
-                action.draws = sorted_by_key(action.draws, |draw| {
-                    draw.random
-                        .iter()
-                        .map(|value| order_key(value, self.typing()))
-                        .collect::<Result<Vec<_>, _>>()
-                })?;
-                Ok(action)
-            })
-            .collect::<Result<_, _>>()
-            .map(Ok)
+        let mut actions = Vec::new();
+        super::key_budget::reserve(key_policy, &mut actions, groups.len())?;
+        for (_, mut action) in groups {
+            // A vector's key is its values' keys, the first most significant.
+            let mut keyed = Vec::new();
+            super::key_budget::reserve(key_policy, &mut keyed, action.draws.len())?;
+            for draw in action.draws {
+                let mut keys = Vec::new();
+                super::key_budget::reserve(key_policy, &mut keys, draw.random.len())?;
+                for value in &draw.random {
+                    keys.push(order_key(value, self.typing(), ctx)?);
+                }
+                keyed.push((keys, draw));
+            }
+            sort_keyed(&mut keyed, |left, right| {
+                compare_keys(left, right, &numbers)
+            })?;
+            action.draws = keyed.into_iter().map(|(_, draw)| draw).collect();
+            actions.push(action);
+        }
+        Ok(Ok(actions))
     }
 
     /// FR-187: every transition of `state` with its exact step probability
@@ -1474,22 +1678,9 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelSimState,
         workload: &Workload,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Vec<WeightedStep>, Unsteppable>, ExpansionStop> {
-        self.weighted_steps_impl(state, workload, None, None)
-    }
-
-    /// [`Self::weighted_steps`] with cancellable qualified reward-expression
-    /// meters, preserving the supplied token's cancellation cause.
-    ///
-    /// # Errors
-    /// The same expansion/evaluation stops as [`Self::weighted_steps`].
-    pub fn weighted_steps_with_cancel(
-        &self,
-        state: &ModelSimState,
-        workload: &Workload,
-        cancel: &filament_exact::Cancel,
-    ) -> Result<Result<Vec<WeightedStep>, Unsteppable>, ExpansionStop> {
-        self.weighted_steps_impl(state, workload, Some(cancel), None)
+        self.weighted_steps_impl(state, workload, None, ctx)
     }
 
     /// Weighted steps with cumulative admission for internal raw state keys.
@@ -1501,16 +1692,10 @@ impl ModelSystem<'_> {
         state: &ModelSimState,
         workload: &Workload,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn super::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Vec<WeightedStep>, Unsteppable>, super::ModelKeyExpansionError> {
-        let scope = super::key_budget::KeyScope {
-            identity,
-            budget: std::cell::RefCell::new(budget),
-            cancel,
-            refused: std::cell::RefCell::new(None),
-        };
-        scope.finish(self.weighted_steps_impl(state, workload, Some(cancel), Some(&scope)))
+        let scope = super::key_budget::KeyScope::new(identity, ctx);
+        scope.finish(self.weighted_steps_impl(state, workload, Some(&scope), ctx))
     }
 
     #[implements("FR-187-AC-3", "FSpec-FR-406-AC-2")]
@@ -1518,63 +1703,76 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelSimState,
         workload: &Workload,
-        cancel: Option<&filament_exact::Cancel>,
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Vec<WeightedStep>, Unsteppable>, ExpansionStop> {
         // A Markov refusal needs only its first two canonical post-state keys;
         // sorting every successor first can consume the caller's key budget.
-        let actions = match self.enabled_actions_impl(
+        let mut actions = match self.enabled_actions_impl(
             state,
-            cancel,
             key_policy,
             SuccessorOrdering::Unordered,
+            &mut *ctx,
         )? {
             Ok(actions) => actions,
             Err(undecided) => return Ok(Err(Unsteppable::UndecidedSuccessor(undecided))),
         };
+        // The builder budget is shared, so its handle outlives the context borrow.
+        let builder = ctx.builder().clone();
+        let numbers = Numbers::under(ctx.bounds(), &builder);
         if actions.is_empty() {
             return Ok(Ok(vec![WeightedStep {
                 transition: TransitionId::Stutter,
                 identity: None,
                 random: Vec::new(),
                 post: state.clone(),
-                probability: Rational::from_integer(Integer::one()),
-                rewards: self.zero_rewards(),
+                probability: numbers.one().map_err(stopped)?,
+                rewards: self.zero_rewards(ctx).map_err(stopped)?,
             }]));
         }
         let key = match key_policy {
             Some(policy) => policy.key(self, state.state())?,
-            None => self.canonical_state_key(state).map_err(|_| stop(BROKEN))?,
+            None => self
+                .canonical_state_key(state, ctx)
+                .map_err(super::state_key_stop)?,
         };
-        for action in &actions {
-            for draw in &action.draws {
-                if draw.successors.len() != 1 {
-                    let post_state_examples = match key_policy {
-                        Some(policy) if draw.successors.len() > 2 => {
-                            self.not_markov_record_keys(state, &action.identity, draw, policy)?
-                        }
-                        _ => None,
-                    };
-                    let post_state_examples = match post_state_examples {
-                        Some(keys) => keys,
-                        None => self.not_markov_post_keys_impl(draw, cancel, key_policy)?,
-                    };
-                    let cause = NotMarkov {
-                        state: key,
-                        transition: action.identity.clone(),
-                        drawn_transition: draw.transition.clone(),
-                        random: draw.random.clone(),
-                        post_states: u64::try_from(draw.successors.len())
-                            .expect("supported targets have at most 64-bit usize"),
-                        post_state_examples,
-                    };
-                    if let Some(policy) = key_policy {
-                        policy.work(1)?;
-                        policy.admit(size_of::<NotMarkov>())?;
-                    }
-                    return Ok(Err(Unsteppable::NotMarkov(Box::new(cause))));
+        let unmarkov = actions.iter().enumerate().find_map(|(at, action)| {
+            let drawn = action
+                .draws
+                .iter()
+                .position(|draw| draw.successors.len() != 1)?;
+            Some((at, drawn))
+        });
+        if let Some((at, drawn)) = unmarkov {
+            let action = &actions[at];
+            let draw = &action.draws[drawn];
+            let post_state_examples = match key_policy {
+                Some(policy) if draw.successors.len() > 2 => {
+                    self.not_markov_record_keys(state, &action.identity, draw, policy)?
                 }
+                _ => None,
+            };
+            let post_state_examples = match post_state_examples {
+                Some(keys) => keys,
+                None => self.not_markov_post_keys_impl(draw, key_policy, ctx)?,
+            };
+            let post_states = u64::try_from(draw.successors.len())
+                .expect("supported targets have at most 64-bit usize");
+            let mut action = actions.swap_remove(at);
+            let draw = action.draws.swap_remove(drawn);
+            let cause = NotMarkov {
+                state: key,
+                transition: action.identity,
+                drawn_transition: draw.transition,
+                random: draw.random,
+                post_states,
+                post_state_examples,
+            };
+            if let Some(policy) = key_policy {
+                policy.poll()?;
+                policy.admit(size_of::<NotMarkov>())?;
             }
+            return Ok(Err(Unsteppable::NotMarkov(Box::new(cause))));
         }
         let mut operations: BTreeMap<String, (Rational, u64)> = BTreeMap::new();
         for action in &actions {
@@ -1582,24 +1780,24 @@ impl ModelSystem<'_> {
             let entry = match operations.get_mut(operation) {
                 Some(entry) => entry,
                 None => {
-                    let weight = self.weight_of(workload, operation)?;
+                    let weight = self.weight_of(workload, operation, ctx)?;
                     operations.entry(operation.clone()).or_insert((weight, 0))
                 }
             };
             entry.1 += 1;
         }
-        let drawn = draw_weights(operations.values().map(|(weight, _)| weight));
+        let drawn =
+            draw_weights(operations.values().map(|(weight, _)| weight), ctx).map_err(stopped)?;
         let drawn: BTreeMap<&str, Rational> = operations
             .keys()
             .map(String::as_str)
             .zip(drawn)
             .filter_map(|(operation, weight)| Some((operation, weight?)))
             .collect();
-        let total = drawn
-            .values()
-            .fold(Rational::from_integer(Integer::zero()), |total, weight| {
-                total.add(weight)
-            });
+        let mut total = numbers.zero().map_err(stopped)?;
+        for weight in drawn.values() {
+            total = numbers.add(&total, weight).map_err(stopped)?;
+        }
         let mut steps: Vec<(Vec<u8>, WeightedStep)> = Vec::new();
         for action in actions {
             let (_, identities) = operations
@@ -1608,22 +1806,32 @@ impl ModelSystem<'_> {
             let Some(effective_weight) = drawn.get(action.identity.operation.as_str()) else {
                 continue;
             };
-            let share = effective_weight
-                .div(&total)
-                .and_then(|share| share.div(&Rational::from_integer(Integer::from(*identities))))
-                .ok_or_else(|| stop(BROKEN))?;
-            for draw in action.draws {
+            let count = numbers.count(*identities).map_err(stopped)?;
+            let share = match numbers.div(effective_weight, &total).map_err(stopped)? {
+                Some(share) => numbers.div(&share, &count).map_err(stopped)?,
+                None => None,
+            }
+            .ok_or_else(|| stop(BROKEN))?;
+            let mut identity = Some(action.identity);
+            let mut draws = action.draws.into_iter().peekable();
+            while let Some(draw) = draws.next() {
                 let [(transition, post)] =
                     <[_; 1]>::try_from(draw.successors).map_err(|_| stop(BROKEN))?;
                 let bytes = self.transition_key(&transition).map_err(|_| stop(BROKEN))?;
+                // The last draw of the action takes its identity; the others
+                // take bounded copies.
+                let scheduled = match (draws.peek(), identity.as_ref()) {
+                    (Some(_), Some(scheduled)) => copied_identity(scheduled, key_policy, ctx)?,
+                    _ => identity.take().ok_or_else(|| stop(BROKEN))?,
+                };
                 steps.push((
                     bytes,
                     WeightedStep {
                         transition: TransitionId::Operation(transition),
-                        identity: Some(action.identity.clone()),
+                        identity: Some(scheduled),
                         random: draw.random,
                         post,
-                        probability: share.mul(&draw.probability),
+                        probability: numbers.mul(&share, &draw.probability).map_err(stopped)?,
                         rewards: draw.rewards,
                     },
                 ));
@@ -1635,36 +1843,40 @@ impl ModelSystem<'_> {
 
     /// Capture the first two post-state keys in canonical order with a linear
     /// scan, without ordering every successor.
-    pub(crate) fn not_markov_post_keys(&self, draw: &Draw) -> Result<Vec<StateKey>, ExpansionStop> {
-        self.not_markov_post_keys_impl(draw, None, None)
+    pub(crate) fn not_markov_post_keys(
+        &self,
+        draw: &Draw,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<StateKey>, ExpansionStop> {
+        self.not_markov_post_keys_impl(draw, None, ctx)
     }
 
     #[implements("FR-187-AC-3", "FSpec-FR-406-AC-2")]
     fn not_markov_post_keys_impl(
         &self,
         draw: &Draw,
-        cancel: Option<&filament_exact::Cancel>,
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<StateKey>, ExpansionStop> {
         let mut keys = Vec::new();
         super::key_budget::reserve(key_policy, &mut keys, draw.successors.len().min(2))?;
         let mut examples = [None, None];
         for (_, post) in &draw.successors {
-            if cancel.is_some_and(filament_exact::Cancel::poll) {
-                return Err(exhausted(ExpansionLimit::EvaluationMeter(
-                    filament_exact::LimitKind::WorkUnits,
-                )));
-            }
+            ctx.bounds().poll().map_err(stopped)?;
             let key = match key_policy {
                 Some(policy) => policy.key(self, post.state())?,
-                None => self.canonical_state_key(post).map_err(|_| stop(BROKEN))?,
+                None => self
+                    .canonical_state_key(post, ctx)
+                    .map_err(super::state_key_stop)?,
             };
-            refusal_keys::keep_first_two_in_order(&mut examples, key, |left, right| {
-                match key_policy {
+            refusal_keys::keep_first_two_in_order(
+                &mut examples,
+                key,
+                |left, right| match key_policy {
                     Some(policy) => policy.compare(left.as_bytes(), right.as_bytes()),
                     None => Ok(left.cmp(right)),
-                }
-            })?;
+                },
+            )?;
         }
         keys.extend(examples.into_iter().flatten());
         Ok(keys)
@@ -1676,17 +1888,45 @@ impl ModelSystem<'_> {
         &self,
         workload: &Workload,
         operation: &str,
+        ctx: &EvalContext<'_>,
     ) -> Result<Rational, ExpansionStop> {
-        workload
+        let (_, weight) = workload
             .operations()
             .iter()
             .find(|(weighted, _)| {
                 self.operation_text(weighted.declaring().clone(), weighted.name())
                     == Some(operation)
             })
-            .map(|(_, weight)| weight.clone())
-            .ok_or_else(|| stop(BROKEN))
+            .ok_or_else(|| stop(BROKEN))?;
+        weight
+            .checked_copy(ctx.bounds(), ctx.builder())
+            .map_err(stopped)
     }
+}
+
+/// The admission failure of a kernel stop that interrupted a reward
+/// evaluation: a cancellation or deadline keeps its own cause, and any other
+/// bound names the value or storage limit it reached.
+fn stop_admission_failure(stop: &filament_exact::Stop) -> AdmissionFailure {
+    use filament_exact::{CancelCause, PhysicalStop, Stop};
+    let record = match stop {
+        Stop::Cancelled {
+            cause: CancelCause::Deadline,
+        } => super::record(Code::Cancelled, "deadline", &[]),
+        Stop::Cancelled { .. } => super::record(Code::Cancelled, "cancelled", &[]),
+        Stop::ValueLimit { limit, .. } => super::record(
+            Code::ResourceExhausted,
+            "insufficient-next-charge",
+            &[("limit", limit.as_str().to_owned())],
+        ),
+        Stop::Physical(PhysicalStop::WorkspaceLimit { .. }) => super::record(
+            Code::ResourceExhausted,
+            "insufficient-next-charge",
+            &[("limit", "storage".to_owned())],
+        ),
+        Stop::Semantic(_) | Stop::Physical(_) => return super::fault("reward-evaluation"),
+    };
+    AdmissionFailure::Incomplete(Box::new(record))
 }
 
 /// The catalog code and cause of a negative reward (FR-187): a model whose
@@ -1702,20 +1942,53 @@ mod tests;
 /// takes none (`None`) while another has a positive weight; when every weight
 /// is 0 each takes 1, so they are drawn uniformly. Both the model's
 /// `weighted_steps` and the digital product's tie ordering draw by this rule.
+/// Each weight taken is a copy made under the bounds and builder storage of
+/// `ctx`.
+///
+/// # Errors
+///
+/// The kernel stop of a copy.
 pub fn draw_weights<'w>(
     weights: impl IntoIterator<Item = &'w Rational> + Clone,
-) -> Vec<Option<Rational>> {
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<Option<Rational>>, Stop> {
+    let numbers = Numbers::of(ctx);
     let any_positive = weights.clone().into_iter().any(|weight| !weight.is_zero());
     weights
         .into_iter()
         .map(|weight| {
             if !any_positive {
-                Some(Rational::from_integer(Integer::one()))
+                numbers.one().map(Some)
             } else if weight.is_zero() {
-                None
+                Ok(None)
             } else {
-                Some(weight.clone())
+                numbers.copy(weight).map(Some)
             }
         })
         .collect()
+}
+
+/// Copy `scheduled` under `route`'s bounds and builder storage.
+fn clone_scheduled_identity_in<'a>(
+    scheduled: &ScheduledIdentity,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    route: &impl super::key_budget::KeyRoute<'a>,
+) -> Result<ScheduledIdentity, super::ModelKeyError> {
+    use super::key_budget::KeyPolicy;
+    let scope = super::key_budget::KeyScope::new(identity, route);
+    let result = (|| {
+        scope.poll()?;
+        scope.admit(scheduled.operation.len())?;
+        let mut arguments = Vec::new();
+        super::key_budget::reserve(Some(&scope), &mut arguments, scheduled.arguments.len())?;
+        for value in &scheduled.arguments {
+            arguments.push(scope.copy_value(value)?);
+        }
+        Ok(ScheduledIdentity {
+            operation: scheduled.operation.clone(),
+            receiver: scheduled.receiver.clone(),
+            arguments,
+        })
+    })();
+    scope.finish_key(result)
 }

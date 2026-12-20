@@ -14,13 +14,13 @@
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::probabilistic::CheckedReward;
-use filament_exact::{Integer, Meter, Value};
+use filament_exact::{Bounds, Integer, StorageBudget, Value};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, ModelPackageDocument, ModelPackageInput};
+use fsl_semantics::model::intake::{meaning, ModelPackageDocument, ModelPackageInput};
 use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
 use serde_json::{json, Value as Json};
 
@@ -32,9 +32,10 @@ impl RewardEvaluator for PopulationFixtureRewardEvaluator {
         _graph: &filament_checked::CheckedGraph,
         _reward: &CheckedReward,
         _arguments: Vec<Value>,
-        _meter: &mut Meter,
-    ) -> Result<Value, RewardEvaluationFailure> {
-        Ok(Value::Integer(Integer::zero()))
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
+    ) -> Result<Result<Value, RewardEvaluationFailure>, filament_exact::Stop> {
+        Ok(Ok(Value::Integer(Integer::zero())))
     }
 }
 
@@ -268,13 +269,13 @@ pub(crate) fn check_with_checker(
     .expect("S1 parses the unit");
     assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
     let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let models = admit_unit(
+    let models = crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
     )
     .expect("the model selection admits");
-    let assembled = PackageDeclarations::assemble(
+    let assembled = crate::kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         built,

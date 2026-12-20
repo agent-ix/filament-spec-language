@@ -29,9 +29,11 @@ pub struct ParameterRequest<'a, 'm> {
 pub fn claim_instance_tuples(
     subjects: &[&ModelSystem<'_>],
     parameters: &[ParameterRequest<'_, '_>],
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<Vec<Vec<ParameterBinding>>, NoClaimInstances> {
     Ok(fsl_eval::hyper::cartesian(&parameter_instances(
-        subjects, parameters,
+        subjects, parameters, bounds, storage,
     )?))
 }
 
@@ -46,34 +48,46 @@ pub fn claim_instance_tuples(
 ///
 /// [`NoClaimInstances`] naming the first outcome in that order.
 #[implements("FR-125-AC-13", "FR-125-AC-21", "FR-125-AC-22")]
+///
+/// A stop of the caller's bounds is carried as
+/// [`NoClaimInstances::NotSimulated`] holding `NotSimulated::Stopped`.
 pub fn parameter_instances(
     subjects: &[&ModelSystem<'_>],
     parameters: &[ParameterRequest<'_, '_>],
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<Vec<Vec<ParameterBinding>>, NoClaimInstances> {
+    let stopped =
+        |stop| NoClaimInstances::NotSimulated(fsl_eval::simulation::NotSimulated::Stopped(stop));
     for parameter in parameters {
         parameter
             .system
-            .check_parameter_bound(parameter.object)
+            .check_parameter_bound(parameter.object, bounds, storage)
             .map_err(NoClaimInstances::NotSimulated)?;
     }
     if subjects.iter().any(|subject| !subject.has_initial_state()) {
         return Err(NoClaimInstances::NoInitialState);
     }
-    if let Some(conflict) = parameters
-        .iter()
-        .find_map(|parameter| parameter.system.identity_conflict(parameter.object))
-    {
-        return Err(NoClaimInstances::NotSimulated(
-            fsl_eval::simulation::NotSimulated::ConflictingIdentity(Box::new(conflict)),
-        ));
+    for parameter in parameters {
+        if let Some(conflict) = parameter
+            .system
+            .identity_conflict(parameter.object, bounds, storage)
+            .map_err(stopped)?
+        {
+            return Err(NoClaimInstances::NotSimulated(
+                fsl_eval::simulation::NotSimulated::ConflictingIdentity(Box::new(conflict)),
+            ));
+        }
     }
     let mut lists = Vec::with_capacity(parameters.len());
     for parameter in parameters {
         let list = parameter
             .system
-            .instances(&filament_exact::ValueType::Reference(
-                parameter.object.clone(),
-            ))
+            .instances(
+                &filament_exact::ValueType::Reference(parameter.object.clone()),
+                bounds,
+                storage,
+            )
             .map_err(NoClaimInstances::NotSimulated)?
             .into_iter()
             .map(|instance| ParameterBinding {

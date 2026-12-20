@@ -2,7 +2,7 @@
 //! Producer-owned discovery for the integer-clock graph.
 use super::digital_graph_execution::{update_accounting, DigitalGraphExecutionRefusal};
 use super::digital_state_graph::{DigitalGraphLimit, DigitalStateGraph};
-use filament_exact::Cancel;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::TimedSystem;
 use fsl_replay_base::model_check::fingerprint::{
     fingerprint as compute_fingerprint, FingerprintOptions,
@@ -28,7 +28,7 @@ pub(super) fn explore(
     ceiling: Option<u64>,
     timed: &TimedSystem<'_, '_>,
     (max_states, max_transitions): (u64, u64),
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
 ) -> Result<DigitalStateGraph, DigitalGraphExecutionRefusal> {
     if ceiling.is_none() && fingerprint.is_none() {
@@ -36,7 +36,7 @@ pub(super) fn explore(
             timed,
             max_states,
             max_transitions,
-            cancel,
+            ctx,
         )
         .map_err(DigitalGraphExecutionRefusal::Graph);
     }
@@ -60,7 +60,7 @@ pub(super) fn explore(
         timed,
         max_states,
         max_transitions,
-        cancel,
+        ctx,
         |key, index, fits| {
             let digest = fingerprint.map(|options| {
                 update_accounting(accounting, |record| {

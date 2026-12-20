@@ -30,7 +30,7 @@ use crate::model_operations::{
 
 /// A structural node key for a fixture, distinct per `tag`.
 fn fixture_key(tag: u8) -> filament_exact::NodeKey {
-    filament_exact::NodeKey::new(
+    crate::kernel::node_key(
         "fixture",
         vec![filament_exact::PathSegment::Text(format!("node{tag}"))],
         0,
@@ -127,7 +127,10 @@ fn literals(node: CheckedNode<'_>) -> Vec<String> {
     let mut pending = vec![node];
     while let Some(node) = pending.pop() {
         if let NodeKind::Literal(literal) = node.kind() {
-            found.push(format!("{:?}", literal.0));
+            found.push(match &literal.0 {
+                filament_exact::Value::Integer(value) => crate::kernel::integer_text(value),
+                other => format!("{other:?}"),
+            });
         }
         pending.extend(node.children().into_iter().rev());
     }

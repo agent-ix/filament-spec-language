@@ -21,8 +21,8 @@ use fsl_eval::simulation::model::{ModelFinding, ModelSystem, TerminalClass};
 use fsl_eval::simulation::protocol::{ProtocolRefusal, ProtocolTransition, StepKind};
 
 use fsl_engine_kernel::model_check::refinement_protocol_system::AbstractProtocolSystem;
-use fsl_eval::simulation::{StateKey, StateKeyMap};
-use fsl_foundation::diagnostic::EncodingRefusal;
+use fsl_eval::context::EvalContext;
+use fsl_eval::simulation::{ExpansionStop, StateKey, StateKeyError, StateKeyMap};
 use fsl_replay_base::certificate::simulation::vocabulary::ProtocolCandidate;
 use fsl_replay_base::protocol_analysis::arena::vocabulary::ArenaNames;
 use fsl_replay_base::refinement::vocabulary::ProtocolAssumptionFairness;
@@ -54,16 +54,18 @@ pub(super) fn step_view_over(
     names: &ArenaNames,
     subject: &ProtocolSubject<'_>,
     max_states: usize,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ProtocolStepView, StepViewRefusal> {
-    let Some(system) = open(subject, &mut unstepped)? else {
+    let Some(system) = open(subject, &mut unstepped, ctx)? else {
         return Ok(ProtocolStepView::Unsupported(unstepped));
     };
     let graph = explore(
         &system,
         names,
         max_states,
-        |state| system.state_key(state).map(|(_, key)| key),
+        |state, ctx| system.state_key(state, ctx).map(|(_, key)| key),
         std::convert::identity,
+        ctx,
     )?;
     Ok(ProtocolStepView::Steps(ProtocolSteps {
         states: graph.index.len(),
@@ -78,10 +80,11 @@ pub(super) fn step_view_over(
 fn open<'a>(
     subject: &ProtocolSubject<'a>,
     unstepped: &mut Vec<UnsteppedConstruct>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<AbstractProtocolSystem<'a>>, StepViewRefusal> {
-    let model = ModelSystem::new(subject.model.simulation.clone())
+    let model = ModelSystem::new(subject.model.simulation.clone(), ctx)
         .map_err(|failure| StepViewRefusal::Admission(Box::new(failure)))?;
-    let system = match AbstractProtocolSystem::new(model, subject) {
+    let system = match AbstractProtocolSystem::new(model, subject, ctx) {
         Ok(system) => system,
         Err(ProtocolRefusal::Unsupported(construct)) => {
             unstepped.push(UnsteppedConstruct::Construct(construct));
@@ -114,13 +117,17 @@ fn explore<E>(
     system: &AbstractProtocolSystem<'_>,
     names: &ArenaNames,
     max_states: usize,
-    key_of: impl Fn(&ProtocolCandidate) -> Result<StateKey, EncodingRefusal>,
+    key_of: impl Fn(&ProtocolCandidate, &EvalContext<'_>) -> Result<StateKey, StateKeyError>,
     project: impl Fn(ProtocolStep) -> E,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Exploration<E>, StepViewRefusal> {
     let mut index = StateKeyMap::default();
     let mut pending = VecDeque::new();
-    let mut admit = |state, pending: &mut VecDeque<_>| -> Result<StateIndex, StepViewRefusal> {
-        let key = key_of(&state).map_err(StepViewRefusal::Encoding)?;
+    let mut admit = |state,
+                     pending: &mut VecDeque<_>,
+                     ctx: &EvalContext<'_>|
+     -> Result<StateIndex, StepViewRefusal> {
+        let key = key_of(&state, ctx).map_err(keyed)?;
         if let Some(found) = index.get(&key) {
             return Ok(*found);
         }
@@ -133,10 +140,12 @@ fn explore<E>(
         Ok(at)
     };
     let mut initial = Vec::new();
-    for state in system.initial() {
+    let mut stream = system.initial();
+    while let Some(state) = stream.next_with(ctx) {
         initial.push(admit(
             state.map_err(StepViewRefusal::Protocol)?,
             &mut pending,
+            ctx,
         )?);
     }
     initial.sort();
@@ -146,12 +155,12 @@ fn explore<E>(
     // States are expanded in discovery order, so the steps are appended in
     // ascending source index.
     while let Some((at, state)) = pending.pop_front() {
-        let (successors, intended) = expand(system, &state, at)?;
+        let (successors, intended) = expand(system, &state, at, ctx)?;
         if intended {
             final_states.push(at);
         }
         for (transition, successor) in successors {
-            let to = admit(successor, &mut pending)?;
+            let to = admit(successor, &mut pending, ctx)?;
             steps.push(project(step(system, names, at, to, transition)?));
         }
     }
@@ -162,6 +171,16 @@ fn explore<E>(
         steps,
         assumptions: system.assumption_fairness()?,
     })
+}
+
+/// A state with no canonical key: its writer's refusal, or the route stop
+/// met while keying it, carried as an expansion stop.
+#[implements("FR-578-AC-1")]
+fn keyed(error: StateKeyError) -> StepViewRefusal {
+    match error {
+        StateKeyError::Encoding(refusal) => StepViewRefusal::Encoding(refusal),
+        StateKeyError::Stopped(stop) => StepViewRefusal::Stopped(ExpansionStop::from_stop(stop)),
+    }
 }
 
 type Successors = Vec<(ProtocolTransition, ProtocolCandidate)>;
@@ -177,9 +196,10 @@ fn expand(
     system: &AbstractProtocolSystem<'_>,
     state: &ProtocolCandidate,
     at: StateIndex,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<(Successors, bool), StepViewRefusal> {
     let ((expansion, terminal), cut) = system
-        .successors_cut_and_terminal(state)?
+        .successors_cut_and_terminal(state, ctx)?
         .ok_or(StepViewRefusal::Fault)?;
     if cut.memory || cut.instances {
         return Err(StepViewRefusal::Cut(at));

@@ -25,6 +25,9 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::protocol::StepReads;
 use fsl_foundation::bound::ProofBound;
 use ix_trace_rs::implements;
+use crate::certificate::exact_ops::{self, Route};
+use filament_exact::Stop;
+use fsl_eval::context::EvalContext;
 
 pub use fsl_eval::simulation::model::SubjectRunLimits;
 use fsl_replay_base::certificate::subject::vocabulary;
@@ -67,24 +70,35 @@ pub fn subject_simulation<'a>(subject: &CheckedSubject<'a>) -> ModelSimulationRe
 }
 
 /// FR-125's model subject over the checker's own model input.
-pub(crate) fn subject_model<'a>(subject: &CheckedSubject<'a>) -> ModelSubject<'a> {
-    ModelSubject {
-        simulation: subject_simulation(subject),
-        proof_bounds: subject.proof_bounds.clone(),
+pub(crate) fn subject_model<'a>(
+    subject: &CheckedSubject<'a>,
+    route: &(impl Route + ?Sized),
+) -> Result<ModelSubject<'a>, Stop> {
+    let mut proof_bounds = Vec::new();
+    exact_ops::growth(&mut proof_bounds, subject.proof_bounds.len(), route)?;
+    for bound in &subject.proof_bounds {
+        proof_bounds.push(bound.checked_copy(route.bounds(), route.storage())?);
     }
+    Ok(ModelSubject {
+        simulation: subject_simulation(subject),
+        proof_bounds,
+    })
 }
 
 /// The protocol subject rebuilt over the checked package's own model input.
 #[implements("FR-1051-AC-4", "FR-338-AC-1")]
-pub(crate) fn protocol_subject<'a>(subject: &ProtocolCheckSubject<'a>) -> ProtocolSubject<'a> {
-    ProtocolSubject {
-        model: subject_model(&subject.model),
+pub(crate) fn protocol_subject<'a>(
+    subject: &ProtocolCheckSubject<'a>,
+    route: &(impl Route + ?Sized),
+) -> Result<ProtocolSubject<'a>, Stop> {
+    Ok(ProtocolSubject {
+        model: subject_model(&subject.model, route)?,
         protocol: subject.protocol.clone(),
         over: subject.over.clone(),
         roles: subject.roles.clone(),
         capacities: subject.capacities.clone(),
         memory: subject.memory.clone(),
-    }
+    })
 }
 
 /// The temporal clause a [`CheckItem::Clause`] names, read by the checker
@@ -113,12 +127,16 @@ impl OwnClause<'_> {
 
     /// The step identities the clause reads (FR-205-AC-17), which the
     /// checker's protocol system keys its cycles by, as the search's does.
-    pub(crate) fn step_reads(&self, model: &ModelSystem<'_>) -> StepReads {
+    pub(crate) fn step_reads(
+        &self,
+        model: &ModelSystem<'_>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<StepReads, Stop> {
         match self {
-            Self::Source(node) => {
-                StepReads::Source(fsl_eval::simulation::protocol::clause_step_reads(node))
-            }
-            Self::Package { node, .. } => model.package_clause_step_reads(node),
+            Self::Source(node) => Ok(StepReads::Source(
+                fsl_eval::simulation::protocol::clause_step_reads(node),
+            )),
+            Self::Package { node, .. } => model.package_clause_step_reads(node, ctx),
         }
     }
 
@@ -132,11 +150,12 @@ impl OwnClause<'_> {
         &'s self,
         system: &'s ModelSystem<'a>,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
+        ctx: &EvalContext<'_>,
     ) -> Result<ClauseLetters<'s, 'a>, LettersRefusal> {
         match self {
-            Self::Source(node) => system.clause_letters_with_identity(node, identity),
+            Self::Source(node) => system.clause_letters_with_identity(node, identity, ctx),
             Self::Package { clause, node } => {
-                system.package_clause_letters_with_identity(clause, node, identity)
+                system.package_clause_letters_with_identity(clause, node, identity, ctx)
             }
         }
     }
@@ -154,6 +173,7 @@ impl OwnClause<'_> {
 pub(crate) fn own_clause<'p>(
     package: &SubjectPackage<'p>,
     claim: &OccurrenceKey,
+    route: &(impl Route + ?Sized),
 ) -> Result<OwnClause<'p>, ItemRefusal> {
     match *package {
         SubjectPackage::Source { package, .. } => package
@@ -164,7 +184,12 @@ pub(crate) fn own_clause<'p>(
             .map(OwnClause::Source)
             .ok_or_else(|| unlisted(claim)),
         SubjectPackage::Package(owner) => owner
-            .temporal_clause_with_source(claim, CheckingLimits::default().nodes())
+            .temporal_clause_with_source(
+                claim,
+                CheckingLimits::default().nodes(),
+                route.bounds(),
+                route.storage(),
+            )
             .map(|(clause, _)| OwnClause::Package {
                 clause: Box::new(clause),
                 node: claim.node().clone(),
@@ -181,9 +206,10 @@ pub(crate) fn own_clause<'p>(
 pub(crate) fn own_item_clause<'p>(
     package: &SubjectPackage<'p>,
     item: &CheckItem<'_>,
+    route: &(impl Route + ?Sized),
 ) -> Result<Option<OwnClause<'p>>, ItemRefusal> {
     match item {
-        CheckItem::Clause { claim } => own_clause(package, claim).map(Some),
+        CheckItem::Clause { claim } => own_clause(package, claim, route).map(Some),
         _ => Ok(None),
     }
 }
@@ -319,9 +345,17 @@ mod tests {
         use filament_semantic_value::declaration::{
             CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
         };
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
         let record = CompositeDeclaration::new(
-            NodeKey::new("fixture", vec![PathSegment::Text("Money".to_owned())], 0)
-                .expect("a fixture node"),
+            NodeKey::construct(
+                "fixture".to_owned(),
+                vec![PathSegment::Text("Money".to_owned())],
+                0,
+                exec.bounds(),
+                exec.storage().budget(),
+            )
+            .expect("a fixture node"),
             "Money",
             CompositeShape::Record(vec![FieldDeclaration::new(
                 "amount_minor",
@@ -369,10 +403,14 @@ mod tests {
     }
 
     fn node(name: &str) -> NodeKey {
-        NodeKey::new(
-            "fixture",
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
+        NodeKey::construct(
+            "fixture".to_owned(),
             vec![filament_exact::PathSegment::Text(name.to_owned())],
             0,
+            exec.bounds(),
+            exec.storage().budget(),
         )
         .expect("a fixture node")
     }

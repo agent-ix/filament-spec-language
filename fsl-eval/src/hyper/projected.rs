@@ -40,21 +40,21 @@ use std::collections::BTreeSet;
 
 use filament_checked::model::operation::OperationKey;
 use filament_checked::model::temporal::{CheckedFormula, TemporalProfile};
-use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 
 use crate::automaton::{translate_body, AutomatonError, Monitor, PropertyAutomaton, StateId};
+use crate::context::EvalContext;
 use crate::hyper::joint::{cartesian, Joint, Matched, Options, Reading, Seams};
 use crate::hyper::product::{
     ComponentStep, HyperFinding, HyperKey, HyperProductHalt, HyperState, HyperTransition, Property,
 };
 use crate::hyper::seam::{HyperLetters, ParameterBinding, StepMatch};
-use crate::simulation::model::{ModelRestoreError, ModelSimState, ModelSystem};
-use crate::simulation::{Expansion, ExpansionStop, TransitionSystem};
+use crate::simulation::model::{ModelSimState, ModelSystem};
+use crate::simulation::{Expansion, ExpansionStop, InitialStream, Plain, TransitionSystem};
 
 /// What [`ProjectedProduct::new`] reads.
-pub struct ProjectedInputs<'r, 's> {
+pub struct ProjectedInputs<'r, 's, 'b> {
     /// The `ModelSystem` of each trace variable's subject, in quantifier
     /// order; two variables of one alias name the same system.
     pub systems: Vec<&'r ModelSystem<'s>>,
@@ -73,29 +73,28 @@ pub struct ProjectedInputs<'r, 's> {
     pub matcher: Option<&'r dyn StepMatch>,
     /// FR-126's `max_automaton_states`.
     pub max_automaton_states: u64,
-    /// The budget of each atom or `μ_U` evaluation.
-    pub meter: ScalarLimits,
-    /// The run's cancellation handle.
-    pub cancel: &'r Cancel,
+    /// The route's execution context, which every atom and `μ_U` evaluation
+    /// and the automaton translation run under.
+    pub ctx: &'r mut EvalContext<'b>,
 }
 
 /// The projected product of a hyper clause's subjects as a
 /// [`TransitionSystem`] (ADR-023 PA-4).
-pub struct ProjectedProduct<'r, 's> {
-    joint: Joint<'r, 's>,
+pub struct ProjectedProduct<'r, 's, 'b> {
+    joint: Joint<'r, 's, 'b>,
     monitor: RefCell<Monitor<PropertyAutomaton>>,
     /// The texts of the skipped operations of each component's subject.
     skips: Vec<BTreeSet<String>>,
     initial: Vec<HyperState>,
 }
 
-impl<'r, 's> ProjectedProduct<'r, 's> {
+impl<'r, 's, 'b> ProjectedProduct<'r, 's, 'b> {
     /// Compact reconstruction metadata for an admitted product state.
     pub fn reconstruction_data(
         &self,
         state: &HyperState,
-    ) -> Result<super::HyperReconstruction, filament_canonical::Error> {
-        super::HyperReconstruction::capture(&self.joint.systems, state)
+    ) -> Result<super::HyperReconstruction, super::HyperReconstructionError> {
+        super::HyperReconstruction::capture(&self.joint.systems, state, &self.joint.ctx())
     }
 
     /// Restore an admitted product state without evaluating model successors
@@ -103,8 +102,8 @@ impl<'r, 's> ProjectedProduct<'r, 's> {
     pub fn restore_reconstruction(
         &self,
         reconstruction: &super::HyperReconstruction,
-    ) -> Result<HyperState, ModelRestoreError> {
-        reconstruction.restore(&self.joint.systems, &self.automaton())
+    ) -> Result<HyperState, super::HyperReconstructionError> {
+        reconstruction.restore(&self.joint.systems, &self.automaton(), &self.joint.ctx())
     }
 
     /// Translate the body to its safety automaton and bind the product to its
@@ -114,12 +113,12 @@ impl<'r, 's> ProjectedProduct<'r, 's> {
     ///
     /// [`AutomatonError`] when the body has no safety automaton, or
     /// `max_automaton_states` admits no state.
-    pub fn new(inputs: ProjectedInputs<'r, 's>) -> Result<Self, AutomatonError> {
+    pub fn new(inputs: ProjectedInputs<'r, 's, 'b>) -> Result<Self, AutomatonError> {
         let automaton = translate_body(
             inputs.body,
             inputs.profile,
             inputs.max_automaton_states,
-            Meter::new(inputs.meter).with_cancel(inputs.cancel.clone()),
+            inputs.ctx.bounds().cancel().clone(),
         )?;
         let atoms = automaton.atoms().to_vec();
         let monitor = Monitor::bad_prefix(automaton, inputs.max_automaton_states)?;
@@ -145,8 +144,7 @@ impl<'r, 's> ProjectedProduct<'r, 's> {
                     existential: None,
                 },
                 atoms,
-                inputs.meter,
-                inputs.cancel,
+                inputs.ctx,
             ),
             monitor: RefCell::new(monitor),
             skips,
@@ -168,7 +166,7 @@ impl<'r, 's> ProjectedProduct<'r, 's> {
             .iter()
             .enumerate()
             .map(|(component, system)| {
-                system.try_initial().map_err(|stop| {
+                system.try_initial(&mut self.joint.ctx()).map_err(|stop| {
                     self.joint
                         .record(HyperProductHalt::Expansion { component, stop })
                 })
@@ -240,7 +238,6 @@ impl<'r, 's> ProjectedProduct<'r, 's> {
         self.joint.record(match error {
             AutomatonError::StateLimit { limit } => HyperProductHalt::Automaton(limit),
             AutomatonError::Cancelled(cause) => HyperProductHalt::Cancelled(cause),
-            AutomatonError::Work { limit_kind, .. } => HyperProductHalt::Meter(limit_kind),
             _ => HyperProductHalt::Fault(InternalFault::new(
                 "projected-product",
                 "a-reached-monitor-state-steps",
@@ -249,7 +246,7 @@ impl<'r, 's> ProjectedProduct<'r, 's> {
     }
 }
 
-impl TransitionSystem for ProjectedProduct<'_, '_> {
+impl TransitionSystem for ProjectedProduct<'_, '_, '_> {
     type State = HyperState;
     type TransitionId = HyperTransition;
     type Key = HyperKey;
@@ -257,8 +254,8 @@ impl TransitionSystem for ProjectedProduct<'_, '_> {
 
     type InitialError = std::convert::Infallible;
 
-    fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-        self.initial.iter().cloned().map(Ok)
+    fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
+        Plain(self.initial.iter().cloned().map(Ok))
     }
 
     fn key(&self, state: &HyperState) -> HyperKey {
@@ -272,6 +269,7 @@ impl TransitionSystem for ProjectedProduct<'_, '_> {
     fn successors(
         &self,
         state: &HyperState,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<Expansion<HyperTransition, HyperState, HyperFinding>, ExpansionStop> {
         self.joint.poll()?;
         let monitor = match &state.property {

@@ -9,6 +9,7 @@
 //! initial states and each parent's successors itself (FR-101-AC-1,
 //! FR-101-AC-9); nothing here is pre-sorted.
 
+use crate::support::route;
 use std::cell::Cell;
 
 use filament_canonical::{Document, FixedShape};
@@ -143,8 +144,10 @@ impl TransitionSystem for EdgeGraph {
 
     type InitialError = std::convert::Infallible;
 
-    fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-        self.initial.iter().cloned().map(Ok)
+    fn initial_iter(
+        &self,
+    ) -> impl fsl_eval::simulation::InitialStream<Self::State, Self::InitialError> + '_ {
+        fsl_eval::simulation::Plain(self.initial.iter().cloned().map(Ok))
     }
 
     fn key(&self, state: &String) -> String {
@@ -154,12 +157,14 @@ impl TransitionSystem for EdgeGraph {
     fn successors(
         &self,
         state: &String,
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<Expansion<Transition, String, String>, ExpansionStop> {
         if let Some((_, cause)) = self.stops.iter().find(|(at, _)| at == state) {
             return Err(ExpansionStop {
                 allocation_requested: None,
                 cause: *cause,
                 limit: None,
+                kernel: None,
             });
         }
         Ok(Expansion {
@@ -178,7 +183,11 @@ impl TransitionSystem for EdgeGraph {
         })
     }
 
-    fn state_findings(&self, state: &String) -> Option<Result<Vec<String>, ExpansionStop>> {
+    fn state_findings(
+        &self,
+        state: &String,
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Option<Result<Vec<String>, ExpansionStop>> {
         let found: Vec<String> = self
             .stopped_findings
             .iter()
@@ -219,15 +228,21 @@ impl TransitionSystem for EnvelopeGraph {
 
     type InitialError = std::convert::Infallible;
 
-    fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-        std::iter::once(Ok(0))
+    fn initial_iter(
+        &self,
+    ) -> impl fsl_eval::simulation::InitialStream<Self::State, Self::InitialError> + '_ {
+        fsl_eval::simulation::Plain(std::iter::once(Ok(0)))
     }
 
     fn key(&self, state: &usize) -> Document {
         self.states[*state].clone()
     }
 
-    fn successors(&self, state: &usize) -> Result<Expansion<Transition, usize, ()>, ExpansionStop> {
+    fn successors(
+        &self,
+        state: &usize,
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Result<Expansion<Transition, usize, ()>, ExpansionStop> {
         Ok(Expansion {
             successors: self
                 .edges
@@ -267,16 +282,22 @@ impl TransitionSystem for RecordingSystem {
 
     type InitialError = std::convert::Infallible;
 
-    fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
+    fn initial_iter(
+        &self,
+    ) -> impl fsl_eval::simulation::InitialStream<Self::State, Self::InitialError> + '_ {
         self.calls.set(self.calls.get() + 1);
-        std::iter::once(Ok(()))
+        fsl_eval::simulation::Plain(std::iter::once(Ok(())))
     }
 
     fn key(&self, _state: &()) {
         self.calls.set(self.calls.get() + 1);
     }
 
-    fn successors(&self, _state: &()) -> Result<Expansion<Transition, (), ()>, ExpansionStop> {
+    fn successors(
+        &self,
+        _state: &(),
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Result<Expansion<Transition, (), ()>, ExpansionStop> {
         self.calls.set(self.calls.get() + 1);
         Ok(no_successors())
     }
@@ -297,15 +318,21 @@ impl TransitionSystem for BigIntKeyGraph {
 
     type InitialError = std::convert::Infallible;
 
-    fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-        std::iter::once(Ok(()))
+    fn initial_iter(
+        &self,
+    ) -> impl fsl_eval::simulation::InitialStream<Self::State, Self::InitialError> + '_ {
+        fsl_eval::simulation::Plain(std::iter::once(Ok(())))
     }
 
     fn key(&self, _state: &()) -> u64 {
         self.key
     }
 
-    fn successors(&self, _state: &()) -> Result<Expansion<Transition, (), ()>, ExpansionStop> {
+    fn successors(
+        &self,
+        _state: &(),
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Result<Expansion<Transition, (), ()>, ExpansionStop> {
         Ok(no_successors())
     }
 }
@@ -319,7 +346,7 @@ fn no_successors<S>() -> Expansion<Transition, S, ()> {
 }
 
 fn empty_types() -> TypeEnvironment {
-    TypeEnvironment::new([], []).expect("an empty type environment admits")
+    crate::kernel::type_environment([], []).expect("an empty type environment admits")
 }
 
 fn generous_limits() -> ExplorationLimits {
@@ -347,6 +374,7 @@ fn explore_outcome<S: TransitionSystem>(
         IdentityLimits::default(),
         None,
         poll,
+        &mut route::root(&route::bounds()),
     )
     .map(|exploration| exploration.outcome)
 }
@@ -367,6 +395,7 @@ fn explore_to_horizon<S: TransitionSystem>(
         IdentityLimits::default(),
         Some(max_depth),
         never_cancels,
+        &mut route::root(&route::bounds()),
     )
     .expect("bounded domains explore")
     .outcome
@@ -634,6 +663,7 @@ fn a_key_with_no_rfc_8785_encoding_refuses_instead_of_panicking() {
         0,
         1,
         IdentityLimits::default(),
+        &mut route::root(&route::bounds()),
     )
     .expect_err("an unencodable key refuses");
     assert!(matches!(sample_error, NotSimulated::KeyEncoding(_)));
@@ -644,8 +674,13 @@ fn a_key_with_no_rfc_8785_encoding_refuses_instead_of_panicking() {
         findings: vec![],
         provenance: None,
     };
-    let replay_error =
-        replay(&system, &trace, IdentityLimits::default()).expect_err("an unencodable key refuses");
+    let replay_error = replay(
+        &system,
+        &trace,
+        IdentityLimits::default(),
+        &mut route::root(&route::bounds()),
+    )
+    .expect_err("an unencodable key refuses");
     assert!(matches!(replay_error, ReplayError::KeyEncoding(_)));
 }
 
@@ -1106,6 +1141,7 @@ fn requires_bound_refuses_before_any_transition_system_call() {
             0,
             10,
             IdentityLimits::default(),
+            &mut route::root(&route::bounds()),
         )
         .expect_err("an unbounded Integer domain requires a bound");
         assert!(matches!(sample_error, NotSimulated::RequiresBound(_)));
@@ -1113,8 +1149,13 @@ fn requires_bound_refuses_before_any_transition_system_call() {
     }
 
     let bounded = ValueType::Int(
-        IntegerInterval::new(Integer::from(0_i64), Integer::from(9_i64))
-            .expect("0..=9 is a valid interval"),
+        IntegerInterval::construct(
+            Integer::from(0_i64),
+            Integer::from(9_i64),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("0..=9 is a valid interval"),
     );
     let bounded_domains = [(node, &bounded)];
     let system = RecordingSystem::new();
@@ -1174,8 +1215,13 @@ fn exhaustive_small_graph_reports_exact_state_and_transition_counts() {
 fn bounded_domain_request_explores() {
     let node = crate::support::ids::node_key([9]);
     let bounded = ValueType::Int(
-        IntegerInterval::new(Integer::from(0_i64), Integer::from(9_i64))
-            .expect("0..=9 is a valid interval"),
+        IntegerInterval::construct(
+            Integer::from(0_i64),
+            Integer::from(9_i64),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("0..=9 is a valid interval"),
     );
     let domains = [(node, &bounded)];
     let system = EdgeGraph::new(vec!["0"], vec![]);
@@ -1309,6 +1355,7 @@ fn pinned_sampler_reproduces_tc_210_five_way_vector() {
         0,
         5,
         IdentityLimits::default(),
+        &mut route::root(&route::bounds()),
     )
     .expect("a bounded, generator-matched sample");
     let indices: Vec<usize> = trace
@@ -1336,6 +1383,7 @@ fn pinned_sampler_reproduces_tc_210_further_vectors() {
         1,
         5,
         IdentityLimits::default(),
+        &mut route::root(&route::bounds()),
     )
     .expect("a bounded, generator-matched sample");
     let indices: Vec<usize> = trace_one
@@ -1356,6 +1404,7 @@ fn pinned_sampler_reproduces_tc_210_further_vectors() {
         0,
         5,
         IdentityLimits::default(),
+        &mut route::root(&route::bounds()),
     )
     .expect("a bounded, generator-matched sample");
     let indices: Vec<usize> = trace_three
@@ -1392,6 +1441,7 @@ fn pinned_sampler_advances_the_step_counter_across_no_digest_steps() {
         0,
         3,
         IdentityLimits::default(),
+        &mut route::root(&route::bounds()),
     )
     .expect("a bounded, generator-matched sample");
     for step in &trace.steps {
@@ -1420,6 +1470,7 @@ fn pinned_sampler_advances_the_step_counter_across_no_digest_steps() {
         0,
         3,
         IdentityLimits::default(),
+        &mut route::root(&route::bounds()),
     )
     .expect("a bounded, generator-matched sample");
     assert_eq!(selected_index(&mixed_trace.steps[2].transition), 3);
@@ -1441,6 +1492,7 @@ fn sample_on_a_state_with_no_successors_ends_immediately() {
         0,
         5,
         IdentityLimits::default(),
+        &mut route::root(&route::bounds()),
     )
     .expect("a bounded, generator-matched sample");
     assert!(trace.steps.is_empty());
@@ -1475,6 +1527,7 @@ fn seeded_sampling_reproduces_the_same_trace() {
         0,
         5,
         IdentityLimits::default(),
+        &mut route::root(&route::bounds()),
     )
     .expect("a bounded, generator-matched sample");
     let second = sample_request(
@@ -1487,6 +1540,7 @@ fn seeded_sampling_reproduces_the_same_trace() {
         0,
         5,
         IdentityLimits::default(),
+        &mut route::root(&route::bounds()),
     )
     .expect("a bounded, generator-matched sample");
     assert_eq!(first.initial, second.initial);
@@ -1497,7 +1551,15 @@ fn seeded_sampling_reproduces_the_same_trace() {
     assert_eq!(first_provenance.seed, 42);
     assert_eq!(first_provenance.trace, 0);
     assert_eq!(first_provenance.sampler, sampler_ref());
-    assert_eq!(replay(&system, &first, IdentityLimits::default()), Ok(()));
+    assert_eq!(
+        replay(
+            &system,
+            &first,
+            IdentityLimits::default(),
+            &mut route::root(&route::bounds())
+        ),
+        Ok(())
+    );
 
     let different_seed = sample_request(
         &system,
@@ -1509,6 +1571,7 @@ fn seeded_sampling_reproduces_the_same_trace() {
         0,
         5,
         IdentityLimits::default(),
+        &mut route::root(&route::bounds()),
     )
     .expect("a bounded, generator-matched sample");
     assert_ne!(first.provenance, different_seed.provenance);
@@ -1523,6 +1586,7 @@ fn seeded_sampling_reproduces_the_same_trace() {
         1,
         5,
         IdentityLimits::default(),
+        &mut route::root(&route::bounds()),
     )
     .expect("a bounded, generator-matched sample");
     assert_ne!(first.provenance, different_trace.provenance);
@@ -1547,6 +1611,7 @@ fn multi_initial_sample_starts_at_trace_index_mod_m() {
             trace_index,
             5,
             IdentityLimits::default(),
+            &mut route::root(&route::bounds()),
         )
         .expect("a bounded, generator-matched sample");
         let expected = canonical[(trace_index % 3) as usize];
@@ -1580,11 +1645,17 @@ fn sample_then_replay_round_trips_and_refuses_tampered_traces() {
         0,
         1,
         IdentityLimits::default(),
+        &mut route::root(&route::bounds()),
     )
     .expect("a bounded, generator-matched sample");
     assert_eq!(sampled.steps[0].ordinal, 1);
     assert_eq!(
-        replay(&duplicate_ids, &sampled, IdentityLimits::default()),
+        replay(
+            &duplicate_ids,
+            &sampled,
+            IdentityLimits::default(),
+            &mut route::root(&route::bounds())
+        ),
         Ok(())
     );
 
@@ -1600,7 +1671,12 @@ fn sample_then_replay_round_trips_and_refuses_tampered_traces() {
         provenance: None,
     };
     assert_eq!(
-        replay(&multi_initial, &trace, IdentityLimits::default()),
+        replay(
+            &multi_initial,
+            &trace,
+            IdentityLimits::default(),
+            &mut route::root(&route::bounds())
+        ),
         Ok(())
     );
 
@@ -1622,12 +1698,25 @@ fn sample_then_replay_round_trips_and_refuses_tampered_traces() {
         findings: vec![],
         provenance: None,
     };
-    assert_eq!(replay(&chain, &good, IdentityLimits::default()), Ok(()));
+    assert_eq!(
+        replay(
+            &chain,
+            &good,
+            IdentityLimits::default(),
+            &mut route::root(&route::bounds())
+        ),
+        Ok(())
+    );
 
     let mut wrong_initial = good.clone();
     wrong_initial.initial = key("999");
     assert_eq!(
-        replay(&chain, &wrong_initial, IdentityLimits::default()),
+        replay(
+            &chain,
+            &wrong_initial,
+            IdentityLimits::default(),
+            &mut route::root(&route::bounds())
+        ),
         Err(ReplayError::UnknownInitial {
             expected: key("999")
         })
@@ -1636,7 +1725,12 @@ fn sample_then_replay_round_trips_and_refuses_tampered_traces() {
     let mut wrong_transition = good.clone();
     wrong_transition.steps[0].transition = op("bogus");
     assert_eq!(
-        replay(&chain, &wrong_transition, IdentityLimits::default()),
+        replay(
+            &chain,
+            &wrong_transition,
+            IdentityLimits::default(),
+            &mut route::root(&route::bounds())
+        ),
         Err(ReplayError::MissingTransition {
             step: 0,
             transition: op("bogus"),
@@ -1673,12 +1767,25 @@ fn replay_follows_the_recorded_ordinal_among_same_identity_successors() {
         provenance: None,
     };
     // Only `q` offers `u`: replay reaches it by following ordinal 1.
-    assert_eq!(replay(&system, &second, IdentityLimits::default()), Ok(()));
+    assert_eq!(
+        replay(
+            &system,
+            &second,
+            IdentityLimits::default(),
+            &mut route::root(&route::bounds())
+        ),
+        Ok(())
+    );
 
     let mut first = second.clone();
     first.steps[0].ordinal = 0;
     assert_eq!(
-        replay(&system, &first, IdentityLimits::default()),
+        replay(
+            &system,
+            &first,
+            IdentityLimits::default(),
+            &mut route::root(&route::bounds())
+        ),
         Err(ReplayError::MissingTransition {
             step: 1,
             transition: op("u"),
@@ -1688,7 +1795,12 @@ fn replay_follows_the_recorded_ordinal_among_same_identity_successors() {
     let mut forged = second.clone();
     forged.steps[0].ordinal = 2;
     assert_eq!(
-        replay(&system, &forged, IdentityLimits::default()),
+        replay(
+            &system,
+            &forged,
+            IdentityLimits::default(),
+            &mut route::root(&route::bounds())
+        ),
         Err(ReplayError::MissingTransition {
             step: 0,
             transition: op("t"),
@@ -1716,6 +1828,7 @@ fn sample_request_refuses_a_generator_mismatch_before_any_call() {
         0,
         5,
         IdentityLimits::default(),
+        &mut route::root(&route::bounds()),
     )
     .expect_err("a different identity refuses");
     assert_eq!(
@@ -1827,6 +1940,7 @@ fn sample_request_reports_empty_initial_and_the_step_limit() {
         0,
         3,
         IdentityLimits::default(),
+        &mut route::root(&route::bounds()),
     )
     .expect_err("no initial state to sample from");
     assert_eq!(error, NotSimulated::EmptyInitial);
@@ -1842,6 +1956,7 @@ fn sample_request_reports_empty_initial_and_the_step_limit() {
         0,
         1,
         IdentityLimits::default(),
+        &mut route::root(&route::bounds()),
     )
     .expect("a bounded, generator-matched sample");
     assert_eq!(trace.steps.len(), 1);
@@ -1902,6 +2017,7 @@ fn explore_474(
         IdentityLimits::default(),
         max_depth,
         never_cancels,
+        &mut route::root(&route::bounds()),
     )
     .expect("bounded domains explore")
 }
@@ -1918,6 +2034,7 @@ fn sample_474(system: &EdgeGraph, seed: u64, max_steps: usize) -> Trace<Transiti
         0,
         max_steps,
         IdentityLimits::default(),
+        &mut route::root(&route::bounds()),
     )
     .expect("a bounded, generator-matched sample")
 }
@@ -2066,10 +2183,23 @@ fn tc_474_a_stopped_trace_replays_and_a_differing_stop_refuses() {
         trace.provenance.as_ref().expect("sampled trace").stopped,
         StopReason::Stopped(EXHAUSTED)
     );
-    assert_eq!(replay(&stopping, &trace, IdentityLimits::default()), Ok(()));
+    assert_eq!(
+        replay(
+            &stopping,
+            &trace,
+            IdentityLimits::default(),
+            &mut route::root(&route::bounds())
+        ),
+        Ok(())
+    );
 
     assert_eq!(
-        replay(&short_chain(), &trace, IdentityLimits::default()),
+        replay(
+            &short_chain(),
+            &trace,
+            IdentityLimits::default(),
+            &mut route::root(&route::bounds())
+        ),
         Err(ReplayError::Stopped {
             step: 1,
             recorded: Some(EXHAUSTED),
@@ -2080,7 +2210,8 @@ fn tc_474_a_stopped_trace_replays_and_a_differing_stop_refuses() {
         replay(
             &short_chain().with_stop("1", BROKEN),
             &trace,
-            IdentityLimits::default()
+            IdentityLimits::default(),
+            &mut route::root(&route::bounds()),
         ),
         Err(ReplayError::Stopped {
             step: 1,
@@ -2100,7 +2231,12 @@ fn tc_474_a_stopped_trace_replays_and_a_differing_stop_refuses() {
         StopReason::StepLimit
     );
     assert_eq!(
-        replay(&stopping, &unstopped, IdentityLimits::default()),
+        replay(
+            &stopping,
+            &unstopped,
+            IdentityLimits::default(),
+            &mut route::root(&route::bounds())
+        ),
         Err(ReplayError::Stopped {
             step: 1,
             recorded: None,
@@ -2120,12 +2256,26 @@ fn a_stopped_sample_keeps_the_stopped_states_own_findings() {
     assert_eq!(trace.findings.len(), 1);
     assert_eq!(trace.findings[0].depth, 1);
     assert_eq!(trace.findings[0].findings.as_slice(), &["own".to_owned()]);
-    assert_eq!(replay(&stopping, &trace, IdentityLimits::default()), Ok(()));
+    assert_eq!(
+        replay(
+            &stopping,
+            &trace,
+            IdentityLimits::default(),
+            &mut route::root(&route::bounds())
+        ),
+        Ok(())
+    );
 
     let tampered_system = short_chain()
         .with_stop("1", EXHAUSTED)
         .with_stopped_finding("1", "other");
-    assert!(replay(&tampered_system, &trace, IdentityLimits::default()).is_err());
+    assert!(replay(
+        &tampered_system,
+        &trace,
+        IdentityLimits::default(),
+        &mut route::root(&route::bounds())
+    )
+    .is_err());
 }
 
 /// TC-474 step 6, FR-101-AC-14: a sampled trace records the findings of the
@@ -2152,12 +2302,25 @@ fn tc_474_replay_refuses_a_trace_whose_findings_differ() {
             findings: NonEmptyVec::new("f".to_owned(), []),
         }],
     );
-    assert_eq!(replay(&system, &trace, IdentityLimits::default()), Ok(()));
+    assert_eq!(
+        replay(
+            &system,
+            &trace,
+            IdentityLimits::default(),
+            &mut route::root(&route::bounds())
+        ),
+        Ok(())
+    );
 
     let mut edited = trace.clone();
     edited.findings[0].findings = NonEmptyVec::new("different".to_owned(), []);
     assert_eq!(
-        replay(&system, &edited, IdentityLimits::default()),
+        replay(
+            &system,
+            &edited,
+            IdentityLimits::default(),
+            &mut route::root(&route::bounds())
+        ),
         Err(ReplayError::FindingMismatch { step: 1 })
     );
 
@@ -2171,7 +2334,12 @@ fn tc_474_replay_refuses_a_trace_whose_findings_differ() {
             findings: NonEmptyVec::new("f".to_owned(), []),
         });
     assert_eq!(
-        replay(&system, &past_the_end, IdentityLimits::default()),
+        replay(
+            &system,
+            &past_the_end,
+            IdentityLimits::default(),
+            &mut route::root(&route::bounds())
+        ),
         Err(ReplayError::FindingMismatch { step: 2 })
     );
 
@@ -2179,7 +2347,12 @@ fn tc_474_replay_refuses_a_trace_whose_findings_differ() {
     let mut duplicate = trace.clone();
     duplicate.findings.push(trace.findings[0].clone());
     assert_eq!(
-        replay(&system, &duplicate, IdentityLimits::default()),
+        replay(
+            &system,
+            &duplicate,
+            IdentityLimits::default(),
+            &mut route::root(&route::bounds())
+        ),
         Err(ReplayError::FindingMismatch { step: 1 })
     );
 
@@ -2194,7 +2367,12 @@ fn tc_474_replay_refuses_a_trace_whose_findings_differ() {
         },
     );
     assert_eq!(
-        replay(&system, &extra, IdentityLimits::default()),
+        replay(
+            &system,
+            &extra,
+            IdentityLimits::default(),
+            &mut route::root(&route::bounds())
+        ),
         Err(ReplayError::FindingMismatch { step: 0 })
     );
 }
@@ -2295,6 +2473,7 @@ fn an_end_condition_ends_the_trace_at_a_prefix_of_the_sampled_trace() {
         0,
         5,
         IdentityLimits::default(),
+        &mut route::root(&route::bounds()),
     )
     .expect("a bounded, generator-matched sample");
     assert_eq!(
@@ -2308,6 +2487,7 @@ fn an_end_condition_ends_the_trace_at_a_prefix_of_the_sampled_trace() {
         &system,
         until_request(&types, &sampler, 5),
         |state: &String| state == "0-1-3-3",
+        &mut route::root(&route::bounds()),
     )
     .expect("a bounded, generator-matched sample");
     assert_eq!(until.initial, full.initial);
@@ -2317,11 +2497,13 @@ fn an_end_condition_ends_the_trace_at_a_prefix_of_the_sampled_trace() {
     assert_eq!(provenance.stopped, StopReason::Reached);
     assert_eq!((provenance.seed, provenance.trace), (424_242, 0));
 
-    let at_once =
-        sample_request_until(&system, until_request(&types, &sampler, 5), |_: &String| {
-            true
-        })
-        .expect("a bounded, generator-matched sample");
+    let at_once = sample_request_until(
+        &system,
+        until_request(&types, &sampler, 5),
+        |_: &String| true,
+        &mut route::root(&route::bounds()),
+    )
+    .expect("a bounded, generator-matched sample");
     assert!(at_once.steps.is_empty());
     assert_eq!(
         at_once.provenance.map(|p| p.stopped),
@@ -2349,6 +2531,7 @@ fn replay_skips_the_unexpanded_last_state_of_a_reached_trace() {
         &system,
         until_request(&types, &sampler, 5),
         |state: &String| state == "2",
+        &mut route::root(&route::bounds()),
     )
     .expect("a bounded, generator-matched sample");
     assert_eq!(trace.steps.len(), 2);
@@ -2356,14 +2539,20 @@ fn replay_skips_the_unexpanded_last_state_of_a_reached_trace() {
         trace.provenance.as_ref().map(|p| p.stopped),
         Some(StopReason::Reached)
     );
-    replay(&system, &trace, IdentityLimits::default()).expect("a reached trace replays");
+    replay(
+        &system,
+        &trace,
+        IdentityLimits::default(),
+        &mut route::root(&route::bounds()),
+    )
+    .expect("a reached trace replays");
 
     let mut unmarked = trace.clone();
     if let Some(provenance) = unmarked.provenance.as_mut() {
         provenance.stopped = StopReason::StepLimit;
     }
     assert!(matches!(
-        replay(&system, &unmarked, IdentityLimits::default()),
+        replay(&system, &unmarked, IdentityLimits::default(), &mut route::root(&route::bounds())),
         Err(ReplayError::Stopped {
             step: 2,
             recorded: None,

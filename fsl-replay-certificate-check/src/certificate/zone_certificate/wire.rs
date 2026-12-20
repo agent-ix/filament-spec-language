@@ -22,6 +22,7 @@
 
 use filament_checked::model::task::ClockOp;
 use filament_exact::Integer;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{PlaceConstraint, TimedSystem};
 use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
 use ix_trace_rs::implements;
@@ -74,12 +75,13 @@ fn native_edge_read(
 }
 
 #[implements("FR-230-AC-78")]
-fn source_names<'a, 's, 'm, E: From<ZoneCertificateWireError>>(
+fn source_names<'a, 's, 'm, 'c, E: From<ZoneCertificateWireError>>(
     source: &'a TimedSystem<'s, 'm>,
+    ctx: &'a EvalContext<'c>,
     resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
-) -> Result<Names<'a, 's, 'm>, E> {
+) -> Result<Names<'a, 's, 'm, 'c>, E> {
     if source.has_nested_banks() {
-        return Ok(Names::Nested(source));
+        return Ok(Names::Nested(source, ctx));
     }
     let mut names = resources.vec(source.places().len(), "/bounds")?;
     for place in 0..source.places().len() {
@@ -93,6 +95,18 @@ fn source_names<'a, 's, 'm, E: From<ZoneCertificateWireError>>(
     Ok(Names::Flat(names, source))
 }
 
+/// A context-free read or write's result, or the kernel stop it met: the
+/// error it returned beside a held stop is only that stop's carrier.
+fn held<T, E: From<ZoneCertificateWireError>>(
+    result: Result<T, E>,
+    resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
+) -> Result<T, E> {
+    match resources.held_stop() {
+        Some(stop) => Err(banks::stopped(resources, "", stop)),
+        None => result,
+    }
+}
+
 /// An LU bound is a non-strict DbmBound.
 fn read_lu<E: From<TaskProductShapeRefusal>>(
     value: &Value,
@@ -102,7 +116,7 @@ fn read_lu<E: From<TaskProductShapeRefusal>>(
     if value.is_object() {
         let row = resources.object(value, at, &DbmBound::MEMBERS, &[])?;
         let strict_at = resources.child(at, "strict")?;
-        resources.work(&strict_at, 1)?;
+        resources.poll(&strict_at)?;
         if member(row, "strict") != &Value::Bool(false) {
             return refuse(&strict_at, TaskProductShapeReason::NotCanonical).map_err(Into::into);
         }
@@ -130,7 +144,7 @@ fn read_constraint<E: From<TaskProductShapeRefusal>>(
 ) -> Result<PlaceConstraint, E> {
     let row = resources.object(value, at, &["place", "operator", "bound"], &[])?;
     let operator_at = resources.child(at, "operator")?;
-    resources.work(&operator_at, 2)?;
+    resources.poll(&operator_at)?;
     let op = match member(row, "operator").as_str() {
         Some("<") => ClockOp::Less,
         Some("<=") => ClockOp::LessOrEqual,
@@ -175,7 +189,7 @@ pub trait ZoneCertificateWire<O>: Sized {
     fn to_wire_with_references(
         &self,
         identity: Value,
-        source: Option<&TimedSystem<'_, '_>>,
+        source: Option<(&TimedSystem<'_, '_>, &EvalContext<'_>)>,
         references: &mut crate::ReferenceScope<'_, '_, '_, '_>,
     ) -> Result<Value, ZoneCertificateReferenceError>;
 
@@ -191,7 +205,7 @@ pub trait ZoneCertificateWire<O>: Sized {
     fn from_wire_with_references(
         value: &Value,
         obligation: O,
-        source: Option<&TimedSystem<'_, '_>>,
+        source: Option<(&TimedSystem<'_, '_>, &EvalContext<'_>)>,
         references: &mut crate::ReferenceScope<'_, '_, '_, '_>,
     ) -> Result<(Self, Value), ZoneCertificateReferenceError>;
 
@@ -213,6 +227,7 @@ pub trait ZoneCertificateWire<O>: Sized {
         &self,
         identity: Value,
         source: &TimedSystem<'_, '_>,
+        ctx: &EvalContext<'_>,
     ) -> Result<Value, ZoneCertificateWireError>;
 
     /// Reads a task-product certificate proving `obligation`; the wire's
@@ -233,6 +248,7 @@ pub trait ZoneCertificateWire<O>: Sized {
         value: &Value,
         obligation: O,
         source: &TimedSystem<'_, '_>,
+        ctx: &EvalContext<'_>,
     ) -> Result<(Self, Value), ZoneCertificateWireError>;
 }
 
@@ -241,7 +257,7 @@ impl<O> ZoneCertificateWire<O> for ZoneCertificate<O> {
     fn to_wire_with_references(
         &self,
         identity: Value,
-        source: Option<&TimedSystem<'_, '_>>,
+        source: Option<(&TimedSystem<'_, '_>, &EvalContext<'_>)>,
         references: &mut crate::ReferenceScope<'_, '_, '_, '_>,
     ) -> Result<Value, ZoneCertificateReferenceError> {
         references.carrier(
@@ -253,14 +269,14 @@ impl<O> ZoneCertificateWire<O> for ZoneCertificate<O> {
     fn from_wire_with_references(
         value: &Value,
         obligation: O,
-        source: Option<&TimedSystem<'_, '_>>,
+        source: Option<(&TimedSystem<'_, '_>, &EvalContext<'_>)>,
         references: &mut crate::ReferenceScope<'_, '_, '_, '_>,
     ) -> Result<(ZoneCertificate<O>, Value), ZoneCertificateReferenceError> {
         let mut resources = WireResources::new(references, Into::into, Into::into);
         let names = source
             .map(
                 #[expect(clippy::result_large_err, reason = "FR-277-AC-13 forbids allocation after a denied scalar reservation or checked overflow; preserve the inline ZoneCertificateReferenceError, including nested TaskProduct reference denials.")]
-                |source| source_names(source, &mut resources),
+                |(source, ctx)| source_names(source, ctx, &mut resources),
             )
             .transpose()?;
         let task_product = value
@@ -277,7 +293,7 @@ impl<O> ZoneCertificateWire<O> for ZoneCertificate<O> {
                     })
             })
             .transpose()?;
-        read_wire(
+        let read = read_wire(
             value,
             obligation,
             names.as_ref(),
@@ -318,66 +334,65 @@ impl<O> ZoneCertificateWire<O> for ZoneCertificate<O> {
                     ))
                 }
             },
-        )
+        );
+        held(read, &mut resources)
     }
 
     fn to_wire(&self, identity: Value) -> Result<Value, ZoneCertificateWireError> {
-        write_wire(
-            self,
-            identity,
-            None,
-            None,
-            &mut WireResources::legacy(Into::into),
-            |_, edge, _| native_edge_wire(edge, false),
-        )
+        let mut resources = WireResources::legacy(Into::into);
+        let written = write_wire(self, identity, None, None, &mut resources, |_, edge, _| {
+            native_edge_wire(edge, false)
+        });
+        held(written, &mut resources)
     }
 
     fn to_wire_with_source(
         &self,
         identity: Value,
         source: &TimedSystem<'_, '_>,
+        ctx: &EvalContext<'_>,
     ) -> Result<Value, ZoneCertificateWireError> {
         let mut resources = WireResources::legacy(Into::into);
-        let names = source_names(source, &mut resources)?;
-        write_wire(
+        let names = held(source_names(source, ctx, &mut resources), &mut resources)?;
+        let written = write_wire(
             self,
             identity,
             Some(&names),
             None,
             &mut resources,
             |_, edge, _| native_edge_wire(edge, true),
-        )
+        );
+        held(written, &mut resources)
     }
 
     fn from_wire(
         value: &Value,
         obligation: O,
     ) -> Result<(ZoneCertificate<O>, Value), ZoneCertificateWireError> {
-        read_wire(
-            value,
-            obligation,
-            None,
-            None,
-            &mut WireResources::legacy(Into::into),
-            |_, value, pointer| native_edge_read(value, pointer, false),
-        )
+        let mut resources = WireResources::legacy(Into::into);
+        let read = read_wire(value, obligation, None, None, &mut resources, |_, value, pointer| {
+            native_edge_read(value, pointer, false)
+        });
+        held(read, &mut resources)
     }
 
     fn from_wire_with_source(
         value: &Value,
         obligation: O,
         source: &TimedSystem<'_, '_>,
+        ctx: &EvalContext<'_>,
     ) -> Result<(ZoneCertificate<O>, Value), ZoneCertificateWireError> {
         let mut resources = WireResources::legacy(Into::into);
-        let names = source_names(source, &mut resources)?;
-        read_wire(
+        let names = held(source_names(source, ctx, &mut resources), &mut resources)?;
+        let read = read_wire(
             value,
             obligation,
             Some(&names),
             None,
             &mut resources,
             |_, value, pointer| native_edge_read(value, pointer, true),
-        )
+        );
+        held(read, &mut resources)
     }
 }
 
@@ -390,14 +405,14 @@ impl<O> ZoneCertificateWire<O> for ZoneCertificate<O> {
 pub(super) fn write_references<O>(
     certificate: &ZoneCertificate<O>,
     identity: Value,
-    source: Option<&TimedSystem<'_, '_>>,
+    source: Option<(&TimedSystem<'_, '_>, &EvalContext<'_>)>,
     references: &mut crate::ReferenceScope<'_, '_, '_, '_>,
 ) -> Result<Value, ZoneCertificateReferenceError> {
     let mut resources = WireResources::new(references, Into::into, Into::into);
     let names = source
         .map(
             #[expect(clippy::result_large_err, reason = "FR-277-AC-13 forbids allocation after a denied scalar reservation or checked overflow; preserve the inline ZoneCertificateReferenceError, including nested TaskProduct reference denials.")]
-            |source| source_names(source, &mut resources),
+            |(source, ctx)| source_names(source, ctx, &mut resources),
         )
         .transpose()?;
     let task_product = certificate
@@ -415,7 +430,7 @@ pub(super) fn write_references<O>(
                 })
         })
         .transpose()?;
-    write_wire(
+    let written = write_wire(
         certificate,
         identity,
         names.as_ref(),
@@ -439,7 +454,8 @@ pub(super) fn write_references<O>(
             (None, None) if source.is_some() && edge.part.is_none() => Ok(Value::Null),
             _ => Err(ZoneCertificateWireError::Unsupported("edges").into()),
         },
-    )
+    );
+    held(written, &mut resources)
 }
 
 #[implements("FR-230-AC-78")]
@@ -447,7 +463,7 @@ pub(super) fn write_references<O>(
 fn write_wire<O, E: From<ZoneCertificateWireError>>(
     certificate: &ZoneCertificate<O>,
     identity: Value,
-    source: Option<&Names<'_, '_, '_>>,
+    source: Option<&Names<'_, '_, '_, '_>>,
     task_product: Option<Value>,
     resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
     mut transition_wire: impl FnMut(
@@ -476,11 +492,10 @@ fn write_wire<O, E: From<ZoneCertificateWireError>>(
             return Err(Unsupported("bounds").into());
         }
         let mut seen: Vec<&[u8]> = resources.vec(certificate.nodes.len(), "/bounds")?;
-        let mut meter = nested.map(|timed| timed.system().evaluation_meter());
         for (node_index, node) in certificate.nodes.iter().enumerate() {
             let mut duplicate = false;
             for key in &seen {
-                resources.work("/bounds", key.len().max(node.state_key.as_bytes().len()))?;
+                resources.poll("/bounds")?;
                 if *key == node.state_key.as_bytes() {
                     duplicate = true;
                     break;
@@ -490,7 +505,7 @@ fn write_wire<O, E: From<ZoneCertificateWireError>>(
                 continue;
             }
             seen.push(node.state_key.as_bytes());
-            let layout = names.resolve(node_index, node, meter.as_deref_mut(), resources)?;
+            let layout = names.resolve(node_index, node, resources)?;
             layout.reserve_rows(&mut bounds, resources)?;
             for index in 0..names.len() {
                 let Some(name) = layout.name(index) else {
@@ -533,7 +548,7 @@ fn write_wire<O, E: From<ZoneCertificateWireError>>(
     let mut nodes = resources.vec(certificate.nodes.len(), "/nodes")?;
     for (index, node) in certificate.nodes.iter().enumerate() {
         let at = resources.child("/nodes", index)?;
-        resources.work(&at, 1)?;
+        resources.poll(&at)?;
         if node.automaton_state != 0 || node.product.is_some() {
             return Err(Unsupported("nodes").into());
         }
@@ -553,7 +568,7 @@ fn write_wire<O, E: From<ZoneCertificateWireError>>(
     let mut edges = resources.vec(certificate.edges.len(), "/edges")?;
     for (index, edge) in certificate.edges.iter().enumerate() {
         let at = resources.child("/edges", index)?;
-        resources.work(&at, 1)?;
+        resources.poll(&at)?;
         if edge.silent.is_some()
             || (source.is_none() && (edge.part.is_some() || edge.horizon.is_some()))
         {
@@ -593,10 +608,14 @@ fn write_wire<O, E: From<ZoneCertificateWireError>>(
             DivergentTarget::Cycle(cycle) => cycle.as_slice(),
             DivergentTarget::Terminal(_) => return Err(Unsupported("admitted").into()),
         };
-        let count = resources.size_add(witness.path.len(), cycle.len(), "/admitted/edges")?;
+        let count = witness
+            .path
+            .len()
+            .checked_add(cycle.len())
+            .ok_or(ZoneCertificateWireError::Unsupported("admitted"))?;
         let mut path = resources.vec(count, "/admitted/edges")?;
         for edge in witness.path.iter().chain(cycle) {
-            resources.work("/admitted/edges", 1)?;
+            resources.poll("/admitted/edges")?;
             path.push(Value::from(*edge));
         }
         let mut admitted = Map::new();
@@ -616,7 +635,7 @@ fn write_wire<O, E: From<ZoneCertificateWireError>>(
     }
     let mut initials = resources.vec(certificate.initials.len(), "/initials")?;
     for initial in &certificate.initials {
-        resources.work("/initials", 1)?;
+        resources.poll("/initials")?;
         initials.push(Value::from(*initial));
     }
     resources.put(&mut map, "bounds", Value::Array(bounds), "/bounds")?;
@@ -628,8 +647,10 @@ fn write_wire<O, E: From<ZoneCertificateWireError>>(
     if let Some(member) = &certificate.task_product {
         let mut wire = match task_product {
             Some(wire) => wire,
-            None => crate::certificate::task_product::task_product_to_wire(member)
-                .map_err(ZoneCertificateWireError::Transition)?,
+            None => match crate::certificate::task_product::task_product_to_wire(member) {
+                Ok(written) => written.map_err(ZoneCertificateWireError::Transition)?,
+                Err(stop) => return Err(banks::stopped(resources, "/task_product", stop)),
+            },
         };
         if let Some(names) = source {
             arguments::write_subtractions(names.source(), &mut wire, resources)?;
@@ -644,7 +665,7 @@ fn write_wire<O, E: From<ZoneCertificateWireError>>(
 fn read_wire<O, E: From<ZoneCertificateWireError> + From<TaskProductShapeRefusal>>(
     value: &Value,
     obligation: O,
-    source: Option<&Names<'_, '_, '_>>,
+    source: Option<&Names<'_, '_, '_, '_>>,
     mut task_product: Option<TaskProductCertificate>,
     resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
     mut transition_read: impl FnMut(
@@ -677,7 +698,7 @@ fn read_wire<O, E: From<ZoneCertificateWireError> + From<TaskProductShapeRefusal
             return Err(ZoneCertificateWireError::Unsupported("nodes").into());
         }
         let locked_at = resources.child(&at, "locked")?;
-        resources.work(&locked_at, 1)?;
+        resources.poll(&locked_at)?;
         let locked = match node.get("locked") {
             None => false,
             Some(Value::Bool(true)) => true,
@@ -699,11 +720,14 @@ fn read_wire<O, E: From<ZoneCertificateWireError> + From<TaskProductShapeRefusal
         lower: Vec::new(),
         upper: Vec::new(),
     };
-    if matches!(source, Some(Names::Nested(_))) && task_product.is_none() {
-        task_product = map
-            .get("task_product")
-            .map(crate::certificate::task_product::task_product_from_wire)
-            .transpose()?;
+    if matches!(source, Some(Names::Nested(..))) && task_product.is_none() {
+        task_product = match map.get("task_product") {
+            None => None,
+            Some(member) => match crate::certificate::task_product::task_product_from_wire(member) {
+                Ok(read) => Some(read?),
+                Err(stop) => return Err(banks::stopped(resources, "/task_product", stop)),
+            },
+        };
     }
     let nested = banks::source_model(source, task_product.as_ref());
     if nested.is_some() || !bounds.is_empty() {
@@ -712,12 +736,11 @@ fn read_wire<O, E: From<ZoneCertificateWireError> + From<TaskProductShapeRefusal
         lu_bounds.upper = resources.vec(names.len(), "/bounds")?;
         let mut seen: Vec<&[u8]> = resources.vec(nodes.len(), "/bounds")?;
         let mut cursor = 0;
-        let mut meter = nested.map(|timed| timed.system().evaluation_meter());
         let mut assigned = banks::prepare(nested, &mut lu_bounds, resources)?;
         for (node_index, node) in nodes.iter().enumerate() {
             let mut duplicate = false;
             for key in &seen {
-                resources.work("/bounds", key.len().max(node.state_key.as_bytes().len()))?;
+                resources.poll("/bounds")?;
                 if *key == node.state_key.as_bytes() {
                     duplicate = true;
                     break;
@@ -727,7 +750,7 @@ fn read_wire<O, E: From<ZoneCertificateWireError> + From<TaskProductShapeRefusal
                 continue;
             }
             seen.push(node.state_key.as_bytes());
-            let layout = names.resolve(node_index, node, meter.as_deref_mut(), resources)?;
+            let layout = names.resolve(node_index, node, resources)?;
             for index in 0..names.len() {
                 let Some(name) = layout.name(index) else {
                     continue;
@@ -743,20 +766,12 @@ fn read_wire<O, E: From<ZoneCertificateWireError> + From<TaskProductShapeRefusal
                     resources.object(value, &at, &["state", "clock", "lower", "upper"], &[])?;
                 let state_at = resources.child(&at, "state")?;
                 let state = resources.state(member(row, "state"), &state_at)?;
-                resources.work(
-                    &state_at,
-                    state.as_bytes().len().max(node.state_key.as_bytes().len()),
-                )?;
+                resources.poll(&state_at)?;
                 if state != node.state_key {
                     return refuse(&at, TaskProductShapeReason::NotCanonical).map_err(Into::into);
                 }
                 let clock_at = resources.child(&at, "clock")?;
-                resources.work(
-                    &clock_at,
-                    member(row, "clock")
-                        .as_str()
-                        .map_or(name.len(), |text| text.len().max(name.len())),
-                )?;
+                resources.poll(&clock_at)?;
                 if member(row, "clock").as_str() != Some(name) {
                     return refuse(&at, TaskProductShapeReason::NotCanonical).map_err(Into::into);
                 }
@@ -788,8 +803,8 @@ fn read_wire<O, E: From<ZoneCertificateWireError> + From<TaskProductShapeRefusal
         if cursor != bounds.len() {
             return refuse("/bounds", TaskProductShapeReason::NotCanonical).map_err(Into::into);
         }
-        if let Some(timed) = nested {
-            banks::expand(timed, &scale, &assigned, &mut lu_bounds, resources)?;
+        if let (Some(timed), Some(Names::Nested(_, ctx))) = (nested, source) {
+            banks::expand(timed, ctx, &scale, &assigned, &mut lu_bounds, resources)?;
         }
     }
     let edge_rows = resources.array(member(map, "edges"), "/edges")?;
@@ -870,7 +885,10 @@ fn read_wire<O, E: From<ZoneCertificateWireError> + From<TaskProductShapeRefusal
         None => None,
         Some(member) => Some(match task_product {
             Some(member) => member,
-            None => crate::certificate::task_product::task_product_from_wire(member)?,
+            None => match crate::certificate::task_product::task_product_from_wire(member) {
+                Ok(read) => read?,
+                Err(stop) => return Err(banks::stopped(resources, "/task_product", stop)),
+            },
         }),
     };
     if let (Some(names), Some(product)) = (source, task_product.as_mut()) {
@@ -933,7 +951,7 @@ fn read_witness<E: From<TaskProductShapeRefusal>>(
         });
     };
     for edge in &path {
-        resources.work("/admitted/edges", 1)?;
+        resources.poll("/admitted/edges")?;
         if *edge >= edges.len() {
             return Err(TaskProductShapeRefusal {
                 pointer: "/admitted/edges".to_owned(),
@@ -950,7 +968,7 @@ fn read_witness<E: From<TaskProductShapeRefusal>>(
             reason: TaskProductShapeReason::Inconsistent,
         })?;
     for k in (0..path.len()).rev() {
-        resources.work("/admitted/edges", 1)?;
+        resources.poll("/admitted/edges")?;
         if edges[path[k]].from == end {
             let cycle = resources.copy_slice(&path[k..], "/admitted/edges")?;
             let prefix = resources.copy_slice(&path[..k], "/admitted/edges")?;

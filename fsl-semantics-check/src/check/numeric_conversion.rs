@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-149's first-match conversion classes, based only on declared types.
-use filament_exact::{Integer, ValueType};
+use super::exact_ops::Exact;
+use filament_exact::{Integer, Stop, ValueType};
 use filament_semantic_value::declaration::admits_equality_conversion;
 use filament_semantic_value::quantity::{UnitScope, UnitTable};
 
@@ -12,17 +13,33 @@ pub(super) enum Class {
     RangeNarrowing,
 }
 
-pub(super) fn classify(source: &ValueType, target: &ValueType) -> Option<Class> {
+/// The class of converting `source` to `target`, the exact-equality test run
+/// under `exact`.
+///
+/// # Errors
+///
+/// The [`Stop`] of the equality-conversion test.
+pub(super) fn classify(
+    source: &ValueType,
+    target: &ValueType,
+    exact: Exact<'_>,
+) -> Result<Option<Class>, Stop> {
     use ValueType::{Decimal, Int, Integer as UnboundedInteger, Rational};
     if !matches!(source, UnboundedInteger | Int(_) | Rational(_) | Decimal(_))
         || !matches!(target, UnboundedInteger | Int(_) | Rational(_) | Decimal(_))
     {
-        return None;
+        return Ok(None);
     }
-    if admits_equality_conversion(source, target, &UnitScope::new(&UnitTable::default())) {
-        return Some(Class::Exact);
+    if admits_equality_conversion(
+        source,
+        target,
+        &UnitScope::new(&UnitTable::default()),
+        exact.bounds(),
+        exact.storage(),
+    )? {
+        return Ok(Some(Class::Exact));
     }
-    match (source, target) {
+    Ok(match (source, target) {
         (Decimal(from), Decimal(to)) if from.max_scale() > to.max_scale() => {
             Some(Class::ScaleReduction)
         }
@@ -38,5 +55,5 @@ pub(super) fn classify(source: &ValueType, target: &ValueType) -> Option<Class> 
             Some(Class::RangeNarrowing)
         }
         _ => None,
-    }
+    })
 }

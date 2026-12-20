@@ -118,7 +118,7 @@ fn protocol_binders_in_the_reserved_slot_form_are_refused_at_the_identifier() {
         ("opened", "op_so", "op"),
         ("order", "rcv_sx", "rcv"),
         ("forward", "op_sf", "op"),
-        ("target", "op_st", "op"),
+        ("aim", "op_st", "op"),
         ("trigger", "op_sg", "op"),
         ("activated", "op_sa", "op"),
         ("earlier", "op_se", "op"),

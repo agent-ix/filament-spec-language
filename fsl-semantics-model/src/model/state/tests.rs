@@ -4,10 +4,16 @@ use super::*;
 mod shared_state_tests {
     use super::{ModelState, StateObject};
     use filament_checked::key::DeclarationKey;
-    use filament_exact::{Integer, Value};
+    use filament_exact::{Integer, StorageBox, Value};
     use ix_trace_rs::trace;
     use std::collections::BTreeMap;
     use std::sync::Arc;
+
+    fn boxed(value: i64) -> StorageBox<Value> {
+        let (bounds, storage) = fsl_semantics_value::test_context::context();
+        StorageBox::admitted(Value::Integer(Integer::from(value)), &bounds, &storage)
+            .expect("a fixture value")
+    }
 
     fn declaration(node: &str) -> DeclarationKey {
         DeclarationKey {
@@ -25,7 +31,7 @@ mod shared_state_tests {
         let object = |value: i64| {
             Arc::new(StateObject {
                 type_identity: declaration("Object"),
-                fields: BTreeMap::from([(field.clone(), Value::Integer(Integer::from(value)))]),
+                fields: BTreeMap::from([(field.clone(), boxed(value))]),
             })
         };
         let parent = ModelState {
@@ -50,20 +56,20 @@ mod shared_state_tests {
             .object_mut(&first_population, "a")
             .expect("a exists")
             .fields
-            .insert(field.clone(), Value::Integer(Integer::from(3_i64)));
+            .insert(field.clone(), boxed(3));
         sibling
             .object_mut(&first_population, "a")
             .expect("a exists")
             .fields
-            .insert(field.clone(), Value::Integer(Integer::from(4_i64)));
+            .insert(field.clone(), boxed(4));
         let value =
-            |state: &ModelState| match &state.populations[&first_population]["a"].fields[&field] {
-                Value::Integer(value) => value.clone(),
+            |state: &ModelState| match &*state.populations[&first_population]["a"].fields[&field] {
+                Value::Integer(value) => value.to_u64().expect("a small integer"),
                 other => panic!("integer field: {other:?}"),
             };
-        assert_eq!(value(&parent), Integer::from(0_i64));
-        assert_eq!(value(&first), Integer::from(3_i64));
-        assert_eq!(value(&sibling), Integer::from(4_i64));
+        assert_eq!(value(&parent), 0);
+        assert_eq!(value(&first), 3);
+        assert_eq!(value(&sibling), 4);
         for child in [&first, &sibling] {
             assert!(Arc::ptr_eq(
                 &parent.populations[&second_population],
@@ -102,11 +108,27 @@ mod stack_safe_tests {
         ValueBoundRecord,
     };
     use crate::small_stack::on_small_stack;
-    use filament_exact::{Integer, Presence, Quantity, Rational, UnitId};
+    use filament_exact::{Integer, Presence, Quantity, Rational, StorageBox, UnitId};
     use ix_trace_rs::trace;
+
+    /// The test bounds with a builder owner large enough for the 100,000-level
+    /// values the deep cases build.
+    fn context() -> (filament_exact::Bounds, filament_exact::StorageBudget) {
+        let (bounds, _) = fsl_semantics_value::test_context::context();
+        (
+            bounds,
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 30),
+        )
+    }
 
     fn declared(label: &str) -> DeclarationKey {
         DeclarationKey::fixture(label)
+    }
+
+    fn rational(value: i64) -> Rational {
+        let (bounds, storage) = context();
+        Rational::from_parts(&Integer::from(value), &Integer::from(1_i64), &bounds, &storage)
+            .expect("a fixture rational")
     }
 
     // ---- violation_at -------------------------------------------------
@@ -116,8 +138,8 @@ mod stack_safe_tests {
         bound: &MemberBound,
         value: &Value,
         rest: &[String],
-        types: &TypeEnvironment,
     ) -> Option<Vec<PathStep>> {
+        let (bounds, storage) = context();
         let below = |step: PathStep, path: Option<Vec<PathStep>>| {
             path.map(|mut path| {
                 path.insert(0, step);
@@ -133,13 +155,13 @@ mod stack_safe_tests {
                     .find_map(|(index, element)| {
                         below(
                             PathStep::Index(index),
-                            violation_at_recursive(bound, element, rest, types),
+                            violation_at_recursive(bound, element, rest),
                         )
                     })
             }
             Value::Option(option) => below(
                 PathStep::OptionValue,
-                violation_at_recursive(bound, option.payload()?, rest, types),
+                violation_at_recursive(bound, option.payload()?, rest),
             ),
             Value::Map(map) => map
                 .entries()
@@ -148,106 +170,140 @@ mod stack_safe_tests {
                 .find_map(|(index, (_, held))| {
                     below(
                         PathStep::Index(index),
-                        violation_at_recursive(bound, held, rest, types),
+                        violation_at_recursive(bound, held, rest),
                     )
                 }),
-            Value::Composite(composite) => {
-                let (name, rest) = rest.split_first()?;
-                let (slot, step) = match types.composite(composite.declaration().clone())?.shape() {
-                    CompositeShape::Record(fields) => (
-                        fields.iter().position(|field| field.name() == name)?,
-                        PathStep::Field(name.clone()),
-                    ),
-                    CompositeShape::Tuple(_) => {
-                        let slot = name.parse().ok()?;
-                        (slot, PathStep::Index(slot))
-                    }
-                    CompositeShape::Union(_) => return None,
-                };
-                let filament_exact::FieldValue::Present(inner) = composite.slots().get(slot)?
-                else {
-                    return None;
-                };
-                below(step, violation_at_recursive(bound, inner, rest, types))
-            }
-            value => (rest.is_empty() && !bound.admits(value)).then(Vec::new),
+            value => (rest.is_empty() && !bound.admits(value, &bounds, &storage).expect("a bound"))
+                .then(Vec::new),
         }
     }
 
     fn upper_bound() -> MemberBound {
+        let (bounds, storage) = context();
         MemberBound {
             member: declared("member"),
             path: Vec::new(),
             constraint: declared("constraint"),
             upper: true,
-            bound: Rational::from_integer(Integer::from(5_i64)),
+            bound: StorageBox::admitted(rational(5), &bounds, &storage).expect("a bound"),
         }
     }
 
     fn quantity(magnitude: i64) -> Value {
         Value::Quantity(Quantity::new(
-            Rational::from_integer(Integer::from(magnitude)),
-            UnitId::declared(
-                filament_exact::NodeKey::new(
-                    "fixture".to_owned(),
-                    vec![filament_exact::PathSegment::Text("unit".to_owned())],
-                    0,
-                )
-                .expect("a fixture key"),
-            ),
+            rational(magnitude),
+            UnitId::Declared(fsl_semantics_value::test_context::simple_key("fixture", "unit")),
         ))
     }
 
     fn option_of(value: Value) -> Value {
-        filament_exact::OptionValue::from_admitted(ValueType::Boolean, Some(value))
+        let (bounds, storage) = context();
+        match filament_exact::OptionValue::construct_admitted(
+            ValueType::Boolean,
+            Some(value),
+            &bounds,
+            &storage,
+        ) {
+            filament_exact::Outcome::Completed(value) => value,
+            filament_exact::Outcome::Stopped(stop) => panic!("a test option: {stop:?}"),
+        }
     }
 
+    fn absent_option() -> Value {
+        let (bounds, storage) = context();
+        filament_exact::OptionValue::construct_admitted(ValueType::Boolean, None, &bounds, &storage)
+            .completed()
+            .expect("a test option")
+    }
+
+    /// The type every element of a test collection has: an option, since an
+    /// option holds any payload the walk is to meet.
+    fn element_type() -> ValueType {
+        let (bounds, storage) = context();
+        ValueType::option(ValueType::Boolean, &bounds, &storage).expect("an option type")
+    }
+
+    /// A sequence of the options of `elements`.
     fn sequence_of(elements: Vec<Value>) -> Value {
-        filament_exact::from_admitted(
-            filament_exact::CollectionType::new(
+        let (bounds, storage) = context();
+        let elements = elements.into_iter().map(option_of).collect();
+        filament_exact::form_collection(
+            &filament_exact::CollectionType::new(
                 filament_exact::CollectionKind::Sequence,
-                ValueType::Boolean,
+                element_type(),
                 None,
             ),
             elements,
+            &bounds,
+            &storage,
         )
+        .completed()
+        .expect("a test sequence")
     }
 
     /// A map of `false` to `first` and `true` to `second`.
     fn map_of(first: Value, second: Value) -> Value {
+        let (bounds, storage) = context();
         filament_exact::from_admitted_map(
-            filament_exact::MapType::new(ValueType::Boolean, ValueType::Boolean, None)
+            filament_exact::MapType::new(ValueType::Boolean, element_type(), None)
                 .expect("a Boolean key does not nest"),
             vec![
-                (Value::Boolean(false), first),
-                (Value::Boolean(true), second),
+                (Value::Boolean(false), option_of(first)),
+                (Value::Boolean(true), option_of(second)),
             ],
+            &bounds,
+            &storage,
         )
         .expect("the keys are distinct Booleans")
     }
 
-    /// Every value of nesting up to `depth`: quantities within and over the
+    /// A value to build afresh each time it is used: kernel values are not
+    /// `Clone`, so the enumeration holds their shapes.
+    #[derive(Clone, Debug)]
+    enum Shape {
+        Quantity(i64),
+        True,
+        Absent,
+        Option(Box<Shape>),
+        Sequence(Vec<Shape>),
+        Map(Box<Shape>, Box<Shape>),
+    }
+
+    impl Shape {
+        fn build(&self) -> Value {
+            match self {
+                Self::Quantity(magnitude) => quantity(*magnitude),
+                Self::True => Value::Boolean(true),
+                Self::Absent => absent_option(),
+                Self::Option(inner) => option_of(inner.build()),
+                Self::Sequence(items) => sequence_of(items.iter().map(Self::build).collect()),
+                Self::Map(first, second) => map_of(first.build(), second.build()),
+            }
+        }
+    }
+
+    /// Every shape of nesting up to `depth`: quantities within and over the
     /// bound, an absent and a present option, and sequences of up to three
     /// elements.
-    fn values(depth: usize) -> Vec<Value> {
+    fn shapes(depth: usize) -> Vec<Shape> {
         let mut found = vec![
-            quantity(1),
-            quantity(9),
-            Value::Boolean(true),
-            filament_exact::OptionValue::from_admitted(ValueType::Boolean, None),
+            Shape::Quantity(1),
+            Shape::Quantity(9),
+            Shape::True,
+            Shape::Absent,
         ];
         if depth == 0 {
             return found;
         }
-        let inner = values(depth - 1);
+        let inner = shapes(depth - 1);
         for first in &inner {
-            found.push(option_of(first.clone()));
-            found.push(sequence_of(vec![first.clone()]));
+            found.push(Shape::Option(Box::new(first.clone())));
+            found.push(Shape::Sequence(vec![first.clone()]));
             for second in &inner {
-                found.push(map_of(first.clone(), second.clone()));
-                found.push(sequence_of(vec![first.clone(), second.clone()]));
+                found.push(Shape::Map(Box::new(first.clone()), Box::new(second.clone())));
+                found.push(Shape::Sequence(vec![first.clone(), second.clone()]));
                 for third in inner.iter().take(5) {
-                    found.push(sequence_of(vec![
+                    found.push(Shape::Sequence(vec![
                         first.clone(),
                         second.clone(),
                         third.clone(),
@@ -261,18 +317,23 @@ mod stack_safe_tests {
     /// FR-356-AC-11: the walk of `violation_at` returns the first violation
     /// and its path as the recursive body did, on every value of nesting two
     /// (several violations where the second must not win, options with no
-    /// payload, a path left to walk below a quantity).
+    /// payload, a path left to walk below a quantity). Composite values have
+    /// no public slot constructor in the bounded kernel, so the walk's
+    /// Composite arm is not enumerated here.
     #[trace("FR-356-AC-11")]
     #[test]
     fn stack_safe_violation_at_matches_recursive() {
+        let (bounds, storage) = context();
         let (bound, types) = (upper_bound(), TypeEnvironment::default());
         let (mut hits, mut misses) = (0_usize, 0_usize);
-        for value in values(2) {
+        for shape in shapes(2) {
+            let value = shape.build();
             for rest in [vec![], vec!["field".to_owned()]] {
-                let walked = violation_at(&bound, &value, &rest, &types);
+                let walked = violation_at(&bound, &value, &rest, &types, &bounds, &storage)
+                    .expect("the walk completes");
                 assert_eq!(
                     walked,
-                    violation_at_recursive(&bound, &value, &rest, &types)
+                    violation_at_recursive(&bound, &value, &rest)
                 );
                 if walked.is_some() {
                     hits += 1;
@@ -283,118 +344,11 @@ mod stack_safe_tests {
         }
         assert!(hits > 1_000 && misses > 1_000, "{hits} {misses}");
 
-        // The Composite arm: a record `R` (fields `a`, `b`), a tuple `T`
-        // (two positions) and a composite `X` its environment does not
-        // declare, over slots absent, null or holding a quantity, a nested
-        // composite or an option of one, read along paths that name fields,
-        // positions, nothing, or what is not there.
-        let node = |label: &str| {
-            filament_exact::NodeKey::new(
-                "fixture".to_owned(),
-                vec![filament_exact::PathSegment::Text(label.to_owned())],
-                0,
-            )
-            .expect("a fixture key")
-        };
-        let field = |name: &str| {
-            filament_semantic_value::declaration::FieldDeclaration::new(
-                name,
-                ValueType::Boolean,
-                Presence::Required,
-            )
-        };
-        let types = TypeEnvironment::new(
-            [
-                filament_semantic_value::declaration::CompositeDeclaration::new(
-                    node("R"),
-                    "R",
-                    CompositeShape::Record(vec![field("a"), field("b")]),
-                ),
-                filament_semantic_value::declaration::CompositeDeclaration::new(
-                    node("T"),
-                    "T",
-                    CompositeShape::Tuple(vec![ValueType::Boolean, ValueType::Boolean]),
-                ),
-                filament_semantic_value::declaration::CompositeDeclaration::new(
-                    node("U"),
-                    "U",
-                    CompositeShape::Union(vec![
-                        filament_semantic_value::declaration::UnionMemberDeclaration::resolved(
-                            filament_exact::Identifier::new("m").expect("an identifier"),
-                            vec![ValueType::Boolean],
-                        ),
-                    ]),
-                ),
-            ],
-            [],
-        )
-        .expect("the environment admits");
-        let composite = |label: &str, first: filament_exact::FieldValue, second| {
-            filament_exact::from_admitted_slots(node(label), vec![first, second].into_boxed_slice())
-        };
-        let present = filament_exact::FieldValue::Present;
-        let below = vec![
-            quantity(1),
-            quantity(9),
-            composite("R", present(quantity(9)), present(quantity(1))),
-            option_of(composite("T", present(quantity(1)), present(quantity(9)))),
-        ];
-        let slots: Vec<filament_exact::FieldValue> = [
-            filament_exact::FieldValue::Absent,
-            filament_exact::FieldValue::Null,
-        ]
-        .into_iter()
-        .chain(below.into_iter().map(present))
-        .collect();
-        let paths: [&[&str]; 8] = [
-            &[],
-            &["a"],
-            &["b"],
-            &["0"],
-            &["1"],
-            &["a", "b"],
-            &["0", "a"],
-            &["c"],
-        ];
-        let (mut composite_hits, mut composite_misses) = (0_usize, 0_usize);
-        for label in ["R", "T", "U", "X"] {
-            for first in &slots {
-                for second in &slots {
-                    let value = composite(label, first.clone(), second.clone());
-                    for rest in paths {
-                        let rest: Vec<String> =
-                            rest.iter().map(|name| (*name).to_owned()).collect();
-                        let walked = violation_at(&bound, &value, &rest, &types);
-                        assert_eq!(
-                            walked,
-                            violation_at_recursive(&bound, &value, &rest, &types),
-                            "{label} {rest:?}"
-                        );
-                        if walked.is_some() {
-                            composite_hits += 1;
-                        } else {
-                            composite_misses += 1;
-                        }
-                    }
-                }
-            }
-        }
-        assert!(
-            composite_hits > 20 && composite_misses > 100,
-            "{composite_hits} {composite_misses}"
-        );
-        // A union composite reads as no violation, below any path, in the
-        // old body and in the walk alike: its payload is never entered.
-        let union = composite("U", present(quantity(9)), present(quantity(9)));
-        for rest in [vec![], vec!["m".to_owned()], vec!["0".to_owned()]] {
-            assert_eq!(violation_at(&bound, &union, &rest, &types), None);
-            assert_eq!(violation_at_recursive(&bound, &union, &rest, &types), None);
-        }
         // A map reports the position of the entry (entries ascend by key).
         let map = map_of(quantity(1), quantity(9));
         assert_eq!(
-            violation_at(&bound, &map, &[], &types),
-            Some(vec![PathStep::Index(1)])
+            violation_at(&bound, &map, &[], &types, &bounds, &storage).expect("the walk completes"),
+            Some(vec![PathStep::Index(1), PathStep::OptionValue])
         );
     }
 
@@ -406,6 +360,7 @@ mod stack_safe_tests {
     fn stack_safe_violation_at_deep() {
         const DEPTH: usize = 100_000;
         on_small_stack(|| {
+            let (bounds, storage) = context();
             let mut value = quantity(9);
             for level in 0..DEPTH {
                 value = if level % 2 == 0 {
@@ -414,11 +369,20 @@ mod stack_safe_tests {
                     sequence_of(vec![value])
                 };
             }
-            let path = violation_at(&upper_bound(), &value, &[], &TypeEnvironment::default())
-                .expect("the quantity violates the bound");
-            assert_eq!(path.len(), DEPTH);
+            let path = violation_at(
+                &upper_bound(),
+                &value,
+                &[],
+                &TypeEnvironment::default(),
+                &bounds,
+                &storage,
+            )
+            .expect("the walk completes")
+            .expect("the quantity violates the bound");
+            // Each sequence level also holds its element in an option.
+            assert_eq!(path.len(), DEPTH + DEPTH / 2);
             assert_eq!(path[0], PathStep::Index(0));
-            assert_eq!(path[DEPTH - 1], PathStep::OptionValue);
+            assert_eq!(path[path.len() - 1], PathStep::OptionValue);
         });
     }
 
@@ -522,6 +486,7 @@ mod stack_safe_tests {
     }
 
     fn bounds_on_unit(alias: Option<DeclarationKey>) -> DomainPackageRecord {
+        let (bounds, storage) = context();
         DomainPackageRecord::ValueBound(ValueBoundRecord {
             key: declared(if alias.is_some() {
                 "bound/alias"
@@ -532,7 +497,7 @@ mod stack_safe_tests {
             alias,
             target: ValueTypeRef::Unit("u".to_owned()),
             upper: true,
-            value: Rational::from_integer(Integer::from(5_i64)),
+            value: StorageBox::admitted(rational(5), &bounds, &storage).expect("a bound"),
         })
     }
 

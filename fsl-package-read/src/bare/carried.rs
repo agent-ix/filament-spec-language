@@ -46,10 +46,10 @@ where
 impl SourceTupleJson {
     pub(super) fn of(
         row: &filament_contract_model::SelectedSourceTupleRow,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, IdentityFileRefusal> {
-        let malformed = || IdentityFileRefusal::Malformed {
-            member: IdentityMember::SourceTuples,
-        };
+        let original = || super::original(IdentityMember::SourceTuples);
         Ok(Self {
             structural_node: row.structural_node.clone(),
             source_authority: row.source_authority.to_string(),
@@ -59,7 +59,7 @@ impl SourceTupleJson {
                 .iter()
                 .map(ToString::to_string)
                 .collect(),
-            type_handle: OriginalNodeKey::of(&row.type_handle).map_err(|_| malformed())?,
+            type_handle: OriginalNodeKey::of(&row.type_handle, bounds, storage).map_err(original())?,
             positions: row
                 .positions
                 .iter()
@@ -70,9 +70,9 @@ impl SourceTupleJson {
                         value_type: position
                             .value_type
                             .as_ref()
-                            .map(OriginalValueType::of)
+                            .map(|value| OriginalValueType::of(value, bounds, storage))
                             .transpose()
-                            .map_err(|_| malformed())?,
+                            .map_err(original())?,
                         member_type: position.member_type.as_deref().map(str::to_owned),
                         collections: position
                             .collections
@@ -87,10 +87,13 @@ impl SourceTupleJson {
 
     pub(super) fn row(
         self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<filament_contract_model::SelectedSourceTupleRow, IdentityFileRefusal> {
         let malformed = || IdentityFileRefusal::Malformed {
             member: IdentityMember::SourceTuples,
         };
+        let original = || super::original(IdentityMember::SourceTuples);
         Ok(filament_contract_model::SelectedSourceTupleRow {
             structural_node: self.structural_node,
             source_authority: self.source_authority.into(),
@@ -100,7 +103,7 @@ impl SourceTupleJson {
                 .into_iter()
                 .map(Into::into)
                 .collect(),
-            type_handle: self.type_handle.key().map_err(|_| malformed())?,
+            type_handle: self.type_handle.key(bounds, storage).map_err(original())?,
             positions: self
                 .positions
                 .into_iter()
@@ -116,9 +119,9 @@ impl SourceTupleJson {
                         type_node: position.type_node,
                         value_type: position
                             .value_type
-                            .map(|value| value.value())
+                            .map(|value| value.value(bounds, storage).map(std::sync::Arc::new))
                             .transpose()
-                            .map_err(|_| malformed())?,
+                            .map_err(original())?,
                         member_type: position.member_type.map(Into::into),
                         collections: position
                             .collections
@@ -165,10 +168,12 @@ struct UnionClockPayloadJson {
 }
 
 impl SourceUnionJson {
-    pub(super) fn of(row: &SelectedSourceUnionRow) -> Result<Self, IdentityFileRefusal> {
-        let malformed = || IdentityFileRefusal::Malformed {
-            member: IdentityMember::SourceUnions,
-        };
+    pub(super) fn of(
+        row: &SelectedSourceUnionRow,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, IdentityFileRefusal> {
+        let original = || super::original(IdentityMember::SourceUnions);
         Ok(Self {
             structural_node: row.structural_node.clone(),
             source_authority: row.source_authority.to_string(),
@@ -178,21 +183,21 @@ impl SourceUnionJson {
                 .iter()
                 .map(ToString::to_string)
                 .collect(),
-            type_handle: OriginalNodeKey::of(&row.type_handle).map_err(|_| malformed())?,
-            settled_key: OriginalNodeKey::of(&row.settled_key).map_err(|_| malformed())?,
+            type_handle: OriginalNodeKey::of(&row.type_handle, bounds, storage).map_err(original())?,
+            settled_key: OriginalNodeKey::of(&row.settled_key, bounds, storage).map_err(original())?,
             members: row
                 .members
                 .iter()
                 .map(|member| {
                     Ok(SourceUnionMemberJson {
-                        declaration: OriginalNodeKey::of(member.member.declaration())
-                            .map_err(|_| malformed())?,
+                        declaration: OriginalNodeKey::of(member.member.declaration(), bounds, storage)
+                            .map_err(original())?,
                         identifier: member.member.identifier().to_owned(),
                         payload_nodes: member.payload_nodes.clone(),
                         payload: member
                             .payload
                             .iter()
-                            .map(|value| OriginalValueType::of(value).map_err(|_| malformed()))
+                            .map(|value| OriginalValueType::of(value, bounds, storage).map_err(original()))
                             .collect::<Result<_, _>>()?,
                         clock_payload: member
                             .clock_payload
@@ -214,10 +219,12 @@ impl SourceUnionJson {
         })
     }
 
-    pub(super) fn row(self) -> Result<SelectedSourceUnionRow, IdentityFileRefusal> {
-        let malformed = || IdentityFileRefusal::Malformed {
-            member: IdentityMember::SourceUnions,
-        };
+    pub(super) fn row(
+        self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<SelectedSourceUnionRow, IdentityFileRefusal> {
+        let original = || super::original(IdentityMember::SourceUnions);
         Ok(SelectedSourceUnionRow {
             structural_node: self.structural_node,
             source_authority: self.source_authority.into(),
@@ -227,23 +234,27 @@ impl SourceUnionJson {
                 .into_iter()
                 .map(Into::into)
                 .collect(),
-            type_handle: self.type_handle.key().map_err(|_| malformed())?,
-            settled_key: self.settled_key.key().map_err(|_| malformed())?,
+            type_handle: self.type_handle.key(bounds, storage).map_err(original())?,
+            settled_key: self.settled_key.key(bounds, storage).map_err(original())?,
             members: self
                 .members
                 .into_iter()
                 .map(|member| {
                     Ok(SelectedUnionMemberRow {
-                        member: UnionMember::from_admitted(
-                            member.declaration.key().map_err(|_| malformed())?,
-                            member.identifier,
-                        )
-                        .map_err(|_| malformed())?,
+                        member: super::admitted_name(
+                            UnionMember::construct(
+                                member.declaration.key(bounds, storage).map_err(original())?,
+                                member.identifier,
+                                bounds,
+                                storage,
+                            ),
+                            IdentityMember::SourceUnions,
+                        )?,
                         payload_nodes: member.payload_nodes,
                         payload: member
                             .payload
                             .into_iter()
-                            .map(|value| value.value().map_err(|_| malformed()))
+                            .map(|value| value.value(bounds, storage).map_err(original()))
                             .collect::<Result<_, _>>()?,
                         clock_payload: member
                             .clock_payload
@@ -315,10 +326,12 @@ impl PresenceJson {
 }
 
 impl SourceRecordJson {
-    pub(super) fn of(row: &SelectedSourceRecordRow) -> Result<Self, IdentityFileRefusal> {
-        let malformed = || IdentityFileRefusal::Malformed {
-            member: IdentityMember::SourceRecords,
-        };
+    pub(super) fn of(
+        row: &SelectedSourceRecordRow,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, IdentityFileRefusal> {
+        let original = || super::original(IdentityMember::SourceRecords);
         Ok(Self {
             structural_node: row.structural_node.clone(),
             source_authority: row.source_authority.to_string(),
@@ -328,7 +341,7 @@ impl SourceRecordJson {
                 .iter()
                 .map(ToString::to_string)
                 .collect(),
-            record_key: OriginalNodeKey::of(&row.record_key).map_err(|_| malformed())?,
+            record_key: OriginalNodeKey::of(&row.record_key, bounds, storage).map_err(original())?,
             members: row
                 .members
                 .iter()
@@ -344,9 +357,9 @@ impl SourceRecordJson {
                         value_type: member
                             .value_type
                             .as_ref()
-                            .map(OriginalValueType::of)
+                            .map(|value| OriginalValueType::of(value, bounds, storage))
                             .transpose()
-                            .map_err(|_| malformed())?,
+                            .map_err(original())?,
                         member_type: member.member_type.as_deref().map(str::to_owned),
                         collections: member
                             .collections
@@ -359,10 +372,15 @@ impl SourceRecordJson {
         })
     }
 
-    pub(super) fn row(self) -> Result<SelectedSourceRecordRow, IdentityFileRefusal> {
+    pub(super) fn row(
+        self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<SelectedSourceRecordRow, IdentityFileRefusal> {
         let malformed = || IdentityFileRefusal::Malformed {
             member: IdentityMember::SourceRecords,
         };
+        let original = || super::original(IdentityMember::SourceRecords);
         Ok(SelectedSourceRecordRow {
             structural_node: self.structural_node,
             source_authority: self.source_authority.into(),
@@ -372,7 +390,7 @@ impl SourceRecordJson {
                 .into_iter()
                 .map(Into::into)
                 .collect(),
-            record_key: self.record_key.key().map_err(|_| malformed())?,
+            record_key: self.record_key.key(bounds, storage).map_err(original())?,
             members: self
                 .members
                 .into_iter()
@@ -399,9 +417,9 @@ impl SourceRecordJson {
                         type_node: member.type_node,
                         value_type: member
                             .value_type
-                            .map(|value| value.value())
+                            .map(|value| value.value(bounds, storage).map(std::sync::Arc::new))
                             .transpose()
-                            .map_err(|_| malformed())?,
+                            .map_err(original())?,
                         member_type: member.member_type.map(Into::into),
                         collections: member
                             .collections

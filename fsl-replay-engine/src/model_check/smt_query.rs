@@ -5,6 +5,7 @@
 //! is `fsl-eval`'s ([`fsl_eval::smt`]); this entry maps the item the engine
 //! decides onto it and adds nothing.
 
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::smt::SmtItem;
 pub use fsl_eval::smt::{Refusal, SmtEncodingLimits, SmtEncodingRefusal, SmtQueryKind};
@@ -29,6 +30,7 @@ pub trait SmtQuerySubject<I> {
         item: I,
         kind: SmtQueryKind,
         limits: &SmtEncodingLimits,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<u8>, SmtEncodingRefusal>;
 }
 
@@ -39,6 +41,7 @@ impl<'i> SmtQuerySubject<ModelCheckItem<'i>> for ModelSubject<'_> {
         item: ModelCheckItem<'i>,
         kind: SmtQueryKind,
         limits: &SmtEncodingLimits,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<u8>, SmtEncodingRefusal> {
         let item = match item {
             ModelCheckItem::Clause { clause, .. } => SmtItem::Clause(clause),
@@ -50,7 +53,7 @@ impl<'i> SmtQuerySubject<ModelCheckItem<'i>> for ModelSubject<'_> {
                 return Err(loop_proof());
             }
         };
-        fsl_eval::smt::encode_smt_query(self, item, kind, limits)
+        fsl_eval::smt::encode_smt_query(self, item, kind, limits, ctx)
     }
 }
 
@@ -61,6 +64,7 @@ impl<'i> SmtQuerySubject<CheckItem<'i>> for CheckedSubject<'_> {
         item: CheckItem<'i>,
         kind: SmtQueryKind,
         limits: &SmtEncodingLimits,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<u8>, SmtEncodingRefusal> {
         let mut input = match self.package {
             SubjectPackage::Source { package, read } => {
@@ -82,7 +86,11 @@ impl<'i> SmtQuerySubject<CheckItem<'i>> for CheckedSubject<'_> {
                 universes: self.binding.universes.clone(),
                 limits: self.limits,
             },
-            proof_bounds: self.proof_bounds.clone(),
+            proof_bounds: self
+                .proof_bounds
+                .iter()
+                .map(|bound| bound.checked_copy(ctx.bounds(), ctx.builder()))
+                .collect::<Result<_, _>>()?,
         };
         match item {
             CheckItem::Clause { claim } => {
@@ -91,34 +99,49 @@ impl<'i> SmtQuerySubject<CheckItem<'i>> for CheckedSubject<'_> {
                         form: "a clause its package does not list",
                     })
                 };
+                let read;
                 let clause = match self.package {
-                    SubjectPackage::Source { package, .. } => std::borrow::Cow::Borrowed(
-                        package
-                            .checked()
-                            .temporal_clauses()
-                            .iter()
-                            .find(|node| {
-                                node.identity() == claim.node() && node.claim() == claim.origin()
-                            })
-                            .ok_or_else(unlisted)?
-                            .clause(),
-                    ),
+                    SubjectPackage::Source { package, .. } => package
+                        .checked()
+                        .temporal_clauses()
+                        .iter()
+                        .find(|node| {
+                            node.identity() == claim.node() && node.claim() == claim.origin()
+                        })
+                        .ok_or_else(unlisted)?
+                        .clause(),
                     SubjectPackage::Package(owner) => {
-                        let (clause, _) = owner
-                            .temporal_clause_with_source(
-                                claim,
-                                filament_semantic_value::checking::CheckingLimits::default()
-                                    .nodes(),
-                            )
-                            .map_err(|_| unlisted())?;
-                        std::borrow::Cow::Owned(clause)
+                        let read_clause = owner.temporal_clause_with_source(
+                            claim,
+                            filament_semantic_value::checking::CheckingLimits::default().nodes(),
+                            ctx.bounds(),
+                            ctx.builder(),
+                        );
+                        read = match read_clause {
+                            Ok((clause, _)) => clause,
+                            Err(fsl_eval::simulation::model::PendingClauseForm::Read(
+                                fsl_package::BareClauseRefusal::Stopped(stop),
+                            )) => return Err(stop.into()),
+                            Err(_) => return Err(unlisted()),
+                        };
+                        &read
                     }
                 };
-                fsl_eval::smt::encode_smt_query(&subject, SmtItem::Clause(&clause), kind, limits)
+                fsl_eval::smt::encode_smt_query(
+                    &subject,
+                    SmtItem::Clause(clause),
+                    kind,
+                    limits,
+                    ctx,
+                )
             }
-            CheckItem::DeadlockFreedom => {
-                fsl_eval::smt::encode_smt_query(&subject, SmtItem::DeadlockFreedom, kind, limits)
-            }
+            CheckItem::DeadlockFreedom => fsl_eval::smt::encode_smt_query(
+                &subject,
+                SmtItem::DeadlockFreedom,
+                kind,
+                limits,
+                ctx,
+            ),
             CheckItem::RaceFreedom => Err(Refusal::RaceOverModel.into()),
             CheckItem::Invariant { .. } => Err(invariant()),
             CheckItem::LoopInvariant { .. } | CheckItem::LoopTermination { .. } => {
@@ -157,8 +180,9 @@ pub fn encode_smt_query<I, S: SmtQuerySubject<I> + ?Sized>(
     item: I,
     kind: SmtQueryKind,
     limits: &SmtEncodingLimits,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<u8>, SmtEncodingRefusal> {
-    subject.encode_query(item, kind, limits)
+    subject.encode_query(item, kind, limits, ctx)
 }
 
 /// Encode a temporal clause's proof query without requiring model-check
@@ -168,6 +192,7 @@ pub fn encode_temporal_smt_query(
     clause: &filament_checked::model::temporal::CheckedTemporalClause,
     kind: SmtQueryKind,
     limits: &SmtEncodingLimits,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<u8>, SmtEncodingRefusal> {
-    fsl_eval::smt::encode_smt_query(subject, SmtItem::Clause(clause), kind, limits)
+    fsl_eval::smt::encode_smt_query(subject, SmtItem::Clause(clause), kind, limits, ctx)
 }

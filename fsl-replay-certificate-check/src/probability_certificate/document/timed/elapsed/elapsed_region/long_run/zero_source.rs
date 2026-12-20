@@ -2,14 +2,8 @@
 //! Exact-zero suffixes of the complete original causal source graph.
 
 use super::*;
+use crate::probability_certificate::positive;
 use ix_trace_rs::implements;
-
-fn zero() -> Rational {
-    Rational::from_integer(Integer::from(0_u64))
-}
-fn one() -> Rational {
-    Rational::from_integer(Integer::from(1_u64))
-}
 
 fn same_context(left: &SourceNode, right: &SourceNode) -> bool {
     left.binding == right.binding
@@ -21,16 +15,16 @@ fn same_context(left: &SourceNode, right: &SourceNode) -> bool {
 /// and current argument draws. These rows were independently enumerated by
 /// the original source owner before this analysis; no supplied proof is read.
 #[implements("FR-196-AC-31", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
-fn support(graph: &SourceGraph, budget: &mut Budget<'_>) -> Result<(), Error> {
+fn support(graph: &SourceGraph, budget: &mut Budget<'_, '_>) -> Result<(), Error> {
     for node in graph.nodes.values() {
         for action in &node.actions {
             if action.successors.is_empty() {
                 return Err(unavailable());
             }
-            let mut mass = zero();
+            let mut mass = budget.meter.integer(0)?;
             for (target, probability) in &action.successors {
                 budget.work(1)?;
-                if probability <= &zero() || !graph.nodes.contains_key(target) {
+                if !positive(probability) || !graph.nodes.contains_key(target) {
                     return Err(unavailable());
                 }
                 mass = crate::probability_certificate::document::arithmetic(
@@ -40,7 +34,7 @@ fn support(graph: &SourceGraph, budget: &mut Budget<'_>) -> Result<(), Error> {
                 )?;
                 crate::probability_certificate::document::check_scalar(&mass, budget.limits)?;
             }
-            if mass != one() {
+            if mass != budget.meter.integer(1)? {
                 return Err(unavailable());
             }
         }
@@ -51,7 +45,7 @@ fn support(graph: &SourceGraph, budget: &mut Budget<'_>) -> Result<(), Error> {
 #[implements("FR-196-AC-31", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
 fn given_fires<'a>(
     graph: &'a SourceGraph,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<BTreeSet<&'a ProbabilityProductKey>, Error> {
     let mut fires = BTreeSet::new();
     for (key, node) in &graph.nodes {
@@ -142,7 +136,7 @@ fn given_fires<'a>(
                     if selected != fire
                         || target_ready != ready
                         || vector != given
-                        || probability != &one()
+                        || probability != &budget.meter.integer(1)?
                         || action.observed
                         || action.taken.is_some()
                         || !action.elapsed.is_zero()
@@ -178,7 +172,7 @@ pub(super) fn derive(
     graph: &SourceGraph,
     timed: &TimedSystem<'_, '_>,
     scale: u64,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<BTreeSet<ProbabilityProductKey>, Error> {
     if !graph.pending_nodes.is_empty() || graph.roots.is_empty() {
         return Err(unavailable());
@@ -321,7 +315,6 @@ pub(super) fn derive(
 
 #[cfg(test)]
 mod tests {
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use super::*;
     use ix_trace_rs::trace;
 
@@ -334,7 +327,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             &mut SourceGraph,
             &TimedSystem<'_, '_>,
             &CheckedProbabilisticClaim,
-            &mut Budget<'_>,
+            &mut Budget<'_, '_>,
         ),
     ) {
         let body = format!(
@@ -359,13 +352,14 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         limits.states = 16384;
         limits.edges = 65536;
         limits.storage_bytes = 512_000_000;
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
@@ -419,7 +413,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                                 .keys()
                                 .map(|key| crate::ExactProbabilityValue {
                                     state: key.clone(),
-                                    value: zero(),
+                                    value: meter.integer(0)?,
                                 })
                                 .collect(),
                             components: Vec::new(),
@@ -437,7 +431,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                             .unwrap(),
                         None
                     );
-                    offered.certificate.values[0].value = one();
+                    offered.certificate.values[0].value = meter.integer(1)?;
                     assert!(
                         matches!(
                             graph

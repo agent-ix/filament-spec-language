@@ -10,9 +10,9 @@ use super::super::key_budget::{KeyPolicy, ModelKeyError};
 use crate::simulation::ExpansionStop;
 
 #[implements("FR-204-AC-45")]
-pub(super) fn visit(policy: Option<&dyn KeyPolicy>, count: usize) -> Result<(), ExpansionStop> {
+pub(super) fn visit(policy: Option<&dyn KeyPolicy>) -> Result<(), ExpansionStop> {
     if let Some(policy) = policy {
-        policy.work(u64::try_from(count).map_err(|_| policy.fail(ModelKeyError::SizeOverflow))?)?;
+        policy.poll()?;
     }
     Ok(())
 }
@@ -28,6 +28,21 @@ pub(super) fn admit(policy: Option<&dyn KeyPolicy>, bytes: usize) -> Result<(), 
     Ok(())
 }
 
+/// The present record field or authored tuple position `name` of `value`,
+/// its declaration read under the policy's route bounds and storage.
+#[implements("FR-204-AC-45")]
+pub(super) fn component<'v>(
+    typing: &super::super::encode::Typing<'_>,
+    value: &'v filament_exact::Value,
+    name: &str,
+    policy: &dyn KeyPolicy,
+) -> Result<Option<&'v filament_exact::Value>, ExpansionStop> {
+    policy.poll()?;
+    typing
+        .component(value, name, policy.bounds(), policy.storage())
+        .map_err(|stop| policy.fail(ModelKeyError::Stopped(stop)))
+}
+
 #[implements("FR-204-AC-45")]
 pub(super) fn text_copy(
     value: &str,
@@ -41,14 +56,14 @@ pub(super) fn text_copy(
 #[implements("FR-204-AC-45")]
 pub(in crate::simulation::model) fn map_entry<K, V>(
     policy: Option<&dyn KeyPolicy>,
-    previous: usize,
+    _previous: usize,
 ) -> Result<(), ExpansionStop> {
     // One complete tree node per entry, from the existing map owner. Admission
     // precedes insertion; prior entries' storage remains paid by the caller.
     let bytes = super::super::retained::map::<K, V>(1)
         .checked_sub(size_of::<std::collections::BTreeMap<K, V>>())
         .unwrap_or(usize::MAX);
-    visit(policy, previous.saturating_add(1))?;
+    visit(policy)?;
     admit(policy, bytes)
 }
 
@@ -65,7 +80,7 @@ pub(super) fn formatted(
     impl Write for Output<'_> {
         fn write_str(&mut self, text: &str) -> fmt::Result {
             let result = (|| {
-                visit(self.policy, text.len())?;
+                visit(self.policy)?;
                 if let Some(policy) = self.policy {
                     let needed = self
                         .text

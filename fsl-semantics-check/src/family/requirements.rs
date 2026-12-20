@@ -45,7 +45,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::{NodeKey, ValueType};
+use filament_exact::{
+    length_amount, Bounds, Needed, NodeKey, PhysicalStop, SemanticStop, Stop, StorageBudget,
+    StorageLease, ValueType,
+};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::bound::DomainKind;
@@ -348,6 +351,9 @@ pub enum ClassifyFailure {
     /// A checked type named a record or tuple the environment does not
     /// hold, or a position index past `u32`: a broken check invariant.
     Fault(InternalFault),
+    /// A kernel operation of the walk stopped: a value limit, storage or
+    /// cancellation.
+    Stopped(Stop),
 }
 
 /// The fault stage name [`classify_extent`] reports.
@@ -379,12 +385,14 @@ pub fn classify_extent(
     roots: &[(NodeKey, &ValueType)],
     types: &TypeEnvironment,
     position_limit: u64,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<ClaimExtent, ClassifyFailure> {
     let rooted: Vec<(NodeKey, Vec<u32>, &ValueType)> = roots
         .iter()
         .map(|(node, value_type)| (node.clone(), Vec::new(), *value_type))
         .collect();
-    classify_extent_at(&rooted, types, position_limit)
+    classify_extent_at(&rooted, types, position_limit, bounds, storage)
 }
 
 /// Classify exactly the admitting populations lacking a finite universe,
@@ -392,90 +400,68 @@ pub fn classify_extent(
 /// resulting domain order and keys equal the ordinary rooted classifier.
 ///
 /// # Errors
-/// The caller's original work/reservation refusal or typed identity/storage
-/// allocation failure. A denied operation returns no partial classification.
-pub fn classify_unbounded_populations_with<E>(
+/// The kernel [`Stop`] when a limit is reached, storage cannot be reserved
+/// or the work is cancelled. A denied operation returns no partial
+/// classification.
+pub fn classify_unbounded_populations_with(
     populations: &[&filament_checked::key::DeclarationKey],
-    work: &mut impl FnMut(u64) -> Result<(), E>,
-    reserve: &mut impl FnMut(usize) -> Result<(), E>,
-) -> Result<ClaimExtent, filament_exact::NodeKeyConstructionError<E>> {
-    use filament_exact::{InvalidNodeKey, NodeKeyConstructionError as Failure};
-    fn storage<T, E>(
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ClaimExtent, Stop> {
+    fn reserve<T>(
         values: &mut Vec<T>,
         count: usize,
-        reserve: &mut impl FnMut(usize) -> Result<(), E>,
-    ) -> Result<(), Failure<E>> {
-        let requested =
-            count
-                .checked_mul(std::mem::size_of::<T>())
-                .ok_or(Failure::Construction(InvalidNodeKey::Allocation {
-                    requested: usize::MAX,
-                }))?;
+        storage: &StorageBudget,
+        leases: &mut Vec<StorageLease>,
+    ) -> Result<(), Stop> {
+        let bytes = count
+            .checked_mul(std::mem::size_of::<T>())
+            .map(length_amount)
+            .ok_or(Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::Unrepresentable,
+            }))?;
         if count != 0 {
-            reserve(requested).map_err(Failure::Policy)?;
-            values
-                .try_reserve_exact(count)
-                .map_err(|_| Failure::Construction(InvalidNodeKey::Allocation { requested }))?;
+            leases.push(storage.reserve(bytes)?);
+            values.try_reserve_exact(count).map_err(|_| {
+                Stop::Physical(PhysicalStop::Capacity {
+                    requested: Needed::from_size(bytes.into()),
+                })
+            })?;
         }
         Ok(())
     }
-    fn text_order<E>(
-        left: &str,
-        right: &str,
-        work: &mut impl FnMut(u64) -> Result<(), E>,
-    ) -> Result<std::cmp::Ordering, E> {
-        for (left, right) in left.bytes().zip(right.bytes()) {
-            work(1)?;
-            let order = left.cmp(&right);
-            if order != std::cmp::Ordering::Equal {
-                return Ok(order);
-            }
-        }
-        work(1)?;
-        Ok(left.len().cmp(&right.len()))
-    }
-    fn order<E>(
+    fn order(
         left: &filament_checked::key::DeclarationKey,
         right: &filament_checked::key::DeclarationKey,
-        work: &mut impl FnMut(u64) -> Result<(), E>,
-    ) -> Result<std::cmp::Ordering, E> {
-        work(1)?;
-        let order = text_order(&left.package, &right.package, work)?;
-        if order != std::cmp::Ordering::Equal {
-            return Ok(order);
-        }
-        text_order(&left.node, &right.node, work)
+        bounds: &Bounds,
+    ) -> Result<std::cmp::Ordering, Stop> {
+        bounds.poll()?;
+        Ok((&left.package, &left.node).cmp(&(&right.package, &right.node)))
     }
-    work(1).map_err(Failure::Policy)?;
+    bounds.poll()?;
     if populations.is_empty() {
         return Ok(ClaimExtent::Bounded);
     }
+    let mut leases = Vec::new();
     let mut sorted = Vec::new();
-    storage(&mut sorted, populations.len(), reserve)?;
+    reserve(&mut sorted, populations.len(), storage, &mut leases)?;
     for population in populations {
-        work(1).map_err(Failure::Policy)?;
+        bounds.poll()?;
         sorted.push(*population);
     }
     for position in 1..sorted.len() {
         let mut at = position;
-        while at > 0
-            && order(sorted[at - 1], sorted[at], work).map_err(Failure::Policy)?
-                == std::cmp::Ordering::Greater
-        {
-            work(1).map_err(Failure::Policy)?;
+        while at > 0 && order(sorted[at - 1], sorted[at], bounds)? == std::cmp::Ordering::Greater {
             sorted.swap(at - 1, at);
             at -= 1;
         }
     }
     let mut domains = Vec::new();
-    storage(&mut domains, sorted.len(), reserve)?;
+    reserve(&mut domains, sorted.len(), storage, &mut leases)?;
     let mut previous = None;
     for population in sorted {
-        work(1).map_err(Failure::Policy)?;
         if let Some(previous) = previous {
-            if order(previous, population, work).map_err(Failure::Policy)?
-                == std::cmp::Ordering::Equal
-            {
+            if order(previous, population, bounds)? == std::cmp::Ordering::Equal {
                 continue;
             }
         }
@@ -485,8 +471,8 @@ pub fn classify_unbounded_populations_with<E>(
             "population",
             &population.node,
         )
-        .map_err(Failure::Construction)?
-        .try_to_node_key_with(work, reserve)?;
+        .map_err(|invalid| Stop::Semantic(SemanticStop::NodeKey(invalid)))?
+        .to_node_key(bounds, storage)?;
         domains.push((
             DomainKey::Node {
                 node,
@@ -511,10 +497,12 @@ pub fn classify_extent_at(
     roots: &[(NodeKey, Vec<u32>, &ValueType)],
     types: &TypeEnvironment,
     position_limit: u64,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<ClaimExtent, ClassifyFailure> {
     let types_only: Vec<&ValueType> = roots.iter().map(|(_, _, value_type)| *value_type).collect();
     let mut domains = BTreeMap::new();
-    for ((root, path), kind) in classify_domains(&types_only, types, position_limit)? {
+    for ((root, path), kind) in classify_domains(&types_only, types, position_limit, bounds, storage)? {
         let Some((node, base, _)) = roots.get(root) else {
             return Err(ClassifyFailure::Fault(InternalFault::new(
                 STAGE,
@@ -542,6 +530,8 @@ pub fn classify_domains(
     roots: &[&ValueType],
     types: &TypeEnvironment,
     position_limit: u64,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<BTreeMap<(usize, Vec<u32>), DomainKind>, ClassifyFailure> {
     let mut domains = BTreeMap::new();
     let mut pending: Vec<Position<'_>> = roots
@@ -602,7 +592,10 @@ pub fn classify_domains(
                     domains.insert((position.root, entered.clone()), DomainKind::Recursive);
                     continue;
                 }
-                let Some(composite) = types.composite(declaration.clone()) else {
+                let Some(composite) = types
+                    .composite(declaration, bounds, storage)
+                    .map_err(ClassifyFailure::Stopped)?
+                else {
                     return Err(ClassifyFailure::Fault(InternalFault::new(
                         STAGE,
                         "checked-composite-type-not-in-environment",
@@ -672,11 +665,12 @@ fn child<'t>(
 mod tests {
     use super::*;
     use filament_exact::{
-        CardinalityBound, CollectionKind, CollectionType, Integer, IntegerInterval, Presence,
+        CardinalityBound, CollectionKind, CollectionType, Integer, Presence,
     };
     use filament_semantic_value::declaration::{CompositeDeclaration, FieldDeclaration};
     use fsl_foundation::bound::FiniteBoundKind;
     use fsl_foundation::diagnostic::LimitKind;
+    use crate::check::test_exact as fixture;
     use ix_trace_rs::trace;
 
     /// The budgeted population path retains ordinary requires-bound keys,
@@ -684,8 +678,8 @@ mod tests {
     #[test]
     fn budgeted_population_classification_preserves_domains_and_denial() {
         use filament_checked::key::DeclarationKey;
-        use filament_exact::{Charge, ChargePoint, Meter, NodeKeyConstructionError};
-        use std::cell::RefCell;
+        use filament_exact::{Cancel, CancelCause, StorageClass};
+
         let keys: Vec<_> = ["z", "a", "z"]
             .into_iter()
             .map(|name| DeclarationKey {
@@ -699,30 +693,24 @@ mod tests {
             .iter()
             .map(|key| {
                 (
-                    crate::model::key::population_node_key(key).unwrap(),
+                    crate::model::key::population_node_key(key, fixture::bounds(), fixture::storage())
+                        .unwrap(),
                     Vec::new(),
                     &population,
                 )
             })
             .collect();
-        let expected = classify_extent_at(&roots, &types(), LIMIT).unwrap();
-        let meter = RefCell::new(Meter::new(crate::check::SCALAR_LIMITS_UNLIMITED));
-        let actual = classify_unbounded_populations_with(
-            &populations,
-            &mut |units| {
-                meter
-                    .borrow_mut()
-                    .charge(Charge::new(ChargePoint::ModelCandidate).work(Integer::from(units)))
-            },
-            &mut |bytes| {
-                meter.borrow_mut().charge(
-                    Charge::new(ChargePoint::ModelCandidate)
-                        .work(Integer::zero())
-                        .results(u64::try_from(bytes).unwrap()),
-                )
-            },
+        let expected = classify_extent_at(
+            &roots,
+            &types(),
+            LIMIT,
+            fixture::bounds(),
+            fixture::storage(),
         )
         .unwrap();
+        let bounds = bounds();
+        let storage = StorageBudget::new(StorageClass::Workspace, 1 << 20);
+        let actual = classify_unbounded_populations_with(&populations, &bounds, &storage).unwrap();
         assert_eq!(actual, expected);
         let ClaimExtent::Unbounded(domains) = actual else {
             panic!("population roots require a bound");
@@ -730,7 +718,7 @@ mod tests {
         let expected_nodes: Vec<_> = ["a", "z"]
             .into_iter()
             .map(|name| {
-                NodeKey::new(
+                fixture::node_key_of(
                     "P",
                     ["relation", "population", name]
                         .into_iter()
@@ -758,43 +746,44 @@ mod tests {
             })
             .collect();
         assert_eq!(listed, expected_domains);
-        let mut limits = crate::check::SCALAR_LIMITS_UNLIMITED;
-        limits.result_units = 0;
-        let meter = RefCell::new(Meter::new(limits));
-        let error = classify_unbounded_populations_with(
-            &populations,
-            &mut |units| {
-                meter
-                    .borrow_mut()
-                    .charge(Charge::new(ChargePoint::ModelCandidate).work(Integer::from(units)))
-            },
-            &mut |bytes| {
-                meter.borrow_mut().charge(
-                    Charge::new(ChargePoint::ModelCandidate)
-                        .work(Integer::zero())
-                        .results(u64::try_from(bytes).unwrap()),
-                )
-            },
-        )
-        .unwrap_err();
-        let NodeKeyConstructionError::Policy(denial) = error else {
-            panic!("original storage denial");
-        };
-        assert_eq!(denial.charge_point, ChargePoint::ModelCandidate);
-        assert_eq!(denial.limit_kind, filament_exact::LimitKind::ResultUnits);
-        assert_eq!(denial.limit, 0);
-        assert_eq!(
-            meter
-                .borrow()
-                .consumed(filament_exact::LimitKind::ResultUnits),
-            0
+        drop(listed);
+        drop(domains);
+        assert_eq!(storage.live(), 0, "every reservation is released with its result");
+        let tiny = StorageBudget::new(StorageClass::Workspace, 0);
+        let error = classify_unbounded_populations_with(&populations, &bounds, &tiny).unwrap_err();
+        assert!(
+            matches!(error, Stop::Physical(_)),
+            "original storage denial"
         );
+        assert_eq!(tiny.live(), 0, "a denied reservation is not taken");
+        let cancelled = Cancel::new();
+        cancelled.cancel(CancelCause::Requested);
+        let stopped = Bounds::new(*bounds.limits(), cancelled);
+        let error =
+            classify_unbounded_populations_with(&populations, &stopped, &storage).unwrap_err();
+        assert!(matches!(error, Stop::Cancelled { .. }));
+    }
+
+    fn bounds() -> Bounds {
+        Bounds::new(
+            filament_exact::ValueLimits {
+                integer_bits: 1 << 16,
+                decimal_digits: 1 << 16,
+                scale_expansion: 1 << 16,
+                text_input_bytes: 1 << 16,
+                text_scalars: 1 << 16,
+                normalized_scalars: 1 << 16,
+                unit_edges: 1 << 16,
+                value_occurrences: 1 << 16,
+            },
+            filament_exact::Cancel::new(),
+        )
     }
 
     const LIMIT: u64 = 1_000;
 
     fn node(fill: u8) -> NodeKey {
-        NodeKey::new(
+        fixture::node_key_of(
             "test",
             vec![filament_exact::PathSegment::Text(fill.to_string())],
             0,
@@ -803,11 +792,15 @@ mod tests {
     }
 
     fn int_0_9() -> ValueType {
-        ValueType::Int(IntegerInterval::new(Integer::from(0_i64), Integer::from(9_i64)).unwrap())
+        ValueType::Int(
+            fixture::exact()
+                .interval(Integer::from(0_i64), Integer::from(9_i64))
+                .unwrap(),
+        )
     }
 
     fn sequence(element: ValueType, bound: Option<(u64, u64)>) -> ValueType {
-        ValueType::collection(CollectionType::new(
+        fixture::collection_of(CollectionType::new(
             CollectionKind::Sequence,
             element,
             bound.map(|(minimum, maximum)| CardinalityBound::new(minimum, maximum).unwrap()),
@@ -825,7 +818,7 @@ mod tests {
     /// `record Point { x: Int[0, 9]; y: Integer; }` and the recursive
     /// `record Tree { kids: Sequence<Tree>[0, 3]; }`.
     fn types() -> TypeEnvironment {
-        TypeEnvironment::new(
+        fixture::type_environment(
             [
                 CompositeDeclaration::new(
                     point_key(),
@@ -847,11 +840,18 @@ mod tests {
             ],
             [],
         )
-        .expect("FR-143 admits Point and Tree")
+    }
+
+    fn classify(
+        roots: &[(NodeKey, &ValueType)],
+        types: &TypeEnvironment,
+        limit: u64,
+    ) -> Result<ClaimExtent, ClassifyFailure> {
+        classify_extent(roots, types, limit, fixture::bounds(), fixture::storage())
     }
 
     fn extent(value_type: &ValueType) -> ClaimExtent {
-        classify_extent(&[(node(7), value_type)], &types(), LIMIT).unwrap()
+        classify(&[(node(7), value_type)], &types(), LIMIT).unwrap()
     }
 
     fn unbounded(domains: &[(Vec<u32>, DomainKind)]) -> ClaimExtent {
@@ -897,7 +897,7 @@ mod tests {
             ])
         );
         assert_eq!(
-            extent(&ValueType::option(ValueType::Integer)),
+            extent(&fixture::option_of(ValueType::Integer)),
             unbounded(&[(vec![0], DomainKind::Integer)])
         );
         assert_eq!(
@@ -918,7 +918,7 @@ mod tests {
             ValueType::Boolean,
             ValueType::Population(Some(3)),
             sequence(int_0_9(), Some((0, 3))),
-            ValueType::option(int_0_9()),
+            fixture::option_of(int_0_9()),
         ] {
             assert_eq!(extent(&bounded), ClaimExtent::Bounded, "{bounded:?}");
         }
@@ -932,8 +932,8 @@ mod tests {
         let integer = ValueType::Integer;
         let collection = sequence(int_0_9(), None);
         let roots = [(node(1), &integer), (node(2), &collection)];
-        let first = classify_extent(&roots, &types(), LIMIT).unwrap();
-        assert_eq!(first, classify_extent(&roots, &types(), LIMIT).unwrap());
+        let first = classify(&roots, &types(), LIMIT).unwrap();
+        assert_eq!(first, classify(&roots, &types(), LIMIT).unwrap());
         let ClaimExtent::Unbounded(domains) = &first else {
             panic!("two unbounded roots");
         };
@@ -975,14 +975,14 @@ mod tests {
         let point = ValueType::Composite(point_key());
         let roots = [(node(7), &point)];
         assert_eq!(
-            classify_extent(&roots, &types(), 2),
+            classify(&roots, &types(), 2),
             Err(ClassifyFailure::Limit(LimitExceeded::new(
                 Setting::S3Nodes,
                 2,
                 3
             )))
         );
-        assert!(classify_extent(&roots, &types(), 3).is_ok());
+        assert!(classify(&roots, &types(), 3).is_ok());
     }
 
     /// TC-437: a checked composite missing from the environment is a broken
@@ -992,7 +992,7 @@ mod tests {
     fn tc_437_a_composite_outside_the_environment_is_a_fault() {
         let missing = ValueType::Composite(node(9));
         let Err(ClassifyFailure::Fault(fault)) =
-            classify_extent(&[(node(7), &missing)], &types(), LIMIT)
+            classify(&[(node(7), &missing)], &types(), LIMIT)
         else {
             panic!("expected a fault");
         };
@@ -1081,7 +1081,7 @@ mod tests {
                 .iter()
                 .map(|(node, value_type)| (node.clone(), value_type))
                 .collect();
-            let extent = classify_extent(&roots, cx.declarations(), cx.limits().node_count)
+            let extent = classify(&roots, cx.declarations(), cx.limits().node_count)
                 .map_err(|failure| match failure {
                     // FR-096's family-`check` row: the declaration's region.
                     ClassifyFailure::Limit(exceeded) => {
@@ -1092,6 +1092,9 @@ mod tests {
                     ClassifyFailure::Fault(fault) => {
                         fsl_foundation::diagnostic::StageFailure::Refused(fault)
                     }
+                    ClassifyFailure::Stopped(_) => fsl_foundation::diagnostic::StageFailure::Refused(
+                        InternalFault::new(STAGE, "classification-stopped"),
+                    ),
                 })?;
             Ok(fsl_foundation::diagnostic::Staged::new(CheckedClaim {
                 requirements: Requirements::new(Capability::ValueValidity, extent),
@@ -1124,19 +1127,7 @@ mod tests {
             CheckContext, DiagnosticSink, FamilyContract, FamilyContractStageLimits, ScopeStack,
         };
         let types = types();
-        let mut meter = filament_exact::Meter::new(filament_exact::ScalarLimits {
-            integer_bits: u64::MAX,
-            decimal_digits: u64::MAX,
-            scale_expansion: u64::MAX,
-            text_input_bytes: u64::MAX,
-            text_scalars: u64::MAX,
-            normalized_scalars: u64::MAX,
-            unit_edges: u64::MAX,
-            value_occurrences: u64::MAX,
-            work_units: u64::MAX,
-            result_units: u64::MAX,
-            projection_bytes: u64::MAX,
-        });
+        let mut exec = crate::check::stage_exec::StageExec::roomy();
         let mut diagnostics = DiagnosticSink::default();
         let mut scopes = ScopeStack::default();
         let mut cx = CheckContext::new(
@@ -1145,13 +1136,16 @@ mod tests {
                 input_bytes: u64::MAX,
                 node_count,
             },
-            &mut meter,
+            &mut exec,
             &mut diagnostics,
             &mut scopes,
         );
         let form = ClaimForm {
             region: claim_region(),
-            arguments: form.to_vec(),
+            arguments: form
+                .iter()
+                .map(|(node, value_type)| (node.clone(), fixture::copied(value_type)))
+                .collect(),
         };
         ValidityClaim::check(&form, &mut cx)
     }
@@ -1184,7 +1178,7 @@ mod tests {
     #[test]
     fn tc_437_a_claim_family_records_its_classified_extent() {
         use crate::family::FamilyContract;
-        let set = ValueType::collection(CollectionType::new(CollectionKind::Set, int_0_9(), None));
+        let set = fixture::collection_of(CollectionType::new(CollectionKind::Set, int_0_9(), None));
         let checked = check_claim(&[(node(7), set)]);
         let [first] = ValidityClaim::requirements(&checked)
             .try_into()
@@ -1212,7 +1206,7 @@ mod tests {
     #[trace("TC-437", "FR-097-AC-2")]
     #[test]
     fn tc_437_a_quantity_is_an_unboundable_domain() {
-        let metre = ValueType::Quantity(filament_exact::UnitId::declared(node(5)));
+        let metre = ValueType::Quantity(filament_exact::UnitId::Declared(node(5)));
         let extent = extent(&metre);
         assert_eq!(extent, unbounded(&[(vec![], DomainKind::Quantity)]));
         let ClaimExtent::Unbounded(domains) = extent else {
@@ -1226,10 +1220,17 @@ mod tests {
     #[trace("TC-437", "FR-097-AC-2")]
     #[test]
     fn tc_437_a_bounded_quantity_is_a_quantity_domain() {
-        let metre = filament_exact::UnitId::declared(node(5));
-        let bounded = ValueType::BoundedQuantity(std::sync::Arc::new(
-            filament_exact::BoundedQuantityType::new(metre, None, None).expect("in the unit"),
-        ));
+        let metre = filament_exact::UnitId::Declared(node(5));
+        let bounded = fixture::bounded_quantity_of(
+            filament_exact::BoundedQuantityType::construct(
+                metre,
+                None,
+                None,
+                fixture::bounds(),
+                fixture::storage(),
+            )
+            .expect("in the unit"),
+        );
         assert_eq!(
             extent(&bounded),
             unbounded(&[(vec![], DomainKind::Quantity)])
@@ -1243,12 +1244,12 @@ mod tests {
     #[test]
     fn tc_437_a_map_classifies_through_its_value_type() {
         let map = |values| {
-            ValueType::Map(std::sync::Arc::new(
+            fixture::map_of(
                 filament_exact::MapType::new(ValueType::String, values, None).expect("a leaf key"),
-            ))
+            )
         };
         assert_eq!(extent(&map(int_0_9())), ClaimExtent::Bounded);
-        let metre = ValueType::Quantity(filament_exact::UnitId::declared(node(5)));
+        let metre = ValueType::Quantity(filament_exact::UnitId::Declared(node(5)));
         assert_eq!(
             extent(&map(metre)),
             unbounded(&[(vec![0], DomainKind::Quantity)])

@@ -153,10 +153,20 @@ impl<'a> HistoryUpdate<'a> {
         system: &ModelSystem<'_>,
         states: (&StateObservation, &StateObservation),
         bindings: &[Value],
+        ctx: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<RowReading, ExpansionStop> {
         match self.0 {
             Update::Source(update) => {
-                system.read_history_update(update.expression(), states, bindings.to_vec())
+                let mut owned = Vec::new();
+                owned.try_reserve_exact(bindings.len()).map_err(|_| {
+                    ExpansionStop::allocation(
+                        bindings.len().saturating_mul(std::mem::size_of::<Value>()),
+                    )
+                })?;
+                for binding in bindings {
+                    owned.push(binding.checked_copy(ctx.bounds(), ctx.builder())?);
+                }
+                system.read_history_update(update.expression(), states, owned, ctx)
             }
             Update::Package(update) => system.read_package_history_update(
                 update.expression.world,
@@ -164,6 +174,7 @@ impl<'a> HistoryUpdate<'a> {
                 states,
                 bindings,
                 &update.input_slots,
+                ctx,
             ),
         }
     }

@@ -151,8 +151,8 @@ pub(crate) fn checked_refinement_failures(
                     let contained = established.interval.as_ref().is_some_and(|proved| {
                         match (&proved.lower, &proved.upper) {
                             (Some(proved_lower), Some(proved_upper)) => {
-                                *proved_lower >= Integer::from(lower)
-                                    && *proved_upper <= Integer::from(upper)
+                                **proved_lower >= Integer::from(lower)
+                                    && **proved_upper <= Integer::from(upper)
                             }
                             _ => false,
                         }

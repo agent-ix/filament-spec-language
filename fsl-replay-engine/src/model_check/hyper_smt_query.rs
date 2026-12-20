@@ -8,7 +8,7 @@ use fsl_eval::smt::{encode_hyper_script, HyperScriptRequest, SmtEncodingRefusal,
 use fsl_replay_base::model_check::hyper_smt_outcome::{HyperProductIdentity, HyperQueryRequest};
 
 /// An encoded query of an HP-2 product.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct HyperQuery {
     /// The product and instance the script encodes.
     pub product: HyperProductIdentity,
@@ -24,7 +24,8 @@ pub struct HyperQuery {
 /// The identity checks run first, in the order of
 /// [`HyperProductIdentity::of`], which this call computes before it writes
 /// any script and returns as [`HyperQuery::product`]. The encoding's own
-/// stages follow; `request.meter` is charged by `μ_U` only.
+/// stages follow, on one route over `request.bounds` with its own builder
+/// storage.
 ///
 /// # Errors
 ///
@@ -34,12 +35,14 @@ pub fn encode_hyper_query(
     request: HyperQueryRequest<'_>,
     kind: SmtQueryKind,
 ) -> Result<HyperQuery, SmtEncodingRefusal> {
-    let product = HyperProductIdentity::of(&request)?;
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(request.bounds, filament_eval::StorageLimits::default());
+    let product = HyperProductIdentity::of(&request, &mut ctx)?;
     let HyperQueryRequest {
         clause,
         subjects,
         instance,
-        meter,
+        bounds: _,
         encoding,
     } = request;
     let evaluator_clause = clause;
@@ -47,7 +50,7 @@ pub fn encode_hyper_query(
         clause: evaluator_clause,
         subjects,
         instance,
-        meter,
+        ctx: &mut ctx,
         encoding,
         kind,
     })?;

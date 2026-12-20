@@ -25,8 +25,7 @@ use super::{
 };
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::model::{
-    DiagnosticValueBuild, DiagnosticValueConstructor, ExpansionLimits, FootprintBuildError,
-    ModelSystem, UniverseError,
+    DiagnosticValueBuild, DiagnosticValueConstructor, ExpansionLimits, ModelSystem,
 };
 use crate::simulation::protocol::program::Program;
 use crate::simulation::protocol::ProtocolPreparation;
@@ -113,7 +112,10 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
                     ))),
                 };
             }
-            if matches!(preparation.model.prepared_precheck_context(), Some(Ok(None))) {
+            if matches!(
+                preparation.model.prepared_precheck_context(),
+                Some(Ok(None))
+            ) {
                 return Ok((context_unavailable(), None));
             }
             // Route, real endpoints/OVER domain and any published context
@@ -228,6 +230,7 @@ fn constructing<T>(
                 cause: crate::simulation::model::EXHAUSTED,
                 limit: None,
                 allocation_requested: None,
+                kernel: None,
             })
         }
         Err(ValueConstructionStop::Expansion(original)) => Err(original),
@@ -286,10 +289,10 @@ impl crate::simulation::protocol::preparation::RoleUniverseProvision for PaidRol
         input: impl FnOnce() -> I,
     ) -> Result<Vec<T>, Self::Error> {
         let mut ready = Vec::new();
-        driver::work(self.owner, 1)?;
+        driver::work(self.owner)?;
         let mut input = input();
         loop {
-            driver::work(self.owner, 1)?;
+            driver::work(self.owner)?;
             let Some(child) = input.next() else { break };
             let child = child?;
             // Inner reference and outer universe children are complete before
@@ -336,7 +339,7 @@ impl crate::simulation::protocol::preparation::RoleUniverseProvision for PaidRol
     }
     #[implements("FR-226-AC-13")]
     fn order_unique(&self, objects: &mut Vec<ObjectReference>) -> Result<(), Self::Error> {
-        order_unique(objects, &mut self.producers.borrow_mut(), self.owner)
+        order_unique(objects, self.owner)
     }
 }
 
@@ -344,27 +347,15 @@ impl crate::simulation::protocol::preparation::RoleUniverseProvision for PaidRol
 fn compare(
     left: &ObjectReference,
     right: &ObjectReference,
-    producers: &mut Producers<'_>,
+    owner: &DiagnosticBudget,
 ) -> Result<Ordering, SetupStop> {
-    producers
-        .with_metadata_admission(
-            |admission| -> Result<_, fsl_semantics::model::footprint::FootprintDerivationError> {
-                crate::simulation::footprint::admit_object_comparisons(left, right, 1, admission)?;
-                Ok(left.cmp(right))
-            },
-        )
-        .map_err(SetupStop::from)?
-        .map_err(|original| {
-            SetupStop::Universe(UniverseError::Build(FootprintBuildError::Derivation(
-                original,
-            )))
-        })
+    driver::work(owner)?;
+    Ok(left.cmp(right))
 }
 
 #[implements("FR-226-AC-13")]
 fn order_unique(
     objects: &mut Vec<ObjectReference>,
-    producers: &mut Producers<'_>,
     owner: &DiagnosticBudget,
 ) -> Result<(), SetupStop> {
     // Insertion sort has no scratch allocation. Strict-Greater swapping keeps
@@ -372,20 +363,20 @@ fn order_unique(
     for position in 1..objects.len() {
         let mut at = position;
         while at > 0 {
-            if compare(&objects[at - 1], &objects[at], producers)? != Ordering::Greater {
+            if compare(&objects[at - 1], &objects[at], owner)? != Ordering::Greater {
                 break;
             }
-            driver::work(owner, 1)?;
+            driver::work(owner)?;
             objects.swap(at - 1, at);
             at -= 1;
         }
     }
     let mut at = 1;
     while at < objects.len() {
-        if compare(&objects[at - 1], &objects[at], producers)? == Ordering::Equal {
+        if compare(&objects[at - 1], &objects[at], owner)? == Ordering::Equal {
             // One removed native cell and its actual suffix moves; no new
             // initialized payload or physical allocation occurs here.
-            driver::work(owner, objects.len() - at)?;
+            driver::work(owner)?;
             objects.remove(at);
         } else {
             at += 1;

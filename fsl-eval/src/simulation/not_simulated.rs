@@ -49,7 +49,7 @@ impl std::fmt::Display for RequiresBound {
         for site in &self.clock_references {
             write!(
                 formatter,
-                "; member {} references clock {} slot {:?}",
+                "; member {:?} references clock {:?} slot {:?}",
                 site.member, site.clock, site.slot
             )?;
         }
@@ -111,6 +111,16 @@ pub enum NotSimulated {
     /// stops at the first state or successor that fails to encode.
     #[error(transparent)]
     KeyEncoding(#[from] EncodingRefusal),
+    /// The kernel stopped the request under the caller's bounds or storage
+    /// before it was decided: a stop, never a verdict about the request.
+    #[error("the request stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
+}
+
+impl From<filament_exact::Stop> for NotSimulated {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
 impl NotSimulated {
@@ -124,15 +134,19 @@ impl NotSimulated {
                 }
                 _ => None,
             },
+            Self::Stopped(stop) | Self::Extent(ClassifyFailure::Stopped(stop)) => {
+                crate::simulation::ExpansionStop::from_stop(stop.clone()).allocation_requested
+            }
             _ => None,
         }
     }
 
-    /// Preserve an initial constructor's actual typed refusal.
+    /// Preserve an initial constructor's actual typed refusal; a kernel stop
+    /// stays the stop.
     pub(crate) fn initial(refusal: crate::simulation::protocol::ProtocolRefusal) -> Self {
         match refusal {
             crate::simulation::protocol::ProtocolRefusal::InitialStop(stop)
-                if stop.allocation_requested.is_some() =>
+                if stop.kernel_stop().is_some() || stop.allocation_requested.is_some() =>
             {
                 Self::native_construction(stop)
             }
@@ -140,9 +154,15 @@ impl NotSimulated {
         }
     }
 
-    /// Preserve a physical failure from ordinary native domain construction.
-    /// A no-quota reservation denial is an internal invariant failure.
+    /// Preserve a failure of ordinary native domain construction. A kernel
+    /// stop stays the stop and a physical allocation failure without one keeps
+    /// its bytes; anything else is a no-quota reservation denial, an internal
+    /// invariant failure.
     pub fn native_construction(stop: crate::simulation::ExpansionStop) -> Self {
+        let stop = match stop.into_kernel_stop() {
+            Ok(kernel) => return Self::Stopped(kernel),
+            Err(stop) => stop,
+        };
         match stop.allocation_requested {
             Some(requested) => Self::KeyEncoding(EncodingRefusal::Allocation { requested }),
             None => Self::Extent(ClassifyFailure::Fault(
@@ -193,6 +213,9 @@ impl NotSimulated {
             Self::Extent(ClassifyFailure::Limit(exceeded))
             | Self::KeyEncoding(EncodingRefusal::Limit(exceeded)) => Some(exceeded.catalog_code()),
             Self::Extent(ClassifyFailure::Fault(fault)) => Some(fault.catalog_code()),
+            Self::Stopped(stop) | Self::Extent(ClassifyFailure::Stopped(stop)) => {
+                Some(crate::simulation::ExpansionStop::from_stop(stop.clone()).cause)
+            }
         }
     }
 
@@ -218,7 +241,9 @@ impl NotSimulated {
             | Self::ProtocolInitial(_)
             | Self::KeyEncoding(EncodingRefusal::NoEncoding(_))
             | Self::Extent(ClassifyFailure::Fault(_))
-            | Self::GeneratorMismatch { .. } => None,
+            | Self::GeneratorMismatch { .. }
+            | Self::Stopped(_)
+            | Self::Extent(ClassifyFailure::Stopped(_)) => None,
         }
     }
 }
@@ -262,16 +287,21 @@ impl Root for (NodeKey, Vec<u32>, &ValueType) {
 /// Classify `domains`' extent (ADR-014 §4) before any `TransitionSystem`
 /// method is called, shared by `explore_request` and `sample_request`
 /// (FR-101).
+///
+/// The walk is bounded by `bounds` and `storage`; a stop of it is the
+/// request's stop.
 pub(crate) fn check_requires_bound<R: Root>(
     domains: &[R],
     types: &TypeEnvironment,
     position_limit: u64,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<(), NotSimulated> {
     let rooted: Vec<(NodeKey, Vec<u32>, &ValueType)> = domains
         .iter()
         .map(|root| (root.node().clone(), root.base().to_vec(), root.value_type()))
         .collect();
-    match classify_extent_at(&rooted, types, position_limit) {
+    match classify_extent_at(&rooted, types, position_limit, bounds, storage) {
         Ok(ClaimExtent::Bounded) => Ok(()),
         Ok(ClaimExtent::Unbounded(domains)) => Err(NotSimulated::RequiresBound(RequiresBound {
             domains: Some(domains),
@@ -279,5 +309,26 @@ pub(crate) fn check_requires_bound<R: Root>(
             clock_references: Vec::new(),
         })),
         Err(failure) => Err(NotSimulated::Extent(failure)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use filament_exact::{LimitKind, Needed, Stop};
+    use ix_trace_rs::trace;
+
+    use super::NotSimulated;
+    use crate::simulation::ExpansionStop;
+
+    #[test]
+    #[trace("FR-262-AC-14")]
+    fn native_construction_keeps_a_kernel_stop_as_the_stop() {
+        let kernel = Stop::ValueLimit {
+            limit: LimitKind::LiveOccurrences,
+            bound: 1,
+            needed: Needed::Unrepresentable,
+        };
+        let refusal = NotSimulated::native_construction(ExpansionStop::from_stop(kernel.clone()));
+        assert_eq!(refusal, NotSimulated::Stopped(kernel));
     }
 }

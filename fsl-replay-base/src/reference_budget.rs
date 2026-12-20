@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Genuine normalization-owner budget for reference conversion.
+//! Genuine normalization-owner charging for reference conversion.
+//!
+//! Storage and cancellation come from the caller's route bounds; this owner
+//! only carries the normalization work counters a reference result pays.
 
-use filament_exact::{IntegerDecimalBudget, Reservation, ReservationDenied};
-use fsl_eval::simulation::model::ModelKeyError;
+use fsl_semantics::model::accounting::{NormalizationChargePoint, NormalizationIncomplete};
 
 #[derive(Clone, Copy)]
 enum ResultOwner<'a> {
@@ -11,117 +13,116 @@ enum ResultOwner<'a> {
 }
 
 /// Borrow the genuine normalization owner for catalog and result conversion.
-/// Physical reservations are tracked separately and introduce no policy cap.
+/// A snapshot catalog's references charge the declaration owner the codec
+/// selects for them; work outside any reference charges no normalization
+/// owner and is bounded by the route bounds alone.
+#[derive(Clone, Copy)]
 pub struct NormalizationReferenceBudget<'a> {
     owner: ResultOwner<'a>,
-    point: fsl_semantics::model::accounting::NormalizationChargePoint,
-    selected: Option<&'a fsl_semantics::model::intake::NormalizedModel>,
-    previous: Option<&'a fsl_semantics::model::intake::NormalizedModel>,
-    pub(crate) stopped: Option<fsl_semantics::model::accounting::NormalizationIncomplete>,
-    physical: PhysicalReferenceBudget,
+    point: NormalizationChargePoint,
 }
 
 impl<'a> NormalizationReferenceBudget<'a> {
     /// Charge the original source-unit model-admission meter at `point`.
     pub fn source(
         owner: &'a fsl_semantics::model::intake::SelectedModels,
-        point: fsl_semantics::model::accounting::NormalizationChargePoint,
+        point: NormalizationChargePoint,
     ) -> Self {
         Self {
             owner: ResultOwner::Source(owner),
             point,
-            selected: None,
-            previous: None,
-            stopped: None,
-            physical: PhysicalReferenceBudget::default(),
         }
     }
+
     /// Select each snapshot reference's real declaration owner before writing.
     pub fn snapshot(owner: &'a fsl_package_read::reference_catalog::ReferenceCatalog<'a>) -> Self {
         Self {
             owner: ResultOwner::Snapshot(owner),
-            point: fsl_semantics::model::accounting::NormalizationChargePoint::ReferenceResult,
-            selected: None,
-            previous: None,
-            stopped: None,
-            physical: PhysicalReferenceBudget::default(),
+            point: NormalizationChargePoint::ReferenceResult,
         }
     }
-    /// Take the original typed denial after an erased core-budget refusal.
-    /// The owner retains all previously charged counters.
-    pub fn take_normalization_failure(
-        &mut self,
-    ) -> Option<fsl_semantics::model::accounting::NormalizationIncomplete> {
-        self.stopped.take()
-    }
-}
 
-impl Reservation for NormalizationReferenceBudget<'_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        self.physical.reserve(bytes)
-    }
-}
-impl IntegerDecimalBudget for NormalizationReferenceBudget<'_> {
-    fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-        let result = match self.owner {
+    /// Charge `units` of reference work to the owner.
+    ///
+    /// # Errors
+    /// The owner's normalization refusal; its counters keep every earlier
+    /// charge.
+    pub fn charge(&self, units: u64) -> Result<(), NormalizationIncomplete> {
+        match self.owner {
             ResultOwner::Source(owner) => owner.charge_reference_work(self.point, units),
-            ResultOwner::Snapshot(_) => match self.selected {
-                Some(owner) => owner.charge_reference_work(self.point, units),
-                None => return self.physical.work(units),
-            },
-        };
-        result.map_err(|cause| {
-            self.stopped = Some(cause);
-            ReservationDenied
-        })
-    }
-}
-impl fsl_eval::simulation::model::ModelKeyBudget for NormalizationReferenceBudget<'_> {
-    fn integer(&mut self, _: &filament_exact::Integer) -> Result<(), ReservationDenied> {
-        self.work(1)
-    }
-}
-impl fsl_eval::simulation::model::RunValueBudget for NormalizationReferenceBudget<'_> {
-    fn begin_reference(
-        &mut self,
-        reference: &filament_exact::ObjectReference,
-    ) -> Result<(), ModelKeyError> {
-        self.previous = self.selected;
-        if let ResultOwner::Snapshot(catalog) = self.owner {
-            self.selected = catalog
-                .normalization_owner_for(reference)
-                .map_err(|cause| {
-                    self.stopped = Some(cause);
-                    ModelKeyError::Denied
-                })?;
-            if self.selected.is_none() {
-                return Err(ModelKeyError::Unsupported("unowned reference declaration"));
-            }
+            ResultOwner::Snapshot(_) => Ok(()),
         }
-        Ok(())
     }
-    fn end_reference(&mut self) {
-        self.selected = self.previous.take();
-    }
-}
 
-#[derive(Default)]
-#[doc(hidden)]
-pub struct PhysicalReferenceBudget {
-    work: u64,
-    storage: usize,
-}
-
-impl Reservation for PhysicalReferenceBudget {
-    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        self.storage = self.storage.checked_add(bytes).ok_or(ReservationDenied)?;
-        Ok(())
+    /// The declaration owner a snapshot reference charges, `None` for a
+    /// source owner (which charges itself).
+    ///
+    /// # Errors
+    /// The catalog's normalization refusal while selecting the owner.
+    pub fn owner_for(
+        &self,
+        reference: &filament_exact::ObjectReference,
+    ) -> Result<Option<&'a fsl_semantics::model::intake::NormalizedModel>, NormalizationIncomplete>
+    {
+        match self.owner {
+            ResultOwner::Source(_) => Ok(None),
+            ResultOwner::Snapshot(catalog) => catalog.normalization_owner_for(reference),
+        }
     }
 }
 
-impl IntegerDecimalBudget for PhysicalReferenceBudget {
-    fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-        self.work = self.work.checked_add(units).ok_or(ReservationDenied)?;
-        Ok(())
+/// A caller's own per-unit work charge for reference conversion: it charges
+/// `units` to the caller's run and answers `false` when that run stopped.
+/// The caller keeps the stop it recorded and reports it in place of the
+/// codec's refusal.
+pub type CallerWork<'a> = &'a dyn Fn(u64) -> bool;
+
+/// The route resources one reference conversion runs under: the caller's
+/// bounds and storage owner, plus the normalization owner its reference work
+/// charges, if any.
+#[derive(Clone, Copy)]
+pub struct ReferenceResources<'a> {
+    /// The route's value bounds and cancellation.
+    pub bounds: &'a filament_exact::Bounds,
+    /// The storage owner every retained byte is reserved from.
+    pub storage: &'a filament_exact::StorageBudget,
+    /// The normalization owner reference work is charged to.
+    pub charge: Option<NormalizationReferenceBudget<'a>>,
+    /// The caller's own work charge, if any.
+    pub work: Option<CallerWork<'a>>,
+}
+
+impl<'a> ReferenceResources<'a> {
+    /// Resources charging no normalization owner.
+    #[must_use]
+    pub const fn new(
+        bounds: &'a filament_exact::Bounds,
+        storage: &'a filament_exact::StorageBudget,
+    ) -> Self {
+        Self {
+            bounds,
+            storage,
+            charge: None,
+            work: None,
+        }
+    }
+
+    /// The same resources, charging reference work to `owner`.
+    #[must_use]
+    pub const fn charging(self, owner: NormalizationReferenceBudget<'a>) -> Self {
+        Self {
+            charge: Some(owner),
+            ..self
+        }
+    }
+
+    /// The same resources, charging each unit of reference work to the
+    /// caller's own run through `work` as well.
+    #[must_use]
+    pub fn with_work(self, work: CallerWork<'a>) -> Self {
+        Self {
+            work: Some(work),
+            ..self
+        }
     }
 }

@@ -25,11 +25,12 @@ use cranelift_codegen::ir::{types, AbiParam};
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{FuncId, Linkage, Module};
-use filament_eval::{Exec, StopRecord};
+use filament_eval::StopRecord;
 use filament_exact::Stop;
 use filament_semantic_value::incomplete::UnavailableObservation;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::loss::LocatedLoss;
+use fsl_eval::context::EvalContext;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
@@ -78,7 +79,7 @@ pub(crate) struct EntryFrame<'a, 'e> {
     arguments: *const i64,
     result: i64,
     state: KernelState<'a, 'e>,
-    ops: &'a [Op],
+    ops: &'a [Op<'a>],
     halt: Option<Halt>,
 }
 
@@ -96,8 +97,8 @@ impl<'a, 'e> EntryFrame<'a, 'e> {
     /// A frame with nothing failed, running under `exec`.
     #[implements("NFR-130-AC-5")]
     pub(crate) fn new(
-        exec: &'a mut Exec<'e>,
-        ops: &'a [Op],
+        exec: &'a mut EvalContext<'e>,
+        ops: &'a [Op<'a>],
         graph: &'a SourceCheckedGraph,
         environment: Option<&'a ObjectEnvironment>,
         initial_live_occurrences: u64,
@@ -158,7 +159,7 @@ impl<'a, 'e> EntryFrame<'a, 'e> {
         let exec = self.state.exec();
         self.state
             .value(self.result)
-            .map(|value| filament_eval::copy_value(value, exec.bounds(), exec.builder()))
+            .map(|value| value.checked_copy(exec.bounds(), exec.builder()))
             .transpose()
     }
 

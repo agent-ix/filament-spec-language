@@ -214,6 +214,8 @@ fn check_connection_protocol(text: &str) -> Result<SourceCheckedGraph, Vec<Seman
         unit,
         vec![obligation_model_with(connection_extra())],
         Vec::new(),
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
     )
     .unwrap_or_else(|refusal| panic!("{text}: the assembler refuses: {refusal:?}"))
     .check(
@@ -383,6 +385,8 @@ fn check(text: &str) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
         unit,
         vec![obligation_model_with(extra())],
         Vec::new(),
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
     )
     .unwrap_or_else(|refusal| panic!("{text}: the assembler refuses: {refusal:?}"))
     .check(

@@ -347,6 +347,24 @@ fn run_qualified_core(mut args: Vec<String>) -> Result<(String, bool)> {
             ));
         }
     }
+    let reach = reference_base::scan_reach(&fsl)?;
+    if reach.is_empty() {
+        report.push_str(
+            "  FR-1051-AC-45 [definitional reference reachable from dev-dependencies only]: PASS\n",
+        );
+    } else {
+        passed = false;
+        report.push_str(
+            "  FR-1051-AC-45 [definitional reference reachable from dev-dependencies only]: FAIL\n",
+        );
+        for finding in reach {
+            report.push_str(&format!(
+                "    {} names fsl-definitional-reference under [{}]\n",
+                finding.manifest.display(),
+                finding.table
+            ));
+        }
+    }
     Ok((report, passed))
 }
 

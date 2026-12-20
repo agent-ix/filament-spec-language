@@ -10,9 +10,10 @@
 //! translated once, here, into the progress the evaluator reads, and the
 //! request's own assertion is kept for the report and the result identity.
 
+use crate::context::EvalContext;
 use crate::temporal::facts::ClauseFacts;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Charge, ChargePoint, Incomplete, Meter};
+use fsl_foundation::stop_record::StopRecord;
 
 use super::cover::ClockCover;
 use super::run::reaches;
@@ -47,9 +48,9 @@ pub enum ProgressedRefusal {
     WatermarkBelowLastPosition,
     /// A `Complete { through }` below the last position's coordinate.
     CompletenessBelowLastPosition,
-    /// The silent samples outgrew the caller's work budget before any was
-    /// materialized: no truth value.
-    Incomplete(Incomplete),
+    /// The silent samples were stopped by a storage bound or an interruption
+    /// before they were all materialized: no truth value.
+    Incomplete(Box<StopRecord>),
     /// The clause is not under the event-position or fixed-sample profile.
     NotSampleProfile {
         /// The clause's profile.
@@ -66,9 +67,10 @@ impl TimestampedTrace {
     /// event-position it is the last position, because the watermark does
     /// not advance the clock in silence. Fixed-sample positions after the
     /// last observation up to `S` are silent samples, kept only as far as the
-    /// clause's reach can read them. Each silent sample is charged one
-    /// `temporal.visit` on `meter` before it is allocated, so a reach the
-    /// budget cannot afford ends `Incomplete` with nothing allocated.
+    /// clause's reach can read them. The silent samples are reserved against the
+    /// pending byte owner of `ctx` before the first is allocated, and each
+    /// begins one dispatch, so a reach the bound cannot hold ends `Incomplete`
+    /// with nothing allocated.
     ///
     /// # Errors
     ///
@@ -78,11 +80,11 @@ impl TimestampedTrace {
         clause: &ClauseFacts,
         observations: Vec<String>,
         progress: SampleProgress,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Self, ProgressedRefusal>, TemporalRefusal> {
         let mut trace = Self::open_progressed(clause);
         Ok(trace
-            .extend_progressed(clause, observations, progress, meter)?
+            .extend_progressed(clause, observations, progress, ctx)?
             .map(|()| trace))
     }
 
@@ -123,7 +125,7 @@ impl TimestampedTrace {
         clause: &ClauseFacts,
         observations: Vec<String>,
         progress: SampleProgress,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<(), ProgressedRefusal>, TemporalRefusal> {
         let profile = clause.profile();
         let fixed = match profile {
@@ -193,10 +195,24 @@ impl TimestampedTrace {
         } else {
             0
         };
+        // The silent samples are admitted against the pending byte owner
+        // before the first is materialized.
+        let silent_bytes = silent.saturating_mul(std::mem::size_of::<u64>() as u64);
+        let _silent_lease = match ctx.pending().reserve(silent_bytes) {
+            Ok(lease) => lease,
+            Err(stop) => {
+                return match crate::temporal::visit::portable(ctx, stop) {
+                    Ok(record) => Ok(Err(ProgressedRefusal::Incomplete(record))),
+                    Err(_) => Err(TemporalRefusal::Fault(fault(
+                        "silent-samples-storage-refusal-is-a-bound",
+                    ))),
+                };
+            }
+        };
         let mut stamps = Vec::new();
         for offset in 1..=silent {
-            if let Err(incomplete) = meter.charge(Charge::new(ChargePoint::TemporalVisit)) {
-                return Ok(Err(ProgressedRefusal::Incomplete(incomplete)));
+            if let Err(record) = crate::temporal::visit::visit(ctx) {
+                return Ok(Err(ProgressedRefusal::Incomplete(record)));
             }
             stamps.push(
                 last.checked_add(offset)

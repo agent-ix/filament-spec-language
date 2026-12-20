@@ -7,8 +7,8 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeSet;
 
 use filament_exact::{
-    CardinalityBound, CollectionType, DecimalType, IntegerInterval, LimitKind as MeterLimitKind,
-    Meter, Presence, RationalDomain, RoundingMode, ScalarLimits, TextType,
+    CardinalityBound, CollectionType, DecimalType, IntegerInterval, Presence, RationalDomain,
+    RoundingMode, TextType,
 };
 use fsl_forms::{
     BinaryOperator, BinderQuery, BuiltinType, ExprNode, Expression, FunctionDeclaration, TypeForm,
@@ -21,7 +21,9 @@ use super::*;
 use crate::check::depth_forms::{binary, boolean, function, int_form, integer_expr, name_expr};
 use crate::check::family::fixtures::{admitted_source, empty_scope, fixture_source, scope_with};
 use crate::check::source_facts::{BodyBuilder, NodeDraft};
+use crate::check::stage_exec::StageExec;
 use crate::check::{PackageDeclarations, SourceCheckedGraph};
+use filament_exact::{Cancel, ValueLimits};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::{
     CompositeDeclaration, FieldDeclaration, TypeEnvironment,
@@ -82,7 +84,7 @@ fn type_nodes(
 ) -> (SemanticGraph, Vec<NodeKey>) {
     let mut occurrences = DeclarationOccurrences::default();
     let location = generated_location();
-    let mut meter = filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+    let mut exec = crate::check::stage_exec::StageExec::roomy();
     let mut lowering = Lowering::new_with_source_owners(
         scope,
         owner,
@@ -93,7 +95,7 @@ fn type_nodes(
         None,
         0,
         &mut occurrences,
-        &mut meter,
+        &mut exec,
         "fixture",
     );
     let keys = value_types
@@ -491,14 +493,23 @@ fn keying_a_recursion_group_is_charged_to_the_work_budget() {
 /// configured strictly below `consumed + charge`.
 #[test]
 fn charge_work_refusal_names_consumed_plus_this_charge_as_actual() {
-    let limits = ScalarLimits {
-        work_units: 100,
-        ..crate::check::family::SCALAR_LIMITS_UNLIMITED
-    };
-    let mut meter = Meter::new(limits);
-    charge_work(&mut meter, 40).expect("40 of 100 work units is well within budget");
-    let consumed = meter.consumed(MeterLimitKind::WorkUnits);
-    let refusal = charge_work(&mut meter, 90).expect_err("40 already consumed plus 90 exceeds 100");
+    let mut exec = StageExec::new(
+        ValueLimits {
+            integer_bits: 64,
+            decimal_digits: 64,
+            scale_expansion: 64,
+            text_input_bytes: 64,
+            text_scalars: 64,
+            normalized_scalars: 64,
+            unit_edges: 8,
+            value_occurrences: 64,
+        },
+        Cancel::new(),
+        100,
+    );
+    charge_work(&mut exec, 40).expect("40 of 100 work units is well within budget");
+    let consumed = exec.work_used();
+    let refusal = charge_work(&mut exec, 90).expect_err("40 already consumed plus 90 exceeds 100");
     match refusal {
         NodeKeyRefusal::WorkBudget { limit, actual } => {
             assert_eq!(limit, 100);
@@ -704,7 +715,7 @@ fn seq_lowers_as_a_map_over_its_integer_range() {
     let owner = SourceOwner::from(&fixture_source());
     let mut occurrences = DeclarationOccurrences::default();
     let location = generated_location();
-    let mut meter = Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+    let mut exec = crate::check::stage_exec::StageExec::roomy();
     let mut lowering = Lowering::new_with_source_owners(
         &scope,
         &owner,
@@ -715,7 +726,7 @@ fn seq_lowers_as_a_map_over_its_integer_range() {
         None,
         0,
         &mut occurrences,
-        &mut meter,
+        &mut exec,
         "fixture",
     );
     let slot_names = vec!["i".to_owned()];
@@ -1272,7 +1283,7 @@ fn with_lowering<T>(body: impl FnOnce(&mut Lowering<'_>) -> T) -> T {
     let scope = empty_scope();
     let owner = SourceOwner::from(&fixture_source());
     let mut occurrences = DeclarationOccurrences::default();
-    let mut meter = filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+    let mut exec = crate::check::stage_exec::StageExec::roomy();
     let mut lowering = Lowering::new_with_source_owners(
         &scope,
         &owner,
@@ -1283,7 +1294,7 @@ fn with_lowering<T>(body: impl FnOnce(&mut Lowering<'_>) -> T) -> T {
         None,
         0,
         &mut occurrences,
-        &mut meter,
+        &mut exec,
         "fixture",
     );
     body(&mut lowering)

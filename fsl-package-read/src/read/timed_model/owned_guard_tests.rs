@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Independent shallow derived forms and ordered payload-operation controls.
 
-use super::{funding, project_guard_parts};
+use super::{fixture_funded, project_guard_parts};
 use super::{
     CheckedGuardFamily as NativeFamily, CheckedGuardPart as NativePart,
     CheckedGuardQuantifier as Quantifier,
@@ -375,7 +375,7 @@ fn guard_families_deep_local_reader_and_family_owned_traits_use_heap_walks() {
             // The synthetic raw owner is only an input to this local walk.
             // Its foreign Drop is not the ownership contract under test.
             let mut parsed =
-                project_guard_parts(std::slice::from_ref(&raw), &funding::Funding::unfunded())
+                fixture_funded(|funding| project_guard_parts(std::slice::from_ref(&raw), funding))
                     .unwrap();
             let mut cursor = &parsed[0];
             let mut depth = 0;
