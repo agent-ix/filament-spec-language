@@ -236,7 +236,7 @@ impl<'a> ModelSystem<'a> {
                 }
             }
         }
-        for state in self.initial_states().map_err(construction)? {
+        for state in self.initial_states(ctx).map_err(construction)? {
             let mismatch = rows
                 .iter()
                 .find(|(population, key, type_key)| {
@@ -346,7 +346,7 @@ impl<'a> ModelSystem<'a> {
             .into());
         }
 
-        let states = self.initial_states().map_err(construction)?;
+        let states = self.initial_states(ctx).map_err(construction)?;
         let mut initial = Vec::new();
         reserve(&mut initial, states.len())?;
         for state in states {
