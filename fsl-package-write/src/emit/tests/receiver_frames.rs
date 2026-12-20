@@ -802,6 +802,7 @@ fn a_scope_or_a_scoped_delete_changes_the_node_id() {
 #[trace("TC-573", "FR-154-AC-4")]
 #[test]
 fn the_two_scopes_of_one_field_differ_in_the_node_and_both_at_once_refuse_at_intake() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use filament_checked::key::DeclarationKey;
     use fsl_semantics::model::intake::{admit_unit, UnitIntakeCause};
@@ -832,6 +833,8 @@ fn the_two_scopes_of_one_field_differ_in_the_node_and_both_at_once_refuse_at_int
         &built.selections().models,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
     )
     .expect_err("both scopes of one field refuse at intake");
     let UnitIntakeCause::Refused(refusals) = refusal.cause else {
@@ -1049,6 +1052,7 @@ fn both_scopes_of_one_field_refuse_conflicting_binding_in_either_order() {
 #[trace("TC-572", "FR-154-AC-5")]
 #[test]
 fn a_deletes_self_frame_grants_the_receiver_only_and_differs_from_deletes_type() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use filament_checked::key::DeclarationKey;
     use filament_checked::model::domain_package::DomainPackageRef;
     use fsl_semantics::model::domain_package::DomainPackageRecord;
@@ -1081,7 +1085,9 @@ fn a_deletes_self_frame_grants_the_receiver_only_and_differs_from_deletes_type()
         fsl_foundation::IntakeLimits::default(),
     )
     .expect("the package is admitted");
-    let package = read_domain_package(selection, &document).expect("the package reads");
+    let package = read_domain_package(selection, &document, &bounds, &storage)
+        .expect("the package reads")
+        .expect("the package is not refused");
     let effect_of = |operation: &str| -> OperationEffect {
         let wanted = fixture::id(&format!("Counter/{operation}"));
         package

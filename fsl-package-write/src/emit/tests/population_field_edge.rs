@@ -245,6 +245,7 @@ fn a_sequence_bounds_supply_no_population() {
 #[trace("TC-1054", "FR-380-AC-13")]
 #[test]
 fn an_unbounded_field_edge_keeps_its_member_and_node_identity() {
+    let (bounds, storage) = crate::emit::tests::execution();
     for field in ["chief", "trail", "chain", "pair"] {
         let lowered = lower(&Populations::R, &loop_over(field));
         assert_eq!(
@@ -263,9 +264,9 @@ fn an_unbounded_field_edge_keeps_its_member_and_node_identity() {
     let lowered = lower(&Populations::R, &loop_over("trail"));
     let wire = &lowered.wire;
     let id = &applications(wire, "filament.op.model.reaches_field")[0]["node_id"];
-    let key = crate::wire_id::WireGraph::of_package_value(wire)
+    let key = crate::wire_id::WireGraph::of_package_value(wire, &bounds, &storage)
         .unwrap()
-        .key_of_value(id)
+        .key_of_value(id, &bounds, &storage)
         .unwrap();
     assert_eq!(format!("{key:?}"), TRAIL_REACHES_KEY);
 }
@@ -275,12 +276,13 @@ fn an_unbounded_field_edge_keeps_its_member_and_node_identity() {
 /// in a package that holds only that field's clause.
 #[test]
 fn reaches_over_two_fields_are_two_nodes() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let key_over = |field: &str| {
         let lowered = lower(&Populations::R, &loop_over(field));
         let id = &field_application(&lowered)["node_id"];
-        let key = crate::wire_id::WireGraph::of_package_value(&lowered.wire)
+        let key = crate::wire_id::WireGraph::of_package_value(&lowered.wire, &bounds, &storage)
             .unwrap()
-            .key_of_value(id)
+            .key_of_value(id, &bounds, &storage)
             .unwrap();
         format!("{key:?}")
     };
@@ -427,7 +429,10 @@ fn a_population_covering_only_the_operand_type_has_a_clause_bound() {
     };
     let group: filament_contract_model::CheckedClausePopulationBounds =
         serde_json::from_value(row.clone()).unwrap();
-    let admitted = lowered.ir.as_ref().unwrap_or_else(|refusal| panic!("strict reader refused: {refusal}"));
+    let admitted = lowered
+        .ir
+        .as_ref()
+        .unwrap_or_else(|refusal| panic!("strict reader refused: {refusal}"));
     let bounds: Vec<_> = admitted
         .clause_population_bounds(&group.clause, &group.occurrence)
         .expect("clause bound group")
@@ -437,8 +442,11 @@ fn a_population_covering_only_the_operand_type_has_a_clause_bound() {
     };
     assert_eq!(entry.population, "ix://acme/orders/rushes");
     assert_eq!(entry.maximum, 4);
-    let position = lowered.wire["semantic_graph"]["nodes"].as_array().unwrap()
-        .iter().position(|node| node == *bound);
+    let position = lowered.wire["semantic_graph"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|node| node == *bound);
     assert_eq!(
         admitted.structural_key(entry.bound),
         admitted.structural_key_at(position.expect("bounded population is a graph node")),

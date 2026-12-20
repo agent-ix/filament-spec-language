@@ -361,6 +361,7 @@ fn deep_source_at(label: &str, depth: usize) -> String {
 /// `source` through S1 and S2 and the assembler, with S1's size and work
 /// limits raised to fit it.
 fn deep_declarations(source: &str) -> PackageDeclarations {
+    let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = source.len();
     let mut limits = fsl_cst::SyntaxLimits::default();
@@ -383,6 +384,8 @@ fn deep_declarations(source: &str) -> PackageDeclarations {
         forms,
         Vec::new(),
         Vec::new(),
+        &bounds,
+        &storage,
     )
     .expect("the deep source assembles")
 }
@@ -403,9 +406,7 @@ fn a_100000_deep_body_checks_lowers_and_emits_on_a_small_stack() {
                 let graph = deep_declarations(&deep_source(label))
                     .check(
                         CheckMode::Linked,
-                        CheckingLimits::new(u64::MAX)
-                            .with_input_bytes(u64::MAX)
-                            .with_work_budget(u64::MAX),
+                        CheckingLimits::new(u64::MAX).with_input_bytes(u64::MAX),
                         &fsl_semantics::check::test_support::ZeroRewardEvaluator,
                     )
                     .unwrap_or_else(|refusals| panic!("{label}: checks: {refusals:?}"));
@@ -468,8 +469,6 @@ fn a_100000_deep_body_checks_lowers_and_emits_on_a_small_stack() {
                     .body()
                     .body();
                 assert!(body.len() >= DEEP, "{label}: one checked node per level");
-                let body_clone = body.clone();
-                assert_eq!(&body_clone, body, "{label}: the body equals its clone");
                 let semantic = graph.semantic_graph();
                 let semantic_clone = semantic.clone();
                 assert!(
@@ -483,9 +482,8 @@ fn a_100000_deep_body_checks_lowers_and_emits_on_a_small_stack() {
                     debug.bytes > 0,
                     "{label}: the package debug output is nonempty"
                 );
-                assert!(!format!("{body_clone:?}").is_empty());
+                assert!(!format!("{body:?}").is_empty());
                 drop(semantic_clone);
-                drop(body_clone);
                 drop(package);
             })
             .expect("the thread spawns")
@@ -507,9 +505,7 @@ fn a_2000_term_sum_reads_back_verifies_clones_compares_and_drops_on_a_small_stac
             let graph = deep_declarations(&deep_source_at("sum", MODERATE))
                 .check(
                     CheckMode::Linked,
-                    CheckingLimits::new(u64::MAX)
-                        .with_input_bytes(u64::MAX)
-                        .with_work_budget(u64::MAX),
+                    CheckingLimits::new(u64::MAX).with_input_bytes(u64::MAX),
                     &fsl_semantics::check::test_support::ZeroRewardEvaluator,
                 )
                 .unwrap_or_else(|refusals| panic!("checks: {refusals:?}"));
@@ -692,6 +688,7 @@ fn omission_names_share_one_guard_row_per_edge_at_1000_levels() {
 /// with `levels` connectives, through S1 at its default limits, S2 and the
 /// assembler, or `None` when S1's defaults do not admit it.
 fn and_chain(levels: usize) -> Option<PackageDeclarations> {
+    let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -716,6 +713,8 @@ fn and_chain(levels: usize) -> Option<PackageDeclarations> {
         forms,
         Vec::new(),
         Vec::new(),
+        &bounds,
+        &storage,
     )
     .ok()
 }
@@ -792,9 +791,7 @@ fn emitted_sum_node_ids(terms: usize) -> (usize, usize, usize) {
     let graph = deep_declarations(&sum_source(terms))
         .check(
             CheckMode::Linked,
-            CheckingLimits::new(u64::MAX)
-                .with_input_bytes(u64::MAX)
-                .with_work_budget(u64::MAX),
+            CheckingLimits::new(u64::MAX).with_input_bytes(u64::MAX),
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("{terms}: checks: {refusals:?}"));

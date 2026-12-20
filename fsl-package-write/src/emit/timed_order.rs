@@ -25,7 +25,9 @@ use filament_contract_model::{
     CheckedNodeId, CheckedNodeTag, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedTerm,
     LiteralKind, TimedModelForm,
 };
-use filament_exact::{Bounds, Integer, Outcome, OrderingOperator, OrderedOperands, Rational, Stop, StorageBudget};
+use filament_exact::{
+    Bounds, Integer, OrderedOperands, OrderingOperator, Outcome, Rational, Stop, StorageBudget,
+};
 use fsl_package_base::{EmitRefusal, OrderFault};
 use fsl_semantics::check::{
     clock_part_order, sort_clock_constraints, ClockConstraintOrder, ClockStepOrder, SlotMaximum,
@@ -182,9 +184,7 @@ impl<'g> Graph<'g> {
                     .as_str()
                     .or_else(|| value.number_text())
                     .ok_or(OrderFault::Malformed)?;
-                Ok(self
-                    .parse_rational(spelled)?
-                    .ok_or(OrderFault::Malformed)?)
+                Ok(self.parse_rational(spelled)?.ok_or(OrderFault::Malformed)?)
             }
             _ => Err(OrderFault::Malformed.into()),
         }
@@ -281,7 +281,9 @@ impl<'g> Graph<'g> {
                     key.push(Token::Text(text(name)?.into()));
                 }
             }
-            TimedModelForm::Model | TimedModelForm::Source => return Err(OrderFault::Malformed.into()),
+            TimedModelForm::Model | TimedModelForm::Source => {
+                return Err(OrderFault::Malformed.into())
+            }
         }
         Ok(key)
     }
@@ -757,16 +759,14 @@ fn rational_order(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Ordering, Stop> {
-    let less = |left: &Rational, right: &Rational| {
-        match filament_exact::order_numbers(
-            OrderingOperator::Less,
-            OrderedOperands::Rationals(left, right),
-            bounds,
-            storage,
-        ) {
-            Outcome::Completed(less) => Ok(less),
-            Outcome::Stopped(stop) => Err(stop),
-        }
+    let less = |left: &Rational, right: &Rational| match filament_exact::order_numbers(
+        OrderingOperator::Less,
+        OrderedOperands::Rationals(left, right),
+        bounds,
+        storage,
+    ) {
+        Outcome::Completed(less) => Ok(less),
+        Outcome::Stopped(stop) => Err(stop),
     };
     Ok(if less(left, right)? {
         Ordering::Less
@@ -792,9 +792,7 @@ fn compare_tokens(
         Token::Boolean(_) => 4,
     };
     match (left, right) {
-        (Token::Number(left), Token::Number(right)) => {
-            rational_order(left, right, bounds, storage)
-        }
+        (Token::Number(left), Token::Number(right)) => rational_order(left, right, bounds, storage),
         (Token::Text(left), Token::Text(right)) => Ok(left.cmp(right)),
         (Token::Boolean(left), Token::Boolean(right)) => Ok(left.cmp(right)),
         _ => Ok(rank(left).cmp(&rank(right))),
@@ -1055,7 +1053,10 @@ mod tests {
         };
         let mut key = Vec::new();
 
-        assert_eq!(term_key(&graph, &term, &mut key), Err(OrderFault::Malformed));
+        assert_eq!(
+            term_key(&graph, &term, &mut key),
+            Err(OrderFault::Malformed)
+        );
     }
 
     /// A node of `ordinal` whose body is `body`.
@@ -1218,7 +1219,7 @@ mod tests {
             let want = recursive_term(&graph, &term, &mut expected);
             let got = term_key(&graph, &term, &mut actual);
             assert_eq!(got, want);
-            assert_eq!(actual, expected);
+            assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
         }
     }
 
@@ -1272,7 +1273,7 @@ mod tests {
             let (mut expected, mut actual) = (Vec::new(), Vec::new());
             assert_eq!(recursive_term(&graph, &term, &mut expected), Ok(()));
             assert_eq!(term_key(&graph, &term, &mut actual), Ok(()));
-            assert_eq!(actual, expected);
+            assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
         }
     }
 
@@ -1290,11 +1291,13 @@ mod tests {
             let graph = Graph::new(&nodes, &source_map, &bounds, &storage);
             let mut key = Vec::new();
             assert_eq!(term_key(&graph, &term, &mut key), Ok(()));
-            let opens = key.iter().filter(|t| **t == Token::Open).count();
-            let closes = key.iter().filter(|t| **t == Token::Close).count();
+            let opens = key.iter().filter(|t| matches!(t, Token::Open)).count();
+            let closes = key.iter().filter(|t| matches!(t, Token::Close)).count();
             assert_eq!((opens, closes), (DEPTH, DEPTH));
             assert_eq!(key.len(), 2 * DEPTH + DEPTH + 2);
-            assert!(key.contains(&Token::Text("leaf".into())));
+            assert!(key
+                .iter()
+                .any(|t| matches!(t, Token::Text(value) if &**value == "leaf")));
             crate::term_scan::deep::dismantle(term);
         });
     }
@@ -1339,13 +1342,17 @@ mod tests {
     /// order; a refused case is refused `invalid_semantic_graph` at the
     /// case's locus.
     fn replay(cases: &[Value], selected: impl Fn(&Value) -> bool) {
+        let (bounds, storage) = crate::emit::tests::execution();
         let mut replayed = 0;
         for case in cases.iter().filter(|case| selected(case)) {
             let id = &case["id"];
             let fixture = case["fixture"]
                 .as_str()
                 .unwrap_or("fixtures/positive-timed-clause-nodes.json");
-            let outcome = crate::read::internal::test_support::reader_fixtures::read_fixture_graph(fixture, case.get("patch"));
+            let outcome = crate::read::internal::test_support::reader_fixtures::read_fixture_graph(
+                fixture,
+                case.get("patch"),
+            );
             if case["schema"] == "invalid" && case.get("expected").is_none() {
                 let Err(FixtureSupportError::Admission { code, locus }) = outcome else {
                     panic!("{id}: expected a typed refusal");
@@ -1366,8 +1373,8 @@ mod tests {
             }
             match (case["expected"].as_str(), outcome) {
                 (Some("admitted"), Ok((nodes, source_map))) => {
-                    let found = first_out_of_order(&nodes, &source_map)
-                        .unwrap_or_else(|fault| panic!("{id}: {fault}"));
+                    let found = first_out_of_order(&nodes, &source_map, &bounds, &storage)
+                        .unwrap_or_else(|fault| panic!("{id}: {fault:?}"));
                     assert_eq!(found, None, "{id} is in declared order");
                 }
                 (Some("admitted"), Err(refusal)) => panic!("{id} is admitted: {refusal:?}"),
@@ -1432,6 +1439,7 @@ mod tests {
     #[trace("FSpec-FR-322-AC-260", "FSpec-FR-322-AC-265")]
     #[test]
     fn the_producer_writes_the_declared_order() {
+        let (bounds, storage) = crate::emit::tests::execution();
         for fixture in [
             "fixtures/positive-timed-clause-nodes.json",
             "fixtures/positive-timed-slot-nodes.json",
@@ -1443,18 +1451,16 @@ mod tests {
                 list[first..].reverse();
             }
             assert_ne!(nodes, published, "{fixture}: some list moved");
-            assert_eq!(
-                order_timed_aggregates(&mut nodes, &source_map),
-                Ok(true),
+            assert!(
+                matches!(order_timed_aggregates(&mut nodes, &source_map, &bounds, &storage), Ok(true)),
                 "{fixture}"
             );
             assert_eq!(
                 nodes, published,
                 "{fixture}: the published order is restored"
             );
-            assert_eq!(
-                order_timed_aggregates(&mut nodes, &source_map),
-                Ok(false),
+            assert!(
+                matches!(order_timed_aggregates(&mut nodes, &source_map, &bounds, &storage), Ok(false)),
                 "{fixture}: an ordered package does not move"
             );
         }

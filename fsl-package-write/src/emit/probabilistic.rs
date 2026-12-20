@@ -35,9 +35,8 @@ use ix_trace_rs::implements;
 use std::marker::PhantomData;
 
 use super::{
-    body_reference_targets, checked_literal_json, claim_aggregate, claim_binding,
-    node_id, push_scalar_type, source_artifact, Admission, CheckedNodeTag, EmitRefusal, Location,
-    GRAPH_V2,
+    body_reference_targets, checked_literal_json, claim_aggregate, claim_binding, node_id,
+    push_scalar_type, source_artifact, Admission, CheckedNodeTag, EmitRefusal, Location, GRAPH_V2,
 };
 
 /// A written node with its declaration occurrence's `region`.
@@ -147,11 +146,7 @@ fn weight_literal(
     )
 }
 
-fn spelling(
-    value: &Rational,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> Result<String, Stop> {
+fn spelling(value: &Rational, bounds: &Bounds, storage: &StorageBudget) -> Result<String, Stop> {
     let numerator = value.numerator().to_decimal_text(bounds, storage)?;
     if value.is_integer() {
         return Ok(numerator.as_str().into());
@@ -419,8 +414,9 @@ fn workload_node(
         &region,
         Admission { bounds, storage },
     )?;
-    let model_key = workload_model_node_key(workload, graph.checked().package_name(), bounds, storage)?
-        .ok_or_else(unwritable)?;
+    let model_key =
+        workload_model_node_key(workload, graph.checked().package_name(), bounds, storage)?
+            .ok_or_else(unwritable)?;
     let model = node_id(ids, model_key);
     if !nodes.iter().any(|node| node.node_id == model) {
         return Err(unwritable());
@@ -447,7 +443,10 @@ fn workload_node(
             Ok(claim_aggregate(vec![
                 claim_binding("declaring", reference(declaring.clone())),
                 claim_binding("operation", text_literal(&text, operation)?),
-                claim_binding("weight", weight_literal(&rational, weight, bounds, storage)?),
+                claim_binding(
+                    "weight",
+                    weight_literal(&rational, weight, bounds, storage)?,
+                ),
             ]))
         })
         .collect::<Result<Vec<_>, EmitRefusal>>()?;
@@ -1018,7 +1017,7 @@ mod stack_safety {
     use filament_exact::PathSegment;
 
     fn key(ordinal: u64) -> NodeKey {
-        NodeKey::new("pkg", vec![PathSegment::Text("k".to_owned())], ordinal).expect("a node key")
+        crate::emit::tests::node_key("pkg", vec![PathSegment::Text("k".to_owned())], ordinal)
     }
 
     /// The recursive form of `statement_term` this module's walk replaced.

@@ -126,6 +126,7 @@ fn a_post_test_repeat_in_an_attempt_protocol_emits() {
 #[trace("FR-383-AC-18", "TC-1297")]
 #[test]
 fn a_later_attempt_protocol_lowers_after_an_earlier_refusal() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let broken = "protocol Broken using p over (input: Config::ConfigVersion) on origin {\n\
          role R on Config::ConfigVersion;\n\
@@ -161,7 +162,7 @@ fn a_later_attempt_protocol_lowers_after_an_earlier_refusal() {
         unit,
         vec![super::config_version_model(false)],
         Vec::new(),
-    )
+     &bounds, &storage)
     .expect("the declarations assemble")
     .check_with_protocol_results(
         CheckMode::Linked,
@@ -593,6 +594,7 @@ fn protocol_reference_identity_includes_its_bound_target() {
 #[trace("FR-092-AC-16", "FR-092-AC-18", "TC-1021")]
 #[test]
 fn a_trigger_nested_runs_roles_and_scheduling_emit_what_the_reader_admits() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let text = selecting(
         "protocol Flow using p over (input: M::Gadget) on each (gadget: M::Gadget) {\n\
          role R on M::Gadget;\n\
@@ -657,9 +659,9 @@ fn a_trigger_nested_runs_roles_and_scheduling_emit_what_the_reader_admits() {
     let digests: Vec<filament_exact::NodeKey> = roles
         .iter()
         .map(|role| {
-            crate::wire_id::WireGraph::of_package_value(&wire)
+            crate::wire_id::WireGraph::of_package_value(&wire, &bounds, &storage)
                 .unwrap()
-                .key_of_value(&role["target"])
+                .key_of_value(&role["target"], &bounds, &storage)
                 .expect("a node id")
         })
         .collect();
@@ -939,6 +941,7 @@ fn a_clause_key_is_distinct_per_protocol_and_independent_of_declaration_order() 
 #[trace("FR-383-AC-15", "TC-1062")]
 #[test]
 fn protocol_nodes_are_stable_around_unrelated_declarations() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let emitted_nodes = |declarations: &str| {
         let (emission, resolved_wire, read) = emit_model_unit(&selecting(declarations), None);
         let wire = crate::emit::tests::raw_wire(&emission);
@@ -967,7 +970,7 @@ fn protocol_nodes_are_stable_around_unrelated_declarations() {
         // The clause and every node it reaches through dependencies, each
         // with every id it holds resolved to its structural key: node bytes
         // alone name no node (FR-322).
-        let graph = WireGraph::of_package_value(&resolved_wire).unwrap();
+        let graph = WireGraph::of_package_value(&resolved_wire, &bounds, &storage).unwrap();
         let resolved_nodes = nodes(&resolved_wire);
         let mut pending = vec![resolved_nodes
             .iter()
@@ -980,9 +983,20 @@ fn protocol_nodes_are_stable_around_unrelated_declarations() {
                 continue;
             }
             let node = &resolved_nodes[at];
-            closure.push(graph.structural_value(node).unwrap().to_string());
+            closure.push(
+                graph
+                    .structural_value_in_row(
+                        at,
+                        node,
+                        &filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX),
+                        Default::default(),
+                        &filament_exact::Cancel::new(),
+                    )
+                    .unwrap()
+                    .to_string(),
+            );
             for dependency in node["dependencies"].as_array().unwrap() {
-                let key = graph.key_of_value(dependency).unwrap();
+                let key = graph.key_of_value(dependency, &bounds, &storage).unwrap();
                 pending.push(graph.index_of(&key).unwrap() as usize);
             }
         }

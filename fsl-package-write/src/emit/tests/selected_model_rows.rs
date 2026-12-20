@@ -292,7 +292,8 @@ fn emit_with_bounded_rational_tuple_and_union() -> (CheckedPackage, Emission, Ve
 #[trace("FR-505-AC-10", "TC-1300")]
 #[test]
 fn bounded_rational_tuple_position_and_variant_payload_keep_the_range_node() {
-    use filament_exact::{Integer, IntegerInterval, RationalDomain, ValueType};
+    let (bounds, storage) = crate::emit::tests::execution();
+    use filament_exact::{Integer, ValueType};
 
     let (checked, emission, _document) = emit_with_bounded_rational_tuple_and_union();
     let semantic = checked.checker_record().semantic_graph();
@@ -308,7 +309,8 @@ fn bounded_rational_tuple_position_and_variant_payload_keep_the_range_node() {
         .checker_record()
         .scope()
         .types()
-        .composite(tuple_node.key())
+        .composite(&tuple_node.key(), &bounds, &storage)
+        .expect("an uncancelled lookup")
         .expect("P has an admitted checked tuple type");
     let filament_semantic_value::declaration::CompositeShape::Tuple(positions) = tuple_type.shape()
     else {
@@ -318,12 +320,33 @@ fn bounded_rational_tuple_position_and_variant_payload_keep_the_range_node() {
     assert_eq!(
         positions[0],
         ValueType::Rational(
-            RationalDomain::new(
-                IntegerInterval::new(Integer::from(-3_i64), Integer::from(7_i64))
+            {
+                let (b, s) = crate::emit::tests::execution();
+                filament_exact::RationalDomain::construct(
+                    {
+                        let (b, s) = crate::emit::tests::execution();
+                        filament_exact::IntegerInterval::construct(
+                            Integer::from(-3_i64),
+                            Integer::from(7_i64),
+                            &b,
+                            &s,
+                        )
+                    }
                     .expect("ordered numerator bounds"),
-                IntegerInterval::new(Integer::from(1_i64), Integer::from(12_i64))
+                    {
+                        let (b, s) = crate::emit::tests::execution();
+                        filament_exact::IntegerInterval::construct(
+                            Integer::from(1_i64),
+                            Integer::from(12_i64),
+                            &b,
+                            &s,
+                        )
+                    }
                     .expect("positive denominator bounds"),
-            )
+                    &b,
+                    &s,
+                )
+            }
             .expect("valid Rational bounds"),
         ),
         "p0 has exactly Rational[-3, 7; 1, 12]"
@@ -363,14 +386,35 @@ fn bounded_rational_tuple_position_and_variant_payload_keep_the_range_node() {
         panic!("c carries Ratio as data")
     };
     assert_eq!(
-        original_type,
+        original_type.as_ref(),
         &ValueType::Rational(
-            RationalDomain::new(
-                IntegerInterval::new(Integer::from(-3_i64), Integer::from(7_i64))
+            {
+                let (b, s) = crate::emit::tests::execution();
+                filament_exact::RationalDomain::construct(
+                    {
+                        let (b, s) = crate::emit::tests::execution();
+                        filament_exact::IntegerInterval::construct(
+                            Integer::from(-3_i64),
+                            Integer::from(7_i64),
+                            &b,
+                            &s,
+                        )
+                    }
                     .expect("ordered numerator bounds"),
-                IntegerInterval::new(Integer::from(1_i64), Integer::from(12_i64))
+                    {
+                        let (b, s) = crate::emit::tests::execution();
+                        filament_exact::IntegerInterval::construct(
+                            Integer::from(1_i64),
+                            Integer::from(12_i64),
+                            &b,
+                            &s,
+                        )
+                    }
                     .expect("positive denominator bounds"),
-            )
+                    &b,
+                    &s,
+                )
+            }
             .expect("valid Rational bounds"),
         ),
         "c's payload has exactly Rational[-3, 7; 1, 12]"
@@ -386,6 +430,7 @@ fn bounded_rational_tuple_position_and_variant_payload_keep_the_range_node() {
 /// tuple; a package without that tuple has no row or node.
 #[test]
 fn selected_tuple_rows_match_emitted_model_nodes_and_skip_absent_nodes() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (_, emission, _) = emit_with_tuple_source(true);
     let emitted_wire = wire(&emission);
     let tuple_nodes: Vec<&Value> = nodes(&emitted_wire)
@@ -407,6 +452,8 @@ fn selected_tuple_rows_match_emitted_model_nodes_and_skip_absent_nodes() {
             "model",
             "tuple_value_type",
             &fixture::id("Pair"),
+            &bounds,
+            &storage
         )
         .expect("the selected model tuple key is valid")
     );
@@ -490,6 +537,7 @@ fn selected_tuple_row_projects_the_admitted_type_and_missing_row_refuses() {
 #[trace("FR-531-AC-51", "TC-1331")]
 #[test]
 fn model_tuple_and_union_rows_round_trip_and_project_their_exact_identities() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use crate::{IdentityFileRefusal, ReadIdentityRows};
     use filament_contract_model::NativeJoinBudget;
 
@@ -509,13 +557,16 @@ fn model_tuple_and_union_rows_round_trip_and_project_their_exact_identities() {
     let budget = || NativeJoinBudget::new(10_000_000, 10_000_000);
     let rows = crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut budget())
         .expect("the writer includes complete selected-model witnesses");
-    let bytes = rows.to_bytes(&admitted).expect("identities/8 writes");
+    let bytes = rows
+        .to_bytes(&admitted, &bounds, &storage)
+        .expect("identities/8 writes");
     let value: Value = serde_json::from_slice(&bytes).expect("the identity file is JSON");
     assert_eq!(value["format"], crate::IDENTITIES_FORMAT);
     assert_eq!(value["model_tuples"].as_array().unwrap().len(), 1);
     assert_eq!(value["model_unions"].as_array().unwrap().len(), 1);
     assert_eq!(
-        rows.to_bytes(&admitted).expect("the same rows write again"),
+        rows.to_bytes(&admitted, &bounds, &storage)
+            .expect("the same rows write again"),
         bytes,
         "two writes of equal input are byte-identical"
     );
@@ -528,7 +579,8 @@ fn model_tuple_and_union_rows_round_trip_and_project_their_exact_identities() {
     );
     assert_eq!(read.model_unions(), emission.selected_model_union_rows());
     assert_eq!(
-        read.to_bytes(&admitted).expect("the read rows write"),
+        read.to_bytes(&admitted, &bounds, &storage)
+            .expect("the read rows write"),
         bytes
     );
     let identities = read
@@ -615,8 +667,9 @@ fn model_tuple_and_union_rows_round_trip_and_project_their_exact_identities() {
 /// shape fault.
 #[test]
 fn the_shared_range_reader_reads_the_emitted_rational_range_and_refuses_a_forged_one() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use crate::reader_protocol_projection::{rational_range_type, TypeError};
-    use filament_exact::{Integer, IntegerInterval, RationalDomain, ValueType};
+    use filament_exact::{Integer, ValueType};
 
     let (_checked, emission, _document) = emit_with_bounded_rational_tuple_and_union();
     let wire = wire(&emission);
@@ -627,13 +680,36 @@ fn the_shared_range_reader_reads_the_emitted_rational_range_and_refuses_a_forged
     let node: filament_contract_model::CheckedSemanticNodeV2 =
         serde_json::from_value(range.clone()).expect("the emitted node reads back");
     let expected = ValueType::Rational(
-        RationalDomain::new(
-            IntegerInterval::new(Integer::from(-3_i64), Integer::from(7_i64)).unwrap(),
-            IntegerInterval::new(Integer::from(1_i64), Integer::from(12_i64)).unwrap(),
-        )
+        {
+            let (b, s) = crate::emit::tests::execution();
+            filament_exact::RationalDomain::construct(
+                {
+                    let (b, s) = crate::emit::tests::execution();
+                    filament_exact::IntegerInterval::construct(
+                        Integer::from(-3_i64),
+                        Integer::from(7_i64),
+                        &b,
+                        &s,
+                    )
+                }
+                .unwrap(),
+                {
+                    let (b, s) = crate::emit::tests::execution();
+                    filament_exact::IntegerInterval::construct(
+                        Integer::from(1_i64),
+                        Integer::from(12_i64),
+                        &b,
+                        &s,
+                    )
+                }
+                .unwrap(),
+                &b,
+                &s,
+            )
+        }
         .unwrap(),
     );
-    assert!(matches!(rational_range_type(&node), Ok(read) if read == expected));
+    assert!(matches!(rational_range_type(&node, &bounds, &storage), Ok(read) if read == expected));
     let forged: filament_contract_model::CheckedSemanticNodeV2 = serde_json::from_str(
         &serde_json::to_string(range)
             .unwrap()
@@ -641,7 +717,7 @@ fn the_shared_range_reader_reads_the_emitted_rational_range_and_refuses_a_forged
     )
     .expect("the forged node still reads as a node");
     assert!(matches!(
-        rational_range_type(&forged),
+        rational_range_type(&forged, &bounds, &storage),
         Err(TypeError::Unsupported)
     ));
 }

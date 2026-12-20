@@ -31,7 +31,7 @@ fn checked_and_emitted(source: &str) -> (CheckedPackage, Value) {
         )
         .expect("fixture checks");
     let package = CheckedPackage::link(graph);
-    let emission = emit_checked(&package).expect("fixture emits");
+    let emission = std::sync::Arc::new(emit_checked(&package).expect("fixture emits"));
     assert!(emission.omitted().is_empty(), "{:?}", emission.omitted());
     (package, wire(&emission))
 }
@@ -644,6 +644,7 @@ fn reader_view_over_with_limits(
     let identity = emission.package().identity().clone();
     let document = domain();
     let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
+    let emission = std::sync::Arc::new(emission);
     let read = crate::read_evaluation_emission(
         &package,
         &emission,
@@ -745,6 +746,7 @@ fn reader_pairs_each_visit_with_its_slots_own_row() {
 #[trace("FR-226-AC-16", "FR-390-AC-52", "FR-390-AC-53")]
 #[test]
 fn reader_preserves_exact_occurrences_of_applications_shared_within_and_across_slots() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use filament_semantic_value::provenance::OccurrenceKey;
 
     let (package, _) = checked_and_emitted(tc1070::SOURCE);
@@ -760,7 +762,8 @@ fn reader_preserves_exact_occurrences_of_applications_shared_within_and_across_s
             let mut occurrences =
                 package
                     .checker_record()
-                    .occurrences()
+                    .occurrences(&bounds, &storage)
+        .expect("the generous fixture allowance admits")
                     .filter(|(_, origin, location)| {
                         origin.role().as_str() == "expression" && *location == at
                     });
@@ -1137,13 +1140,12 @@ fn deep_projection(
                 .check(
                     CheckMode::Linked,
                     CheckingLimits::new(u64::MAX)
-                        .with_input_bytes(u64::MAX)
-                        .with_work_budget(u64::MAX),
+                        .with_input_bytes(u64::MAX),
                     &fsl_semantics::check::test_support::ZeroRewardEvaluator,
                 )
                 .expect("the deep unit checks");
             let package = CheckedPackage::link(graph);
-            let emission = emit_checked(&package).expect("the deep unit emits");
+            let emission = std::sync::Arc::new(emit_checked(&package).expect("the deep unit emits"));
             let name = emission.package().name().to_owned();
             let limits = V2ReadLimits {
                 artifact_bytes: emission.package().bytes().len(),
@@ -1350,7 +1352,7 @@ fn supplied_identities_are_validated_against_the_admitted_package() {
     use crate::reader_protocol_projection::{UnsupportedReason, ViewLocus};
     use filament_contract_model::SelectedExactIdentities;
     let (package, _) = checked_and_emitted(tc1070::SOURCE);
-    let emission = emit_checked(&package).expect("fixture emits");
+    let emission = std::sync::Arc::new(emit_checked(&package).expect("fixture emits"));
     let document = domain();
     let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let second = crate::read_evaluation_emission(

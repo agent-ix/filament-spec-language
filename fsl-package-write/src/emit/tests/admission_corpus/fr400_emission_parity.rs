@@ -389,6 +389,7 @@ fn operation_frame_order(recording: &mut Recording) {
 
 /// A state clause under each of the four execution points a request selects.
 fn execution_points(recording: &mut Recording) {
+    let (bounds, storage) = crate::emit::tests::execution();
     use filament_contract_model::{AnchorName, ExecutionPoint, ExecutionPointName};
 
     let name = |text: &str| -> ExecutionPointName {
@@ -445,6 +446,8 @@ fn execution_points(recording: &mut Recording) {
             &built.selections().models,
             &packages,
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            &bounds,
+            &storage,
         )
         .expect("the model is admitted");
         let graph = PackageDeclarations::assemble_with_execution_points_and_cancel(
@@ -455,7 +458,8 @@ fn execution_points(recording: &mut Recording) {
             Vec::new(),
             Default::default(),
             fsl_semantics::check::AssemblyRun {
-                cancel: &filament_exact::Cancel::new(),
+                bounds: &crate::emit::tests::execution().0,
+                storage: &crate::emit::tests::execution().1,
                 execution_points: points
                     .into_iter()
                     .map(|(clause, point)| {

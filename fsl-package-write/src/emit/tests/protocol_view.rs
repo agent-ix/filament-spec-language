@@ -49,6 +49,7 @@ fn source_text() -> String {
 #[trace("FR-1048-AC-4", "TC-3215", "FR-390-AC-74")]
 #[test]
 fn package_protocol_forms_checker_proofs_keep_binders_and_application_provenance() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let text = source_text().replace(
         "max 3 while { westRes.ok }",
         "max 3 invariant { not not westRes.ok } variant { if westRes.ok then 1 else 0 } while { westRes.ok }",
@@ -76,7 +77,8 @@ fn package_protocol_forms_checker_proofs_keep_binders_and_application_provenance
         .find(|control| control.path.last().is_some_and(|name| name == "Poll"))
         .expect("the Poll repeat");
     let key = bare
-        .node_key(&repeat.node.node_id)
+        .node_key(&repeat.node.node_id, &bounds, &storage)
+        .expect("the admitted repeat identity")
         .expect("the admitted repeat identity");
     for member in ["proof.invariant", "proof.variant"] {
         assert!(
@@ -85,14 +87,14 @@ fn package_protocol_forms_checker_proofs_keep_binders_and_application_provenance
                     key.clone(),
                     member,
                     None
-                )),
+                ), &bounds, &storage),
                 Err(crate::BareSelectionFailure::Slot(_))
             ),
             "checker premises are not ProtocolSlots"
         );
     }
     let invariant = bare
-        .select_protocol_proof(&key, crate::ProtocolProofKind::Invariant)
+        .select_protocol_proof(&key, crate::ProtocolProofKind::Invariant, &bounds, &storage)
         .expect("the typed checker invariant");
     assert_eq!(invariant.value_type(), &filament_exact::ValueType::Boolean);
     assert!(
@@ -103,21 +105,21 @@ fn package_protocol_forms_checker_proofs_keep_binders_and_application_provenance
         "the proof retains its admitted body binder"
     );
     let projection = bare
-        .project_protocol_proof(&invariant)
+        .project_protocol_proof(&invariant, &bounds, &storage)
         .expect("the invariant projection retains its origin rows");
     assert!(
         projection.location(projection.root()).is_some(),
         "the invariant's application has producer provenance"
     );
     let variant = bare
-        .select_protocol_proof(&key, crate::ProtocolProofKind::Variant)
+        .select_protocol_proof(&key, crate::ProtocolProofKind::Variant, &bounds, &storage)
         .expect("the typed checker variant");
     assert_eq!(variant.value_type(), &filament_exact::ValueType::Integer);
     assert!(variant
         .sources()
         .iter()
         .any(|source| source.name() == "westRes"));
-    bare.project_protocol_proof(&variant)
+    bare.project_protocol_proof(&variant, &bounds, &storage)
         .expect("the nonliteral variant projects with its original application locations");
 }
 
@@ -129,8 +131,14 @@ struct Fixture {
     fsl_read: Arc<CheckedPackageV2>,
     /// The selected identity rows of the emitted package.
     identity_rows: crate::ReadIdentityRows,
-    protocol: CheckedProtocol,
+    package: crate::CheckedPackage,
     activation_rows: Vec<filament_contract_model::CheckedProtocolActivationRow>,
+}
+
+impl Fixture {
+    fn protocol(&self) -> &CheckedProtocol {
+        &self.package.checker_record().checked().protocols()[0]
+    }
 }
 
 fn fixture_over(text: &str) -> Fixture {
@@ -148,10 +156,7 @@ fn fixture_over(text: &str) -> Fixture {
     )
     .unwrap_or_else(|refusals| panic!("the workflow checks: {refusals:?}"));
     let selections = tc134_selections(&graph);
-    let [protocol] = graph.checked().protocols() else {
-        panic!("one protocol");
-    };
-    let protocol = protocol.clone();
+    assert_eq!(graph.checked().protocols().len(), 1, "one protocol");
     let package =
         crate::link_prepared(graph, owner).expect("the original source owner links");
     let activation_rows = fsl_package_read::protocol_activation::protocol_activation_relation(&package);
@@ -187,7 +192,7 @@ fn fixture_over(text: &str) -> Fixture {
         admitted,
         fsl_read,
         identity_rows,
-        protocol,
+        package,
         activation_rows,
     }
 }
@@ -342,7 +347,7 @@ fn package_protocol_forms_declaration_ordinals_include_templates_branches_and_ca
         "the fixture exercises leading template declarations"
     );
     let expected = fixture
-        .protocol
+        .protocol()
         .controls()
         .controls()
         .iter()
@@ -352,7 +357,7 @@ fn package_protocol_forms_declaration_ordinals_include_templates_branches_and_ca
                 ProtocolNodeKind::Branch | ProtocolNodeKind::Case
             )
         })
-        .map(|control| (emitted_name(&fixture.protocol, control), control.node()))
+        .map(|control| (emitted_name(&fixture.protocol(), control), control.node()))
         .collect::<std::collections::BTreeMap<_, _>>();
     let actual = form
         .controls
@@ -365,7 +370,7 @@ fn package_protocol_forms_declaration_ordinals_include_templates_branches_and_ca
     );
     for control in &form.controls {
         let source = fixture
-            .protocol
+            .protocol()
             .controls()
             .control(control.id)
             .expect("the admitted ordinal names its source control");
@@ -380,7 +385,7 @@ fn package_protocol_forms_declaration_ordinals_include_templates_branches_and_ca
             .iter()
             .map(|control| name(package, &control.node.node_id))
             .collect::<Vec<_>>(),
-        in_process_layout(&fixture.protocol),
+        in_process_layout(&fixture.protocol()),
         "the physical control vector keeps its canonical layout order"
     );
     let done = form
@@ -409,7 +414,7 @@ fn package_protocol_forms_declaration_ordinals_include_templates_branches_and_ca
 #[test]
 fn the_causal_relation_equals_the_checked_clauses_edge_relation() {
     let fixture = fixture();
-    let expected = in_process_pairs(&fixture.protocol);
+    let expected = in_process_pairs(&fixture.protocol());
     let derived = derived_pairs(&fixture.admitted);
     let kinds: BTreeSet<InEdge> = derived.iter().map(|pair| pair.4).collect();
     assert_eq!(
@@ -463,11 +468,12 @@ fn the_causal_relation_equals_the_checked_clauses_edge_relation() {
 #[trace("FR-519-AC-3", "FR-383-AC-19", "TC-1314")]
 #[test]
 fn the_protocol_view_lists_the_nodes_the_checked_clause_rebuilds() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let fixture = fixture();
     let package = &*fixture.admitted;
     let clause_node = clause(package);
     let view = protocol_view(package, &clause_node.node_id).unwrap();
-    let protocol = &fixture.protocol;
+    let protocol = &fixture.protocol();
     let prefix = |kind: &str, last: &str| path(&[protocol.name(), kind, last]);
 
     assert_eq!(view.clause(), &clause_node.node_id);
@@ -578,11 +584,11 @@ fn the_protocol_view_lists_the_nodes_the_checked_clause_rebuilds() {
     );
 
     // The activation rows are the in-process rows, node for node.
-    let graph = crate::wire_id::WireGraph::of_package_value(&fixture.wire).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(&fixture.wire, &bounds, &storage).unwrap();
     let structural = |id: &CheckedNodeId| {
         crate::wire_id::structural_id(
             &graph
-                .key_of_value(&serde_json::to_value(id).unwrap())
+                .key_of_value(&serde_json::to_value(id).unwrap(), &bounds, &storage)
                 .unwrap(),
         )
     };
@@ -628,7 +634,7 @@ fn a_parallel_joins_only_the_branches_its_join_names() {
     let derived = derived_pairs(&fixture.admitted);
     assert_eq!(
         derived.iter().cloned().collect::<BTreeSet<_>>(),
-        in_process_pairs(&fixture.protocol)
+        in_process_pairs(&fixture.protocol())
     );
     let joins: Vec<_> = derived
         .iter()
@@ -709,7 +715,7 @@ fn an_await_after_a_compensation_is_anchored_at_the_forward_effect() {
 
     assert_eq!(
         derived_pairs(package).into_iter().collect::<BTreeSet<_>>(),
-        in_process_pairs(&fixture.protocol),
+        in_process_pairs(&fixture.protocol()),
         "the emitted relation equals the checked clause's own"
     );
 
@@ -787,7 +793,7 @@ fn awaits_after_one_template_and_a_template_without_a_commit_check() {
 
     assert_eq!(
         derived_pairs(package).into_iter().collect::<BTreeSet<_>>(),
-        in_process_pairs(&fixture.protocol)
+        in_process_pairs(&fixture.protocol())
     );
     let clause_id = clause(package).node_id.clone();
     let anchored: BTreeSet<_> = causal_relation(package, &clause_id)
@@ -1079,7 +1085,7 @@ fn the_channel_and_queue_views_return_delivery_and_capacity() {
     let charges = by_name(package, "Charges");
     assert_eq!(delivery(charges).unwrap(), Delivery::AtLeastOnce);
     let held = fixture
-        .protocol
+        .protocol()
         .channels()
         .iter()
         .find(|channel| channel.name() == "Charges")
@@ -1243,7 +1249,7 @@ fn an_interval_channel_emits_and_reads_back_its_delivery_premise() {
         Delivery::Between { lower: 0, upper: 3 }
     );
     assert_eq!(
-        fixture.protocol.channels()[0].delivery(),
+        fixture.protocol().channels()[0].delivery(),
         filament_semantic_value::protocol::ChannelDelivery::Between { lower: 0, upper: 3 }
     );
     let fsl_charge = by_name(&fixture.fsl_read, "Charges");
@@ -1319,6 +1325,7 @@ fn an_interval_channel_needs_no_temporal_profile_and_reads_no_clock() {
 #[trace("FR-519-AC-5", "TC-1314")]
 #[test]
 fn the_execution_view_reads_attempt_facts_from_package_nodes() {
+    let (bounds, storage) = crate::emit::tests::execution();
     // The compensation clause carries a clock reference the package reader does
     // not yet admit, and this test reads no compensation.
     let start = W
@@ -1378,7 +1385,7 @@ fn the_execution_view_reads_attempt_facts_from_package_nodes() {
     );
     assert_eq!(&*node(package, operation).semantic_form, "operation_anchor");
     let operation = bare
-        .protocol_operation(operation)
+        .protocol_operation(operation, &bounds, &storage)
         .expect("the attempt anchor resolves through the package identity rows");
     let selected_role = execution
         .roles
@@ -1389,7 +1396,7 @@ fn the_execution_view_reads_attempt_facts_from_package_nodes() {
         panic!("the Payments role selects its declared model type");
     };
     assert_eq!(
-        bare.protocol_role_model(model)
+        bare.protocol_role_model(model, &bounds, &storage)
             .expect("the static role model resolves through package identity rows"),
         operation.declaring
     );
@@ -1808,7 +1815,7 @@ fn the_attempts_maximum_equals_the_authored_count_at_the_boundaries() {
     for (count, expected) in [("3", 3), ("1", 1), ("18446744073709551615", u64::MAX)] {
         let fixture = fixture_with_attempts(count);
         let package = &*fixture.admitted;
-        let templates = &fixture.protocol.obligations().compensations();
+        let templates = &fixture.protocol().obligations().compensations();
         assert_eq!(templates.len(), 2);
         for (declared, name) in [("Refund", "Refund"), ("PartialRefund", "PartialRefund")] {
             let template = templates.iter().find(|t| t.name() == name).unwrap();
@@ -2043,8 +2050,8 @@ fn the_await_anchor_is_the_kind_and_target_the_node_carries() {
 fn a_channels_ends_and_message_type_are_the_nodes_it_references() {
     let fixture = fixture();
     let package = &*fixture.admitted;
-    assert!(!fixture.protocol.channels().is_empty());
-    for held in fixture.protocol.channels() {
+    assert!(!fixture.protocol().channels().is_empty());
+    for held in fixture.protocol().channels() {
         let channel = by_name(package, held.name());
         let ends = channel_endpoints(channel).unwrap();
         assert_eq!(channel_connection(channel).unwrap(), None);

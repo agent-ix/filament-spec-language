@@ -8,6 +8,7 @@ pub(super) mod tests {
     #[trace("FR-390-AC-67", "FR-226-AC-13")]
     #[test]
     fn equality_precheck_keeps_real_missing_witness_before_node_refusals() {
+        let (bounds, storage) = crate::emit::tests::execution();
         let (_, checked) = crate::emit::tests::package_from_text(
             "function f using v(x: Integer): Boolean pure { x = x }\n",
         );
@@ -47,7 +48,7 @@ pub(super) mod tests {
             package.equality_decisions(),
             package.exact_type_projections(),
             package.dependency_views(),
-        )
+         &bounds, &storage)
         .unwrap();
         let function = package
             .package()

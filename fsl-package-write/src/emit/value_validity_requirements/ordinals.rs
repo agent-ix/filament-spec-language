@@ -1057,7 +1057,9 @@ mod rewalk_tests {
             synthetics,
             |row| (&row.0, &row.1),
             |row| &mut row.1,
-        );
+            |row| Ok(row.clone()),
+        )
+        .expect("the rows copy");
     }
 
     /// FSpec FR-322 (QSL-3559): an equality row of a use dropped with its
@@ -1101,7 +1103,14 @@ mod rewalk_tests {
     fn synthetic_copies_read_rows_without_changing_them() {
         let rows = vec![row("app", 4)];
         let synthetics: Synthetics = [(id("app"), vec![(4, 9)])].into_iter().collect();
-        let copies = synthetic_copies(&rows, &synthetics, |row| (&row.0, &row.1), |row| &mut row.1);
+        let copies = synthetic_copies(
+            &rows,
+            &synthetics,
+            |row| (&row.0, &row.1),
+            |row| &mut row.1,
+            |row| Ok(row.clone()),
+        )
+        .expect("the rows copy");
         assert_eq!(ordinals(&copies), [(id("app"), 9)]);
         assert_eq!(ordinals(&rows), [(id("app"), 4)]);
     }
@@ -1306,3 +1315,6 @@ mod rewalk_tests {
         ));
     }
 }
+
+
+

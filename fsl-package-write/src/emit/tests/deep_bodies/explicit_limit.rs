@@ -88,9 +88,7 @@ fn checked_family(family: Family, count: usize) -> (String, CheckedPackage) {
     let graph = deep_declarations(&text)
         .check(
             CheckMode::Linked,
-            CheckingLimits::new(input * 64 + 1_000_000)
-                .with_input_bytes(input * 64 + 1_000_000)
-                .with_work_budget(input * 4096 + 64_000_000),
+            CheckingLimits::new(input * 64 + 1_000_000).with_input_bytes(input * 64 + 1_000_000),
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|errors| panic!("{family:?}: checking failed ({} refusals)", errors.len()));
@@ -552,15 +550,17 @@ fn read_heap_while_fsl_objects_are_live(family: Family, count: usize) -> ReadHea
             let mut admitted = None;
             let measured = allocation_counter::measure(|| {
                 std::hint::black_box((&text, &package, &emission, &wire, &evidence));
-                admitted = Some(match CheckedPackageV2::read_with_budget(
-                    wire.bytes(),
-                    read_limits,
-                    &evidence,
-                    &mut budget,
-                ) {
-                    CheckedPackageV2BudgetedReadResult::Admitted(package) => package,
-                    other => panic!("{family:?}: strict read did not admit: {other:?}"),
-                });
+                admitted = Some(
+                    match CheckedPackageV2::read_with_budget(
+                        wire.bytes(),
+                        read_limits,
+                        &evidence,
+                        &mut budget,
+                    ) {
+                        CheckedPackageV2BudgetedReadResult::Admitted(package) => package,
+                        other => panic!("{family:?}: strict read did not admit: {other:?}"),
+                    },
+                );
             });
             let result = admitted.expect("strict read result is captured");
             assert_eq!(

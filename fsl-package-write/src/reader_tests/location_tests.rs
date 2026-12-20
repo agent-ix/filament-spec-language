@@ -9,6 +9,7 @@ mod tests {
     #[trace("FR-531-AC-41")]
     #[test]
     fn body_locations_of_a_deeper_chain_allocate_linearly() {
+        let (bounds, storage) = crate::emit::tests::execution();
         let allocations = |depth: usize| {
             let source = format!(
                 "function f using v(x: Integer): Integer pure {{ x{} }}\n",
@@ -44,11 +45,10 @@ mod tests {
                     &mut input_budget,
                 )
                 .unwrap();
-            let mut projection = package.project_function("f").unwrap().expect("body");
+            let mut projection = package.project_function("f", &bounds, &storage).unwrap().expect("body");
             for node in &mut projection.nodes {
                 node.location = None;
             }
-            let (bounds, storage) = crate::emit::tests::execution();
             let mut result = None;
             let info = allocation_counter::measure(|| {
                 result = Some(projection.locate_function_bodies(&admitted, &bounds, &storage));
@@ -109,7 +109,7 @@ mod tests {
             .unwrap();
         let run = |bounds: &filament_exact::Bounds, storage: &filament_exact::StorageBudget| {
             let mut projection = package
-                .project_function("f")
+                .project_function("f", &bounds, &storage)
                 .unwrap()
                 .expect("actual native function body");
             let selected = projection

@@ -8,12 +8,11 @@ use super::*;
 /// A node of `tag` and `form`, with no declaration or occurrences.
 fn node_of_wire(tag: CheckedNodeTag, form: &str) -> CheckedSemanticNodeV2 {
     let key = || {
-        filament_exact::NodeKey::new(
-            "pkg".to_owned(),
+        crate::emit::tests::node_key(
+            "pkg",
             vec![filament_exact::PathSegment::Text("control".to_owned())],
             0,
         )
-        .expect("a fixture key is a valid structural identity")
     };
     let id = crate::emit::checked_node_id_of(&key());
     CheckedSemanticNodeV2 {

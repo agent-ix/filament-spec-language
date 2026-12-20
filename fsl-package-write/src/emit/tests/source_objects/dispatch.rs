@@ -20,6 +20,7 @@ pub(super) fn order_candidates(wire: &Value) -> Vec<Value> {
 }
 
 fn dispatch_clauses() -> CheckedPackage {
+    let (bounds, storage) = crate::emit::tests::execution();
     let source = format!(
         "{HEADER}{}",
         r#"
@@ -43,7 +44,7 @@ invariant Unrelated using P on Order at current { self.tally() }
     let mut declarations =
         assemble_with_models_in(source.as_bytes(), &packages, "test:dispatch", "dispatch").unwrap();
     let pending = declarations
-        .link_dispatch(Default::default())
+        .link_dispatch(Default::default(), &bounds, &storage)
         .unwrap_or_else(|errors| panic!("{errors:?}"));
     let graph = declarations
         .check(
@@ -58,6 +59,7 @@ invariant Unrelated using P on Order at current { self.tally() }
 #[test]
 #[trace("FR-390-AC-67", "FR-226-AC-13")]
 fn dispatch_equality_precheck_precedes_a_missing_sibling_table() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use filament_contract_model::CheckedTerm;
     use fsl_package_read::equality_file::{EqualityWitnessRefusal as Refusal, ReadEqualityRows};
     use fsl_package_read::reader_protocol_projection::{BareWalker, UnsupportedReason};
@@ -88,7 +90,7 @@ fn dispatch_equality_precheck_precedes_a_missing_sibling_table() {
     };
     let foreign = ReadEqualityRows::of_rows(&other, vec![], vec![], vec![]);
     let empty = ReadEqualityRows::of_rows(&package, vec![], vec![], vec![]);
-    let graph = fsl_package_read::internal::read::wire_graph(&package).unwrap();
+    let graph = fsl_package_read::internal::read::wire_graph(&package, &bounds, &storage).unwrap();
     let mut budget = limits.native_join_budget();
     let identities = fsl_package_read::source_read::identity_rows::identity_rows(
         &emission,
@@ -118,12 +120,14 @@ fn dispatch_equality_precheck_precedes_a_missing_sibling_table() {
             bare.equality_decisions(),
             bare.exact_type_projections(),
             bare.dependency_views(),
+            &bounds,
+            &storage,
         )
         .unwrap();
         for name in ["ViaBody", "ViaGuard", "Unrelated"] {
             let key = checked.checked().state_clause(name).unwrap().identity();
             let failure = bare
-                .project_state_clause(key, name)
+                .project_state_clause(key, name, &bounds, &storage)
                 .err()
                 .expect("missing sibling");
             let expected = (name != "Unrelated").then_some(refusal);
@@ -143,7 +147,7 @@ fn dispatch_equality_precheck_precedes_a_missing_sibling_table() {
                 .resolved_graph()
                 .nodes
                 .iter()
-                .find(|node| graph.key(&node.node_id).unwrap() == *key)
+                .find(|node| graph.key(&node.node_id, &bounds, &storage).unwrap() == *key)
                 .unwrap();
             let CheckedTerm::Application { arguments, .. } = &clause.body else {
                 panic!("clause")

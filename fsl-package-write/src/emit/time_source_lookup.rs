@@ -92,11 +92,11 @@ mod tests {
     use ix_trace_rs::trace;
 
     fn key(ordinal: u64, leaf: &str) -> NodeKey {
-        let mut key = NodeKey::new("pkg", vec![PathSegment::Text(leaf.into())], 0).unwrap();
+        let mut key = crate::emit::tests::node_key("pkg", vec![PathSegment::Text(leaf.into())], 0);
         for _ in 0..4 {
-            key = NodeKey::new("pkg", vec![PathSegment::Node(key)], 0).unwrap();
+            key = crate::emit::tests::node_key("pkg", vec![PathSegment::Node(key)], 0);
         }
-        NodeKey::new("pkg", vec![PathSegment::Node(key)], ordinal).unwrap()
+        crate::emit::tests::node_key("pkg", vec![PathSegment::Node(key)], ordinal)
     }
 
     fn node(id: CheckedNodeId, place: bool) -> CheckedSemanticNodeV2 {
@@ -122,15 +122,22 @@ mod tests {
     }
 
     fn old_dependency_order(nodes: &mut [CheckedSemanticNodeV2]) -> Result<(), EmitRefusal> {
-        let graph = crate::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
-            .map_err(|_| {
-                EmitRefusal::TimedModelWriterInvariant("the writer's graph ids resolve")
-            })?;
+        let (bounds, storage) = crate::emit::tests::execution();
+        let graph = crate::wire_id::WireGraph::new(
+            nodes.iter().map(|node| &node.node_id),
+            &bounds,
+            &storage,
+        )
+        .map_err(|_| EmitRefusal::TimedModelWriterInvariant("the writer's graph ids resolve"))?;
         for node in nodes {
             let Ok(mut keyed) = node
                 .dependencies
                 .iter()
-                .map(|id| graph.key(id).map(|key| (key, id.clone())))
+                .map(|id| {
+                    graph
+                        .key(id, &bounds, &storage)
+                        .map(|key| (key, id.clone()))
+                })
                 .collect::<Result<Vec<_>, _>>()
             else {
                 continue;
@@ -151,17 +158,17 @@ mod tests {
     #[trace("FSpec-FR-322-AC-266")]
     #[test]
     fn source_dependency_order_matches_wire_oracle_and_keeps_alias_order_and_bad_lists() {
+        let (bounds, storage) = crate::emit::tests::execution();
         let ids = StructuralIds::default();
         let a = ids.id(&key(0, "a"));
         let b = ids.id(&key(0, "b"));
         let alias_one = StructuralIds::default().id(&key(0, "a"));
         let alias_two = StructuralIds::default().id(&key(0, "a"));
-        let foreign = StructuralIds::default().id(&NodeKey::new(
+        let foreign = StructuralIds::default().id(&crate::emit::tests::node_key(
             "foreign",
             vec![PathSegment::Text("x".into())],
             0,
-        )
-        .unwrap());
+        ));
         let missing = StructuralIds::default().id(&key(0, "missing"));
         let bad = CheckedNodeId {
             package: "".into(),
@@ -184,8 +191,14 @@ mod tests {
         let mut expected = original.clone();
         old_dependency_order(&mut expected).unwrap();
         let mut actual = original.clone();
-        order_source_dependencies(&ids, &mut actual, EmitRefusal::TimedModelWriterInvariant)
-            .unwrap();
+        order_source_dependencies(
+            &ids,
+            &mut actual,
+            EmitRefusal::TimedModelWriterInvariant,
+            &bounds,
+            &storage,
+        )
+        .unwrap();
         assert_eq!(actual, expected);
         assert_eq!(
             actual[2].dependencies, original[2].dependencies,
@@ -211,6 +224,7 @@ mod tests {
     #[trace("FSpec-FR-322-AC-266")]
     #[test]
     fn dependency_graph_validation_precedes_mutation_and_wire_indices_resolve_before_sort() {
+        let (bounds, storage) = crate::emit::tests::execution();
         use filament_contract_model::CheckedNodePathSegment as Segment;
         let ids = StructuralIds::default();
         let a = ids.id(&key(0, "a"));
@@ -230,7 +244,13 @@ mod tests {
         ];
         let before = invalid.clone();
         assert!(matches!(
-            order_source_dependencies(&ids, &mut invalid, EmitRefusal::TimedModelWriterInvariant),
+            order_source_dependencies(
+                &ids,
+                &mut invalid,
+                EmitRefusal::TimedModelWriterInvariant,
+                &bounds,
+                &storage
+            ),
             Err(EmitRefusal::TimedModelWriterInvariant(
                 "the writer's graph ids resolve"
             ))
@@ -253,7 +273,13 @@ mod tests {
         let mut holder = node(leaf("holder"), false);
         holder.dependencies = vec![indexed(0), indexed(1)];
         let mut wired = vec![node(leaf("z"), false), node(leaf("a"), false), holder];
-        order_dependencies(&mut wired, EmitRefusal::TimedModelWriterInvariant).unwrap();
+        order_dependencies(
+            &mut wired,
+            EmitRefusal::TimedModelWriterInvariant,
+            &bounds,
+            &storage,
+        )
+        .unwrap();
         assert_eq!(
             wired[2].dependencies,
             vec![indexed(1), indexed(0)],
@@ -262,16 +288,17 @@ mod tests {
     }
 
     fn dependency_pass_allocations(depth: usize) -> (allocation_counter::AllocationInfo, u64) {
+        let (bounds, storage) = crate::emit::tests::execution();
         let ids = StructuralIds::default();
-        let mut current = NodeKey::new("pkg", vec![PathSegment::Text("leaf".into())], 0).unwrap();
+        let mut current =
+            crate::emit::tests::node_key("pkg", vec![PathSegment::Text("leaf".into())], 0);
         let mut held = vec![ids.id(&current)];
         for _ in 0..depth {
-            current = NodeKey::new(
+            current = crate::emit::tests::node_key(
                 "pkg",
                 vec![PathSegment::Text("not".into()), PathSegment::Node(current)],
                 0,
-            )
-            .unwrap();
+            );
             held.push(ids.id(&current));
         }
         let mut nodes: Vec<_> = held
@@ -290,8 +317,13 @@ mod tests {
         }
         let mut result = Ok(());
         let observed = allocation_counter::measure(|| {
-            result =
-                order_source_dependencies(&ids, &mut nodes, EmitRefusal::TimedModelWriterInvariant);
+            result = order_source_dependencies(
+                &ids,
+                &mut nodes,
+                EmitRefusal::TimedModelWriterInvariant,
+                &bounds,
+                &storage,
+            );
         });
         result.expect("the full production dependency pass succeeds");
         for (at, node) in nodes.iter().enumerate().skip(2) {
@@ -337,6 +369,7 @@ mod tests {
     #[trace("FSpec-FR-322-AC-120")]
     #[test]
     fn lookup_matches_ordered_oracle_for_nested_aliases_and_duplicate_results() {
+        let (bounds, storage) = crate::emit::tests::execution();
         let ids = StructuralIds::default();
         let requested = key(7, "leaf");
         // A separate materializer gives equal nested IDs independent allocations.
@@ -358,15 +391,24 @@ mod tests {
                 .map(|node| {
                     (
                         node.node_id.clone(),
-                        fsl_package_read::internal::read::project_clock_place(node),
+                        fsl_package_read::internal::read::project_clock_place(
+                            node, &bounds, &storage,
+                        )
+                        .map_err(|failure| match failure {
+                            fsl_package_read::TimedModelReadFailure::Shape(shape) => shape,
+                            other => panic!("an uncancelled clock place read: {other:?}"),
+                        }),
                     )
                 })
                 .collect();
-            let mut lookup = TimeSourceLookup::new(&ids, &nodes, [&requested, &absent]).unwrap();
+            let mut lookup =
+                TimeSourceLookup::new(&ids, &nodes, [&requested, &absent], &bounds, &storage)
+                    .unwrap();
             assert_eq!(lookup.existing_node_ids.len(), old_members.len());
             for query in [&requested, &ordinal_miss, &operand_miss, &absent] {
                 let query_id = StructuralIds::default().id(query);
-                let recovered = admitted_key(&mut lookup.keys, &query_id).unwrap();
+                let recovered =
+                    admitted_key(&mut lookup.keys, &query_id, &bounds, &storage).unwrap();
                 assert_eq!(
                     lookup.existing_node_ids.contains(&recovered),
                     old_members.contains(&query_id)
@@ -416,12 +458,13 @@ mod tests {
     #[trace("FSpec-FR-322-AC-120", "FR-093-CON-2")]
     #[test]
     fn full_membership_suppresses_cross_tag_scalar_duplicates_and_next_snapshot_sees_appends() {
+        let (bounds, storage) = crate::emit::tests::execution();
         let ids = StructuralIds::default();
         let existing = key(0, "existing");
         let appended = key(0, "appended");
         let mut nodes = vec![node(ids.id(&existing), false)];
         let mut source_map = vec![];
-        let mut first = TimeSourceLookup::new(&ids, &nodes, []).unwrap();
+        let mut first = TimeSourceLookup::new(&ids, &nodes, [], &bounds, &storage).unwrap();
         let region = CheckedSourceRegion {
             source: CheckedSourceRef {
                 authority: "a".into(),
@@ -436,9 +479,15 @@ mod tests {
                 &mut source_map,
                 &mut first.existing_node_ids,
                 &mut first.keys,
-                &StructuralIds::default().id(requested),
-                "integer",
-                &region,
+                ScalarTypeNode {
+                    id: &StructuralIds::default().id(requested),
+                    form: "integer",
+                    region: &region,
+                },
+                Admission {
+                    bounds: &bounds,
+                    storage: &storage,
+                },
             )
             .unwrap();
         }
@@ -451,7 +500,7 @@ mod tests {
         assert_eq!(source_map[0].node_id, ids.id(&appended));
         assert_eq!(source_map[0].regions, vec![region]);
         drop(first);
-        let second = TimeSourceLookup::new(&ids, &nodes, [&appended]).unwrap();
+        let second = TimeSourceLookup::new(&ids, &nodes, [&appended], &bounds, &storage).unwrap();
         assert!(second.existing_node_ids.contains(&appended));
         assert!(
             second.clock_place_nodes[&appended].is_err(),

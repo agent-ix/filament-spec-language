@@ -28,6 +28,10 @@ fn ample() -> NativeJoinBudget {
     NativeJoinBudget::new(1_000_000_000, 1_000_000_000)
 }
 
+fn ledger(owner: &NativeJoinBudget) -> fsl_package_base::NativeLedger<'_> {
+    fsl_package_base::NativeLedger::of(owner).expect("an empty reservation is admitted")
+}
+
 fn adapter_error(error: IdentityFileRefusal) -> NativeRowError {
     match error {
         IdentityFileRefusal::Rows(error) => error,
@@ -38,17 +42,22 @@ fn adapter_error(error: IdentityFileRefusal) -> NativeRowError {
 #[test]
 #[trace("TC-1331", "FR-531-AC-31")]
 fn authentic_identity_rows_preserve_native_values() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (emission, package) = fixture();
     let mut phases = ample();
     let (declarations, fields) =
-        crate::emit::identity_rows::identity_input_rows(&emission, &mut phases)
+        crate::emit::identity_rows::identity_input_rows(&emission, &mut ledger(&phases))
             .expect("producer inputs");
     let joined =
         SelectedExactIdentities::from_stage_rows(&package, declarations, fields, &mut phases)
             .expect("one actual native join");
-    let expected =
-        crate::emit::identity_rows::identity_output_rows(&emission, &package, &joined, &mut phases)
-            .expect("post-join owned output");
+    let expected = crate::emit::identity_rows::identity_output_rows(
+        &emission,
+        &package,
+        &joined,
+        &mut ledger(&phases),
+    )
+    .expect("post-join owned output");
     let actual = crate::emit::identity_rows::identity_rows(&emission, &package, &mut ample())
         .expect("complete materialization");
     assert_eq!(actual, expected);
@@ -102,7 +111,9 @@ fn authentic_identity_rows_preserve_native_values() {
             );
         }
     }
-    let bytes = actual.to_bytes(&package).expect("genuine carrier");
+    let bytes = actual
+        .to_bytes(&package, &bounds, &storage)
+        .expect("genuine carrier");
     let read = ReadIdentityRows::read(&bytes, &package, &mut ample()).expect("native carrier join");
     assert_eq!(read, actual);
     let selected = actual
@@ -149,7 +160,7 @@ fn identity_rows_without_storage_refuse_without_allocating() {
             .expect("call ran")
             .expect_err("zero storage refuses"),
     );
-    assert_eq!(error.code(), NativeRowErrorCode::StorageLimit);
+    assert_eq!(error.code(), NativeRowErrorCode::Stopped);
     assert_eq!(budget.storage().live(), 0);
     assert_eq!(allocations.count_total, 0);
     assert_eq!(allocations.bytes_total, 0);
@@ -160,12 +171,13 @@ fn identity_rows_without_storage_refuse_without_allocating() {
 fn denied_identity_output_copies_do_not_allocate_payloads_or_diagnostics() {
     let (emission, package) = fixture();
     let (declarations, fields) =
-        crate::emit::identity_rows::identity_input_rows(&emission, &mut ample())
+        crate::emit::identity_rows::identity_input_rows(&emission, &mut ledger(&ample()))
             .expect("real producer inputs");
     let joined =
         SelectedExactIdentities::from_stage_rows(&package, declarations, fields, &mut ample())
             .expect("actual native join");
-    let mut budget = crate::emit::tests::no_storage();
+    let owner = crate::emit::tests::no_storage();
+    let mut budget = ledger(&owner);
     let _ = allocation_counter::measure(|| {});
     let mut result = None;
     let observed = allocation_counter::measure(|| {
@@ -181,7 +193,7 @@ fn denied_identity_output_copies_do_not_allocate_payloads_or_diagnostics() {
             .expect("call executed")
             .expect_err("unpaid output refuses"),
     );
-    assert_eq!(denied.code(), NativeRowErrorCode::StorageLimit);
+    assert_eq!(denied.code(), NativeRowErrorCode::Stopped);
     assert_eq!(
         denied.locus().expect("output location").form,
         "identity_declaration_output"
@@ -222,6 +234,7 @@ fn source_record_admitted_i128_endpoint_types_are_copied_exactly() {
     let package = source_union_rows::admit_bytes(&emission, &wire(&emission));
     assert_eq!(emission.selected_source_record_rows().len(), 1);
     let _ = allocation_counter::measure(|| {});
+    let (bounds, storage) = crate::emit::tests::execution();
     let mut budget = ample();
     let mut copied = None;
     let observed = allocation_counter::measure(|| {
@@ -231,16 +244,25 @@ fn source_record_admitted_i128_endpoint_types_are_copied_exactly() {
             &mut budget,
         ))
     });
-    let copied = copied
-        .expect("call executed")
-        .expect("boundary output");
+    let copied = copied.expect("call executed").expect("boundary output");
     assert!(observed.bytes_total > 0);
-    let Some(ValueType::Int(interval)) = &copied.source_records()[0].members[0].value_type else {
+    let Some(ValueType::Int(interval)) =
+        copied.source_records()[0].members[0].value_type.as_deref()
+    else {
         panic!("original bounded integer retained")
     };
-    let lower: filament_exact::Integer =
-        "-170141183460469231731687303715884105728".parse().unwrap();
-    let upper: filament_exact::Integer = "170141183460469231731687303715884105727".parse().unwrap();
+    let lower: filament_exact::Integer = filament_exact::Integer::parse_canonical(
+        "-170141183460469231731687303715884105728",
+        &bounds,
+        &storage,
+    )
+    .unwrap();
+    let upper: filament_exact::Integer = filament_exact::Integer::parse_canonical(
+        "170141183460469231731687303715884105727",
+        &bounds,
+        &storage,
+    )
+    .unwrap();
     assert_eq!(interval.lower(), &lower);
     assert_eq!(interval.upper(), &upper);
 }
@@ -290,8 +312,7 @@ function fromRush using v(e: M::RushOrderPlaced): Integer pure {{ occurredAt(e) 
         CheckingLimits::default(),
     )
     .expect("checked unit");
-    let checked =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let checked = crate::link_prepared(graph, owner).expect("the original source owner links");
     let base = emit_checked(&checked).expect("original emission");
     let clause = &checked.checked().temporal_clauses()[0];
     let key = clause.identity();
@@ -306,8 +327,21 @@ function fromRush using v(e: M::RushOrderPlaced): Integer pure {{ occurredAt(e) 
             record_document.as_slice(),
         )
         .expect("the selected record domain evidence");
-    let rate = filament_exact::Rational::new(1_i64.into(), 500_i64.into()).unwrap();
-    let zero = filament_exact::Rational::from_integer(0_i64.into());
+    let rate = {
+        let (b, s) = crate::emit::tests::execution();
+        filament_exact::Rational::from_parts(&1_i64.into(), &500_i64.into(), &b, &s)
+            .expect("a rational")
+    };
+    let zero = {
+        let (b, s) = crate::emit::tests::execution();
+        filament_exact::Rational::from_parts(
+            &0_i64.into(),
+            &filament_exact::Integer::from(1_i64),
+            &b,
+            &s,
+        )
+        .expect("a rational")
+    };
     let plan = MonitorPlanWire {
         clause: key,
         formula,
@@ -460,9 +494,10 @@ fn source_record_and_union_copies_without_storage_refuse_without_allocating() {
     };
     let record = &emission.selected_source_record_rows()[0];
     let union = &emission.selected_source_union_rows()[0];
-    copy_source_record(record, &mut ample(), locus).expect("a genuine record copies");
-    copy_source_union(union, &mut ample(), locus).expect("a genuine union copies");
-    let mut budget = crate::emit::tests::no_storage();
+    copy_source_record(record, &mut ledger(&ample()), locus).expect("a genuine record copies");
+    copy_source_union(union, &mut ledger(&ample()), locus).expect("a genuine union copies");
+    let owner = crate::emit::tests::no_storage();
+    let mut budget = ledger(&owner);
     let _ = allocation_counter::measure(|| {});
     let mut refused = None;
     let observed = allocation_counter::measure(|| {
@@ -475,7 +510,7 @@ fn source_record_and_union_copies_without_storage_refuse_without_allocating() {
     for failure in [record, union] {
         assert_eq!(
             failure.expect_err("no storage admits no row").code(),
-            NativeRowErrorCode::StorageLimit
+            NativeRowErrorCode::Stopped
         );
     }
     assert_eq!(observed.count_total, 0);
@@ -503,14 +538,14 @@ fn sparse_producer_input_selection_keeps_its_retained_field_index() {
         vec![original_index],
     );
     let (declarations, fields) =
-        crate::emit::identity_rows::identity_input_rows(&emission, &mut ample())
+        crate::emit::identity_rows::identity_input_rows(&emission, &mut ledger(&ample()))
             .expect("the original retained field copies");
     assert!(declarations.is_empty());
     assert_eq!(fields, vec![expected]);
     let refusal = adapter_error(
         crate::emit::identity_rows::identity_input_rows(
             &emission,
-            &mut crate::emit::tests::no_storage(),
+            &mut ledger(&crate::emit::tests::no_storage()),
         )
         .expect_err("no storage admits no field row"),
     );
@@ -528,6 +563,7 @@ fn sparse_producer_input_selection_keeps_its_retained_field_index() {
 fn source_witness_supplier_refuses_without_storage_or_allocation() {
     use crate::read::{EvaluationWitnessSupplier, SourceWitnessSupplier, WitnessSupplyFailure};
     let (emission, package) = fixture();
+    let emission = std::sync::Arc::new(emission);
     let supplier = SourceWitnessSupplier::new(&emission);
     let mut budget = crate::emit::tests::no_storage();
     let _ = allocation_counter::measure(|| {});
@@ -539,7 +575,7 @@ fn source_witness_supplier_refuses_without_storage_or_allocation() {
         WitnessSupplyFailure::Rows(error) => error,
         other => panic!("the supplier retains the original row denial: {other:?}"),
     };
-    assert_eq!(error.code(), NativeRowErrorCode::StorageLimit);
+    assert_eq!(error.code(), NativeRowErrorCode::Stopped);
     assert_eq!(observed.count_total, 0);
     assert_eq!(observed.bytes_total, 0);
 }

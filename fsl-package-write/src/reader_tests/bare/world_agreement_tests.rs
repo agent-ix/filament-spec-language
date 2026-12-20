@@ -58,6 +58,7 @@ fn admitted(name: &str, declarations: &str) -> Owner {
 /// The package `name` of `declarations` under `profile`, emitted and admitted
 /// with its witnesses.
 fn admitted_in(profile: &str, name: &str, declarations: &str) -> Owner {
+    let (bounds, storage) = crate::emit::tests::execution();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"{profile}\";\n{declarations}"
     );
@@ -75,7 +76,7 @@ fn admitted_in(profile: &str, name: &str, declarations: &str) -> Owner {
         fsl_forms::build_unit(&parsed).expect("the unit forms"),
         Vec::new(),
         Vec::new(),
-    )
+     &bounds, &storage)
     .expect("the unit assembles");
     let checked = crate::CheckedPackage::link(
         declarations
@@ -123,7 +124,8 @@ fn joined(owner: &Owner) -> BarePackage<'_> {
 
 /// Both public world constructors over `bare`.
 fn worlds(bare: &BarePackage<'_>) -> [Result<BareWorld, BareSelectionFailure>; 2] {
-    [bare.world(), bare.world_with_source_objects()]
+    let (bounds, storage) = crate::emit::tests::execution();
+    [bare.world(&bounds, &storage), bare.world_with_source_objects(&bounds, &storage)]
 }
 
 /// Both constructors refuse `bare` with the unit-agreement fault.

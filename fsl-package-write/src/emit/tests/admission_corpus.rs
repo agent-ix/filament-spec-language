@@ -484,9 +484,10 @@ impl Fixture {
                 ),
                 vec![config_version_unit::DOMAIN_PACKAGE.as_bytes()],
             ),
-            Self::ExtentRecords => whole(package_declaring(
-                TypeEnvironment::new(records(), []).expect("FR-143 admits the records"),
-            )),
+            Self::ExtentRecords => whole(package_declaring(crate::emit::tests::type_environment(
+                records(),
+                [],
+            ))),
             Self::OrderedEnum => text(ORDERED_COMPARISON),
             Self::Float32Add => whole(golden::float_add_of(BuiltinType::Float32, "nearest-even")),
             Self::QuantityAndT => {
@@ -1020,6 +1021,7 @@ fn config_version_with_a_hyphenated_population_emits_and_is_admitted() {
 #[trace("FSpec-FR-476-AC-4")]
 #[test]
 fn a_terminal_object_type_target_has_the_same_native_refusal_on_both_routes() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let mut emitted = Fixture::Terminal
         .emit()
         .pop()
@@ -1038,7 +1040,7 @@ fn a_terminal_object_type_target_has_the_same_native_refusal_on_both_routes() {
         .iter()
         .position(|node| node["node_tag"] == "temporal" && node["semantic_form"] == "terminal")
         .expect("the terminal node");
-    let graph = WireGraph::of_package_value(&wire).expect("structural graph");
+    let graph = WireGraph::of_package_value(&wire, &bounds, &storage).expect("structural graph");
     let terminal = &mut wire["semantic_graph"]["nodes"][position];
     assert_eq!(terminal["body"]["members"][0]["name"], "model");
     let model = terminal["body"]["members"][0]["value"]["target"].clone();
@@ -1055,6 +1057,8 @@ fn a_terminal_object_type_target_has_the_same_native_refusal_on_both_routes() {
             .key_in_row(
                 position,
                 &serde_json::from_value(dependency.clone()).expect("typed id"),
+                &bounds,
+                &storage,
             )
             .expect("local node")
     });
@@ -1082,16 +1086,17 @@ fn a_terminal_object_type_target_has_the_same_native_refusal_on_both_routes() {
             .is_some_and(|path| path.as_str() == pointer)
     }));
     emitted.emission = emitted.emission.with_package_bytes(bytes);
+    let emission = std::sync::Arc::new(emitted.emission);
     let documents = crate::emit::tests::model_input(emitted.documents.iter().map(Vec::as_slice))
         .expect("the emitted package documents admit");
     let source = crate::read_evaluation_emission(
         &emitted.package,
-        &emitted.emission,
+        &emission,
         library(),
         &documents,
         V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
-        crate::SourceWitnessSupplier::new(&emitted.emission),
+        crate::SourceWitnessSupplier::new(&emission),
     )
     .err()
     .expect("source-backed admission uses the same reader");
@@ -1406,10 +1411,7 @@ fn an_unmapped_abstract_clock_keeps_only_refinement_declaration_provenance() {
     let abstract_package = "example/refinement-abstract";
     let concrete_package = "example/refinement-concrete";
     let renamed = |package: &str| {
-        config_version_unit::DOMAIN_PACKAGE.replace(
-            config_version_unit::PACKAGE_IDENTITY,
-            package,
-        )
+        config_version_unit::DOMAIN_PACKAGE.replace(config_version_unit::PACKAGE_IDENTITY, package)
     };
     let mut abstract_document: Value =
         serde_json::from_str(&renamed(abstract_package)).expect("the abstract document is JSON");
@@ -1484,9 +1486,10 @@ fn a_row_empty_refinement_identity_excludes_its_source_region() {
     let compile = |source: &str| {
         let package = modelled_with_documents(source, &documents, Vec::new());
         let emission = emit_checked(&package).expect("the row-empty refinement emits");
+        let again = emit_checked(&package).expect("the row-empty refinement emits again");
         let admitted = read(&Emitted {
             package,
-            emission: emission.clone(),
+            emission: again,
             documents: documents.clone(),
         });
         assert!(
@@ -1622,6 +1625,7 @@ fn refinement_node(emission: &Emission) -> Value {
 #[trace("FSpec-FR-375-AC-23", "FSpec-TC-310")]
 #[test]
 fn a_concrete_protocol_gives_a_model_refinement_its_class_catalog() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (unit, documents) = catalog_refinement();
     let package = modelled_with_documents(&unit, &documents, Vec::new());
     let emission = emit_checked(&package).expect("the refinement with a catalog emits");
@@ -1686,10 +1690,15 @@ fn a_concrete_protocol_gives_a_model_refinement_its_class_catalog() {
         by_id(&catalog["concrete"][2]["node"])["semantic_form"],
         "channel"
     );
-    let graph = crate::wire_id::WireGraph::of_package_value(&super::wire(&emission))
-        .expect("the emitted graph");
+    let graph =
+        crate::wire_id::WireGraph::of_package_value(&super::wire(&emission), &bounds, &storage)
+            .expect("the emitted graph");
     let mut sorted = dependencies.clone();
-    sorted.sort_by_key(|dependency| graph.key_of_value(dependency).expect("a node id"));
+    sorted.sort_by_key(|dependency| {
+        graph
+            .key_of_value(dependency, &bounds, &storage)
+            .expect("a node id")
+    });
     assert_eq!(&sorted, dependencies, "dependencies ascend");
 
     // With the clause over the abstract model instead, the concrete side
@@ -2038,6 +2047,7 @@ fn import_protocol_dependency(
     unit: &str,
     documents: &[Vec<u8>],
 ) -> ProtocolDependency {
+    let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let dependency_models =
         crate::emit::tests::model_input(dependency_documents.iter().map(Vec::as_slice))
@@ -2055,6 +2065,8 @@ fn import_protocol_dependency(
         &dependency_unit.selections().models,
         &dependency_models,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
     )
     .expect("dependency model selection");
     let dependency_declarations = fsl_semantics::check::PackageDeclarations::assemble(
@@ -2063,6 +2075,8 @@ fn import_protocol_dependency(
         dependency_unit,
         dependency_selections,
         Vec::new(),
+        &bounds,
+        &storage,
     )
     .expect("dependency assembles");
     let package = std::sync::Arc::new(CheckedPackage::link(
@@ -2106,6 +2120,8 @@ fn import_protocol_dependency(
         &unit_form.selections().models,
         &root_models,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
     )
     .expect("importing unit models are admitted");
     let importer = fsl_semantics::check::PackageDeclarations::assemble(
@@ -2118,6 +2134,8 @@ fn import_protocol_dependency(
             view: view.clone(),
             graph: package.shared_graph(),
         }],
+        &bounds,
+        &storage,
     )
     .expect("dependency name resolution assembles");
     ProtocolDependency {
@@ -2200,6 +2218,7 @@ fn a_dependency_protocol_over_another_model_is_not_an_abstract_subject() {
 #[trace("TC-552", "FR-147-AC-15")]
 #[test]
 fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let (local_unit, documents) = protocol_subject();
     let dependency_unit = local_unit
@@ -2368,12 +2387,14 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
     for key in [occurrence.node(), local_occurrence.node()] {
         assert_eq!(key.package(), "test/root");
         assert_eq!(
-            key.path(),
-            [
-                filament_exact::PathSegment::Text("relation".to_owned()),
-                filament_exact::PathSegment::Text("refinement".to_owned()),
-                filament_exact::PathSegment::Text("R".to_owned()),
-            ]
+            key.view()
+                .path()
+                .map(|segment| match segment {
+                    filament_exact::PathSegmentView::Text(text) => text,
+                    filament_exact::PathSegmentView::Node(_) => panic!("a text path"),
+                })
+                .collect::<Vec<_>>(),
+            ["relation", "refinement", "R"]
         );
         assert_eq!(key.ordinal(), 0);
     }
@@ -2412,8 +2433,8 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
     let local_node = refinement_node(&local_emission);
     assert_eq!(node["node_id"], local_node["node_id"]);
     let local_wire = wire(&local_emission);
-    let local_ids =
-        crate::wire_id::WireGraph::of_package_value(&local_wire).expect("local structural ids");
+    let local_ids = crate::wire_id::WireGraph::of_package_value(&local_wire, &bounds, &storage)
+        .expect("local structural ids");
     let local_protocol = local_checked
         .abstract_protocol()
         .expect("local protocol key");
@@ -2425,8 +2446,8 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
         .expect("local dependencies")
         .contains(&local_protocol_id));
     let root_wire = wire(&root_emission);
-    let root_ids =
-        crate::wire_id::WireGraph::of_package_value(&root_wire).expect("root structural ids");
+    let root_ids = crate::wire_id::WireGraph::of_package_value(&root_wire, &bounds, &storage)
+        .expect("root structural ids");
     let external_model_root = dependency
         .checker_record()
         .model_roots()
@@ -2538,6 +2559,8 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
         &unit_form.selections().models,
         &root_models,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
     )
     .expect("wrong-owner models are admitted");
     let declarations = fsl_semantics::check::PackageDeclarations::assemble(
@@ -2550,6 +2573,8 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
             view: view.clone(),
             graph: dependency.shared_graph(),
         }],
+        &bounds,
+        &storage,
     )
     .expect("wrong-owner dependency assembles");
     let refusals = declarations
@@ -2586,6 +2611,8 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
             &unit_form.selections().models,
             &root_models,
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            &bounds,
+            &storage,
         )
         .expect("missing-clause models are admitted");
         let declarations = fsl_semantics::check::PackageDeclarations::assemble(
@@ -2598,6 +2625,8 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
                 view: view.clone(),
                 graph: dependency.shared_graph(),
             }],
+            &bounds,
+            &storage,
         )
         .expect("missing-clause dependency assembles");
         let refusals = declarations
@@ -2637,6 +2666,7 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
 /// applies `inc`: `a1(self)` is checked against the admitted receiver binder,
 /// and a Boolean cannot substitute for that binder.
 fn assert_dependency_node_rows_check_the_receiver() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let dependency_model = counter_model_document("example/refinement-abstract", &["inc"]);
     let concrete_model = counter_model_document("example/refinement-concrete", &["commitA"]);
@@ -2666,6 +2696,8 @@ fn assert_dependency_node_rows_check_the_receiver() {
         &form.selections().models,
         &dependency_models,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
     )
     .expect("dependency selection");
     let dependency = std::sync::Arc::new(CheckedPackage::link(
@@ -2675,6 +2707,8 @@ fn assert_dependency_node_rows_check_the_receiver() {
             form,
             selections,
             Vec::new(),
+            &bounds,
+            &storage,
         )
         .expect("dependency assembles")
         .check(
@@ -2728,6 +2762,8 @@ fn assert_dependency_node_rows_check_the_receiver() {
             &form.selections().models,
             &models,
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            &bounds,
+            &storage,
         )
         .expect("root selections");
         let declarations = fsl_semantics::check::PackageDeclarations::assemble(
@@ -2740,6 +2776,8 @@ fn assert_dependency_node_rows_check_the_receiver() {
                 view: view.clone(),
                 graph: dependency.shared_graph(),
             }],
+            &bounds,
+            &storage,
         )
         .expect("root assembles");
         declarations.check(
@@ -4255,6 +4293,7 @@ fn refinement_verdict(emitted: &Emitted, envelope: &Value, _position: usize) -> 
 #[trace("FSpec-FR-375-AC-21", "FSpec-TC-310")]
 #[test]
 fn a_refinement_row_or_header_key_of_the_wrong_kind_or_absent_refuses_at_its_member() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (emitted, _) = emit_rows(MAPS, &[]);
     let wire = wire(&emitted.emission);
     let position = nodes(&wire)
@@ -4294,16 +4333,17 @@ fn a_refinement_row_or_header_key_of_the_wrong_kind_or_absent_refuses_at_its_mem
     );
 
     let mut absent = wire.clone();
-    let graph = crate::wire_id::WireGraph::of_package_value(&wire).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(&wire, &bounds, &storage).unwrap();
     let root = absent["semantic_graph"]["nodes"][position]["body"]["abstract"].clone();
     let foreign = |package: &str| {
         fsl_foundation::node_wire::node_key_to_json(
-            &NodeKey::new(
-                package.to_owned(),
+            &crate::emit::tests::node_key(
+                package,
                 vec![filament_exact::PathSegment::Text("missing".to_owned())],
                 0,
-            )
-            .expect("a fixture key is a valid structural identity"),
+            ),
+            &bounds,
+            &storage,
         )
         .expect("a structural node id")
     };
@@ -4321,7 +4361,7 @@ fn a_refinement_row_or_header_key_of_the_wrong_kind_or_absent_refuses_at_its_mem
         .sort_by_key(|dependency| {
             let id = serde_json::from_value(dependency.clone()).expect("a typed node id");
             graph
-                .key_in_row(position, &id)
+                .key_in_row(position, &id, &bounds, &storage)
                 .expect("a node id in this row")
         });
     let verdict = refinement_verdict(&emitted, &absent, position);
@@ -4439,19 +4479,29 @@ fn recursive_fixture_canonical_bytes_are_stable() {
     let fixtures = [
         (
             Fixture::RecursiveF,
-            include_bytes!("../../../../fsl-package-write/tests/fixtures/scc-order/recursive-f.json").as_slice(),
+            include_bytes!(
+                "../../../../fsl-package-write/tests/fixtures/scc-order/recursive-f.json"
+            )
+            .as_slice(),
         ),
         (
             Fixture::Tree,
-            include_bytes!("../../../../fsl-package-write/tests/fixtures/scc-order/tree.json").as_slice(),
+            include_bytes!("../../../../fsl-package-write/tests/fixtures/scc-order/tree.json")
+                .as_slice(),
         ),
         (
             Fixture::ExtentRecords,
-            include_bytes!("../../../../fsl-package-write/tests/fixtures/scc-order/extent-records.json").as_slice(),
+            include_bytes!(
+                "../../../../fsl-package-write/tests/fixtures/scc-order/extent-records.json"
+            )
+            .as_slice(),
         ),
         (
             Fixture::CyclicEquality,
-            include_bytes!("../../../../fsl-package-write/tests/fixtures/scc-order/cyclic-equality.json").as_slice(),
+            include_bytes!(
+                "../../../../fsl-package-write/tests/fixtures/scc-order/cyclic-equality.json"
+            )
+            .as_slice(),
         ),
     ];
 

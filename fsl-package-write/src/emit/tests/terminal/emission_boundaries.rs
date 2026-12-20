@@ -6,7 +6,10 @@ use super::*;
 const MIRROR: &str = "model Mirror = \"example/config-version\";\n";
 
 fn terminal_rows(compiled: &Compiled) -> Vec<crate::read::ReadTerminal> {
-    read_terminals(&admit(compiled)).expect("the emitted terminal rows read")
+    let (bounds, storage) = crate::emit::tests::execution();
+    read_terminals(&admit(compiled), &bounds, &storage)
+        .expect("the emitted terminal rows read")
+        .expect("no internal fault in the terminal read")
 }
 
 fn graph_bodies(compiled: &Compiled) -> BTreeMap<NodeKey, Value> {
@@ -65,6 +68,7 @@ fn equal_alias_terminals_keep_both_claim_spans_and_one_semantic_row() {
 #[trace("FR-411-AC-1", "FR-411-AC-2", "FSpec-FR-476-AC-6")]
 #[test]
 fn distinct_alias_terminals_keep_key_order_when_source_declarations_are_reordered() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let when = "terminal Ready using v on Config when { self.versionNumber = 3 };";
     let any = "terminal Halt using v on Mirror any;";
     let forward = compile(&format!("{MIRROR}{when}\n{any}"));
@@ -98,12 +102,16 @@ fn distinct_alias_terminals_keep_key_order_when_source_declarations_are_reordere
     );
     for row in &rows {
         assert_eq!(
-            read_terminal(&admit(&forward), &row.model, row.ordinal).unwrap(),
+            read_terminal(&admit(&forward), &row.model, row.ordinal, &bounds, &storage)
+                .unwrap()
+                .expect("no internal fault in the terminal read"),
             row.declaration
         );
     }
     assert_eq!(
-        read_terminal(&admit(&forward), &first.model, 2).unwrap(),
+        read_terminal(&admit(&forward), &first.model, 2, &bounds, &storage)
+            .unwrap()
+            .expect("no internal fault in the terminal read"),
         ReadTerminalDeclaration::None
     );
 }
@@ -114,15 +122,14 @@ fn a_terminal_row_names_the_selected_model_root_instead_of_its_object_type() {
     let compiled = compile(&format!(
         "{MIRROR}{WHEN}\nterminal Halt using v on Mirror any;"
     ));
-    let expected = NodeKey::new(
+    let expected = crate::emit::tests::node_key(
         "example/config-version",
         vec![
             PathSegment::Text("model".into()),
             PathSegment::Text("model_root".into()),
         ],
         0,
-    )
-    .expect("the selected model's structural key");
+    );
     let rows = terminal_rows(&compiled);
     assert_eq!(rows.len(), 2);
     for row in rows {
@@ -171,8 +178,10 @@ fn refusal_with_unique_dependencies(
     compiled: &Compiled,
     edit: impl FnOnce(&mut Value),
 ) -> (filament_contract_model::CheckedPackageRefusal, usize) {
+    let (bounds, storage) = crate::emit::tests::execution();
     let mut envelope = compiled.wire.clone();
-    let graph = crate::wire_id::WireGraph::of_package_value(&compiled.wire).unwrap();
+    let graph =
+        crate::wire_id::WireGraph::of_package_value(&compiled.wire, &bounds, &storage).unwrap();
     let position = envelope["semantic_graph"]["nodes"]
         .as_array()
         .unwrap()
@@ -186,11 +195,17 @@ fn refusal_with_unique_dependencies(
         let value = &member["value"];
         if value["term"] == "reference" {
             let target = value["target"].clone();
-            targets.insert(graph.key_of_value(&target).unwrap(), target);
+            targets.insert(
+                graph.key_of_value(&target, &bounds, &storage).unwrap(),
+                target,
+            );
         } else if let Some(members) = value["members"].as_array() {
             for reference in members {
                 let target = reference["target"].clone();
-                targets.insert(graph.key_of_value(&target).unwrap(), target);
+                targets.insert(
+                    graph.key_of_value(&target, &bounds, &storage).unwrap(),
+                    target,
+                );
             }
         }
     }

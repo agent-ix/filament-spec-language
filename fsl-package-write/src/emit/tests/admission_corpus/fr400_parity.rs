@@ -55,12 +55,14 @@ impl Recording {
     }
 
     fn graph(&mut self, name: &str, package: &CheckedPackage) {
+        let (bounds, storage) = crate::emit::tests::execution();
         let graph = package.checker_record();
         let occurrences = graph
-            .occurrences()
+            .occurrences(&bounds, &storage)
+            .expect("an uncancelled occurrence walk")
             .map(|(node, origin, location)| {
                 format!(
-                    "{node}|{}|{}|{location:?}|{:?}",
+                    "{node:?}|{}|{}|{location:?}|{:?}",
                     origin.role().as_str(),
                     origin.ordinal(),
                     graph.region(location),
@@ -73,7 +75,7 @@ impl Recording {
             .nodes()
             .map(|node| {
                 format!(
-                    "{}|{:?}",
+                    "{:?}|{:?}",
                     node.key(),
                     graph.checked().resolve_declaration(&node.key())
                 )
@@ -93,7 +95,7 @@ impl Recording {
                     .iter()
                     .position(|other| other.clause() == node.clause());
                 format!(
-                    "{}|found={found:?}|claim={}|{}",
+                    "{:?}|found={found:?}|claim={}|{}",
                     node.identity(),
                     node.claim().role().as_str(),
                     node.claim().ordinal(),

@@ -239,6 +239,7 @@ pub(crate) fn check_with_checker(
         &dyn RewardEvaluator,
     ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>>,
 ) -> Result<Checked, Vec<Refused>> {
+    let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let document = document(archive);
     let value: Json = serde_json::from_slice(&document).unwrap();
@@ -273,7 +274,7 @@ pub(crate) fn check_with_checker(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
-    )
+     &bounds, &storage)
     .expect("the model selection admits");
     let assembled = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
@@ -281,7 +282,7 @@ pub(crate) fn check_with_checker(
         built,
         models,
         vec![],
-    );
+     &bounds, &storage);
     let declarations = match assembled {
         Ok(declarations) => declarations,
         Err(refusal) => {

@@ -51,6 +51,7 @@ fn with_bare(
     packages: &ModelPackageInput,
     run: impl FnOnce(&BarePackage<'_>),
 ) {
+    let (bounds, storage) = crate::emit::tests::execution();
     let parser = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
         &parser,
@@ -66,7 +67,7 @@ fn with_bare(
         &unit.selections().models,
         packages,
         ModelNormalizationLimits::default(),
-    )
+     &bounds, &storage)
     .expect("the authored model selections admit");
     let source = CheckedPackage::link(
         PackageDeclarations::assemble(
@@ -75,7 +76,7 @@ fn with_bare(
             unit,
             models,
             Vec::new(),
-        )
+         &bounds, &storage)
         .expect("the actual declarations assemble")
         .check(
             CheckMode::Linked,
@@ -134,9 +135,10 @@ fn snapshot(clock: Option<&str>) -> BTreeMap<DocumentRef, Vec<u8>> {
 }
 
 fn admit_state(prepared: &PreparedProtocolModel, clock: Option<&str>) -> ModelState {
+    let (bounds, storage) = crate::emit::tests::execution();
     prepared
         .model()
-        .admit_initial(&snapshot(clock), &identity(), ObservationLimits::default())
+        .admit_initial(&snapshot(clock), &identity(), ObservationLimits::default(), &bounds, &storage)
         .expect("the prepared model admits its actual initial state")
         .0
 }
@@ -152,9 +154,10 @@ fn assert_wrong_selection<T: std::fmt::Debug>(admission: ObservationAdmission<T>
 #[trace("FR-533-AC-5", "FR-533-AC-6", "FR-226-AC-9")]
 #[test]
 fn prepared_protocol_state_keeps_the_original_owner_model_and_exact_selection() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let packages = crate::emit::tests::model_input([DOCUMENT]).expect("model input");
     with_bare("prepared-plain", HEADER, &packages, |bare| {
-        let world = bare.world().expect("the original admitted world");
+        let world = bare.world(&bounds, &storage).expect("the original admitted world");
         let selected = [selection()];
         let prepared = bare
             .prepare_protocol_model(
@@ -162,7 +165,7 @@ fn prepared_protocol_state_keeps_the_original_owner_model_and_exact_selection() 
                 ModelSelections::new(&selected, &[]),
                 &packages,
                 ModelNormalizationLimits::default(),
-            )
+             &bounds, &storage)
             .expect("original model preparation");
         let original = std::ptr::from_ref(prepared.model());
         let mut state = admit_state(&prepared, None);
@@ -181,10 +184,19 @@ fn prepared_protocol_state_keeps_the_original_owner_model_and_exact_selection() 
                 .object_mut(&population.key, "c1")
                 .expect("the actual native object")
                 .fields
-                .insert(field.clone(), Value::Integer(Integer::from(version)));
+                .insert(
+                    field.clone(),
+                    filament_exact::StorageBox::admitted(
+                        Value::Integer(Integer::from(version)),
+                        &bounds,
+                        &storage,
+                    )
+                    .expect("a small value"),
+                );
             let admission =
-                bare.admit_prepared_protocol_state(&prepared, &selection(), &state, identity());
-            let authority = admission.authority().expect("native reuse admits");
+                bare.admit_prepared_protocol_state(&prepared, &selection(), &state, identity(), &bounds, &storage);
+            let admitted = admission.expect("the generous fixture allowance admits");
+            let authority = admitted.authority().expect("native reuse admits");
             assert!(authority.is_for_bare_package(bare));
             assert_eq!(authority.model_selection(), &selection());
             assert_eq!(authority.identity(), &identity());
@@ -228,7 +240,7 @@ fn prepared_protocol_state_keeps_the_original_owner_model_and_exact_selection() 
             &selection(),
             &state,
             identity(),
-        ));
+         &bounds, &storage).expect("the generous fixture allowance admits"));
         let absent = DomainPackageRef {
             identity: "test/unselected".to_owned(),
         };
@@ -238,14 +250,14 @@ fn prepared_protocol_state_keeps_the_original_owner_model_and_exact_selection() 
             &absent,
             &state,
             identity(),
-        ));
+         &bounds, &storage).expect("the generous fixture allowance admits"));
         let failure = bare
             .prepare_protocol_model(
-                &foreign.world().expect("foreign world"),
+                &foreign.world(&bounds, &storage).expect("foreign world"),
                 ModelSelections::new(&selected, &[]),
                 &packages,
                 ModelNormalizationLimits::default(),
-            )
+             &bounds, &storage)
             .expect_err("a foreign original world cannot stamp this package's model");
         assert!(matches!(failure, AdmissionFailure::Refused(record)
             if record.catalog.code() == "invalid_model_binding" && record.catalog.cause() == "wrong-model-selection"));
@@ -255,7 +267,7 @@ fn prepared_protocol_state_keeps_the_original_owner_model_and_exact_selection() 
                 ModelSelections::new(std::slice::from_ref(&absent), &[]),
                 &packages,
                 ModelNormalizationLimits::default(),
-            )
+             &bounds, &storage)
             .expect_err("an unselected external model refuses before admission");
         assert!(matches!(failure, AdmissionFailure::Refused(record)
             if record.catalog.code() == "invalid_model_binding" && record.catalog.cause() == "wrong-model-selection"));
@@ -265,13 +277,14 @@ fn prepared_protocol_state_keeps_the_original_owner_model_and_exact_selection() 
 #[trace("FR-533-AC-5", "FR-569-AC-6")]
 #[test]
 fn prepared_protocol_model_keeps_authentic_source_definition_selections() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let packages = crate::emit::tests::model_input(std::iter::empty::<&[u8]>())
         .expect("no external model documents");
     let text = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.model.complete/v1\";\n\
         object Marker { population markers; }\n";
     with_bare("prepared-source", text, &packages, |bare| {
-        let source = bare.source_model().expect("actual source model rows");
+        let source = bare.source_model(&bounds, &storage).expect("actual source model rows");
         let selected: Vec<_> = source
             .packages
             .iter()
@@ -280,7 +293,7 @@ fn prepared_protocol_model_keeps_authentic_source_definition_selections() {
         assert_eq!(selected.len(), 1);
         assert!(!bare.model_selections().contains(&selected[0]));
         let world = bare
-            .world_with_source_objects()
+            .world_with_source_objects(&bounds, &storage)
             .expect("the original source-object world");
         let prepared = bare
             .prepare_protocol_model(
@@ -288,7 +301,7 @@ fn prepared_protocol_model_keeps_authentic_source_definition_selections() {
                 ModelSelections::new(&selected, &source.packages),
                 &packages,
                 ModelNormalizationLimits::default(),
-            )
+             &bounds, &storage)
             .expect("a genuine source selection remains admitted");
         assert!(prepared.model().selects_model(&selected[0]));
         let state = ModelState {
@@ -301,8 +314,8 @@ fn prepared_protocol_model_keeps_authentic_source_definition_selections() {
             extents: Vec::new(),
         };
         let admission =
-            bare.admit_prepared_protocol_state(&prepared, &selected[0], &state, identity());
-        assert!(admission
+            bare.admit_prepared_protocol_state(&prepared, &selected[0], &state, identity(), &bounds, &storage);
+        assert!(admission.expect("the generous fixture allowance admits")
             .authority()
             .expect("actual closed empty source state")
             .is_for_bare_package(bare));
@@ -370,6 +383,7 @@ fn declared_place(table: &ClockDeclarationTable) -> String {
 )]
 #[test]
 fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let header = HEADER.replace(
         "model Config =",
         "profile t = \"filament.temporal.complete/v1\";\nmodel Config =",
@@ -392,23 +406,25 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
     let document = serde_json::to_vec(&document).expect("clock model with untyped note");
     let packages = crate::emit::tests::model_input([document.as_slice()]).expect("clock input");
     with_bare("prepared-clock", &text, &packages, |bare| {
-        let mut world = bare.world().expect("the original package world");
+        let mut world = bare.world(&bounds, &storage).expect("the original package world");
         let selected = [selection()];
         let mut original = StateModel::new_retaining(
             ModelSelections::new(&selected, &[]),
-            world.types(),
+            world
+                .types()
+                .checked_copy(&bounds, &storage)
+                .expect("the original types copy"),
             &packages,
             ModelNormalizationLimits::default(),
-        )
+         &bounds, &storage)
         .expect("the original model input");
         let operations = original
-            .operation_table(&std::collections::BTreeMap::new())
+            .operation_table(&std::collections::BTreeMap::new(), &bounds, &storage)
             .expect("the original fixture operation table");
-        let caller_cancel = filament_exact::Cancel::new();
         let (timed, sources, clock_sizes) = {
             let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
-                None,
-                &caller_cancel,
+                &bounds,
+                &storage,
                 filament_contract_model::NativeJoinLocus {
                     source: filament_contract_model::NativeJoinLocusSource::Package,
                     form: "timed-model-input",
@@ -481,7 +497,7 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
             "the cold world has not restored dense data"
         );
         world
-            .read_dense_model_data(&mut original, &sources, &names, &caller_cancel, None)
+            .read_dense_model_data(&mut original, &sources, &names, &mut filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX))
             .expect("the model input restores its dense DATA once");
         let empty = ClockDeclarationTable::default();
         let prepared = bare
@@ -490,7 +506,7 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
                 ModelSelections::new(&selected, &[]).with_clock_declaration_table(&empty),
                 &packages,
                 ModelNormalizationLimits::default(),
-            )
+             &bounds, &storage)
             .expect("factory borrows the actual restored world and authentic package clock table");
         let place = declared_place(prepared.clock_declarations());
         let state = admit_state(&prepared, Some(&place));
@@ -499,12 +515,13 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
             .values()
             .flat_map(|objects| objects.values())
             .flat_map(|object| object.fields.values())
-            .any(|value| matches!(value, Value::ClockReference(actual) if actual.text() == place)));
+            .any(|value| matches!(value.as_ref(), Value::ClockReference(actual) if actual.text() == place)));
         let original_model = std::ptr::from_ref(prepared.model());
         for _ in 0..2 {
             let admitted =
-                bare.admit_prepared_protocol_state(&prepared, &selection(), &state, identity());
-            let authority = admitted
+                bare.admit_prepared_protocol_state(&prepared, &selection(), &state, identity(), &bounds, &storage);
+            let admission = admitted.expect("the generous fixture allowance admits");
+            let authority = admission
                 .authority()
                 .expect("original dense state reuses its clock authority");
             assert!(authority.is_for_bare_package(bare));
@@ -538,11 +555,11 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
             &foreign_packages,
             |foreign| {
                 let table = foreign
-                    .clock_declaration_table()
+                    .clock_declaration_table(&bounds, &storage)
                     .expect("another actual admitted clock table");
                 assert!(table.entries().any(|(template, _)| matches!(template.path.last(), Some(PathEntry::Field { member, .. }) if member.ends_with("/y"))));
                 let foreign_place = declared_place(&table);
-                let failure = prepared.model().admit_initial(&snapshot(Some(&foreign_place)), &identity(), ObservationLimits::default())
+                let failure = prepared.model().admit_initial(&snapshot(Some(&foreign_place)), &identity(), ObservationLimits::default(), &bounds, &storage)
                 .expect_err("another admitted package's undeclared clock place cannot enter this native run");
                 assert!(matches!(failure, AdmissionFailure::Refused(record)
                 if record.catalog.code() == "dangling_reference" && record.catalog.cause() == "absent-target-in-complete-population"));

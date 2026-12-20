@@ -590,6 +590,7 @@ fn a_random_parameter_is_emitted_and_read_back() {
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-1")]
 #[test]
 fn random_parameter_round_trips() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (document, package) = random_parameter_package();
     let [checked] = package.checked().probabilistic_model().random_parameters() else {
         panic!("one checked random parameter");
@@ -599,6 +600,8 @@ fn random_parameter_round_trips() {
     let declaring = crate::wire_id::structural_id(
         &fsl_semantics::model::key::object_type_node_key(
             checked.operation().declaring_key().unwrap(),
+            &bounds,
+            &storage,
         )
         .expect("the declaring type has a node key"),
     );
@@ -633,16 +636,16 @@ fn random_parameter_round_trips() {
             spelled(&row.weight),
             format!(
                 "{}/{}",
-                checked.weight().numerator(),
-                checked.weight().denominator()
+                integer_text(checked.weight().numerator()),
+                integer_text(checked.weight().denominator())
             )
         );
         assert_eq!(
             spelled(&row.probability),
             format!(
                 "{}/{}",
-                checked.probability().numerator(),
-                checked.probability().denominator()
+                integer_text(checked.probability().numerator()),
+                integer_text(checked.probability().denominator())
             )
         );
     }
@@ -665,6 +668,7 @@ fn random_parameter_round_trips() {
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-1")]
 #[test]
 fn workload_round_trips() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let package = workload_package("weight ConfigVersion::attemptUpdate = 1.5;");
     let [checked] = package.checked().probabilistic_model().workloads() else {
         panic!("one checked workload");
@@ -676,8 +680,12 @@ fn workload_round_trips() {
         panic!("one weighted operation");
     };
     let model = crate::wire_id::structural_id(
-        &fsl_semantics::model::key::object_type_node_key(operation.declaring_key().unwrap())
-            .expect("the model type has a node key"),
+        &fsl_semantics::model::key::object_type_node_key(
+            operation.declaring_key().unwrap(),
+            &bounds,
+            &storage,
+        )
+        .expect("the model type has a node key"),
     );
     let reads = admitted.workloads(&model);
     let [read] = &reads[..] else {
@@ -734,6 +742,7 @@ fn try_read_back(
     filament_checked::model::probabilistic::CheckedProbabilisticModel,
     fsl_semantics::check::PackageProbabilisticRefusal,
 > {
+    let (bounds, storage) = crate::emit::tests::execution();
     use fsl_semantics::model::observation::ModelSelections;
     let emission = emit_checked(package)
         .unwrap_or_else(|refusal| panic!("a probabilistic package emits: {refusal:?}"));
@@ -755,7 +764,9 @@ fn try_read_back(
             &mut join_budget,
         )
         .expect("the bytes view admits its supply");
-    let world = bare.world().expect("the declarations read");
+    let world = bare
+        .world(&bounds, &storage)
+        .expect("the declarations read");
     // The bare world cannot type an operation that names a unit (the package
     // route reads no unit names from the bytes yet), so such a package is
     // joined over S3's own type environment: the same declarations.
@@ -768,16 +779,31 @@ fn try_read_back(
     let packages = crate::emit::tests::model_input([document]).unwrap();
     let model = fsl_semantics::model::state::StateModel::new(
         ModelSelections::new(&selections, &[]),
-        types,
+        types
+            .checked_copy(&bounds, &storage)
+            .expect("a type environment copy"),
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
     )
     .expect("the selected packages re-admit");
-    let operations = model.operation_table(units).expect("the operations type");
-    let mut nodes = bare.probabilistic().expect("the nodes read");
+    let operations = model
+        .operation_table(units, &bounds, &storage)
+        .expect("the operations type");
+    let mut nodes = bare
+        .probabilistic(&bounds, &storage)
+        .expect("the nodes read");
     edit(&mut nodes);
-    fsl_semantics::check::package_probabilistic_model(&model, &operations, &nodes, Vec::new())
-        .map(|(model, _)| model)
+    fsl_semantics::check::package_probabilistic_model(
+        &model,
+        &operations,
+        &nodes,
+        Vec::new(),
+        &bounds,
+        &storage,
+    )
+    .map(|(model, _)| model)
 }
 
 /// The accessor-visible content of an operation, which is all of it but the
@@ -831,7 +857,10 @@ fn assert_reads_back_equal(
         );
         assert_eq!(found.position(), expected.position());
         assert_eq!(found.value_type(), expected.value_type());
-        assert_eq!(found.support(), expected.support());
+        assert_eq!(
+            format!("{:?}", found.support()),
+            format!("{:?}", expected.support())
+        );
     }
     for expected in checked.workloads() {
         let found = read
@@ -1054,6 +1083,7 @@ fn lineage_package_with_profiles(profiles: &str, declarations: &str) -> (Vec<u8>
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-1")]
 #[test]
 fn a_workload_over_two_types_with_a_shared_supertype_names_the_lineage_type() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (document, package) =
         lineage_package("workload Mixed on M { weight Base::op = 1; weight Leaf::step = 3; }");
     let [checked] = package.checked().probabilistic_model().workloads() else {
@@ -1067,7 +1097,8 @@ fn a_workload_over_two_types_with_a_shared_supertype_names_the_lineage_type() {
     let (_, read) = emit_and_read(&package, &document);
     let (admitted, _) = admitted_of(read);
     let model = crate::wire_id::structural_id(
-        &fsl_semantics::model::key::object_type_node_key(&leaf).expect("a node key"),
+        &fsl_semantics::model::key::object_type_node_key(&leaf, &bounds, &storage)
+            .expect("a node key"),
     );
     let reads = admitted.workloads(&model);
     let [workload] = &reads[..] else {
@@ -1671,3 +1702,13 @@ fn the_reader_refuses_a_workload_that_misnames_an_operation() {
 /// document.
 mod delay_reward;
 pub(super) use delay_reward::*;
+
+/// The canonical decimal text of an exact integer.
+fn integer_text(value: &filament_exact::Integer) -> String {
+    let (bounds, storage) = crate::emit::tests::execution();
+    value
+        .to_decimal_text(&bounds, &storage)
+        .expect("decimal text")
+        .as_str()
+        .to_owned()
+}

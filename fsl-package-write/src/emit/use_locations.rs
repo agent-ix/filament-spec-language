@@ -717,7 +717,7 @@ mod tests {
             ("pkg", "other"),
         ]
         .map(|(package, alias)| {
-            NodeKey::new(package, vec![PathSegment::Text(alias.into())], 0).unwrap()
+            crate::emit::tests::node_key(package, vec![PathSegment::Text(alias.into())], 0)
         });
         let mut order = SourceUseKeyOrder::new();
         let classes = keys
@@ -765,3 +765,6 @@ mod tests {
         );
     }
 }
+
+
+

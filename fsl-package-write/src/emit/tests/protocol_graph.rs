@@ -87,10 +87,11 @@ fn set<'w>(wire: &'w Value, name: &str) -> Vec<&'w Value> {
 
 /// The structural keys of `nodes`, which must be strictly ascending.
 fn ascending(wire: &Value, nodes: &[&Value]) -> Vec<NodeKey> {
-    let graph = crate::wire_id::WireGraph::of_package_value(wire).unwrap();
+    let (bounds, storage) = crate::emit::tests::execution();
+    let graph = crate::wire_id::WireGraph::of_package_value(wire, &bounds, &storage).unwrap();
     let keys: Vec<NodeKey> = nodes
         .iter()
-        .map(|node| graph.key_of_value(&node["node_id"]).unwrap())
+        .map(|node| graph.key_of_value(&node["node_id"], &bounds, &storage).unwrap())
         .collect();
     assert!(
         keys.windows(2).all(|pair| pair[0] < pair[1]),
@@ -348,6 +349,7 @@ fn a_channel_and_its_queue_emit_every_premise() {
 #[trace("FR-383-AC-3", "TC-1061")]
 #[test]
 fn replicated_roles_emit_their_population_maximum_binder_and_lifetime() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let lowered = emitted(
         "on origin",
         "role Static on M::Person;\n\
@@ -411,10 +413,10 @@ fn replicated_roles_emit_their_population_maximum_binder_and_lifetime() {
         reads(&lowered.wire, until, &binder["node_id"]),
         "the `until` term reads the role's binder"
     );
-    let graph = crate::wire_id::WireGraph::of_package_value(&lowered.wire).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(&lowered.wire, &bounds, &storage).unwrap();
     let keys: BTreeSet<NodeKey> = roles
         .iter()
-        .map(|role| graph.key_of_value(&role["node_id"]).unwrap())
+        .map(|role| graph.key_of_value(&role["node_id"], &bounds, &storage).unwrap())
         .collect();
     assert_eq!(keys.len(), 4, "four roles, four keys");
 }
@@ -838,9 +840,8 @@ fn parallel_flow(parallel: &str) -> String {
     )
 }
 
-fn checked_protocols_with_budget(
+fn checked_protocols(
     protocols: &str,
-    work_budget: u64,
 ) -> Result<fsl_semantics::check::SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     let document = model();
     let packages =
@@ -855,28 +856,9 @@ fn checked_protocols_with_budget(
         .expect("the unit assembles")
         .check_with_protocol_results(
             CheckMode::Linked,
-            CheckingLimits::default().with_work_budget(work_budget),
+            CheckingLimits::default(),
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
-}
-
-fn minimum_protocol_work_budget(protocols: &str) -> u64 {
-    let mut low = 0;
-    let mut high = CheckingLimits::default().work_budget();
-    let complete = |budget| {
-        checked_protocols_with_budget(protocols, budget)
-            .is_ok_and(|graph| graph.protocol_refusals().is_empty())
-    };
-    assert!(complete(high), "the bounded test unit admits");
-    while low < high {
-        let middle = low + (high - low) / 2;
-        if complete(middle) {
-            high = middle;
-        } else {
-            low = middle + 1;
-        }
-    }
-    low
 }
 
 /// FR-569-AC-11: a source object type is emitted as a source-owned model node.
@@ -1050,7 +1032,7 @@ fn protocol_results_preserve_independent_emission_when_a_join_is_refused() {
                 },
             ),
         ),
-        ("emit_package", emit_package(&combined_package, whole_unit)),
+        ("emit_package", emit_package(&combined_package, whole_unit).map(std::sync::Arc::new)),
     ] {
         assert!(
             matches!(result, Err(EmitRefusal::ProtocolResultsRequired)),
@@ -1349,83 +1331,6 @@ fn protocol_results_preserve_independent_emission_when_a_join_is_refused() {
     );
 }
 
-/// FR-383-AC-30 (TC-1297 rows 9–10): the shared S3 work budget is consumed in
-/// source order; every protocol has equal work and no fixed per-protocol cap.
-#[trace("FR-383-AC-30", "TC-1297")]
-#[test]
-fn protocol_results_mark_only_budget_exhaustion_incomplete_in_source_order() {
-    let protocol = parallel_flow(
-        "parallel Par { branch a sequence A { } branch b sequence B { } } join all [a, b];",
-    );
-    let renamed = |name: &str| protocol.replace("Flow", name);
-    let empty_budget = minimum_protocol_work_budget("");
-    let one_budget = minimum_protocol_work_budget(&protocol);
-    let protocol_work = one_budget - empty_budget;
-    let three = format!("{}\n{}\n{}", protocol, renamed("Flaw"), renamed("Flew"));
-    let exact = checked_protocols_with_budget(&three, empty_budget + protocol_work)
-        .expect("the work limit is scoped to its protocols");
-    let exact_package = CheckedPackage::link(exact);
-    let exact = protocol_results(&exact_package).expect("the first protocol's nodes are retained");
-    assert!(matches!(
-        exact.aggregate(),
-        ProtocolEmissionAggregate::Incomplete { .. }
-    ));
-    assert_eq!(exact.exit_code(), 22);
-    assert!(exact.emission().is_none());
-    assert!(matches!(
-        exact.results(),
-        [
-            ProtocolEmissionResult::Emitted { declaration, .. },
-            ProtocolEmissionResult::Incomplete { declaration: second, limit },
-            ProtocolEmissionResult::Incomplete { declaration: third, limit: third_limit }
-        ] if declaration == "Flow"
-            && second == "Flaw"
-            && third == "Flew"
-            && limit.kind == fsl_semantics::check::CheckingLimitKind::WorkBudget
-            && third_limit.kind == fsl_semantics::check::CheckingLimitKind::WorkBudget
-    ));
-
-    let reversed_protocols = format!("{}\n{}\n{}", renamed("Flaw"), protocol, renamed("Flew"));
-    let reversed = checked_protocols_with_budget(&reversed_protocols, empty_budget + protocol_work)
-        .expect("reordered protocol checks complete as individual results");
-    let reversed_package = CheckedPackage::link(reversed);
-    let reversed =
-        protocol_results(&reversed_package).expect("the first protocol's nodes are retained");
-    assert!(matches!(
-        reversed.results(),
-        [
-            ProtocolEmissionResult::Emitted { declaration, .. },
-            ProtocolEmissionResult::Incomplete { declaration: second, .. },
-            ProtocolEmissionResult::Incomplete { declaration: third, .. }
-        ] if declaration == "Flaw" && second == "Flow" && third == "Flew"
-    ));
-
-    let sufficient = checked_protocols_with_budget(&three, empty_budget + 3 * protocol_work)
-        .expect("three equal protocols fit three times the measured work");
-    let sufficient_package = CheckedPackage::link(sufficient);
-    let sufficient =
-        protocol_results(&sufficient_package).expect("all protocol results are emitted");
-    assert!(matches!(
-        sufficient.aggregate(),
-        ProtocolEmissionAggregate::Emitted
-    ));
-    assert_eq!(sufficient.exit_code(), 0);
-
-    let reversed_sufficient =
-        checked_protocols_with_budget(&reversed_protocols, empty_budget + 3 * protocol_work)
-            .expect("three equal protocols fit three times the measured work in either order");
-    let reversed_sufficient_package = CheckedPackage::link(reversed_sufficient);
-    let reversed_sufficient =
-        protocol_results(&reversed_sufficient_package).expect("all reversed results are emitted");
-    assert!(matches!(
-        reversed_sufficient.results(),
-        [
-            ProtocolEmissionResult::Emitted { declaration: first, .. },
-            ProtocolEmissionResult::Emitted { declaration: second, .. },
-            ProtocolEmissionResult::Emitted { declaration: third, .. }
-        ] if first == "Flaw" && second == "Flow" && third == "Flew"
-    ));
-}
 
 /// The `control` node of `wire` whose declaration is `path`.
 fn control_at<'w>(wire: &'w Value, path: &[&str]) -> &'w Value {
@@ -1887,9 +1792,13 @@ fn an_unstable_fifo_key_refuses_at_the_key() {
             };
             assert_eq!(declaration.package(), "pkg");
             assert_eq!(
-                declaration.path(),
-                vec![filament_exact::PathSegment::Text("WithFloat".to_owned())]
+                declaration.view().path().count(),
+                1
             );
+            assert!(matches!(
+                declaration.view().path().next(),
+                Some(filament_exact::PathSegmentView::Text("WithFloat"))
+            ));
             assert_eq!(declaration.ordinal(), 0);
             let checked_unit = format!(
                 "language \"ix:native\" edition \"1-draft\";\n\

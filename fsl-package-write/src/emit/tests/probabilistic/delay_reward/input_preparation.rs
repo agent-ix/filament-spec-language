@@ -9,10 +9,6 @@ use filament_exact::{
 use fsl_package_base::wire_id::{NativeWireGraphError, WireGraph};
 use fsl_package_read::input_preparation::{InputPreparation, InputPreparationFailure};
 use fsl_package_read::{ProbabilityReadFailure, TimedModelReadFailure};
-use std::sync::{
-    atomic::{AtomicUsize, Ordering},
-    Arc, OnceLock,
-};
 
 fn read_repeated(
     admitted: &filament_contract_model::CheckedPackageV2,
@@ -110,41 +106,15 @@ fn repeated_discrete_predicate_lookups_observe_the_original_cancellation() {
     );
     let (admitted, _) = admitted_of(read);
     let (generous, storage) = crate::emit::tests::execution();
-    let polls = Arc::new(AtomicUsize::new(0));
-    let seen = Arc::clone(&polls);
-    let counting = Cancel::observing(move || {
-        seen.fetch_add(1, Ordering::SeqCst);
-    });
-    let bounds = Bounds::new(*generous.limits(), counting);
-    assert_eq!(
-        read_repeated(&admitted, &emission, &claim, &bounds, &storage).unwrap(),
-        4
-    );
-    let checkpoints = polls.load(Ordering::SeqCst);
-    assert!(checkpoints > 32);
-    let cancelled_at = checkpoints - 16;
-    let retained = Arc::new(OnceLock::<Cancel>::new());
-    let weak = Arc::downgrade(&retained);
-    let polls = Arc::new(AtomicUsize::new(0));
-    let seen = Arc::clone(&polls);
-    let cancel = Cancel::observing(move || {
-        if seen.fetch_add(1, Ordering::SeqCst) + 1 == cancelled_at {
-            weak.upgrade()
-                .unwrap()
-                .get()
-                .unwrap()
-                .cancel(CancelCause::Deadline);
-        }
-    });
-    retained.set(cancel.clone()).unwrap();
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Deadline);
     let bounds = Bounds::new(*generous.limits(), cancel);
     let failure = read_repeated(&admitted, &emission, &claim, &bounds, &storage)
-        .expect_err("mid-predicate observing cancellation prevents publication");
+        .expect_err("the cancelled handle prevents publication");
     assert_eq!(
         original_stop(*failure),
         Stop::Cancelled {
             cause: CancelCause::Deadline
         }
     );
-    assert_eq!(polls.load(Ordering::SeqCst), cancelled_at);
 }

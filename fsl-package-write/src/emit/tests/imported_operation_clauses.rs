@@ -92,7 +92,10 @@ fn assert_imported_use_oracle(
             return Err(format!("{name}: missing exact whole-body root region"));
         }
         let mut seen = std::collections::BTreeSet::new();
-        let mut cursor = admitted.use_locations(&root, 1_000_000).unwrap();
+        let mut cursor_budget = filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let mut cursor = admitted
+            .use_locations_with_budget(&root, &mut cursor_budget)
+            .unwrap();
         while let Some(visit) = cursor.next_location().unwrap() {
             let path = visit
                 .path
@@ -107,7 +110,8 @@ fn assert_imported_use_oracle(
             };
             let region = &visit.row.region;
             if region.source.authority.as_ref() != fixture::PACKAGE
-                || region.source.identity.as_ref() != fixture::id(&format!("Counter/{name}")).as_str()
+                || region.source.identity.as_ref()
+                    != fixture::id(&format!("Counter/{name}")).as_str()
                 || (region.start, region.end) != *wanted
             {
                 return Err(format!("{name} {path:?}: {region:?}, expected {wanted:?}"));
@@ -180,6 +184,7 @@ fn declarations_from(
     capture: bool,
     named: Option<&str>,
 ) -> (PackageDeclarations, Vec<u8>) {
+    let (bounds, storage) = crate::emit::tests::execution();
     let document = wire_bytes(&document).unwrap();
     let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let mut text = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nmodel M = {:?};\nfunction marker using v(): Boolean pure {{ true }}", fixture::PACKAGE);
@@ -204,6 +209,8 @@ fn declarations_from(
         &unit.selections().models,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
     )
     .unwrap();
     let models = if capture {
@@ -233,7 +240,16 @@ fn declarations_from(
         models
     };
     (
-        PackageDeclarations::assemble(source, "pkg".into(), unit, models, Vec::new()).unwrap(),
+        PackageDeclarations::assemble(
+            source,
+            "pkg".into(),
+            unit,
+            models,
+            Vec::new(),
+            &bounds,
+            &storage,
+        )
+        .unwrap(),
         document,
     )
 }
@@ -555,6 +571,7 @@ fn imported_operation_clauses_check_refusals_use_genuine_clause_text_coordinates
 #[test]
 #[trace("FR-105-AC-21")]
 fn imported_operation_clauses_refuse_unavailable_source_capture() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (valid, valid_document) = declarations(true, false);
     let valid = valid
         .check(
@@ -595,7 +612,8 @@ fn imported_operation_clauses_refuse_unavailable_source_capture() {
             )
             .unwrap();
         let imported_occurrences = graph
-            .occurrences()
+            .occurrences(&bounds, &storage)
+            .expect("an uncancelled occurrence walk")
             .filter(|(_, _, location)| {
                 matches!(
                     location.origin,
@@ -779,14 +797,20 @@ fn assert_imported_projection(
             &mut budget,
         )
         .unwrap();
-    let world = bare.world().unwrap();
+    let (bounds, storage) = crate::emit::tests::execution();
+    let world = bare.world(&bounds, &storage).unwrap();
     let selections = crate::AnalysisView::model_selections(&bare);
     let packages = crate::emit::tests::model_input([document]).unwrap();
     let model = fsl_semantics::model::state::StateModel::new(
         ModelSelections::new(&selections, &[]),
-        world.types(),
+        world
+            .types()
+            .checked_copy(&bounds, &storage)
+            .expect("a type environment copy"),
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
     )
     .unwrap();
     let graph = admitted.resolved_graph();
@@ -795,7 +819,7 @@ fn assert_imported_projection(
         .iter()
         .map(|node| node.node_id.clone())
         .collect::<Vec<_>>();
-    let keys = WireGraph::with_operand_rows(&ids, &graph.operand_rows).unwrap();
+    let keys = WireGraph::with_operand_rows(&ids, &graph.operand_rows, &bounds, &storage).unwrap();
     let read = |bounds: &filament_exact::Bounds, storage: &filament_exact::StorageBudget| {
         let mut preparation = InputPreparation::new(
             bounds,
@@ -840,7 +864,7 @@ fn assert_imported_projection(
             }
         );
         let region = projection
-            .source_at_location(&bare, location)
+            .source_at_location(&bare, location, &bounds, &storage)
             .unwrap()
             .unwrap();
         assert_eq!(

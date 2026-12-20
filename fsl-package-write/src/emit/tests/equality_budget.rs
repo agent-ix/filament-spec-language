@@ -3,11 +3,8 @@
 
 use super::*;
 use crate::equality_file::EqualityDecisionFailure;
-use crate::reader_protocol_projection::{admit_equality_decisions, ProjectionSource};
 use crate::{BarePackage, BareSupply, ReadEqualityRows};
-use filament_contract_model::{
-    AdmittedEqualityReadErrorCode as Code, NativeJoinBudget,
-};
+use filament_contract_model::{AdmittedEqualityReadErrorCode as Code, NativeJoinBudget};
 fn emission() -> Emission {
     converted_equality::emitted(
         "function same using v(a: Text[0, 8; nfc], b: Text[0, 8; nfc]): Boolean pure { a = b }",
@@ -17,6 +14,7 @@ fn emission() -> Emission {
 #[trace("TC-1331", "FR-531-AC-28")]
 #[test]
 fn producer_and_bytes_equality_share_the_decision_and_refuse_without_storage() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let emission = emission();
     let Read::Verified { admitted, .. } = read_back(&emission) else {
         panic!("native reader admits")
@@ -31,9 +29,9 @@ fn producer_and_bytes_equality_share_the_decision_and_refuse_without_storage() {
     )
     .expect("budgeted witness");
     let bytes = witness
-        .to_bytes(&admitted)
+        .to_bytes(&admitted, &bounds, &storage)
         .expect("authentic equality bytes");
-    let read = ReadEqualityRows::read(&bytes, &admitted).expect("bytes read");
+    let read = ReadEqualityRows::read(&bytes, &admitted, &bounds, &storage).expect("bytes read");
     let expected = crate::emit::equality_reader::admitted_equality(
         &emission,
         &admitted,
@@ -70,12 +68,13 @@ fn producer_and_bytes_equality_share_the_decision_and_refuse_without_storage() {
     ) else {
         panic!("no storage is the original native exhaustion")
     };
-    assert_eq!(native.code, Code::StorageLimit);
+    assert_eq!(native.code, Code::Stopped);
 }
 
 #[trace("TC-1331", "FR-531-AC-28")]
 #[test]
 fn bare_admission_retains_equality_and_refuses_without_storage() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let emission = emission();
     let Read::Verified { admitted, .. } = read_back(&emission) else {
         panic!("native reader admits")
@@ -92,8 +91,11 @@ fn bare_admission_retains_equality_and_refuses_without_storage() {
         &mut NativeJoinBudget::new(1_000_000, 1_000_000),
     )
     .expect("budgeted witness");
-    let bytes = witness.to_bytes(&admitted).expect("owner bytes");
-    let equality = ReadEqualityRows::read(&bytes, &admitted).expect("read owner bytes");
+    let bytes = witness
+        .to_bytes(&admitted, &bounds, &storage)
+        .expect("owner bytes");
+    let equality =
+        ReadEqualityRows::read(&bytes, &admitted, &bounds, &storage).expect("read owner bytes");
     let supply = BareSupply {
         identities: &identities,
         equality: Some(&equality),
@@ -118,7 +120,8 @@ fn bare_admission_retains_equality_and_refuses_without_storage() {
         equality.source_units().is_empty(),
         "no source-unit join in this fixture"
     );
-    bare.world().expect("world uses admitted projections");
+    bare.world(&bounds, &storage)
+        .expect("world uses admitted projections");
     let error = BarePackage::new(&admitted)
         .with_supply(supply, &mut crate::emit::tests::no_storage())
         .expect_err("no storage admits no package");
@@ -137,7 +140,7 @@ fn source_evaluation_view_admits_the_equality_row() {
     let package = CheckedPackage::link(converted_equality::checked_graph(
         "function same using v(a: Text[0, 8; nfc], b: Text[0, 8; nfc]): Boolean pure { a = b }",
     ));
-    let emission = emit(&package);
+    let emission = std::sync::Arc::new(emit(&package));
     let domains = fsl_semantics::model::intake::ModelPackageInput::new();
     let read = crate::read_evaluation_emission(
         &package,

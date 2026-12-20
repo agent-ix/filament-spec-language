@@ -155,10 +155,11 @@ fn assert_self(wire: &Value, reference: &Value) {
 /// The emitted package's timed aggregates are in FSpec FR-322's declared
 /// order.
 fn assert_declared_order((nodes, source_map): &TypedGraph) {
-    assert_eq!(
-        crate::emit::timed_order::first_out_of_order(nodes, source_map),
+    let (bounds, storage) = crate::emit::tests::execution();
+    assert!(matches!(
+        crate::emit::timed_order::first_out_of_order(nodes, source_map, &bounds, &storage),
         Ok(None)
-    );
+    ));
 }
 
 /// FR-230-AC-54, FSpec FR-322-AC-261, FR-322-AC-263 and
@@ -656,6 +657,7 @@ fn place_of<'w>(wire: &'w Value, name: &str) -> &'w Value {
 #[trace("FSpec-FR-322-AC-155", "FSpec-FR-322-AC-261")]
 #[test]
 fn a_presence_reads_the_place_template_at_its_owner() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (unit, wire, typed) = emitted_with_graph(
         &presence_document(),
         "pre Armed using v on Config::ConfigVersion::attemptUpdate { \
@@ -666,10 +668,14 @@ fn a_presence_reads_the_place_template_at_its_owner() {
     );
     let places = timed(&wire, "clock_place");
     assert_eq!(places.len(), 2);
-    let graph = crate::wire_id::WireGraph::of_package_value(&wire).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(&wire, &bounds, &storage).unwrap();
     for place in &places {
         // The held timed graph is the emitter's, in structural ids.
-        let id = crate::emit::checked_node_id_of(&graph.key_of_value(&place["node_id"]).unwrap());
+        let id = crate::emit::checked_node_id_of(
+            &graph
+                .key_of_value(&place["node_id"], &bounds, &storage)
+                .unwrap(),
+        );
         let node = typed
             .0
             .iter()
@@ -680,6 +686,8 @@ fn a_presence_reads_the_place_template_at_its_owner() {
                 &StructuralIds::default(),
                 &mut crate::wire_id::StructuralKeys::default(),
                 node,
+                &bounds,
+                &storage
             )
             .expect("a key"),
             node.node_id,
@@ -754,6 +762,7 @@ fn a_presence_reads_the_place_template_at_its_owner() {
 #[trace("TC-685", "FR-230-AC-55", "FSpec-FR-322-AC-295", "FSpec-FR-415-AC-24")]
 #[test]
 fn quantified_clock_guards_emit_ordered_slot_binders() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use fsl_foundation::node_wire::node_key_from_json;
     use fsl_semantics::check::builtin_integer_type_key;
 
@@ -771,7 +780,7 @@ fn quantified_clock_guards_emit_ordered_slot_binders() {
             .expect("guard parts");
         assert!(!parts.is_empty(), "the collection sizes have branches");
         let mut saw_empty = false;
-        let integer = builtin_integer_type_key("pkg").unwrap();
+        let integer = builtin_integer_type_key("pkg", &bounds, &storage).unwrap();
 
         for part in parts {
             let members = part["members"].as_array().expect("part members");
@@ -851,7 +860,7 @@ fn quantified_clock_guards_emit_ordered_slot_binders() {
                 let binder = target(&wire, binder_reference);
                 assert_eq!(binder["semantic_form"], "parameter");
                 assert_eq!(
-                    node_key_from_json(&binder["semantic_type"]).unwrap(),
+                    node_key_from_json(&binder["semantic_type"], &bounds, &storage).unwrap(),
                     integer
                 );
                 let slots = &member(&constraint["body"], "slots")["members"];
@@ -1062,6 +1071,7 @@ fn timer_document() -> Vec<u8> {
 #[trace("TC-685", "FR-230-AC-54", "FSpec-FR-322-AC-261", "FSpec-FR-322-AC-264")]
 #[test]
 fn a_reset_by_selection_binds_its_slot() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (unit, wire, graph) = emitted_with_graph(
         &timer_document(),
         "post R using v on Config::ConfigVersion::attemptUpdate { \
@@ -1087,9 +1097,10 @@ fn a_reset_by_selection_binds_its_slot() {
     let binder = target(&wire, binder);
     assert_eq!(binder["semantic_form"], "parameter");
     assert_eq!(literal(&binder["body"], "name"), "e");
-    let integer = fsl_semantics::check::builtin_integer_type_key("pkg").unwrap();
+    let integer = fsl_semantics::check::builtin_integer_type_key("pkg", &bounds, &storage).unwrap();
     assert_eq!(
-        fsl_foundation::node_wire::node_key_from_json(&binder["semantic_type"]).unwrap(),
+        fsl_foundation::node_wire::node_key_from_json(&binder["semantic_type"], &bounds, &storage)
+            .unwrap(),
         integer
     );
     assert_true(&wire, target(&wire, member(&reset["body"], "condition")));
@@ -1223,29 +1234,51 @@ fn clock_map_document(base: &[u8], key_type: &str) -> Vec<u8> {
 fn clock_map_slots_admit_unary_size() {
     let document = slot_presence_map_document();
     for size in ["size(self.q)", "size<Cardinality>(self.q)"] {
-        let (_, checked) = checked(&document, &format!(
-            "type Cardinality = Int[0, 2];\n\
+        let (_, checked) = checked(
+            &document,
+            &format!(
+                "type Cardinality = Int[0, 2];\n\
              pre Count using v on Config::ConfigVersion::attemptUpdate {{ {size} = 1 }}\n"
-        ));
-        let emission = emit_checked(&CheckedPackage::link(checked.expect("unary map size checks")))
-            .expect("map size emits");
+            ),
+        );
+        let emission = emit_checked(&CheckedPackage::link(
+            checked.expect("unary map size checks"),
+        ))
+        .expect("map size emits");
         let wire = wire(&emission);
-        let application = nodes(&wire).iter().find(|node| {
-            node["body"]["operation"]["identity"] == "filament.op.collection.size"
-        }).expect("ordinary collection size");
-        let [operand] = application["body"]["arguments"].as_array().unwrap().as_slice() else {
+        let application = nodes(&wire)
+            .iter()
+            .find(|node| node["body"]["operation"]["identity"] == "filament.op.collection.size")
+            .expect("ordinary collection size");
+        let [operand] = application["body"]["arguments"]
+            .as_array()
+            .unwrap()
+            .as_slice()
+        else {
             panic!("unary size");
         };
         let slots = target(&wire, operand);
-        assert_eq!(slots["body"]["operation"]["identity"], "filament.op.option.slots");
+        assert_eq!(
+            slots["body"]["operation"]["identity"],
+            "filament.op.option.slots"
+        );
         let result_type = &application["body"]["result_type"];
-        assert_eq!(application["body"]["operation"]["member"]["kind"], "type_argument");
-        assert_eq!(&application["body"]["operation"]["member"]["declaration"], result_type);
+        assert_eq!(
+            application["body"]["operation"]["member"]["kind"],
+            "type_argument"
+        );
+        assert_eq!(
+            &application["body"]["operation"]["member"]["declaration"],
+            result_type
+        );
         if size.starts_with("size<") {
-            let narrowing = nodes(&wire).iter().find(|node| {
-                node["body"]["operation"]["identity"] == "filament.op.numeric.narrow"
-                    && node["body"]["arguments"][0]["target"] == application["node_id"]
-            }).expect("the explicit Integer range converts the size result");
+            let narrowing = nodes(&wire)
+                .iter()
+                .find(|node| {
+                    node["body"]["operation"]["identity"] == "filament.op.numeric.narrow"
+                        && node["body"]["arguments"][0]["target"] == application["node_id"]
+                })
+                .expect("the explicit Integer range converts the size result");
             assert_ne!(&narrowing["body"]["result_type"], result_type);
         }
         read_presence_package(&document, emission.package().bytes(), &wire).unwrap();
@@ -1255,6 +1288,7 @@ fn clock_map_slots_admit_unary_size() {
 #[test]
 #[trace("FR-230-AC-79", "FSpec-FR-154-AC-48", "FSpec-FR-772-AC-4")]
 fn clock_map_bytes_slots_are_written_and_strictly_read() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use fsl_package_read::{CheckedConstraintTarget, ClockPathStep};
 
     let document = clock_map_document(&timer_document(), "Bytes");
@@ -1269,7 +1303,8 @@ fn clock_map_bytes_slots_are_written_and_strictly_read() {
     let wire = wire(&emission);
     let admitted = read_presence_package(&document, emission.package().bytes(), &wire)
         .expect("the emitted path strictly admits");
-    let models = fsl_package_read::TimedModelNodes::from_admitted(&admitted).unwrap();
+    let models =
+        fsl_package_read::TimedModelNodes::from_admitted(&admitted, &bounds, &storage).unwrap();
     let [model] = models.as_slice() else {
         panic!("one timed model");
     };
@@ -1281,10 +1316,13 @@ fn clock_map_bytes_slots_are_written_and_strictly_read() {
             matches!(place.path.first(), Some(ClockPathStep::Field(name)) if name == "q")
         })
         .expect("the declared q map");
-    let [
-        ClockPathStep::Field(_),
-        ClockPathStep::Slot { collection, selector, minimum, maximum },
-    ] = place.path.as_slice() else {
+    let [ClockPathStep::Field(_), ClockPathStep::Slot {
+        collection,
+        selector,
+        minimum,
+        maximum,
+    }] = place.path.as_slice()
+    else {
         panic!("one symbolic map slot");
     };
     assert_eq!(collection, "map");
@@ -1323,7 +1361,8 @@ fn clock_map_bytes_slots_are_written_and_strictly_read() {
     );
     let with_selector = |candidate: &CheckedNodeId| {
         let mut altered = models.clone();
-        let ClockPathStep::Slot { selector, .. } = &mut altered[0].clock_places[place_index].path[1]
+        let ClockPathStep::Slot { selector, .. } =
+            &mut altered[0].clock_places[place_index].path[1]
         else {
             panic!("the map slot");
         };
@@ -1432,6 +1471,7 @@ fn a_reset_selected_by_presence_conditions_on_its_presence_read() {
 #[trace("TC-685", "FR-230-AC-50", "FSpec-FR-322-AC-267")]
 #[test]
 fn a_postcondition_presence_requirement_is_a_presence_read_with_no_clause_node() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (_, wire, graph) = emitted_with_graph(
         &dropping_document(),
         "post P using v on Config::ConfigVersion::attemptUpdate { present(self.v) }\n",
@@ -1448,11 +1488,23 @@ fn a_postcondition_presence_requirement_is_a_presence_read_with_no_clause_node()
     let (_, without) = emitted(&dropping_document(), "");
     // Two packages: their reads compare structurally (FR-322).
     let reads = |wire: &Value| -> Vec<(Value, Value)> {
-        let graph = crate::wire_id::WireGraph::of_package_value(wire).unwrap();
+        let graph = crate::wire_id::WireGraph::of_package_value(wire, &bounds, &storage).unwrap();
         nodes(wire)
             .iter()
             .filter(|node| node["semantic_form"] == "presence_read")
-            .map(|node| (graph.structural_value(node).unwrap(), node.clone()))
+            .map(|node| {
+                (
+                    graph
+                        .structural_value_accounted(
+                            node,
+                            &filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX),
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &filament_exact::Cancel::new(),
+                        )
+                        .unwrap(),
+                    node.clone(),
+                )
+            })
             .collect()
     };
     let before: Vec<Value> = reads(&without).into_iter().map(|(key, _)| key).collect();
@@ -1758,8 +1810,10 @@ fn selected_clock_guards_keep_each_slot_presence_proof() {
         ),
     ] {
         let (unit, checked) = checked(&document, &pre(body));
-        let emission = emit_checked(&CheckedPackage::link(checked.expect("slot presence is proved")))
-            .expect("the guard emits");
+        let emission = emit_checked(&CheckedPackage::link(
+            checked.expect("slot presence is proved"),
+        ))
+        .expect("the guard emits");
         let wire = wire(&emission);
         let [guard] = timed(&wire, "clock_guard")[..] else {
             panic!("one guard");
@@ -1799,8 +1853,10 @@ fn selected_clock_guards_keep_each_slot_presence_proof() {
         &document,
         "time invariant B when { size(self.ts) >= 1 } { self.ts[0].x <= 9 ms }",
     );
-    let emission = emit_checked(&CheckedPackage::link(invariant.expect("slot zero is proved")))
-        .expect("the invariant emits");
+    let emission = emit_checked(&CheckedPackage::link(
+        invariant.expect("slot zero is proved"),
+    ))
+    .expect("the invariant emits");
     let wire = wire(&emission);
     let [invariant] = timed(&wire, "time_invariant")[..] else {
         panic!("one invariant");
@@ -1833,7 +1889,10 @@ fn selected_clock_guards_keep_each_slot_presence_proof() {
     for (body, at) in [
         (pre("self.ts[0].x >= 1 ms"), "0"),
         (pre("size(self.ts) >= 1 and self.ts[0].ys[1] >= 1 ms"), "1"),
-        ("time invariant B when { true } { self.ts[0].x <= 9 ms }".to_owned(), "0"),
+        (
+            "time invariant B when { true } { self.ts[0].x <= 9 ms }".to_owned(),
+            "0",
+        ),
     ] {
         let (unit, result) = checked(&document, &body);
         let refusals = result.expect_err("an unproved selector refuses");
@@ -1904,6 +1963,7 @@ fn point_bound_emission(
     body: &str,
     points: &[(&str, ExecutionPointKind)],
 ) -> (crate::emit::Emission, Value) {
+    let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use filament_contract_model::{AnchorName, ExecutionPoint};
     let packages = crate::emit::tests::model_input([document]).unwrap();
@@ -1922,6 +1982,8 @@ fn point_bound_emission(
         &built.selections().models,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
     )
     .expect("intake admits the package");
     let operation = || AnchorName::new("attemptUpdate").unwrap().into();
@@ -1950,7 +2012,8 @@ fn point_bound_emission(
         Vec::new(),
         Default::default(),
         fsl_semantics::check::AssemblyRun {
-            cancel: &filament_exact::Cancel::new(),
+            bounds: &crate::emit::tests::execution().0,
+            storage: &crate::emit::tests::execution().1,
             execution_points,
         },
     )
@@ -2399,6 +2462,7 @@ fn a_presence_quantifier_is_emitted_over_its_slot_domain() {
 #[trace("FSpec-TC-1862", "FSpec-FR-772-AC-2", "FSpec-FR-772-AC-5")]
 #[test]
 fn a_malformed_slot_domain_is_refused_at_its_locus() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let document = slot_presence_document();
     let body = "pre HasElement using v on Config::ConfigVersion::attemptUpdate { \
                 self.x >= 1 ms and size(self.q) >= 1 and forall(e in self.q: present(e)) }\n";
@@ -2451,7 +2515,8 @@ fn a_malformed_slot_domain_is_refused_at_its_locus() {
             .expect("arguments")
             .clone()
     };
-    let graph = crate::wire_id::WireGraph::of_package_value(&base).expect("admitted graph");
+    let graph = crate::wire_id::WireGraph::of_package_value(&base, &bounds, &storage)
+        .expect("admitted graph");
     // The arguments and the `dependencies` that name them, in graph order:
     // the one defect of each case is the one the reader refuses.
     let set_arguments = |wire: &mut Value, node: usize, values: Vec<Value>| {
@@ -2459,7 +2524,11 @@ fn a_malformed_slot_domain_is_refused_at_its_locus() {
             .iter()
             .filter_map(|value| value.get("target").cloned())
             .collect();
-        dependencies.sort_by_key(|id| graph.key_of_value(id).expect("known operand"));
+        dependencies.sort_by_key(|id| {
+            graph
+                .key_of_value(id, &bounds, &storage)
+                .expect("known operand")
+        });
         dependencies.dedup();
         wire["semantic_graph"]["nodes"][node]["dependencies"] = Value::Array(dependencies);
         wire["semantic_graph"]["nodes"][node]["body"]["arguments"] = Value::Array(values);
@@ -2670,9 +2739,13 @@ fn a_clock_reference_claim_retains_its_original_contract_after_timed_rekey() {
     )
     .unwrap_or_else(|refusal| panic!("the entire original emission strictly admits: {refusal:?}"));
     assert!(read.emission().omitted().is_empty());
-    let wire_graph =
-        crate::wire_id::WireGraph::read_package_bytes(read.emission().package().bytes())
-            .expect("the actual emitted identity graph");
+    let wire_graph = crate::wire_id::WireGraph::read_package_bytes_accounted(
+        read.emission().package().bytes(),
+        &filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("the actual emitted identity graph");
     let named = read
         .admitted()
         .claim_names()
@@ -2692,6 +2765,7 @@ fn a_clock_reference_claim_retains_its_original_contract_after_timed_rekey() {
         .expect("the named declaration is actually emitted");
     assert_eq!(claim_node.node_tag.as_ref(), "state");
     assert_eq!(claim_node.semantic_form.as_ref(), "state_clause");
+    let (bounds, storage) = crate::emit::tests::execution();
     let records = read
         .admitted()
         .requirement_items()
@@ -2710,21 +2784,23 @@ fn a_clock_reference_claim_retains_its_original_contract_after_timed_rekey() {
     assert_eq!(row.occurrence, original_occurrence);
     assert_eq!(record.invariant, invariant);
     assert_eq!(
-        wire_graph.key(&record.result_bound).unwrap(),
+        wire_graph
+            .key(&record.result_bound, &bounds, &storage)
+            .unwrap(),
         original_bound
     );
     assert_eq!(
         record
             .operation
             .as_ref()
-            .map(|node| wire_graph.key(node).unwrap()),
+            .map(|node| wire_graph.key(node, &bounds, &storage).unwrap()),
         references.operation
     );
     assert_eq!(
         record
             .model_objects
             .iter()
-            .map(|node| wire_graph.key(node).unwrap())
+            .map(|node| wire_graph.key(node, &bounds, &storage).unwrap())
             .collect::<Vec<_>>(),
         references.model_objects
     );
@@ -2733,7 +2809,9 @@ fn a_clock_reference_claim_retains_its_original_contract_after_timed_rekey() {
             .populations
             .iter()
             .map(|population| (
-                wire_graph.key(&population.member_type).unwrap(),
+                wire_graph
+                    .key(&population.member_type, &bounds, &storage)
+                    .unwrap(),
                 population.ordinal,
                 population.maximum,
             ))

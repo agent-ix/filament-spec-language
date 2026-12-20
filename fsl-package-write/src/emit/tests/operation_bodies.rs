@@ -109,10 +109,11 @@ fn compile_in_mode(
     declarations: &str,
     aliases: &[&str],
 ) -> Result<Emission, Vec<SemanticCheckRefusal>> {
+    let (bounds, storage) = crate::emit::tests::execution();
     let packages = crate::emit::tests::model_input([document]).unwrap();
     let mut assembled = assemble_with_models(unit(declarations, aliases).as_bytes(), &packages)
         .expect("the unit assembles");
-    let pending = assembled.link_dispatch(Default::default())?;
+    let pending = assembled.link_dispatch(Default::default(), &bounds, &storage)?;
     let graph = assembled
         .check(
             mode,
@@ -513,6 +514,7 @@ fn under_kernel_an_operation_body_clause_records_kernel() {
 #[trace("TC-2662", "FR-952-AC-1")]
 #[test]
 fn under_kernel_a_precondition_clause_function_is_linked_and_a_body_is_kernel() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let document = package(base_operations(), &[]);
     let declarations = format!(
         "body sizeA using v on Config::ConfigVersion::size() {{ 41 }}\n\
@@ -522,7 +524,9 @@ fn under_kernel_a_precondition_clause_function_is_linked_and_a_body_is_kernel() 
     let mut assembled =
         assemble_with_models(unit(&declarations, &["Config"]).as_bytes(), &packages)
             .expect("the unit assembles");
-    let pending = assembled.link_dispatch(Default::default()).expect("links");
+    let pending = assembled
+        .link_dispatch(Default::default(), &bounds, &storage)
+        .expect("links");
     let graph = assembled
         .check(
             CheckMode::Kernel,
@@ -879,6 +883,7 @@ fn a_changed_reward_expression_changes_the_reward_and_keeps_the_function_id() {
 #[trace("FR-096-AC-1", "FR-302-AC-7", "FR-576-AC-1", "FR-576-AC-2")]
 #[test]
 fn repeated_local_body_labels_keep_their_original_units_across_both_append_routes() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let document = package(base_operations(), &[]);
     let first = unit(
         &format!("body Shared using v on Config::ConfigVersion::size() {{ 41 }}\n{CALLED}"),
@@ -900,7 +905,7 @@ fn repeated_local_body_labels_keep_their_original_units_across_both_append_route
         }
         let mut declarations = assemble_units_with_models(&sources, "clauses.native", &inputs);
         let pending = declarations
-            .link_dispatch(Default::default())
+            .link_dispatch(Default::default(), &bounds, &storage)
             .expect("both exact operations link");
         let graph = declarations
             .check(

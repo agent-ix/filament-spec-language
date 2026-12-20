@@ -43,6 +43,7 @@ const DELAYS: [(&str, &str); 4] = [
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-2")]
 #[test]
 pub(super) fn delay_round_trips() {
+    let (bounds, storage) = crate::emit::tests::execution();
     for (family, written) in DELAYS {
         let (document, package) =
             delay_package(&format!("delay ConfigVersion::attemptUpdate ~ {written};"));
@@ -102,7 +103,9 @@ pub(super) fn delay_round_trips() {
             (region.start(), region.end())
         );
         let bare = crate::BarePackage::new(&admitted);
-        let read = bare.probabilistic().expect("the nodes read");
+        let read = bare
+            .probabilistic(&bounds, &storage)
+            .expect("the nodes read");
         let [delay] = &read.delays[..] else {
             panic!("{family}: one delay read");
         };
@@ -142,7 +145,7 @@ pub(super) fn a_delay_reads_back_as_the_s3_record() {
         let (document, package) =
             delay_package(&format!("delay ConfigVersion::attemptUpdate ~ {written};"));
         let unit = package.checker_record().time_sources()[0].unit_node.clone();
-        let units = BTreeMap::from([("ms".to_owned(), filament_exact::UnitId::declared(unit))]);
+        let units = BTreeMap::from([("ms".to_owned(), filament_exact::UnitId::Declared(unit))]);
         assert_reads_back_equal(&package, &document, &units);
     }
 }
@@ -179,12 +182,14 @@ pub(super) fn changing_a_delay_parameter_changes_the_node_identity() {
 pub(super) fn a_package_delay_that_breaks_fr_253_is_refused_on_read_back() {
     use fsl_semantics::check::{DelayFault, PackageDelayFamily, PackageProbabilisticRefusal};
     let rational = |numerator: i64, denominator: i64| {
-        filament_exact::Rational::new(numerator.into(), denominator.into()).expect("a rational")
+        let (b, s) = crate::emit::tests::execution();
+        filament_exact::Rational::from_parts(&numerator.into(), &denominator.into(), &b, &s)
+            .expect("a rational")
     };
     let (document, package) =
         delay_package("delay ConfigVersion::attemptUpdate ~ uniform[1 ms, 4 ms];");
     let unit = package.checker_record().time_sources()[0].unit_node.clone();
-    let units = BTreeMap::from([("ms".to_owned(), filament_exact::UnitId::declared(unit))]);
+    let units = BTreeMap::from([("ms".to_owned(), filament_exact::UnitId::Declared(unit))]);
     for (family, fault) in [
         (
             PackageDelayFamily::UniformInterval {
@@ -222,8 +227,9 @@ pub(super) fn a_package_delay_that_breaks_fr_253_is_refused_on_read_back() {
             DelayFault::NonPositiveWeight,
         ),
     ] {
+        let shown = format!("{family:?}");
         let refusal = try_read_back(&package, &document, &units, |nodes| {
-            nodes.delays[0].family = family.clone();
+            nodes.delays[0].family = family;
         })
         .expect_err("the delay is refused");
         assert_eq!(
@@ -232,7 +238,7 @@ pub(super) fn a_package_delay_that_breaks_fr_253_is_refused_on_read_back() {
                 operation: "attemptUpdate".to_owned(),
                 fault,
             },
-            "{family:?}"
+            "{shown}"
         );
     }
 }
@@ -285,6 +291,7 @@ pub(super) fn a_delay_beside_a_second_object_type_is_refused_at_the_time_source(
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-2")]
 #[test]
 pub(super) fn the_delay_unit_is_that_of_the_dense_source_of_the_declaring_nodes_root() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (_, package) = delay_package("delay ConfigVersion::attemptUpdate ~ uniform;");
     let (_, (nodes, _)) = emit_checked_with_typed_graph(&package);
     let [delay] = package.checked().probabilistic_model().delays() else {
@@ -293,11 +300,15 @@ pub(super) fn the_delay_unit_is_that_of_the_dense_source_of_the_declaring_nodes_
     let declaring = crate::wire_id::structural_id(
         &fsl_semantics::model::key::object_type_node_key(
             delay.operation().declaring_key().unwrap(),
+            &bounds,
+            &storage,
         )
         .expect("the declaring type has a node key"),
     );
-    let unit = super::super::super::probabilistic::dense_unit(&nodes, &declaring)
-        .expect("the root of the declaring node has a dense source");
+    let unit =
+        super::super::super::probabilistic::dense_unit(&nodes, &declaring, &bounds, &storage)
+            .expect("the root of the declaring node has a dense source")
+            .expect("the root has a unit");
     let source = package.checker_record().time_sources()[0].unit_node.clone();
     assert_eq!(
         unit,
@@ -305,8 +316,8 @@ pub(super) fn the_delay_unit_is_that_of_the_dense_source_of_the_declaring_nodes_
         "the unit is the source's"
     );
     assert_eq!(
-        super::super::super::probabilistic::dense_unit(&nodes, &unit),
-        None,
+        super::super::super::probabilistic::dense_unit(&nodes, &unit, &bounds, &storage),
+        Ok(None),
         "a node that roots no timed model has no unit"
     );
 }
@@ -429,6 +440,7 @@ pub(super) fn a_reward_is_emitted_with_its_clause_function() {
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-1")]
 #[test]
 pub(super) fn reward_round_trips() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (document, package) =
         reward_over_parameter("reward cost on ConfigVersion::attemptUpdate = n + 1;");
     let [checked] = package.checked().probabilistic_model().rewards() else {
@@ -439,6 +451,8 @@ pub(super) fn reward_round_trips() {
     let declaring = crate::wire_id::structural_id(
         &fsl_semantics::model::key::object_type_node_key(
             checked.operation().declaring_key().unwrap(),
+            &bounds,
+            &storage,
         )
         .expect("the declaring type has a node key"),
     );
@@ -970,10 +984,10 @@ pub(super) fn projected_bounded_claim(
         )
         .unwrap();
     {
-        let caller_cancel = filament_exact::Cancel::new();
+        let (bounds, storage) = crate::emit::tests::execution();
         let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
-            Some(&mut budget),
-            &caller_cancel,
+            &bounds,
+            &storage,
             filament_contract_model::NativeJoinLocus {
                 source: filament_contract_model::NativeJoinLocusSource::Package,
                 form: "timed-model-input",
@@ -1230,11 +1244,11 @@ pub(super) fn mixed_long_run_profiles_read_each_claims_own_selection() {
                     EventPositionFalseExtension
                 };
                 let form = {
-                    let caller_cancel = filament_exact::Cancel::new();
+                    let (bounds, storage) = crate::emit::tests::execution();
                     let mut preparation =
                         fsl_package_read::input_preparation::InputPreparation::new(
-                            Some(&mut budget),
-                            &caller_cancel,
+                            &bounds,
+                            &storage,
                             filament_contract_model::NativeJoinLocus {
                                 source: filament_contract_model::NativeJoinLocusSource::Package,
                                 form: "timed-model-input",
@@ -1927,6 +1941,7 @@ pub(super) fn a_time_window_over_a_tick_model_is_a_quantity_at_the_model_unit() 
 #[trace("TC-3012", "FR-740-AC-6")]
 #[test]
 pub(super) fn a_source_random_parameter_and_workload_are_read_back_equal() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use fsl_semantics::model::observation::ModelSelections;
     let package = source_object_reward(
         "random O::step(x) ~ { 1: 1, 3: 3 };\nworkload W on O { weight O::step = 1; }",
@@ -1954,19 +1969,34 @@ pub(super) fn a_source_random_parameter_and_workload_are_read_back_equal() {
         .expect("the package input is empty");
     let model = fsl_semantics::model::state::StateModel::new(
         ModelSelections::new(&selections, sources),
-        package.checker_record().scope().types(),
+        package
+            .checker_record()
+            .scope()
+            .types()
+            .checked_copy(&bounds, &storage)
+            .expect("a type environment copy"),
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
     )
     .expect("the source package re-admits");
     let operations = model
-        .operation_table(&BTreeMap::new())
+        .operation_table(&BTreeMap::new(), &bounds, &storage)
         .expect("the operations type");
-    let nodes = bare.probabilistic().expect("the nodes read");
-    let read =
-        fsl_semantics::check::package_probabilistic_model(&model, &operations, &nodes, Vec::new())
-            .map(|(model, _)| model)
-            .unwrap_or_else(|refusal| panic!("the records rebuild: {refusal}"));
+    let nodes = bare
+        .probabilistic(&bounds, &storage)
+        .expect("the nodes read");
+    let read = fsl_semantics::check::package_probabilistic_model(
+        &model,
+        &operations,
+        &nodes,
+        Vec::new(),
+        &bounds,
+        &storage,
+    )
+    .map(|(model, _)| model)
+    .unwrap_or_else(|refusal| panic!("the records rebuild: {refusal}"));
     let [random] = read.random_parameters() else {
         panic!("one random parameter read");
     };
@@ -1996,7 +2026,11 @@ pub(super) fn a_source_random_parameter_and_workload_are_read_back_equal() {
 }
 
 pub(super) fn spelling(value: &filament_exact::Rational) -> String {
-    format!("{}/{}", value.numerator(), value.denominator())
+    format!(
+        "{}/{}",
+        integer_text(value.numerator()),
+        integer_text(value.denominator())
+    )
 }
 
 /// FSpec FR-322 "Expression occurrence ordinals": a reward function is an owner
@@ -2093,4 +2127,14 @@ pub(super) fn a_clause_use_of_a_shared_application_follows_the_functions_visit()
         owned[0].occurrence, 0,
         "the walk reaches the function first"
     );
+}
+
+/// The canonical decimal text of an exact integer.
+fn integer_text(value: &filament_exact::Integer) -> String {
+    let (bounds, storage) = crate::emit::tests::execution();
+    value
+        .to_decimal_text(&bounds, &storage)
+        .expect("decimal text")
+        .as_str()
+        .to_owned()
 }

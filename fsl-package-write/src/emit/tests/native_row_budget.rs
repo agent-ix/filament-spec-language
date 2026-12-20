@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-531: real shared-budget row materialization and allocation refusals.
 
+use fsl_package_base::NativeLedger;
 use super::*;
 use crate::{NativeRowError, NativeRowErrorCode};
 use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
@@ -44,7 +45,7 @@ fn refuses_without_storage<T: std::fmt::Debug>(
     materialize(&mut ample()).expect("ample allowance materializes real rows");
     let mut limited = NativeJoinBudget::new(u64::MAX, 0);
     let error = materialize(&mut limited).expect_err("no storage is admitted");
-    assert_eq!(error.code(), NativeRowErrorCode::StorageLimit);
+    assert_eq!(error.code(), NativeRowErrorCode::Stopped);
     assert!(matches!(
         error.stop(),
         Some(Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. }))
@@ -56,6 +57,7 @@ fn refuses_without_storage<T: std::fmt::Debug>(
 #[trace("TC-1331", "FR-531-AC-29")]
 #[test]
 fn equality_witness_materializes_complete_original_rows() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let emission = emission();
     let package = native(&emission);
     refuses_without_storage(|budget| {
@@ -90,11 +92,11 @@ fn equality_witness_materializes_complete_original_rows() {
         assert_eq!(&row.structural_node, original.structural_node());
         assert_eq!(&row.structural_key, original.structural_key());
         assert_eq!(row.owner.as_ref(), original.owner());
-        assert_eq!(row.value_type.as_ref(), original.value_type());
+        assert_eq!(row.value_type.as_deref(), original.value_type());
     }
-    let bytes = witness.to_bytes(&package).expect("authentic rows encode");
+    let bytes = witness.to_bytes(&package, &bounds, &storage).expect("authentic rows encode");
     assert_eq!(
-        crate::ReadEqualityRows::read(&bytes, &package).expect("native witness round-trip"),
+        crate::ReadEqualityRows::read(&bytes, &package, &bounds, &storage).expect("native witness round-trip"),
         witness
     );
 }
@@ -104,10 +106,16 @@ fn equality_witness_materializes_complete_original_rows() {
 fn enum_and_collection_conversions_preserve_owner_values_under_one_allowance() {
     let emission = mixed_emission();
     refuses_without_storage(|budget| {
-        crate::emit::selected_rows::selected_source_enum_rows(&emission, budget)
+        crate::emit::selected_rows::selected_source_enum_rows(
+            &emission,
+            &mut NativeLedger::of(budget).expect("an empty reservation is admitted"),
+        )
     });
     refuses_without_storage(|budget| {
-        crate::emit::selected_rows::selected_ir_model_enum_shape_rows(&emission, budget)
+        crate::emit::selected_rows::selected_ir_model_enum_shape_rows(
+            &emission,
+            &mut NativeLedger::of(budget).expect("an empty reservation is admitted"),
+        )
     });
     for (index, row) in emission
         .selected_source_collection_rows()
@@ -123,10 +131,16 @@ fn enum_and_collection_conversions_preserve_owner_values_under_one_allowance() {
         });
     }
     let mut shared = ample();
-    let source = crate::emit::selected_rows::selected_source_enum_rows(&emission, &mut shared)
+    let source = crate::emit::selected_rows::selected_source_enum_rows(
+        &emission,
+        &mut NativeLedger::of(&shared).expect("an empty reservation is admitted"),
+    )
         .expect("source rows");
     let model =
-        crate::emit::selected_rows::selected_ir_model_enum_shape_rows(&emission, &mut shared)
+        crate::emit::selected_rows::selected_ir_model_enum_shape_rows(
+            &emission,
+            &mut NativeLedger::of(&shared).expect("an empty reservation is admitted"),
+        )
             .expect("model shape rows");
     let collections: Vec<_> = emission
         .selected_source_collection_rows()
@@ -230,7 +244,7 @@ fn a_retained_map_never_loses_its_key_or_poisons_another_collection() {
     .expect("unrelated map must not poison selected collection conversion");
     assert_eq!(converted.value_type, supported.value_type);
     assert!(
-        matches!(&converted.value_type, ValueType::Collection(value) if value.kind() == CollectionKind::Sequence)
+        matches!(&*converted.value_type, ValueType::Collection(value) if value.kind() == CollectionKind::Sequence)
     );
     assert_eq!(converted.element_node, supported.element_node);
     let package = native(&maps);
@@ -240,7 +254,7 @@ fn a_retained_map_never_loses_its_key_or_poisons_another_collection() {
     let projected = package
         .project_exact_type(&supported.structural_node, &joined, &mut conversion_budget)
         .expect("IR projects the authentic converted supported collection");
-    assert_eq!(projected.value_type(), &supported.value_type);
+    assert_eq!(projected.value_type(), &*supported.value_type);
 
     let (map_index, map_row) = maps
         .selected_source_collection_rows()
@@ -265,7 +279,7 @@ fn a_retained_map_never_loses_its_key_or_poisons_another_collection() {
     assert_eq!(converted.key_node, map_row.key_node);
     assert_eq!(converted.element_node, map_row.element_node);
     assert_eq!(converted.value_type, map_row.value_type);
-    assert!(matches!(&converted.value_type, ValueType::Map(_)));
+    assert!(matches!(&*converted.value_type, ValueType::Map(_)));
     assert_ne!(converted.key_node.as_ref(), Some(&converted.element_node));
     let original_key = converted.key_node.clone().expect("the original map key");
     let identity_rows = crate::emit::identity_rows::identity_rows(&maps, &package, &mut shared)
@@ -279,7 +293,7 @@ fn a_retained_map_never_loses_its_key_or_poisons_another_collection() {
     let projected = package
         .project_exact_type(&map_row.structural_node, &joined, &mut shared)
         .expect("native bounded map and record value projection");
-    assert_eq!(projected.value_type(), &map_row.value_type);
+    assert_eq!(projected.value_type(), &*map_row.value_type);
     let ValueType::Map(map_type) = projected.value_type() else {
         panic!("the original map must not become another collection kind");
     };
@@ -315,6 +329,7 @@ fn a_retained_map_never_loses_its_key_or_poisons_another_collection() {
 #[trace("TC-1331", "FR-531-AC-29")]
 #[test]
 fn final_row_membership_matches_the_original_filter_after_carry_and_rekey() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let emission = emission();
     assert!(!emission.equality_fact_witness_rows().is_empty());
     let mut facts = emission.equality_fact_witness_rows().to_vec();
@@ -347,7 +362,7 @@ fn final_row_membership_matches_the_original_filter_after_carry_and_rekey() {
         !facts[0].selected_for_emission(),
         "omitted actual node is excluded"
     );
-    let mut parts = fsl_package_base::internal::into_emission_parts(emission.clone());
+    let mut parts = fsl_package_base::internal::into_emission_parts(self::emission());
     parts.equality_fact_witness_rows = facts;
     let retained = fsl_package_base::internal::emission(parts);
     let renamed = CheckedNodeId {
@@ -356,7 +371,7 @@ fn final_row_membership_matches_the_original_filter_after_carry_and_rekey() {
         ordinal: omitted.ordinal + 1,
     };
     let mut carried =
-        super::super::monitor_plan::carry_rows(&retained, &[(omitted.clone(), renamed.clone())]);
+        super::super::monitor_plan::carry_rows(&retained, &[(omitted.clone(), renamed.clone())], &bounds, &storage);
     let mut final_nodes = typed_nodes(&emission);
     for node in &mut final_nodes {
         if node.node_id == omitted {
@@ -364,10 +379,17 @@ fn final_row_membership_matches_the_original_filter_after_carry_and_rekey() {
         }
     }
     super::super::monitor_plan::refresh_equality_membership(
-        &mut carried.equality_fact_witness_rows,
+        &mut carried
+            .as_mut()
+            .expect("the rows carry")
+            .equality_fact_witness_rows,
         &final_nodes,
     );
-    for row in &carried.equality_fact_witness_rows {
+    for row in &carried
+        .as_ref()
+        .expect("the rows carry")
+        .equality_fact_witness_rows
+    {
         assert_eq!(
             row.selected_for_emission(),
             row.checked_application().package == row.structural_node().package
@@ -377,7 +399,7 @@ fn final_row_membership_matches_the_original_filter_after_carry_and_rekey() {
         );
     }
     assert!(
-        carried.equality_fact_witness_rows[0].selected_for_emission(),
+        carried.expect("the rows carry").equality_fact_witness_rows[0].selected_for_emission(),
         "final emitted rekey refreshes a stale omission hint"
     );
 }
@@ -390,24 +412,23 @@ fn collection_locus(index: usize) -> NativeJoinLocus {
 }
 
 fn mixed_collection_package() -> CheckedPackage {
+    let (bounds, storage) = crate::emit::tests::execution();
     use filament_exact::{CardinalityBound, MapType, Presence};
     use filament_semantic_value::declaration::{
-        CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
+        CompositeDeclaration, CompositeShape, FieldDeclaration,
     };
     use fsl_forms::TypeForm;
 
-    let handle = NodeKey::new(
+    let handle = crate::emit::tests::node_key(
         "pkg",
         vec![filament_exact::PathSegment::Text("R".into())],
         0,
-    )
-    .expect("a well formed key");
-    let value_handle = NodeKey::new(
+    );
+    let value_handle = crate::emit::tests::node_key(
         "pkg",
         vec![filament_exact::PathSegment::Text("V".into())],
         0,
-    )
-    .expect("the producer's record value key");
+    );
     let value_record = CompositeDeclaration::new(
         value_handle.clone(),
         "V",
@@ -425,23 +446,23 @@ fn mixed_collection_package() -> CheckedPackage {
                 bound.map(|(lower, upper)| CardinalityBound::new(lower, upper).expect("a bound")),
             )
             .expect("a leaf key"),
-        )
+         &bounds, &storage)
     };
     let collection = ValueType::collection(CollectionType::new(
         CollectionKind::Sequence,
         ValueType::Boolean,
         None,
-    ));
+    ), &bounds, &storage);
     let record = CompositeDeclaration::new(
         handle,
         "R",
         CompositeShape::Record(vec![
             FieldDeclaration::new(
                 "m",
-                map(ValueType::Composite(value_handle), Some((1, 4))),
+                map(ValueType::Composite(value_handle), Some((1, 4))).expect("the generous fixture allowance admits"),
                 Presence::Required,
             ),
-            FieldDeclaration::new("n", collection, Presence::Required),
+            FieldDeclaration::new("n", collection.expect("the generous fixture allowance admits"), Presence::Required),
         ]),
     );
     let span = fsl_foundation::Span { start: 0, end: 0 };
@@ -458,7 +479,7 @@ fn mixed_collection_package() -> CheckedPackage {
     )];
     declarations.package_name = "pkg".to_owned();
     declarations.types =
-        TypeEnvironment::new([value_record, record], []).expect("both source records are admitted");
+        crate::emit::tests::type_environment([value_record, record], []);
     let graph = declarations
         .check(
             CheckMode::Linked,
@@ -472,7 +493,7 @@ fn mixed_collection_package() -> CheckedPackage {
 #[trace("TC-1331", "FR-531-AC-33")]
 #[test]
 fn cold_integer_payloads_refuse_inside_the_real_equality_adapter_without_allocating() {
-    cold_integer_adapter_controls(cold_integer_emission());
+    cold_integer_adapter_controls(&cold_integer_emission);
 }
 
 #[trace("TC-1331", "FR-531-AC-33")]
@@ -486,18 +507,20 @@ fn fresh_signed_boundary_payloads_remain_exact_through_the_observed_equality_ada
             "1361129467683753853853498429727072845825",
         ),
     ] {
-        let copied = cold_integer_adapter_controls(cold_integer_emission_with_bounds(lower, upper));
+        let copied = cold_integer_adapter_controls(&|| cold_integer_emission_with_bounds(lower, upper));
         // These independent numeric oracles are constructed only after the
         // observed call; no formatting or comparison warms its input payloads.
-        let expected = filament_exact::IntegerInterval::new(
-            lower.parse().expect("exact lower endpoint"),
-            upper.parse().expect("exact upper endpoint"),
+        let expected = filament_exact::IntegerInterval::construct(
+            exact_integer(lower),
+            exact_integer(upper),
+            &crate::emit::tests::execution().0,
+            &crate::emit::tests::execution().1,
         )
         .expect("ordered endpoints");
         let types: Vec<_> = copied
             .facts()
             .iter()
-            .filter_map(|row| match &row.value_type {
+            .filter_map(|row| match row.value_type.as_deref() {
                 Some(ValueType::Int(interval)) => Some(interval),
                 _ => None,
             })
@@ -514,14 +537,15 @@ fn fresh_signed_boundary_payloads_remain_exact_through_the_observed_equality_ada
     }
 }
 
-fn cold_integer_adapter_controls(emission: Emission) -> crate::ReadEqualityRows {
+fn cold_integer_adapter_controls(emit: &dyn Fn() -> Emission) -> crate::ReadEqualityRows {
+    let emission = emit();
     let package = native(&emission);
     let expected =
-        crate::emit::equality_reader::equality_witness(&emission.clone(), &package, &mut ample())
+        crate::emit::equality_reader::equality_witness(&emission, &package, &mut ample())
             .expect("independent complete materialization");
-    // Exact's owned Integer clone creates a fresh empty lazy cache. The
-    // clone is prepared outside observation and is never inspected first.
-    let cold = emission.clone();
+    // A newly built emission holds empty lazy caches. It is built outside
+    // observation and is never inspected first.
+    let cold = emit();
     let mut budget = NativeJoinBudget::new(u64::MAX, 0);
     let _ = allocation_counter::measure(|| {});
     let mut outcome = None;
@@ -535,9 +559,9 @@ fn cold_integer_adapter_controls(emission: Emission) -> crate::ReadEqualityRows 
     let error = outcome.expect("adapter ran").expect_err("no storage");
     assert_eq!(observed.count_total, 0);
     assert_eq!(observed.bytes_total, 0);
-    assert_eq!(error.code(), NativeRowErrorCode::StorageLimit);
+    assert_eq!(error.code(), NativeRowErrorCode::Stopped);
     assert_eq!(budget.storage().live(), 0);
-    let fresh = emission.clone();
+    let fresh = emit();
     let mut copied = None;
     let admitted = allocation_counter::measure(|| {
         copied = Some(crate::emit::equality_reader::equality_witness(
@@ -557,6 +581,11 @@ fn cold_integer_adapter_controls(emission: Emission) -> crate::ReadEqualityRows 
     copied
 }
 
+fn exact_integer(digits: &str) -> filament_exact::Integer {
+    let (bounds, storage) = crate::emit::tests::execution();
+    filament_exact::Integer::parse_canonical(digits, &bounds, &storage).expect("canonical integer digits")
+}
+
 fn cold_integer_emission() -> Emission {
     cold_integer_emission_with_bounds("0", "340282366920938463463374607431768211457")
 }
@@ -565,15 +594,16 @@ fn cold_integer_emission_with_bounds(lower: &str, upper: &str) -> Emission {
     // The source syntax deliberately limits Int bounds to i128. The typed
     // composer accepts the Exact interval directly, through the same genuine
     // declaration/check/emission route as the source collection fixtures.
-    let handle = NodeKey::new(
+    let handle = crate::emit::tests::node_key(
         "pkg",
         vec![filament_exact::PathSegment::Text("R".into())],
         0,
-    )
-    .expect("record key");
-    let interval = filament_exact::IntegerInterval::new(
-        lower.parse().expect("exact lower endpoint"),
-        upper.parse().expect("exact upper endpoint"),
+    );
+    let interval = filament_exact::IntegerInterval::construct(
+        exact_integer(lower),
+        exact_integer(upper),
+        &crate::emit::tests::execution().0,
+        &crate::emit::tests::execution().1,
     )
     .expect("exact interval");
     let record = CompositeDeclaration::new(
@@ -601,7 +631,7 @@ fn cold_integer_emission_with_bounds(lower: &str, upper: &str) -> Emission {
         Expression::binary(BinaryOperator::Equal, operand(), operand()),
     )];
     declarations.package_name = "pkg".into();
-    declarations.types = TypeEnvironment::new([record], []).expect("owner admits the record type");
+    declarations.types = crate::emit::tests::type_environment([record], []);
     let graph = declarations
         .check(
             CheckMode::Linked,
@@ -616,6 +646,7 @@ fn cold_integer_emission_with_bounds(lower: &str, upper: &str) -> Emission {
 #[trace("FSpec-FR-825-AC-1")]
 #[test]
 fn synthesized_value_validity_region_names_its_application_occurrence() {
+    let (bounds, storage) = crate::emit::tests::execution();
     const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
                       profile v = \"filament.value.complete/v1\";\n";
     // The spanless tests above prove that caller placement is consulted; this
@@ -626,7 +657,8 @@ fn synthesized_value_validity_region_names_its_application_occurrence() {
     let source_text = format!("{HEADER}{declarations}\n");
     let graph = super::converted_equality::checked_graph(declarations);
     let placements: HashMap<_, _> = graph
-        .occurrences()
+        .occurrences(&bounds, &storage)
+        .expect("the generous fixture allowance admits")
         .filter_map(|(_, _, location)| {
             graph
                 .region(location)
@@ -676,6 +708,7 @@ fn synthesized_value_validity_region_names_its_application_occurrence() {
 #[trace("FSpec-FR-825-AC-1")]
 #[test]
 fn shared_value_validity_application_uses_each_occurrence_region() {
+    let (bounds, storage) = crate::emit::tests::execution();
     const COUNT: usize = 2_000;
     const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
                       profile v = \"filament.value.complete/v1\";\n";
@@ -687,7 +720,8 @@ fn shared_value_validity_application_uses_each_occurrence_region() {
     let source_text = format!("{HEADER}{declarations}\n");
     let graph = super::converted_equality::checked_graph(&declarations);
     let placements: HashMap<_, _> = graph
-        .occurrences()
+        .occurrences(&bounds, &storage)
+        .expect("the generous fixture allowance admits")
         .filter_map(|(_, _, location)| {
             graph
                 .region(location)

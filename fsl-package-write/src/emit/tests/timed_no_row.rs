@@ -123,6 +123,8 @@ pub(super) fn emitted(unit: &str) -> (Emission, Value) {
     let emission = crate::original_source_operation(&package)
         .and_then(|mut operation| operation.emit(&crate::EmitRequest::new(ceiling())))
         .expect("the package emits");
+    let emission =
+        std::sync::Arc::into_inner(emission).expect("an unremembered emission has one owner");
     assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     (emission, wire)

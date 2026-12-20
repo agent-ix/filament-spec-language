@@ -4,7 +4,7 @@ use fsl_package_read::source_enum_catalog::test_support::{locus, node_equal};
 use fsl_package_base::{NativeLedger, SourceEnumCatalogError};
 use fsl_package_base::internal::native_row::NativeRowError;
 use filament_contract_model::{NativeJoinBudget, SelectedExactIdentities};
-use filament_exact::{EnumShape, NodeKey};
+use filament_exact::EnumShape;
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -28,12 +28,13 @@ mod tests {
     const ENUMS: &str = "enum Status { READY, DONE }\nordered enum Level { LOW, MID, HIGH }\nfunction ready using v(s: Status): Boolean pure { s = Status::READY }\n";
 
     struct Fixture {
-        emission: fsl_package_base::Emission,
+        emission: Arc<fsl_package_base::Emission>,
         admitted: CheckedPackageV2,
         checked: crate::CheckedPackage,
     }
 
     fn fixture(body: &str, model: bool) -> Fixture {
+        let (bounds, storage) = crate::emit::tests::execution();
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let mut evidence = CheckedPackageEvidence::new();
         let checked = if model {
@@ -57,7 +58,7 @@ mod tests {
                 &unit.selections().models,
                 &packages,
                 fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-            )
+             &bounds, &storage)
             .unwrap();
             let declarations = fsl_semantics::check::PackageDeclarations::assemble(
                 parsed.source().reference().clone(),
@@ -65,7 +66,7 @@ mod tests {
                 unit,
                 models,
                 Vec::new(),
-            )
+             &bounds, &storage)
             .unwrap();
             evidence
                 .insert_domain_package_document(model_fixture::PACKAGE, document.as_slice())
@@ -122,7 +123,7 @@ mod tests {
         budget: &mut NativeJoinBudget,
     ) -> Result<SourceEnumCatalog, BuildStop> {
         let sources =
-            fsl_package_read::source_read::selected_rows::selected_source_enum_rows(&fixture.emission, budget)
+            fsl_package_read::source_read::selected_rows::selected_source_enum_rows(&fixture.emission, &mut ledger(budget))
                 .map_err(BuildStop::Adapter)?;
         let joined = SelectedExactIdentities::empty()
             .with_source_enum_rows(&fixture.admitted, sources, budget)
@@ -135,10 +136,11 @@ mod tests {
     #[trace("TC-1331", "FR-531-AC-50", "FR-531-AC-44")]
     #[test]
     fn source_enum_catalog_retains_real_unused_cases_order_keys_and_shared_members() {
+        let (bounds, storage) = crate::emit::tests::execution();
         let fixture = fixture(ENUMS, false);
         let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
         let original =
-            fsl_package_read::source_read::selected_rows::selected_source_enum_rows(&fixture.emission, &mut budget)
+            fsl_package_read::source_read::selected_rows::selected_source_enum_rows(&fixture.emission, &mut ledger(&budget))
                 .unwrap();
         let catalog = build(&fixture, &mut budget).unwrap();
         let cloned = catalog.clone();
@@ -167,8 +169,9 @@ mod tests {
             for (rank, member) in row.members.iter().enumerate() {
                 let actual = catalog
                     .enum_members()
-                    .resolve(member.variant.clone())
-                    .unwrap();
+                    .resolve(&member.variant, &bounds, &storage)
+                    .unwrap()
+                    .expect("the member resolves");
                 assert_eq!(actual.member(), member.member_key);
                 assert_eq!(actual.variant(), member.variant);
                 assert_eq!(actual.position(), rank);
@@ -177,8 +180,8 @@ mod tests {
                     actual,
                     cloned
                         .enum_members()
-                        .resolve(member.variant.clone())
-                        .unwrap()
+                        .resolve(&member.variant, &bounds, &storage)
+                        .unwrap().expect("the generous fixture allowance admits")
                 ));
                 assert!(matches!(
                     catalog
@@ -187,10 +190,13 @@ mod tests {
                     EnumScope::NamedSource { .. }
                 ));
             }
-            let wrong = EnumShape::new(
+            let wrong = EnumShape::construct(
                 !row.declaration.shape.is_ordered(),
-                row.declaration.shape.variants().cloned(),
-            );
+                row.declaration.shape.variants().cloned().collect(),
+                &bounds,
+                &storage,
+            )
+            .expect("a well-formed shape");
             assert!(matches!(
                 catalog.classify_shape(&wrong, &mut ledger(&budget)).unwrap(),
                 EnumScope::Missing
@@ -201,6 +207,7 @@ mod tests {
     #[trace("TC-1331", "FR-531-AC-50", "FR-531-AC-43")]
     #[test]
     fn source_enum_catalog_refuses_paired_variant_identity_changes_accepted_by_native_join() {
+        let (bounds, storage) = crate::emit::tests::execution();
         let fixture = fixture(ENUMS, false);
         let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
         let original = fsl_package_read::source_read::identity_rows::identity_rows(
@@ -209,7 +216,7 @@ mod tests {
             &mut budget,
         )
         .unwrap();
-        let bytes = original.to_bytes(&fixture.admitted).unwrap();
+        let bytes = original.to_bytes(&fixture.admitted, &bounds, &storage).unwrap();
         let file: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(file["format"], "filament.checked-handoff.identities/8");
         let rows = file["source_enums"]
@@ -273,17 +280,18 @@ mod tests {
     #[trace("TC-1331", "FR-531-AC-42", "FR-531-AC-50")]
     #[test]
     fn source_enum_catalog_combines_actual_model_and_source_members_without_overwrite() {
+        let (bounds, storage) = crate::emit::tests::execution();
         let fixture = fixture(
             &format!("{ENUMS}\nfunction tier using v(t: M::Tier): M::Tier pure {{ t }}"),
             true,
         );
         let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
         let sources =
-            fsl_package_read::source_read::selected_rows::selected_source_enum_rows(&fixture.emission, &mut budget)
+            fsl_package_read::source_read::selected_rows::selected_source_enum_rows(&fixture.emission, &mut ledger(&budget))
                 .unwrap();
         let models = fsl_package_read::source_read::selected_rows::selected_ir_model_enum_shape_rows(
             &fixture.emission,
-            &mut budget,
+            &mut ledger(&budget),
         )
         .unwrap();
         let joined = SelectedExactIdentities::empty()
@@ -311,9 +319,9 @@ mod tests {
             for case in &row.cases {
                 let member = catalog
                     .enum_members()
-                    .resolve(case.variant.clone())
+                    .resolve(&case.variant, &bounds, &storage)
                     .unwrap();
-                assert_eq!(member.member(), case.member_key);
+                assert_eq!(member.expect("the generous fixture allowance admits").member(), case.member_key);
                 assert!(matches!(
                     catalog
                         .classify_variant(&case.variant, &mut ledger(&budget))
@@ -326,7 +334,7 @@ mod tests {
             for member in &row.members {
                 assert!(catalog
                     .enum_members()
-                    .resolve(member.variant.clone())
+                    .resolve(&member.variant, &bounds, &storage).expect("the generous fixture allowance admits")
                     .is_some());
                 assert!(matches!(
                     catalog
@@ -387,7 +395,7 @@ mod tests {
         let mut preparation = NativeJoinBudget::new(u64::MAX, u64::MAX);
         let rows = fsl_package_read::source_read::selected_rows::selected_source_enum_rows(
             &fixture.emission,
-            &mut preparation,
+            &mut ledger(&preparation),
         )
         .unwrap();
         let joined = SelectedExactIdentities::empty()
@@ -419,7 +427,7 @@ mod tests {
         );
         let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
         let rows =
-            fsl_package_read::source_read::selected_rows::selected_source_enum_rows(&fixture.emission, &mut budget)
+            fsl_package_read::source_read::selected_rows::selected_source_enum_rows(&fixture.emission, &mut ledger(&budget))
                 .unwrap();
         let generated = rows
             .iter()
@@ -511,13 +519,12 @@ mod tests {
     #[trace("TC-1331", "FR-531-AC-44")]
     #[test]
     fn source_enum_catalog_nested_identity_scratch_denies_before_allocating() {
-        let child = NodeKey::new(
+        let child = crate::emit::tests::node_key(
             "pkg",
             vec![filament_exact::PathSegment::Text("decl".into())],
             0,
-        )
-        .unwrap();
-        let key = NodeKey::new("pkg", vec![filament_exact::PathSegment::Node(child)], 0).unwrap();
+        );
+        let key = crate::emit::tests::node_key("pkg", vec![filament_exact::PathSegment::Node(child)], 0);
         let none = NativeJoinBudget::new(u64::MAX, 0);
         let error = node_equal(
             &key,

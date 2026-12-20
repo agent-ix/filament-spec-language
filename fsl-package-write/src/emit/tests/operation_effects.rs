@@ -97,10 +97,12 @@ fn emitted_model_aliases_copy_and_cancel() {
     }
     impl EmitProbe for Probe<'_> {
         fn event(&mut self, event: EmitProbeEvent<'_>) {
-            if self.cancel_at_aliases && matches!(
-                event,
-                EmitProbeEvent::PhaseStarted(S4Phase::RetainedEmissionAssembly)
-            ) {
+            if self.cancel_at_aliases
+                && matches!(
+                    event,
+                    EmitProbeEvent::PhaseStarted(S4Phase::RetainedEmissionAssembly)
+                )
+            {
                 self.cancel.cancel(filament_exact::CancelCause::Requested);
             }
         }
@@ -112,18 +114,35 @@ fn emitted_model_aliases_copy_and_cancel() {
         let cancel = filament_exact::Cancel::new();
         let mut owner = crate::UseEmissionBudget::new(limits, &cancel);
         let declarations = assemble_with_models(unit("").as_bytes(), &packages).unwrap();
-        let graph = owner.check_source(
-            declarations, CheckMode::Linked, CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator, false,
-        ).unwrap_or_else(|refusal| panic!("{refusal:?}"));
+        let graph = owner
+            .check_source(
+                declarations,
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+                false,
+            )
+            .unwrap_or_else(|refusal| panic!("{refusal:?}"));
         let checked = crate::link_prepared(graph, owner).unwrap();
         let mut owner = crate::UseEmissionBudget::from_shared(Arc::clone(
             crate::test_support::source_use_owner_for_test(&checked).expect("original owner"),
         ));
-        let mut probe = Probe { cancel: &cancel, cancel_at_aliases };
+        let mut probe = Probe {
+            cancel: &cancel,
+            cancel_at_aliases,
+        };
         let result = emit_package_nodes(
-            &checked, |location| checked.checker_record().region(location), |_| None,
-            &cancel, &ir_decodes, &[], limits, false, None, &mut probe, Some(&mut owner),
+            &checked,
+            |location| checked.checker_record().region(location),
+            |_| None,
+            &cancel,
+            &ir_decodes,
+            &[],
+            limits,
+            false,
+            None,
+            &mut probe,
+            Some(&mut owner),
         );
         result
     };
@@ -131,8 +150,12 @@ fn emitted_model_aliases_copy_and_cancel() {
     let (measured, _) = measured.expect("the real alias emits");
     let binding = [(String::from("M"), String::from(fixture::PACKAGE))];
     assert_eq!(emission_model_aliases(&measured), &binding);
-    assert!(matches!(run(EmitLimits::fixture(), true),
-        Err(EmitRefusal::Cancelled { cause: filament_exact::CancelCause::Requested })));
+    assert!(matches!(
+        run(EmitLimits::fixture(), true),
+        Err(EmitRefusal::Cancelled {
+            cause: filament_exact::CancelCause::Requested
+        })
+    ));
 }
 
 impl Emitted {
@@ -719,10 +742,8 @@ fn wire_without_member(package: &CheckedPackageV2) -> Value {
         )
         .collect();
     let graph = package.graph().to_owned_wire();
-    let mut ledger = crate::NativeJoinBudget::new(u64::MAX, u64::MAX);
-    let cancel = filament_exact::Cancel::new();
-    let mut funded =
-        filament_contract_model::CheckedNativeTraversalBudget::new(&mut ledger, &cancel);
+    let (bounds, storage) = crate::emit::tests::execution();
+    let mut funded = filament_contract_model::CheckedNativeTraversalBudget::new(&bounds, &storage);
     let type_invariant_forms: Option<Vec<_>> = package
         .type_invariant_forms_with_budget(&mut funded)
         .expect("an unbounded ledger funds the table read")
@@ -755,7 +776,13 @@ fn wire_without_member(package: &CheckedPackageV2) -> Value {
     )
     .expect("the typed writer encodes an admitted package");
     let mut wire = serde_json::from_slice(&bytes).expect("the wire is JSON");
-    crate::wire_id::resolve_operand_slots(&mut wire).expect("every operand slot names a row entry");
+    crate::wire_id::resolve_operand_slots(
+        &mut wire,
+        &filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("every operand slot names a row entry");
     wire
 }
 

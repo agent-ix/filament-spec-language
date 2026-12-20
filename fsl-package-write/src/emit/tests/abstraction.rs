@@ -8,16 +8,16 @@
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::OperationKey;
-use filament_exact::{Identifier, NodeKey, PathSegment};
+use filament_contract_model::CheckedNodeId;
+use filament_exact::{Identifier, PathSegment};
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::diagnostic::Code;
+use fsl_package_read::PackageAbstractionBindings;
 use fsl_semantics::check::{
     AbstractionKey, AbstractionRefusal, AuthoredBinding, BindingValueViews, CheckCause,
     FrameBinding, MalformedEntry, ObjectBinding, PopulationBinding, RustField, RustParameter,
-    RustPath, RustReceiver, ValueView, SemanticCheckRefusal,
+    RustPath, RustReceiver, SemanticCheckRefusal, ValueView,
 };
-use filament_contract_model::CheckedNodeId;
-use fsl_package_read::PackageAbstractionBindings;
 
 use super::*;
 
@@ -29,7 +29,10 @@ use super::*;
 pub(super) mod fixture;
 
 #[path = "../../../../fsl-semantics/tests/support/variant_fields.rs"]
-#[allow(clippy::duplicate_mod, reason = "the fixture's shared package builder is reused")]
+#[allow(
+    clippy::duplicate_mod,
+    reason = "the fixture's shared package builder is reused"
+)]
 mod variant_fixture;
 
 /// The unit: the `attemptUpdate` postcondition names `ConfigVersion`'s
@@ -44,7 +47,11 @@ fn declaration(suffix: &str) -> DeclarationKey {
 }
 
 fn identifier(text: &str) -> Identifier {
-    Identifier::new(text).expect("an identifier")
+    {
+        let (b, s) = crate::emit::tests::execution();
+        filament_exact::Identifier::construct(String::from(text), &b, &s)
+    }
+    .expect("an identifier")
 }
 
 /// `ConfigVersion` bound to `ConfigVersion`, its `version` field to
@@ -188,43 +195,35 @@ fn checked_with_abstraction_options(
                 }
             }]);
         }
-        let link = fixture::base::field(
-            "ConfigVersion",
-            "link",
-            &fixture::id("Base"),
-        );
+        let link = fixture::base::field("ConfigVersion", "link", &fixture::id("Base"));
         let mut bounded = fixture::base::declaration("Digit", "bounded", json!({}));
         bounded["scalar"] = json!("integer");
         bounded["constraints"] = json!([
             {"identity": fixture::id("constraint/Digit/min"), "keyword": "min", "operands": {"value": "0"}, "appliesTo": fixture::id("Digit"), "diagnosticCode": "digit.min", "origin": fixture::base::origin("Digit")},
             {"identity": fixture::id("constraint/Digit/max"), "keyword": "max", "operands": {"value": "9"}, "appliesTo": fixture::id("Digit"), "diagnosticCode": "digit.max", "origin": fixture::base::origin("Digit")}
         ]);
-        let title = fixture::base::declaration("Title", "scalar", json!({
-            "scalar": "string",
-            "constraints": [
-                {"identity": fixture::id("constraint/Title/minLength"), "keyword": "minLength", "operands": {"value": 1}, "appliesTo": fixture::id("Title"), "diagnosticCode": "title.min", "origin": fixture::base::origin("Title")},
-                {"identity": fixture::id("constraint/Title/maxLength"), "keyword": "maxLength", "operands": {"value": 8}, "appliesTo": fixture::id("Title"), "diagnosticCode": "title.max", "origin": fixture::base::origin("Title")},
-                {"identity": fixture::id("constraint/Title/format"), "keyword": "format", "operands": {"name": "text-profile:nfc"}, "appliesTo": fixture::id("Title"), "diagnosticCode": "title.format", "origin": fixture::base::origin("Title")}
-            ]
-        }));
-        let mut amount = fixture::base::field(
-            "ConfigVersion",
-            "amount",
-            "ix://filament/native/Decimal",
+        let title = fixture::base::declaration(
+            "Title",
+            "scalar",
+            json!({
+                "scalar": "string",
+                "constraints": [
+                    {"identity": fixture::id("constraint/Title/minLength"), "keyword": "minLength", "operands": {"value": 1}, "appliesTo": fixture::id("Title"), "diagnosticCode": "title.min", "origin": fixture::base::origin("Title")},
+                    {"identity": fixture::id("constraint/Title/maxLength"), "keyword": "maxLength", "operands": {"value": 8}, "appliesTo": fixture::id("Title"), "diagnosticCode": "title.max", "origin": fixture::base::origin("Title")},
+                    {"identity": fixture::id("constraint/Title/format"), "keyword": "format", "operands": {"name": "text-profile:nfc"}, "appliesTo": fixture::id("Title"), "diagnosticCode": "title.format", "origin": fixture::base::origin("Title")}
+                ]
+            }),
         );
+        let mut amount =
+            fixture::base::field("ConfigVersion", "amount", "ix://filament/native/Decimal");
         amount["decimal"] = json!({"precision": 5, "scale": 2});
-        let mut set = fixture::base::field(
-            "ConfigVersion",
-            "members",
-            "ix://filament/native/Integer",
-        );
+        let mut set =
+            fixture::base::field("ConfigVersion", "members", "ix://filament/native/Integer");
         set["multiplicity"] = json!({"lower": 0, "upper": 8, "ordered": false, "unique": true});
-        let mut sequence = fixture::base::field(
-            "ConfigVersion",
-            "history",
-            "ix://filament/native/Integer",
-        );
-        sequence["multiplicity"] = json!({"lower": 0, "upper": 8, "ordered": true, "unique": false});
+        let mut sequence =
+            fixture::base::field("ConfigVersion", "history", "ix://filament/native/Integer");
+        sequence["multiplicity"] =
+            json!({"lower": 0, "upper": 8, "ordered": true, "unique": false});
         document_value["types"]
             .as_array_mut()
             .unwrap()
@@ -280,7 +279,11 @@ fn checked_with_abstraction_options(
                 .find(|ty| ty["identity"] == fixture::id("ConfigVersion"))
                 .and_then(|ty| ty["fields"].as_array_mut())
                 .expect("ConfigVersion has fields")
-                .push(fixture::base::field("ConfigVersion", "tuple", &fixture::id("Pair")));
+                .push(fixture::base::field(
+                    "ConfigVersion",
+                    "tuple",
+                    &fixture::id("Pair"),
+                ));
             document_value["types"].as_array_mut().unwrap().push(
                 fixture::base::declaration(
                     "Pair",
@@ -293,17 +296,22 @@ fn checked_with_abstraction_options(
                     }),
                 ),
             );
-            document_value["constructs"].as_array_mut().unwrap().push(json!({
-                "kind": {"module": fixture::base::BUSINESS, "name": "pair"},
-                "moduleVersion": "1.0.0",
-                "construct": {
-                    "identity": "none", "shape": "tuple", "members": {"positions": "required"},
-                    "meaning": fsl_semantics::model::intake::meaning::TUPLE_VALUE_TYPE,
-                },
-            }));
+            document_value["constructs"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({
+                    "kind": {"module": fixture::base::BUSINESS, "name": "pair"},
+                    "moduleVersion": "1.0.0",
+                    "construct": {
+                        "identity": "none", "shape": "tuple", "members": {"positions": "required"},
+                        "meaning": fsl_semantics::model::intake::meaning::TUPLE_VALUE_TYPE,
+                    },
+                }));
         }
-        document_value["types"].as_array_mut().unwrap().push(
-            fixture::base::declaration(
+        document_value["types"]
+            .as_array_mut()
+            .unwrap()
+            .push(fixture::base::declaration(
                 "Metadata",
                 "money",
                 json!({
@@ -313,11 +321,14 @@ fn checked_with_abstraction_options(
                         fixture::base::field("Metadata", "other", "ix://filament/native/Integer"),
                     ],
                 }),
-            ),
-        );
-        document_value["constructs"].as_array_mut().unwrap().push(
-            fixture::base::construct("money", fsl_semantics::model::intake::meaning::RECORD_VALUE_TYPE),
-        );
+            ));
+        document_value["constructs"]
+            .as_array_mut()
+            .unwrap()
+            .push(fixture::base::construct(
+                "money",
+                fsl_semantics::model::intake::meaning::RECORD_VALUE_TYPE,
+            ));
         document_value["types"].as_array_mut().unwrap().extend([
             bounded,
             title,
@@ -432,12 +443,16 @@ fn emit_with(bindings: Option<&[AuthoredBinding]>) -> Emitted {
     emit_with_result_type(bindings, None)
 }
 
-fn emit_with_result_type(bindings: Option<&[AuthoredBinding]>, result_type: Option<&str>) -> Emitted {
-    let (document, mut package) = checked_with_abstraction_result_type("", result_type)
-        .expect("the package checks");
+fn emit_with_result_type(
+    bindings: Option<&[AuthoredBinding]>,
+    result_type: Option<&str>,
+) -> Emitted {
+    let (bounds, storage) = crate::emit::tests::execution();
+    let (document, mut package) =
+        checked_with_abstraction_result_type("", result_type).expect("the package checks");
     if let Some(bindings) = bindings {
         package
-            .bind_abstraction(bindings)
+            .bind_abstraction(bindings, &bounds, &storage)
             .expect("the relation checks");
     }
     // The relation's occurrence is at the package root, which names no region
@@ -470,7 +485,8 @@ fn emit_with_result_type(bindings: Option<&[AuthoredBinding]>, result_type: Opti
 }
 
 fn emit_source_abstraction() -> Emitted {
-    emit_source_abstraction_text(r#"abstraction RustLink using v {
+    emit_source_abstraction_text(
+        r#"abstraction RustLink using v {
         type M::ConfigVersion to "ConfigVersion" {
             version to "version_field" means Integer;
             note to "note" means M::Metadata { member to "base_field"; };
@@ -489,7 +505,8 @@ fn emit_source_abstraction() -> Emitted {
             n to "count" means Integer,
             m to "limit" means Integer
         ) result means M::Metadata { member to "base_field"; };
-    }"#)
+    }"#,
+    )
 }
 
 fn emit_source_abstraction_text(source: &str) -> Emitted {
@@ -510,7 +527,12 @@ fn emit_source_abstraction_text(source: &str) -> Emitted {
     evidence
         .insert_domain_package_document(package_identity(&document), document.as_slice())
         .expect("a fresh evidence key");
-    Emitted { emission, wire, evidence, package }
+    Emitted {
+        emission,
+        wire,
+        evidence,
+        package,
+    }
 }
 
 impl Emitted {
@@ -560,6 +582,7 @@ impl Emitted {
 #[trace("TC-804", "FR-306-AC-1", "FSpec-FR-451-AC-1")]
 #[test]
 fn the_relation_is_written_as_one_node_holding_the_three_bindings() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let emitted = emit_with_result_type(
         Some(&three_bindings("version")),
         Some("ix://filament/native/Integer"),
@@ -596,8 +619,9 @@ fn the_relation_is_written_as_one_node_holding_the_three_bindings() {
         })
     );
     let mut targets = vec![config, configs, integer];
-    let graph = crate::wire_id::WireGraph::of_package_value(&emitted.wire).unwrap();
-    targets.sort_by_key(|value| graph.key_of_value(value).unwrap());
+    let graph =
+        crate::wire_id::WireGraph::of_package_value(&emitted.wire, &bounds, &storage).unwrap();
+    targets.sort_by_key(|value| graph.key_of_value(value, &bounds, &storage).unwrap());
     assert_eq!(relation["dependencies"], json!(targets));
     assert_eq!(relation["semantic_type"], relation["node_id"]);
     assert_eq!(
@@ -613,14 +637,10 @@ fn the_relation_is_written_as_one_node_holding_the_three_bindings() {
 
 /// FR-450/451/307: source meanings survive strict package admission and the
 /// per-item export carries the identical complete identity/rename map.
-#[trace(
-    "FSpec-FR-450-AC-8",
-    "FSpec-FR-451-AC-1",
-    "FR-306-AC-1",
-    "FR-307-AC-5"
-)]
+#[trace("FSpec-FR-450-AC-8", "FSpec-FR-451-AC-1", "FR-306-AC-1", "FR-307-AC-5")]
 #[test]
 fn source_value_views_round_trip_through_strict_read_and_item_export() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let emitted = emit_source_abstraction();
     let source_relation = emitted
         .package
@@ -652,10 +672,9 @@ fn source_value_views_round_trip_through_strict_read_and_item_export() {
     };
     let admitted_bindings = PackageAbstractionBindings::read(&admitted)
         .expect("strict reader retains typed abstraction views");
-    let selected_object: CheckedNodeId = serde_json::from_value(
-        emitted.object_type("ConfigVersion")["node_id"].clone(),
-    )
-    .expect("the selected object node id is typed");
+    let selected_object: CheckedNodeId =
+        serde_json::from_value(emitted.object_type("ConfigVersion")["node_id"].clone())
+            .expect("the selected object node id is typed");
     let selected_base: CheckedNodeId =
         serde_json::from_value(emitted.object_type("Base")["node_id"].clone())
             .expect("the referenced model identity node id is typed");
@@ -695,7 +714,12 @@ fn source_value_views_round_trip_through_strict_read_and_item_export() {
         .frame(&selected_object, "attemptUpdate")
         .expect("the strict-read package retains the selected frame");
     assert!(strict_frame.result_view.is_some());
-    assert_eq!(strict_frame.result_view.as_ref().unwrap().members[0].rust_name.as_ref(), "base_field");
+    assert_eq!(
+        strict_frame.result_view.as_ref().unwrap().members[0]
+            .rust_name
+            .as_ref(),
+        "base_field"
+    );
     let items = emitted
         .package
         .checker_record()
@@ -703,7 +727,9 @@ fn source_value_views_round_trip_through_strict_read_and_item_export() {
         .keys()
         .cloned()
         .collect::<Vec<_>>();
-    let results = fsl_package_read::export::export_bindings(&emitted.package, &items);
+    let results =
+        fsl_package_read::export::export_bindings(&emitted.package, &items, &bounds, &storage)
+            .expect("an uncancelled export walk");
     let mut object_view = None;
     let mut frame_view = None;
     for result in &results {
@@ -733,7 +759,10 @@ fn source_value_views_round_trip_through_strict_read_and_item_export() {
         "other"
     );
     assert_eq!(
-        fields[&identifier("note")].members["member"].view.members.len(),
+        fields[&identifier("note")].members["member"]
+            .view
+            .members
+            .len(),
         0
     );
     assert!(views.fields[&identifier("link")].members.is_empty());
@@ -812,7 +841,9 @@ fn source_identity_and_relationship_extent_round_trip_through_checked_package() 
     let bindings = PackageAbstractionBindings::read(&admitted).expect("abstraction bindings");
     let object_id: CheckedNodeId = serde_json::from_value(config["type"].clone()).unwrap();
     assert_eq!(
-        bindings.object_identity(&object_id).map(|identity| identity.field.as_ref()),
+        bindings
+            .object_identity(&object_id)
+            .map(|identity| identity.field.as_ref()),
         Some("stable_id")
     );
     let relationship_id: CheckedNodeId =
@@ -1019,6 +1050,7 @@ fn source_value_view_required_wrong_and_unstable_pointer_meanings_refuse_with_co
 #[trace("FSpec-FR-450-AC-8", "FSpec-FR-451-AC-1", "FR-306-AC-1")]
 #[test]
 fn source_value_view_identity_integer_record_enum_and_boolean_need_no_means() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let emitted = emit_source_abstraction_text(
         r#"abstraction Identity using v {
             type M::ConfigVersion to "Version" {
@@ -1045,7 +1077,9 @@ fn source_value_view_identity_integer_record_enum_and_boolean_need_no_means() {
         .keys()
         .cloned()
         .collect::<Vec<_>>();
-    let exports = fsl_package_read::export::export_bindings(&emitted.package, &items);
+    let exports =
+        fsl_package_read::export::export_bindings(&emitted.package, &items, &bounds, &storage)
+            .expect("an uncancelled export walk");
     let object_views = exports
         .iter()
         .filter_map(|result| result.as_ref().ok())
@@ -1117,7 +1151,9 @@ fn source_value_view_missing_parameter_and_result_report_exact_corrections() {
         panic!("result missing view has an abstraction refusal")
     };
     let fsl_semantics::check::AbstractionRefusal::MissingRequiredValueView {
-        member, correction, ..
+        member,
+        correction,
+        ..
     } = abstraction.as_ref()
     else {
         panic!("result missing view has the required-value-view cause")
@@ -1152,15 +1188,8 @@ fn programmatic_frame_bindings_emit_default_nonunit_result_views() {
         views: BindingValueViews::default(),
     };
     for frame in [attempt_update("update"), with_views] {
-        let bindings = vec![
-            config_object("version_field"),
-            configs_population(),
-            frame,
-        ];
-        let emitted = emit_with_result_type(
-            Some(&bindings),
-            Some("ix://filament/native/Integer"),
-        );
+        let bindings = vec![config_object("version_field"), configs_population(), frame];
+        let emitted = emit_with_result_type(Some(&bindings), Some("ix://filament/native/Integer"));
         let read = emitted.read();
         assert!(matches!(read, Read::Verified { .. }), "{read:#?}");
         assert!(!emitted.relation()["body"]["frames"][0]["result_view"].is_null());
@@ -1172,6 +1201,7 @@ fn programmatic_frame_bindings_emit_default_nonunit_result_views() {
 #[trace("FSpec-FR-451-AC-1", "FR-306-AC-1")]
 #[test]
 fn public_value_views_validate_selected_types_and_members() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (_, package) = linked();
     let graph = package.checker_record();
     let object_node = package
@@ -1199,7 +1229,7 @@ fn public_value_views_validate_selected_types_and_members() {
         )]),
     };
     let checked = graph
-        .check_abstraction(&[object_binding()])
+        .check_abstraction(&[object_binding()], &bounds, &storage)
         .expect("a view with the selected field type is accepted");
     assert_eq!(
         checked
@@ -1210,12 +1240,11 @@ fn public_value_views_validate_selected_types_and_members() {
         field_type
     );
 
-    let wrong_type = NodeKey::new(
+    let wrong_type = crate::emit::tests::node_key(
         "wrong-package",
         vec![PathSegment::Text("wrong-type".to_owned())],
         0,
-    )
-    .expect("a structurally valid but unselected type id");
+    );
     let wrong_field = AuthoredBinding::ObjectWithViews {
         key: declaration("ConfigVersion"),
         value: ObjectBinding {
@@ -1232,15 +1261,13 @@ fn public_value_views_validate_selected_types_and_members() {
         )]),
     };
     assert!(matches!(
-        graph.check_abstraction(&[wrong_field]),
+        graph.check_abstraction(&[wrong_field], &bounds, &storage),
         Err(refusals) if matches!(refusals.as_slice(), [fsl_semantics::check::AbstractionRefusal::ValueViewTypeMismatch { .. }])
     ));
 
-    let (_, result_package) = checked_with_abstraction_result_type(
-        "",
-        Some("ix://filament/native/Integer"),
-    )
-    .expect("the fixture has a non-unit operation result");
+    let (_, result_package) =
+        checked_with_abstraction_result_type("", Some("ix://filament/native/Integer"))
+            .expect("the fixture has a non-unit operation result");
     let result_graph = result_package.checker_record();
     let result_frame = result_package
         .checked()
@@ -1264,7 +1291,7 @@ fn public_value_views_validate_selected_types_and_members() {
         },
     };
     assert!(matches!(
-        result_graph.check_abstraction(&[wrong_result]),
+        result_graph.check_abstraction(&[wrong_result], &bounds, &storage),
         Err(refusals) if matches!(refusals.as_slice(), [fsl_semantics::check::AbstractionRefusal::ValueViewTypeMismatch { .. }])
     ));
 
@@ -1291,7 +1318,7 @@ fn public_value_views_validate_selected_types_and_members() {
     };
     package
         .checker_record()
-        .check_abstraction(&[matching_nested])
+        .check_abstraction(&[matching_nested], &bounds, &storage)
         .expect("a matching nested record/member map is accepted");
     let copied = note.members["member"].clone();
     note.members.insert("missingMember".to_owned(), copied);
@@ -1308,7 +1335,7 @@ fn public_value_views_validate_selected_types_and_members() {
         views: BTreeMap::from([(identifier("note"), note)]),
     };
     assert!(matches!(
-        package.checker_record().check_abstraction(&[unknown_nested]),
+        package.checker_record().check_abstraction(&[unknown_nested], &bounds, &storage),
         Err(refusals) if matches!(
             refusals.as_slice(),
             [fsl_semantics::check::AbstractionRefusal::MalformedDeclaration {
@@ -1325,9 +1352,7 @@ fn public_value_views_validate_selected_types_and_members() {
         .fields[&identifier("status")]
         .clone();
     let copied_case = status.members.values().next().unwrap().clone();
-    status
-        .members
-        .insert("missingCase".to_owned(), copied_case);
+    status.members.insert("missingCase".to_owned(), copied_case);
     let unknown_enum = AuthoredBinding::ObjectWithViews {
         key: declaration("ConfigVersion"),
         value: ObjectBinding {
@@ -1338,7 +1363,7 @@ fn public_value_views_validate_selected_types_and_members() {
         views: BTreeMap::from([(identifier("status"), status)]),
     };
     assert!(matches!(
-        package.checker_record().check_abstraction(&[unknown_enum]),
+        package.checker_record().check_abstraction(&[unknown_enum], &bounds, &storage),
         Err(refusals) if matches!(
             refusals.as_slice(),
             [fsl_semantics::check::AbstractionRefusal::MalformedDeclaration {
@@ -1393,6 +1418,7 @@ fn source_value_view_rejects_explicit_rename_to_an_identity_member() {
 #[trace("FSpec-FR-450-AC-8", "FR-306-AC-1", "FR-307-AC-5")]
 #[test]
 fn source_value_view_accepts_tuple_positions_as_rust_fields() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let emitted = emit_source_abstraction_text(
         r#"abstraction TupleLink using v {
             type M::ConfigVersion to "Version" {
@@ -1413,7 +1439,9 @@ fn source_value_view_accepts_tuple_positions_as_rust_fields() {
         .keys()
         .cloned()
         .collect::<Vec<_>>();
-    let exports = fsl_package_read::export::export_bindings(&emitted.package, &items);
+    let exports =
+        fsl_package_read::export::export_bindings(&emitted.package, &items, &bounds, &storage)
+            .expect("an uncancelled export walk");
     let object_views = exports
         .iter()
         .filter_map(|result| result.as_ref().ok())
@@ -1460,6 +1488,7 @@ fn source_value_view_requires_rust_identifiers_for_named_record_members() {
 #[trace("FR-306-AC-1", "FSpec-FR-451-AC-1")]
 #[test]
 fn a_relation_read_from_two_declarations_has_an_occurrence_for_each() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use filament_semantic_value::location::{
         ExpressionLocation as Location, ExpressionOwner as Origin,
     };
@@ -1474,6 +1503,8 @@ fn a_relation_read_from_two_declarations_has_an_occurrence_for_each() {
         .bind_abstraction_at(
             &three_bindings("version"),
             vec![site("first"), site("second")],
+            &bounds,
+            &storage,
         )
         .expect("the relation checks");
     let source = package.checker_record().source().clone();
@@ -1562,11 +1593,12 @@ fn a_rebinding_changes_the_relation_body() {
 #[test]
 #[trace("FR-304-AC-6", "TC-801")]
 fn a_rust_path_with_an_empty_segment_refuses_binding() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (_, mut package) = linked();
     let mut bindings = three_bindings("version");
     bindings[2] = attempt_update("update::");
     let refusals = package
-        .bind_abstraction(&bindings)
+        .bind_abstraction(&bindings, &bounds, &storage)
         .expect_err("the empty path segment refuses at binding");
     assert!(matches!(
         refusals.as_slice(),
@@ -1609,13 +1641,14 @@ fn clause_site() -> filament_semantic_value::location::ExpressionLocation {
 #[trace("TC-1111", "NFR-015-AC-9")]
 #[test]
 fn a_binding_after_an_emission_emits_the_relation() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (_, mut package) = linked();
     let first = emit_checked(&package).expect("the package emits");
     assert_eq!(relation_occurrences(&first), Vec::<Value>::new());
     assert_eq!(crate::emitted_package_name(&package), Some("pkg"));
 
     package
-        .bind_abstraction(&three_bindings("version"))
+        .bind_abstraction(&three_bindings("version"), &bounds, &storage)
         .expect("the relation checks");
     assert_eq!(crate::emitted_package_name(&package), None);
     // An unsited relation names no region of the unit, so `emit_checked`,
@@ -1660,13 +1693,19 @@ fn a_binding_after_an_emission_emits_the_relation() {
 #[trace("TC-1111", "NFR-015-AC-10")]
 #[test]
 fn a_binding_at_a_site_after_an_emission_emits_the_relation() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (_, mut package) = linked();
     let first = emit_checked(&package).expect("the package emits");
     assert_eq!(relation_occurrences(&first), Vec::<Value>::new());
     assert_eq!(crate::emitted_package_name(&package), Some("pkg"));
 
     package
-        .bind_abstraction_at(&three_bindings("version"), vec![clause_site()])
+        .bind_abstraction_at(
+            &three_bindings("version"),
+            vec![clause_site()],
+            &bounds,
+            &storage,
+        )
         .expect("the relation checks");
     assert_eq!(crate::emitted_package_name(&package), None);
     let second = emit_checked(&package).expect("the bound package emits");
@@ -1684,7 +1723,7 @@ fn a_binding_at_a_site_after_an_emission_emits_the_relation() {
         },
     };
     let refusals = refused
-        .bind_abstraction_at(&[absent], vec![clause_site()])
+        .bind_abstraction_at(&[absent], vec![clause_site()], &bounds, &storage)
         .expect_err("the package holds no such declaration");
     assert!(
         matches!(
@@ -1702,6 +1741,7 @@ fn a_binding_at_a_site_after_an_emission_emits_the_relation() {
 #[trace("FSpec-FR-450-AC-10", "FSpec-FR-451-AC-10")]
 #[test]
 fn rational_record_view_has_two_integer_parts_in_the_admitted_package() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let source = r#"abstraction RatioLink using v {
         type M::ConfigVersion to "Version" {
             ratio to "ratio" means M::Ratio { numerator to "n"; denominator to "d"; };
@@ -1753,7 +1793,9 @@ fn rational_record_view_has_two_integer_parts_in_the_admitted_package() {
             .keys()
             .cloned()
             .collect::<Vec<_>>();
-        let exports = fsl_package_read::export::export_bindings(&emitted.package, &items);
+        let exports =
+            fsl_package_read::export::export_bindings(&emitted.package, &items, &bounds, &storage)
+                .expect("an uncancelled export walk");
         let exported = exports
             .iter()
             .filter_map(|item| item.as_ref().ok())

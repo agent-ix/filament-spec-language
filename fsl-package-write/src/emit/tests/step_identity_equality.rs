@@ -69,8 +69,7 @@ fn emitted(clause: &str) -> (Emission, Vec<u8>) {
                 })
         }))
         .collect();
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
     let emission =
         super::temporal_clause::emit_selected(&package, &selections, crate::EmitLimits::fixture())
             .expect("the package emits");
@@ -326,6 +325,7 @@ fn a_bare_identity_equality_refuses_another_operation_family() {
 #[ix_trace_rs::trace("FSpec-TC-2068", "FSpec-FR-322-AC-481")]
 #[test]
 fn a_bare_identity_equality_refuses_bytes_and_another_identity_kind() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use crate::read::V2ReadRefusal;
     use filament_contract_model::{CheckedPackageRefusalCause, CheckedPackageRefusalCode};
     let clause = r#"temporal Same using T over (view: M::OrderView) clock "model-steps" on origin {
@@ -379,7 +379,7 @@ fn a_bare_identity_equality_refuses_bytes_and_another_identity_kind() {
                 })
         })
         .expect("message equality");
-    let graph = WireGraph::of_package_value(&original).expect("fixture graph");
+    let graph = WireGraph::of_package_value(&original, &bounds, &storage).expect("fixture graph");
     for wrong_type in [bytes, delivery] {
         let replacement = value_of(&wrong_type);
         let mut edited = original.clone();
@@ -389,7 +389,11 @@ fn a_bare_identity_equality_refuses_bytes_and_another_identity_kind() {
             node["body"]["arguments"][0]["target"].clone(),
             node["body"]["arguments"][1]["target"].clone(),
         ];
-        dependencies.sort_by_key(|id| graph.key_of_value(id).expect("known operand"));
+        dependencies.sort_by_key(|id| {
+            graph
+                .key_of_value(id, &bounds, &storage)
+                .expect("known operand")
+        });
         dependencies.dedup();
         node["dependencies"] = json!(dependencies);
         let Read::Refused(V2ReadRefusal::Envelope { refusal, .. }) =
@@ -442,6 +446,7 @@ fn a_step_identity_read_refuses_a_target_without_a_control_position() {
 }
 
 fn with_projected_atom(clause: &str, inspect: impl FnOnce(&crate::ReaderProtocolProjection, &str)) {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (emission, document) = emitted(clause);
     let mut evidence = read_evidence(&emission);
     evidence
@@ -455,8 +460,11 @@ fn with_projected_atom(clause: &str, inspect: impl FnOnce(&crate::ReaderProtocol
         .expect("identity rows");
     let witness = crate::emit::equality_reader::equality_witness(&emission, &admitted, &mut budget)
         .expect("equality witness");
-    let bytes = witness.to_bytes(&admitted).expect("equality bytes");
-    let equality = crate::ReadEqualityRows::read(&bytes, &admitted).expect("read equality rows");
+    let bytes = witness
+        .to_bytes(&admitted, &bounds, &storage)
+        .expect("equality bytes");
+    let equality = crate::ReadEqualityRows::read(&bytes, &admitted, &bounds, &storage)
+        .expect("read equality rows");
     let bare = crate::BarePackage::new(&admitted)
         .with_supply(
             crate::BareSupply {
@@ -466,7 +474,7 @@ fn with_projected_atom(clause: &str, inspect: impl FnOnce(&crate::ReaderProtocol
             &mut budget,
         )
         .expect("bytes view");
-    bare.world()
+    bare.world(&bounds, &storage)
         .expect("the bytes world reads the declarations");
     let clause = admitted
         .temporal_clause_names()
@@ -474,19 +482,21 @@ fn with_projected_atom(clause: &str, inspect: impl FnOnce(&crate::ReaderProtocol
         .iter()
         .find(|row| &*row.name == "Same")
         .expect("identity clause");
-    let subject = crate::checked_views::temporal_subject(&admitted, &clause.declaration)
-        .expect("temporal subject");
+    let subject =
+        crate::checked_views::temporal_subject(&admitted, &clause.declaration, &bounds, &storage)
+            .expect("an uncancelled view walk")
+            .expect("temporal subject");
     let position = subject
         .formula_graph()
         .iter()
         .position(|entry| entry.kind() == Some(crate::checked_views::FormulaOperation::Holds))
         .expect("holds atom");
-    let key = fsl_package_read::internal::read::wire_graph(&admitted)
+    let key = fsl_package_read::internal::read::wire_graph(&admitted, &bounds, &storage)
         .unwrap()
-        .key(&clause.declaration)
+        .key(&clause.declaration, &bounds, &storage)
         .unwrap();
     let term = bare
-        .project_holds(&key, position)
+        .project_holds(&key, position, &bounds, &storage)
         .expect("identity atom projects");
     let projection = term.projection();
     inspect(projection, admitted.name());
@@ -507,6 +517,7 @@ fn projected_nodes(projection: &crate::ReaderProtocolProjection) -> Vec<usize> {
 #[ix_trace_rs::trace("FSpec-TC-2068", "FSpec-FR-828-AC-1", "FSpec-FR-828-AC-3")]
 #[test]
 fn a_step_identity_option_equality_projects_on_the_package_route() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let clause = option_clause("filament::protocol::message(OrderFlow::Requested) = none");
     with_projected_atom(&clause, |projection, package| {
         let nodes = projected_nodes(projection);
@@ -523,9 +534,12 @@ fn a_step_identity_option_equality_projects_on_the_package_route() {
         let expected = fsl_semantics::source::step_identity_value_type(
             filament_checked::node::StepIdentityField::Message,
             package,
+            &bounds,
+            &storage,
         )
         .expect("canonical identity type");
-        let expected = ValueType::option(expected);
+        let expected =
+            ValueType::option(expected, &bounds, &storage).expect("an option of the identity type");
         assert_eq!(projection.value_type(read), Some(&expected));
         let none = nodes.iter().copied().find(|node| matches!(projection.kind(*node),
         Some(filament_checked::node::NodeKind::Literal(CheckedLiteral(filament_exact::Value::Option(value))))
@@ -537,6 +551,7 @@ fn a_step_identity_option_equality_projects_on_the_package_route() {
 #[ix_trace_rs::trace("FR-940-AC-70")]
 #[test]
 fn a_step_identity_literal_fix_also_projects_a_plain_option_none() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let clause = r#"temporal Same using T over (view: M::OrderView) clock "model-steps" on origin {
         capture flag: Option<Boolean> = none;
         always[0,3] holds(flag = none)
@@ -547,7 +562,9 @@ fn a_step_identity_literal_fix_also_projects_a_plain_option_none() {
             if value.payload().is_none())).expect("plain option none literal");
         assert_eq!(
             projection.value_type(none),
-            Some(&ValueType::option(ValueType::Boolean))
+            Some(
+                &ValueType::option(ValueType::Boolean, &bounds, &storage).expect("an option type")
+            )
         );
     });
 }
@@ -568,7 +585,7 @@ fn a_step_identity_literal_fix_preserves_an_ordinary_reference_option() {
         let Some(ValueType::Option(payload)) = projection.value_type(none) else {
             panic!("the absent reference retains its option type");
         };
-        let ValueType::Reference(identity) = payload.as_ref() else {
+        let ValueType::Reference(identity) = payload.payload() else {
             panic!("the option retains the selected reference identity");
         };
         assert_eq!(identity.original().package(), "acme/orders");
@@ -579,21 +596,23 @@ fn a_step_identity_literal_fix_preserves_an_ordinary_reference_option() {
 #[test]
 #[trace("FSpec-FR-828-AC-1")]
 fn the_checked_identity_types_spell_the_package_kinds() {
+    let (bounds, storage) = crate::emit::tests::execution();
     for kind in filament_contract_model::StepIdentityKind::ALL
         .iter()
         .copied()
     {
         let field = crate::term_scan::step_identity_field(kind);
-        let Some(ValueType::Composite(ref key)) =
-            fsl_semantics::source::step_identity_value_type(field, "p")
+        let Ok(ValueType::Composite(ref key)) =
+            fsl_semantics::source::step_identity_value_type(field, "p", &bounds, &storage)
         else {
             panic!("an identity type is a composite");
         };
         assert_eq!(
-            key.path().as_slice().last(),
-            Some(&filament_exact::PathSegment::Text(
-                kind.as_wire().to_owned()
-            ))
+            matches!(
+                key.view().path().last(),
+                Some(filament_exact::PathSegmentView::Text(text)) if text == kind.as_wire()
+            ),
+            true
         );
         assert_eq!(fsl_semantics::source::step_identity_kind(key), Some(field));
     }

@@ -248,10 +248,10 @@ fn selected_model_enum_rows_join_and_refuse_missing_mismatched_duplicate_and_for
         .any(|identity| identity.as_str() == row.original_identity.as_ref()));
         let selected = emitted
             .emission
-            .selected_model_enums(&admitted, 128)
+            .selected_model_enums(&admitted, &mut ample_enums())
             .expect("the selected enum declaration rows join");
         assert_eq!(
-            selected.read_declaration(&admitted, &row.structural_node),
+            selected.read_declaration(&admitted, &row.structural_node, &mut ample_enums()),
             Ok(row)
         );
     }
@@ -289,7 +289,7 @@ fn selected_model_enum_rows_join_and_refuse_missing_mismatched_duplicate_and_for
         );
         let selected = emitted
             .emission
-            .selected_model_enums(&admitted, 128)
+            .selected_model_enums(&admitted, &mut ample_enums())
             .expect("the selected enum member rows join");
         let row_id = serde_json::to_value(&row.structural_node)
             .expect("the selected enum row id serializes");
@@ -300,7 +300,7 @@ fn selected_model_enum_rows_join_and_refuse_missing_mismatched_duplicate_and_for
             "the selected enum member row names an emitted enum_value node"
         );
         assert_eq!(
-            selected.read_member(&admitted, &row.structural_node),
+            selected.read_member(&admitted, &row.structural_node, &mut ample_enums()),
             Ok(row)
         );
     }
@@ -310,12 +310,12 @@ fn selected_model_enum_rows_join_and_refuse_missing_mismatched_duplicate_and_for
         &admitted,
         Vec::<SelectedModelEnumDeclarationRow>::new(),
         Vec::<SelectedModelEnumMemberRow>::new(),
-        128,
+        &mut ample_enums(),
     )
     .expect("an empty row index is valid until read");
     assert_eq!(
         missing
-            .read_declaration(&admitted, &declaration.structural_node)
+            .read_declaration(&admitted, &declaration.structural_node, &mut ample_enums())
             .unwrap_err()
             .code,
         SelectedModelEnumErrorCode::UnavailableWitness
@@ -328,7 +328,7 @@ fn selected_model_enum_rows_join_and_refuse_missing_mismatched_duplicate_and_for
             &admitted,
             [mismatched],
             Vec::<SelectedModelEnumMemberRow>::new(),
-            128,
+            &mut ample_enums(),
         )
         .unwrap_err()
         .code,
@@ -340,7 +340,7 @@ fn selected_model_enum_rows_join_and_refuse_missing_mismatched_duplicate_and_for
             &admitted,
             [declaration.clone(), declaration.clone()],
             Vec::<SelectedModelEnumMemberRow>::new(),
-            128,
+            &mut ample_enums(),
         )
         .unwrap_err()
         .code,
@@ -360,7 +360,7 @@ fn selected_model_enum_rows_join_and_refuse_missing_mismatched_duplicate_and_for
             &admitted,
             [declaration.clone()],
             [mismatched_member],
-            128,
+            &mut ample_enums(),
         )
         .unwrap_err()
         .code,
@@ -371,7 +371,7 @@ fn selected_model_enum_rows_join_and_refuse_missing_mismatched_duplicate_and_for
             &admitted,
             [declaration.clone()],
             [member.clone(), member],
-            128,
+            &mut ample_enums(),
         )
         .unwrap_err()
         .code,
@@ -380,7 +380,7 @@ fn selected_model_enum_rows_join_and_refuse_missing_mismatched_duplicate_and_for
 
     let selected = emitted
         .emission
-        .selected_model_enums(&admitted, 128)
+        .selected_model_enums(&admitted, &mut ample_enums())
         .expect("all rows join");
     let Read::Verified {
         admitted: foreign, ..
@@ -390,7 +390,7 @@ fn selected_model_enum_rows_join_and_refuse_missing_mismatched_duplicate_and_for
     };
     assert_eq!(
         selected
-            .read_declaration(&foreign, &declaration.structural_node)
+            .read_declaration(&foreign, &declaration.structural_node, &mut ample_enums())
             .unwrap_err()
             .code,
         SelectedModelEnumErrorCode::ForeignPackage
@@ -633,7 +633,7 @@ fn an_empty_case_name_is_refused_by_the_reader() {
 #[trace("FR-092-AC-26", "TC-1021")]
 #[test]
 fn a_model_enum_shape_row_pairs_the_checked_shape_with_the_final_node_ids() {
-    use filament_exact::{EnumShape, VariantId};
+    use filament_exact::VariantId;
 
     let emitted = emit_unit(
         "function pick using v(t: M::Tier): M::Tier pure { t }\n\
@@ -681,16 +681,36 @@ fn a_model_enum_shape_row_pairs_the_checked_shape_with_the_final_node_ids() {
         // Adverse: a reordered, a missing and an extra variant each differ.
         let mut reordered = variants.clone();
         reordered.reverse();
-        assert_ne!(row.shape, EnumShape::new(false, reordered));
-        assert_ne!(
-            row.shape,
-            EnumShape::new(false, variants[1..].iter().cloned())
-        );
-        assert_ne!(
-            row.shape,
-            EnumShape::new(false, variants.iter().cloned().chain([variants[0].clone()]))
-        );
-        assert_eq!(row.shape, EnumShape::new(false, variants));
+        assert_ne!(row.shape, {
+            let (b, s) = crate::emit::tests::execution();
+            filament_exact::EnumShape::construct(false, Vec::from_iter(reordered), &b, &s)
+                .expect("a shape")
+        });
+        assert_ne!(row.shape, {
+            let (b, s) = crate::emit::tests::execution();
+            filament_exact::EnumShape::construct(
+                false,
+                Vec::from_iter(variants[1..].iter().cloned()),
+                &b,
+                &s,
+            )
+            .expect("a shape")
+        });
+        assert_ne!(row.shape, {
+            let (b, s) = crate::emit::tests::execution();
+            filament_exact::EnumShape::construct(
+                false,
+                Vec::from_iter(variants.iter().cloned().chain([variants[0].clone()])),
+                &b,
+                &s,
+            )
+            .expect("a shape")
+        });
+        assert_eq!(row.shape, {
+            let (b, s) = crate::emit::tests::execution();
+            filament_exact::EnumShape::construct(false, Vec::from_iter(variants), &b, &s)
+                .expect("a shape")
+        });
     }
 }
 
@@ -739,6 +759,7 @@ fn a_model_enum_shape_row_refuses_an_unemitted_case_or_declaration() {
 #[trace("FR-531-AC-8", "FR-531-AC-42", "FR-092-AC-26")]
 #[test]
 fn model_enums_round_trip_unused_declarations_and_canonical_runtime_members() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use crate::{BarePackage, BareSupply, ReadIdentityRows};
     use filament_contract_model::NativeJoinBudget;
     let emitted = bare_enums();
@@ -749,7 +770,9 @@ fn model_enums_round_trip_unused_declarations_and_canonical_runtime_members() {
     let original =
         crate::emit::identity_rows::identity_rows(&emitted.emission, &admitted, &mut budget)
             .expect("producer rows");
-    let bytes = original.to_bytes(&admitted).expect("carrier");
+    let bytes = original
+        .to_bytes(&admitted, &bounds, &storage)
+        .expect("carrier");
     let value: Value = serde_json::from_slice(&bytes).expect("JSON");
     assert_eq!(value["format"], crate::IDENTITIES_FORMAT);
     assert_eq!(
@@ -777,12 +800,13 @@ fn model_enums_round_trip_unused_declarations_and_canonical_runtime_members() {
             &mut budget,
         )
         .expect("bounded world admission");
-    let world = bare.world().expect("world");
+    let world = bare.world(&bounds, &storage).expect("world");
     for row in types.enums() {
         for (rank, case) in row.cases.iter().enumerate() {
             let member = world
                 .enum_members()
-                .resolve(case.variant.clone())
+                .resolve(&case.variant, &bounds, &storage)
+                .expect("an uncancelled lookup")
                 .expect("every selected member is retained");
             assert_eq!(member.position(), rank);
             assert_eq!(member.member(), case.member_key);
@@ -797,6 +821,7 @@ fn model_enums_round_trip_unused_declarations_and_canonical_runtime_members() {
 #[trace("FR-531-AC-12", "FR-531-AC-43", "FR-531-AC-8")]
 #[test]
 fn model_enum_carrier_refuses_missing_repeated_foreign_and_conflicting_evidence() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use crate::{IdentityFileRefusal, ReadIdentityRows};
     use filament_contract_model::NativeJoinBudget;
     let emitted = bare_enums();
@@ -807,7 +832,9 @@ fn model_enum_carrier_refuses_missing_repeated_foreign_and_conflicting_evidence(
     let rows =
         crate::emit::identity_rows::identity_rows(&emitted.emission, &admitted, &mut budget())
             .expect("rows");
-    let bytes = rows.to_bytes(&admitted).expect("carrier");
+    let bytes = rows
+        .to_bytes(&admitted, &bounds, &storage)
+        .expect("carrier");
     let value: Value = serde_json::from_slice(&bytes).unwrap();
     for channel in [
         "source_tuples",
@@ -929,8 +956,7 @@ fn model_enum_identity_and_full_projection_refuse_without_storage() {
     assert_eq!(types.enums().len(), 2);
     let mut none = crate::emit::tests::no_storage();
     assert!(
-        crate::emit::identity_rows::identity_rows(&emitted.emission, &admitted, &mut none)
-            .is_err()
+        crate::emit::identity_rows::identity_rows(&emitted.emission, &admitted, &mut none).is_err()
     );
     assert!(admitted
         .project_selected_type_declarations(&identities, &[], &[], &mut none)
@@ -965,6 +991,7 @@ fn bare_unions() -> Emitted {
 #[trace("FR-531-AC-12", "FR-531-AC-43", "FR-531-AC-8")]
 #[test]
 fn model_union_rows_round_trip_and_refuse_missing_foreign_and_reordered_evidence() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use crate::{IdentityFileRefusal, ReadIdentityRows};
     use filament_contract_model::{NativeJoinBudget, SelectedModelUnionPayload as Payload};
     let emitted = bare_unions();
@@ -997,10 +1024,16 @@ fn model_union_rows_round_trip_and_refuse_missing_foreign_and_reordered_evidence
     let carried =
         crate::emit::identity_rows::identity_rows(&emitted.emission, &admitted, &mut budget())
             .expect("rows");
-    let bytes = carried.to_bytes(&admitted).expect("carrier");
+    let bytes = carried
+        .to_bytes(&admitted, &bounds, &storage)
+        .expect("carrier");
     let read = ReadIdentityRows::read(&bytes, &admitted, &mut budget()).expect("round trip");
     assert_eq!(read.model_unions().len(), 2);
-    assert_eq!(read.to_bytes(&admitted).expect("carrier"), bytes);
+    assert_eq!(
+        read.to_bytes(&admitted, &bounds, &storage)
+            .expect("carrier"),
+        bytes
+    );
     let value: Value = serde_json::from_slice(&bytes).unwrap();
     let mut missing = value.clone();
     missing.as_object_mut().unwrap().remove("model_unions");
@@ -1070,6 +1103,7 @@ fn model_union_identity_and_join_refuse_without_storage() {
 #[trace("FR-531-AC-12", "FR-531-AC-8")]
 #[test]
 fn a_malformed_model_union_witness_is_refused() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use crate::{IdentityFileRefusal, ReadIdentityRows};
     use filament_contract_model::NativeJoinBudget;
     let emitted = bare_unions();
@@ -1080,7 +1114,7 @@ fn a_malformed_model_union_witness_is_refused() {
     let bytes =
         crate::emit::identity_rows::identity_rows(&emitted.emission, &admitted, &mut budget())
             .expect("rows")
-            .to_bytes(&admitted)
+            .to_bytes(&admitted, &bounds, &storage)
             .expect("carrier");
     let value: Value = serde_json::from_slice(&bytes).unwrap();
     for edit in ["clock_type", "unknown_member", "payload_kind"] {
@@ -1107,4 +1141,9 @@ fn a_malformed_model_union_witness_is_refused() {
             (_, other) => panic!("{edit} must keep its typed refusal: {other:?}"),
         }
     }
+}
+
+/// A generous caller budget for the selected model enum joins and reads.
+fn ample_enums() -> filament_contract_model::NativeJoinBudget {
+    filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX)
 }

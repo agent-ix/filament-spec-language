@@ -4,6 +4,7 @@
 //! and read back through FSL's whole I2 read.
 
 use super::*;
+use filament_exact::PathSegmentView;
 use filament_semantic_value::checking::CheckMode;
 
 const SHAPE: &str = "union Shape { Empty, Circle(Integer), Rect(Integer, Integer) }\n";
@@ -29,6 +30,7 @@ fn of_form<'w>(wire: &'w Value, form: &str) -> Vec<&'w Value> {
 #[trace("FR-320-AC-1", "TC-827")]
 #[test]
 fn the_union_keeps_its_id_and_its_members_their_identities_through_emission_and_the_i2_read() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (_, package) = package_from_text(&format!("{SHAPE}{FUNCTIONS}"));
     let emission = emit_checked(&package).expect("the package emits");
     assert_eq!(emission.omitted(), [], "nothing is omitted");
@@ -49,9 +51,10 @@ fn the_union_keeps_its_id_and_its_members_their_identities_through_emission_and_
 
     // The I2 read admits it, and the id it exports is the emitted id.
     let exports = verified_exports(&emission);
-    let union_id = fsl_foundation::node_wire::node_key_from_json(&union["node_id"])
-        .expect("a structural union key");
-    assert_eq!(exports["Shape"], union_id.to_string());
+    let union_id =
+        fsl_foundation::node_wire::node_key_from_json(&union["node_id"], &bounds, &storage)
+            .expect("a structural union key");
+    assert_eq!(exports["Shape"], format!("{union_id:?}"));
 
     // Each member's identity, checked before emission, is the FR-441 key over
     // the id the I2 read returned.
@@ -64,8 +67,8 @@ fn the_union_keeps_its_id_and_its_members_their_identities_through_emission_and_
     assert_eq!(
         types
             .union_key(declaration.key())
-            .map(|key| key.to_string()),
-        Some(union_id.to_string())
+            .map(|key| format!("{key:?}")),
+        Some(format!("{union_id:?}"))
     );
     let CompositeShape::Union(members) = declaration.shape() else {
         panic!("Shape is a union")
@@ -77,6 +80,8 @@ fn the_union_keeps_its_id_and_its_members_their_identities_through_emission_and_
             fsl_semantics::value::enumeration::mint_union_variant_id(
                 union_id.clone(),
                 member.identifier(),
+                &bounds,
+                &storage
             )
             .expect("a union variant"),
             "{}",
@@ -92,6 +97,7 @@ fn the_union_keeps_its_id_and_its_members_their_identities_through_emission_and_
 #[trace("FR-320-AC-2", "TC-827")]
 #[test]
 fn an_ir_that_cannot_decode_the_union_omits_it_and_every_node_naming_it() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (text, package) = package_from_text(&format!("{SHAPE}{FUNCTIONS}"));
     let regions = |_: &Location| {
         Some(
@@ -172,19 +178,19 @@ fn an_ir_that_cannot_decode_the_union_omits_it_and_every_node_naming_it() {
 
     // The wire holds none of the omitted nodes and none names one.
     let wire = wire(&emission);
-    let graph = crate::wire_id::WireGraph::of_package_value(&wire).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(&wire, &bounds, &storage).unwrap();
     let written: BTreeSet<NodeKey> = graph.keys().iter().cloned().collect();
     for omission in emission.omitted() {
         let id = serde_json::to_value(&omission.node).expect("an omitted id encodes");
-        let key =
-            fsl_foundation::node_wire::node_key_from_json(&id).expect("an omitted structural key");
+        let key = fsl_foundation::node_wire::node_key_from_json(&id, &bounds, &storage)
+            .expect("an omitted structural key");
         assert!(!written.contains(&key), "{omission:?}");
     }
     assert!(!written.is_empty());
     for node in nodes(&wire) {
         for dependency in node["dependencies"].as_array().expect("dependencies") {
             let target = graph
-                .key_of_value(dependency)
+                .key_of_value(dependency, &bounds, &storage)
                 .expect("a structural dependency");
             assert!(written.contains(&target), "{node} names an omitted node");
         }
@@ -220,6 +226,7 @@ fn records_go_with_their_applications(
     refused: (CheckedNodeTag, &'static str),
     selected: &dyn Fn(&OccurrenceKey, &fsl_semantics::check::RequirementRecord) -> bool,
 ) -> (CheckedPackage, Emission) {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (text, package) = package_from_text(declarations);
     let regions = |_: &Location| {
         Some(
@@ -318,19 +325,20 @@ fn records_go_with_their_applications(
     }
 
     let wire = wire(&emission);
-    let graph = WireGraph::of_package_value(&wire).unwrap();
+    let graph = WireGraph::of_package_value(&wire, &bounds, &storage).unwrap();
     let omitted_keys: BTreeSet<NodeKey> = emission
         .omitted()
         .iter()
         .map(|omission| {
             let id = serde_json::to_value(&omission.node).expect("an omitted id encodes");
-            fsl_foundation::node_wire::node_key_from_json(&id).expect("an omitted structural key")
+            fsl_foundation::node_wire::node_key_from_json(&id, &bounds, &storage)
+                .expect("an omitted structural key")
         })
         .collect();
     assert!(graph.keys().iter().all(|key| !omitted_keys.contains(key)));
     for entry in wire["source_map"].as_array().expect("a source map") {
         let key = graph
-            .key_of_value(&entry["node_id"])
+            .key_of_value(&entry["node_id"], &bounds, &storage)
             .expect("a source-map entry names a written node");
         assert!(!omitted_keys.contains(&key), "{entry}");
     }
@@ -451,6 +459,7 @@ fn shared_application(package: &CheckedPackage) -> OccurrenceKey {
 #[trace("FR-062-AC-9", "FR-940-AC-1")]
 #[test]
 fn an_omitted_owner_leaves_a_shared_application_with_the_written_owners_record() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let declarations =
         format!("{SHAPE}{SHARED}function b using v(x: Int[0, 9]): Integer pure {{ x + 1 }}\n");
     let (package, emission) = records_go_with_their_applications(
@@ -478,7 +487,7 @@ fn an_omitted_owner_leaves_a_shared_application_with_the_written_owners_record()
     );
 
     let wire = wire(&emission);
-    let graph = WireGraph::of_package_value(&wire).unwrap();
+    let graph = WireGraph::of_package_value(&wire, &bounds, &storage).unwrap();
     let admitted = match filament_contract_model::CheckedPackageV2::read(
         emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
@@ -489,7 +498,7 @@ fn an_omitted_owner_leaves_a_shared_application_with_the_written_owners_record()
     };
     let key_of = |id: &CheckedNodeId| {
         graph
-            .key_of_value(&serde_json::to_value(id).unwrap())
+            .key_of_value(&serde_json::to_value(id).unwrap(), &bounds, &storage)
             .expect("a written node")
     };
     let of_application: Vec<_> = admitted
@@ -634,6 +643,7 @@ fn a_construction_is_emitted_with_its_application_preimage_key() {
 #[trace("TC-160", "FR-062-AC-9")]
 #[test]
 fn a_function_naming_an_omitted_node_is_omitted_and_the_other_is_written() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let foreign = super::status_enum(
         json!({"kind": "definition", "authority": "agent-ix", "identity": "example-model", "package_name": "example-model"}),
         "Foreign",
@@ -783,7 +793,7 @@ fn a_function_naming_an_omitted_node_is_omitted_and_the_other_is_written() {
         .nodes()
         .find(|node| {
             node.semantic_form() == "enum_value"
-                && fsl_foundation::node_wire::node_key_to_json(&node.key())
+                && fsl_foundation::node_wire::node_key_to_json(&node.key(), &bounds, &storage)
                     .expect("an enum value key encodes")["path"]
                     .as_array()
                     .and_then(|path| path.last())
@@ -915,26 +925,41 @@ fn substituted(key: &NodeKey, from: &NodeKey, to: &NodeKey) -> NodeKey {
         return to.clone();
     }
     let path = key
+        .view()
         .path()
-        .into_iter()
         .map(|segment| match segment {
-            PathSegment::Node(operand) => PathSegment::Node(substituted(&operand, from, to)),
-            text => text,
+            PathSegmentView::Text(text) => PathSegment::Text(text.to_owned()),
+            PathSegmentView::Node(operand) => {
+                PathSegment::Node(substituted(&owned_key(operand), from, to))
+            }
         })
         .collect();
-    NodeKey::new(key.package(), path, key.ordinal()).expect("a well-formed key")
+    crate::emit::tests::node_key(key.package(), path, key.ordinal())
+}
+
+/// The owned identity a borrowed path view spells.
+fn owned_key(view: filament_exact::NodeKeyView<'_>) -> NodeKey {
+    let path = view
+        .path()
+        .map(|segment| match segment {
+            PathSegmentView::Text(text) => PathSegment::Text(text.to_owned()),
+            PathSegmentView::Node(operand) => PathSegment::Node(owned_key(operand)),
+        })
+        .collect();
+    crate::emit::tests::node_key(view.package(), path, view.ordinal())
 }
 
 /// Whether `value` holds a node id that names one of `keys`.
 fn names_one_of(value: &Value, graph: &WireGraph, keys: &BTreeSet<NodeKey>) -> bool {
+    let (bounds, storage) = crate::emit::tests::execution();
     match value {
         Value::Object(members)
             if members.contains_key("package") && members.contains_key("path") =>
         {
-            graph.key_of_value(value).is_ok_and(|key| {
+            graph.key_of_value(value, &bounds, &storage).is_ok_and(|key| {
                 keys.contains(&key)
-                    || key.path().iter().any(|segment| {
-                        matches!(segment, PathSegment::Node(operand) if keys.contains(operand))
+                    || key.view().path().any(|segment| {
+                        matches!(segment, PathSegmentView::Node(operand) if keys.contains(&owned_key(operand)))
                     })
             })
         }
@@ -949,11 +974,11 @@ fn names_one_of(value: &Value, graph: &WireGraph, keys: &BTreeSet<NodeKey>) -> b
 /// The wire form of `key` in a graph whose nodes, in order, are `order`.
 fn wire_id_in(key: &NodeKey, order: &BTreeMap<NodeKey, usize>) -> Value {
     let path: Vec<Value> = key
+        .view()
         .path()
-        .into_iter()
         .map(|segment| match segment {
-            PathSegment::Text(text) => json!(text),
-            PathSegment::Node(operand) => json!({"node": order[&operand]}),
+            PathSegmentView::Text(text) => json!(text),
+            PathSegmentView::Node(operand) => json!({"node": order[&owned_key(operand)]}),
         })
         .collect();
     json!({"ordinal": key.ordinal(), "package": key.package(), "path": path})
@@ -967,12 +992,13 @@ fn reidentified(
     renamed: &dyn Fn(&NodeKey) -> NodeKey,
     order: &BTreeMap<NodeKey, usize>,
 ) {
+    let (bounds, storage) = crate::emit::tests::execution();
     match value {
         Value::Object(members)
             if members.contains_key("package") && members.contains_key("path") =>
         {
             let key = graph
-                .key_of_value(&Value::Object(members.clone()))
+                .key_of_value(&Value::Object(members.clone()), &bounds, &storage)
                 .expect("a node id");
             *value = wire_id_in(&renamed(&key), order);
         }
@@ -993,7 +1019,8 @@ fn reidentified(
 /// node is removed with it (FR-062 "Packaging is all-or-nothing"), and with
 /// it the `requirement_items` row that names it (FSpec FR-825).
 fn edited(wire: &Value, dropped: &[usize], replacement: Option<(usize, usize)>) -> Value {
-    let graph = WireGraph::of_package_value(wire).expect("a structural graph");
+    let (bounds, storage) = crate::emit::tests::execution();
+    let graph = WireGraph::of_package_value(wire, &bounds, &storage).expect("a structural graph");
     let keys = graph.keys().to_vec();
     // A replacement re-points names of a removed node; a record whose
     // application is removed is still removed, because a record re-pointed
@@ -1006,7 +1033,11 @@ fn edited(wire: &Value, dropped: &[usize], replacement: Option<(usize, usize)>) 
             .expect("dependencies")
             .iter()
             .any(|dependency| {
-                removed.contains(&graph.key_of_value(dependency).expect("a dependency"))
+                removed.contains(
+                    &graph
+                        .key_of_value(dependency, &bounds, &storage)
+                        .expect("a dependency"),
+                )
             });
         if node["semantic_form"] == "value_validity" && names_removed && !dropped.contains(&at) {
             dropped.push(at);
@@ -1066,7 +1097,11 @@ fn edited(wire: &Value, dropped: &[usize], replacement: Option<(usize, usize)>) 
             .expect("dependencies")
             .iter()
             .map(|dependency| {
-                order[&renamed(&graph.key_of_value(dependency).expect("a dependency"))]
+                order[&renamed(
+                    &graph
+                        .key_of_value(dependency, &bounds, &storage)
+                        .expect("a dependency"),
+                )]
             })
             .collect();
         reidentified(&mut node, &graph, &renamed, &order);

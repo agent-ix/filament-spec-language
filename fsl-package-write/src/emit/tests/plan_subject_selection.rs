@@ -55,8 +55,7 @@ fn rooted(selected: usize) -> Rooted {
         CheckingLimits::default(),
     )
     .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
     let base = emit_checked(&package).expect("the package emits");
     let mut evidence = base.evidence().clone();
     evidence
@@ -75,8 +74,16 @@ fn rooted(selected: usize) -> Rooted {
         .collect();
     let key = clauses[selected].identity();
     let formula = clauses[selected].clause().formula().clone();
-    let rate = filament_exact::Rational::new(1_i64.into(), 500_i64.into()).unwrap();
-    let zero = filament_exact::Rational::new(0_i64.into(), 1_i64.into()).unwrap();
+    let rate = {
+        let (b, s) = crate::emit::tests::execution();
+        filament_exact::Rational::from_parts(&1_i64.into(), &500_i64.into(), &b, &s)
+            .expect("a rational")
+    };
+    let zero = {
+        let (b, s) = crate::emit::tests::execution();
+        filament_exact::Rational::from_parts(&0_i64.into(), &1_i64.into(), &b, &s)
+            .expect("a rational")
+    };
     let wire_plan = MonitorPlanWire {
         clause: key,
         formula: &formula,
@@ -219,12 +226,13 @@ fn row(declaration: &CheckedNodeId, occurrence: u64) -> TemporalBinding {
 #[trace("TC-1081", "FR-251-AC-43")]
 #[test]
 fn a_rekeyed_clause_declaration_is_selected_by_its_renamed_id() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let fixture = rooted(0);
     let (first, second) = (&fixture.subjects[0], &fixture.subjects[1]);
     let first_id = selected(&fixture.base, first).unwrap().clone();
     let second_id = selected(&fixture.base, second).unwrap().clone();
     // Two claim occurrences of the first clause, so a rename must move both.
-    let base = fixture.base.clone();
+    let base = fixture.base;
     let mut parts = fsl_package_base::internal::into_emission_parts(base);
     parts.temporal_binding_rows = fsl_package_base::internal::temporal_binding_rows(
         vec![(first.0.clone(), row(&first_id, 0))],
@@ -235,7 +243,13 @@ fn a_rekeyed_clause_declaration_is_selected_by_its_renamed_id() {
         ],
     );
     let base = fsl_package_base::internal::emission(parts);
-    let rows = carry_rows(&base, &[(first_id.clone(), renamed(&first_id))]);
+    let rows = carry_rows(
+        &base,
+        &[(first_id.clone(), renamed(&first_id))],
+        &bounds,
+        &storage,
+    )
+    .expect("the carry runs");
     let get = |key: &NodeKey, ordinal: u64| rows.temporal_binding_rows.declaration(key, ordinal);
     assert_eq!(get(&first.0, 0), Some(&renamed(&first_id)));
     assert_eq!(get(&first.0, 1), Some(&renamed(&first_id)));
@@ -262,8 +276,9 @@ fn a_rekeyed_clause_declaration_is_selected_by_its_renamed_id() {
 #[trace("TC-1081", "FR-251-AC-43")]
 #[test]
 fn a_selection_no_rename_touches_is_carried_unchanged() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let fixture = rooted(1);
-    let rows = carry_rows(&fixture.base, &[]);
+    let rows = carry_rows(&fixture.base, &[], &bounds, &storage).expect("the carry runs");
     assert_eq!(
         rows.temporal_binding_rows,
         *fixture.base.temporal_binding_rows()
