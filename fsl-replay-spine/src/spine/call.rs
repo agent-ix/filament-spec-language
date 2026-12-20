@@ -26,10 +26,12 @@ use crate::outcome::label::kernel_undefined_reason;
 use crate::spine::compile::CompileUnit;
 use filament_eval::{FamilyOutcome, FamilyResult, SessionLimits};
 use filament_exact::{
-    Cancel, CancelCause, Integer, Meter, Outcome, Refusal, ScalarLimits, Value, ValueType,
+    Cancel, CancelCause, Integer, Outcome, Refusal, SemanticStop, Stop, Value, ValueLimits,
+    ValueType,
 };
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::catalog::{CatalogCode, Category, InternalFault};
-use filament_semantic_value::declaration::EnvironmentFailure;
+use filament_semantic_value::declaration::{EnvironmentError, EnvironmentFailure};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_eval::execution::{
     execute, ExecuteLimits, ExecuteRequest, ExecuteSelection, PrepareLimits, SuppliedBackends,
@@ -62,7 +64,7 @@ pub const DEFAULT_LIVE_OCCURRENCES: u64 = 1_048_576;
 /// One `{parameter, value}` argument of a [`Call`], keyed by the parameter's
 /// declared name. File request adapters lower their canonical integer
 /// assignments to this shared typed carrier before entering the spine.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct CallArgument {
     /// The parameter's declared name.
     pub parameter: String,
@@ -116,7 +118,7 @@ impl std::fmt::Debug for CallSnapshot {
 /// The `call` member of a 1-draft native-run/1 request (FR-100 Inputs):
 /// which function to call, its arguments, and the S6a accounting limits the
 /// call runs under.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Call {
     /// The called function's name: `.`-separated segments, each an
     /// identifier.
@@ -133,8 +135,11 @@ pub struct Call {
     /// Reference or Population argument resolves against; `None` for a call
     /// with an empty object world.
     pub snapshot: Option<CallSnapshot>,
-    /// The S6a `filament.value.accounting/v1` limits the call charges under.
-    pub accounting: ScalarLimits,
+    /// The value limits every value of the call fits.
+    pub accounting: ValueLimits,
+    /// The byte bounds of the call's builder and pending storage owners
+    /// (`storage.builder_bytes`, `storage.pending_bytes`).
+    pub storage: filament_eval::StorageLimits,
     /// FR-277: the caller's supplied-value helper ceilings. An omitted
     /// ceiling is its published default.
     pub supplied: filament_semantic_value::supplied_stop::SuppliedLimits,
@@ -158,7 +163,7 @@ impl Call {
     pub fn new(
         function: String,
         arguments: Vec<CallArgument>,
-        accounting: ScalarLimits,
+        accounting: ValueLimits,
         supplied: filament_semantic_value::supplied_stop::SuppliedLimits,
     ) -> Self {
         Self {
@@ -168,6 +173,7 @@ impl Call {
             canonical_values: false,
             snapshot: None,
             accounting,
+            storage: filament_eval::StorageLimits::default(),
             supplied,
             backend: filament_eval::ExecutionBackendChoice::default(),
             clocks: super::RequestClocks::default(),
@@ -179,12 +185,12 @@ impl Call {
 /// A value [`run`] completed. [`run`] refuses `unknown_required_feature`
 /// before any call for a function whose declared result has no run value form
 /// (FR-650).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum CallValue {
     /// `{"kind": "boolean", "value": ...}`.
     Boolean(bool),
-    /// `{"kind": "integer", "decimal": ...}` (FR-038's spelling is
-    /// `Integer`'s own `Display`).
+    /// `{"kind": "integer", "decimal": ...}` (FR-038's canonical decimal
+    /// spelling, rendered under the caller's bounds).
     Integer(Integer),
     /// An admitted model reference, retaining its exact identity triple.
     Reference(filament_exact::ObjectReference),
@@ -193,14 +199,22 @@ pub enum CallValue {
 }
 
 impl CallValue {
-    /// The value in FR-650's run value form.
-    pub fn form(&self) -> serde_json::Value {
-        match self {
+    /// The value in FR-650's run value form. An integer is spelled under
+    /// `bounds`, its text reserved in `storage`; a stop is returned, never
+    /// a truncated spelling.
+    pub fn form(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<serde_json::Value, Stop> {
+        Ok(match self {
             Self::Boolean(value) => serde_json::json!({"boolean": value}),
-            Self::Integer(value) => serde_json::json!({"integer": value.to_string()}),
+            Self::Integer(value) => {
+                serde_json::json!({"integer": value.to_decimal_text(bounds, storage)?.as_str()})
+            }
             Self::Reference(reference) => super::run_value::reference_form(reference),
             Self::Written(form) => form.clone(),
-        }
+        })
     }
 }
 
@@ -426,6 +440,10 @@ pub enum RunRefusal {
     /// S6a (ADR-029 LC-3): category incomplete, exit 22, no call outcome.
     #[error("the run was cancelled: {0:?}")]
     Cancelled(CancelCause),
+    /// A value, storage or search bound stopped the run before it decided
+    /// anything: category incomplete, no call outcome, never a verdict.
+    #[error("the run stopped at a bound: {0:?}")]
+    Stopped(Box<fsl_foundation::stop_record::StopRecord>),
     /// FR-277: the supplied-value admission phase stopped before the call, at
     /// a helper ceiling, on invalid input, on the original cancellation, on
     /// a failed reservation or on an unrepresentable size, with the phase
@@ -514,7 +532,7 @@ impl RunRefusal {
                 | filament_eval::UnsupportedCause::EnvironmentRefused(_) => "call",
             },
             Self::RelationshipRequest { .. } => "request",
-            Self::Cancelled(_) => return None,
+            Self::Cancelled(_) | Self::Stopped(_) => return None,
         })
     }
 
@@ -526,6 +544,7 @@ impl RunRefusal {
             Self::ReferenceCatalog(_) | Self::SourceEnum(_) => None,
             Self::Reference(error) => super::run_value::reference_cancel_cause(error),
             Self::Cancelled(cause) => Some(*cause),
+            Self::Stopped(_) => None,
             Self::Supplied(stop) => match stop.cause {
                 filament_semantic_value::supplied_stop::SuppliedCause::Cancelled(cause) => {
                     Some(cause)
@@ -583,10 +602,10 @@ impl RunRefusal {
             Self::ReferenceCatalog(error) => super::run_value::catalog_error_code(error),
             Self::SourceEnum(error) => match error.as_ref() {
                 fsl_package_base::SourceEnumCatalogError::Native(error) => match error.code() {
-                    fsl_package_base::NativeRowErrorCode::WorkLimit
-                    | fsl_package_base::NativeRowErrorCode::StorageLimit => {
-                        Code::StageLimitExceeded
-                    }
+                    fsl_package_base::NativeRowErrorCode::Stopped => error.stop().map_or(
+                        Code::RuntimeInvariant,
+                        |stop| fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0,
+                    ),
                     fsl_package_base::NativeRowErrorCode::IncompleteEnum => Code::InvalidPackage,
                 },
                 fsl_package_base::SourceEnumCatalogError::Allocation => Code::StageLimitExceeded,
@@ -614,11 +633,14 @@ impl RunRefusal {
             | Self::UnboundParameter { .. }
             | Self::WrongValueKind { .. } => Code::InvalidRuntimeInput,
             Self::Admission { refusal, .. } => refusal.code,
-            Self::Storage { failure, .. } => membership_failure_code(failure),
+            Self::Storage { failure, .. } => {
+                membership_failure_code(&EnvironmentError::Failure(failure.clone()))
+            }
             Self::DanglingReference { .. } => Code::DanglingReference,
             Self::SourceNotSupplied { .. } => Code::InvalidRuntimeInput,
             Self::Fault(_) => Code::RuntimeInvariant,
             Self::Cancelled(_) => Code::Cancelled,
+            Self::Stopped(_) => Code::ResourceExhausted,
             Self::Supplied(stop) => fsl_eval::value::supplied_stop_code(stop),
             Self::UnsupportedHelper(_) => Code::UnsupportedConstruct,
             Self::Unsupported(entry) => match entry.cause {
@@ -677,11 +699,8 @@ impl RunRefusal {
                     }))
                 }
                 fsl_package_base::SourceEnumCatalogError::Native(error) => {
-                    let denied = error.denied();
                     object(json!({
-                        "kind": denied.map(|denied| match denied.kind { filament_contract_model::NativeJoinChargeKind::Work => "Work", filament_contract_model::NativeJoinChargeKind::Storage => "Storage" }),
-                        "amount": denied.map(|denied| denied.amount.to_string()),
-                        "configured_bound": error.configured_bound(),
+                        "code": error.code().as_str(),
                         "locus": error.locus().map(|locus| format!("{locus:?}")),
                     }))
                 }
@@ -707,7 +726,15 @@ impl RunRefusal {
                     "reason": view.reason().name(),
                 });
                 if let Some(key) = view.locus().key() {
-                    details["node"] = json!(key.to_string());
+                    // No caller bounds reach `details`: the fixed diagnostic
+                    // spelling limits apply, with a fixed phrase past them.
+                    let (bounds, storage) = crate::shared_wire::serde_context();
+                    details["node"] = json!(key
+                        .to_identity_text(bounds, storage)
+                        .map_or_else(
+                            |_| "<a value beyond the diagnostic spelling limits>".to_owned(),
+                            |text| text.as_str().to_owned(),
+                        ));
                 }
                 object(details)
             }
@@ -743,7 +770,9 @@ impl RunRefusal {
                 "charge_point": incomplete.charge_point.as_str(),
             })),
             Self::Admission { position, refusal } => match &refusal.cause {
-                ModelRefusalCause::ForeignUniverse { actual, expected } => object(json!({
+                ModelRefusalCause::ForeignUniverse {
+                    actual, expected, ..
+                } => object(json!({
                     "position": position,
                     "required": super::node_key_form(expected.root_type()),
                     "supplied": super::node_key_form(actual),
@@ -809,7 +838,8 @@ impl RunRefusal {
             Self::Compile(_)
             | Self::RunTokenExhausted
             | Self::ObjectEnvironment(_)
-            | Self::Cancelled(_) => None,
+            | Self::Cancelled(_)
+            | Self::Stopped(_) => None,
         }
     }
 }
@@ -998,6 +1028,8 @@ pub(crate) fn run_reading_with_policy<W: super::SourceWriter, T>(
     backends
         .member(call.backend)
         .map_err(|entry| Box::new(RunRefusal::Unsupported(entry)))?;
+    let bounds = crate::route::route_bounds(call.accounting, cancel);
+    let mut ctx = crate::route::route_ctx(&bounds, call.storage);
     let refusal = |failure| match failure {
         StageFailure::Cancelled(cause) => Box::new(RunRefusal::Cancelled(cause)),
         other => match front_end::refusal_or_fault(other) {
@@ -1024,7 +1056,7 @@ pub(crate) fn run_reading_with_policy<W: super::SourceWriter, T>(
     }
     .map_err(refusal)?
     .into_value();
-    let models = front_end::select(&parsed, packages, limits.model, cancel)
+    let models = front_end::select(&parsed, packages, limits.model, ctx.bounds(), ctx.builder())
         .map_err(refusal)?
         .into_value();
     let check_selections = super::request_check_selections::<W>(&call.clocks, &parsed);
@@ -1034,7 +1066,14 @@ pub(crate) fn run_reading_with_policy<W: super::SourceWriter, T>(
             integer_division,
             temporal_selections: &check_selections,
             clocks: Some(&call.clocks),
-            ..super::UnitCheckOptions::new(package_name, &models, dependencies, limits, cancel)
+            ..super::UnitCheckOptions::new(
+                package_name,
+                &models,
+                dependencies,
+                limits,
+                ctx.bounds(),
+                ctx.builder(),
+            )
         },
     )
     .map_err(refusal)?
@@ -1080,15 +1119,15 @@ pub(crate) fn run_reading_with_policy<W: super::SourceWriter, T>(
         }
     };
     let outcome = run_compiled_with_emission(
-        &checked, &models, call, artifact, objects, backends, prepare, cancel,
+        &checked, &models, call, artifact, objects, backends, prepare, &mut ctx,
     )?;
     let read = read(&checked, emitted.as_ref(), &models, &selections)?;
     Ok((outcome, read))
 }
 
-/// Run a call against one already compiled program. The call gets fresh
-/// argument admission and evaluation accounting while reusing the checked
-/// package, emitted package and admitted model set.
+/// Run a call against one already compiled program, under the caller's
+/// route context. The call gets fresh argument admission while reusing the
+/// checked package, emitted package and admitted model set.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-640-AC-2", "FR-100-AC-27")]
 #[doc(hidden)]
@@ -1100,7 +1139,7 @@ pub fn run_compiled(
     objects: &ObjectEnvironment,
     backends: &crate::spine_eval_api::SpineBackends<'_>,
     prepare: &crate::spine_eval_api::SpinePrepareLimits,
-    cancel: &Cancel,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<CallExecution, Box<RunRefusal>> {
     run_compiled_with_emission(
         checked,
@@ -1110,7 +1149,7 @@ pub fn run_compiled(
         objects,
         backends,
         prepare,
-        cancel,
+        ctx,
     )
 }
 
@@ -1125,7 +1164,7 @@ fn run_compiled_with_emission(
     objects: &ObjectEnvironment,
     backends: &SuppliedBackends<'_>,
     prepare: &PrepareLimits,
-    cancel: &Cancel,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<CallExecution, Box<RunRefusal>> {
     backends
         .member(call.backend)
@@ -1133,11 +1172,17 @@ fn run_compiled_with_emission(
     let package = checked.package();
     let packages = models.packages();
     let model_limits = models.limits;
-    let selected = select(package, &call.function)?;
+    let selected = select(package, &call.function, ctx.route())?;
     let admitted_world;
     let objects = match &call.snapshot {
         Some(snapshot) => {
-            admitted_world = match admit_call_snapshot(package, packages, model_limits, snapshot) {
+            admitted_world = match admit_call_snapshot(
+                package,
+                packages,
+                model_limits,
+                snapshot,
+                ctx.route(),
+            ) {
                 Ok(objects) => objects,
                 Err(refusal) => {
                     if let (
@@ -1218,9 +1263,9 @@ fn run_compiled_with_emission(
         call,
         &selected,
         objects,
-        cancel,
-        |forms, arguments, objects, supplied_run| {
-            let mut meter = Meter::new(call.accounting).with_cancel(cancel.clone());
+        ctx,
+        |forms, arguments, objects, supplied_run, ctx| {
+            let cancel = ctx.bounds().cancel();
             let executed: fsl_eval::execution::Executed = execute(
                 package,
                 &ExecuteRequest {
@@ -1237,9 +1282,10 @@ fn run_compiled_with_emission(
                     session: SessionLimits {
                         live_occurrences: call.live_occurrences,
                         held: 0,
+                        held_frames: 0,
                     },
                 },
-                &mut meter,
+                ctx,
                 &mut supplied_run
                     .lock()
                     .expect("conversion and execution do not unwind"),
@@ -1249,7 +1295,7 @@ fn run_compiled_with_emission(
                 filament_eval::CallFailure::Cancelled(cause) => {
                     Box::new(RunRefusal::Cancelled(cause))
                 }
-                other => convert_call_failure(other),
+                other => convert_call_failure(other, ctx.route()),
             })?;
             let backend = executed.backend;
             let evaluation = executed.evaluation;
@@ -1289,7 +1335,7 @@ fn run_compiled_with_emission(
                         Err(super::run_value::WriteStop::Refusal(refusal)) => return Err(refusal),
                     }
                 }
-                _ => convert_outcome(evaluation, package.checker_record(), &sources)?,
+                _ => convert_outcome(evaluation, package.checker_record(), &sources, ctx.route())?,
             };
             Ok(CallExecution {
                 backend: Some(backend),
@@ -1299,8 +1345,9 @@ fn run_compiled_with_emission(
     )
 }
 
-/// Run the snapshot clause's checked call. The admitted arguments and their
-/// meter remain within the same operation through evaluation and conversion.
+/// Run the snapshot clause's checked call. The admitted arguments and the
+/// route context remain within the same operation through evaluation and
+/// conversion.
 #[doc(hidden)]
 pub fn evaluate_snapshot_call(
     package: &CheckedPackage,
@@ -1308,20 +1355,19 @@ pub fn evaluate_snapshot_call(
     call: &Call,
     objects: &ObjectEnvironment,
     sources: &[Source],
-    meter: &mut Meter,
-    cancel: &Cancel,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<CallOutcome, Box<RunRefusal>> {
     use fsl_eval::value::CheckedPackageEvaluation;
 
-    let selected = select(package, &call.function)?;
+    let selected = select(package, &call.function, ctx.route())?;
     with_admitted_call(
         package,
         models,
         call,
         &selected,
         objects,
-        cancel,
-        |_, bound, objects, supplied| {
+        ctx,
+        |_, bound, objects, supplied, ctx| {
             let mut supplied = supplied.lock().map_err(|_| {
                 Box::new(RunRefusal::Fault(InternalFault::new(
                     "call",
@@ -1329,30 +1375,46 @@ pub fn evaluate_snapshot_call(
                 )))
             })?;
             let evaluation = package
-                .call_supplied(&selected.name, bound, objects, meter, &mut supplied)
-                .map_err(convert_call_failure)?;
-            convert_outcome(evaluation, package.checker_record(), sources)
+                .call_supplied(&selected.name, bound, objects, ctx, &mut supplied)
+                .map_err(|failure| convert_call_failure(failure, ctx.route()))?;
+            convert_outcome(evaluation, package.checker_record(), sources, ctx.route())
         },
     )
 }
 
+/// The route context over `ctx`'s bounds and builder storage owner: the same
+/// cancellation, value bounds and byte budget as `ctx`, held apart from it so
+/// the call's argument forms stay borrowed while the evaluation borrows `ctx`
+/// mutably. It opens no second budget.
+pub(super) fn route_view<'b>(ctx: &fsl_eval::context::EvalContext<'b>) -> Exec<'b> {
+    Exec::route_root(ctx.bounds(), ctx.route().storage().clone())
+}
+
+/// The evaluator context of one admitted call, shared between its canonical
+/// writer and its evaluation. The two never run at once.
+type CallContext<'r, 'b> = std::cell::RefCell<&'r mut fsl_eval::context::EvalContext<'b>>;
+
 /// Admit a checked call's arguments under their actual model owners and one
 /// supplied-value run, then let the caller execute before choosing a wire form.
 #[allow(clippy::too_many_arguments)]
-fn with_admitted_call<T>(
+fn with_admitted_call<'b, T>(
     package: &CheckedPackage,
     models: &super::AdmittedModels,
     call: &Call,
     selected: &Selected<'_>,
     objects: &ObjectEnvironment,
-    cancel: &Cancel,
+    ctx: &mut fsl_eval::context::EvalContext<'b>,
     complete: impl FnOnce(
         &Forms<'_>,
         Vec<Value>,
         &ObjectEnvironment,
         &std::sync::Mutex<filament_semantic_value::supplied_stop::SuppliedRun>,
+        &mut fsl_eval::context::EvalContext<'b>,
     ) -> Result<T, Box<RunRefusal>>,
 ) -> Result<T, Box<RunRefusal>> {
+    let bounds = ctx.bounds();
+    let storage = ctx.builder().clone();
+    let route = route_view(ctx);
     let own_package = package.checked().package_name();
     let packages = models.packages();
     let model_limits = models.limits;
@@ -1363,42 +1425,47 @@ fn with_admitted_call<T>(
             models.models().iter().map(|model| &model.view),
             selected.parameters,
             call,
+            &route,
         )?;
         &bound_world
     } else {
         objects
     };
+    // A stop while resolving a declared type's universe is kept here and
+    // returned in place of whatever the argument read made of the miss.
+    let universe_stop = std::cell::Cell::new(None);
     let universe_of = |declared: &filament_exact::EffectiveId| {
-        fsl_semantics::model::observation::population_universe_for(
+        match fsl_semantics::model::observation::population_universe_for(
             package.checker_record().model_inputs(),
             packages,
             model_limits,
             declared.clone(),
-        )
-        .ok()
+            bounds,
+            &storage,
+        ) {
+            Ok(universe) => Some(universe),
+            Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
+                universe_stop.set(Some(stop));
+                None
+            }
+            Err(_) => None,
+        }
     };
-    let mut reference_joins = super::run_value::NormalizationReferenceBudget::source(
-        models.selected_models(),
-        fsl_semantics::model::accounting::NormalizationChargePoint::ReferenceCatalog,
-    );
     let catalog_result = if call.canonical_values && call.snapshot.is_some() {
         Some(
             fsl_package_read::reference_catalog::ReferenceCatalog::from_checked_call(
                 package,
                 models.selected_models(),
-                &mut reference_joins,
+                bounds,
+                &storage,
             ),
         )
     } else {
         None
     };
-    cancel.poll();
-    if let Some(cause) = cancel.tripped() {
-        return Err(Box::new(RunRefusal::Cancelled(cause)));
-    }
-    if let Some(refusal) = super::run_value::take_normalization_refusal(&mut reference_joins) {
-        return Err(refusal);
-    }
+    bounds
+        .poll()
+        .map_err(|stop| stop_refusal(&route, stop))?;
     let reference_catalog = catalog_result
         .transpose()
         .map_err(super::run_value::catalog_refusal)?;
@@ -1415,23 +1482,33 @@ fn with_admitted_call<T>(
         .transpose()
         .map_err(super::run_value::reference_refusal)?;
     let supplied_run = std::sync::Mutex::new(
-        filament_semantic_value::supplied_stop::SuppliedRun::new(call.supplied, cancel.clone())
-            .map_err(|stop| Box::new(RunRefusal::Supplied(stop)))?,
+        filament_semantic_value::supplied_stop::SuppliedRun::new(
+            call.supplied,
+            bounds.clone(),
+            storage.clone(),
+        )
+        .map_err(|stop| Box::new(RunRefusal::Supplied(stop)))?,
     );
     let restore_reference = |value: &serde_json::Value, argument: usize, node: u64| {
         let mut run = supplied_run.lock().expect("conversion does not unwind");
-        let mut admission =
-            super::run_value::SuppliedReferenceAdmission::new(&mut run, argument, node);
+        let admission = super::run_value::SuppliedReferenceAdmission::new(&mut run, argument, node);
+        let charge = |units| admission.charge(units);
         let restored = references
             .as_ref()
             .ok_or(ReadStop::Fault("call-has-reference-catalog"))?
-            .restore_reference(value, &mut admission, cancel, usize::MAX)
+            .restore_reference(
+                value,
+                crate::reference_budget::ReferenceResources::new(bounds, &storage)
+                    .with_work(&charge),
+                usize::MAX,
+            )
             .map_err(|error| ReadStop::Refusal(super::run_value::reference_refusal(error)));
-        match admission.stopped {
+        match admission.into_stopped() {
             Some(stop) => Err(ReadStop::Refusal(Box::new(RunRefusal::Supplied(stop)))),
             None => restored,
         }
     };
+    let ctx: CallContext<'_, 'b> = std::cell::RefCell::new(ctx);
     let encode_value = |value: &Value| {
         let admission = reference_catalog.as_ref().map(|_| {
             super::run_value::NormalizationReferenceBudget::source(
@@ -1449,7 +1526,7 @@ fn with_admitted_call<T>(
             ),
             references.as_ref(),
             admission,
-            cancel,
+            &ctx.borrow(),
         )
     };
     let world = call.snapshot.as_ref().map(|_| super::run_value::World {
@@ -1467,20 +1544,32 @@ fn with_admitted_call<T>(
     let forms = Forms::new(
         package.checked().scope().types(),
         package.checked().scope().enums(),
+        &route,
     )
     .with_canonical_writer(&encode_value)
     .in_world(own_package, world.as_ref());
-    let read = admit_wire_arguments(&forms, selected.parameters, call, &supplied_run)?;
-    let arguments = bind_arguments(selected.parameters, &read.arguments)?;
+    let read = admit_wire_arguments(&forms, selected.parameters, call, &supplied_run, &route);
+    if let Some(stop) = universe_stop.take() {
+        return Err(stop_refusal(&route, stop));
+    }
+    let mut read = read?;
+    let arguments = bind_arguments(selected.parameters, std::mem::take(&mut read.arguments))?;
     admit_model_arguments(
         models.models(),
         package.checked().scope().types(),
         selected.parameters,
         &arguments,
         objects,
+        &route,
     )?;
+    let composite = CompositeBounds::of(
+        models.models().iter().map(|model| &model.view),
+        bounds,
+        &storage,
+    )
+    .map_err(|stop| stop_refusal(&route, stop))?;
     admit_unit_bounds(
-        &CompositeBounds::of(models.models().iter().map(|model| &model.view)),
+        &composite,
         package.checked().scope().types(),
         selected.parameters,
         &arguments,
@@ -1489,9 +1578,11 @@ fn with_admitted_call<T>(
             wire: &call.wire_arguments,
             canonical: &read.canonical,
         }),
+        &route,
     )?;
 
-    complete(&forms, arguments, objects, &supplied_run)
+    let mut ctx = ctx.borrow_mut();
+    complete(&forms, arguments, objects, &supplied_run, &mut ctx)
 }
 
 fn relationship_package_selection(
@@ -1822,6 +1913,7 @@ pub(super) fn bind_snapshot_populations<'a>(
     views: impl IntoIterator<Item = &'a fsl_semantics::model::normalize::EffectiveView> + Clone,
     parameters: &[(String, ValueType)],
     call: &Call,
+    exec: &Exec,
 ) -> Result<ObjectEnvironment, Box<RunRefusal>> {
     let Some(snapshot) = call.snapshot.as_ref() else {
         return Ok(objects.clone());
@@ -1847,6 +1939,7 @@ pub(super) fn bind_snapshot_populations<'a>(
             *maximum,
             position,
             snapshot.admission_limits,
+            exec,
         )?;
     }
     Ok(environment)
@@ -1862,6 +1955,7 @@ pub fn bind_snapshot_population(
     named: &str,
     maximum: Option<u64>,
     position: usize,
+    exec: &Exec,
 ) -> Result<ObjectEnvironment, Box<RunRefusal>> {
     bind_snapshot_population_views(
         objects,
@@ -1870,6 +1964,7 @@ pub fn bind_snapshot_population(
         maximum,
         position,
         fsl_semantics::model::population::PopulationAdmissionLimits::default(),
+        exec,
     )
 }
 
@@ -1881,6 +1976,7 @@ fn bind_snapshot_population_views<'a>(
     maximum: Option<u64>,
     position: usize,
     admission_limits: fsl_semantics::model::population::PopulationAdmissionLimits,
+    exec: &Exec,
 ) -> Result<ObjectEnvironment, Box<RunRefusal>> {
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::domain_package::DomainPackageRecord;
@@ -1933,6 +2029,8 @@ fn bind_snapshot_population_views<'a>(
         GeneralizationClosure::Closed,
         maximum,
         &mut meter,
+        exec.bounds(),
+        exec.storage().budget(),
     ) {
         AdmissionOutcome::Admitted(binding) => binding,
         AdmissionOutcome::Incomplete(incomplete) => {
@@ -1942,6 +2040,7 @@ fn bind_snapshot_population_views<'a>(
             }));
         }
         AdmissionOutcome::Fault(fault) => return Err(Box::new(RunRefusal::Fault(fault))),
+        AdmissionOutcome::Stopped(stop) => return Err(stop_refusal(exec, stop)),
         AdmissionOutcome::Refused(_) | AdmissionOutcome::UnknownClosure(_) => {
             return Err(wrong());
         }
@@ -1956,6 +2055,7 @@ fn admit_call_snapshot(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
     snapshot: &CallSnapshot,
+    exec: &Exec,
 ) -> Result<ObjectEnvironment, Box<RunRefusal>> {
     use fsl_semantics::model::observation::AdmissionFailure;
     let provision = BTreeMap::from([(
@@ -1970,12 +2070,15 @@ fn admit_call_snapshot(
         &provision,
         &snapshot.observation.reference,
         snapshot.limits,
+        exec.bounds(),
+        exec.storage().budget(),
     ) {
         Ok((environment, _)) => Ok(environment),
         Err(AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record)) => {
             Err(Box::new(RunRefusal::ObjectEnvironment(record)))
         }
         Err(AdmissionFailure::Fault(fault)) => Err(Box::new(RunRefusal::Fault(fault))),
+        Err(AdmissionFailure::Stopped(stop)) => Err(stop_refusal(exec, stop)),
     }
 }
 
@@ -1995,6 +2098,7 @@ pub struct Selected<'a> {
 pub fn select<'a>(
     package: &'a CheckedPackage,
     function: &str,
+    exec: &Exec,
 ) -> Result<Selected<'a>, Box<RunRefusal>> {
     let missing = || {
         Box::new(RunRefusal::MissingDeclaration {
@@ -2018,14 +2122,18 @@ pub fn select<'a>(
         .ok_or_else(missing)?;
     let graph_scope = package.checked().scope();
     let result_has_form =
-        Forms::new(graph_scope.types(), graph_scope.enums()).has_form(callable.result());
+        Forms::new(graph_scope.types(), graph_scope.enums(), exec).has_form(callable.result())?;
     if !result_has_form {
         return Err(Box::new(RunRefusal::UnsupportedResult {
             function: function.to_owned(),
             reason: UnsupportedResultReason::NoRunValueForm,
         }));
     }
-    let name = fsl_foundation::QualifiedName::unqualified(first).map_err(|_| missing())?;
+    let name = fsl_foundation::QualifiedName::unqualified(first, exec.bounds(), exec.storage().budget())
+        .map_err(|error| match error {
+            fsl_foundation::QualifiedNameError::Stopped(stop) => stop_refusal(exec, stop),
+            fsl_foundation::QualifiedNameError::Invalid(_) => missing(),
+        })?;
     Ok(Selected {
         name,
         parameters: callable.parameters(),
@@ -2052,10 +2160,11 @@ pub(crate) fn admit_wire_arguments(
     parameters: &[(String, ValueType)],
     call: &Call,
     run: &std::sync::Mutex<filament_semantic_value::supplied_stop::SuppliedRun>,
+    exec: &Exec,
 ) -> Result<ReadArguments, Box<RunRefusal>> {
     if call.wire_arguments.is_empty() {
         return Ok(ReadArguments {
-            arguments: call.arguments.clone(),
+            arguments: copy_arguments(&call.arguments, exec)?,
             canonical: BTreeMap::new(),
         });
     }
@@ -2090,7 +2199,7 @@ pub(crate) fn admit_wire_arguments(
         }));
     }
     let mut read_arguments = ReadArguments {
-        arguments: call.arguments.clone(),
+        arguments: copy_arguments(&call.arguments, exec)?,
         canonical: BTreeMap::new(),
     };
     for (position, (name, value_type)) in parameters.iter().enumerate() {
@@ -2102,7 +2211,7 @@ pub(crate) fn admit_wire_arguments(
             continue;
         };
         // A parameter with no run value form refuses whatever the value is.
-        if !forms.has_form(value_type) {
+        if !forms.has_form(value_type)? {
             return Err(Box::new(RunRefusal::UnsupportedParameter { position }));
         }
         let read = if let Some(selected) = &wire.selected_object {
@@ -2145,7 +2254,7 @@ pub(crate) fn admit_wire_arguments(
                     value_type,
                     &value,
                 )
-                .map_err(|failure| convert_call_failure(failure.into()))?;
+                .map_err(|failure| convert_call_failure(failure.into(), exec))?;
         }
         read_arguments.arguments.push(CallArgument {
             parameter: name.clone(),
@@ -2155,6 +2264,26 @@ pub(crate) fn admit_wire_arguments(
     Ok(read_arguments)
 }
 
+/// Copy the request's typed arguments under the route's bounds and builder
+/// storage; a stop is the run's stop, never a refusal.
+pub(crate) fn copy_arguments(
+    arguments: &[CallArgument],
+    exec: &Exec,
+) -> Result<Vec<CallArgument>, Box<RunRefusal>> {
+    arguments
+        .iter()
+        .map(|argument| {
+            Ok(CallArgument {
+                parameter: argument.parameter.clone(),
+                value: argument
+                    .value
+                    .checked_copy(exec.bounds(), exec.storage().budget())
+                    .map_err(|stop| stop_refusal(exec, stop))?,
+            })
+        })
+        .collect()
+}
+
 /// Join each argument to the parameter of the same declared name (refusing
 /// an unknown or twice-bound parameter, and an unbound one, before any value
 /// is converted -- FND-010: binding order is checked in full before any
@@ -2162,9 +2291,11 @@ pub(crate) fn admit_wire_arguments(
 /// declared type, ordered by declared parameter position.
 pub(crate) fn bind_arguments(
     parameters: &[(String, ValueType)],
-    arguments: &[CallArgument],
+    arguments: Vec<CallArgument>,
 ) -> Result<Vec<Value>, Box<RunRefusal>> {
-    let mut slots: Vec<Option<Value>> = vec![None; parameters.len()];
+    let mut slots: Vec<Option<Value>> = std::iter::repeat_with(|| None)
+        .take(parameters.len())
+        .collect();
     for argument in arguments {
         let position = parameters
             .iter()
@@ -2179,9 +2310,9 @@ pub(crate) fn bind_arguments(
                 parameter: argument.parameter.clone(),
             })
         })?;
-        if slot.replace(argument.value.clone()).is_some() {
+        if slot.replace(argument.value).is_some() {
             return Err(Box::new(RunRefusal::DuplicateArgument {
-                parameter: argument.parameter.clone(),
+                parameter: argument.parameter,
             }));
         }
     }
@@ -2339,6 +2470,7 @@ pub(crate) fn admit_unit_bounds(
     parameters: &[(String, ValueType)],
     arguments: &[Value],
     supplied: Option<SuppliedForms<'_, '_>>,
+    exec: &Exec,
 ) -> Result<(), Box<RunRefusal>> {
     for (position, ((parameter, _), argument)) in parameters.iter().zip(arguments).enumerate() {
         let wire = supplied.as_ref().and_then(|supplied| {
@@ -2352,7 +2484,18 @@ pub(crate) fn admit_unit_bounds(
                 None => (supplied.forms, written, None),
             })
         });
-        if let Some(defect) = unit_bound_defect(bounds, types, argument, wire) {
+        let defect = unit_bound_defect(
+            bounds,
+            types,
+            argument,
+            wire,
+            (exec.bounds(), exec.storage().budget()),
+        )
+        .map_err(|stop| match stop {
+            super::run_value::UnitBoundStop::Stopped(stop) => stop_refusal(exec, stop),
+            super::run_value::UnitBoundStop::Refused(refusal) => refusal,
+        })?;
+        if let Some(defect) = defect {
             return Err(Box::new(RunRefusal::Argument { position, defect }));
         }
     }
@@ -2370,7 +2513,9 @@ pub(crate) fn admit_model_arguments(
     parameters: &[(String, ValueType)],
     arguments: &[Value],
     objects: &ObjectEnvironment,
+    exec: &Exec,
 ) -> Result<(), Box<RunRefusal>> {
+    let (bounds, storage) = (exec.bounds(), exec.storage().budget());
     for (position, ((parameter, value_type), argument)) in
         parameters.iter().zip(arguments).enumerate()
     {
@@ -2414,23 +2559,29 @@ pub(crate) fn admit_model_arguments(
         else {
             continue;
         };
-        let expected_model = models.iter().find_map(|model| {
-            model
-                .view
-                .type_identities()
-                .iter()
-                .find_map(|(key, identity)| {
-                    (identity == declared)
-                        .then(|| {
-                            model
-                                .view
-                                .object_universe_of(key)
-                                .and_then(|universe| universe.identity().ok())
-                        })
-                        .flatten()
-                })
-                .map(|expected| (model, expected))
-        });
+        // The first declared type naming `declared` whose universe has an
+        // identity; a stop while building one is the run's stop.
+        let mut expected_model = None;
+        'models: for model in models {
+            for (key, identity) in model.view.type_identities() {
+                if identity != declared {
+                    continue;
+                }
+                let Some(universe) = model.view.object_universe_of(key) else {
+                    continue;
+                };
+                match universe.identity(bounds, storage) {
+                    Ok(expected) => {
+                        expected_model = Some((model, expected));
+                        break 'models;
+                    }
+                    Err(fsl_semantics::model::normalize::UniverseIdentityError::Stopped(stop)) => {
+                        return Err(stop_refusal(exec, stop));
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
         let supplied_model = models.iter().find(|model| {
             model
                 .view
@@ -2487,25 +2638,35 @@ pub(crate) fn admit_model_arguments(
             }
         }
         if *reference.universe() != expected {
+            let spell = |node: &filament_exact::NodeKey| {
+                node.to_identity_text(bounds, storage)
+                    .map(|text| text.as_str().to_owned())
+                    .map_err(|stop| stop_refusal(exec, stop))
+            };
+            let supplied = spell(reference.universe().root_type())?;
+            let required = spell(expected.root_type())?;
             return Err(Box::new(RunRefusal::Admission {
                 position,
                 refusal: ModelRefusal {
                     code: Code::ForeignReference,
+                    detail: format!("reference names universe {supplied}, expected {required}"),
                     cause: ModelRefusalCause::ForeignUniverse {
                         actual: reference.universe().root_type().clone(),
                         expected: expected.clone(),
+                        required,
+                        supplied,
                     },
-                    detail: format!(
-                        "reference names universe {}, expected {}",
-                        reference.universe().root_type(),
-                        expected.root_type()
-                    ),
                 },
             }));
         }
         let admitted = types
-            .admits(value_type, argument)
-            .map_err(|failure| Box::new(RunRefusal::Storage { position, failure }))?;
+            .admits(value_type, argument, bounds, storage)
+            .map_err(|error| match error {
+                EnvironmentError::Failure(failure) => {
+                    Box::new(RunRefusal::Storage { position, failure })
+                }
+                EnvironmentError::Stopped(stop) => stop_refusal(exec, stop),
+            })?;
         if !admitted {
             return Err(Box::new(RunRefusal::WrongValueKind { position }));
         }
@@ -2519,7 +2680,7 @@ pub(crate) fn admit_model_arguments(
 /// `CheckedPackage::call`'s admission failure, converted with no `fsl_eval`
 /// path in the conversion's own signature (only in this function body).
 #[doc(hidden)]
-pub fn convert_call_failure(failure: filament_eval::CallFailure) -> Box<RunRefusal> {
+pub fn convert_call_failure(failure: filament_eval::CallFailure, exec: &Exec) -> Box<RunRefusal> {
     use filament_eval::CallFailure;
     use filament_semantic_value::call::InputRefusal;
     match failure {
@@ -2558,19 +2719,13 @@ pub fn convert_call_failure(failure: filament_eval::CallFailure) -> Box<RunRefus
         // `run` uses the checked interpreter, not a registered host body;
         // the public application facade returns body failures unchanged.
         CallFailure::Body(_) => unreachable!("spine run registers no host bodies"),
-        CallFailure::Storage { parameter, failure } => Box::new(RunRefusal::Storage {
-            position: parameter,
-            failure,
-        }),
+        // The admission worklist's stop: carried as the run's stop.
+        CallFailure::Storage { stop, .. } => stop_refusal(exec, stop),
         CallFailure::Supplied(stop) => Box::new(RunRefusal::Supplied(stop)),
         CallFailure::UnsupportedHelper(stop) => Box::new(RunRefusal::UnsupportedHelper(stop)),
-        // A clause run makes its own handle and shares it with nobody, so
-        // nothing cancels it: a cancellation here is a broken invariant.
-        // `run` takes the caller's handle and maps a cancel itself.
-        CallFailure::Cancelled(_) => Box::new(RunRefusal::Fault(InternalFault::new(
-            "call",
-            "cancelled-without-a-shared-handle",
-        ))),
+        // Every handle is the route's, which its caller may cancel: the
+        // cancellation is carried, never a fault.
+        CallFailure::Cancelled(cause) => Box::new(RunRefusal::Cancelled(cause)),
         // FR-296, FR-279: an unsupported entry or a reached prepare limit
         // reaches the outcome with its own catalog code.
         CallFailure::Unsupported(entry) => Box::new(RunRefusal::Unsupported(entry)),
@@ -2661,8 +2816,9 @@ pub fn convert_outcome(
     evaluation: filament_eval::Evaluation,
     graph: &SourceCheckedGraph,
     sources: &[Source],
+    exec: &Exec,
 ) -> Result<CallOutcome, Box<RunRefusal>> {
-    convert_outcome_resolving(evaluation, |location| graph.region(location), sources)
+    convert_outcome_resolving(evaluation, |location| graph.region(location), sources, exec)
 }
 
 /// [`convert_outcome`] with `resolve` mapping a location to its source region:
@@ -2673,8 +2829,14 @@ pub fn convert_outcome_resolving(
     evaluation: filament_eval::Evaluation,
     resolve: impl Fn(&Location) -> Option<fsl_foundation::source::provenance::SourceRegion>,
     sources: &[Source],
+    exec: &Exec,
 ) -> Result<CallOutcome, Box<RunRefusal>> {
-    let record = fsl_eval::value::refusal_record(&evaluation, resolve);
+    let record = fsl_eval::value::refusal_record(
+        &evaluation,
+        resolve,
+        &fsl_foundation::diagnostic::Spelling::new(exec.bounds(), exec.storage().budget()),
+    )
+    .map_err(|stop| stop_refusal(exec, stop))?;
     let filament_eval::Evaluation {
         outcome, location, ..
     } = evaluation;
@@ -2693,25 +2855,8 @@ pub fn convert_outcome_resolving(
         FamilyOutcome::Evaluated(Outcome::Completed(_)) => Err(Box::new(RunRefusal::Fault(
             InternalFault::new("call", "boolean-or-integer-function-completes-that-kind"),
         ))),
-        FamilyOutcome::Evaluated(Outcome::Refused(Refusal::CheckedInvariant { cause })) => {
-            Err(Box::new(RunRefusal::Fault(InternalFault::from_kernel(
-                "S6a",
-                "checked-program-invariant",
-                cause,
-            ))))
-        }
-        FamilyOutcome::Evaluated(Outcome::Refused(_)) => Ok(CallOutcome::Refused(convert_refusal(
-            record, None, location, sources,
-        )?)),
-        FamilyOutcome::Evaluated(Outcome::Undefined(reason)) => Ok(CallOutcome::Undefined {
-            reason: kernel_undefined_reason(reason),
-            location,
-        }),
-        FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
-            Ok(CallOutcome::Incomplete(CallIncomplete {
-                record: incomplete,
-                location,
-            }))
+        FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => {
+            convert_stop(stop, record, location, sources, exec)
         }
         FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) => {
             let fallback = cause.catalog_code();
@@ -2741,10 +2886,61 @@ pub fn convert_outcome_resolving(
     }
 }
 
+/// FR-100's mapping of the kernel's stop: a refusal or an undefined result is
+/// its own outcome; a cancellation, deadline, value, storage or search bound is
+/// the incomplete outcome and never a verdict (R8: the observed cause is kept).
+fn convert_stop(
+    stop: Stop,
+    record: Option<RefusalRecord>,
+    location: Option<Location>,
+    sources: &[Source],
+    exec: &Exec,
+) -> Result<CallOutcome, Box<RunRefusal>> {
+    match stop {
+        Stop::Semantic(SemanticStop::Refused(Refusal::CheckedInvariant { cause })) => {
+            Err(Box::new(RunRefusal::Fault(InternalFault::from_kernel(
+                "S6a",
+                "checked-program-invariant",
+                cause,
+            ))))
+        }
+        Stop::Semantic(SemanticStop::Refused(_)) => Ok(CallOutcome::Refused(convert_refusal(
+            record, None, location, sources,
+        )?)),
+        Stop::Semantic(SemanticStop::Undefined(reason)) => Ok(CallOutcome::Undefined {
+            reason: kernel_undefined_reason(reason),
+            location,
+        }),
+        Stop::Semantic(_) => Err(run_fault("call", "kernel-construction-refusal-at-call")),
+        other => match exec.stop_record(other) {
+            Ok(record) => Ok(CallOutcome::Incomplete(CallIncomplete {
+                stop: *record,
+                location,
+            })),
+            Err(_) => Err(run_fault("call", "physical-storage-failure")),
+        },
+    }
+}
+
 #[cfg(test)]
 mod fixtures;
 #[cfg(test)]
 pub(in crate::spine) mod tests;
+
+/// A kernel stop met outside evaluation, as the run's refusal: a
+/// cancellation is [`RunRefusal::Cancelled`], every other stop its stop record
+/// (R7: a stop is carried, never a verdict or a refusal row). A semantic stop
+/// here is a broken invariant.
+pub(crate) fn stop_refusal(exec: &Exec, stop: Stop) -> Box<RunRefusal> {
+    match stop {
+        Stop::Cancelled { cause } => Box::new(RunRefusal::Cancelled(cause)),
+        Stop::Semantic(_) => call_run("semantic-stop-outside-evaluation"),
+        other => match exec.stop_record(other) {
+            Ok(record) => Box::new(RunRefusal::Stopped(record)),
+            Err(_) => call_run("physical-storage-failure"),
+        },
+    }
+}
 
 /// Builds a boxed spine refusal with its stage identity.
 fn run_fault(stage: &'static str, invariant: &'static str) -> Box<RunRefusal> {
@@ -2776,6 +2972,7 @@ pub fn admit_evaluated_unit_bounds(
     types: &filament_semantic_value::declaration::TypeEnvironment,
     parameters: &[(String, ValueType)],
     arguments: &[Value],
+    exec: &Exec,
 ) -> Result<(), Box<RunRefusal>> {
-    admit_unit_bounds(bounds, types, parameters, arguments, None)
+    admit_unit_bounds(bounds, types, parameters, arguments, None, exec)
 }

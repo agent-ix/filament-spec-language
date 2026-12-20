@@ -125,14 +125,45 @@ impl From<ProgressClosure> for Closure {
 ///
 /// # Errors
 ///
-/// A clause identity that has no text spelling.
+/// A clause identity that has no text spelling; the outer error is the
+/// kernel stop spelling a clause under the caller's bounds.
 #[implements("FR-641-AC-5")]
-pub fn write_ledger(ledger: &ProgressLedger) -> Result<serde_json::Value, LocatedReason> {
+pub fn write_ledger(
+    ledger: &ProgressLedger,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Result<serde_json::Value, LocatedReason>, filament_exact::Stop> {
+    let mut stopped = None;
+    let written = write_ledger_within(ledger, bounds, storage, &mut stopped);
+    match stopped {
+        Some(stop) => Err(stop),
+        None => Ok(written),
+    }
+}
+
+fn write_ledger_within(
+    ledger: &ProgressLedger,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+    stopped: &mut Option<filament_exact::Stop>,
+) -> Result<serde_json::Value, LocatedReason> {
     let entries = ledger
         .entries()
         .map(|(binding, entry): (&LedgerBinding, &LedgerEntry)| {
-            let clause = fsl_foundation::node_wire::node_key_to_text(&binding.clause)
-                .map_err(|_| invalid("entries.binding.clause", "has no text spelling"))?;
+            let clause = match fsl_foundation::node_wire::node_key_to_text(
+                &binding.clause,
+                bounds,
+                storage,
+            ) {
+                Ok(text) => text.as_str().to_owned(),
+                Err(filament_exact::Stop::Semantic(_)) => {
+                    return Err(invalid("entries.binding.clause", "has no text spelling"))
+                }
+                Err(stop) => {
+                    *stopped = Some(stop);
+                    return Err(invalid("entries.binding.clause", "stopped"));
+                }
+            };
             Ok(Entry {
                 binding: Binding {
                     package: binding.package.clone(),
@@ -175,9 +206,29 @@ pub fn write_ledger(ledger: &ProgressLedger) -> Result<serde_json::Value, Locate
 /// A document that is not a closed `filament.progress-ledger/1` object, whose
 /// entries are out of binding order or repeat a binding, or whose `covered`
 /// positions are out of order.
+/// The outer error is the kernel stop reading a clause identity under the
+/// caller's bounds.
 #[implements("FR-641-AC-5", "FR-641-AC-11")]
 #[ix_trace_rs::string_edge]
-pub fn read_ledger(bytes: &[u8]) -> Result<ProgressLedger, LocatedReason> {
+pub fn read_ledger(
+    bytes: &[u8],
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Result<ProgressLedger, LocatedReason>, filament_exact::Stop> {
+    let mut stopped = None;
+    let read = read_ledger_within(bytes, bounds, storage, &mut stopped);
+    match stopped {
+        Some(stop) => Err(stop),
+        None => Ok(read),
+    }
+}
+
+fn read_ledger_within(
+    bytes: &[u8],
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+    stopped: &mut Option<filament_exact::Stop>,
+) -> Result<ProgressLedger, LocatedReason> {
     // The canonical reader refuses duplicate members before serde sees them.
     filament_canonical::read(bytes, u64::MAX)
         .map_err(|error| invalid("ledger", error.to_string()))?;
@@ -189,8 +240,20 @@ pub fn read_ledger(bytes: &[u8]) -> Result<ProgressLedger, LocatedReason> {
     let mut entries: Vec<(LedgerBinding, LedgerEntry)> = Vec::new();
     for (index, entry) in document.entries.into_iter().enumerate() {
         let member = |name: &str| format!("ledger.entries[{index}].{name}");
-        let clause = fsl_foundation::node_wire::node_key_from_text(&entry.binding.clause)
-            .map_err(|_| invalid(member("binding.clause"), "is not a node key"))?;
+        let clause = match fsl_foundation::node_wire::node_key_from_text(
+            &entry.binding.clause,
+            bounds,
+            storage,
+        ) {
+            Ok(clause) => clause,
+            Err(filament_exact::Stop::Semantic(_)) => {
+                return Err(invalid(member("binding.clause"), "is not a node key"))
+            }
+            Err(stop) => {
+                *stopped = Some(stop);
+                return Err(invalid(member("binding.clause"), "stopped"));
+            }
+        };
         let binding = LedgerBinding {
             package: entry.binding.package,
             clause,
@@ -272,12 +335,7 @@ mod tests {
     fn ledger_covering(covered: &[(&str, u64)]) -> serde_json::Value {
         let binding = LedgerBinding {
             package: "pkg".to_owned(),
-            clause: filament_exact::NodeKey::new(
-                "pkg",
-                vec![filament_exact::PathSegment::Text("Clause".to_owned())],
-                0,
-            )
-            .expect("a clause identity"),
+            clause: crate::spine::fixture_ids::node_of("pkg", "Clause"),
             occurrence: 0,
             clock: "ms".to_owned(),
             profile: "finite-window".to_owned(),

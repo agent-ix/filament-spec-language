@@ -148,13 +148,10 @@ fn binding(identity: Value) -> Value {
         node: "test/counters/Counter".into(),
     };
     let node = fsl_semantics::model::key::object_type_node_key(&declaration).unwrap();
-    let reference = filament_exact::ObjectReference::new(
-        filament_exact::UniverseId::new(node),
-        filament_exact::EffectiveId::new(
-            None,
-            filament_exact::OriginalDeclarationKey::new(declaration.package, declaration.node),
-        ),
-        filament_exact::ObjectId::new("a").unwrap(),
+    let reference = crate::spine::fixture_ids::object_reference(
+        crate::spine::fixture_ids::universe_of(node),
+        crate::spine::fixture_ids::effective_of(&declaration.package, &declaration.node),
+        "a",
     );
     let mut value =
         fsl_eval::simulation::model::value_json(&filament_exact::Value::Reference(reference))
@@ -180,7 +177,7 @@ fn counterexample(identity: Value, in_binding: bool, undefined: bool) -> Value {
 fn envelope(temporal: Value, model: bool, undefined: bool) -> Value {
     let mut value = json!({
         "format": "native-run-result/2", "basis": if model { "closed-scope" } else { "unavailable" },
-        "usage": {"admission": {"document_bytes": 0, "objects": 0, "values": 0}, "evaluation_admissions": 0, "evaluation_consumed": []},
+        "usage": {"admission": {"document_bytes": 0, "objects": 0, "values": 0}},
         "axes": {"activation": "unavailable", "execution": null, "truth": null, "settlement": "unavailable"},
         "disposition": {"stage": "evaluate", "category": if model { "violation" } else { "unsupported" }, "temporal": temporal},
     });
