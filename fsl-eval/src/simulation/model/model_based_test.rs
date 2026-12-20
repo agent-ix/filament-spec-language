@@ -9,8 +9,9 @@ use std::ops::Deref;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_eval::{CallFailure, FamilyOutcome, FamilyResult};
 use filament_exact::{
-    Bounds, EffectiveId, Integer, IntegerArithmetic, IntegerInterval, NodeKey, ObjectReference,
-    Outcome, SemanticStop, Stop, StorageBox, StorageBudget, Value, ValueType,
+    Bounds, EffectiveId, Integer, IntegerArithmetic, IntegerInterval, LimitKind, NodeKey,
+    ObjectReference, Outcome, SemanticStop, Stop, StorageBox, StorageBudget, StorageClass, Value,
+    ValueType,
 };
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -45,6 +46,7 @@ use crate::simulation::{
     ExplorationLimits,
 };
 use fsl_foundation::diagnostic::EncodingRefusal;
+use fsl_foundation::stop_record::{limit_setting, StopCause, StopRecord};
 
 use super::domain::{admit_text_value, Domain};
 use super::{
@@ -676,6 +678,22 @@ fn settled_stop(stop: Stop) -> ModelBasedTestError {
     match stop {
         Stop::Cancelled { cause } => request_error(cancelled(cause)),
         other => ModelBasedTestError::Stopped(Box::new(other)),
+    }
+}
+
+/// A temporal evaluation's stop as the run's error: an interruption refuses the
+/// request, a bound keeps its record for the run to settle `incomplete`.
+fn settled_record(record: Box<StopRecord>) -> ModelBasedTestError {
+    match record.cause {
+        StopCause::Cancelled => request_error(cancelled(filament_exact::CancelCause::Requested)),
+        StopCause::Deadline => request_error(cancelled(filament_exact::CancelCause::Deadline)),
+        StopCause::ValueLimit
+        | StopCause::StorageLimit
+        | StopCause::SearchLimit
+        | StopCause::LiveFrames
+        | StopCause::InputLimit => {
+            ModelBasedTestError::TemporalLetters(crate::temporal::LetterStop::Incomplete(record))
+        }
     }
 }
 
@@ -1573,11 +1591,11 @@ fn run_model_based_test_with_system_and_admission(
         }
     }
     let reached = match &outcome {
-        Err(ModelBasedTestError::Expansion(stop)) => ReachedBound::of_expansion(system, stop),
+        Err(ModelBasedTestError::Expansion(stop)) => ReachedBound::of_expansion(ctx, system, stop),
         Err(ModelBasedTestError::Stopped(stop)) => ReachedBound::of_stop(ctx, stop),
-        Err(ModelBasedTestError::TemporalLetters(crate::temporal::LetterStop::Stopped(stop))) => {
-            ReachedBound::of_stop(ctx, stop)
-        }
+        Err(ModelBasedTestError::TemporalLetters(crate::temporal::LetterStop::Incomplete(
+            record,
+        ))) => ReachedBound::of_record(record),
         _ => None,
     };
     if let Some(reached) = reached {
@@ -1649,13 +1667,23 @@ impl ReachedBound {
     /// cancellation or a stop that is not a bound.
     fn of_stop(ctx: &EvalContext<'_>, stop: &filament_exact::Stop) -> Option<Self> {
         let record = ctx.portable_stop(stop.clone(), None).ok()?;
+        Self::at(&record, ExpansionStop::from_stop(stop.clone()).limit?)
+    }
+
+    /// The value or storage bound a portable stop `record` names. `None` for an
+    /// interruption or a stop whose setting names no such bound.
+    fn of_record(record: &StopRecord) -> Option<Self> {
+        Self::at(record, limit_of_setting(record.setting?)?)
+    }
+
+    fn at(record: &StopRecord, limit: ExpansionLimit) -> Option<Self> {
         let (setting, value) = (record.setting?, record.bound?);
-        let name = match stop {
-            filament_exact::Stop::ValueLimit { limit, .. } => limit.as_str(),
-            _ => setting,
+        let name = match limit {
+            ExpansionLimit::ValueLimit(kind) => kind.as_str(),
+            ExpansionLimit::Storage(_) | ExpansionLimit::MaxCandidates => setting,
         };
         Some(Self {
-            limit: ExpansionStop::from_stop(stop.clone()).limit?,
+            limit,
             counter: name,
             value,
             setting: setting.to_owned(),
@@ -1669,14 +1697,52 @@ impl ReachedBound {
 
     /// The bound a stopped expansion reached; `None` when it stopped for
     /// another reason.
-    fn of_expansion(system: &ModelSystem<'_>, stop: &ExpansionStop) -> Option<Self> {
+    fn of_expansion(
+        ctx: &EvalContext<'_>,
+        system: &ModelSystem<'_>,
+        stop: &ExpansionStop,
+    ) -> Option<Self> {
         match stop.limit.as_ref()? {
             ExpansionLimit::MaxCandidates => Some(Self::candidates(system)),
-            // The expansion stop keeps the limit, not the kernel stop whose
-            // setting and bound the portable record reads.
-            ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_) => None,
+            // The carried kernel stop has the setting and bound the portable
+            // record reads; a limit without one names no configured bound.
+            ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_) => {
+                Self::of_stop(ctx, stop.kernel_stop()?)
+            }
         }
     }
+}
+
+/// The value or storage bound that the setting `setting` raises.
+fn limit_of_setting(setting: &str) -> Option<ExpansionLimit> {
+    const KINDS: [LimitKind; 9] = [
+        LimitKind::IntegerBits,
+        LimitKind::DecimalDigits,
+        LimitKind::ScaleExpansion,
+        LimitKind::TextInputBytes,
+        LimitKind::TextScalars,
+        LimitKind::NormalizedScalars,
+        LimitKind::UnitEdges,
+        LimitKind::ValueOccurrences,
+        LimitKind::LiveOccurrences,
+    ];
+    const CLASSES: [StorageClass; 5] = [
+        StorageClass::Workspace,
+        StorageClass::Builder,
+        StorageClass::Pending,
+        StorageClass::Retained,
+        StorageClass::Cache,
+    ];
+    KINDS
+        .into_iter()
+        .find(|kind| limit_setting(*kind) == setting)
+        .map(ExpansionLimit::ValueLimit)
+        .or_else(|| {
+            CLASSES
+                .into_iter()
+                .map(ExpansionLimit::Storage)
+                .find(|limit| limit.limit_name() == setting)
+        })
 }
 
 /// The checked name of the clause or value function `identity` selects.
@@ -3754,6 +3820,7 @@ fn contract_result(
                     .state_key(
                         &states[index + 1],
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        &*ctx,
                     )?
                     .1;
                 let mut undefined_here = false;
@@ -3762,7 +3829,7 @@ fn contract_result(
                         continue;
                     }
                     undefined_here |= match &undecided.post {
-                        Some((post, _)) => system.state_key_of(post)?.1 == post_key,
+                        Some((post, _)) => system.state_key_of(post, &*ctx)?.1 == post_key,
                         None => true,
                     };
                 }
@@ -4480,6 +4547,7 @@ fn shortest_partition_path(
                             .state_key(
                                 &current.state,
                                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                                &*ctx,
                             )?
                             .1,
                         depth: current.depth,
@@ -4489,7 +4557,7 @@ fn shortest_partition_path(
                 successors
             }
             Ok(Expanded::Stopped(stop)) => {
-                let Some(reached) = ReachedBound::of_expansion(system, &stop) else {
+                let Some(reached) = ReachedBound::of_expansion(ctx, system, &stop) else {
                     return Err(ModelBasedTestError::Expansion(stop));
                 };
                 if matches!(stop.limit, Some(ExpansionLimit::MaxCandidates)) {
@@ -4671,8 +4739,8 @@ fn ordered_initial_states(
             }
             other => ModelBasedTestError::InitialStates(other),
         })?;
-    crate::simulation::order::sort_initial(system, super::identity_limits(), states)
-        .map_err(ModelBasedTestError::Key)
+    crate::simulation::order::sort_initial(system, super::identity_limits(), states, ctx)
+        .map_err(ModelBasedTestError::from)
 }
 
 #[implements("FR-752-AC-22")]
@@ -4735,6 +4803,7 @@ fn build_partition_trace(
                 .state_key(
                     &final_state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &*ctx,
                 )?
                 .1,
             depth: steps.len(),
@@ -5187,9 +5256,12 @@ fn temporal_result(
                 ctx,
             )?
         };
-        if let crate::temporal::TemporalOutcome::Stopped(stop) = &outcome {
-            return Err(settled_stop(stop.clone()));
-        }
+        let outcome = match outcome {
+            crate::temporal::TemporalOutcome::Incomplete(record) => {
+                return Err(settled_record(record));
+            }
+            outcome => outcome,
+        };
         match outcome.category() {
             Category::Success => {}
             Category::Violation => {
@@ -5319,15 +5391,18 @@ fn read_temporal_target(
         } else {
             crate::temporal::evaluate_open_prefix(node.clause(), len, &mut temporal_letters, ctx)?
         };
-        if let crate::temporal::TemporalOutcome::Stopped(stop) = &outcome {
-            return match ReachedBound::of_stop(ctx, stop) {
-                Some(reached) => Ok(ClauseReading::Incomplete {
-                    counter: reached.counter,
-                    value: reached.value,
-                }),
-                None => Err(settled_stop(stop.clone())),
-            };
-        }
+        let outcome = match outcome {
+            crate::temporal::TemporalOutcome::Incomplete(record) => {
+                return match ReachedBound::of_record(&record) {
+                    Some(reached) => Ok(ClauseReading::Incomplete {
+                        counter: reached.counter,
+                        value: reached.value,
+                    }),
+                    None => Err(settled_record(record)),
+                };
+            }
+            outcome => outcome,
+        };
         match outcome.category() {
             Category::Success => {}
             Category::Violation => return Ok(ClauseReading::Violated),
@@ -5380,6 +5455,7 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_, '_> {
     fn begin_position(
         &mut self,
         position: crate::temporal::TemporalPosition,
+        _ctx: &EvalContext<'_>,
     ) -> Result<(), crate::temporal::LetterStop> {
         crate::model_subject::ModelLetters::begin_temporal_position(
             self.letters,
@@ -5549,6 +5625,7 @@ fn sampled_truncation(
         &trace.trace,
         &trace.initial_context,
         omitted_clause.cloned(),
+        &*ctx,
     )?;
     let Some(mut state) =
         crate::simulation::order::sorted_initial(&view, super::identity_limits(), ctx)?
@@ -5640,6 +5717,7 @@ fn operation_reachability(
         let (key, _) = system.state_key(
             &initial.state,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &*ctx,
         )?;
         if visited.contains_key(&key) {
             continue;
@@ -5726,6 +5804,7 @@ fn operation_reachability(
             let (key, _) = system.state_key(
                 &successor.state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &*ctx,
             )?;
             let depth = current.steps.len().saturating_add(1);
             if visited.contains_key(&key) {
@@ -5832,6 +5911,7 @@ fn first_value_bound_cut(
         let (key, _) = system.state_key(
             &initial.state,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &*ctx,
         )?;
         if visited.len() >= limits.max_states || !visited.insert(key) {
             continue;
@@ -5896,6 +5976,7 @@ fn first_value_bound_cut(
             let (key, _) = system.state_key(
                 &successor.state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &*ctx,
             )?;
             if visited.len() >= limits.max_states || !visited.insert(key) {
                 continue;

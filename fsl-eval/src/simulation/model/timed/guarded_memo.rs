@@ -79,7 +79,8 @@ impl GuardedMemo {
         state: &ModelSimState,
         steps: &GuardedSteps,
         candidates: u64,
-    ) {
+        ctx: &crate::context::EvalContext<'_>,
+    ) -> Result<(), filament_exact::Stop> {
         let base = {
             let entries = self.entries.lock().expect("task-source memo lock");
             if entries.get(key).is_some_and(|rows| {
@@ -87,7 +88,7 @@ impl GuardedMemo {
                     held.as_ref() == anchor && same_custody(custody.as_ref(), state)
                 })
             }) {
-                return;
+                return Ok(());
             }
             entry_units(
                 entries.get(key).map_or(0, Vec::capacity),
@@ -98,20 +99,20 @@ impl GuardedMemo {
             )
         };
         let Some(mut admitted) = base else {
-            return;
+            return Ok(());
         };
         if !system.try_retain_model_result(admitted) {
-            return;
+            return Ok(());
         }
         // A prepared key is also reachable through application-state clones.
         // Admit its storage before publishing it into the shared OnceLock,
         // even when subsequent memo insertion is declined.
         for step in &steps.steps {
-            let Some((_, units)) = system.optional_source_key(&step.post) else {
-                return;
+            let Some((_, units)) = system.optional_source_key(&step.post, ctx)? else {
+                return Ok(());
             };
             let Some(total) = admitted.checked_add(units) else {
-                return;
+                return Ok(());
             };
             admitted = total;
         }
@@ -121,7 +122,7 @@ impl GuardedMemo {
                 held.as_ref() == anchor && same_custody(custody.as_ref(), state)
             })
         }) {
-            return;
+            return Ok(());
         }
         // Other callers can have populated shared keys or inserted anchor
         // rows during preparation. Recount and admit the current delta.
@@ -132,14 +133,14 @@ impl GuardedMemo {
             state,
             steps,
         ) else {
-            return;
+            return Ok(());
         };
         if !system.try_retain_model_result(required.saturating_sub(admitted)) {
-            return;
+            return Ok(());
         }
         let rows = entries.entry(key.clone()).or_default();
         if rows.try_reserve_exact(1).is_err() {
-            return;
+            return Ok(());
         }
         rows.push((
             anchor.cloned(),
@@ -152,6 +153,7 @@ impl GuardedMemo {
                 candidates,
             }),
         ));
+        Ok(())
     }
 
     #[cfg(feature = "test-support")]

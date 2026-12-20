@@ -202,6 +202,17 @@ fn broken() -> Departs {
     Departs::Refused(super::broken().into())
 }
 
+/// A sampled position's key error: a kernel stop ends the replay as an
+/// expansion stop; a position with no canonical key is a broken invariant.
+fn key_departs(error: crate::simulation::StateKeyError) -> Departs {
+    match error {
+        crate::simulation::StateKeyError::Stopped(stop) => {
+            crate::simulation::expansion::ExpansionStop::from(stop).into()
+        }
+        crate::simulation::StateKeyError::Encoding(_) => broken(),
+    }
+}
+
 /// The first position where `recorded` and `expected` draws differ, as a
 /// draw disagreement at `step`.
 pub(crate) fn draw_difference(
@@ -480,7 +491,9 @@ fn replay_step(
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelSimState, Departs> {
     let step = at.step;
-    let key = system.canonical_state_key(state).map_err(|_| broken())?;
+    let key = system
+        .canonical_state_key(state, ctx)
+        .map_err(key_departs)?;
     let actions = enabled_actions(system, state, ctx)?;
     let differs = || Departs::Parity(SampledDisagreement::Step { step });
     if actions.is_empty() {
@@ -503,8 +516,8 @@ fn replay_step(
     let taken = drawn_step(system, workload, &actions, &key, at, recorded)?;
     check_rewards(step, &recorded.rewards, &taken.rewards)?;
     let post = system
-        .canonical_state_key(&taken.post)
-        .map_err(|_| broken())?;
+        .canonical_state_key(&taken.post, ctx)
+        .map_err(key_departs)?;
     let agrees = recorded.transition == taken.transition
         && recorded.delay.is_none()
         && recorded.post_state == post
@@ -550,14 +563,23 @@ pub fn replay_record(
     if let Some((step, parameter)) = outside_support(system, record.steps) {
         return Err(SampledReplayRefusal::OutsideSupport { step, parameter });
     }
-    let position = |state: ModelSimState| -> Result<SampledPosition, SampledReplayRefusal> {
+    let position = |state: ModelSimState,
+                    ctx: &EvalContext<'_>|
+     -> Result<SampledPosition, SampledReplayRefusal> {
         let key = system
-            .canonical_state_key(&state)
-            .map_err(|_| SampledReplayRefusal::from(super::broken()))?;
+            .canonical_state_key(&state, ctx)
+            .map_err(|error| match error {
+                crate::simulation::StateKeyError::Stopped(stop) => {
+                    SampledReplayRefusal::from(SampleStop::Expansion(stop.into()))
+                }
+                crate::simulation::StateKeyError::Encoding(_) => {
+                    SampledReplayRefusal::from(super::broken())
+                }
+            })?;
         Ok(SampledPosition { state, key })
     };
     let mut state = start.clone();
-    let mut positions = vec![position(start.clone())?];
+    let mut positions = vec![position(start.clone(), &*ctx)?];
     for (step, recorded) in (0_u64..).zip(record.steps) {
         if let Some(cause) = ctx.bounds().cancel().cause() {
             return Err(SampleStop::Cancelled(cause).into());
@@ -569,7 +591,7 @@ pub fn replay_record(
         };
         state = match replay_step(system, workload, &state, at, recorded, &mut *ctx) {
             Ok(post) => {
-                positions.push(position(post.clone())?);
+                positions.push(position(post.clone(), &*ctx)?);
                 post
             }
             Err(Departs::Parity(disagreement)) => {

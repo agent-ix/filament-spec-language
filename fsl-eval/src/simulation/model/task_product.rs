@@ -703,6 +703,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         let (_, source_key) = self.source.system().state_key(
             state.source.discrete(),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            ctx,
         )?;
         let mut key = source_key.hex();
         self.push_source_clocks(&mut key, state, &numbers)?;
@@ -817,6 +818,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         let (_, source_key) = self.source.system().state_key(
             state.source.discrete(),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            ctx,
         )?;
         let mut key = source_key.hex();
         self.push_source_clocks(&mut key, state, &numbers)?;
@@ -2031,13 +2033,10 @@ fn push_rational_key(
     Ok(())
 }
 
-/// `value` in decimal, as `numerator/denominator` unless it is whole.
+/// `value` as `numerator/denominator`, the spelling of a refusal and of a key.
 fn rational_display(value: &Rational, numbers: &Numbers<'_>) -> Result<String, Stop> {
-    let mut text = numbers.decimal(value.numerator())?;
-    if value.denominator().to_u64() != Some(1) {
-        text.push('/');
-        text.push_str(&numbers.decimal(value.denominator())?);
-    }
+    let mut text = String::new();
+    push_rational_key(&mut text, value, numbers)?;
     Ok(text)
 }
 

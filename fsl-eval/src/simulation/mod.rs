@@ -54,7 +54,7 @@ pub use explore::{
 };
 pub use footprint::{any_affects, independent, Footprint, Location};
 pub use frontier::{Frontier, Limit};
-pub use key::StateKey;
+pub use key::{StateKey, StateKeyError};
 pub use not_simulated::{
     ClockReferenceDomain, ConflictingIdentity, NotSimulated, RequiresBound, Root, BOUND_POSITIONS,
 };

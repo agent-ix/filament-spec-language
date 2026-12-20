@@ -64,8 +64,8 @@ object environment.
 ### Optional consequent observation
 
 `evaluate_clause_observed` SHALL evaluate through the same native machine as
-`evaluate_clause`, with explicit caller-owned `ConsequentObservationLimits`
-(`retained_bytes`, `work_units`). Both limits are required; zero is a real
+`evaluate_clause`, with an explicit caller-owned `ConsequentObservationLimits`
+(`retained_bytes`), an output-size limit and not a work counter. The limit is required; zero is a real
 limit and there is no numeric default. The ordinary entry SHALL retain its
 existing claim-level trail without enabling this additional observation.
 Value-only and other unobserved evaluation paths SHALL allocate no consequent
@@ -328,7 +328,7 @@ it under the supplied bounds (FR-120).
 | FR-107-AC-20 | Over the AC-19 model and an invocation of `ready` with receiver `r1`, the set {`H`, `F`}, `H` being `post H using v on M::A::ready { true }`, gives exactly one entry, `F` with the AC-19 result, outcome `Undecided`, and no entry for `H`: a precondition that is not `Completed(true)` skips the postconditions. | Test (TC-1039) |
 | FR-107-AC-21 | Observed clauses containing forall, exists, map/filter comprehension, fold and seq report native Entered/Skipped decisions per actual element context, including nested binders and repeated equal values; empty domains and quantifier early exit create no later contexts. Root `decision`, stop, read and comparison reports equal the ordinary evaluation's reports. | Test |
 | FR-107-AC-22 | Two calls to one function, calls inside binders, nested calls, an imported body and a selected dispatch precondition/body have distinct parent-linked actual contexts naming native call and body occurrences. A skipped call creates no context. Source and admitted-package evaluations over the same checked unit give equal occurrence/context/state records and typed outcomes. An admitted route that refuses an operation retains its genuine typed refusal. | Test |
-| FR-107-AC-23 | With explicit zero, exact-bound and one-short observation byte/work limits, the recorder admits only within both allowances; exhaustion, checked representation overflow and unavailable attribution produce a typed whole-observation refusal with no partial stream. Native truth, stop outcome and legacy trail equal unobserved evaluation. A large skipped subtree exhausts observation work before its remaining nodes are walked. | Test |
+| FR-107-AC-23 | With explicit zero, exact-bound and one-short observation byte limits, the recorder admits only within the allowance; exhaustion, checked representation overflow and unavailable attribution produce a typed whole-observation refusal with no partial stream. Native truth, stop outcome and legacy trail equal unobserved evaluation. The walk of a skipped subtree draws its pending nodes and events from the same allowance. | Test |
 
 ## Dependencies
 

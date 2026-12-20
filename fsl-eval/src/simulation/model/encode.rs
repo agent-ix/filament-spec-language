@@ -43,6 +43,40 @@ pub(crate) use fsl_eval_kernel::{
 
 mod projection;
 
+/// A raw model-state key error as the subject-level state-key error. A
+/// kernel stop stays a stop. Raw state projection builds no origins, model
+/// transitions or package evaluations, so those variants carry their own
+/// text as a refusal of the encoding rather than a stop.
+#[implements("FR-101-AC-2")]
+pub(crate) fn state_key_error(
+    error: super::key_budget::ModelKeyError,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+) -> crate::simulation::StateKeyError {
+    use super::key_budget::ModelKeyError;
+    use crate::simulation::StateKeyError;
+    use fsl_foundation::diagnostic::{EncodingRefusal, LimitExceeded};
+    match error {
+        ModelKeyError::Stopped(stop) => StateKeyError::Stopped(stop),
+        ModelKeyError::Encoding(refusal) => StateKeyError::Encoding(refusal),
+        ModelKeyError::Unsupported(reason) => {
+            StateKeyError::Encoding(EncodingRefusal::NoEncoding(reason.to_owned()))
+        }
+        ModelKeyError::SizeOverflow => {
+            StateKeyError::Encoding(EncodingRefusal::Limit(LimitExceeded::new(
+                fsl_foundation::setting::Setting::IdentityInputBytes,
+                identity.input_bytes,
+                u128::MAX,
+            )))
+        }
+        error @ (ModelKeyError::Fault(_)
+        | ModelKeyError::Origins(_)
+        | ModelKeyError::Transition(_)
+        | ModelKeyError::TransitionIdentity(_)) => {
+            StateKeyError::Encoding(EncodingRefusal::NoEncoding(error.to_string()))
+        }
+    }
+}
+
 /// The state key an engine encodes: FR-181's `simulation-state` envelope.
 pub struct ModelKey(
     pub(super) ModelKeyValue,

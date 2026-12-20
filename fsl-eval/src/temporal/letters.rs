@@ -21,7 +21,7 @@ pub(super) fn enter_position(
     ctx: &mut EvalContext<'_>,
 ) -> Result<(), LetterStop> {
     super::visit::poll(ctx)?;
-    letters.begin_position(position)
+    letters.begin_position(position, ctx)
 }
 
 /// What reading the captures of an activation gave (FR-337 "Capture
@@ -108,7 +108,7 @@ impl From<Box<StopRecord>> for LetterStop {
 impl LetterStop {
     /// The stop of a kernel `stop` that arose in a letter's own work at this
     /// point of the evaluation.
-    pub(super) fn of_kernel(ctx: &EvalContext<'_>, stop: filament_exact::Stop) -> Self {
+    pub(crate) fn of_kernel(ctx: &EvalContext<'_>, stop: filament_exact::Stop) -> Self {
         match super::visit::kernel(ctx, stop) {
             super::visit::Kernel::Record(record) => Self::Incomplete(record),
             super::visit::Kernel::Allocation(requested) => {
@@ -146,7 +146,11 @@ impl From<InternalFault> for LetterStop {
 pub trait TemporalLetters {
     /// Admit a live position before reading its guard, captures or atoms.
     /// Letters over record samples or precomputed valuations need no check.
-    fn begin_position(&mut self, _position: TemporalPosition) -> Result<(), LetterStop> {
+    fn begin_position(
+        &mut self,
+        _position: TemporalPosition,
+        _ctx: &EvalContext<'_>,
+    ) -> Result<(), LetterStop> {
         Ok(())
     }
 

@@ -280,7 +280,7 @@ fn sample(
     request: &Sampling<'_>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<SampledBehaviour, SampleStop> {
-    let mut current = sampler.position(request.start.clone())?;
+    let mut current = sampler.position(request.start.clone(), ctx)?;
     let start = current.key.clone();
     let mut steps = Vec::new();
     for step in 0..request.positions.saturating_sub(1) {
@@ -402,12 +402,21 @@ impl<'s, 'a> ProbabilisticSampler<'s, 'a> {
         clippy::result_large_err,
         reason = "FR-188 pins SampleStop::NotMarkov(NotMarkov), whose scheduled identity carries a receiver reference"
     )]
-    pub fn position(&self, state: ModelSimState) -> Result<SampledPosition, SampleStop> {
+    pub fn position(
+        &self,
+        state: ModelSimState,
+        ctx: &EvalContext<'_>,
+    ) -> Result<SampledPosition, SampleStop> {
         state.required_anchor()?;
         let key = self
             .system
-            .canonical_state_key(&state)
-            .map_err(|_| broken())?;
+            .canonical_state_key(&state, ctx)
+            .map_err(|error| match error {
+                crate::simulation::StateKeyError::Stopped(stop) => {
+                    SampleStop::Expansion(stop.into())
+                }
+                crate::simulation::StateKeyError::Encoding(_) => broken(),
+            })?;
         Ok(SampledPosition { state, key })
     }
 
@@ -502,7 +511,7 @@ impl<'s, 'a> ProbabilisticSampler<'s, 'a> {
         let taken = take_step(self.system, self.workload, &actions, &from.key, &mut draws);
         self.digests = self.digests.saturating_add(draws.digests);
         let taken = taken?;
-        let position = self.position(taken.post)?;
+        let position = self.position(taken.post, ctx)?;
         let sampled = SampledStep {
             transition: taken.transition,
             delay: None,

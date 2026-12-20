@@ -188,7 +188,7 @@ fn expand<M: MemoryModel>(
     successors
         .into_iter()
         .map(|(_, transition, next)| {
-            let key = system.canonical_state_key(&next)?;
+            let key = system.canonical_state_key(&next, ctx)?;
             Ok((transition, next, key))
         })
         .collect()
@@ -213,7 +213,7 @@ where
             InitialStateRefusal::Expansion(stop) => ReachRefusal::Expansion(stop),
             InitialStateRefusal::Construction(refusal) => ReachRefusal::Initial(refusal),
         });
-        Some(state.and_then(|state| Ok((system.canonical_state_key(&state)?, state))))
+        Some(state.and_then(|state| Ok((system.canonical_state_key(&state, ctx)?, state))))
     };
     let (nodes, workers) = search_with_reconstruction(
         initial,
