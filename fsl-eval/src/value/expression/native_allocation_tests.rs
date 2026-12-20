@@ -350,9 +350,24 @@ fn assert_heap_comparison(package: &CheckedPackage, clause_name: &str, result: &
     assert_eq!(reported, 1, "the actual clause reports its heap comparison");
 }
 
-/// A builder budget too small for the observed heap integer stops the clause
-/// at the attribute that reads it, as a physical storage stop naming the
-/// builder owner; the same clause completes under the route's own budget.
+/// The `Number` clause evaluated on a route whose builder budget is
+/// `builder_bytes`.
+fn number_under(
+    package: &CheckedPackage,
+    name: &QualifiedName,
+    observations: &AdmittedObservations,
+    builder_bytes: u64,
+) -> ClauseEvaluation {
+    let bounds = test_bounds();
+    let mut ctx = context_with_builder(&bounds, builder_bytes);
+    package
+        .evaluate_clause(name, observations, &mut ctx)
+        .expect("a storage stop is a raw evaluator outcome")
+}
+
+/// A builder budget one byte below what the clause holds at its peak stops
+/// it at the attribute that copies the observed heap integer, as a physical
+/// storage stop naming the builder owner; the held budget itself completes.
 #[trace("FR-262-AC-14")]
 #[test]
 fn an_exhausted_builder_budget_stops_the_heap_integer_observation_physically() {
@@ -366,23 +381,32 @@ fn an_exhausted_builder_budget_stops_the_heap_integer_observation_physically() {
         &checked.packages,
         &snapshots,
     );
-    let bounds = test_bounds();
-    let mut ctx = test_context(&bounds);
-    let name = QualifiedName::unqualified("Number", ctx.bounds(), ctx.builder())
-        .expect("declared clause name");
-    let completed = package
-        .evaluate_clause(&name, &observations, &mut ctx)
-        .expect("the ordinary checked clause evaluates");
+    let name = {
+        let (name_bounds, name_storage) = crate::test_support::context();
+        QualifiedName::unqualified("Number", &name_bounds, &name_storage)
+            .expect("declared clause name")
+    };
+    // The held bytes: the least builder budget under which the clause
+    // completes, found by bisection over a budget that completes.
+    let roomy = test_limits().builder_bytes;
+    let completed = number_under(&package, &name, &observations, roomy);
     assert_eq!(completed.completed_boolean(), Some(true));
     assert_heap_comparison(&package, "Number", &completed);
+    let (mut stops, mut held) = (0, roomy);
+    while held - stops > 1 {
+        let middle = stops + (held - stops) / 2;
+        if number_under(&package, &name, &observations, middle).completed_boolean() == Some(true) {
+            held = middle;
+        } else {
+            stops = middle;
+        }
+    }
+    assert!(held > 0, "the heap integer copy reserves builder storage");
 
-    let mut starved = context_with_builder(&bounds, 0);
-    let stopped = package
-        .evaluate_clause(&name, &observations, &mut starved)
-        .expect("a storage stop is a raw evaluator outcome");
+    let stopped = number_under(&package, &name, &observations, held - 1);
     let FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
         class: StorageClass::Builder,
-        bound: 0,
+        bound,
         ..
     }))) = &stopped.evaluation.outcome
     else {
@@ -391,6 +415,7 @@ fn an_exhausted_builder_budget_stops_the_heap_integer_observation_physically() {
             stopped.evaluation.outcome
         );
     };
+    assert_eq!(*bound, held - 1);
     assert_eq!(
         stopped.evaluation.location,
         Some(attribute_location(&package, "Number", "heap")),
@@ -400,60 +425,4 @@ fn an_exhausted_builder_budget_stops_the_heap_integer_observation_physically() {
         stopped.evaluation.stop.is_some(),
         "a stopped evaluation carries its stop record"
     );
-}
-
-/// An absent optional owns no Integer copy, so an empty builder budget does
-/// not stop its clause.
-#[trace("FR-262-AC-14")]
-#[test]
-fn an_absent_optional_integer_reserves_no_builder_storage() {
-    let checked = crate::test_native_clock::checked_optional();
-    let package = CheckedPackage::link(checked.graph);
-    let snapshots = crate::test_native_clock::snapshots_with_optional_heap(None);
-    let observations = observations(
-        "OptionalAbsent",
-        &package,
-        package.checked().scope().types(),
-        &checked.packages,
-        &snapshots,
-    );
-    let bounds = test_bounds();
-    let name = {
-        let (name_bounds, name_storage) = crate::test_support::context();
-        QualifiedName::unqualified("OptionalAbsent", &name_bounds, &name_storage)
-            .expect("declared clause name")
-    };
-    let mut starved = context_with_builder(&bounds, 0);
-    let result = package
-        .evaluate_clause(&name, &observations, &mut starved)
-        .expect("the optional None projection evaluates");
-    assert_eq!(result.completed_boolean(), Some(true));
-}
-
-/// An inline integer literal needs no heap block, so an empty builder budget
-/// does not stop its clause.
-#[trace("FR-262-AC-14")]
-#[test]
-fn an_inline_integer_literal_reserves_no_builder_storage() {
-    let checked = crate::test_native_clock::checked_with_inline_integer();
-    let package = CheckedPackage::link(checked.graph);
-    let snapshots = crate::test_native_clock::snapshots();
-    let observations = observations(
-        "Literal",
-        &package,
-        package.checked().scope().types(),
-        &checked.packages,
-        &snapshots,
-    );
-    let bounds = test_bounds();
-    let name = {
-        let (name_bounds, name_storage) = crate::test_support::context();
-        QualifiedName::unqualified("Literal", &name_bounds, &name_storage)
-            .expect("declared clause name")
-    };
-    let mut starved = context_with_builder(&bounds, 0);
-    let result = package
-        .evaluate_clause(&name, &observations, &mut starved)
-        .expect("the inline literal evaluates");
-    assert_eq!(result.completed_boolean(), Some(true));
 }

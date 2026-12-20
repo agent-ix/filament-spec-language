@@ -11,7 +11,7 @@
 use std::cmp::Ordering;
 
 use super::*;
-use filament_exact::{compare_keys, Integer};
+use filament_exact::{compare_keys, Integer, StorageBudget, StorageClass};
 use fsl_semantics::check::union_fixture as fixture;
 use ix_trace_rs::trace;
 
@@ -32,10 +32,14 @@ fn admit(
     argument: &Value,
     objects: &ObjectEnvironment,
 ) -> Result<(), CallFailure> {
-    let (run_bounds, run_storage) = crate::test_support::context();
-    let mut run = SuppliedRun::new(SuppliedLimits::default(), run_bounds, run_storage)
+    // Owners roomy enough for the 10,000-level tree: the supplied limits,
+    // not the storage budget, are under test here.
+    let roomy = || StorageBudget::new(StorageClass::Builder, 1 << 26);
+    let (run_bounds, _) = crate::test_support::context();
+    let mut run = SuppliedRun::new(SuppliedLimits::default(), run_bounds, roomy())
         .expect("a run has a path arena");
-    let (bounds, storage) = crate::test_support::context();
+    let (bounds, _) = crate::test_support::context();
+    let storage = roomy();
     admit_arguments(
         &[("s".to_owned(), parameter)],
         std::slice::from_ref(argument),

@@ -201,11 +201,13 @@ fn area(shape: impl FnOnce(&mut Nodes) -> SourceNodeId) -> CheckedBody {
 fn run(world: &World, body: &CheckedBody, slots: usize) -> Result<Evaluation, InternalFault> {
     let objects = ObjectEnvironment::default();
     let bounds = Bounds::new(crate::test_support::value_limits(), Cancel::new());
+    // Room for the 10,000-deep tree literal and its copies: these tests
+    // are about stack safety and semantics, not the storage budget.
     let mut ctx = EvalContext::route_root(
         &bounds,
         StorageLimits {
-            pending_bytes: 1 << 20,
-            builder_bytes: 1 << 20,
+            pending_bytes: 1 << 26,
+            builder_bytes: 1 << 26,
         },
         StorageSettings {
             builder: "storage.builder_bytes",
