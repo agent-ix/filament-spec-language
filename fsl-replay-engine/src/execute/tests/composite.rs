@@ -705,14 +705,14 @@ fn tc_736_a_100000_long_list_replays_under_the_raised_input_bound() {
         let value = list(fixture.record_id("List"), 100_000);
         let witness = fixture.witness("big", &value);
         assert!(matches!(
-            replay(witness.clone(), ReplayLimits::default()),
+            replay(witness.fixture_copy(), ReplayLimits::default()),
             Err(ReplayRefusal::Request(ReplayRequestRefusal::BoundExceeded(exceeded)))
                 if exceeded.bound == fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES
         ));
         assert_reproduced(replay(witness, raised));
         let input = fixture.input("big", value);
         assert!(matches!(
-            replay(input.clone(), ReplayLimits::default()),
+            replay(input.fixture_copy(), ReplayLimits::default()),
             Err(ReplayRefusal::Request(ReplayRequestRefusal::BoundExceeded(
                 _
             )))
