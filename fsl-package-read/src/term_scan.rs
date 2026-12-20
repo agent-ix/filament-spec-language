@@ -35,7 +35,7 @@ pub mod deep {
         };
         (
             Bounds::new(values, Cancel::new()),
-            StorageBudget::new(StorageClass::Workspace, 1 << 24),
+            StorageBudget::new(StorageClass::Workspace, 1 << 30),
         )
     }
 

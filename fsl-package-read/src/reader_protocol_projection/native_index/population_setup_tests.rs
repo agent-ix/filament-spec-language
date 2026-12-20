@@ -51,7 +51,7 @@ fn prepare(
     let projections = ExactProjections::default();
     let original = NativeJoinBudget::new(u64::MAX, storage);
     let mut entered = 0;
-    let held;
+    let mut held = 0;
     let failure = {
         let mut preparation = InputPreparation::of(&original, locus());
         preparation.work(7).unwrap();
@@ -105,6 +105,7 @@ fn prepare(
             walker
                 .with_populations_prepared(&bare)
                 .map(|_walker| {
+                    held = original.storage().live();
                     // This is the same owned request setup that must remain
                     // unreachable after the original preparation stop.
                     entered += 1;
@@ -122,7 +123,7 @@ fn prepare(
         } else {
             None
         };
-        held = original.storage().live();
+        held = held.max(original.storage().live());
         outcome
     };
     (failure, entered, held)

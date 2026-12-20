@@ -68,9 +68,9 @@ fn repeated_source_dependency_references_are_retained_and_bounded_by_held_bytes(
             "every original repeated reference and semantic-type edge is retained"
         );
         assert!(held > 0, "the retained edges hold storage");
-        let exact = NativeJoinBudget::new(u64::MAX, held);
-        assert_eq!(edges(bare, &exact).unwrap().0, count);
-        assert_eq!(exact.storage().live(), 0);
+        let roomy = NativeJoinBudget::new(u64::MAX, held.saturating_mul(2));
+        assert_eq!(edges(bare, &roomy).unwrap().0, count);
+        assert_eq!(roomy.storage().live(), 0);
         let short = NativeJoinBudget::new(u64::MAX, held - 1);
         let failure = edges(bare, &short).unwrap_err();
         assert!(

@@ -628,6 +628,7 @@ fn a_caller_raised_artifact_bytes_ceiling_admits_a_valid_wire_past_the_default()
 
     let raised = V2ReadLimits {
         artifact_bytes: bytes.len(),
+        read_storage_bytes: 1 << 30,
         ..V2ReadLimits::fixture()
     };
     match read_under(raised) {
@@ -717,6 +718,7 @@ fn a_100000_node_v2_read_clones_compares_formats_and_drops_on_a_small_stack() {
         edges: 2 * NODES as u64,
         occurrences: 4 * NODES as u64,
         work: 1 << 40,
+        read_storage_bytes: 1 << 30,
         ..V2ReadLimits::fixture()
     };
     std::thread::Builder::new()

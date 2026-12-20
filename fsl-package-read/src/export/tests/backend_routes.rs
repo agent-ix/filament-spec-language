@@ -7,7 +7,7 @@ use super::*;
 mod config_version;
 
 const OBJECT: &str =
-    "type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\"; };";
+    "type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\" means Int[0, 1000]; };";
 const POPULATION: &str = "population Config::config_history to \"store::history\";";
 
 fn config_version_package(population_bound: bool) -> CheckedPackage {
@@ -157,14 +157,14 @@ fn updated_package(fully_bound: bool) -> CheckedPackage {
     let extra = if fully_bound {
         r#"population M::configs to "store::history";
            operation M::ConfigVersion::attemptUpdate to "store::Version::update"
-           receiver "store" (n to "count", m to "limit");"#
+           receiver "store" (n to "count" means Integer, m to "limit" means Integer);"#
     } else {
         ""
     };
     package(&format!(
         r#"post Updated using v on M::ConfigVersion::attemptUpdate {{ true }}
            abstraction A using v {{
-             type M::ConfigVersion to "store::Version" {{ version to "number"; }};
+             type M::ConfigVersion to "store::Version" {{ version to "number" means Integer; }};
              {extra}
            }}"#
     ))

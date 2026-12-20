@@ -391,7 +391,7 @@ fn a_frame_binding_relates_to_its_frame_and_anchor_without_a_clause() {
     let without = package(
         "invariant Versioned using v on M::ConfigVersion at current { true }\n\
          abstraction A using v {\n\
-           operation M::ConfigVersion::attemptUpdate to \"store::Version::update\" receiver \"store\" (n to \"count\", m to \"limit\");\n\
+           operation M::ConfigVersion::attemptUpdate to \"store::Version::update\" receiver \"store\" (n to \"count\" means Integer, m to \"limit\" means Integer);\n\
          }\n",
     );
     let relation = without

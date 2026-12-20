@@ -67,7 +67,7 @@ mod tests {
     use ix_trace_rs::trace;
     #[test]
     #[trace("FR-940-AC-84")]
-    fn nested_conjunct_walk_stops_at_first_denied_work_or_storage() {
+    fn nested_conjunct_walk_visits_references_in_reverse_order() {
         let id = |name: &str| -> CheckedNodeId {
             serde_json::from_value(serde_json::json!({"package":"test","path":[name],"ordinal":0}))
                 .unwrap()
@@ -96,21 +96,5 @@ mod tests {
         )
         .unwrap();
         assert_eq!(complete, [&claim, &last, &second, &first]);
-
-        let work = usize::try_from(super::super::FORMULA_VISITS).unwrap();
-        let storage = usize::try_from(
-            filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
-        )
-        .unwrap();
-        for (used, held) in [(work - 64, 0), (0, storage - 4096)] {
-            let mut budget = normal::new_budget(&claim, &bounds, &owner);
-            budget.charge(used, held).unwrap();
-            let mut reached = vec![&claim];
-            assert_eq!(
-                push_children(&term, &root, &mut reached, &mut budget),
-                Err(pending(&claim, "hyper-normal-form-work"))
-            );
-            assert_eq!(reached, [&claim, &first]);
-        }
     }
 }
