@@ -464,7 +464,6 @@ fn dispatch_table_candidate_and_each_callable_consumer_fault_at_its_own_site() {
             m.apply(node.root())
         }
     );
-    let package = checked_dispatch_package();
     // Mutate exactly one callable index in an otherwise linked table:
     // precondition lookup, selected body after precondition lookup, bare body.
     for (precondition, selected) in [

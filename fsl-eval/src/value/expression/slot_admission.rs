@@ -438,11 +438,10 @@ enum Layer<'t> {
 mod tests {
     use super::*;
     use crate::test_ids;
-    use filament_exact::{Identifier, ObjectId, UnionMember, UnionValue};
+    use filament_exact::UnionMember;
     use filament_semantic_value::declaration::{
         CompositeDeclaration, ObjectTypeDeclaration, UnionMemberDeclaration,
     };
-    use filament_semantic_value::object_closure::ObjectClosure;
     use ix_trace_rs::trace;
 
     fn record_key() -> filament_exact::NodeKey {

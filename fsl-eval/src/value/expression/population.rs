@@ -209,7 +209,6 @@ pub(crate) fn temporal_population_refusal<'a>(
 mod tests {
     use super::*;
     use filament_semantic_value::declaration::TypeEnvironment;
-    use filament_semantic_value::object_closure::ObjectClosure;
     use ix_trace_rs::trace;
     use std::collections::BTreeMap;
 

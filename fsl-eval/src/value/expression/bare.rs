@@ -4262,11 +4262,17 @@ mod tests {
         fsl_package_base::wire_id::write_operand_rows(&mut wire);
         let nested_population_bytes = serde_json::to_vec(&wire).expect("mutated package encodes");
         let emission = std::sync::Arc::new(
-            fsl_package::emit(
-                &source,
-                &fsl_package::EmitRequest::new(emit_limits).through_original_operation(),
+            // Explicit (empty) clock selections keep this emission out of the
+            // package's remembered slot, so the test owns it alone.
+            std::sync::Arc::try_unwrap(
+                fsl_package::emit(
+                    &source,
+                    &fsl_package::EmitRequest::new(emit_limits).selections(&[]),
+                )
+                .expect("the source package emits again"),
             )
-            .expect("the source package emits again")
+            .ok()
+            .expect("an emission under explicit selections is not remembered")
             .with_package_bytes(nested_population_bytes),
         );
         let admitted = fsl_package::read_evaluation_emission(
@@ -4328,7 +4334,7 @@ mod tests {
             include_bytes!("../../../../tests/fixtures/population-collection.checked-package.json");
         let limits = fsl_package_base::V2ReadLimits::fixture();
         let emit_limits = fsl_package_base::EmitLimits::fixture();
-        let original = fsl_package::read_evaluation_package(
+        fsl_package::read_evaluation_package(
             &source,
             fsl_semantics::library::LibraryName::new("test:qsl-2877:unit")
                 .expect("library identity"),
@@ -4338,11 +4344,17 @@ mod tests {
         )
         .expect("the source package emits and admits");
         let emission = std::sync::Arc::new(
-            fsl_package::emit(
-                &source,
-                &fsl_package::EmitRequest::new(emit_limits).through_original_operation(),
+            // Explicit (empty) clock selections keep this emission out of the
+            // package's remembered slot, so the test owns it alone.
+            std::sync::Arc::try_unwrap(
+                fsl_package::emit(
+                    &source,
+                    &fsl_package::EmitRequest::new(emit_limits).selections(&[]),
+                )
+                .expect("the source package emits again"),
             )
-            .expect("the source package emits again")
+            .ok()
+            .expect("an emission under explicit selections is not remembered")
             .with_package_bytes(package.to_vec()),
         );
         let admitted = fsl_package::read_evaluation_emission(

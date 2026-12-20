@@ -9,7 +9,6 @@ mod tests {
     use filament_checked::node::CheckedLiteral;
     use filament_semantic_value::catalog::Category;
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-    use filament_semantic_value::object_closure::ObjectClosure;
     use fsl_forms::{Expression, FunctionDeclaration, TypeForm};
     use fsl_semantics::check::PackageDeclarations;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -130,9 +129,7 @@ mod tests {
             InvocationBinding, ObservationIdentity, RuntimeValuePath, ValuePathStep,
             ValuePathSubject,
         };
-        use filament_semantic_value::declaration::{
-            FieldDeclaration, ObjectTypeDeclaration, TypeEnvironment,
-        };
+        use filament_semantic_value::declaration::{FieldDeclaration, ObjectTypeDeclaration};
         use std::collections::BTreeMap;
         let context_type = crate::test_ids::effective_id([12]);
         let collection_type =
@@ -1037,7 +1034,7 @@ mod tests {
             ObservationIdentity, RuntimeValuePath, ValuePathStep, ValuePathSubject,
         };
         use filament_semantic_value::declaration::{
-            CompositeDeclaration, FieldDeclaration as DeclaredField, TypeEnvironment,
+            CompositeDeclaration, FieldDeclaration as DeclaredField,
         };
         let items_type =
             filament_exact::CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None);

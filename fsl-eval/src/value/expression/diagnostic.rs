@@ -101,8 +101,7 @@ mod tests {
     use filament_eval::Evaluation;
     use filament_eval::StorageLimits;
     use filament_exact::{
-        Cancel, CancelCause, LimitKind, PhysicalStop, Refusal, SemanticStop, Stop, Undefined,
-        ValueLimits,
+        Cancel, CancelCause, LimitKind, PhysicalStop, SemanticStop, Stop, Undefined, ValueLimits,
     };
     use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
     use ix_trace_rs::trace;
