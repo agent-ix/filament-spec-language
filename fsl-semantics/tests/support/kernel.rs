@@ -4,10 +4,11 @@
 //! handle only when it is about one; a `Stop` here is a broken fixture.
 
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::operation::OperationDeclaration;
 use filament_exact::{
     Bounds, Cancel, CardinalityBound, CollectionKind, CollectionType, Decimal, EffectiveId,
     EnumMember, Identifier, Integer, IntegerInterval, NodeKey, ObjectId, ObjectReference,
-    OriginalDeclarationKey, PathSegment, Rational, Stop, StorageBudget, StorageClass, UniverseId,
+    OriginalDeclarationKey, PathSegment, Rational, Stop, StorageBox, StorageBudget, StorageClass, UniverseId,
     ValueLimits, ValueType, VariantId,
 };
 use filament_semantic_value::declaration::{
@@ -291,4 +292,24 @@ pub(crate) fn rational_text(value: &Rational) -> String {
         integer_text(value.numerator()),
         integer_text(value.denominator())
     )
+}
+
+/// A shared payload admitted under the roomy limits.
+pub(crate) fn boxed<T>(value: T) -> StorageBox<T> {
+    built(StorageBox::admitted(value, &bounds(), &storage()))
+}
+
+/// A checked type copied under the roomy limits.
+pub(crate) fn type_copy(value_type: &ValueType) -> ValueType {
+    built(value_type.checked_copy(&bounds(), &storage()))
+}
+
+/// An admitted type environment copied under the roomy limits.
+pub(crate) fn environment_copy(types: &TypeEnvironment) -> TypeEnvironment {
+    built(types.checked_copy(&bounds(), &storage()))
+}
+
+/// An admitted operation declaration copied under the roomy limits.
+pub(crate) fn operation_copy(declaration: &OperationDeclaration) -> OperationDeclaration {
+    built(declaration.checked_copy(&bounds(), &storage()))
 }

@@ -112,7 +112,7 @@ impl Checked {
             .expect("Meter has attributes")
             .iter()
             .find(|attribute| attribute.field().name() == field)
-            .map(|attribute| attribute.field().value_type().clone())
+            .map(|attribute| crate::kernel::type_copy(attribute.field().value_type()))
             .unwrap_or_else(|| panic!("{field} is declared"))
     }
 
@@ -130,22 +130,25 @@ impl Checked {
             .parameters()
             .iter()
             .find(|(name, _)| name == "by")
-            .map(|(_, ty)| ty.clone())
+            .map(|(_, ty)| crate::kernel::type_copy(ty))
             .expect("adjust has by");
-        let result = operation.result().cloned().expect("adjust has a result");
+        let result = crate::kernel::type_copy(operation.result().expect("adjust has a result"));
         (by, result)
     }
 }
 
 fn decimal(lo: &str, hi: &str, scale: u64) -> ValueType {
     ValueType::Decimal(
-        DecimalType::new(
-            lo.parse::<Integer>().expect("lo"),
-            hi.parse::<Integer>().expect("hi"),
+        DecimalType::from_bounds(
+            crate::kernel::parse_integer(lo),
+            crate::kernel::parse_integer(hi),
             scale,
             scale,
             RoundingMode::Exact,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
+        .expect("the roomy test limits stop nothing")
         .expect("ordered bounds"),
     )
 }

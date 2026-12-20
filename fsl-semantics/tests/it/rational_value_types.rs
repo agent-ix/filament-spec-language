@@ -332,10 +332,10 @@ fn a_bounded_ratio_admits_as_a_tuple_position_and_a_variant_payload() {
     };
     assert_eq!(
         (
-            domain.numerator().lower().to_string(),
-            domain.numerator().upper().to_string(),
-            domain.denominator().lower().to_string(),
-            domain.denominator().upper().to_string(),
+            crate::kernel::integer_text(domain.numerator().lower()),
+            crate::kernel::integer_text(domain.numerator().upper()),
+            crate::kernel::integer_text(domain.denominator().lower()),
+            crate::kernel::integer_text(domain.denominator().upper()),
         ),
         (
             "-3".to_owned(),

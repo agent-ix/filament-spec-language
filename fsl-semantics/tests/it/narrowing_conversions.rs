@@ -299,8 +299,8 @@ fn required_bounds(source: &str) -> (Option<String>, Option<String>) {
         panic!("not a range obligation: {errors:?}");
     };
     (
-        required.lower.as_ref().map(ToString::to_string),
-        required.upper.as_ref().map(ToString::to_string),
+        required.lower.as_ref().map(|bound| crate::kernel::integer_text(bound)),
+        required.upper.as_ref().map(|bound| crate::kernel::integer_text(bound)),
     )
 }
 
@@ -356,21 +356,21 @@ fn out_of_range_integer_equality_literals_refuse_at_the_literal() {
             );
         };
         assert_eq!(
-            range.lower.as_ref().map(ToString::to_string),
+            range.lower.as_ref().map(|bound| crate::kernel::integer_text(bound)),
             Some(required.0.to_string()),
             "{source} required lower bound"
         );
         assert_eq!(
-            range.upper.as_ref().map(ToString::to_string),
+            range.upper.as_ref().map(|bound| crate::kernel::integer_text(bound)),
             Some(required.1.to_string()),
             "{source} required upper bound"
         );
         assert_eq!(
-            proved.lower.as_ref().map(ToString::to_string),
+            proved.lower.as_ref().map(|bound| crate::kernel::integer_text(bound)),
             Some("0".into())
         );
         assert_eq!(
-            proved.upper.as_ref().map(ToString::to_string),
+            proved.upper.as_ref().map(|bound| crate::kernel::integer_text(bound)),
             Some("0".into())
         );
         assert_eq!(refusal.location.path(), vec![literal_path], "{source}");

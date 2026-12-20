@@ -507,7 +507,9 @@ fn dimension_equivalences_are_decided_by_fr_142_steps() {
                 retained,
             } if retained == &[
                 TopologyRetained::Unit { name: "z".to_owned(), key: None },
-                TopologyRetained::Scale(crate::kernel::whole(filament_exact::Integer::zero())),
+                TopologyRetained::Scale(crate::kernel::boxed(crate::kernel::whole(
+                    filament_exact::Integer::zero(),
+                ))),
             ]
         )),
         "{errors:?}"
@@ -586,12 +588,20 @@ fn an_equivalence_derives_one_class_with_the_least_key_as_root() {
     let [equivalence] = equivalences.as_slice() else {
         panic!("one equivalence");
     };
-    let classes = EquivalenceClasses::new(&equivalences, &crate::kernel::bounds(), &crate::kernel::storage());
+    let classes =
+        crate::kernel::built(EquivalenceClasses::new(&equivalences, &crate::kernel::bounds(), &crate::kernel::storage()));
     let [least, greater] = equivalence.dimensions.clone();
     assert!(least < greater);
-    let one = crate::kernel::whole(filament_exact::Integer::one());
-    assert_eq!(classes.class(least.clone()), (least.clone(), one.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied")));
-    assert_eq!(classes.class(greater), (least, one.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied")));
+    let unit_scale = || crate::kernel::boxed(crate::kernel::whole(filament_exact::Integer::one()));
+    let class = |dimension| {
+        crate::kernel::built(classes.class(
+            dimension,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
+        ))
+    };
+    assert_eq!(class(least.clone()), (least.clone(), unit_scale()));
+    assert_eq!(class(greater), (least, unit_scale()));
     assert!(admitted("dimension Other;").is_empty());
 
     let (_, assembled) = assemble(
@@ -602,10 +612,19 @@ fn an_equivalence_derives_one_class_with_the_least_key_as_root() {
     let [q12] = package.dimension_equivalences.as_slice() else {
         panic!("one equivalence");
     };
-    let classes = EquivalenceClasses::new(&package.dimension_equivalences, &crate::kernel::bounds(), &crate::kernel::storage());
+    let classes =
+        crate::kernel::built(EquivalenceClasses::new(&package.dimension_equivalences, &crate::kernel::bounds(), &crate::kernel::storage()));
     let [least, greater] = q12.dimensions.clone();
-    assert_eq!(classes.class(least.clone()), (least.clone(), one));
-    assert_eq!(classes.class(greater).0, least);
+    let class = |dimension| {
+        crate::kernel::built(classes.class(
+            dimension,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
+        ))
+    };
+    let one = crate::kernel::boxed(crate::kernel::whole(filament_exact::Integer::one()));
+    assert_eq!(class(least.clone()), (least.clone(), one));
+    assert_eq!(class(greater).0, least);
 }
 
 /// FSpec FR-142-AC-16, AC-18 and FR-091-AC-55: a package dimension takes its
@@ -692,12 +711,15 @@ fn a_package_dimension_node_is_model_owned_with_no_declaration() {
     assert_eq!(owner.node(), "ix://acme/rpc/dimension/Time");
     // FSpec-FR-322-AC-81: the path of a model-owned dimension.
     assert_eq!(
-        time.key().path(),
-        vec![
-            filament_exact::PathSegment::Text("scalar_type".to_owned()),
-            filament_exact::PathSegment::Text("dimension".to_owned()),
-            filament_exact::PathSegment::Text("ix://acme/rpc/dimension/Time".to_owned()),
-        ]
+        time.key()
+            .view()
+            .path()
+            .map(|segment| match segment {
+                filament_exact::PathSegmentView::Text(text) => text,
+                filament_exact::PathSegmentView::Node(node) => panic!("a text segment: {}", node.package()),
+            })
+            .collect::<Vec<_>>(),
+        ["scalar_type", "dimension", "ix://acme/rpc/dimension/Time"]
     );
     // Every other dimension node is the unit's own: declared, source-owned.
     assert!(dimensions.len() > 1, "the unit's own dimensions");
@@ -822,9 +844,9 @@ fn package_units_and_dimensions_resolve_in_source_unit_graphs() {
             .unwrap_or_else(|| panic!("unit {name} has a retained declaration span"))
     };
     let tick = assembled.units.unit(unit_key("tick")).expect("tick");
-    assert_eq!(tick.canonical().scale().to_string(), "1/2");
+    assert_eq!(crate::kernel::rational_text(tick.canonical().scale()), "1/2");
     let tock = assembled.units.unit(unit_key("tock")).expect("tock");
-    assert_eq!(tock.canonical().scale().to_string(), "3/2");
+    assert_eq!(crate::kernel::rational_text(tock.canonical().scale()), "3/2");
 
     let (_, assembled) = assemble_selected_as(
         ("agent-ix", "example"),

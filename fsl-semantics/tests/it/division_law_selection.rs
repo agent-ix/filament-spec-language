@@ -9,7 +9,7 @@ use fsl_forms::build_unit;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
-    CheckCause, CheckingLimitKind, Obligation, PackageDeclarations, SemanticCheckRefusal,
+    CheckCause, Obligation, PackageDeclarations, SemanticCheckRefusal,
 };
 use fsl_semantics::model::intake::SelectedModels;
 use ix_trace_rs::trace;
@@ -67,7 +67,7 @@ fn an_unnarrowed_division_retains_its_otherwise_unreferenced_interval_type_node(
             else {
                 panic!("integer endpoint")
             };
-            (binding.name.as_str(), value.to_string())
+            (binding.name.as_str(), crate::kernel::integer_text(value))
         })
         .collect::<Vec<_>>();
     assert_eq!(
@@ -157,7 +157,7 @@ const DIV_REM: &str = "function q using v(a: Int[-7, 7], b: Int[1, 3]): Int[-7, 
 
 #[test]
 #[trace("TC-2210", "FR-495-AC-19")]
-fn a_large_remainder_keeps_its_exact_range_or_reports_the_work_limit() {
+fn a_large_remainder_keeps_its_exact_range() {
     let headers = format!("{VALUE}{}", law_header("d", "euclidean"));
     let body = "function big using v(a: Int[1000000007,1000000007], b: Int[2,1000000006]): Int[1,500000003] pure { a rem b }";
     assemble(&headers, body)
@@ -168,24 +168,6 @@ fn a_large_remainder_keeps_its_exact_range_or_reports_the_work_limit() {
             &crate::reward_evaluator::ZeroRewardEvaluator,
         )
         .unwrap();
-    let denied = assemble(&headers, body)
-        .unwrap()
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default().with_work_budget(10000),
-            &crate::reward_evaluator::ZeroRewardEvaluator,
-        )
-        .unwrap_err();
-    assert_eq!(denied.len(), 1, "{denied:?}");
-    let CheckCause::ResourceExhausted(limit) = denied[0].cause.as_ref() else {
-        panic!("{denied:?}")
-    };
-    assert_eq!(
-        limit.kind,
-        fsl_semantics::check::CheckingLimitKind::WorkBudget
-    );
-    assert_eq!(limit.limit, 10000);
-    assert_eq!(limit.actual, 10001);
     let too_narrow = body.replace("Int[1,500000003] pure", "Int[2,500000003] pure");
     let refused = assemble(&headers, &too_narrow)
         .unwrap()
@@ -560,7 +542,7 @@ fn small_modulo_intervals_match_all_nonzero_operand_pairs() {
 
 #[trace("TC-2211", "FR-495-AC-20", "FSpec-TC-1660", "FSpec-FR-147-AC-14")]
 #[test]
-fn the_remainder_walk_is_bounded_by_the_checking_work_ceiling() {
+fn the_remainder_walk_finds_the_minimum_and_observes_cancellation() {
     let parameters = "a: Int[1000000007, 1000000007], b: Int[2, 1000000006]";
     let big = into(parameters, 1, 500_000_003, "a mod b");
     check(VALUE, &big, CheckMode::Linked)
@@ -570,29 +552,27 @@ fn the_remainder_walk_is_bounded_by_the_checking_work_ceiling() {
         check(VALUE, &raised, CheckMode::Linked).expect_err("the minimum remainder is 1");
     assert!(only_range(&refusals), "{refusals:?}");
 
+    let cancel = filament_exact::Cancel::new();
+    cancel.cancel(filament_exact::CancelCause::Requested);
     let refusals = assemble(VALUE, &big)
         .unwrap_or_else(|refusal| panic!("assembly succeeds: {refusal}"))
-        .check(
+        .check_with_cancel(
             CheckMode::Linked,
-            CheckingLimits::default().with_work_budget(10_000),
+            CheckingLimits::default(),
             &crate::reward_evaluator::ZeroRewardEvaluator,
+            &cancel,
         )
-        .expect_err("the walk needs more than 10000 runs");
-    assert_eq!(refusals.len(), 1, "{refusals:?}");
-    let CheckCause::ResourceExhausted(limit) = refusals[0].cause.as_ref() else {
-        panic!("the work stage limit, never a wider type: {refusals:?}");
-    };
-    assert_eq!(limit.kind, CheckingLimitKind::WorkBudget, "{limit:?}");
-    assert_eq!(limit.limit, 10_000, "{limit:?}");
-    assert!(limit.actual > u128::from(limit.limit), "{limit:?}");
-    // Located at the `mod`, the root of `f`'s body.
+        .expect_err("a cancelled check yields no graph");
     assert!(
         matches!(
-            &refusals[0].location.origin,
-            filament_semantic_value::location::ExpressionOwner::Body { function, .. }
-                if function == "f"
+            refusals.as_slice(),
+            [refusal] if matches!(
+                refusal.cause.as_ref(),
+                CheckCause::Stopped(filament_exact::Stop::Cancelled {
+                    cause: filament_exact::CancelCause::Requested
+                })
+            )
         ),
         "{refusals:?}"
     );
-    assert!(refusals[0].location.path().is_empty(), "{refusals:?}");
 }

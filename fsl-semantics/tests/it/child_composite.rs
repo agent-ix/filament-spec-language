@@ -441,7 +441,7 @@ fn an_event_type_is_one_model_owned_event_type_node_in_a_package() {
 fn a_model_record_key_is_its_model_node_key_whatever_the_alias() {
     let keys = |alias: &str| {
         let declarations = assemble_as(alias, "function noop using v(): Boolean pure { true }");
-        let types = declarations.types.clone();
+        let types = crate::kernel::environment_copy(&declarations.types);
         let graph = declarations
             .check(
                 CheckMode::Linked,

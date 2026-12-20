@@ -75,14 +75,16 @@ const DIRECTIONS: [RoundingMode; 5] = [
 ];
 
 fn big(value: &BigInt) -> Integer {
-    value.to_string().parse().unwrap()
+    crate::kernel::parse_integer(&value.to_string())
 }
 
 /// `Rational[lo, hi; dmin, dmax]`.
 fn rational_type(lo: &BigInt, hi: &BigInt, dmin: &BigInt, dmax: &BigInt) -> RationalDomain {
-    RationalDomain::new(
+    RationalDomain::construct(
         crate::kernel::interval(big(lo), big(hi)).unwrap(),
         crate::kernel::interval(big(dmin), big(dmax)).unwrap(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .unwrap()
 }
@@ -761,8 +763,8 @@ fn explicit_width_and_exact_conversions_report_loss_or_refuse() {
 
     let from_exact = |numerator: BigInt, denominator: BigInt, width, mode| {
         let value = crate::kernel::rational(
-            numerator.to_string().parse().unwrap(),
-            denominator.to_string().parse().unwrap(),
+            crate::kernel::parse_integer(&numerator.to_string()),
+            crate::kernel::parse_integer(&denominator.to_string()),
         )
         .unwrap();
         let exec = TestExec::roomy();
