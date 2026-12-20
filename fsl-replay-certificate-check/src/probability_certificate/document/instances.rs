@@ -6180,6 +6180,7 @@ fn free_scheduler(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     #[trace("FR-201-AC-54")]
@@ -6226,7 +6227,7 @@ mod tests {
     }
 
     fn fraction(numerator: u64, denominator: u64) -> Rational {
-        crate::exec_fixture::fixture_rational(
+        fixture_rational(
             i64::try_from(numerator).unwrap(),
             i64::try_from(denominator).unwrap(),
         )
@@ -6492,11 +6493,11 @@ mod tests {
                 active_state(
                     vec![
                         vec![
-                            (target.clone(), crate::exec_fixture::copy_rational(&half)),
-                            (x.clone(), crate::exec_fixture::copy_rational(&half)),
+                            (target.clone(), half.fixture_copy()),
+                            (x.clone(), half.fixture_copy()),
                         ],
                         vec![
-                            (target.clone(), crate::exec_fixture::copy_rational(&quarter)),
+                            (target.clone(), quarter.fixture_copy()),
                             (dead.clone(), three_quarters),
                         ],
                         vec![(x.clone(), rational(1))],
@@ -6593,9 +6594,9 @@ mod tests {
 #[cfg(test)]
 mod window_root_tests {
     use super::*;
+    use fsl_replay_base::test_support::prelude::*;
     use filament_exact::{
-        EffectiveId, Integer, NodeKey, ObjectId, OriginalDeclarationKey, PathSegment, Rational,
-        UniverseId,
+        EffectiveId, ObjectId, OriginalDeclarationKey, Rational, UniverseId,
     };
     use ix_trace_rs::trace;
 
@@ -6604,27 +6605,36 @@ mod window_root_tests {
     }
 
     fn value(numerator: i64, denominator: i64) -> Rational {
-        crate::exec_fixture::fixture_rational(numerator, denominator)
+        fixture_rational(numerator, denominator)
     }
 
     fn instance(name: &str) -> ObjectReference {
-        let root = crate::exec_fixture::Root::new();
-        let ctx = root.ctx();
-        let universe = UniverseId::construct(crate::fixture_node(2), ctx.bounds(), ctx.builder())
-            .expect("the fixture universe is admitted");
+        let fixture = FixtureContext::new();
+        let universe = UniverseId::construct(
+            crate::fixture_node(2),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the fixture universe is admitted");
         let original = OriginalDeclarationKey::construct(
             "test/timed".to_owned(),
             "Call".to_owned(),
-            ctx.bounds(),
-            ctx.builder(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the fixture declaration is admitted");
-        let effective = EffectiveId::construct(None, original, ctx.bounds(), ctx.builder())
+        let effective = EffectiveId::construct(None, original, fixture.bounds(), fixture.storage())
             .expect("the fixture effective type is admitted");
-        let object = ObjectId::construct(name.to_owned(), ctx.bounds(), ctx.builder())
+        let object = ObjectId::construct(name.to_owned(), fixture.bounds(), fixture.storage())
             .expect("the fixture object identity is admitted");
-        ObjectReference::construct(universe, effective, object, ctx.bounds(), ctx.builder())
-            .expect("the fixture reference is admitted")
+        ObjectReference::construct(
+            universe,
+            effective,
+            object,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the fixture reference is admitted")
     }
 
     fn root(instance: ObjectReference, result: Rational) -> OnEachWindowRoot {
@@ -6635,7 +6645,7 @@ mod window_root_tests {
             instance,
             activations: Vec::new(),
             reset: OnEachWindowReset {
-                value: Some(crate::exec_fixture::copy_rational(&result)),
+                value: Some(result.fixture_copy()),
                 values: vec![ExactProbabilityValue {
                     state: key(1),
                     value: result,
@@ -6662,21 +6672,24 @@ mod window_root_tests {
             ],
         };
         let cancel = Cancel::new();
+        let limits = ProbabilityDocumentLimits {
+            bytes: 1_000_000,
+            storage_bytes: 8_000_000,
+            states: 100,
+            edges: 100,
+            scalar_bits: 128,
+            state_edge_visits: 10_000_000,
+        };
+        let bounds = ProbabilityBounds::new(&limits, &cancel);
+        let meter = ProbabilityCheck::start(&bounds);
         let bytes = write_on_each_window_document(
             &document,
-            ProbabilityDocumentLimits {
-                bytes: 1_000_000,
-                storage_bytes: 8_000_000,
-                states: 100,
-                edges: 100,
-                scalar_bits: 128,
-                state_edge_visits: 10_000_000,
-            },
+            limits,
             &cancel,
         )
         .unwrap();
         let wire: WireOnEachWindow = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(identity_of(wire.identity).unwrap(), identity);
+        assert_eq!(identity_of(wire.identity, &meter).unwrap(), identity);
         let wire_values = wire
             .roots
             .iter()
@@ -6707,7 +6720,7 @@ mod window_root_tests {
                     .unwrap(),
                 activations: BTreeMap::new(),
                 reset: DecodedWindowReset {
-                    value: Some(crate::exec_fixture::copy_rational(&result)),
+                    value: Some(result.fixture_copy()),
                     values: vec![ExactProbabilityValue {
                         state: key(1),
                         value: result,
@@ -6793,7 +6806,7 @@ mod window_root_tests {
             instance: c.clone(),
             activations: BTreeMap::new(),
             reset: DecodedWindowReset {
-                value: Some(crate::exec_fixture::copy_rational(&result)),
+                value: Some(result.fixture_copy()),
                 values: vec![ExactProbabilityValue {
                     state: key(1),
                     value: result,
@@ -6813,6 +6826,8 @@ mod window_root_tests {
     fn conditional_documents_are_written_in_rfc_8785_member_order() {
         let cancel = Cancel::new();
         let limits = super::super::tests::limits();
+        let bounds = ProbabilityBounds::new(&limits, &cancel);
+        let meter = ProbabilityCheck::start(&bounds);
         let identity = ObligationIdentity::new(
             crate::fixture_node(1),
             Some(crate::ModelIdentity::new("model".to_owned())),
@@ -6821,7 +6836,7 @@ mod window_root_tests {
         let state = super::super::tests::fixture_key(0);
         let rows = vec![ExactProbabilityValue {
             state: state.clone(),
-            value: crate::exec_fixture::fixture_rational(1, 2),
+            value: fixture_rational(1, 2),
         }];
         let ranks = vec![(state.clone(), 3_u64)];
         let policy = vec![(state, serde_json::json!(["deterministic", "act"]))];
@@ -6835,9 +6850,10 @@ mod window_root_tests {
             }),
             limits,
             &cancel,
+            &meter,
         )
         .expect("the ratio document is in RFC 8785 order");
-        let vacuous = encode(&identity, None, limits, &cancel)
+        let vacuous = encode(&identity, None, limits, &cancel, &meter)
             .expect("the vacuous document is in RFC 8785 order");
         let optimum = encode_optimum(
             OptimumDocumentRows {
@@ -6851,6 +6867,7 @@ mod window_root_tests {
             },
             limits,
             &cancel,
+            &meter,
         )
         .expect("the optimum document is in RFC 8785 order");
 

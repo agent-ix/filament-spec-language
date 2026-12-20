@@ -704,6 +704,7 @@ step Impl::Counter::retryB -> stutter;
             &bare,
             world.package_provision(),
             ModelNormalizationLimits::default(),
+            &mut budget,
         ) {
             Err(fsl_eval::simulation::model::PendingPackageForm::Form {
                 form: fsl_package_read::model_input_form::UnreadModelForm::State,
@@ -751,7 +752,7 @@ step Impl::Counter::retryB -> stutter;
             assert!(
                 matches!(PackageModelInput::of_protocol_refinements_cancellable(
                 &bare, views, world.package_provision(), ModelNormalizationLimits::default(),
-                exec.bounds().cancel(), &mut budget,
+                &mut budget,
             ), Err(fsl_eval::simulation::model::PendingPackageForm::Form {
                 form: fsl_package_read::model_input_form::UnreadModelForm::State, node,
             }) if node == unread_transition),
@@ -763,7 +764,6 @@ step Impl::Counter::retryB -> stutter;
             &[view],
             world.package_provision(),
             ModelNormalizationLimits::default(),
-            exec.bounds().cancel(),
             &mut budget,
         )
         .expect("the original selected protocol refinement covers its model derivatives");
@@ -809,26 +809,32 @@ step Impl::Counter::retryB -> stutter;
         );
         let mut concrete = world.concrete_request();
         concrete.input = input.input();
+        let mut ctx = root.ctx();
         super::super::subject::with_protocol_systems_with_initial_limit(
             &refinement,
             &concrete,
             &input,
-            super::super::vocabulary::AbstractInitial::Snapshots(vec![world.abstract_initial()]),
-            &super::super::vocabulary::ProtocolBindingData {
-                protocol: "Twice".into(),
-                roles: vec![fsl_eval::model_subject::RoleBinding {
-                    role: "w".into(),
-                    model: SPEC.into(),
-                }],
-                memory: Default::default(),
-                over: fsl_eval::model_subject::ModelInstance {
-                    population: key(SPEC, "counters"),
-                    key: "c".to_owned(),
+            (
+                super::super::vocabulary::AbstractInitial::Snapshots(
+                    vec![world.abstract_initial()],
+                ),
+                &super::super::vocabulary::ProtocolBindingData {
+                    protocol: "Twice".into(),
+                    roles: vec![fsl_eval::model_subject::RoleBinding {
+                        role: "w".into(),
+                        model: SPEC.into(),
+                    }],
+                    memory: Default::default(),
+                    over: fsl_eval::model_subject::ModelInstance {
+                        population: key(SPEC, "counters"),
+                        key: "c".to_owned(),
+                    },
+                    capacities: vec![],
                 },
-                capacities: vec![],
-            },
+            ),
             Some(100),
-            |systems| {
+            &mut ctx,
+            |systems, ctx| {
                 assert!(systems
                     .abstract_request
                     .input
@@ -839,7 +845,8 @@ step Impl::Counter::retryB -> stutter;
                     .as_ref()
                     .expect("the package protocol opened");
                 assert_eq!(protocol.protocol_name(), "Twice");
-                let initial = protocol_initial(protocol)
+                let mut initial_stream = protocol_initial(protocol);
+                let initial = std::iter::from_fn(|| initial_stream.next_with(ctx))
                     .collect::<Result<Vec<_>, _>>()
                     .expect("protocol initial states");
                 assert_eq!(
@@ -847,18 +854,18 @@ step Impl::Counter::retryB -> stutter;
                     1,
                     "the declared initial counter has one protocol entry"
                 );
-                let expanded = protocol_successors(protocol, &initial[0])
+                let expanded = protocol_successors(protocol, &initial[0], ctx)
                     .expect("the package first attempt executes");
                 assert!(
                     !expanded.successors.is_empty(),
                     "the admitted protocol has an executable first attempt"
                 );
-                let model = ModelSystem::new(systems.abstract_request.clone())
+                let model = ModelSystem::new(systems.abstract_request.clone(), ctx)
                     .expect("the original abstract model");
                 let mut current = initial[0].clone();
                 let mut distinct_control = false;
                 for _ in 0..8 {
-                    let Some((_, next)) = protocol_successors(protocol, &current)
+                    let Some((_, next)) = protocol_successors(protocol, &current, ctx)
                         .expect("the genuine protocol successor")
                         .successors
                         .into_iter()
@@ -871,14 +878,15 @@ step Impl::Counter::retryB -> stutter;
                             .state_key(
                                 protocol_model_state(protocol, state).expect("same protocol owner"),
                                 model.identity_limits(),
+                                ctx,
                             )
                             .unwrap()
                             .0
                     };
                     if model_key(&current) == model_key(&next) {
                         assert_ne!(
-                            protocol_state_key(protocol, &current).unwrap().0,
-                            protocol_state_key(protocol, &next).unwrap().0,
+                            protocol_state_key(protocol, &current, ctx).unwrap().0,
+                            protocol_state_key(protocol, &next, ctx).unwrap().0,
                             "equal model states retain distinct protocol control in full keys"
                         );
                         distinct_control = true;

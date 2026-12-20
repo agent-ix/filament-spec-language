@@ -222,12 +222,21 @@ impl StepMatch for MatchReader<'_, '_> {
 mod tests {
     use super::*;
     use crate::spine::{self, ComposedUnit};
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
+    fn packages() -> fsl_semantics::model::intake::ModelPackageInput {
+        let fixture = FixtureContext::new();
+        fsl_model_intake::package_input(
+            [crate::reference_fixture::DOMAIN_PACKAGE.as_bytes()],
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the original ConfigVersion domain admits")
+    }
+
     fn fixture(condition: &str) -> ComposedUnit {
-        let packages =
-            fsl_model_intake::package_input([crate::reference_fixture::DOMAIN_PACKAGE.as_bytes()])
-                .expect("the original ConfigVersion domain admits");
+        let packages = packages();
         let source = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile inf = \"filament.temporal.infinite-trace/v1\";\n\
@@ -258,23 +267,23 @@ mod tests {
             read: None,
         };
         let root = crate::exec_fixture::Root::new();
-        let ctx = root.ctx();
+        let mut ctx = root.ctx();
         let reader = MatchReader::new(&package, clause);
         assert!(matches!(
             reader
-                .universal(&[], &[StepLabel::Stutter, StepLabel::Stutter], &ctx)
+                .universal(&[], &[StepLabel::Stutter, StepLabel::Stutter], &mut ctx)
                 .expect("the source equality completes"),
             MatchReading::Holds
         ));
         assert!(matches!(
             reader
-                .universal(&[], &[StepLabel::Ended, StepLabel::Stutter], &ctx)
+                .universal(&[], &[StepLabel::Ended, StepLabel::Stutter], &mut ctx)
                 .expect("the ended trace skips its conjunct"),
             MatchReading::Holds
         ));
         assert!(matches!(
             reader
-                .universal(&[], &[StepLabel::Stutter], &ctx)
+                .universal(&[], &[StepLabel::Stutter], &mut ctx)
                 .expect("the label arity fault is typed"),
             MatchReading::Fault(fault)
                 if fault == InternalFault::new(
@@ -299,11 +308,11 @@ mod tests {
                 read: None,
             };
             let root = crate::exec_fixture::Root::new();
-            let ctx = root.ctx();
+            let mut ctx = root.ctx();
             let reader = MatchReader::new(&package, clause);
             assert!(matches!(
                 reader
-                    .universal(&[], &labels, &ctx)
+                    .universal(&[], &labels, &mut ctx)
                     .expect("inequality completes"),
                 MatchReading::Fails
             ));
@@ -315,9 +324,7 @@ mod tests {
     fn own_package_match_evaluates_its_conjunct_and_refuses_malformed_label_arity() {
         let unit = fixture("a.step.op = b.step.op");
         let clause = &unit.package.checked().hyper_clauses()[0];
-        let packages =
-            fsl_model_intake::package_input([crate::reference_fixture::DOMAIN_PACKAGE.as_bytes()])
-                .expect("the original domain admits");
+        let packages = packages();
         let read_limits =
             fsl_package_base::V2ReadLimits::bounded(16_777_216).with_artifact_bytes(1_048_576);
         let mut joins = read_limits.native_join_budget();
@@ -361,23 +368,27 @@ mod tests {
             &bare,
             &packages,
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            &mut joins,
         )
         .expect("the original package metadata admits");
+        let fixture = FixtureContext::new();
         let package_clause = input
             .hyper_clause(
                 clause.occurrence().expect("the claim has an occurrence"),
                 10_000,
+                fixture.bounds(),
+                fixture.storage(),
             )
             .expect("the package reader reads the match conjunct");
         assert_eq!(package_clause.package_steps().mu_universal().len(), 1);
         let root = crate::exec_fixture::Root::new();
-        let ctx = root.ctx();
+        let mut ctx = root.ctx();
         let package = SubjectPackage::Package(&input);
         let reader = MatchReader::new(&package, &package_clause);
         // A malformed label arity is refused before any expression is evaluated.
         assert!(matches!(
             reader
-                .universal(&[], &[], &ctx)
+                .universal(&[], &[], &mut ctx)
                 .expect("the arity refusal is a reading"),
             MatchReading::Fault(fault)
                 if fault == InternalFault::new(
@@ -394,12 +405,12 @@ mod tests {
         };
         let source_reader = MatchReader::new(&source, clause);
         let expected = source_reader
-            .universal(&[], &labels, &ctx)
+            .universal(&[], &labels, &mut ctx)
             .expect("the source conjunct completes");
         assert!(matches!(expected, MatchReading::Holds));
         assert!(matches!(
             reader
-                .universal(&[], &labels, &ctx)
+                .universal(&[], &labels, &mut ctx)
                 .expect("the package conjunct completes"),
             MatchReading::Holds
         ));
@@ -418,14 +429,14 @@ mod tests {
         for (first, second, holds) in [(&inc, &dec, false), (&inc, &inc, true)] {
             let labels = [StepLabel::Operation(first), StepLabel::Operation(second)];
             let source_reading = source_reader
-                .universal(&[], &labels, &ctx)
+                .universal(&[], &labels, &mut ctx)
                 .expect("the source conjunct completes");
             match (source_reading, holds) {
                 (MatchReading::Holds, true) | (MatchReading::Fails, false) => {}
                 (reading, _) => panic!("source conjunct returned {reading:?}"),
             }
             let package_reading = reader
-                .universal(&[], &labels, &ctx)
+                .universal(&[], &labels, &mut ctx)
                 .expect("the package conjunct completes");
             match (package_reading, holds) {
                 (MatchReading::Holds, true) | (MatchReading::Fails, false) => {}

@@ -5,14 +5,15 @@
 //! not a dependency of this crate, so its `subtract_bounded` results are
 //! reproduced here as hand-computed vectors (cases 1 to 3 below).
 
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 use super::reference;
 use super::{Coverage, DiagonalPredicate, Integer, TargetShape, Zone, ZoneError};
 
 fn universe(dim: usize) -> Zone {
-    let root = crate::exec_fixture::Root::new();
-    Zone::universe(dim, &root.ctx()).expect("a fixture zone fits its bounded context")
+    let fixture = FixtureContext::new();
+    Zone::universe(dim, &fixture.exec()).expect("a fixture zone fits its bounded context")
 }
 
 fn int(value: i64) -> Integer {
@@ -22,8 +23,8 @@ fn int(value: i64) -> Integer {
 /// The universe over `dim - 1` clocks cut by `(i, j, c, strict)` bounds.
 fn zone(dim: usize, bounds: &[(usize, usize, i64, bool)]) -> Zone {
     let mut zone = universe(dim);
-    let root = crate::exec_fixture::Root::new();
-    let ctx = root.ctx();
+    let fixture = FixtureContext::new();
+    let ctx = fixture.exec();
     for &(i, j, c, strict) in bounds {
         zone.constrain(i, j, &int(c), strict, &ctx)
             .expect("in range");
@@ -37,38 +38,37 @@ fn subtract(
     amount: &Integer,
     ceiling: &Integer,
 ) -> Result<(), ZoneError> {
-    let root = crate::exec_fixture::Root::new();
-    zone.subtract_bounded(clock, amount, ceiling, &root.ctx())
+    let fixture = FixtureContext::new();
+    zone.subtract_bounded(clock, amount, ceiling, &fixture.exec())
 }
 
 fn copy_zone(zone: &Zone) -> Zone {
-    let root = crate::exec_fixture::Root::new();
-    zone.copy(&root.ctx())
+    let fixture = FixtureContext::new();
+    zone.copy(&fixture.exec())
         .expect("a fixture zone fits its context")
 }
 
 fn exact_add(left: &Integer, right: &Integer) -> Integer {
-    let root = crate::exec_fixture::Root::new();
+    let fixture = FixtureContext::new();
     crate::certificate::exact_ops::integer(
         filament_exact::IntegerArithmetic::Add(left, right),
-        &root.ctx(),
+        &fixture.exec(),
     )
     .expect("fixture integer addition fits its context")
 }
 
 fn exact_neg(value: &Integer) -> Integer {
-    let root = crate::exec_fixture::Root::new();
+    let fixture = FixtureContext::new();
     crate::certificate::exact_ops::integer(
         filament_exact::IntegerArithmetic::Negate(value),
-        &root.ctx(),
+        &fixture.exec(),
     )
     .expect("fixture integer negation fits its context")
 }
 
 fn exact_power_of_ten(exponent: u64) -> Integer {
-    let root = crate::exec_fixture::Root::new();
-    let ctx = root.ctx();
-    Integer::power_of_ten(exponent, ctx.bounds(), ctx.builder())
+    let fixture = FixtureContext::new();
+    Integer::power_of_ten(exponent, fixture.bounds(), fixture.storage())
         .expect("fixture power fits its context")
 }
 
@@ -79,8 +79,8 @@ fn constrain_diagonal(
     value: &Integer,
     strict: bool,
 ) -> Result<(), ZoneError> {
-    let root = crate::exec_fixture::Root::new();
-    zone.constrain_diagonal(left, right, value, strict, &root.ctx())
+    let fixture = FixtureContext::new();
+    zone.constrain_diagonal(left, right, value, strict, &fixture.exec())
 }
 
 fn normalize(
@@ -88,8 +88,8 @@ fn normalize(
     ceilings: &[Integer],
     diagonals: &[DiagonalPredicate<Integer>],
 ) -> Result<Vec<Zone>, ZoneError> {
-    let root = crate::exec_fixture::Root::new();
-    zone.region_normalize(ceilings, diagonals, &root.ctx())
+    let fixture = FixtureContext::new();
+    zone.region_normalize(ceilings, diagonals, &fixture.exec())
 }
 
 fn region_covers(
@@ -100,8 +100,8 @@ fn region_covers(
     shape: TargetShape,
     step: &mut dyn FnMut() -> bool,
 ) -> Result<Coverage, ZoneError> {
-    let root = crate::exec_fixture::Root::new();
-    zone.region_covers(target, ceilings, diagonals, shape, step, &root.ctx())
+    let fixture = FixtureContext::new();
+    zone.region_covers(target, ceilings, diagonals, shape, step, &fixture.exec())
 }
 
 fn covered_by(
@@ -117,8 +117,8 @@ fn same_zone(left: &Zone, right: &Zone) -> bool {
     if left.dim() != right.dim() {
         return false;
     }
-    let root = crate::exec_fixture::Root::new();
-    let ctx = root.ctx();
+    let fixture = FixtureContext::new();
+    let ctx = fixture.exec();
     (0..left.dim())
         .all(|i| (0..left.dim()).all(|j| left.bound(i, j, &ctx) == right.bound(i, j, &ctx)))
 }
@@ -140,8 +140,8 @@ fn same_regions(left: &[Zone], right: &[Zone]) -> bool {
 }
 
 fn bound(zone: &Zone, i: usize, j: usize) -> Option<(i64, bool)> {
-    let root = crate::exec_fixture::Root::new();
-    let ctx = root.ctx();
+    let fixture = FixtureContext::new();
+    let ctx = fixture.exec();
     zone.bound(i, j, &ctx)
         .expect("in range")
         .map(|(c, strict)| {
@@ -177,8 +177,8 @@ impl Seeded {
     /// A zone over `dim - 1` clocks cut by up to four random bounds.
     fn zone(&mut self, dim: usize, max: i64) -> Zone {
         let mut zone = universe(dim);
-        let root = crate::exec_fixture::Root::new();
-        let ctx = root.ctx();
+        let fixture = FixtureContext::new();
+        let ctx = fixture.exec();
         for _ in 0..self.below(5) {
             let (i, j) = (self.index(dim), self.index(dim));
             let c = self.small(max) - self.small(max);
@@ -324,26 +324,14 @@ fn subtract_bounded_is_exact_beyond_machine_integers() {
     let big = exact_power_of_ten(40);
     let mut z = universe(2);
     let double = exact_add(&big, &big);
-    z.constrain(
-        1,
-        0,
-        &double,
-        false,
-        &crate::exec_fixture::Root::new().ctx(),
-    )
-    .expect("in range");
+    z.constrain(1, 0, &double, false, &FixtureContext::new().exec())
+        .expect("in range");
     let negative = exact_neg(&big);
-    z.constrain(
-        0,
-        1,
-        &negative,
-        false,
-        &crate::exec_fixture::Root::new().ctx(),
-    )
-    .expect("in range");
+    z.constrain(0, 1, &negative, false, &FixtureContext::new().exec())
+        .expect("in range");
     subtract(&mut z, 1, &big, &double).expect("valid");
-    let root = crate::exec_fixture::Root::new();
-    let ctx = root.ctx();
+    let fixture = FixtureContext::new();
+    let ctx = fixture.exec();
     assert_eq!(z.bound(1, 0, &ctx).expect("in range"), Some((big, false)));
     assert_eq!(
         z.bound(0, 1, &ctx).expect("in range"),
@@ -361,13 +349,7 @@ fn constrain_diagonal_is_constrain_over_two_real_clocks() {
     assert_eq!(bound(&z, 1, 0), Some((5, true)));
     let mut tight = zone(3, &[(2, 0, 2, false)]);
     tight
-        .constrain_diagonal(
-            1,
-            2,
-            &int(1),
-            false,
-            &crate::exec_fixture::Root::new().ctx(),
-        )
+        .constrain_diagonal(1, 2, &int(1), false, &FixtureContext::new().exec())
         .expect("diagonal");
     assert_eq!(bound(&tight, 1, 0), Some((3, false)));
     for (left, right, expected) in [
@@ -432,8 +414,8 @@ fn regions_keep_integer_part_zero_fraction_order_and_saturate() {
     assert!(same_regions(&far_regions, &saturated_regions));
 
     let mut ordered = universe(3);
-    let root = crate::exec_fixture::Root::new();
-    let ctx = root.ctx();
+    let fixture = FixtureContext::new();
+    let ctx = fixture.exec();
     ordered
         .constrain(1, 0, &int(1), true, &ctx)
         .expect("in range");
@@ -615,14 +597,14 @@ impl CoveredBy for Zone {
         ceilings: &[Integer],
         diagonals: &[DiagonalPredicate],
     ) -> Result<bool, ZoneError> {
-        let root = crate::exec_fixture::Root::new();
+        let fixture = FixtureContext::new();
         let outcome = self.region_covers(
             target,
             ceilings,
             diagonals,
             TargetShape::Arbitrary,
             &mut || true,
-            &root.ctx(),
+            &fixture.exec(),
         )?;
         assert_ne!(outcome, Coverage::Exhausted, "no limit was set");
         Ok(outcome == Coverage::Covered)
@@ -859,7 +841,7 @@ fn a_zone_admitting_a_negative_clock_is_refused() {
             Some((int(5), false)),
             Some((int(0), false)),
         ],
-        &crate::exec_fixture::Root::new().ctx(),
+        &FixtureContext::new().exec(),
     )
     .expect("a matrix");
     assert!(!negative.is_empty());
@@ -888,8 +870,8 @@ fn a_deep_run_of_diagonals_walks_on_a_small_stack() {
             })
             .collect::<Vec<_>>();
         let mut count = 0;
-        let root = crate::exec_fixture::Root::new();
-        let ctx = root.ctx();
+        let fixture = FixtureContext::new();
+        let ctx = fixture.exec();
         Zone::<Integer>::universe(3, &ctx)
             .unwrap()
             .walk_regions(
@@ -935,8 +917,8 @@ fn a_walk_over_many_clocks_runs_on_a_small_stack() {
     const THREAD_START_OVERHEAD: usize = 48 * 1024;
     on_stack(32 * 1024 + THREAD_START_OVERHEAD, || {
         let clocks = 120;
-        let root = crate::exec_fixture::Root::new();
-        let ctx = root.ctx();
+        let fixture = FixtureContext::new();
+        let ctx = fixture.exec();
         let flow = Zone::<Integer>::universe(clocks + 1, &ctx)
             .unwrap()
             .walk_regions(

@@ -603,13 +603,14 @@ pub(super) fn visit(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     fn graph() -> CheckerGraph {
         let key = |i| ProbabilityProductKey::from_canonical_bytes(vec![i]);
         let edge = |i, n, d| ProbabilityEdge {
             target: key(i),
-            probability: Rational::new(Integer::from(n), Integer::from(d)).unwrap(),
+            probability: fixture_rational(n, d),
         };
         CheckerGraph {
             initial_states: vec![key(0)],

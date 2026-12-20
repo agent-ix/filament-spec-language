@@ -314,15 +314,17 @@ fn check_priorities(task_set: &TaskSet) -> Result<(), TaskSetRefusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::Integer;
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     fn n(value: i64) -> Rational {
-        Rational::from_integer(Integer::from(value))
+        fixture_rational(value, 1)
     }
 
     fn id(name: &str) -> Identifier {
-        Identifier::new(name).expect("an identifier")
+        let fixture = FixtureContext::new();
+        Identifier::construct(name.to_owned(), fixture.bounds(), fixture.storage())
+            .expect("an identifier")
     }
 
     fn set_name() -> QualifiedName {
@@ -348,8 +350,11 @@ mod tests {
     #[trace("FR-246-AC-2")]
     #[test]
     fn an_empty_task_set_is_refused() {
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         assert!(matches!(
-            admit_task_set(set_name(), Vec::new()),
+            admit_task_set(set_name(), Vec::new(), &ctx)
+                .expect("the fixture task set fits the bounded route"),
             Err(TaskSetRefusal::Empty { .. })
         ));
     }
@@ -357,9 +362,12 @@ mod tests {
     #[trace("FR-246-AC-2")]
     #[test]
     fn a_duplicate_task_is_refused() {
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         let tasks = vec![task("a", 1, 4, Some(1)), task("a", 1, 6, Some(2))];
         assert!(matches!(
-            admit_task_set(set_name(), tasks),
+            admit_task_set(set_name(), tasks, &ctx)
+                .expect("the fixture task set fits the bounded route"),
             Err(TaskSetRefusal::DuplicateTask { .. })
         ));
     }
@@ -367,9 +375,12 @@ mod tests {
     #[trace("FR-246-AC-2")]
     #[test]
     fn a_non_positive_time_is_refused() {
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         let zero_period = vec![task("a", 1, 0, Some(1))];
         assert!(matches!(
-            admit_task_set(set_name(), zero_period),
+            admit_task_set(set_name(), zero_period, &ctx)
+                .expect("the fixture task set fits the bounded route"),
             Err(TaskSetRefusal::NotPositive {
                 member: TimeMember::Period,
                 ..
@@ -377,7 +388,8 @@ mod tests {
         ));
         let zero_wcet = vec![task("a", 0, 4, Some(1))];
         assert!(matches!(
-            admit_task_set(set_name(), zero_wcet),
+            admit_task_set(set_name(), zero_wcet, &ctx)
+                .expect("the fixture task set fits the bounded route"),
             Err(TaskSetRefusal::NotPositive {
                 member: TimeMember::Wcet,
                 ..
@@ -388,22 +400,30 @@ mod tests {
     #[trace("FR-246-AC-2")]
     #[test]
     fn a_fixed_priority_claim_needs_distinct_stated_priorities() {
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         let missing = admit_task_set(
             set_name(),
             vec![task("a", 1, 4, Some(1)), task("b", 1, 6, None)],
+            &ctx,
         )
+        .expect("the fixture task set fits the bounded route")
         .expect("the set itself is admitted");
         assert!(matches!(
-            admit_schedule_subject(missing, FIXED),
+            admit_schedule_subject(missing, FIXED, &ctx)
+                .expect("the fixture schedule fits the bounded route"),
             Err(TaskSetRefusal::MissingPriority { .. })
         ));
         let clash = admit_task_set(
             set_name(),
             vec![task("a", 1, 4, Some(1)), task("b", 1, 6, Some(1))],
+            &ctx,
         )
+        .expect("the fixture task set fits the bounded route")
         .expect("the set itself is admitted");
         assert!(matches!(
-            admit_schedule_subject(clash, FIXED),
+            admit_schedule_subject(clash, FIXED, &ctx)
+                .expect("the fixture schedule fits the bounded route"),
             Err(TaskSetRefusal::PriorityClash { priority: 1, .. })
         ));
     }
@@ -411,7 +431,10 @@ mod tests {
     #[trace("FR-246-AC-2")]
     #[test]
     fn a_response_claim_names_a_task_of_the_set() {
-        let set = admit_task_set(set_name(), vec![task("a", 1, 4, Some(1))])
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
+        let set = admit_task_set(set_name(), vec![task("a", 1, 4, Some(1))], &ctx)
+            .expect("the fixture task set fits the bounded route")
             .expect("an admitted task set");
         assert!(matches!(
             admit_schedule_subject(
@@ -419,17 +442,20 @@ mod tests {
                 ClosedFormScheduleClaim::Response {
                     task: id("ghost"),
                     bound: n(4),
-                }
+                },
+                &ctx,
             ),
-            Err(TaskSetRefusal::UnknownTask { .. })
+            Ok(Err(TaskSetRefusal::UnknownTask { .. }))
         ));
         assert!(admit_schedule_subject(
             set,
             ClosedFormScheduleClaim::Response {
                 task: id("a"),
                 bound: n(4),
-            }
+            },
+            &ctx,
         )
+        .expect("the fixture schedule fits the bounded route")
         .is_ok());
     }
 }

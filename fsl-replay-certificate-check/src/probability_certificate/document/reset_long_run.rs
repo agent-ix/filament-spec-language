@@ -3721,6 +3721,7 @@ fn admit_key_pending(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     mod key_decode;
@@ -3751,19 +3752,25 @@ mod tests {
         super::super::tests::limits()
     }
     fn whole(value: u64) -> Rational {
-        crate::exec_fixture::fixture_rational(i64::try_from(value).unwrap(), 1)
+        fixture_rational(i64::try_from(value).unwrap(), 1)
     }
     fn state(index: usize) -> ProbabilityProductKey {
         let mut discrete: Value =
             serde_json::from_slice(super::super::tests::model_bytes(0)).unwrap();
         discrete["semantic"]["entries"][0]["value"]["entries"][0]["key"]["identity"] =
             Value::String(format!("s{index}"));
+        let fixture = FixtureContext::new();
         crate::RegionKey {
             binding: None,
             discrete,
             unit: serde_json::json!([
                 "declared",
-                fsl_foundation::node_wire::node_key_to_json(&crate::fixture_node(2)).unwrap()
+                fsl_foundation::node_wire::node_key_to_json(
+                    &crate::fixture_node(2),
+                    fixture.bounds(),
+                    fixture.storage(),
+                )
+                .unwrap()
             ]),
             scale: 1,
             clocks: Vec::new(),
@@ -3786,7 +3793,7 @@ mod tests {
         .unwrap()
     }
     fn ratio_of(numerator: i64, denominator: i64) -> Rational {
-        crate::exec_fixture::fixture_rational(numerator, denominator)
+        fixture_rational(numerator, denominator)
     }
 
     // Two deterministic phases, true for three units and false for one.
@@ -3858,12 +3865,12 @@ mod tests {
                     .keys()
                     .map(|key| ExactProbabilityValue {
                         state: key.clone(),
-                        value: crate::exec_fixture::copy_rational(&ratio),
+                        value: ratio.fixture_copy(),
                     })
                     .collect(),
                 components: vec![LongRunProbabilityComponent {
                     zero_weight: None,
-                    value: crate::exec_fixture::copy_rational(&ratio),
+                    value: ratio.fixture_copy(),
                     gain: ratio,
                     bias,
                     policy: Some(policy),
@@ -3897,8 +3904,8 @@ mod tests {
         let (mut document, _) = two_phase();
         let component = &mut document.certificate.components[0];
         component.zero_weight = Some(super::super::LongRunClassPair {
-            value: crate::exec_fixture::copy_rational(&component.value),
-            gain: crate::exec_fixture::fixture_rational(0, 1),
+            value: component.value.fixture_copy(),
+            gain: fixture_rational(0, 1),
             bias: component.bias.clone(),
             policy: component.policy.clone().unwrap(),
         });
@@ -3969,8 +3976,17 @@ mod tests {
     #[test]
     fn endpoint_control_and_epsilon_anchor_decode_through_shared_action_bodies() {
         let (mut document, _) = two_phase();
+        let check_limits = limits();
+        let cancel = Cancel::new();
+        let meter = check_for(&check_limits, &cancel);
         let ProductAction::Identity(identity) =
-            ProductAction::parse(br#"["identity",[{"op":"A"},{"o":"1"},[]]]"#).unwrap()
+            ProductAction::parse(
+                br#"["identity",[{"op":"A"},{"o":"1"},[]]]"#,
+                meter.bounds(),
+                meter.storage(),
+            )
+            .unwrap()
+            .unwrap()
         else {
             panic!("the shared action parser must return the identity");
         };
@@ -3991,7 +4007,7 @@ mod tests {
         let endpoint =
             ProbabilityProductKey::from_canonical_bytes(canonical(&raw, limits().bytes).unwrap());
         assert_eq!(
-            decode_key(&key_text(&endpoint), limits()).unwrap(),
+            decode_key(&key_text(&endpoint), check_limits, meter).unwrap(),
             endpoint
         );
         raw[2] = serde_json::json!(["foreign-instance"]);
@@ -3999,7 +4015,7 @@ mod tests {
         let foreign =
             ProbabilityProductKey::from_canonical_bytes(canonical(&raw, limits().bytes).unwrap());
         assert!(matches!(
-            decode_key(&key_text(&foreign), limits()),
+            decode_key(&key_text(&foreign), check_limits, meter),
             Err(ProbabilityDocumentError::MalformedMember("values"))
         ));
         document.realization = ResetLongRunRealization::Epsilon(vec![ResetLongRunAnchor {
@@ -4272,7 +4288,13 @@ mod tests {
             ))
         };
         let cancel = Cancel::new();
-        let error = worker_failure(ProbabilityAdmissionFailure::Admission(failure()), &cancel);
+        let limits = limits();
+        let meter = check_for(&limits, &cancel);
+        let error = worker_failure(
+            ProbabilityAdmissionFailure::Admission(failure()),
+            &cancel,
+            meter,
+        );
         let ProbabilityDocumentError::Subject(actual) = &error else {
             panic!("the original subject failure must be retained");
         };
@@ -4291,18 +4313,21 @@ mod tests {
         assert!(matches!(
             worker_failure(
                 ProbabilityAdmissionFailure::Evaluation(record.clone()),
-                &cancel
+                &cancel,
+                meter,
             ),
             ProbabilityDocumentError::Stopped(actual)
                 if actual.setting == record.setting && actual.bound == record.bound
         ));
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
+            let meter = check_for(&limits, &cancel);
             cancel.cancel(cause);
             assert!(matches!(
                 worker_failure(
                     ProbabilityAdmissionFailure::Admission(failure()),
-                    &cancel
+                    &cancel,
+                    meter,
                 ),
                 ProbabilityDocumentError::Cancelled(actual) if actual == cause
             ));
@@ -4380,6 +4405,10 @@ mod tests {
         use fsl_eval::simulation::model::{ClauseOutcome, ModelFinding};
         use fsl_eval::temporal::UndefinedCause;
 
+        let cancel = Cancel::new();
+        let check_limits = limits();
+        let meter = check_for(&check_limits, &cancel);
+
         for (evaluation, cause) in [
             (
                 ClauseOutcome::KernelUndefined(filament_exact::Undefined::DivisionByZero),
@@ -4398,7 +4427,7 @@ mod tests {
                 evaluation: std::sync::Arc::new(evaluation),
             };
             assert!(matches!(
-                timed_stop(TimedStop::Undefined(Box::new(finding))),
+                timed_stop(TimedStop::Undefined(Box::new(finding)), meter),
                 ProbabilityDocumentError::UndefinedPredicate(actual) if actual == cause
             ));
         }

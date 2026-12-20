@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
 use crate::{ExactProbabilityValue, ProbabilityDocumentLimit};
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    crate::exec_fixture::fixture_rational(numerator, denominator)
+    fixture_rational(numerator, denominator)
 }
 
 fn at(p: bool) -> Observed {
@@ -41,7 +42,12 @@ fn wait_window(query: &WindowQuery, window: &Window, units: u64) -> Window {
 fn fire_window(query: &WindowQuery, window: &Window, reward: i64, observed: Observed) -> Window {
     with_check(|check| {
         query
-            .fire(window, &super::int(check, reward).expect("fixture integer fits"), observed, check)
+            .fire(
+                window,
+                &super::int(check, reward).expect("fixture integer fits"),
+                observed,
+                check,
+            )
             .expect("window fires")
     })
 }
@@ -183,7 +189,8 @@ fn delay_fraction_distinguishes_time_lock_from_quiescence_and_zero_window() {
         );
         let zero = delay_fraction(0, 1);
         assert_eq!(
-            zero.payoff_with(&start_window(&zero, at(true)), work).unwrap(),
+            zero.payoff_with(&start_window(&zero, at(true)), work)
+                .unwrap(),
             Some(Payoff::Undefined)
         );
     });
@@ -236,7 +243,7 @@ fn delay_fraction_authenticates_original_clock_free_given_source() {
     let clock = claims.iter().find(|claim| claim.name() == "Clock").unwrap();
     assert!(fsl_semantics::check::claim_reads_clock(clock));
     assert!(matches!(
-        window_claim(&system, clock, 1, limits, &cancel, &mut storage, &with_check(|check| check)),
+        with_check(|check| window_claim(&system, clock, 1, limits, &cancel, &mut storage, check)),
         Err(ProbabilityDocumentError::Unsupported)
     ));
     let huge = claims.iter().find(|claim| claim.name() == "Huge").unwrap();
@@ -244,7 +251,17 @@ fn delay_fraction_authenticates_original_clock_free_given_source() {
     assert!(horizon.numerator().magnitude_bits() > 128);
     let mut oversize_storage = 0;
     assert!(matches!(
-        window_claim(&system, huge, 1, limits, &cancel, &mut oversize_storage, &with_check(|check| check)),
+        with_check(|check| {
+            window_claim(
+                &system,
+                huge,
+                1,
+                limits,
+                &cancel,
+                &mut oversize_storage,
+                check,
+            )
+        }),
         Err(ProbabilityDocumentError::Unsupported)
     ));
     assert_eq!(
@@ -253,39 +270,67 @@ fn delay_fraction_authenticates_original_clock_free_given_source() {
     );
     let data = claims.iter().find(|claim| claim.name() == "Data").unwrap();
     assert!(!fsl_semantics::check::claim_reads_clock(data));
-    let admitted = window_claim(&system, data, 1, limits, &cancel, &mut storage, &with_check(|check| check))
-        .unwrap()
-        .unwrap();
-    let timed = TimedSystem::for_subject(&system, data.subject()).unwrap();
+    let admitted =
+        with_check(|check| window_claim(&system, data, 1, limits, &cancel, &mut storage, check))
+            .unwrap()
+            .unwrap();
+    let fixture = FixtureContext::new();
+    let mut eval = fsl_eval::context::EvalContext::route_root(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+        fsl_eval::context::StorageSettings {
+            builder: "fixture.builder",
+            pending: "fixture.pending",
+        },
+    );
+    let timed = TimedSystem::for_subject(&system, data.subject(), &eval).unwrap();
     let initial = timed
-        .initial()
+        .initial(&eval)
         .expect("the timed initial states construct")
         .remove(0);
-    let delayed = timed.delay(&initial, &int(2)).unwrap().unwrap();
+    let delayed = timed.delay(&initial, &int(2), &mut eval).unwrap().unwrap();
     let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
-    let initial_key = system.state_key(initial.discrete(), identity).unwrap().0;
-    let delayed_key = system.state_key(delayed.discrete(), identity).unwrap().0;
+    let initial_key = system
+        .state_key(initial.discrete(), identity, &mut eval)
+        .unwrap()
+        .0;
+    let delayed_key = system
+        .state_key(delayed.discrete(), identity, &mut eval)
+        .unwrap()
+        .0;
     assert_eq!(initial_key, delayed_key);
-    let binding = claim_binding(&system, data).unwrap().unwrap().reference;
-    let before = admitted
-        .watch
-        .read(&system, Some(&binding), initial.discrete(), &cancel)
-        .unwrap();
-    let after = admitted
-        .watch
-        .read(&system, Some(&binding), delayed.discrete(), &cancel)
-        .unwrap();
+    let binding = with_check(|check| {
+        claim_binding(&system, data, check.bounds(), check.storage())
+            .unwrap()
+            .unwrap()
+            .reference
+    });
+    let before = with_check(|check| {
+        admitted
+            .watch
+            .read(&system, Some(&binding), initial.discrete(), check)
+            .unwrap()
+    });
+    let after = with_check(|check| {
+        admitted
+            .watch
+            .read(&system, Some(&binding), delayed.discrete(), check)
+            .unwrap()
+    });
     assert_eq!(before, after);
-    let steps = timed.guarded_steps(delayed.discrete()).unwrap();
+    let steps = timed.guarded_steps(delayed.discrete(), &mut eval).unwrap();
     assert!(!steps.is_empty());
     for step in steps {
         let post = step.post();
-        assert_eq!(system.state_key(post, identity).unwrap().0, delayed_key);
         assert_eq!(
-            admitted
+            system.state_key(post, identity, &mut eval).unwrap().0,
+            delayed_key
+        );
+        assert_eq!(
+            with_check(|check| admitted
                 .watch
-                .read(&system, Some(&binding), post, &cancel)
-                .unwrap(),
+                .read(&system, Some(&binding), post, check)
+                .unwrap()),
             before
         );
     }
@@ -320,10 +365,12 @@ fn accumulate(horizon: u64, c: i64) -> WindowQuery {
 }
 
 fn paid(query: &WindowQuery, window: &Window) -> Rational {
-    with_check(|check| match query.payoff(window, check).expect("window payoff")) {
-        Some(Payoff::Value(value)) => value,
-        other => panic!("expected a decided value, got {other:?}"),
-    }
+    with_check(
+        |check| match query.payoff(window, check).expect("window payoff") {
+            Some(Payoff::Value(value)) => value,
+            other => panic!("expected a decided value, got {other:?}"),
+        },
+    )
 }
 
 /// TC-709's `Send`: `send` at 2 ms (cost 1, `phase` 0 to 1), `reply`
@@ -457,9 +504,21 @@ fn checker_counts_steps_and_cost_from_a_to_b() {
         ab(false, false),
     ];
     let window = run(&steps(5, 9), b_third[0], &events(b_third));
-    assert_eq!(window.monitor, Monitor::Reached(Some(int(2))));
+    assert_eq!(
+        window.monitor,
+        Monitor::Reached(Some(with_check(|check| {
+            filament_exact::StorageBox::admitted(int(2), check.bounds(), check.storage())
+                .expect("fixture value is admitted")
+        })))
+    );
     let window = run(&accumulate(5, 9), b_third[0], &events(b_third));
-    assert_eq!(window.monitor, Monitor::Reached(Some(int(4))));
+    assert_eq!(
+        window.monitor,
+        Monitor::Reached(Some(with_check(|check| {
+            filament_exact::StorageBox::admitted(int(4), check.bounds(), check.storage())
+                .expect("fixture value is admitted")
+        })))
+    );
     let b_fourth = [
         ab(true, false),
         ab(false, false),
@@ -577,11 +636,20 @@ fn checker_reads_the_zeno_retry_as_a_time_lock() {
     events.extend([Event::Fire(0, read(1)); 3]);
     let early = fraction(5, true);
     let window = run(&early, read(0), &events);
-    assert_eq!(early.payoff(&window), None);
-    assert_eq!(early.locked(&window), Payoff::Value(int(0)));
+    assert_eq!(
+        with_check(|check| early.payoff(&window, check).unwrap()),
+        None
+    );
+    assert_eq!(
+        with_check(|check| early.locked(&window, check).unwrap()),
+        Payoff::Value(int(0))
+    );
     let done = fraction(1, true);
     let window = run(&done, read(0), &events);
-    assert_eq!(done.locked(&window), Payoff::Value(int(1)));
+    assert_eq!(
+        with_check(|check| done.locked(&window, check).unwrap()),
+        Payoff::Value(int(1))
+    );
 
     let query = steps(5, 2);
     let read = |phase: u8| ab(phase == 0, phase == 2);
@@ -592,7 +660,10 @@ fn checker_reads_the_zeno_retry_as_a_time_lock() {
         seen.push(window.clone());
     }
     assert_eq!(seen[2], seen[3]);
-    assert_eq!(query.locked(&window), Payoff::Value(int(0)));
+    assert_eq!(
+        with_check(|check| query.locked(&window, check).unwrap()),
+        Payoff::Value(int(0))
+    );
 }
 
 /// FR-204-AC-28's tie at 2 ms: `reply` first (`k = 0`) or `retry` then
@@ -631,7 +702,10 @@ fn checker_leaves_a_zero_weight_window_undefined() {
     let events = [Event::Wait(2), Event::Fire(0, at(false))];
     let weighted = fraction(1, true);
     let window = run(&weighted, at(true), &events);
-    assert_eq!(weighted.payoff(&window), Some(Payoff::Undefined));
+    assert_eq!(
+        with_check(|check| weighted.payoff(&window, check).unwrap()),
+        Some(Payoff::Undefined)
+    );
     let unweighted = fraction(1, false);
     assert_eq!(
         paid(&unweighted, &run(&unweighted, at(true), &events)),
@@ -652,7 +726,10 @@ fn checker_collects_until_the_last_position_is_left() {
         &[Event::Wait(2), Event::Fire(1, at(true)), Event::Wait(10)],
     );
     assert_eq!(open.w, 6);
-    assert_eq!(query.payoff(&open), None);
+    assert_eq!(
+        with_check(|check| query.payoff(&open, check).unwrap()),
+        None
+    );
     let closed = fire_window(&query, &open, 3, at(false));
     assert!(matches!(closed.monitor, Monitor::Closed { .. }));
     assert_eq!(paid(&query, &closed), ratio(3, 4));
@@ -673,9 +750,15 @@ fn checker_closes_only_an_unweighted_fraction_on_a_delay_past_the_window() {
     let weighted = fraction(5, true);
     let open = run(&weighted, at(true), &[Event::Wait(6)]);
     assert_eq!(open.w, 6);
-    assert_eq!(weighted.payoff(&open), None);
     assert_eq!(
-        paid(&weighted, &weighted.fire(&open, &int(2), at(false))),
+        with_check(|check| weighted.payoff(&open, check).unwrap()),
+        None
+    );
+    assert_eq!(
+        paid(
+            &weighted,
+            &with_check(|check| weighted.fire(&open, &int(2), at(false), check).unwrap()),
+        ),
         int(1)
     );
 }
@@ -699,7 +782,10 @@ fn checker_pays_a_compared_fraction() {
         at(true),
         &[Event::Wait(2), Event::Fire(1, at(false))],
     );
-    assert_eq!(query.locked(&early), Payoff::Value(int(1)));
+    assert_eq!(
+        with_check(|check| query.locked(&early, check).unwrap()),
+        Payoff::Value(int(1))
+    );
 }
 
 /// FR-921-AC-5 by hand for B-10's locked-window entries: a waiting
@@ -715,18 +801,33 @@ fn checker_reads_each_locked_window_entry_as_stated_by_hand() {
         kind: WindowKind::Steps(MeasureComparison::Ge, int(5)),
     };
     let waiting = start_window(&at_most, ab(false, false));
-    assert_eq!(at_most.locked(&waiting), Payoff::Value(int(0)));
-    assert_eq!(at_least.locked(&waiting), Payoff::Value(int(0)));
+    assert_eq!(
+        with_check(|check| at_most.locked(&waiting, check).unwrap()),
+        Payoff::Value(int(0))
+    );
+    assert_eq!(
+        with_check(|check| at_least.locked(&waiting, check).unwrap()),
+        Payoff::Value(int(0))
+    );
     let counting = start_window(&at_most, ab(true, false));
-    assert_eq!(at_most.locked(&counting), Payoff::Value(int(0)));
-    assert_eq!(at_least.locked(&counting), Payoff::Value(int(1)));
+    assert_eq!(
+        with_check(|check| at_most.locked(&counting, check).unwrap()),
+        Payoff::Value(int(0))
+    );
+    assert_eq!(
+        with_check(|check| at_least.locked(&counting, check).unwrap()),
+        Payoff::Value(int(1))
+    );
     let weighted = fraction(5, true);
     let collecting = run(
         &weighted,
         at(true),
         &[Event::Wait(2), Event::Fire(1, at(true))],
     );
-    assert_eq!(weighted.locked(&collecting), Payoff::Value(int(0)));
+    assert_eq!(
+        with_check(|check| weighted.locked(&collecting, check).unwrap()),
+        Payoff::Value(int(0))
+    );
 }
 
 /// The clock caps at `H + 1` and is frozen once the measure is decided.
@@ -823,7 +924,7 @@ fn reset_checker_verifies_shared_choice_extrema_and_proper_ranks() {
         let value_rows = vec![
             ExactProbabilityValue {
                 state: initial.clone(),
-                value: value.clone(),
+                value: value.fixture_copy(),
             },
             ExactProbabilityValue {
                 state: zero_root.clone(),
@@ -913,7 +1014,7 @@ fn reset_checker_rejects_each_forged_reset_part() {
         let mut value_rows = vec![
             ExactProbabilityValue {
                 state: initial.clone(),
-                value: initial_value.clone(),
+                value: initial_value.fixture_copy(),
             },
             ExactProbabilityValue {
                 state: zero_root.clone(),
@@ -1073,13 +1174,13 @@ fn checker_lock_pre_pass_needs_a_derived_value() {
     };
     let mut terminals = BTreeMap::new();
     assert!(matches!(
-        lock_closed_zero_time_classes(
+        with_check(|check| lock_closed_zero_time_classes(
             &mut graph(),
             &watch,
             &mut terminals,
             &Cancel::new(),
-            &mut GraphWork::default(),
-        ),
+            &mut GraphWork::unmetered(check),
+        )),
         Err(ProbabilityDocumentError::Unsupported)
     ));
     watch
@@ -1087,13 +1188,15 @@ fn checker_lock_pre_pass_needs_a_derived_value() {
         .borrow_mut()
         .insert(locked.clone(), Payoff::Value(int(0)));
     let mut rebuilt = graph();
-    lock_closed_zero_time_classes(
-        &mut rebuilt,
-        &watch,
-        &mut terminals,
-        &Cancel::new(),
-        &mut GraphWork::default(),
-    )
+    with_check(|check| {
+        lock_closed_zero_time_classes(
+            &mut rebuilt,
+            &watch,
+            &mut terminals,
+            &Cancel::new(),
+            &mut GraphWork::unmetered(check),
+        )
+    })
     .expect("the lock is valued");
     assert_eq!(rebuilt.states[&locked].terminal, Some(false));
     assert!(rebuilt.states[&locked].choices.is_empty());

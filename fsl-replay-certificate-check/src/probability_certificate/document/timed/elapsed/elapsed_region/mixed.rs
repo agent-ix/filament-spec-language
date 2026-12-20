@@ -1546,6 +1546,7 @@ pub(super) fn replay_paths(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     #[test]
@@ -1604,9 +1605,16 @@ mod tests {
             .iter()
             .find(|claim| claim.name() == "Labels")
             .expect("the checked quantile");
-        let timed = TimedSystem::new(&system, &claim.subject().alias).expect("timed model");
         let cancel = Cancel::new();
         let limits = ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
+        let model_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let model_check = ProbabilityCheck::start(&model_bounds);
+        let timed = TimedSystem::new(
+            &system,
+            &claim.subject().alias,
+            &model_check.ctx(),
+        )
+        .expect("timed model");
         let scale =
             certificate_scale(&system, &timed, claim, TimedProbabilityRoute::Region).expect("LCD");
         let delays = super::super::super::super::admission::delays_of(&system, claim)
@@ -1702,11 +1710,17 @@ mod tests {
             .iter()
             .find(|claim| claim.name() == "Rows")
             .expect("the checked quantile");
-        let timed =
-            TimedSystem::new(&system, &claim.subject().alias).expect("the timed hand model");
         let cancel = Cancel::new();
         let limits = ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
         let route = TimedProbabilityRoute::Region;
+        let model_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let model_check = ProbabilityCheck::start(&model_bounds);
+        let timed = TimedSystem::new(
+            &system,
+            &claim.subject().alias,
+            &model_check.ctx(),
+        )
+        .expect("the timed hand model");
         let scale = certificate_scale(&system, &timed, claim, route).expect("exact LCD");
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
@@ -1724,8 +1738,7 @@ mod tests {
             &mut storage,
         )
         .expect("the independent checker context");
-        let ratio =
-            |n: i64, d: i64| Rational::new(n.into(), d.into()).expect("positive denominator");
+        let ratio = |n: i64, d: i64| fixture_rational(n, d);
         let key = |name: &str| {
             ProbabilityProductKey::from_canonical_bytes(
                 canonical_json(&json!(name)).expect("canonical public test key"),
@@ -1743,11 +1756,13 @@ mod tests {
                     given + 1,
                 );
                 rows.push(Action {
-                    name: ProductAction::parse(body.as_bytes()).expect("one canonical class row"),
+                    name: ProductAction::parse(body.as_bytes(), meter.bounds(), meter.storage())
+                        .expect("the action fits the bounded route")
+                        .expect("one canonical class row"),
                     aliases: Vec::new(),
                     edges: vec![
-                        (1, mass.mul(win)),
-                        (2, mass.mul(&meter.integer(1)?.sub(win))),
+                        (1, fixture_mul(mass, win)),
+                        (2, fixture_mul(mass, &fixture_sub(&fixture_rational(1, 1), win))),
                     ],
                     tick: false,
                     positive_targets: BTreeSet::new(),
@@ -1755,22 +1770,27 @@ mod tests {
             }
         }
         let public = Network {
-            positions: vec![source.positions[0].clone(); 3],
+            positions: vec![
+                ctx.position_copy(&source.positions[0]).expect("bounded position copy"),
+                ctx.position_copy(&source.positions[0]).expect("bounded position copy"),
+                ctx.position_copy(&source.positions[0]).expect("bounded position copy"),
+            ],
             initials: vec![2, 0],
             initial_states: vec![source.initial_states[0].clone(); 2],
             keys: vec![key("root"), key("win"), key("lose")],
             actions: vec![rows, Vec::new(), Vec::new()],
             rewards: vec![
                 None,
-                Some((meter.integer(1)?, true)),
-                Some((meter.integer(0)?, false)),
+                Some((fixture_rational(1, 1), true)),
+                Some((fixture_rational(0, 1), false)),
             ],
         };
         // Exactly the public graph plus one node per given group fits. A
         // complete-function construction cannot hide behind a generous cap.
         ctx.limits.states = 6;
-        let evaluated = evaluation(&mut ctx, &public).expect("three normalized private rows fit");
-        let graph = evaluated.as_ref();
+        let graph = evaluation(&mut ctx, &public)
+            .expect("three normalized private rows fit")
+            .expect("free delay rows produce private groups");
         assert_eq!(public.actions[0].len(), 9);
         assert_eq!(graph.positions.len(), 6);
         assert_eq!(graph.initials, public.initials);
@@ -1785,9 +1805,9 @@ mod tests {
         assert_eq!(
             graph.actions[0][0].edges,
             vec![
-                (3, masses[0].clone()),
-                (4, masses[1].clone()),
-                (5, masses[2].clone())
+                (3, masses[0].fixture_copy()),
+                (4, masses[1].fixture_copy()),
+                (5, masses[2].fixture_copy())
             ]
         );
         for (group, choices) in graph.actions[3..].iter().enumerate() {
@@ -1796,18 +1816,21 @@ mod tests {
             for (choice, win) in choices.iter().zip(&conditional) {
                 assert_eq!(
                     choice.edges,
-                    vec![(1, win.clone()), (2, meter.integer(1)?.sub(win))]
+                    vec![
+                        (1, win.fixture_copy()),
+                        (2, fixture_sub(&fixture_rational(1, 1), win)),
+                    ]
                 );
                 assert_eq!(
                     choice
                         .edges
                         .iter()
-                        .fold(meter.integer(0)?, |sum, (_, mass)| sum.add(mass)),
-                    meter.integer(1)?
+                        .fold(fixture_rational(0, 1), |sum, (_, mass)| fixture_add(&sum, mass)),
+                    fixture_rational(1, 1)
                 );
             }
         }
         assert_eq!(&graph.keys[..3], public.keys.as_slice());
-        assert_eq!(public_states(graph), BTreeSet::from([0, 1, 2]));
+        assert_eq!(public_states(&graph), BTreeSet::from([0, 1, 2]));
     }
 }
