@@ -27,7 +27,7 @@
 
 #[doc(hidden)]
 pub mod item;
-pub use item::{Fail, ItemExec, Q};
+pub use item::{Fail, ItemBounds, ItemExec, Q, Rewards, Sid, Values};
 mod build;
 mod class_rows;
 pub use class_rows::target as race_class_target;
@@ -297,7 +297,7 @@ pub use finite_horizon::{
 #[cfg(feature = "test-support")]
 pub fn build_reset_process_for_test(
     prefix: &ProbProduct,
-    active: &[(ProbStateId, Rational)],
+    active: &[(ProbStateId, Q)],
 ) -> Result<Option<ResetProcess>, FhError> {
     build_reset_process(prefix, active)
 }
@@ -306,11 +306,11 @@ pub fn build_reset_process_for_test(
 #[cfg(feature = "test-support")]
 pub fn decide_reset_process_for_test(
     product: &ProbProduct,
-    terminal: &[Option<Rational>],
+    terminal: &[Option<Q>],
     objective: UnboundedObjective,
     limits: &ExactProbLimits,
     cancel: &filament_exact::Cancel,
-) -> Result<(Vec<Rational>, Vec<Option<usize>>), UnboundedError> {
+) -> Result<(Vec<Q>, Vec<Option<usize>>), UnboundedError> {
     decide_reset_process(product, terminal, objective, limits, cancel)
 }
 pub use fsl_replay_base::product_action::{ClassDelta, FreeDelay, FreeDelayRow};
@@ -409,7 +409,7 @@ pub fn window_run(
 }
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{CancelCause, Rational, Value};
+use filament_exact::{CancelCause, Rational, StorageBox};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::AutomatonError;
@@ -456,10 +456,10 @@ pub use fsl_eval::probabilistic::{
 #[derive(Clone, Debug)]
 pub struct Pending {
     /// The scheduled identity.
-    pub identity: ScheduledIdentity,
+    pub identity: Sid,
     /// The drawn random values, in declared order; empty for an operation
     /// with no random parameter.
-    pub random: Vec<Value>,
+    pub random: Values,
     /// The transition's canonical bytes, which identify the pair.
     identity_bytes: Vec<u8>,
 }
@@ -665,6 +665,92 @@ fn cycle_identity_field(identity: &mut String, bytes: &[u8]) {
     identity.push(';');
 }
 
+/// A total order over accumulators for use as a map key. It is structural: two
+/// rationals order by numerator, then denominator, which is consistent with
+/// equality because rationals are held reduced. It is not the numeric order.
+fn accumulator_order(left: Option<&Accumulator>, right: Option<&Accumulator>) -> Ordering {
+    fn rank(accumulator: &Accumulator) -> u8 {
+        match accumulator {
+            Accumulator::Steps { .. } => 0,
+            Accumulator::Reward { .. } => 1,
+            Accumulator::CountFraction { .. } => 2,
+            Accumulator::WeightedFraction { .. } => 3,
+        }
+    }
+    fn rational_order(left: &Rational, right: &Rational) -> Ordering {
+        left.numerator()
+            .cmp(right.numerator())
+            .then_with(|| left.denominator().cmp(right.denominator()))
+    }
+    fn amount_order(left: &Amount, right: &Amount) -> Ordering {
+        match (left, right) {
+            (Amount::Exact(left), Amount::Exact(right)) => rational_order(left, right),
+            (Amount::Exact(_), _) => Ordering::Less,
+            (_, Amount::Exact(_)) => Ordering::Greater,
+            (Amount::AboveBound, Amount::AboveBound) | (Amount::Censored, Amount::Censored) => {
+                Ordering::Equal
+            }
+            (Amount::AboveBound, Amount::Censored) => Ordering::Less,
+            (Amount::Censored, Amount::AboveBound) => Ordering::Greater,
+        }
+    }
+    match (left, right) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Less,
+        (Some(_), None) => Ordering::Greater,
+        (Some(left), Some(right)) => rank(left).cmp(&rank(right)).then_with(|| {
+            match (left, right) {
+                (
+                    Accumulator::Steps {
+                        activated: left_activated,
+                        amount: left_amount,
+                    },
+                    Accumulator::Steps {
+                        activated: right_activated,
+                        amount: right_amount,
+                    },
+                )
+                | (
+                    Accumulator::Reward {
+                        activated: left_activated,
+                        amount: left_amount,
+                    },
+                    Accumulator::Reward {
+                        activated: right_activated,
+                        amount: right_amount,
+                    },
+                ) => left_activated
+                    .cmp(right_activated)
+                    .then_with(|| amount_order(left_amount, right_amount)),
+                (
+                    Accumulator::CountFraction {
+                        true_count: left_true,
+                        position_count: left_position,
+                    },
+                    Accumulator::CountFraction {
+                        true_count: right_true,
+                        position_count: right_position,
+                    },
+                ) => left_true
+                    .cmp(right_true)
+                    .then_with(|| left_position.cmp(right_position)),
+                (
+                    Accumulator::WeightedFraction {
+                        true_sum: left_true,
+                        total_sum: left_total,
+                    },
+                    Accumulator::WeightedFraction {
+                        true_sum: right_true,
+                        total_sum: right_total,
+                    },
+                ) => rational_order(left_true, right_true)
+                    .then_with(|| rational_order(left_total, right_total)),
+                _ => Ordering::Equal,
+            }
+        }),
+    }
+}
+
 impl PartialEq for ProbKey {
     fn eq(&self, other: &Self) -> bool {
         self.cmp(other) == Ordering::Equal
@@ -687,7 +773,7 @@ impl Ord for ProbKey {
             .then_with(|| self.activation_binding.cmp(&other.activation_binding))
             .then_with(|| self.model.cmp(&other.model))
             .then_with(|| self.monitor.cmp(&other.monitor))
-            .then_with(|| self.accumulator.cmp(&other.accumulator))
+            .then_with(|| accumulator_order(self.accumulator.as_ref(), other.accumulator.as_ref()))
             .then_with(|| self.pending.cmp(&other.pending))
     }
 }
@@ -700,7 +786,7 @@ pub enum ProductAction {
     Reset,
     /// A scheduled identity (FR-187): the operation, its receiver and its
     /// non-random arguments.
-    Identity(ScheduledIdentity),
+    Identity(Sid),
     /// The resolution of a draw with several post-states: the complete
     /// target key (SCH-2).
     PostState(Box<ProbKey>),
@@ -727,7 +813,7 @@ pub enum ProductAction {
     /// `action` names the identity taken.
     WorkloadResolve {
         /// The first identity the workload may resolve to.
-        identity: ScheduledIdentity,
+        identity: Sid,
         /// The digital units of delay before the resolution.
         delay: u64,
     },
@@ -741,7 +827,7 @@ pub enum ProductAction {
     /// action is one row choice per row (FR-196). The evaluators decide such a
     /// state by FR-204's row-factored operator, and
     /// [`free_delays_choice`] reads back the whole action a policy takes.
-    FreeDelays(Vec<FreeDelayRow>),
+    FreeDelays(StorageBox<Vec<FreeDelayRow>>),
 }
 
 /// One product edge, with its exact probability.
@@ -753,24 +839,24 @@ pub struct ProbEdge {
     pub choice: ProductAction,
     /// The edge's operation projection: the scheduled identity, none for a
     /// resolution or a stutter.
-    pub action: Option<ScheduledIdentity>,
+    pub action: Option<Sid>,
     /// The drawn random values, in declared order. Over every scheduler,
     /// draws of one action that reach the same post-state with the same
     /// rewards are one edge and carry none.
-    pub draw: Option<Vec<Value>>,
+    pub draw: Option<Values>,
     /// The target state.
     pub to: ProbStateId,
     /// The probability: the step probability under a workload, the draw's
     /// (summed over draws merged into the edge) over every scheduler, and 1
     /// at a resolution.
-    pub probability: Rational,
+    pub probability: Q,
     /// Exact elapsed time on this edge in the subject's declared time unit.
     /// Untimed edges carry zero.
-    pub elapsed: Rational,
+    pub elapsed: Q,
     /// Every reward of the model for the step, in ascending name order. A
     /// resolution edge carries each reward at 0: the draw's rewards are on the
     /// edge that took the draw, once.
-    pub rewards: Vec<(filament_exact::Identifier, Value)>,
+    pub rewards: Rewards,
 }
 
 /// A built product.
@@ -878,14 +964,14 @@ pub struct PathStep {
     /// tied continuations. Untimed paths retain their existing projection.
     pub choice: Option<ProductAction>,
     /// The scheduled identity; none for a silent timed or terminal stutter step.
-    pub action: Option<ScheduledIdentity>,
+    pub action: Option<Sid>,
     /// The drawn random values; none for the terminal stutter step.
-    pub draw: Option<Vec<Value>>,
+    pub draw: Option<Values>,
     /// The step's probability.
-    pub probability: Rational,
+    pub probability: Q,
     /// Exact elapsed time in the subject's declared time unit, zero for an
     /// untimed step.
-    pub elapsed: Rational,
+    pub elapsed: Q,
     /// The complete product key reached after this step and any scheduler
     /// resolution it requires.
     pub target: Box<ProbKey>,
@@ -908,7 +994,7 @@ pub struct UndefinedPath {
     /// The model steps from the initial state, in order.
     pub steps: Vec<PathStep>,
     /// The product of the steps' probabilities.
-    pub probability: Rational,
+    pub probability: Q,
     /// The trace position of the state: the number of steps.
     pub position: u64,
     /// The complete canonical key of the model state.
@@ -1097,4 +1183,13 @@ pub(crate) fn product_fault(invariant: &'static str) -> ProductRefusal {
         "exact-probabilistic",
         invariant,
     ))
+}
+
+impl From<item::Fail> for ProductRefusal {
+    fn from(fail: item::Fail) -> Self {
+        match fail {
+            item::Fail::Stopped(record) => Self::Stopped(ProductStop::Record(record)),
+            item::Fail::Kernel(_) => product_fault("exact-operation-is-defined"),
+        }
+    }
 }

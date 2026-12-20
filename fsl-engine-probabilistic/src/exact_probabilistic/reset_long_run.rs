@@ -1018,3 +1018,9 @@ fn zero() -> Q {
 fn one() -> Q {
     Rational::from_integer(Integer::one())
 }
+
+impl From<super::item::Fail> for BuildError {
+    fn from(fail: super::item::Fail) -> Self {
+        Self::Refused(fail.into())
+    }
+}

@@ -2089,3 +2089,9 @@ pub fn probe_deep_window_keys<N: ProbabilityOperations>(
         operations,
     )
 }
+
+impl From<super::item::Fail> for Halt {
+    fn from(fail: super::item::Fail) -> Self {
+        Self::Refusal(fail.into())
+    }
+}

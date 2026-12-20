@@ -9716,3 +9716,9 @@ mod state_store_tests {
         );
     }
 }
+
+impl From<super::item::Fail> for Halt {
+    fn from(fail: super::item::Fail) -> Self {
+        Self::Refusal(fail.into())
+    }
+}

@@ -112,8 +112,12 @@ pub struct ProducedWitness {
 }
 
 /// Why no witness could be read from the product and policy.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum WitnessError {
+    /// The item stopped at a count, a value or storage bound, its deadline or
+    /// a cancellation. A stop is never a verdict.
+    #[error(transparent)]
+    Stopped(super::item::Stopped),
     /// The producer exhausted a caller-configured resource budget.
     #[error("witness production exhausted {limit:?} at its configured bound {value}")]
     Limit {
@@ -1689,5 +1693,14 @@ mod tests {
         )
         .expect("the initial target has unit mass")
         .is_some());
+    }
+}
+
+impl From<super::item::Fail> for WitnessError {
+    fn from(fail: super::item::Fail) -> Self {
+        match fail {
+            super::item::Fail::Stopped(record) => Self::Stopped(record.into()),
+            super::item::Fail::Kernel(_) => Self::InvalidState,
+        }
     }
 }

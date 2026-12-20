@@ -2650,3 +2650,9 @@ pub(super) fn run_scenario<
         || workload::run_scenario(name, scenario)
         || planner_buffer_tests::run_scenario(name, scenario)
 }
+
+impl From<crate::exact_probabilistic::item::Fail> for Error {
+    fn from(fail: crate::exact_probabilistic::item::Fail) -> Self {
+        Self::Product(Box::new(fail.into()))
+    }
+}

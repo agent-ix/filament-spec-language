@@ -1892,3 +1892,9 @@ fn mecs_in_with_work(
     debug_assert_eq!(induced.choices.len(), count);
     maximal_end_components_from_with_work(&induced, states, work)
 }
+
+impl From<super::item::Fail> for FairProductError {
+    fn from(fail: super::item::Fail) -> Self {
+        Self::Product(fail.into())
+    }
+}

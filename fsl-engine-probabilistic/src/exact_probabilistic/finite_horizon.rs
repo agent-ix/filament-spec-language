@@ -83,8 +83,12 @@ pub enum FhResult {
 }
 
 /// Why the graph cannot be evaluated as a finite-horizon product.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum FhError {
+    /// The item stopped at a count, a value or storage bound, its deadline or
+    /// a cancellation. A stop is never a verdict.
+    #[error(transparent)]
+    Stopped(super::item::Stopped),
     /// A product state or edge refers outside the state vector.
     #[error("the probabilistic product contains an invalid state reference")]
     InvalidState,
@@ -2554,3 +2558,12 @@ mod tests {
 
 #[cfg(test)]
 mod zero_time_tests;
+
+impl From<super::item::Fail> for FhError {
+    fn from(fail: super::item::Fail) -> Self {
+        match fail {
+            super::item::Fail::Stopped(record) => Self::Stopped(record.into()),
+            super::item::Fail::Kernel(_) => Self::InvalidState,
+        }
+    }
+}

@@ -4113,3 +4113,12 @@ fn one() -> Q {
 
 #[cfg(test)]
 mod tests;
+
+impl From<super::item::Fail> for UnboundedError {
+    fn from(fail: super::item::Fail) -> Self {
+        match fail {
+            super::item::Fail::Stopped(record) => Self::Stopped(record.into()),
+            super::item::Fail::Kernel(_) => Self::InvalidState,
+        }
+    }
+}

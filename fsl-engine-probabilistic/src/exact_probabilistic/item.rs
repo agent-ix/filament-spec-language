@@ -23,7 +23,10 @@ use filament_exact::{
     OrderedOperands, OrderingOperator, Outcome, Rational, RationalArithmetic, Stop, StorageBox,
     StorageBudget,
 };
-use fsl_eval::context::EvalContext;
+use filament_eval::StorageLimits;
+use filament_exact::ValueLimits;
+use fsl_eval::context::{EvalContext, StorageSettings};
+use fsl_replay_base::limits::model_check_limits::ExactProbLimits;
 use fsl_foundation::stop_record::{NotAStop, StopRecord};
 use ix_trace_rs::implements;
 
@@ -33,6 +36,15 @@ pub const MAX_STATE_EDGE_VISITS: &str = "exact_prob.max_state_edge_visits";
 /// A retained exact rational: one shared, leased allocation. Cloning shares
 /// the allocation and its lease without allocating.
 pub type Q = StorageBox<Rational>;
+
+/// A retained scheduled identity: shared, leased, cloned without allocating.
+pub type Sid = StorageBox<fsl_eval::simulation::model::ScheduledIdentity>;
+
+/// Retained drawn or random values, shared like [`Q`].
+pub type Values = StorageBox<Vec<filament_exact::Value>>;
+
+/// A retained list of named reward values, shared like [`Q`].
+pub type Rewards = StorageBox<Vec<(filament_exact::Identifier, filament_exact::Value)>>;
 
 /// A kernel operation of the item that did not complete.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -480,6 +492,61 @@ pub fn is_positive(value: &Rational) -> bool {
 #[must_use]
 pub fn is_negative(value: &Rational) -> bool {
     !value.is_zero() && value.numerator().is_negative()
+}
+
+/// The setting a byte stop of the item's builder storage names.
+pub const STORAGE_SETTING: &str = "exact_prob.storage_bytes";
+
+/// The value bounds of one probability item, owned by the route root that
+/// creates the item: the engine's own rational size ceiling as the integer-bit
+/// limit, and the caller's cancellation handle. A standalone check builds its
+/// own and so starts every count fresh.
+#[derive(Debug)]
+pub struct ItemBounds {
+    bounds: Bounds,
+    storage_bytes: u64,
+    max_state_edge_visits: u64,
+}
+
+impl ItemBounds {
+    /// Bound an item by `limits` and the caller's `cancel` handle.
+    #[must_use]
+    pub fn new(limits: &ExactProbLimits, cancel: &Cancel) -> Self {
+        Self {
+            bounds: Bounds::new(
+                ValueLimits {
+                    integer_bits: limits.max_rational_bits,
+                    decimal_digits: u64::MAX,
+                    scale_expansion: u64::MAX,
+                    text_input_bytes: u64::MAX,
+                    text_scalars: u64::MAX,
+                    normalized_scalars: u64::MAX,
+                    unit_edges: u64::MAX,
+                    value_occurrences: u64::MAX,
+                },
+                cancel.clone(),
+            ),
+            storage_bytes: limits.document.storage_bytes,
+            max_state_edge_visits: limits.max_state_edge_visits,
+        }
+    }
+
+    /// The item over these bounds: its counts start at zero.
+    #[must_use]
+    pub fn exec(&self) -> ItemExec<'_> {
+        let ctx = EvalContext::route_root(
+            &self.bounds,
+            StorageLimits {
+                pending_bytes: self.storage_bytes,
+                builder_bytes: self.storage_bytes,
+            },
+            StorageSettings {
+                builder: STORAGE_SETTING,
+                pending: STORAGE_SETTING,
+            },
+        );
+        ItemExec::new(ctx, self.max_state_edge_visits)
+    }
 }
 
 /// A stopped item carried through an error type. Two stops are equal when
