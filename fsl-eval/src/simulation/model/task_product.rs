@@ -1368,7 +1368,9 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
     ) -> Result<Vec<TaskProductState>, TaskProductReplayRefusal> {
         let stopped = |stop: Stop| TaskProductReplayRefusal::TimedSource(TimedStop::from(stop));
         let moved = |refusal: TaskProductMoveRefusal| match refusal {
-            TaskProductMoveRefusal::TimedSource(stop) => TaskProductReplayRefusal::TimedSource(stop),
+            TaskProductMoveRefusal::TimedSource(stop) => {
+                TaskProductReplayRefusal::TimedSource(stop)
+            }
             TaskProductMoveRefusal::VariableJitter | TaskProductMoveRefusal::OccurrenceOverflow => {
                 TaskProductReplayRefusal::UnresolvedChoice
             }
@@ -1376,7 +1378,9 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         let keyed = |refusal: TaskProductStateKeyRefusal| match refusal {
             TaskProductStateKeyRefusal::Stopped(stop) => stopped(stop),
             TaskProductStateKeyRefusal::Source(_)
-            | TaskProductStateKeyRefusal::TransitionIdentity => TaskProductReplayRefusal::Transition,
+            | TaskProductStateKeyRefusal::TransitionIdentity => {
+                TaskProductReplayRefusal::Transition
+            }
         };
         let mut state = self
             .initial(ctx)
