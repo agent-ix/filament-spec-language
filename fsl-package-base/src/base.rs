@@ -341,6 +341,10 @@ pub enum EmitRefusal {
     /// The package's abstraction relation has no node to write (FR-306).
     #[error("the abstraction relation cannot be written: {0}")]
     Abstraction(AbstractionNodeRefusal),
+    /// The caller's bounds, cancellation or live storage owner stopped the
+    /// emitter. The stop is carried whole, never rendered as text.
+    #[error("the emitter stopped: {0:?}")]
+    Stopped(Box<filament_exact::Stop>),
     /// The caller's [`filament_exact::Cancel`] handle was cancelled, and the
     /// emitter stopped at its next charge (FR-276).
     #[error("the emitter was cancelled ({cause:?})")]
@@ -602,6 +606,12 @@ pub enum EmitRefusal {
         /// The checker's `Location` of the term.
         location: Location,
     },
+}
+
+impl From<filament_exact::Stop> for EmitRefusal {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stopped(Box::new(stop))
+    }
 }
 
 impl From<filament_canonical::Error> for EmitRefusal {
@@ -1222,6 +1232,12 @@ impl EmitRefusal {
             Self::Abstraction(_) => Code::UnsupportedProjection,
             Self::StaleProtocolReference { .. } => Code::MissingDeclaration,
             Self::Cancelled { .. } => Code::Cancelled,
+            Self::Stopped(stop) => match **stop {
+                filament_exact::Stop::Cancelled { .. } => Code::Cancelled,
+                filament_exact::Stop::ValueLimit { .. } => Code::StageLimitExceeded,
+                filament_exact::Stop::Physical(_) => Code::ResourceExhausted,
+                filament_exact::Stop::Semantic(_) => Code::RuntimeInvariant,
+            },
             Self::UseLocationAllocation { .. }
             | Self::UseLocationEntryAllocation { .. }
             | Self::UseLocationSizeOverflow { .. } => Code::ResourceExhausted,
@@ -1279,6 +1295,7 @@ impl EmitRefusal {
             | Self::Encoding { .. }
             | Self::Abstraction(_)
             | Self::Cancelled { .. }
+            | Self::Stopped(_)
             | Self::TimedModelNodeSetMismatch
             | Self::DuplicateTimedRoot { .. }
             | Self::UnkeyedProbabilisticClaim { .. }
