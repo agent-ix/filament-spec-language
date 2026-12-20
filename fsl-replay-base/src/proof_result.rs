@@ -2343,7 +2343,9 @@ impl TerminalStorage<std::convert::Infallible> {
         Self::without_backend(request_index, value)
     }
     );
+}
 
+impl TerminalStorage<std::convert::Infallible> {
     /// Store a decoded result as an observation. This storage cannot carry the
     /// settlement owner's authority, even when the bytes describe a refutation.
     #[implements("FR-289-AC-3")]

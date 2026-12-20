@@ -2,7 +2,6 @@
 //! Component refutation reuses a genuinely issued earlier obligation.
 
 use filament_checked::model::capability::Capability;
-use filament_exact::{Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_foundation::{BackendId, RequestIndex};
@@ -74,7 +73,7 @@ pub fn settle_package_component_refutation(
             output,
         )?
         || context.claim().node() != &selected.node
-        || context.claim().origin() != &Origin::new(Role::new("claim"), 0)
+        || !super::is_origin(context.claim().origin(), "claim", 0)
     {
         return Err(ComponentRefutationRefusal::Binding(
             "admitted owner, clause or mode",
@@ -93,10 +92,12 @@ pub fn settle_package_component_refutation(
             binding: package.package().admission_binding(),
             package: package.package().name().to_owned(),
         },
-        claim,
-        binding,
-        None,
-        false,
+        crate::settling::TransferSubject {
+            claim,
+            binding,
+            abstract_initial: None,
+            stutter_closure: false,
+        },
         &TerminalValue::Refuted,
         Capability::Composition,
         None,
@@ -137,7 +138,7 @@ pub fn settle_source_component_refutation(
     output: &mut OutputAdmission,
 ) -> Result<(crate::TerminalRecord, RequestIndex), ComponentRefutationRefusal> {
     output.admit_work(1)?;
-    if claim.origin() != &Origin::new(Role::new("claim"), 0) {
+    if !super::is_origin(claim.origin(), "claim", 0) {
         return Err(ComponentRefutationRefusal::Selection);
     }
     let composition = package
@@ -188,7 +189,7 @@ pub fn settle_source_component_refutation(
     };
     if !std::sync::Arc::ptr_eq(actual, &owner.shared_graph())
         || context.claim().node() != &selected.node
-        || context.claim().origin() != &Origin::new(Role::new("claim"), 0)
+        || !super::is_origin(context.claim().origin(), "claim", 0)
     {
         return Err(ComponentRefutationRefusal::Binding(
             "source owner or clause",
@@ -211,10 +212,12 @@ pub fn settle_source_component_refutation(
     )?;
     let context = crate::settling::transfer_context(
         TransferOwner::Source(package.shared_graph()),
-        claim,
-        binding,
-        None,
-        false,
+        crate::settling::TransferSubject {
+            claim,
+            binding,
+            abstract_initial: None,
+            stutter_closure: false,
+        },
         &TerminalValue::Refuted,
         Capability::Composition,
         None,

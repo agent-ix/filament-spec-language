@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Read-only serialization of the existing typed function replay results.
 
-use filament_exact::{CancelCause, ScalarLimits};
+use filament_exact::CancelCause;
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::supplied_membership::{
     InvalidMembershipCause, MembershipPart, PathStep,
@@ -25,7 +25,6 @@ struct ReplayWire {
     settlement: &'static str,
     category: &'static str,
     value: Option<bool>,
-    charges: Charges,
     #[serde(skip_serializing_if = "Option::is_none")]
     disagreement: Option<CauseWire<Box<RawValue>>>,
     resolved_regions: Vec<fsl_replay_base::outcome::locus::OutcomeLocus>,
@@ -46,6 +45,7 @@ struct ReplayWire {
 pub fn replay_result_function_json(
     result: &ReplayResult,
     mut owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+    w: &fsl_foundation::identity_text::WireLimits<'_>,
 ) -> Result<String, CauseCodecError> {
     let row_category = result.category().as_str();
     let (arm, settlement, value, regions, record) = match result {
@@ -72,12 +72,12 @@ pub fn replay_result_function_json(
             result.record(),
         ),
         ReplayResult::ObservedTemporal(result) => {
-            let encoded = arms::observed(row_category, result, owner.as_deref_mut())?;
+            let encoded = arms::observed(row_category, result, owner.as_deref_mut(), w)?;
             admit_replay_output(owner.as_deref_mut(), encoded.len())?;
             return Ok(encoded);
         }
         ReplayResult::ModelGraph(result) => {
-            let encoded = arms::model_graph(row_category, result)?;
+            let encoded = arms::model_graph(row_category, result, w)?;
             admit_replay_output(owner.as_deref_mut(), encoded.len())?;
             return Ok(encoded);
         }
@@ -97,21 +97,16 @@ pub fn replay_result_function_json(
         settlement,
         category: result.category().as_str(),
         value: value.map(|fsl_replay_base::result::EvaluatedValue::Boolean(value)| value),
-        charges: Charges::from(result.charges()),
         disagreement: result
             .disagreement()
-            .map(|cause| CauseWire::of(cause, None))
+            .map(|cause| CauseWire::of(cause, None, w))
             .transpose()?,
         resolved_regions: regions
             .iter()
-            .map(|region| {
-                fsl_replay_base::outcome::locus::OutcomeLocus::from(&fsl_foundation::diagnostic::Locus::Region(
-                    region.clone(),
-                ))
-            })
+            .map(fsl_replay_base::outcome::locus::OutcomeLocus::of_region)
             .collect(),
-        record: record.map(RecordWire::of).transpose()?,
-        limit: result.limit().map(limit_wire),
+        record: record.map(|record| RecordWire::of(record, w)).transpose()?,
+        limit: result.stop().map(limit_wire),
         supplied: result.pre_call_limit().map(SuppliedWire::from),
     };
     let encoded = serde_json::to_string(&wire)?;
@@ -131,62 +126,14 @@ fn admit_replay_output(
     Ok(())
 }
 
-#[derive(Serialize)]
-struct Charges {
-    integer_bits: String,
-    decimal_digits: String,
-    scale_expansion: String,
-    text_input_bytes: String,
-    text_scalars: String,
-    normalized_scalars: String,
-    unit_edges: String,
-    value_occurrences: String,
-    work_units: String,
-    result_units: String,
-    projection_bytes: String,
-}
-
-impl From<ScalarLimits> for Charges {
-    fn from(limits: ScalarLimits) -> Self {
-        let ScalarLimits {
-            integer_bits,
-            decimal_digits,
-            scale_expansion,
-            text_input_bytes,
-            text_scalars,
-            normalized_scalars,
-            unit_edges,
-            value_occurrences,
-            work_units,
-            result_units,
-            projection_bytes,
-        } = limits;
-        Self {
-            integer_bits: integer_bits.to_string(),
-            decimal_digits: decimal_digits.to_string(),
-            scale_expansion: scale_expansion.to_string(),
-            text_input_bytes: text_input_bytes.to_string(),
-            text_scalars: text_scalars.to_string(),
-            normalized_scalars: normalized_scalars.to_string(),
-            unit_edges: unit_edges.to_string(),
-            value_occurrences: value_occurrences.to_string(),
-            work_units: work_units.to_string(),
-            result_units: result_units.to_string(),
-            projection_bytes: projection_bytes.to_string(),
-        }
-    }
-}
-
-/// The `limit` member of a row an accounting limit stopped.
-fn limit_wire(record: &filament_exact::Incomplete) -> LimitWire {
+/// The `limit` member of a row a bound stopped: the stop record's cause, the
+/// setting that raises the bound, the configured bound and what was needed.
+fn limit_wire(record: &fsl_foundation::stop_record::StopRecord) -> LimitWire {
     LimitWire {
         owner: fsl_replay_base::outcome::ResultLimit::from(&fsl_replay_spine::spine::CallIncomplete {
-            record: record.clone(),
+            stop: record.clone(),
             location: None,
         }),
-        consumed: record.consumed.to_string(),
-        next_charge: record.next_charge.to_string(),
-        charge_point: record.charge_point.as_str(),
     }
 }
 
@@ -194,9 +141,6 @@ fn limit_wire(record: &filament_exact::Incomplete) -> LimitWire {
 struct LimitWire {
     #[serde(flatten)]
     owner: fsl_replay_base::outcome::ResultLimit,
-    consumed: String,
-    next_charge: String,
-    charge_point: &'static str,
 }
 
 #[derive(Serialize)]
@@ -349,9 +293,7 @@ impl From<&SuppliedStop> for SuppliedWire {
 fn storage_unit(unit: SuppliedStorageUnit) -> &'static str {
     match unit {
         SuppliedStorageUnit::Bytes => "bytes",
-        SuppliedStorageUnit::AdditionalElements => "additional-elements",
         SuppliedStorageUnit::ArenaIdentifiers => "arena-identifiers",
-        SuppliedStorageUnit::MagnitudeBits => "magnitude-bits",
     }
 }
 

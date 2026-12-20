@@ -10,7 +10,8 @@ use fsl_replay_certificate_check::probability_certificate::{
     ReproducedTimedChain,
 };
 use crate::model_check::hyper_settle::HyperRecord;
-use filament_exact::ObjectReference;
+use filament_exact::{ObjectReference, Rational, Stop};
+use fsl_foundation::exec::Exec;
 use fsl_replay_certificate_check::probability_certificate::InitialCoverage as _;
 use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
@@ -32,7 +33,8 @@ pub trait ProofBasisSettlement: Sized {
         check: &ExactProbabilityCertificateCheck,
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
-    ) -> Option<Self>;
+        exec: &Exec<'_>,
+    ) -> Result<Option<Self>, Stop>;
 
     /// Construct a complete interval from accepted opposite-side documents.
     fn from_probability_bounds(
@@ -41,7 +43,8 @@ pub trait ProofBasisSettlement: Sized {
         method: BoundsMethod,
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
-    ) -> Option<Self>;
+        exec: &Exec<'_>,
+    ) -> Result<Option<Self>, Stop>;
 
     /// Construct a partial interval from an accepted lower document and the
     /// objective's original least upper bound.
@@ -51,7 +54,8 @@ pub trait ProofBasisSettlement: Sized {
         method: BoundsMethod,
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
-    ) -> Option<Self>;
+        exec: &Exec<'_>,
+    ) -> Result<Option<Self>, Stop>;
 }
 
 /// The terminal records a checker's accepted certificate, a reproduced
@@ -65,7 +69,7 @@ pub trait TerminalRecordSettlement: Sized {
         record: crate::model_check::graph_settle::StateGraphRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<(Self, crate::model_check::graph_settle::StateGraphRecord),
-        (crate::model_check::graph_settle::StateGraphRecord, fsl_foundation::budget::OutputAdmissionFailure)>;
+        Box<(crate::model_check::graph_settle::StateGraphRecord, fsl_foundation::budget::OutputAdmissionFailure)>>;
     /// FR-203: a `proved` record with basis `ExactValue` for an exact
     /// probability the EN-5 certificate checker accepted. The accepted check
     /// is the only evidence taken: its value is the record's value, and a
@@ -78,7 +82,8 @@ pub trait TerminalRecordSettlement: Sized {
         check: &ExactProbabilityCertificateCheck,
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
-    ) -> Option<Self>;
+        exec: &Exec<'_>,
+    ) -> Result<Option<Self>, Stop>;
 
     /// FR-203 and FR-1042: a `proved` record with basis `ValueBounds` for an
     /// interval whose two ends the EN-5 certificate checker accepted. `claim`
@@ -87,27 +92,29 @@ pub trait TerminalRecordSettlement: Sized {
     /// values, so a record is built only from two accepted checks of opposite
     /// kinds whose ends are ordered. `binding` is the claim's one `over`
     /// instance, absent without `over`.
+    /// `at` is the record's request index and backend.
     fn proved_by_value_bounds(
-        request_index: RequestIndex,
-        backend: BackendId,
+        at: (RequestIndex, BackendId),
         claim: &ExactProbabilityCertificateCheck,
         counterpart: &ExactProbabilityCertificateCheck,
         method: BoundsMethod,
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
-    ) -> Option<Self>;
+        exec: &Exec<'_>,
+    ) -> Result<Option<Self>, Stop>;
 
     /// FR-1042: settle an accepted lower document on a partial product using
     /// the objective's least upper bound and no counterpart document.
+    /// `at` is the record's request index and backend.
     fn proved_by_partial_value_bounds(
-        request_index: RequestIndex,
-        backend: BackendId,
+        at: (RequestIndex, BackendId),
         claim: &ExactProbabilityCertificateCheck,
         upper: ExactBound,
         method: BoundsMethod,
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
-    ) -> Option<Self>;
+        exec: &Exec<'_>,
+    ) -> Result<Option<Self>, Stop>;
 
     /// FR-202: settle only a probabilistic refutation reproduced by the core.
     /// The token owns its matching checked claim, binding and evidence.
@@ -156,21 +163,21 @@ impl ProofBasisSettlement for ProofBasis {
         check: &ExactProbabilityCertificateCheck,
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
-    ) -> Option<Self> {
+        exec: &Exec<'_>,
+    ) -> Result<Option<Self>, Stop> {
         if matches!(
             check,
             ExactProbabilityCertificateCheck::AcceptedVacuous(_)
                 | ExactProbabilityCertificateCheck::AcceptedInfinite(_)
         ) {
-            return Some(Self::Exhaustive);
+            return Ok(Some(Self::Exhaustive));
         }
         let ExactProbabilityCertificateCheck::Accepted(accepted) = check else {
-            return None;
+            return Ok(None);
         };
         if accepted.bound().is_some() {
-            return None;
+            return Ok(None);
         }
-        let value = ExactRational::new(accepted.value().clone());
         let entries = match accepted.initial_values() {
             Some(coverage) => {
                 if coverage.is_empty()
@@ -183,33 +190,34 @@ impl ProofBasisSettlement for ProofBasis {
                                 && pair[1].0 != pair[0].0 + 1)
                     })
                 {
-                    return None;
+                    return Ok(None);
                 }
-                let entries = coverage
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(position, (initial, value))| {
-                        value.as_ref().map(|value| ExactEntry {
-                            initial: *initial,
-                            binding: accepted
-                                .initial_bindings()
-                                .and_then(|bindings| bindings.get(position))
-                                .cloned()
-                                .flatten(),
-                            instance: accepted
-                                .initial_instances()
-                                .and_then(|instances| instances.get(position))
-                                .cloned()
-                                .flatten(),
-                            value: ExactOrBounds::Exact {
-                                value: ExactRational::new(value.clone()),
-                            },
-                            extremum,
-                        })
-                    })
-                    .collect::<Vec<_>>();
+                let mut entries = Vec::new();
+                reserve(&mut entries, coverage.len())?;
+                for (position, (initial, value)) in coverage.iter().enumerate() {
+                    let Some(value) = value else {
+                        continue;
+                    };
+                    entries.push(ExactEntry {
+                        initial: *initial,
+                        binding: accepted
+                            .initial_bindings()
+                            .and_then(|bindings| bindings.get(position))
+                            .cloned()
+                            .flatten(),
+                        instance: accepted
+                            .initial_instances()
+                            .and_then(|instances| instances.get(position))
+                            .cloned()
+                            .flatten(),
+                        value: ExactOrBounds::Exact {
+                            value: exact(value, exec)?,
+                        },
+                        extremum,
+                    });
+                }
                 if entries.is_empty() {
-                    return None;
+                    return Ok(None);
                 }
                 entries
             }
@@ -218,19 +226,19 @@ impl ProofBasisSettlement for ProofBasis {
                 binding,
                 instance: None,
                 value: ExactOrBounds::Exact {
-                    value: value.clone(),
+                    value: exact(accepted.value(), exec)?,
                 },
                 extremum,
             }],
         };
         if !accepted.initial_entries_match(&entries) {
-            return None;
+            return Ok(None);
         }
-        Some(Self::ExactValue {
-            value,
+        Ok(Some(Self::ExactValue {
+            value: exact(accepted.value(), exec)?,
             entries,
             reductions: Vec::new(),
-        })
+        }))
     }
     #[implements("FR-1042-AC-11", "FR-125-AC-9", "FR-1042-AC-36", "FR-1042-AC-37")]
     fn from_probability_bounds(
@@ -239,21 +247,26 @@ impl ProofBasisSettlement for ProofBasis {
         method: BoundsMethod,
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
-    ) -> Option<Self> {
+        exec: &Exec<'_>,
+    ) -> Result<Option<Self>, Stop> {
         use fsl_replay_base::proof_result::claim_forms::SubsystemBoundKind;
         use ExactProbabilityCertificateCheck::Accepted;
         let (Accepted(claim), Accepted(counterpart)) = (claim, counterpart) else {
-            return None;
+            return Ok(None);
         };
         if !fsl_replay_certificate_check::probability_certificate::ExactProbabilityAcceptance::is_claim_bound(claim)
             || !fsl_replay_certificate_check::probability_certificate::ExactProbabilityAcceptance::is_counterpart_of(counterpart, claim)
         {
-            return None;
+            return Ok(None);
         }
-        let (lower, upper) = match (claim.bound()?, counterpart.bound()?) {
+        let (Some(claim_bound), Some(counterpart_bound)) = (claim.bound(), counterpart.bound())
+        else {
+            return Ok(None);
+        };
+        let (lower, upper) = match (claim_bound, counterpart_bound) {
             (SubsystemBoundKind::Lower, SubsystemBoundKind::Upper) => (claim, counterpart),
             (SubsystemBoundKind::Upper, SubsystemBoundKind::Lower) => (counterpart, claim),
-            _ => return None,
+            _ => return Ok(None),
         };
         let side_kind = match claim.side() {
             fsl_replay_base::proof_result::claim_forms::ProbabilityBoundSide::AtLeast => {
@@ -263,18 +276,21 @@ impl ProofBasisSettlement for ProofBasis {
                 SubsystemBoundKind::Upper
             }
         };
-        if claim.bound()? != side_kind || lower.value() > upper.value() {
-            return None;
+        if claim_bound != side_kind || greater(lower.value(), upper.value(), exec)? {
+            return Ok(None);
         }
-        let upper_value = ExactBound::Finite(ExactRational::new(upper.value().clone()));
-        Some(Self::ValueBounds {
-            lower: ExactRational::new(lower.value().clone()),
-            upper: upper_value.clone(),
+        let Some(entries) = interval_entries(lower, Some(upper), None, extremum, binding, exec)?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Self::ValueBounds {
+            lower: exact(lower.value(), exec)?,
+            upper: ExactBound::Finite(exact(upper.value(), exec)?),
             method,
             exploration: BoundsExploration::Complete,
-            entries: interval_entries(lower, Some(upper), &upper_value, extremum, binding)?,
+            entries,
             reductions: Vec::new(),
-        })
+        }))
     }
     #[implements("FR-1042-AC-11", "FR-125-AC-9", "FR-1042-AC-36", "FR-1042-AC-37")]
     fn from_partial_probability_bounds(
@@ -283,104 +299,166 @@ impl ProofBasisSettlement for ProofBasis {
         method: BoundsMethod,
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
-    ) -> Option<Self> {
+        exec: &Exec<'_>,
+    ) -> Result<Option<Self>, Stop> {
         use fsl_replay_base::proof_result::claim_forms::SubsystemBoundKind;
         use ExactProbabilityCertificateCheck::Accepted;
         let Accepted(claim) = claim else {
-            return None;
+            return Ok(None);
         };
         if !fsl_replay_certificate_check::probability_certificate::ExactProbabilityAcceptance::is_claim_bound(claim)
-            || claim.bound()? != SubsystemBoundKind::Lower
+            || claim.bound() != Some(SubsystemBoundKind::Lower)
         {
-            return None;
+            return Ok(None);
         }
         if let ExactBound::Finite(upper) = &upper {
-            if claim.value() > upper.value() {
-                return None;
+            if greater(claim.value(), upper.value(), exec)? {
+                return Ok(None);
             }
         }
-        let entries = interval_entries(claim, None, &upper, extremum, binding)?;
-        Some(Self::ValueBounds {
-            lower: ExactRational::new(claim.value().clone()),
+        let Some(entries) = interval_entries(claim, None, Some(&upper), extremum, binding, exec)?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Self::ValueBounds {
+            lower: exact(claim.value(), exec)?,
             upper,
             method,
             exploration: BoundsExploration::Partial,
             entries,
             reductions: Vec::new(),
-        })
+        }))
     }
 }
 
-/// Pair the values retained independently by the checker in initial-state order.
+/// `value` as a record's exact rational, copied and spelled under the
+/// route's bounds.
+fn exact(value: &Rational, exec: &Exec<'_>) -> Result<ExactRational, Stop> {
+    let storage = exec.storage().budget();
+    ExactRational::new(value.checked_copy(exec.bounds(), storage)?, exec.bounds(), storage)
+}
+
+/// A copy of `bound` under the route's bounds.
+fn copy_bound(bound: &ExactBound, exec: &Exec<'_>) -> Result<ExactBound, Stop> {
+    Ok(match bound {
+        ExactBound::Finite(value) => ExactBound::Finite(exact(value.value(), exec)?),
+        ExactBound::Infinity => ExactBound::Infinity,
+    })
+}
+
+/// Whether `left` exceeds `right`, ordered under the route's bounds.
+fn greater(left: &Rational, right: &Rational, exec: &Exec<'_>) -> Result<bool, Stop> {
+    match filament_exact::order_numbers(
+        filament_exact::OrderingOperator::Less,
+        filament_exact::OrderedOperands::Rationals(right, left),
+        exec.bounds(),
+        exec.storage().budget(),
+    ) {
+        filament_exact::Outcome::Completed(less) => Ok(less),
+        filament_exact::Outcome::Stopped(stop) => Err(stop),
+    }
+}
+
+/// Reserve `extra` more entries of `values` before it grows.
+fn reserve<T>(values: &mut Vec<T>, extra: usize) -> Result<(), Stop> {
+    values.try_reserve_exact(extra).map_err(|_| {
+        Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: extra.saturating_mul(std::mem::size_of::<T>()),
+        })
+    })
+}
+
+/// Pair the values retained independently by the checker in initial-state
+/// order. `upper_end` is the objective's least upper bound when no upper
+/// document is given; with one, each entry's upper end is that document's.
 #[implements("FR-1042-AC-36", "FR-203-AC-24", "FR-125-AC-9")]
 fn interval_entries(
     lower: &ExactProbabilityAcceptance,
     upper: Option<&ExactProbabilityAcceptance>,
-    upper_end: &ExactBound,
+    upper_end: Option<&ExactBound>,
     extremum: Option<Extremum>,
     binding: Option<ObjectReference>,
-) -> Option<Vec<ExactEntry>> {
+    exec: &Exec<'_>,
+) -> Result<Option<Vec<ExactEntry>>, Stop> {
+    let end = |exec: &Exec<'_>| -> Result<Option<ExactBound>, Stop> {
+        Ok(match (upper, upper_end) {
+            (Some(upper), _) => Some(ExactBound::Finite(exact(upper.value(), exec)?)),
+            (None, Some(bound)) => Some(copy_bound(bound, exec)?),
+            (None, None) => None,
+        })
+    };
     let Some(lower_values) = lower.initial_values() else {
         if upper.is_some_and(|upper| upper.initial_values().is_some()) {
-            return None;
+            return Ok(None);
         }
-        return Some(vec![ExactEntry {
+        let Some(upper) = end(exec)? else {
+            return Ok(None);
+        };
+        return Ok(Some(vec![ExactEntry {
             initial: 0,
             binding,
             instance: None,
             value: ExactOrBounds::Bounds {
-                lower: ExactRational::new(lower.value().clone()),
-                upper: upper_end.clone(),
+                lower: exact(lower.value(), exec)?,
+                upper,
             },
             extremum,
-        }]);
+        }]));
     };
-    let bindings = lower.initial_bindings()?;
+    let Some(bindings) = lower.initial_bindings() else {
+        return Ok(None);
+    };
     if lower.initial_instances().is_some() || bindings.len() != lower_values.len() {
-        return None;
+        return Ok(None);
     }
     let upper_values = match upper {
         Some(upper) => {
-            let values = upper.initial_values()?;
+            let Some(values) = upper.initial_values() else {
+                return Ok(None);
+            };
             if upper.initial_instances().is_some()
                 || upper.initial_bindings() != Some(bindings)
                 || values.len() != lower_values.len()
             {
-                return None;
+                return Ok(None);
             }
             Some(values)
         }
         None => None,
     };
-    lower_values
-        .iter()
-        .zip(bindings)
-        .enumerate()
-        .map(|(position, ((initial, low), binding))| {
-            let low = low.as_ref()?;
-            let upper = match upper_values {
-                Some(values) => {
-                    let (other, high) = values.get(position)?;
-                    let high = high.as_ref()?;
-                    if other != initial || low > high {
-                        return None;
-                    }
-                    ExactBound::Finite(ExactRational::new(high.clone()))
+    let mut entries = Vec::new();
+    reserve(&mut entries, lower_values.len())?;
+    for (position, ((initial, low), binding)) in lower_values.iter().zip(bindings).enumerate() {
+        let Some(low) = low.as_ref() else {
+            return Ok(None);
+        };
+        let upper = match upper_values {
+            Some(values) => {
+                let Some((other, Some(high))) = values.get(position) else {
+                    return Ok(None);
+                };
+                if other != initial || greater(low, high, exec)? {
+                    return Ok(None);
                 }
-                None => upper_end.clone(),
-            };
-            Some(ExactEntry {
-                initial: *initial,
-                binding: binding.clone(),
-                instance: None,
-                value: ExactOrBounds::Bounds {
-                    lower: ExactRational::new(low.clone()),
-                    upper,
-                },
-                extremum,
-            })
-        })
-        .collect()
+                ExactBound::Finite(exact(high, exec)?)
+            }
+            None => match end(exec)? {
+                Some(bound) => bound,
+                None => return Ok(None),
+            },
+        };
+        entries.push(ExactEntry {
+            initial: *initial,
+            binding: binding.clone(),
+            instance: None,
+            value: ExactOrBounds::Bounds {
+                lower: exact(low, exec)?,
+                upper,
+            },
+            extremum,
+        });
+    }
+    Ok(Some(entries))
 }
 
 impl TerminalRecordSettlement for TerminalRecord {
@@ -391,7 +469,7 @@ impl TerminalRecordSettlement for TerminalRecord {
         record: crate::model_check::graph_settle::StateGraphRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<(Self, crate::model_check::graph_settle::StateGraphRecord),
-        (crate::model_check::graph_settle::StateGraphRecord, fsl_foundation::budget::OutputAdmissionFailure)>
+        Box<(crate::model_check::graph_settle::StateGraphRecord, fsl_foundation::budget::OutputAdmissionFailure)>>
     {
         record.retain_terminal(request_index, backend, owner)
     }
@@ -401,11 +479,12 @@ impl TerminalRecordSettlement for TerminalRecord {
         check: &ExactProbabilityCertificateCheck,
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
-    ) -> Option<Self> {
+        exec: &Exec<'_>,
+    ) -> Result<Option<Self>, Stop> {
         if let ExactProbabilityCertificateCheck::AcceptedVacuous(accepted)
         | ExactProbabilityCertificateCheck::AcceptedInfinite(accepted) = check
         {
-            return Some(settled_record(
+            return Ok(Some(settled_record(
                 request_index,
                 backend,
                 TerminalValue::Proved {
@@ -416,15 +495,18 @@ impl TerminalRecordSettlement for TerminalRecord {
                     exact_certificate_document: Some(accepted.document().into()),
                     ..SettledEvidence::default()
                 },
-            ));
+            )));
         }
-        let ExactProbabilityCertificateCheck::Accepted(accepted) =
-            check
-        else {
-            return None;
+        let ExactProbabilityCertificateCheck::Accepted(accepted) = check else {
+            return Ok(None);
         };
-        let basis = ProofBasis::from_exact_probability(check, extremum, binding)?;
-        Some(settled_record(
+        let Some(basis) = ProofBasis::from_exact_probability(check, extremum, binding, exec)? else {
+            return Ok(None);
+        };
+        let certificate = accepted
+            .certificate()
+            .checked_copy(exec.bounds(), exec.storage().budget())?;
+        Ok(Some(settled_record(
             request_index,
             backend,
             TerminalValue::Proved {
@@ -432,31 +514,40 @@ impl TerminalRecordSettlement for TerminalRecord {
                 certification: Certification::Certified,
             },
             SettledEvidence {
-                exact_certificate: Some(Box::new(accepted.certificate().clone())),
+                exact_certificate: Some(Box::new(certificate)),
                 exact_certificate_document: accepted.document().map(Into::into),
                 ..SettledEvidence::default()
             },
-        ))
+        )))
     }
     fn proved_by_value_bounds(
-        request_index: RequestIndex,
-        backend: BackendId,
+        (request_index, backend): (RequestIndex, BackendId),
         claim: &ExactProbabilityCertificateCheck,
         counterpart: &ExactProbabilityCertificateCheck,
         method: BoundsMethod,
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
-    ) -> Option<Self> {
-        let basis =
-            ProofBasis::from_probability_bounds(claim, counterpart, method, extremum, binding)?;
+        exec: &Exec<'_>,
+    ) -> Result<Option<Self>, Stop> {
+        let Some(basis) = ProofBasis::from_probability_bounds(
+            claim,
+            counterpart,
+            method,
+            extremum,
+            binding,
+            exec,
+        )?
+        else {
+            return Ok(None);
+        };
         let (
             ExactProbabilityCertificateCheck::Accepted(claim),
             ExactProbabilityCertificateCheck::Accepted(counterpart),
         ) = (claim, counterpart)
         else {
-            return None;
+            return Ok(None);
         };
-        Some(settled_record(
+        Ok(Some(settled_record(
             request_index,
             backend,
             TerminalValue::Proved {
@@ -468,23 +559,27 @@ impl TerminalRecordSettlement for TerminalRecord {
                 exact_counterpart_document: counterpart.document().map(Into::into),
                 ..SettledEvidence::default()
             },
-        ))
+        )))
     }
     fn proved_by_partial_value_bounds(
-        request_index: RequestIndex,
-        backend: BackendId,
+        (request_index, backend): (RequestIndex, BackendId),
         claim: &ExactProbabilityCertificateCheck,
         upper: ExactBound,
         method: BoundsMethod,
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
-    ) -> Option<Self> {
-        let basis =
-            ProofBasis::from_partial_probability_bounds(claim, upper, method, extremum, binding)?;
-        let ExactProbabilityCertificateCheck::Accepted(claim) = claim else {
-            return None;
+        exec: &Exec<'_>,
+    ) -> Result<Option<Self>, Stop> {
+        let Some(basis) = ProofBasis::from_partial_probability_bounds(
+            claim, upper, method, extremum, binding, exec,
+        )?
+        else {
+            return Ok(None);
         };
-        Some(settled_record(
+        let ExactProbabilityCertificateCheck::Accepted(claim) = claim else {
+            return Ok(None);
+        };
+        Ok(Some(settled_record(
             request_index,
             backend,
             TerminalValue::Proved {
@@ -495,7 +590,7 @@ impl TerminalRecordSettlement for TerminalRecord {
                 exact_certificate_document: claim.document().map(Into::into),
                 ..SettledEvidence::default()
             },
-        ))
+        )))
     }
     fn refuted_by_probability_witness(
         request_index: RequestIndex,

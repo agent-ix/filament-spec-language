@@ -4,18 +4,16 @@
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
-use filament_contract_model::CheckedPackageV2;
-use filament_exact::{Cancel, ValueFundingError};
 use filament_semantic_value::value_path::{
     ObservationIdentity, RuntimeValuePath, ValuePathSubject,
 };
 use fsl_engine_protocol::protocol_analysis::ProtocolAnalysisResult;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, VerdictCancellation};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay_base::proof_result::TerminalValue;
-use fsl_replay_base::protocol_analysis::{
-    refusal::{ProjectionOutcome, ProjectionRefusal, RealizabilityOutcome, RealizabilityRefusal},
-    request::{ProjectionRequest, RealizabilityRequest},
+use fsl_replay_base::protocol_analysis::refusal::{
+    ProjectionOutcome, ProjectionRefusal, RealizabilityOutcome, RealizabilityRefusal,
 };
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::result::SeparatingWitnessRecord;
@@ -221,6 +219,7 @@ impl ProtocolAnalysisArtifact {
     /// Encode the original decisive counterexample for output.
     pub fn counterexample_wire(
         &self,
+        ctx: &EvalContext<'_>,
     ) -> Option<
         Result<
             serde_json::Value,
@@ -229,21 +228,27 @@ impl ProtocolAnalysisArtifact {
     > {
         match &self.observations {
             Observations::Projection(AnalysisOutcome::Refuted(found)) => {
-                Some(projection_counterexample_wire(found))
+                Some(projection_counterexample_wire(found, ctx))
             }
             Observations::Realizability(AnalysisOutcome::Refuted(found)) => {
-                Some(realizability_counterexample_wire(found))
+                Some(realizability_counterexample_wire(found, ctx))
             }
             _ => None,
         }
     }
 
     /// Encode the readback record of this actual issued result.
-    pub fn record(&self) -> Result<ProtocolAnalysisRecord, ProtocolRecordError> {
+    pub fn record(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<ProtocolAnalysisRecord, ProtocolRecordError> {
         ProtocolAnalysisRecord::new(
             self.key.as_ref().clone(),
             &self.settlement,
             self.separating_witness(),
+            bounds,
+            storage,
         )
     }
 
@@ -260,6 +265,27 @@ impl ProtocolAnalysisArtifact {
         }
     }
 }
+
+/// A projection's settled record and issued artifact, or the original
+/// observations with the refusal that stopped settlement.
+pub type ProjectionSettled = Result<
+    (TerminalRecord, Option<ProtocolAnalysisArtifact>),
+    (Option<ProjectionOutcome>, ProjectionRefusal),
+>;
+
+/// A realizability search's settled record and issued artifact, or the
+/// original observations with the refusal that stopped settlement.
+pub type RealizabilitySettled = Result<
+    (TerminalRecord, Option<ProtocolAnalysisArtifact>),
+    (
+        Option<RealizabilityOutcome>,
+        RealizabilityRefusal<ReplayRefusal>,
+    ),
+>;
+
+/// The run budget handed back to the caller and the run limit the analysis
+/// reached, if any.
+pub type RunControls = (Option<RunBudget>, Option<RunLimit>);
 
 /// Settle a producer-completed native projection under its original owner.
 #[implements(
@@ -282,13 +308,7 @@ pub fn settle_protocol_projection(
     >,
     budget: Option<RunBudget>,
     output: &mut OutputAdmission,
-) -> (
-    Result<
-        (TerminalRecord, Option<ProtocolAnalysisArtifact>),
-        (Option<ProjectionOutcome>, ProjectionRefusal),
-    >,
-    (Option<RunBudget>, Option<RunLimit>),
-) {
+) -> (ProjectionSettled, RunControls) {
     let completed = match completed {
         Ok(completed) => completed,
         Err(error) => return (Err((None, error)), (budget, None)),
@@ -296,6 +316,9 @@ pub fn settle_protocol_projection(
     finish_projection(index, backend, completed, budget, output)
 }
 
+/// Settle a completed native projection under its original owner: a
+/// cancelled decision is `incomplete`, otherwise the settlement is published
+/// with its retained root.
 #[implements("FR-289-AC-3", "FR-226-AC-13", "FR-621-AC-37")]
 pub fn finish_projection(
     index: RequestIndex,
@@ -303,13 +326,7 @@ pub fn finish_projection(
     completed: ProtocolAnalysisResult<'_, '_, ProjectionWitness, ProjectionCounterexample>,
     budget: Option<RunBudget>,
     output: &mut OutputAdmission,
-) -> (
-    Result<
-        (TerminalRecord, Option<ProtocolAnalysisArtifact>),
-        (Option<ProjectionOutcome>, ProjectionRefusal),
-    >,
-    (Option<RunBudget>, Option<RunLimit>),
-) {
+) -> (ProjectionSettled, RunControls) {
     let reached = reached(completed.outcome());
     let cancellation = VerdictCancellation::capture(completed.cancel());
     let (key, outcome) = completed.into_observations();
@@ -329,7 +346,8 @@ pub fn finish_projection(
         cancellation,
         output,
     )
-    .map_err(|(key, observations, error)| {
+    .map_err(|failure| {
+        let (key, observations, error) = *failure;
         let Observations::Projection(outcome) = observations else {
             unreachable!("projection retains its own observation kind")
         };
@@ -362,16 +380,7 @@ pub fn settle_protocol_realizability<'p>(
     >,
     budget: Option<RunBudget>,
     output: &mut OutputAdmission,
-) -> (
-    Result<
-        (TerminalRecord, Option<ProtocolAnalysisArtifact>),
-        (
-            Option<RealizabilityOutcome>,
-            RealizabilityRefusal<ReplayRefusal>,
-        ),
-    >,
-    (Option<RunBudget>, Option<RunLimit>),
-) {
+) -> (RealizabilitySettled, RunControls) {
     let completed = match completed {
         Ok(completed) => completed,
         Err(error) => return (Err((None, error)), (budget, None)),
@@ -379,6 +388,9 @@ pub fn settle_protocol_realizability<'p>(
     finish_realizability(index, backend, completed, budget, output)
 }
 
+/// Settle a completed native realizability search under its original owner:
+/// a cancelled decision is `incomplete`, otherwise the settlement is published
+/// with its retained root.
 #[implements("FR-289-AC-3", "FR-226-AC-13", "FR-621-AC-37")]
 pub fn finish_realizability(
     index: RequestIndex,
@@ -386,16 +398,7 @@ pub fn finish_realizability(
     completed: ProtocolAnalysisResult<'_, '_, RealizabilityWitness, RealizabilityCounterexample>,
     budget: Option<RunBudget>,
     output: &mut OutputAdmission,
-) -> (
-    Result<
-        (TerminalRecord, Option<ProtocolAnalysisArtifact>),
-        (
-            Option<RealizabilityOutcome>,
-            RealizabilityRefusal<ReplayRefusal>,
-        ),
-    >,
-    (Option<RunBudget>, Option<RunLimit>),
-) {
+) -> (RealizabilitySettled, RunControls) {
     let reached = reached(completed.outcome());
     let cancellation = VerdictCancellation::capture(completed.cancel());
     let (key, outcome) = completed.into_observations();
@@ -415,7 +418,8 @@ pub fn finish_realizability(
         cancellation,
         output,
     )
-    .map_err(|(key, observations, error)| {
+    .map_err(|failure| {
+        let (key, observations, error) = *failure;
         let Observations::Realizability(outcome) = observations else {
             unreachable!("realizability retains its own observation kind")
         };
@@ -461,6 +465,10 @@ fn cancelled(
     )
 }
 
+/// The original key and observations of a publication the owner refused,
+/// with the stop that refused it.
+type PublishRefusal = Box<(ProtocolAnalysisKey, Observations, filament_exact::Stop)>;
+
 #[implements("FR-289-AC-3", "FSpec-FR-331-AC-87")]
 fn publish(
     index: RequestIndex,
@@ -470,23 +478,16 @@ fn publish(
     mut settlement: ProtocolAnalysisSettlement,
     cancellation: VerdictCancellation,
     output: &mut OutputAdmission,
-) -> Result<
-    (TerminalRecord, ProtocolAnalysisArtifact),
-    (
-        ProtocolAnalysisKey,
-        Observations,
-        ValueFundingError<OutputAdmissionFailure>,
-    ),
-> {
+) -> Result<(TerminalRecord, ProtocolAnalysisArtifact), PublishRefusal> {
     let retained = (|| {
-        output.admit_work(1).map_err(ValueFundingError::Policy)?;
+        output.admit_work(1).map_err(retention_stop)?;
         output
             .admit_output_materialization(
                 std::mem::size_of::<ProtocolAnalysisArtifact>()
                     + std::mem::size_of::<ProtocolAnalysisKey>()
                     + 2 * std::mem::size_of::<usize>(),
             )
-            .map_err(ValueFundingError::Policy)?;
+            .map_err(retention_stop)?;
         let witness = match &observations {
             Observations::Projection(AnalysisOutcome::Refuted(found)) => {
                 Some(&found.separating_witness)
@@ -502,12 +503,12 @@ fn publish(
     })();
     let root = match retained {
         Ok(root) => root,
-        Err(error) => return Err((key, observations, error)),
+        Err(error) => return Err(Box::new((key, observations, error))),
     };
     let (native, terminal) = match settlement.value.try_split_for_retention(output) {
         Ok(values) => values,
         Err((_original, error)) => {
-            return Err((key, observations, ValueFundingError::Policy(error)))
+            return Err(Box::new((key, observations, retention_stop(error))))
         }
     };
     settlement.value = native;
@@ -531,11 +532,37 @@ fn publish(
     ))
 }
 
+/// The output owner's refusal as the stop of the retained copy it refused:
+/// output bytes are retained storage, preparation work is workspace.
+#[implements("FSpec-FR-331-AC-87")]
+fn retention_stop(failure: OutputAdmissionFailure) -> filament_exact::Stop {
+    use filament_exact::{Needed, PhysicalStop, Stop, StorageClass};
+    let (class, limit, consumed, requested) = match failure {
+        OutputAdmissionFailure::Work {
+            limit,
+            consumed,
+            requested,
+        } => (StorageClass::Workspace, limit, consumed, requested),
+        OutputAdmissionFailure::OutputBytes {
+            limit,
+            consumed,
+            requested,
+        } => (StorageClass::Retained, limit, consumed, requested),
+    };
+    Stop::Physical(PhysicalStop::WorkspaceLimit {
+        class,
+        bound: limit,
+        requested: consumed
+            .checked_add(requested)
+            .map_or(Needed::Unrepresentable, Needed::Exact),
+    })
+}
+
 #[implements("FSpec-FR-331-AC-87")]
 fn copy_root(
     path: &RuntimeValuePath,
     output: &mut OutputAdmission,
-) -> Result<RuntimeValuePath, ValueFundingError<OutputAdmissionFailure>> {
+) -> Result<RuntimeValuePath, filament_exact::Stop> {
     let ValuePathSubject::Object(object) = &path.subject else {
         unreachable!("the native assessed root is an object")
     };
@@ -546,25 +573,24 @@ fn copy_root(
     let mut text = |value: &str| {
         output
             .admit_work(value.len() as u64)
-            .map_err(ValueFundingError::Policy)?;
+            .map_err(retention_stop)?;
         output
             .admit_output_materialization(value.len())
-            .map_err(ValueFundingError::Policy)?;
+            .map_err(retention_stop)?;
         let mut copied = String::new();
-        copied
-            .try_reserve_exact(value.len())
-            .map_err(|_| ValueFundingError::Allocation {
-                requested: value.len(),
-            })?;
+        copied.try_reserve_exact(value.len()).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: value.len(),
+            })
+        })?;
         copied.push_str(value);
-        Ok::<_, ValueFundingError<OutputAdmissionFailure>>(copied)
+        Ok::<_, filament_exact::Stop>(copied)
     };
     let observation = ObservationIdentity {
         authority: text(&path.observation.authority)?,
         identity: text(&path.observation.identity)?,
     };
-    let object =
-        object.try_clone_with_funding(&mut |request| output.admit_value_funding(request))?;
+    let object = object.clone();
     Ok(RuntimeValuePath {
         observation,
         subject: ValuePathSubject::Object(object),
