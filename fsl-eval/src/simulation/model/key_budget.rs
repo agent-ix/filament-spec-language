@@ -114,6 +114,16 @@ pub(crate) struct KeyBounds<'a> {
     storage: StorageBudget,
 }
 
+impl<'a> KeyBounds<'a> {
+    /// The caller's bounds and a handle on its builder storage.
+    pub(crate) fn new(bounds: &'a Bounds, storage: &StorageBudget) -> Self {
+        Self {
+            bounds,
+            storage: storage.clone(),
+        }
+    }
+}
+
 /// What a model identity construction runs under: a route's context, or the
 /// bounds already taken from one.
 pub(crate) trait KeyRoute<'a> {

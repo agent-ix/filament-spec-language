@@ -5398,11 +5398,20 @@ impl<'a> ModelSystem<'a> {
     /// [`NotSimulated::Extent`] when that classification stops or a
     /// population's identity text does not encode.
     #[implements("FR-125-AC-19", "FR-125-AC-20")]
-    pub fn instances(&self, over: &ValueType) -> Result<Vec<ModelInstance>, NotSimulated> {
+    pub fn instances(
+        &self,
+        over: &ValueType,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<ModelInstance>, NotSimulated> {
         let ValueType::Reference(parameter) = over else {
             return Ok(Vec::new());
         };
-        footprints::universe::instances_legacy(self, parameter)
+        footprints::universe::instances_legacy(
+            self,
+            parameter,
+            &footprints::universe::Legacy { bounds, storage },
+        )
     }
 
     /// Original reference-only instance query under the SAME constructor's
@@ -5452,9 +5461,14 @@ impl<'a> ModelSystem<'a> {
     /// identity, and no instance. Identity checks are deferred here so the
     /// claim can report the earlier outcomes first.
     #[implements("FR-125-AC-13", "FR-125-AC-21", "FR-125-AC-23")]
-    pub fn claim_instances(&self, over: &ValueType) -> Result<ClaimInstances, NoClaimInstances> {
+    pub fn claim_instances(
+        &self,
+        over: &ValueType,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<ClaimInstances, NoClaimInstances> {
         let instances = self
-            .instances(over)
+            .instances(over, bounds, storage)
             .map_err(NoClaimInstances::NotSimulated)?;
         if self.initial_base.is_empty() {
             return Err(NoClaimInstances::NoInitialState);
@@ -5474,8 +5488,13 @@ impl<'a> ModelSystem<'a> {
     ///
     /// The [`NotSimulated`] of [`Self::claim_instances`].
     #[implements("FR-125-AC-13")]
-    pub fn claim_bindings(&self, over: &ValueType) -> Result<ClaimBindings, NotSimulated> {
-        match self.claim_instances(over) {
+    pub fn claim_bindings(
+        &self,
+        over: &ValueType,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<ClaimBindings, NotSimulated> {
+        match self.claim_instances(over, bounds, storage) {
             Ok(instances) => Ok(ClaimBindings::Instances(instances)),
             Err(NoClaimInstances::NotSimulated(error)) => Err(error),
             Err(NoClaimInstances::NoInitialState) => {
@@ -5573,7 +5592,7 @@ impl<'a> ModelSystem<'a> {
         storage: &StorageBudget,
     ) -> Result<Vec<ModelInstance>, NotSimulated> {
         if !self.initial_base.is_empty() {
-            return self.instances(&ValueType::Reference(object.clone()));
+            return self.instances(&ValueType::Reference(object.clone()), bounds, storage);
         }
         let mut seen = BTreeSet::new();
         Ok(self
@@ -5594,9 +5613,11 @@ impl<'a> ModelSystem<'a> {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<impl Iterator<Item = (&'s DeclarationKey, &'s str)> + 's, NotSimulated> {
-        self.universe_members_where(&|population| {
-            Ok(self.overlaps(population, parameter, bounds, storage)?)
-        })
+        self.universe_members_where(
+            &|population| Ok(self.overlaps(population, parameter, bounds, storage)?),
+            bounds,
+            storage,
+        )
     }
 
     /// Every declared key in each population `admits` selects, including keys
@@ -5607,11 +5628,13 @@ impl<'a> ModelSystem<'a> {
         admits: &dyn Fn(
             &fsl_semantics::model::state::StatePopulation,
         ) -> Result<bool, NotSimulated>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<impl Iterator<Item = (&'s DeclarationKey, &'s str)> + 's, NotSimulated> {
         let admitting = footprints::universe::admitting(
             self,
             &mut |population| admits(population),
-            &footprints::universe::Legacy,
+            &footprints::universe::Legacy { bounds, storage },
         )?;
         Ok(admitting.into_iter().flat_map(move |(_, population)| {
             self.universes
@@ -5631,11 +5654,20 @@ impl<'a> ModelSystem<'a> {
     /// # Errors
     /// Returns the same bound and identity classification errors as
     /// [`Self::instances`].
-    pub fn excluded_keys(&self, over: &ValueType) -> Result<Vec<String>, NotSimulated> {
+    pub fn excluded_keys(
+        &self,
+        over: &ValueType,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<String>, NotSimulated> {
         let ValueType::Reference(parameter) = over else {
             return Ok(Vec::new());
         };
-        footprints::universe::excluded_legacy(self, parameter)
+        footprints::universe::excluded_legacy(
+            self,
+            parameter,
+            &footprints::universe::Legacy { bounds, storage },
+        )
     }
 
     /// List policy instances in the existing deterministic order, reserving
@@ -5839,11 +5871,14 @@ impl<'a> ModelSystem<'a> {
         &self,
         over: EffectiveId,
         instance: &ModelInstance,
-    ) -> Result<ObjectReference, InternalFault> {
-        match self.bound_reference_using(over, instance, &footprints::universe::Legacy) {
-            Ok(original) => original,
-            Err(never) => match never {},
-        }
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Result<ObjectReference, InternalFault>, Stop> {
+        self.bound_reference_using(
+            over,
+            instance,
+            &footprints::universe::Legacy { bounds, storage },
+        )
     }
 
     #[implements("FR-125-AC-9", "FR-226-AC-13")]
@@ -5879,11 +5914,14 @@ impl<'a> ModelSystem<'a> {
         &self,
         declared: EffectiveId,
         instance: &ModelInstance,
-    ) -> Result<ObjectReference, InternalFault> {
-        match self.written_reference_using(declared, instance, &footprints::universe::Legacy) {
-            Ok(original) => original,
-            Err(never) => match never {},
-        }
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Result<ObjectReference, InternalFault>, Stop> {
+        self.written_reference_using(
+            declared,
+            instance,
+            &footprints::universe::Legacy { bounds, storage },
+        )
     }
 
     #[implements("FR-125-AC-9", "FR-125-AC-19", "FR-226-AC-13")]
@@ -6051,17 +6089,23 @@ impl<'a> ModelSystem<'a> {
                 return Ok(None);
             };
             let over = ValueType::Reference(identity.clone());
-            let Ok(instances) = self.instances(&over) else {
-                return Ok(None);
+            let instances = match self.instances(&over, bounds, storage) {
+                Ok(instances) => instances,
+                Err(NotSimulated::Stopped(stop)) => return Err(stop),
+                Err(_) => return Ok(None),
             };
             for instance in instances {
-                let Ok(reference) = self.bound_reference(identity.clone(), &instance) else {
+                let Ok(reference) =
+                    self.bound_reference(identity.clone(), &instance, bounds, storage)?
+                else {
                     return Ok(None);
                 };
                 objects.push(reference);
             }
-            let Ok(excluded) = self.excluded_keys(&over) else {
-                return Ok(None);
+            let excluded = match self.excluded_keys(&over, bounds, storage) {
+                Ok(excluded) => excluded,
+                Err(NotSimulated::Stopped(stop)) => return Err(stop),
+                Err(_) => return Ok(None),
             };
             for key in excluded {
                 match self.model.object_reference(type_key, &key, bounds, storage) {
@@ -6487,13 +6531,19 @@ impl TransitionSystem for ModelSystem<'_> {
     fn footprint(
         &self,
         transition: &Self::TransitionId,
+        ctx: &EvalContext<'_>,
     ) -> Option<Result<Footprint, ExpansionStop>> {
         Some(
-            ModelSystem::footprint(self, transition).map_err(|_| ExpansionStop {
-                allocation_requested: None,
-                cause: BROKEN,
-                limit: None,
-                kernel: None,
+            ModelSystem::footprint(self, transition, ctx).map_err(|error| match error {
+                FootprintError::Stopped(stop) => ExpansionStop::from_stop(stop),
+                FootprintError::Refused(_)
+                | FootprintError::UnknownTransition
+                | FootprintError::UnknownConstraint => ExpansionStop {
+                    allocation_requested: None,
+                    cause: BROKEN,
+                    limit: None,
+                    kernel: None,
+                },
             }),
         )
     }

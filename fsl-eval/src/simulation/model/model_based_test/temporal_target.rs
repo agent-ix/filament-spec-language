@@ -124,11 +124,12 @@ impl<'a> TemporalTarget<'a> {
     pub(super) fn letters<'s, 'm>(
         &'s self,
         system: &'s ModelSystem<'m>,
+        ctx: &EvalContext<'_>,
     ) -> Result<super::super::ClauseLetters<'s, 'm>, super::super::LettersRefusal> {
         match self {
-            Self::Source(node) => system.clause_letters(node),
+            Self::Source(node) => system.clause_letters(node, ctx),
             Self::Package { clause, claim, .. } => {
-                system.package_clause_letters_for_use(clause, claim)
+                system.package_clause_letters_for_use(clause, claim, ctx)
             }
         }
     }
