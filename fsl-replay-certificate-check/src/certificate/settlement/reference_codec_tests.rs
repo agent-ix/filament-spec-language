@@ -8,8 +8,13 @@ use crate::spine::reference_codec_tests::with_carrier_codec;
 use crate::TaskTransitionTemplateWire;
 use filament_exact::Integer;
 use fsl_eval::simulation::model::ModelKeyError;
-use fsl_foundation::stop_record::StopCause;
+use fsl_foundation::exec::Exec;
+use fsl_replay_base::reference_budget::ReferenceResources;
 use ix_trace_rs::trace;
+
+fn resources<'a>(exec: &'a Exec<'_>) -> ReferenceResources<'a> {
+    ReferenceResources::new(exec.bounds(), exec.storage().budget())
+}
 
 /// Trace: FSpec-FR-181, FSpec-FR-418-AC-11
 #[trace("TC-471", "FR-120-AC-40")]
@@ -26,8 +31,14 @@ fn call_reference_adapter_uses_checked_admission_and_environment() {
     use serde_json::json;
     use std::collections::BTreeMap;
 
-    let packages =
-        fsl_model_intake::package_input([reference_fixture::DOMAIN_PACKAGE.as_bytes()]).unwrap();
+    let root = Root::new();
+    let exec = root.exec();
+    let packages = fsl_model_intake::package_input(
+        [reference_fixture::DOMAIN_PACKAGE.as_bytes()],
+        exec.bounds(),
+        exec.storage().budget(),
+    )
+    .unwrap();
     let source = fsl_foundation::SourceIdentity::new("test", "checked-call-reference");
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nmodel Config = {:?};\nfunction keep using v(x: Config::ConfigVersion): Config::ConfigVersion pure {{ x }}\n",
@@ -69,6 +80,8 @@ fn call_reference_adapter_uses_checked_admission_and_environment() {
         &provisions,
         &selected,
         ObservationLimits::default(),
+        exec.bounds(),
+        exec.storage().budget(),
     )
     .expect("actual call object environment");
     let [native] = objects.references() else {
@@ -80,10 +93,10 @@ fn call_reference_adapter_uses_checked_admission_and_environment() {
             parameter: "x".to_owned(),
             value: filament_exact::Value::Reference(native.clone()),
         }],
+        crate::exec_fixture::LIMITS,
         filament_semantic_value::supplied_stop::SuppliedLimits::default(),
     );
-    let root = Root::new();
-    let exec = root.exec();
+    let mut ctx = root.ctx();
     let outcome = crate::spine::run_compiled(
         &compiled.checked,
         &compiled.models,
@@ -92,7 +105,7 @@ fn call_reference_adapter_uses_checked_admission_and_environment() {
         &objects,
         &SuppliedBackends::default(),
         &PrepareLimits::default(),
-        &exec,
+        &mut ctx,
     )
     .map(|execution| execution.outcome)
     .expect("direct checked function execution");
@@ -101,14 +114,26 @@ fn call_reference_adapter_uses_checked_admission_and_environment() {
         panic!("a reference-valued completed call");
     };
     assert_eq!(&result, native);
-    let catalog = ReferenceCatalog::from_checked_call(checked, models, &exec)
-        .expect("genuine checked call catalog");
+    let catalog = ReferenceCatalog::from_checked_call(
+        checked,
+        models,
+        exec.bounds(),
+        exec.storage().budget(),
+    )
+    .expect("genuine checked call catalog");
     assert!(catalog.package().is_none());
     assert!(catalog.model().is_none());
     let codec = ReferenceCodec::for_checked_call(&catalog, checked, models, &objects).unwrap();
-    let wire = codec.encode_reference(&result, &exec, 64).unwrap();
+    let wire = codec
+        .encode_reference(&result, resources(&exec), 64)
+        .unwrap();
     assert_eq!(wire["identity"], "e99baa63616c6c");
-    assert_eq!(codec.restore_reference(&wire, &exec, 64).unwrap(), result);
+    assert_eq!(
+        codec
+            .restore_reference(&wire, resources(&exec), 64)
+            .unwrap(),
+        result
+    );
     // A genuine call-admitted reference also crosses both task-template
     // transition arms. This exercises the shared operation adapter and
     // nested refusal pointer rather than constructing catalog evidence.
@@ -134,7 +159,11 @@ fn call_reference_adapter_uses_checked_admission_and_environment() {
         source_transition: Some(transition),
         priority: Some(1),
     };
-    let mut carrier = codec.scope(&exec, 64, filament_canonical::Limits::new(100000));
+    let mut carrier = codec.scope(
+        resources(&exec),
+        64,
+        filament_canonical::Limits::new(100000),
+    );
     let mut task_wire = carrier.encode_task_template(&template).unwrap();
     assert_eq!(
         task_wire["release"]["operation"],
@@ -157,7 +186,7 @@ fn call_reference_adapter_uses_checked_admission_and_environment() {
     // The certificate codec transports this opaque key; this is a carrier
     // roundtrip, not a claim that its graph proves an obligation.
     let key = fsl_eval::simulation::StateKey::from_canonical_bytes(b"null".to_vec());
-    let certificate = crate::ZoneCertificate {
+    let certificate = crate::certificate::zone_certificate::ZoneCertificate {
         obligation: (),
         scale: filament_exact::Integer::from(1_i64),
         lu_bounds: crate::LuBounds {
@@ -167,7 +196,10 @@ fn call_reference_adapter_uses_checked_admission_and_environment() {
         nodes: vec![crate::CertNode {
             state_key: key.clone(),
             automaton_state: 0,
-            zone: crate::Zone::zero(1),
+            zone: {
+                let ctx = root.ctx();
+                crate::Zone::zero(1, &ctx).unwrap()
+            },
             locked: false,
             product: None,
         }],
@@ -208,13 +240,14 @@ fn call_reference_adapter_uses_checked_admission_and_environment() {
         certificate_wire["edges"][1]["transition"]["release"]["receiver"],
         wire
     );
-    let (restored_certificate, identity) = crate::ZoneCertificate::from_wire_with_references(
-        &certificate_wire,
-        (),
-        None,
-        &mut carrier,
-    )
-    .unwrap();
+    let (restored_certificate, identity) =
+        crate::certificate::zone_certificate::ZoneCertificate::from_wire_with_references(
+            &certificate_wire,
+            (),
+            None,
+            &mut carrier,
+        )
+        .unwrap();
     assert_eq!(
         restored_certificate.nodes[0].state_key.as_bytes(),
         key.as_bytes()
@@ -229,7 +262,7 @@ fn call_reference_adapter_uses_checked_admission_and_environment() {
     malformed_certificate["edges"][1]["transition"]["release"]["receiver"]["identity"] =
         json!("FF");
     assert!(
-        matches!(crate::ZoneCertificate::from_wire_with_references(&malformed_certificate, (), None, &mut carrier), Err(crate::ZoneCertificateReferenceError::Reference(ReferenceCodecError::Refused { reason: ReferenceFailure::InvalidIdentity, pointer })) if pointer == "/edges/1/transition/release/receiver/identity")
+        matches!(crate::certificate::zone_certificate::ZoneCertificate::from_wire_with_references(&malformed_certificate, (), None, &mut carrier), Err(crate::ZoneCertificateReferenceError::Reference(ReferenceCodecError::Refused { reason: ReferenceFailure::InvalidIdentity, pointer })) if pointer == "/edges/1/transition/release/receiver/identity")
     );
     let foreign: SelectedModels = models.clone();
     assert!(matches!(
@@ -242,11 +275,11 @@ fn call_reference_adapter_uses_checked_admission_and_environment() {
     let starved = Root::new().with_retained_bytes(0);
     let starved = starved.exec();
     assert!(matches!(
-        codec.encode_reference(native, &starved, 64),
+        codec.encode_reference(native, resources(&starved), 64),
         Err(ReferenceCodecError::Key {
             source: ModelKeyError::Stopped(record),
             ..
-        }) if record.cause == StopCause::StorageLimit
+        }) if matches!(record, filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { .. }))
     ));
     assert_eq!(starved.storage().budget().live(), 0);
 }
@@ -263,7 +296,7 @@ fn assert_complete_carrier_limit(
     let size = u64::try_from(bytes.len()).unwrap();
     let root = Root::new();
     let exec = root.exec();
-    let mut scope = codec.scope(&exec, 64, filament_canonical::Limits::new(size));
+    let mut scope = codec.scope(resources(&exec), 64, filament_canonical::Limits::new(size));
     for _ in 0..2 {
         let actual = encode(&mut scope).expect("the complete root fits exactly");
         assert_eq!(actual, *expected);
@@ -273,7 +306,11 @@ fn assert_complete_carrier_limit(
         );
     }
     drop(scope);
-    let mut scope = codec.scope(&exec, 64, filament_canonical::Limits::new(size - 1));
+    let mut scope = codec.scope(
+        resources(&exec),
+        64,
+        filament_canonical::Limits::new(size - 1),
+    );
     let error = encode(&mut scope).expect_err("whole-root bytes exceed N-1");
     let ReferenceCodecError::Key {
         source: ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(limit)),
@@ -294,7 +331,6 @@ fn assert_complete_carrier_limit(
 #[trace("FR-277-AC-14")]
 #[test]
 fn complete_carrier_bytes_bound_transitions_templates_and_scalar_certificates() {
-    use filament_exact::Rational;
     use filament_semantic_value::model_transition::ModelTransition;
     use serde_json::json;
 
@@ -316,7 +352,7 @@ fn complete_carrier_bytes_bound_transitions_templates_and_scalar_certificates() 
             source_transition: Some(transition.clone()),
             priority: Some(1),
         };
-        let rational = || Rational::from_integer(Integer::one());
+        let rational = || crate::exec_fixture::fixture_rational(1, 1);
         let product =
             crate::certificate::task_product::task_product_closed_no_release_product(vec![
                 crate::TaskQueueBound {
@@ -325,14 +361,14 @@ fn complete_carrier_bytes_bound_transitions_templates_and_scalar_certificates() 
                     arrival: crate::TaskArrivalKind::Periodic,
                     interarrival: rational(),
                     relative_deadline: rational(),
-                    max_jitter: Rational::from_integer(Integer::zero()),
+                    max_jitter: crate::exec_fixture::fixture_rational(0, 1),
                     work_lower: rational(),
                     work_upper: rational(),
                     max_jobs: 1,
                 },
             ])
-            .unwrap();
-        let mut certificate = crate::ZoneCertificate {
+            .expect("fixture has a task row");
+        let mut certificate = crate::certificate::zone_certificate::ZoneCertificate {
             obligation: (),
             scale: Integer::one(),
             lu_bounds: crate::LuBounds {
@@ -342,7 +378,11 @@ fn complete_carrier_bytes_bound_transitions_templates_and_scalar_certificates() 
             nodes: vec![crate::CertNode {
                 state_key: fsl_eval::simulation::StateKey::from_canonical_bytes(b"null".to_vec()),
                 automaton_state: 0,
-                zone: crate::Zone::zero(1),
+                zone: {
+                    let root = Root::new();
+                    let ctx = root.ctx();
+                    crate::Zone::zero(1, &ctx).unwrap()
+                },
                 locked: false,
                 product: None,
             }],
@@ -367,7 +407,9 @@ fn complete_carrier_bytes_bound_transitions_templates_and_scalar_certificates() 
         });
         assert_complete_carrier_limit(
             codec,
-            &crate::certificate::task_product::task_product_to_wire(&product).unwrap(),
+            &crate::certificate::task_product::task_product_to_wire(&product)
+                .unwrap()
+                .unwrap(),
             |scope| {
                 crate::certificate::task_product::task_product_to_wire_with_references(
                     &product, scope,

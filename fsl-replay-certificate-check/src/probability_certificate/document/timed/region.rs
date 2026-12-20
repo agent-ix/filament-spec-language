@@ -914,20 +914,20 @@ mod tests {
     #[test]
     #[trace("FR-204-AC-9", "FR-202-AC-8")]
     fn a_race_class_replays_from_the_actual_fraction_and_projects_away_its_timer() {
-        let third = Rational::new(1_u64.into(), 3_u64.into()).expect("one third");
-        let before = vec![third, Rational::from_integer(0_u64.into())];
+        let third = crate::exec_fixture::fixture_rational(1, 3);
+        let before = vec![third, crate::exec_fixture::fixture_rational(0, 1)];
         let start = CheckerRegion::from_valuation(&before[..1], &[3], 1)
             .and_then(|region| region.with_race_clock(2))
             .expect("a fresh race clock");
         let open = start.successor();
         assert_eq!(
             open.delay_from(&before, 1),
-            Some(Rational::new(1_u64.into(), 3_u64.into()).expect("one third"))
+            Some(crate::exec_fixture::fixture_rational(1, 3))
         );
         let boundary = open.successor();
         assert_eq!(
             boundary.delay_from(&before, 1),
-            Some(Rational::new(2_u64.into(), 3_u64.into()).expect("two thirds"))
+            Some(crate::exec_fixture::fixture_rational(2, 3))
         );
         assert_eq!(
             boundary
@@ -967,12 +967,12 @@ mod tests {
         assert_eq!(
             future.delay_from(
                 &[
-                    Rational::from_integer(2_u64.into()),
-                    Rational::from_integer(0_u64.into())
+                    crate::exec_fixture::fixture_rational(2, 1),
+                    crate::exec_fixture::fixture_rational(0, 1)
                 ],
                 1
             ),
-            Some(Rational::from_integer(1_u64.into()))
+            Some(crate::exec_fixture::fixture_rational(1, 1))
         );
     }
     use serde_json::Value;
@@ -1386,7 +1386,7 @@ mod tests {
                 } else {
                     assert_eq!(
                         result.unwrap(),
-                        Some(Rational::new(Integer::one(), Integer::from(2_u64)).unwrap())
+                        Some(crate::exec_fixture::fixture_rational(1, 2))
                     );
                 }
             }

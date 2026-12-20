@@ -12,12 +12,35 @@ use filament_semantic_value::provenance::OccurrenceKey as OccurrenceKeyForTest;
 use fsl_foundation::{Code, QualifiedName, Setting};
 use ix_trace_rs::trace;
 
+fn bounded_to_wire(
+    request: &ReplayRequest,
+) -> Result<ReplayRequestWire, ReplayTargetConversionRefusal> {
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    super::to_wire(request, bounds, storage).expect("wire conversion fits its test bounds")
+}
+
+fn identifier(text: &str) -> Identifier {
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    Identifier::construct(text.to_owned(), bounds, storage)
+        .expect("fixture identifier fits its wire context")
+}
+
+fn occurrence(node: filament_exact::NodeKey, role: &str, ordinal: u64) -> OccurrenceKeyForTest {
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    let role = filament_exact::Role::construct(role.to_owned(), bounds, storage)
+        .expect("fixture role fits its wire context");
+    let origin = filament_exact::Origin::construct(role, ordinal, bounds, storage)
+        .expect("fixture occurrence fits its wire context");
+    OccurrenceKeyForTest::new(node, origin)
+}
+
 #[trace("FR-071-AC-7")]
 #[test]
 fn measured_request_size_counts_both_observation_labels() {
     let mut without_observation = wire(1);
     without_observation.observation = None;
-    let base = super::measured_encoded_bytes(&without_observation);
+    let base = super::measured_encoded_bytes(&without_observation)
+        .expect("the bounded fixture request measures");
 
     let authority = "observation-authority".to_owned();
     let identity = "observation-identity".to_owned();
@@ -27,7 +50,8 @@ fn measured_request_size_counts_both_observation_labels() {
         identity: identity.clone(),
     });
 
-    let measured = super::measured_encoded_bytes(&with_observation);
+    let measured = super::measured_encoded_bytes(&with_observation)
+        .expect("the bounded fixture request measures");
     assert_eq!(
         measured,
         base.saturating_add(authority.len())
@@ -56,7 +80,7 @@ fn function_source_and_request_invocation_references_must_match() {
         valid.source_invocation(),
         Some(&crate::test_invocation_ref())
     );
-    let round_trip = super::to_wire(&valid).expect("external request target converts");
+    let round_trip = bounded_to_wire(&valid).expect("external request target converts");
     assert_eq!(round_trip.invocation, Some(crate::test_invocation_ref()));
     assert_eq!(
         round_trip.source_invocation,
@@ -128,7 +152,7 @@ fn function_source_and_request_invocation_references_must_match() {
     non_function.invocation = None;
     non_function.source_invocation = None;
     non_function.observation = None;
-    assert!(super::decode(non_function.clone(), crate::ReplayLimits::default()).is_ok());
+    assert!(super::decode(non_function, crate::ReplayLimits::default()).is_ok());
 
     let mut non_function_product_invocation = wire(1);
     non_function_product_invocation.replay_target =
@@ -147,10 +171,14 @@ fn function_source_and_request_invocation_references_must_match() {
         })
     ));
 
-    non_function.invocation = Some(crate::test_invocation_ref());
-    non_function.source_invocation = Some(crate::test_invocation_ref());
+    let mut non_function_with_invocation = wire(1);
+    non_function_with_invocation.replay_target =
+        RequestTargetWire::frame_operation(frame_target());
+    non_function_with_invocation.invocation = Some(crate::test_invocation_ref());
+    non_function_with_invocation.source_invocation = Some(crate::test_invocation_ref());
+    non_function_with_invocation.observation = None;
     assert!(matches!(
-        super::decode(non_function, crate::ReplayLimits::default()),
+        super::decode(non_function_with_invocation, crate::ReplayLimits::default()),
         Err(ReplayRequestRefusal::InvocationIdentity {
             pointer: "/replay/source/invocation",
             cause: InvocationIdentityCause::Unknown,
@@ -177,8 +205,7 @@ fn tc_185_carries_exactly_o26_members_and_round_trips() {
     );
 
     let round_tripped = super::decode(
-        crate::replay_request_to_wire(&request)
-            .expect("external request target converts"),
+        bounded_to_wire(&request).expect("external request target converts"),
         crate::ReplayLimits::default(),
     )
     .unwrap();
@@ -331,7 +358,7 @@ fn tc_186_dependencies_round_trip_and_refuse_at_decode() {
         .map(|entry| entry.identity().as_str())
         .collect();
     assert_eq!(identities, ["test/b", "test/a"]);
-    let wire = super::to_wire(&request).expect("external request target converts");
+    let wire = bounded_to_wire(&request).expect("external request target converts");
     assert_eq!(
         wire.dependencies,
         entries
@@ -448,7 +475,8 @@ fn dependency_internal_strings_are_bounded_before_request_retention() {
     let site = fsl_replay_spine::spine::call_site::locate_in_checked(
         &unit.checked,
         "fixture",
-        &QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap(),
+        &QualifiedName::new(vec![identifier("f")]).unwrap(),
+        &crate::exec_fixture::Root::new().exec(),
     )
     .expect("the checked function is present");
     let mut absent = wire(1);
@@ -457,9 +485,9 @@ fn dependency_internal_strings_are_bounded_before_request_retention() {
     absent.stage_limits.clear();
     absent.state_environment = StateEnvironment::default();
     absent.backend = "bound-test".to_owned();
-    absent.source = ReplaySource::Input(Vec::new());
+    absent.source = ReplaySource::Input(Vec::new()).into();
     absent.replay_target = RequestTargetWire::function(
-        QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap(),
+        QualifiedName::new(vec![identifier("f")]).unwrap(),
         site.declaration.clone(),
     );
     absent.obligation_identity = site.obligation_identity().clone();
@@ -472,7 +500,8 @@ fn dependency_internal_strings_are_bounded_before_request_retention() {
         dependency_bytes,
     ));
     absent.dependencies.push(entry);
-    let baseline = super::measured_encoded_bytes(&absent);
+    let baseline = super::measured_encoded_bytes(&absent)
+        .expect("the bounded fixture request measures");
     let rows = vec![
         CheckedRefinementInternal {
             refinement: "r".repeat(DEFAULT_INPUT_BYTES + 1).into_boxed_str(),
@@ -494,8 +523,18 @@ fn dependency_internal_strings_are_bounded_before_request_retention() {
         + 2 * std::mem::size_of::<CheckedRefinementInternal>()
         + 3 * std::mem::size_of::<Box<str>>();
     let exact = u64::try_from(baseline + added).unwrap();
-    let mut oversized = absent.clone();
-    oversized.dependencies[0].refinement_internals = Some(rows.clone());
+    let admitted = super::decode(
+        absent,
+        ReplayLimits::default().with_input_bytes(u64::try_from(baseline).unwrap()),
+    )
+        .expect("the request without oversized internals decodes");
+    assert_eq!(admitted.dependencies()[0].refinement_internals(), None);
+    let oversized = || {
+        let mut wire = bounded_to_wire(&admitted)
+            .expect("the admitted request converts to wire form");
+        wire.dependencies[0].refinement_internals = Some(rows.clone());
+        wire
+    };
     let expected = |bound| {
         ReplayRequestRefusal::BoundExceeded(BoundExceeded {
             bound,
@@ -503,7 +542,7 @@ fn dependency_internal_strings_are_bounded_before_request_retention() {
         })
     };
     assert_eq!(
-        match super::decode(oversized.clone(), ReplayLimits::default()) {
+        match super::decode(oversized(), ReplayLimits::default()) {
             Err(refusal) => refusal,
             Ok(_) => panic!("oversized dependency internals bypassed the reader bound"),
         },
@@ -511,7 +550,7 @@ fn dependency_internal_strings_are_bounded_before_request_retention() {
     );
     assert_eq!(
         match super::decode(
-            oversized.clone(),
+            oversized(),
             ReplayLimits::default().with_input_bytes(exact - 1)
         ) {
             Err(refusal) => refusal,
@@ -519,18 +558,12 @@ fn dependency_internal_strings_are_bounded_before_request_retention() {
         },
         expected(exact - 1)
     );
-    let admitted = super::decode(oversized, ReplayLimits::default().with_input_bytes(exact))
+    let admitted = super::decode(oversized(), ReplayLimits::default().with_input_bytes(exact))
         .expect("the exact complete size fits");
     assert_eq!(
         admitted.dependencies()[0].refinement_internals(),
         Some(rows.as_slice())
     );
-    let absent = super::decode(
-        absent,
-        ReplayLimits::default().with_input_bytes(u64::try_from(baseline).unwrap()),
-    )
-    .expect("an absent list uses only the original members");
-    assert_eq!(absent.dependencies()[0].refinement_internals(), None);
 }
 
 /// ADR-013 O-19: an empty `backend` member refuses, and a non-empty one
@@ -573,7 +606,7 @@ fn tc_187_selection_is_always_a_typed_qualified_name() {
     };
     assert_eq!(function.segments().len(), 2);
     let round_tripped = super::decode(
-        super::to_wire(&request).expect("external request target converts"),
+        bounded_to_wire(&request).expect("external request target converts"),
         crate::ReplayLimits::default(),
     )
     .unwrap();
@@ -595,7 +628,7 @@ fn an_unobserved_temporal_request_round_trips_its_over_binding() {
     wire.replay_target = RequestTargetWire::state_clause_over(clause_name(), binding.clone());
     wire.invocation = None;
     wire.source_invocation = None;
-    let refusal = super::decode(wire.clone(), crate::ReplayLimits::default()).unwrap_err();
+    let refusal = super::decode(wire, crate::ReplayLimits::default()).unwrap_err();
     assert_eq!(
         refusal,
         ReplayRequestRefusal::ObservationIdentity {
@@ -604,12 +637,16 @@ fn an_unobserved_temporal_request_round_trips_its_over_binding() {
         }
     );
 
-    wire.observation = None;
-    let request = super::decode(wire, crate::ReplayLimits::default()).unwrap();
+    let mut unobserved = wire(1);
+    unobserved.replay_target = RequestTargetWire::state_clause_over(clause_name(), binding.clone());
+    unobserved.invocation = None;
+    unobserved.source_invocation = None;
+    unobserved.observation = None;
+    let request = super::decode(unobserved, crate::ReplayLimits::default()).unwrap();
     assert_eq!(request.over(), Some(&binding));
 
     let round_tripped = super::decode(
-        super::to_wire(&request).expect("external request target converts"),
+        bounded_to_wire(&request).expect("external request target converts"),
         crate::ReplayLimits::default(),
     )
     .unwrap();
@@ -619,16 +656,16 @@ fn an_unobserved_temporal_request_round_trips_its_over_binding() {
 fn frame_target() -> crate::witness::FrameOperation {
     crate::witness::FrameOperation {
         object: QualifiedName::new(vec![
-            Identifier::new("Config").unwrap(),
-            Identifier::new("ConfigVersion").unwrap(),
+            identifier("Config"),
+            identifier("ConfigVersion"),
         ])
         .unwrap(),
-        operation: Identifier::new("attemptUpdate").unwrap(),
+        operation: identifier("attemptUpdate"),
     }
 }
 
 fn clause_name() -> QualifiedName {
-    QualifiedName::new(vec![Identifier::new("VersionUnchanged").unwrap()]).unwrap()
+    QualifiedName::new(vec![identifier("VersionUnchanged")]).unwrap()
 }
 
 fn model_graph_source() -> ReplaySource {
@@ -640,12 +677,7 @@ fn model_graph_source() -> ReplaySource {
             reductions: Default::default(),
         },
         crate::target::test_key(),
-        filament_exact::NodeKey::new(
-            "fixture",
-            vec![filament_exact::PathSegment::Text("node".into())],
-            3,
-        )
-        .expect("a fixture key"),
+        crate::fixture_node(3),
         Vec::new(),
         wire(1).value_limits,
         Vec::new(),
@@ -665,7 +697,7 @@ fn refusal_of(wire: ReplayRequestWire) -> ReplayRequestRefusal {
 fn tc_185_each_replay_target_round_trips() {
     let targets = [
         ReplayTarget::function(
-            QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap(),
+            QualifiedName::new(vec![identifier("f")]).unwrap(),
             Some(crate::target::test_key()),
         ),
         ReplayTarget::FrameOperation(frame_target()),
@@ -685,7 +717,7 @@ fn tc_185_each_replay_target_round_trips() {
         let request = super::decode(wire, crate::ReplayLimits::default()).unwrap();
         assert_eq!(request.replay_target(), Some(&target));
         let again = super::decode(
-            super::to_wire(&request).expect("external request target converts"),
+            bounded_to_wire(&request).expect("external request target converts"),
             crate::ReplayLimits::default(),
         )
         .unwrap();
@@ -698,19 +730,11 @@ fn tc_185_each_replay_target_round_trips() {
 #[trace("TC-185", "FR-071-AC-15")]
 #[test]
 fn tc_185_a_function_request_round_trips_its_occurrence_key() {
-    let function = QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap();
-    let node = filament_exact::NodeKey::new(
-        "fixture",
-        vec![filament_exact::PathSegment::Text("node".into())],
-        5,
-    )
-    .expect("a fixture key");
+    let function = QualifiedName::new(vec![identifier("f")]).unwrap();
+    let node = crate::fixture_node(5);
     for key in [
-        OccurrenceKeyForTest::new(
-            node.clone(),
-            filament_exact::Origin::new("declaration".into(), 0),
-        ),
-        OccurrenceKeyForTest::new(node, filament_exact::Origin::new("expression".into(), 1)),
+        occurrence(node.clone(), "declaration", 0),
+        occurrence(node, "expression", 1),
     ] {
         let mut wire = wire(1);
         wire.replay_target = RequestTargetWire::function(function.clone(), key.clone());
@@ -722,7 +746,7 @@ fn tc_185_a_function_request_round_trips_its_occurrence_key() {
             Some(&key)
         );
         let again = super::decode(
-            super::to_wire(&request).expect("external request target converts"),
+            bounded_to_wire(&request).expect("external request target converts"),
             crate::ReplayLimits::default(),
         )
         .unwrap();
@@ -739,7 +763,7 @@ fn tc_185_a_function_request_round_trips_its_occurrence_key() {
 fn model_graph_request_uses_envelope_identity_without_a_target() {
     let mut request_wire = wire(1);
     request_wire.replay_target = RequestTargetWire::default();
-    request_wire.source = model_graph_source();
+    request_wire.source = model_graph_source().into();
     request_wire.invocation = None;
     request_wire.source_invocation = None;
     request_wire.observation = None;
@@ -748,7 +772,7 @@ fn model_graph_request_uses_envelope_identity_without_a_target() {
     assert!(matches!(request.source(), ReplaySource::ModelGraph(_)));
 
     let mut with_target = wire(1);
-    with_target.source = model_graph_source();
+    with_target.source = model_graph_source().into();
     with_target.observation = None;
     assert!(matches!(
         super::decode(with_target, crate::ReplayLimits::default()),
@@ -775,7 +799,7 @@ fn model_graph_request_uses_envelope_identity_without_a_target() {
 #[trace("TC-185", "FR-071-AC-14")]
 #[test]
 fn tc_185_replay_target_refusals_precede_the_byte_provision_rule() {
-    let function = QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap();
+    let function = QualifiedName::new(vec![identifier("f")]).unwrap();
     let cases: [(RequestTargetWire, ReplayRequestRefusal, &str, &str); 9] = [
         (
             RequestTargetWire {
@@ -956,14 +980,10 @@ fn tc_210_debug_never_reproduces_byte_provision_raw_bytes() {
     // `Input` arm.
     let distinctive_value: i128 = 918_273_645;
     request_wire.source = ReplaySource::Input(vec![crate::witness::CanonicalAssignment {
-        parameter: filament_exact::NodeKey::new(
-            "fixture",
-            vec![filament_exact::PathSegment::Text("node".into())],
-            42,
-        )
-        .expect("a fixture key"),
+        parameter: crate::fixture_node(42),
         value: crate::witness::WitnessValue::Integer(distinctive_value),
-    }]);
+    }])
+    .into();
     let request = super::decode(request_wire, crate::ReplayLimits::default()).unwrap();
 
     let debug = format!("{request:?}");
@@ -1003,19 +1023,8 @@ fn tc_210_debug_never_reproduces_byte_provision_raw_bytes() {
 #[trace("FSpec-TC-523", "FR-071-AC-34", "FR-128-AC-19")]
 #[test]
 fn typed_model_subject_preserves_identity_and_rejects_wire_targets() {
-    let root = filament_exact::NodeKey::new(
-        "test/counter",
-        vec![
-            filament_exact::PathSegment::Text("model".to_owned()),
-            filament_exact::PathSegment::Text("model_root".to_owned()),
-        ],
-        0,
-    )
-    .expect("a model root");
-    let occurrence = OccurrenceKeyForTest::new(
-        root.clone(),
-        filament_exact::Origin::new(filament_exact::Role::new("generated"), 0),
-    );
+    let root = crate::fixture_node(0);
+    let occurrence = occurrence(root.clone(), "generated", 0);
     let target = ModelSubjectTarget::from_occurrence(&occurrence)
         .expect("generated model root occurrence selects a model subject");
     let identity = ObligationIdentity::new(
@@ -1027,15 +1036,21 @@ fn typed_model_subject_preserves_identity_and_rejects_wire_targets() {
     );
     let mut request_wire = wire(1);
     request_wire.replay_target = RequestTargetWire::default();
-    request_wire.source = ReplaySource::ModelTrace;
+    request_wire.source = ReplaySource::ModelTrace.into();
     request_wire.invocation = None;
     request_wire.source_invocation = None;
     request_wire.observation = None;
     request_wire.obligation_identity = identity.clone();
 
+    let mut external_wire = wire(1);
+    external_wire.replay_target = RequestTargetWire::default();
+    external_wire.source = ReplaySource::ModelTrace.into();
+    external_wire.invocation = None;
+    external_wire.source_invocation = None;
+    external_wire.observation = None;
     assert!(
         matches!(
-            super::decode(request_wire.clone(), crate::ReplayLimits::default()),
+            super::decode(external_wire, crate::ReplayLimits::default()),
             Err(ReplayRequestRefusal::MissingReplayTarget)
         ),
         "external FR-323 decoding must not accept the internal source"
@@ -1050,7 +1065,7 @@ fn typed_model_subject_preserves_identity_and_rejects_wire_targets() {
     assert_eq!(request.model_subject_target(), Some(&target));
     assert_eq!(request.obligation_identity(), identity);
     assert!(matches!(
-        super::to_wire(&request),
+        bounded_to_wire(&request),
         Err(ReplayTargetConversionRefusal::ModelSubject)
     ));
 
@@ -1077,10 +1092,13 @@ fn typed_model_subject_preserves_identity_and_rejects_wire_targets() {
         family_payload: Some(crate::NoPayload),
         ..defaults
     };
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
     let envelope = crate::WitnessEnvelope::reconstruct_model_subject(
         packet,
         crate::ReplayLimits::default(),
         target.clone(),
+        bounds,
+        storage,
     )
     .expect("the typed model envelope has no FR-323 target");
     assert_eq!(envelope.obligation_identity(), identity);
@@ -1091,13 +1109,16 @@ fn typed_model_subject_preserves_identity_and_rejects_wire_targets() {
         ReplayTarget::ModelSubject(actual) if actual == &target
     ));
     let (packet, packet_target) = envelope
-        .to_model_subject_packet()
+        .to_model_subject_packet(bounds, storage)
+        .expect("typed model packet conversion completes")
         .expect("typed model packet retains its selector");
     assert_eq!(packet_target, target);
     let round_trip = crate::WitnessEnvelope::reconstruct_model_subject(
         packet,
         crate::ReplayLimits::default(),
         packet_target,
+        bounds,
+        storage,
     )
     .expect("the typed packet round-trips with its selector");
     assert_eq!(round_trip.obligation_identity(), identity);

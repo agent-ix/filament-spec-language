@@ -683,7 +683,7 @@ mod map_reads_tests {
             }
         };
         let oracle_reads = RefCell::new(Vec::new());
-        let bounds = HybridReplayBounds::unlimited();
+        let bounds = super::super::HybridReplayBounds::unlimited();
         let meter = HybridCheck::replay(&bounds);
         let expected = recursive_map(&input, &|read| Ok(map(&oracle_reads, read)), &meter).unwrap();
         let actual_reads = RefCell::new(Vec::new());
@@ -710,7 +710,7 @@ mod map_reads_tests {
             }
             let input = call(vec![argument]);
             let visits = RefCell::new(Vec::new());
-            let bounds = HybridReplayBounds::unlimited();
+            let bounds = super::super::HybridReplayBounds::unlimited();
             let meter = HybridCheck::replay(&bounds);
             let mapped = input
                 .map_reads(

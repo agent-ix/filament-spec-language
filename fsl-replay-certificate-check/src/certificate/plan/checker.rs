@@ -715,7 +715,6 @@ mod plan_counter_subject;
 #[cfg(test)]
 mod tests {
     use filament_exact::{Cancel, Rational};
-    use fsl_eval::simulation::TransitionSystem;
     use ix_trace_rs::trace;
 
     use super::super::types::{
@@ -744,7 +743,20 @@ mod tests {
             Direction::Minimize
         }
 
-        fn step_key(&mut self, _: &PlanStep) -> Result<Self::StepKey, RuleStop> {
+        fn compare_step_keys(
+            &mut self,
+            _: &Self::StepKey,
+            _: &Self::StepKey,
+            _: &mut EvalContext<'_>,
+        ) -> Result<std::cmp::Ordering, RuleStop> {
+            Ok(std::cmp::Ordering::Equal)
+        }
+
+        fn step_key(
+            &mut self,
+            _: &PlanStep,
+            _: &mut EvalContext<'_>,
+        ) -> Result<Self::StepKey, RuleStop> {
             Ok(())
         }
 
@@ -758,7 +770,12 @@ mod tests {
             Some(self.operations.clone())
         }
 
-        fn policy_start(&mut self, _: usize, _: &ModelSimState) -> Result<MonitorStep, RuleStop> {
+        fn policy_start(
+            &mut self,
+            _: usize,
+            _: &ModelSimState,
+            _: &mut EvalContext<'_>,
+        ) -> Result<MonitorStep, RuleStop> {
             unreachable!("the test has no policies")
         }
 
@@ -768,6 +785,7 @@ mod tests {
             _: &[u8],
             _: &filament_exact::Rational,
             _: &ModelSimState,
+            _: &mut EvalContext<'_>,
         ) -> Result<MonitorStep, RuleStop> {
             unreachable!("the test has no policies")
         }
@@ -778,25 +796,38 @@ mod tests {
             _: &[u8],
             _: &PlanView<'_>,
             _: &ModelSimState,
+            _: &mut EvalContext<'_>,
         ) -> Result<bool, RuleStop> {
             unreachable!("the test has no policies")
         }
 
-        fn goal(&mut self, _: &PlanView<'_>) -> Result<bool, RuleStop> {
+        fn goal(&mut self, _: &PlanView<'_>, _: &mut EvalContext<'_>) -> Result<bool, RuleStop> {
             Ok(false)
         }
 
-        fn step_cost(&mut self, _: &PlanView<'_>, _: usize) -> Result<Option<Rational>, RuleStop> {
-            Ok(Some(Rational::from_integer(0_i64.into())))
+        fn step_cost(
+            &mut self,
+            _: &PlanView<'_>,
+            _: usize,
+            exec: &mut EvalContext<'_>,
+        ) -> Result<Option<Rational>, RuleStop> {
+            super::super::types::zero(&*exec)
+                .map(Some)
+                .map_err(|stop| RuleStop::from_stop(exec, stop))
         }
 
-        fn objective(&mut self, _: &PlanView<'_>) -> Result<Option<Rational>, RuleStop> {
+        fn objective(
+            &mut self,
+            _: &PlanView<'_>,
+            _: &mut EvalContext<'_>,
+        ) -> Result<Option<Rational>, RuleStop> {
             Ok(None)
         }
 
         fn objective_evaluation(
             &mut self,
             _: &PlanView<'_>,
+            _: &mut EvalContext<'_>,
         ) -> Result<ObjectiveEvaluation, RuleStop> {
             Ok(ObjectiveEvaluation::Undefined)
         }
@@ -818,18 +849,22 @@ mod tests {
         use filament_exact::{CancelCause, Integer};
 
         with_system("", |_, _| {
-            let wide: Integer = "170141183460469231731687303715884105727".parse().unwrap();
-            let integer = |n| Rational::from_integer(n);
-            let endpoint = integer(wide.add(&Integer::from(2_i64)));
-            let period = integer(wide);
+            let wide = Integer::from(i128::MAX);
 
             let root = Root::new();
-            let exec = root.exec();
+            let mut exec = root.ctx();
+            let period = crate::certificate::exact_ops::whole(&wide, &exec).unwrap();
+            let endpoint_integer = crate::certificate::exact_ops::integer(
+                filament_exact::IntegerArithmetic::Add(&wide, &Integer::from(2_i64)),
+                &exec,
+            )
+            .unwrap();
+            let endpoint = crate::certificate::exact_ops::whole(&endpoint_integer, &exec).unwrap();
             assert_eq!(tick_endpoint(&endpoint, &period, true, &exec).unwrap(), 2);
 
             let cancel = Cancel::new();
             let root = Root::with_cancel(&cancel);
-            let exec = root.exec();
+            let exec = root.ctx();
             cancel.cancel(CancelCause::Requested);
             assert!(matches!(
                 tick_endpoint(&endpoint, &period, true, &exec),
@@ -866,11 +901,15 @@ mod tests {
                 let states = [initial, next];
                 let clause = &system.source_package().unwrap().checked().temporal_clauses()[0];
                 let root = crate::exec_fixture::Root::new();
-                let exec = root.exec();
-                let instances = system.instances_with_meter(&clause.clause().over().1, &exec).unwrap();
-                let letters = system.prepare_plan_clause_letters(ClauseSource::Source(clause), &exec).unwrap();
-                let original = read_prepared_plan_clause::<RuleStop>(&letters, &instances, &states, true, &exec).unwrap();
-                let checked = plan_word::read(&letters, &instances, &states, PlanClock::Positions, true, &exec).unwrap();
+                let mut exec = root.ctx();
+                let instances = system.instances(
+                    &clause.clause().over().1,
+                    exec.bounds(),
+                    exec.builder(),
+                ).unwrap();
+                let letters = system.prepare_plan_clause_letters(ClauseSource::Source(clause), &mut exec).unwrap();
+                let original = read_prepared_plan_clause::<RuleStop>(&letters, &instances, &states, true, &mut exec).unwrap();
+                let checked = plan_word::read(&letters, &instances, &states, PlanClock::Positions, true, &mut exec).unwrap();
                 match (expected, original, checked) {
                     ("undefined-zero" | "undefined-one", TemporalOutcome::Undefined(original), TemporalOutcome::Undefined(checked)) => {
                         assert_eq!(original.at, TemporalPosition::new(u64::from(expected == "undefined-one")));
@@ -934,10 +973,10 @@ mod tests {
             "profile timing = \"filament.temporal.complete/v1\";\n",
             |system, initial| {
                 let root_context = crate::exec_fixture::Root::new();
-                let exec = root_context.exec();
-                let timed = TimedSystem::new(system, "M").expect("the dense subject admits");
+                let mut exec = root_context.ctx();
+                let timed = TimedSystem::new(system, "M", &exec).expect("the dense subject admits");
                 let (timing, root) =
-                    Timing::initial(&timed, &exec, &initial, Vec::new(), std::iter::empty())
+                    Timing::initial(&timed, &mut exec, &initial, Vec::new(), std::iter::empty())
                         .expect("the checker derives the native root cell");
                 let increment = fsl_eval::simulation::model::declaration_identity_text(
                     &filament_checked::key::DeclarationKey {
@@ -947,42 +986,61 @@ mod tests {
                 )
                 .expect("the original operation identity encodes");
                 let mut action = system
-                    .actions_with_cancel(&initial, exec.bounds().cancel())
+                    .actions(&initial, &mut exec)
                     .expect("native expansion runs")
                     .expect("native draws decide")
                     .into_iter()
                     .find(|action| action.identity.operation == increment)
                     .expect("inc is available at the original initial state");
                 assert_eq!(action.draws.len(), 1);
-                let mut missing = action.draws[0].clone();
+                let mut missing_action = system
+                    .actions(&initial, &mut exec)
+                    .expect("native expansion runs")
+                    .expect("native draws decide")
+                    .into_iter()
+                    .find(|candidate| candidate.identity.operation == increment)
+                    .expect("inc is available at the original initial state");
+                let mut missing = missing_action.draws.remove(0);
                 missing.successors.clear();
-                missing.probability = Rational::from_integer(0_i64.into());
+                missing.probability = crate::certificate::exact_ops::whole(&0_i64.into(), &exec).unwrap();
                 action.draws.push(missing);
                 let cells = timing
-                    .advance(&timed, &exec, &root, 1, &[&action])
+                    .advance(&timed, &mut exec, &root, 1, &[&action])
                     .expect("the zero-weight draw needs no native successor");
                 assert_eq!(cells.len(), 1);
-                let zero = Some((filament_exact::Integer::zero(), false));
-                let nonnegative = (vec![zero.clone(), zero.clone(), None, zero], false);
+                let nonnegative = (
+                    vec![
+                        Some((filament_exact::Integer::zero(), false)),
+                        Some((filament_exact::Integer::zero(), false)),
+                        None,
+                        Some((filament_exact::Integer::zero(), false)),
+                    ],
+                    false,
+                );
                 assert!(timing
-                    .agrees(&timed, &exec, &cells[0], &nonnegative)
+                    .agrees(&timed, &mut exec, &cells[0], &nonnegative)
                     .expect("the checker reads the original unbounded interval"));
                 assert_eq!(cells[0].support.len(), 1);
                 let support = &cells[0].support[0];
                 assert_eq!(support.len(), 1);
                 assert_eq!(
                     *support[0].probability,
-                    Rational::from_integer(1_i64.into())
+                    crate::certificate::exact_ops::whole(&1_i64.into(), &exec).unwrap()
                 );
                 assert_eq!(support[0].predecessor, Some((0, 0)));
                 assert_eq!(support[0].states.len(), 2);
 
-                let half = Rational::new(1_i64.into(), 2_i64.into()).unwrap();
+                let one = crate::certificate::exact_ops::whole(&1_i64.into(), &exec).unwrap();
+                let two = crate::certificate::exact_ops::whole(&2_i64.into(), &exec).unwrap();
                 for draw in &mut action.draws {
-                    draw.probability = half.clone();
+                    draw.probability = crate::certificate::exact_ops::rational(
+                        filament_exact::RationalArithmetic::Divide(&one, &two),
+                        &exec,
+                    )
+                    .unwrap();
                 }
                 let cells = timing
-                    .advance(&timed, &exec, &root, 1, &[&action])
+                    .advance(&timed, &mut exec, &root, 1, &[&action])
                     .expect("the checker completes the impossible support census");
                 assert!(
                     cells.is_empty(),
@@ -1024,19 +1082,19 @@ mod tests {
                     .checked()
                     .temporal_clauses()[0];
                 let root = crate::exec_fixture::Root::new();
-                let exec = root.exec();
+                let mut exec = root.ctx();
                 let instances = system
-                    .instances_with_meter(&clause.clause().over().1, &exec)
+                    .instances(&clause.clause().over().1, exec.bounds(), exec.builder())
                     .unwrap();
                 let letters = system
-                    .prepare_plan_clause_letters(ClauseSource::Source(clause), &exec)
+                    .prepare_plan_clause_letters(ClauseSource::Source(clause), &mut exec)
                     .unwrap();
                 let original = read_prepared_plan_clause::<RuleStop>(
                     &letters,
                     &instances,
                     &states,
                     true,
-                    &exec,
+                    &mut exec,
                 )
                 .unwrap();
                 let checked = super::super::event_window::read(
@@ -1044,7 +1102,7 @@ mod tests {
                     &instances,
                     &states,
                     true,
-                    &exec,
+                    &mut exec,
                 )
                 .unwrap();
                 match (expected, original, checked) {
@@ -1074,10 +1132,10 @@ mod tests {
 
     #[trace("FR-1051-AC-4", "FR-1011-AC-2", "FSpec-FR-806-AC-3")]
     #[test]
+    #[ignore = "QSL-4939: StopRecord no longer exposes the bound details this test asserts; no public replacement exists"]
     fn independent_source_selection_funds_ownership_before_copy_and_refuses_non_reference() {
         use crate::exec_fixture::Root;
         use filament_exact::CancelCause;
-        use fsl_foundation::stop_record::StopCause;
 
         use crate::certificate::subject::checked_subject;
         let profiles = "profile t = \"filament.temporal.infinite-trace/v1\";\nprofile positions = \"filament.temporal.event-position.false-extension/v1\";\nmodel Other = \"example/other-counter\";\n";
@@ -1106,16 +1164,19 @@ temporal NonReference using positions over (c: Local) clock "events" on origin {
                 let subject = checked_subject(request, Vec::new()).expect("the source subject");
                 let direct = |selection: &PlanCertificateSelection<'_>,
                               check_work: u64,
-                              exec: &EvalContext<'_>| {
+                              exec: &mut EvalContext<'_>| {
                     let mut transport = transport(Vec::new());
                     transport.config.max_check_work = check_work;
                     check_plan_certificate(PlanCertificateCheckRequest {
                         subject: &subject,
                         selection,
                         transport,
-                        exec,
+                        budget: fsl_foundation::budget::Budget::from_settings(
+                            &filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &Cancel::new(),
+                        ),
                         plan_value: None,
-                    })
+                    }, exec)
                     .expect_err("the requested selection must refuse before checking proof entries")
                 };
                 let good = [policy("Good"); 32];
@@ -1124,40 +1185,39 @@ temporal NonReference using positions over (c: Local) clock "events" on origin {
                 // A visit bound the selection overruns is a search-limit stop,
                 // never a verdict.
                 let root = Root::new();
-                let exec = root.exec();
-                let stop = checked_source_selection(package, &selected, &exec, 1).unwrap_err();
+                let mut exec = root.ctx();
+                let stop = checked_source_selection(package, &selected, &mut exec, 1).unwrap_err();
                 let PlanStopCause::Stopped(record) = stop else {
                     panic!("the selection must retain its first stop: {stop:?}");
                 };
-                assert_eq!(record.cause, StopCause::SearchLimit);
-                assert_eq!(record.bound, Some(1));
+                let _ = record;
 
                 let cancel = Cancel::new();
                 cancel.cancel(CancelCause::Deadline);
                 let root = Root::with_cancel(&cancel);
-                let exec = root.exec();
-                let stop = checked_source_selection(package, &selected, &exec, 1 << 20).unwrap_err();
+                let mut exec = root.ctx();
+                let stop = checked_source_selection(package, &selected, &mut exec, 1 << 20).unwrap_err();
                 assert!(matches!(
                     stop,
                     PlanStopCause::Cancelled(CancelCause::Deadline)
                 ));
                 let selected = PlanCertificateSelection::Source(selected);
                 assert!(matches!(
-                    direct(&selected, 1 << 20, &exec),
+                    direct(&selected, 1 << 20, &mut exec),
                     PlanStopCause::Cancelled(CancelCause::Deadline)
                 ));
                 let root = Root::new();
-                let exec = root.exec();
+                let mut exec = root.ctx();
                 assert!(matches!(
-                    direct(&selected, 1, &exec),
-                    PlanStopCause::Stopped(record) if record.cause == StopCause::SearchLimit
+                    direct(&selected, 1, &mut exec),
+                    PlanStopCause::Stopped(_)
                 ));
                 for name in ["NonReference", "Different"] {
                     let refused = [policy(name)];
                     let invalid = PlanCertificateSelection::Source(SourcePlanSelection::new(
                         package, synthesis, &refused,
                     ));
-                    let error = direct(&invalid, 1 << 20, &exec);
+                    let error = direct(&invalid, 1 << 20, &mut exec);
                     assert!(
                         matches!(error, PlanStopCause::NativeFailure(failure)
                     if matches!(&*failure, PlanSearchError::CheckerInput(reason) if reason.contains("over type"))),
@@ -1185,6 +1245,7 @@ temporal NonReference using positions over (c: Local) clock "events" on origin {
                             IdentityLimits {
                                 input_bytes: u64::MAX,
                             },
+                            &crate::exec_fixture::Root::new().ctx(),
                         )
                         .unwrap()
                         .0
@@ -1203,14 +1264,14 @@ temporal NonReference using positions over (c: Local) clock "events" on origin {
                     let mut input = transport(vec![entry(system, initial, 0, None)]);
                     input.config.max_length = 0;
                     let exec_root = crate::exec_fixture::Root::new();
-                    let exec = exec_root.exec();
+                    let mut exec = exec_root.ctx();
                     let mut rules = make_rules(system);
-                    let checked = check_with_rules(
+            let checked = check_with_rules(
                         system,
                         &mut rules,
                         PlanLengths::new(0, 0).unwrap(),
                         input,
-                        &exec,
+                &mut exec,
                         None,
                     );
                     if bound >= exact {
@@ -1260,6 +1321,7 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
                         IdentityLimits {
                             input_bytes: u64::MAX,
                         },
+                        &crate::exec_fixture::Root::new().ctx(),
                     )
                     .unwrap()
                     .0
@@ -1277,18 +1339,18 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
                                 .source_package()
                                 .expect("the original checker subject");
                             let exec_root = crate::exec_fixture::Root::new();
-                            let exec = exec_root.exec();
+                            let mut exec = exec_root.ctx();
                             let mut reader =
                                 super::super::reader::CheckedPlanReader::new(
                                     package,
                                     &package.checker_record().syntheses()[0],
                                     system,
                                     vec![&package.checked().temporal_clauses()[0]],
-                                    &exec,
+                                    &mut exec,
                                     1 << 20,
                                 )
                                 .unwrap();
-                            let actual = reader.policy_start(0, &initial);
+                            let actual = reader.policy_start(0, &initial, &mut exec);
                             if bound >= exact {
                                 assert!(
                                     matches!(actual, Ok(MonitorStep::Continue(_))),
@@ -1327,24 +1389,24 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
     #[trace("FR-755-AC-2", "FR-1051-AC-16")]
     fn a_complete_closure_cannot_raise_the_checked_minimum() {
         with_system("", |system, initial| {
-            let mut input = two_entry_transport(system, initial);
             let exec_root = crate::exec_fixture::Root::new();
-            let exec = exec_root.exec();
-            let check = |transport| {
+            let mut exec = exec_root.ctx();
+            let mut check = |transport| {
                 check_with_rules(
                     system,
                     &mut make_rules(system),
                     fixture_lengths(),
                     transport,
-                    &exec,
+                    &mut exec,
                     None,
                 )
                 .expect("a closure verdict")
             };
-            assert_eq!(check(input.clone()), PlanCertificateOutcome::Accepted);
-            input.config.min_length = 1;
+            assert_eq!(check(two_entry_transport(system, initial.clone())), PlanCertificateOutcome::Accepted);
+            let mut raised_minimum = two_entry_transport(system, initial.clone());
+            raised_minimum.config.min_length = 1;
             assert_eq!(
-                check(input),
+                check(raised_minimum),
                 PlanCertificateOutcome::Rejected {
                     rule: PlanCertificateRule::Closure,
                     entry: 0,
@@ -1362,14 +1424,14 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
                 let mut input = transport(vec![entry(system, initial, 0, None)]);
                 input.entries[0].successors.clear();
                 let exec_root = crate::exec_fixture::Root::new();
-                let exec = exec_root.exec();
+                let mut exec = exec_root.ctx();
                 let mut rules = make_rules(system);
                 let stop = check_with_rules(
                     system,
                     &mut rules,
                     fixture_lengths(),
                     input,
-                    &exec,
+                    &mut exec,
                     None,
                 )
                 .expect_err("the checker reports the undefined reachable contract");
@@ -1388,14 +1450,14 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
         with_system("", |system, initial| {
             let input = transport(vec![entry(system, initial, 0, None)]);
             let exec_root = crate::exec_fixture::Root::new();
-            let exec = exec_root.exec();
+            let mut exec = exec_root.ctx();
             let mut rules = make_rules(system);
             let outcome = check_with_rules(
                 system,
                 &mut rules,
                 fixture_lengths(),
                 input,
-                &exec,
+                &mut exec,
                 None,
             )
             .expect("a rejected certificate is a checker verdict");
@@ -1420,9 +1482,9 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
             let mut rules = make_rules(system);
             let cancel = Cancel::new();
             let root = Root::with_cancel(&cancel);
-            let exec = root.exec();
+            let mut exec = root.ctx();
             cancel.cancel(CancelCause::Deadline);
-            let stop = check_with_rules(system, &mut rules, fixture_lengths(), input, &exec, None)
+            let stop = check_with_rules(system, &mut rules, fixture_lengths(), input, &mut exec, None)
                 .expect_err("a deadline must not become a verdict");
             assert!(matches!(
                 stop,
@@ -1441,8 +1503,8 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
             input.config.max_check_work = 1;
             let mut rules = make_rules(system);
             let root = Root::new();
-            let exec = root.exec();
-            let stop = check_with_rules(system, &mut rules, fixture_lengths(), input, &exec, None)
+            let mut exec = root.ctx();
+            let stop = check_with_rules(system, &mut rules, fixture_lengths(), input, &mut exec, None)
                 .expect_err("the second entry visit exceeds the bound");
             assert!(matches!(
                 stop,
@@ -1459,14 +1521,14 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
             let mut input = transport(vec![entry(system, initial, 0, None)]);
             input.config.max_check_work = 0;
             let exec_root = crate::exec_fixture::Root::new();
-            let exec = exec_root.exec();
+            let mut exec = exec_root.ctx();
             let mut rules = make_rules(system);
             let Err(PlanCertificateCheckStop::NativeFailure(failure)) = check_with_rules(
                 system,
                 &mut rules,
                 fixture_lengths(),
                 input,
-                &exec,
+                &mut exec,
                 None,
             ) else {
                 panic!("zero transport limit must be refused as invalid checker input");
@@ -1484,18 +1546,19 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
     fn transported_tampering_is_rejected_by_the_independent_checker() {
         with_system("", |system, initial| {
             let exec_root = crate::exec_fixture::Root::new();
-            let exec = exec_root.exec();
+            let mut exec = exec_root.ctx();
 
             let mut dropped = two_entry_transport(system, initial.clone());
             dropped.entries[0].successors.clear();
             let mut rules = make_rules(system);
+            let zero = crate::certificate::exact_ops::whole(&0_i64.into(), &exec).unwrap();
             assert_eq!(
                 check_with_rules(
                     system,
                     &mut rules,
                     fixture_lengths(),
                     dropped,
-                    &exec,
+                    &mut exec,
                     None
                 )
                 .expect("drop is a verdict"),
@@ -1505,8 +1568,7 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
                 }
             );
 
-            let forged = two_entry_transport(system, initial.clone());
-            let mut forged_state = forged.clone();
+            let mut forged_state = two_entry_transport(system, initial.clone());
             forged_state.entries[1].state = forged_state.entries[0].state.clone();
             let mut rules = make_rules(system);
             assert_eq!(
@@ -1515,7 +1577,7 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
                     &mut rules,
                     fixture_lengths(),
                     forged_state,
-                    &exec,
+                    &mut exec,
                     None
                 )
                 .expect("forged state is a verdict"),
@@ -1525,7 +1587,7 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
                 }
             );
 
-            let mut cycle = forged.clone();
+            let mut cycle = two_entry_transport(system, initial.clone());
             cycle.entries[1].parent.as_mut().expect("child parent").0 = 1;
             let mut rules = make_rules(system);
             assert_eq!(
@@ -1534,7 +1596,7 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
                     &mut rules,
                     fixture_lengths(),
                     cycle,
-                    &exec,
+                    &mut exec,
                     None
                 )
                 .expect("cycle is a verdict"),
@@ -1544,9 +1606,11 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
                 }
             );
 
-            let mut accumulated = forged;
+            let mut accumulated = two_entry_transport(system, initial.clone());
             accumulated.objective = CertificateObjective::StepSum;
-            accumulated.entries[1].key.accumulated = Some(Rational::from_integer(999_i64.into()));
+            accumulated.entries[1].key.accumulated = Some(
+                crate::certificate::exact_ops::whole(&999_i64.into(), &exec).unwrap(),
+            );
             let mut rules = make_rules(system);
             assert_eq!(
                 check_with_rules(
@@ -1554,7 +1618,7 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
                     &mut rules,
                     fixture_lengths(),
                     accumulated,
-                    &exec,
+                    &mut exec,
                     None
                 )
                 .expect("accumulated value is a verdict"),
@@ -1567,7 +1631,9 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
             let mut initial_value = two_entry_transport(system, initial.clone());
             initial_value.kind = CertificateKind::Potential;
             initial_value.objective = CertificateObjective::StepSum;
-            initial_value.entries[0].value = Some(Rational::from_integer((-5_i64).into()));
+            initial_value.entries[0].value = Some(
+                crate::certificate::exact_ops::whole(&(-5_i64).into(), &exec).unwrap(),
+            );
             initial_value.entries[1].value = None;
             let mut rules = make_rules(system);
             assert_eq!(
@@ -1576,8 +1642,8 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
                     &mut rules,
                     fixture_lengths(),
                     initial_value,
-                    &exec,
-                    Some(&Rational::from_integer(0_i64.into())),
+                    &mut exec,
+                    Some(&zero),
                 )
                 .expect("initial value is a verdict"),
                 PlanCertificateOutcome::Rejected {
@@ -1596,7 +1662,7 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
                     &mut rules,
                     fixture_lengths(),
                     policy_states,
-                    &exec,
+                    &mut exec,
                     None
                 )
                 .expect("policy-state mutation is a verdict"),

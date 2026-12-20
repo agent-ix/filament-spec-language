@@ -1242,7 +1242,7 @@ mod tests {
                         assert!(action
                             .successors
                             .iter()
-                            .all(|(target, probability)| probability <= &meter.integer(0)?
+                            .all(|(target, probability)| probability <= &crate::probability_certificate::document::timed::probability_fixture_integer(0)
                                 || view.nodes.contains_key(target)));
                     }
                 }
@@ -1418,7 +1418,7 @@ mod tests {
             1,
             "the half branches are one stochastic root"
         );
-        let half = Rational::new(Integer::from(1_u64), Integer::from(2_u64)).unwrap();
+        let half = crate::exec_fixture::fixture_rational(1, 2);
         assert!(graph
             .nodes
             .values()
@@ -1905,8 +1905,8 @@ mod tests {
             let rows = waiting_rows(graph, &can_activate, &resettable, 1, budget).unwrap();
             let root = root_key(&graph.roots[0].1, 0, 1, budget).unwrap();
             assert!(rows[&root].reset && !rows[&root].forced);
-            let zero = meter.integer(0)?;
-            let one = meter.integer(1)?;
+            let zero = crate::probability_certificate::document::timed::probability_fixture_integer(0);
+            let one = crate::probability_certificate::document::timed::probability_fixture_integer(1);
             let values = rows.keys().map(|key| (key, &zero)).collect();
             let ranks = rows.keys().map(|key| (key, 1)).collect();
             let post = graph
@@ -2009,7 +2009,7 @@ mod tests {
             .cloned()
             .collect::<BTreeSet<_>>();
         let can_fail = predecessors(&graph, dead, &mut budget).unwrap();
-        let half = Rational::new(1_u64.into(), 2_u64.into()).unwrap();
+        let half = crate::exec_fixture::fixture_rational(1, 2);
         // One independent Boolean B draw is the only activation event.
         let values = graph
             .nodes
@@ -2075,11 +2075,11 @@ mod tests {
         let numerator = workload::tests::terminal_mass(&graph, fire, &mut BTreeSet::new());
         assert_eq!(
             numerator,
-            Rational::new(1_u64.into(), 12_u64.into()).unwrap()
+            crate::exec_fixture::fixture_rational(1, 12)
         );
         assert_eq!(
             numerator.div(&half).unwrap(),
-            Rational::new(1_u64.into(), 6_u64.into()).unwrap()
+            crate::exec_fixture::fixture_rational(1, 6)
         );
         let mut forged = values.clone();
         forged.insert(root.clone(), meter.integer(1)?);
@@ -2179,7 +2179,7 @@ mod tests {
                 true,
             ),
         ];
-        let half = Rational::new(1_u64.into(), 2_u64.into()).unwrap();
+        let half = crate::exec_fixture::fixture_rational(1, 2);
         let rows = BTreeMap::from([(
             waiting.clone(),
             Waiting {
@@ -2368,8 +2368,8 @@ mod tests {
                 Err(Error::MalformedMember(at)) if at == member)
             );
         }
-        let lower = Rational::new(1_u64.into(), 4_u64.into()).unwrap();
-        let upper = Rational::new(3_u64.into(), 4_u64.into()).unwrap();
+        let lower = crate::exec_fixture::fixture_rational(1, 4);
+        let upper = crate::exec_fixture::fixture_rational(3, 4);
         let proof = ResetProof {
             graph: &graph,
             rows: &rows,

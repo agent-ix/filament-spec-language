@@ -3750,6 +3750,9 @@ mod tests {
     fn limits() -> ProbabilityDocumentLimits {
         super::super::tests::limits()
     }
+    fn whole(value: u64) -> Rational {
+        crate::exec_fixture::fixture_rational(i64::try_from(value).unwrap(), 1)
+    }
     fn state(index: usize) -> ProbabilityProductKey {
         let mut discrete: Value =
             serde_json::from_slice(super::super::tests::model_bytes(0)).unwrap();
@@ -3782,8 +3785,8 @@ mod tests {
         .encode()
         .unwrap()
     }
-    fn ratio_of(numerator: u64, denominator: u64) -> Rational {
-        Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
+    fn ratio_of(numerator: i64, denominator: i64) -> Rational {
+        crate::exec_fixture::fixture_rational(numerator, denominator)
     }
 
     // Two deterministic phases, true for three units and false for one.
@@ -3829,7 +3832,7 @@ mod tests {
             .map(|(index, key)| ExactProbabilityValue {
                 state: key.clone(),
                 value: if (1..=3).contains(&index) {
-                    ratio.neg()
+                    ratio_of(-3, 4)
                 } else {
                     whole(0)
                 },
@@ -3855,12 +3858,12 @@ mod tests {
                     .keys()
                     .map(|key| ExactProbabilityValue {
                         state: key.clone(),
-                        value: ratio.clone(),
+                        value: crate::exec_fixture::copy_rational(&ratio),
                     })
                     .collect(),
                 components: vec![LongRunProbabilityComponent {
                     zero_weight: None,
-                    value: ratio.clone(),
+                    value: crate::exec_fixture::copy_rational(&ratio),
                     gain: ratio,
                     bias,
                     policy: Some(policy),
@@ -3894,8 +3897,8 @@ mod tests {
         let (mut document, _) = two_phase();
         let component = &mut document.certificate.components[0];
         component.zero_weight = Some(super::super::LongRunClassPair {
-            value: component.value.clone(),
-            gain: Rational::from_integer(0_u64.into()),
+            value: crate::exec_fixture::copy_rational(&component.value),
+            gain: crate::exec_fixture::fixture_rational(0, 1),
             bias: component.bias.clone(),
             policy: component.policy.clone().unwrap(),
         });
