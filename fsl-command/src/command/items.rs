@@ -499,15 +499,10 @@ pub(super) fn run_bytes(
                         certification_override,
                         packages: input.packages.clone(),
                         extension_catalog,
-                        output_admission: fsl_foundation::budget::OutputAdmission::new(
-                            fsl_foundation::budget::OutputAdmissionLimits {
-                                work_units: input.call.accounting.work_units,
-                                output_bytes: super::overrides::stated_emit(overrides)
-                                    .unwrap_or_else(|| {
-                                        fsl_replay::spine::PackageEmissionLimits::default()
-                                            .output_bytes
-                                    }),
-                            },
+                        output_admission: super::package_run::output_owner(
+                            super::overrides::stated_emit(overrides).unwrap_or_else(|| {
+                                fsl_replay::spine::PackageEmissionLimits::default().output_bytes
+                            }),
                         ),
                     });
                     ItemExecution::Batch {
@@ -597,14 +592,11 @@ pub(super) fn run_bytes(
                 };
                 let clause_output_owner = match batch_selection.as_ref() {
                     fsl_replay::spine::ProgramBatchSelection::Clause(request) => {
-                        Some(fsl_foundation::budget::OutputAdmission::new(
-                            fsl_foundation::budget::OutputAdmissionLimits {
-                                work_units: request.accounting.work_units,
-                                output_bytes: fsl_package_base::internal::emit_limit_values(
-                                    &super::overrides::item_limits(overrides).subject.emit,
-                                )
-                                .0,
-                            },
+                        Some(super::package_run::output_owner(
+                            fsl_package_base::internal::emit_limit_values(
+                                &super::overrides::item_limits(overrides).subject.emit,
+                            )
+                            .0,
                         ))
                     }
                     _ => None,
@@ -633,15 +625,18 @@ pub(super) fn run_bytes(
             ),
             // FR-651: the one compile's refusal is the whole request's,
             // at its refusing stage, as a single run reports it.
+            // A stop of the shared compile is the whole request's stop.
             fsl_replay::spine::ProgramBatchRefusal::Compile(report) => match report.disposition {
-                fsl_replay::spine::ClauseDisposition::ArgumentRefusal(ref refusal) => {
-                    match refusal.as_ref() {
-                        fsl_replay::spine::RunRefusal::Cancelled(cause) => RunCause::SpineRun(
-                            Box::new(fsl_replay::spine::RunRefusal::Cancelled(*cause)),
-                        ),
-                        _ => RunCause::ItemsFault,
-                    }
+                fsl_replay::spine::ClauseDisposition::ArgumentRefusal(refusal)
+                    if matches!(
+                        *refusal,
+                        fsl_replay::spine::RunRefusal::Cancelled(_)
+                            | fsl_replay::spine::RunRefusal::Stopped(_)
+                    ) =>
+                {
+                    RunCause::SpineRun(refusal)
                 }
+                fsl_replay::spine::ClauseDisposition::ArgumentRefusal(_) => RunCause::ItemsFault,
                 fsl_replay::spine::ClauseDisposition::Compile(_) => report
                     .disposition
                     .into_compile_refusal()
@@ -1034,7 +1029,7 @@ fn value_invariant_items(
                 .map(|result| {
                     Ok(json!({
                         "invariant": {"package": result.clause.package, "node": result.clause.node},
-                        "path": fsl_replay::runtime_value_path_json(&result.path, output_owner.as_mut())
+                        "path": fsl_replay::runtime_value_path_json(&result.path, output_owner.as_mut(), &super::output::wire_limits())
                             .map_err(fsl_replay::spine::NativeRunResultError::Witness)
                             .map_err(RunCause::clause_output)?,
                         "result": item_document(
@@ -1069,9 +1064,27 @@ fn value_invariant_items(
             )?;
             Ok((vec![json!({"result": result})], exit))
         }
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::Stopped(stop)) => {
+            Err(super::bare_stop(stop))
+        }
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(
             filament_eval::CallFailure::Fault(_),
         )) => Err(RunCause::ItemsFault),
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(
+            filament_eval::CallFailure::Body(failure),
+        )) => Err(match *failure {
+            filament_eval::BodyFailure::Allocation { requested_bytes } => {
+                RunCause::NativeConstruction {
+                    requested: requested_bytes,
+                    location: None,
+                }
+            }
+            filament_eval::BodyFailure::Fault(_) => RunCause::ItemsFault,
+            failure => refused("evaluation", failure.to_string()),
+        }),
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(
+            filament_eval::CallFailure::Storage { stop, .. },
+        )) => Err(super::bare_stop(stop)),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(
             filament_eval::CallFailure::Cancelled(cause),
         )) => Err(cancelled_cause(cause)),
@@ -1125,22 +1138,18 @@ fn value_invariant_items(
     }
 }
 
+/// The output owner of a value-invariants item. Its `accounting` member is
+/// read so a malformed one refuses here as on the source route.
 fn value_invariant_output_owner(
     accounting: Option<&Value>,
     overrides: &RequestOverrides<'_>,
 ) -> Result<fsl_foundation::budget::OutputAdmission> {
-    let accounting: super::wire::Accounting =
+    let _: super::wire::Accounting =
         serde_json::from_value(accounting.cloned().unwrap_or_else(|| json!({})))
             .map_err(RunCause::Json)?;
-    let accounting = overrides.accounting_over(super::call_accounting(&accounting));
     let output_bytes = super::overrides::stated_emit(overrides)
         .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes);
-    Ok(fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: accounting.work_units,
-            output_bytes,
-        },
-    ))
+    Ok(super::package_run::output_owner(output_bytes))
 }
 
 /// A cancelled request stops with its own refusal, never an item result.
@@ -1555,7 +1564,9 @@ fn whole_request_failure(cause: &RunCause) -> bool {
     match cause {
         RunCause::SpineRun(refusal) => matches!(
             refusal.as_ref(),
-            fsl_replay::spine::RunRefusal::Cancelled(_) | fsl_replay::spine::RunRefusal::Fault(_)
+            fsl_replay::spine::RunRefusal::Cancelled(_)
+                | fsl_replay::spine::RunRefusal::Stopped(_)
+                | fsl_replay::spine::RunRefusal::Fault(_)
         ),
         RunCause::MonitorFault | RunCause::AnalyzeFault | RunCause::ItemsFault => true,
         _ => cause.category().exit_code() == 30,

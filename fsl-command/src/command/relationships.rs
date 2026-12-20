@@ -213,6 +213,7 @@ pub(super) fn validate_package_mappings(
     selection: &Value,
     model_identities: impl IntoIterator<Item = String>,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
+    intake: &super::Intake<'_>,
 ) -> Result<std::collections::BTreeSet<String>> {
     let selection = fsl_replay::spine::RelationshipSelection::read(selection)
         .map_err(|error| invalid(&error.at, error.reason))?;
@@ -224,11 +225,17 @@ pub(super) fn validate_package_mappings(
             fsl_foundation::IntakeLimits::default(),
         )
         .map_err(|refusal| RunCause::ModelPackageInput(Box::new(refusal)))?;
-        let package = fsl_semantics::model::intake::read_domain_package(package_ref, &document)
-            .map_err(|mut refusals| {
-                let refusal = refusals.remove(0);
-                RunCause::ModelPackageInput(Box::new(refusal))
-            })?;
+        let package = fsl_semantics::model::intake::read_domain_package(
+            package_ref,
+            &document,
+            intake.bounds(),
+            intake.storage(),
+        )
+        .map_err(|stop| intake.stop(stop))?
+        .map_err(|mut refusals| {
+            let refusal = refusals.remove(0);
+            RunCause::ModelPackageInput(Box::new(refusal))
+        })?;
         domain_packages.push(package);
     }
     let object_types: std::collections::BTreeSet<_> = domain_packages

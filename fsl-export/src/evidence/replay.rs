@@ -8,7 +8,7 @@ use filament_exact::{IeeeWidth, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
-use fsl_eval::simulation::{ExpansionStop, StateKeyError, TransitionSystem};
+use fsl_eval::simulation::{ExpansionStop, InitialStream, StateKeyError, TransitionSystem};
 use fsl_replay::{
     CounterexampleKind, DeclaredDomain, EnvelopeSource, Lasso, ModelStep, ReplayRefusal,
     ReplayTarget, TemporalCounterexample, TracePosition, WitnessEnvelope, WitnessPacket,
@@ -142,7 +142,11 @@ pub(crate) fn reproduces(
         else {
             return Ok(Err(ReplayMismatch::StateNotBound));
         };
-        let Some(state) = trace_system.initial_iter().next().transpose()? else {
+        let Some(state) = trace_system
+            .initial_iter()
+            .next_with(&mut ctx)
+            .transpose()?
+        else {
             return Ok(Err(ReplayMismatch::NoModelState));
         };
         let Some(key) = state_key(&trace_system, &state, &ctx)? else {
@@ -153,13 +157,16 @@ pub(crate) fn reproduces(
 
     let mut initial_index = None;
     let mut current = None;
-    for (index, candidate) in system.initial_iter().enumerate() {
+    let mut initials = system.initial_iter();
+    let mut index = 0_usize;
+    while let Some(candidate) = initials.next_with(&mut ctx) {
         let candidate = candidate?;
         if state_key(&system, &candidate, &ctx)?.as_ref() == keys.first() {
             initial_index = Some(index);
             current = Some(candidate);
             break;
         }
+        index += 1;
     }
     let (Some(initial_state), Some(mut current)) = (initial_index, current) else {
         return Ok(Err(ReplayMismatch::InitialStateMismatch));

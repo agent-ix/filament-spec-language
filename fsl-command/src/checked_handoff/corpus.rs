@@ -858,14 +858,22 @@ mod erased {
     }
 }
 
+/// The native join ledger and the caller's cancellation handle the operand
+/// slot resolution of a corpus build runs under.
+pub(super) struct SlotBudget<'a> {
+    pub(super) native: &'a filament_contract_model::NativeJoinBudget,
+    pub(super) cancel: &'a filament_exact::Cancel,
+}
+
 /// Build, verify and encode the cases that belong to `base`.
 pub(super) fn build(
     base: &[u8],
     selection: &CheckedHandoffSelection,
     evidence: &CheckedPackageEvidence,
     environment: &dyn Environment,
+    budget: &SlotBudget<'_>,
 ) -> Result<Cases, Error> {
-    build_cases(table(), base, selection, evidence, environment)
+    build_cases(table(), base, selection, evidence, environment, budget)
 }
 
 /// [`build`] over `cases`, the rows of one table.
@@ -875,6 +883,7 @@ fn build_cases(
     selection: &CheckedHandoffSelection,
     evidence: &CheckedPackageEvidence,
     environment: &dyn Environment,
+    budget: &SlotBudget<'_>,
 ) -> Result<Cases, Error> {
     let mut value: Value = serde_json::from_slice(base).map_err(|source| Error::Encode {
         what: "checked-package.json",
@@ -899,10 +908,17 @@ fn build_cases(
     // FR-322 "Operand index segments": the cases are authored against the
     // resolved form, whose node ids name graph positions, and written back
     // with operand slots and rows.
-    fsl_package_base::wire_id::resolve_operand_slots(&mut value).map_err(|detail| {
-        Error::ReadBackDiffers {
+    fsl_package_base::wire_id::resolve_operand_slots(
+        &mut value,
+        budget.native,
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        budget.cancel,
+    )
+    .map_err(|detail| match detail {
+        fsl_package_base::wire_id::WireGraphError::Cancelled(cause) => Error::Cancelled(cause),
+        detail => Error::ReadBackDiffers {
             detail: detail.to_string(),
-        }
+        },
     })?;
     let mut manifest_cases = Vec::new();
     let mut files = Vec::new();

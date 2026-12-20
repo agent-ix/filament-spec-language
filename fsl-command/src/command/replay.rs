@@ -302,33 +302,28 @@ pub(super) fn run_bytes(
         Vec::new(),
     )?;
     poll()?;
-    caller.apply_to_replay(&mut request.stage_limits, &mut request.accounting_limits);
-    let work_units = request.accounting_limits.work_units;
-    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units,
-            output_bytes: caller.emit_output_bytes(),
-        },
-    );
+    caller.apply_to_replay(&mut request.stage_limits, &mut request.value_limits);
+    let mut output_owner = super::package_run::output_owner(caller.emit_output_bytes());
     let request = fsl_replay::decode_replay_request(request, limits);
     poll()?;
-    let result = fsl_replay::replay(
-        fsl_replay::ReplayJob::new(
-            request,
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
-            limits,
-            &mut output_owner,
-        )
-        .with_cancel(cancel),
-    );
+    let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
+        request,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+        limits,
+        cancel,
+        &mut output_owner,
+    ));
     match result {
         Ok(result) => {
             let row =
-                replay_result_function_json(&result, Some(&mut output_owner)).map_err(|error| {
-                    RunCause::ReplayOutput {
-                        row_position: 0,
-                        error: Box::pin(error),
-                    }
+                replay_result_function_json(
+                    &result,
+                    Some(&mut output_owner),
+                    &super::output::wire_limits(),
+                )
+                .map_err(|error| RunCause::ReplayOutput {
+                    row_position: 0,
+                    error: Box::pin(error),
                 })?;
             let row: Value = serde_json::from_str(&row).map_err(RunCause::Output)?;
             let outcome = fsl_replay::OutcomeDocument::from_replay_with_row(&result, row.clone());

@@ -360,6 +360,7 @@ dependencies = [
  "filament-exact",
  "filament-semantic-value",
  "fsl-cst",
+ "fsl-eval",
  "fsl-replay",
  "ix-trace-rs",
 ]
@@ -2028,6 +2029,7 @@ dependencies = [
  "fsl-package",
  "fsl-package-base",
  "fsl-replay",
+ "fsl-replay-base",
  "fsl-replay-spine",
  "fsl-route",
  "fsl-semantics",

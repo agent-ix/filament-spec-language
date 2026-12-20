@@ -496,10 +496,11 @@ pub(super) struct Call {
     pub requirements: Option<serde_json::Value>,
 }
 
-/// The `accounting` member of a [`Call`] (FR-100): any subset of the eleven
-/// `filament.value.accounting/v1` counters, each a JSON integer from 0 to
-/// `u64::MAX`. A member that names no counter, or is named twice, refuses at
-/// decode (serde's derive rejects both).
+/// The `accounting` member of a [`Call`] (FR-100): any subset of the eight
+/// value limits, each a JSON integer from 0 to `u64::MAX`. A member that
+/// names no value limit (`work_units`, `result_units` and `projection_bytes`
+/// bound no value), or is named twice, refuses at decode (serde's derive
+/// rejects both).
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Accounting {
@@ -519,18 +520,12 @@ pub(super) struct Accounting {
     unit_edges: Option<u64>,
     #[serde(default, deserialize_with = "counter")]
     value_occurrences: Option<u64>,
-    #[serde(default, deserialize_with = "counter")]
-    work_units: Option<u64>,
-    #[serde(default, deserialize_with = "counter")]
-    result_units: Option<u64>,
-    #[serde(default, deserialize_with = "counter")]
-    projection_bytes: Option<u64>,
 }
 
 impl Accounting {
-    /// Preserve the caller's complete effective budget without re-defaulting
-    /// any counter while preparing a request selection.
-    pub(super) fn from_limits(limits: filament_exact::ScalarLimits) -> Self {
+    /// Preserve the caller's complete effective value limits without
+    /// re-defaulting any of them while preparing a request selection.
+    pub(super) fn from_limits(limits: filament_exact::ValueLimits) -> Self {
         Self {
             integer_bits: Some(limits.integer_bits),
             decimal_digits: Some(limits.decimal_digits),
@@ -540,9 +535,6 @@ impl Accounting {
             normalized_scalars: Some(limits.normalized_scalars),
             unit_edges: Some(limits.unit_edges),
             value_occurrences: Some(limits.value_occurrences),
-            work_units: Some(limits.work_units),
-            result_units: Some(limits.result_units),
-            projection_bytes: Some(limits.projection_bytes),
         }
     }
 
@@ -560,9 +552,6 @@ impl Accounting {
             ),
             (AccountingSetting::UnitEdges, self.unit_edges),
             (AccountingSetting::ValueOccurrences, self.value_occurrences),
-            (AccountingSetting::WorkUnits, self.work_units),
-            (AccountingSetting::ResultUnits, self.result_units),
-            (AccountingSetting::ProjectionBytes, self.projection_bytes),
         ]
         .into_iter()
         .filter_map(|(setting, bound)| bound.map(|bound| (setting, bound)))

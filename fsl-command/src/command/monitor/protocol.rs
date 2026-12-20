@@ -278,8 +278,8 @@ pub(super) fn run(
     let monitor_limits = ProtocolMonitorLimits {
         retained_positions: limits.retained_positions,
         observation_input_bytes: limits.clause.observation.document_bytes,
-        accounting: limits.clause.accounting,
     };
+    let value = limits.clause.accounting;
     let routed = RoutedItems {
         population_paths: Default::default(),
         certification: None,
@@ -313,6 +313,7 @@ pub(super) fn run(
                         admitted,
                         &protocol,
                         monitor_limits,
+                        value,
                         records,
                         sink,
                         cancel,
@@ -344,11 +345,17 @@ fn stream_admitted(
     admitted: AdmittedProtocolMonitor<'_>,
     protocol: &wire::MonitorProtocolWire,
     limits: ProtocolMonitorLimits,
+    value: filament_exact::ValueLimits,
     records: Box<dyn Iterator<Item = Result<Vec<u8>>> + '_>,
     sink: &mut dyn FnMut(&MonitorEvent),
     cancel: &Cancel,
     root: &RouteDeadline<'_>,
 ) -> Result<MonitorSummary> {
+    // The stream's route root: the clause value limits and the command's
+    // cancel handle, which the deadline also trips.
+    let bounds = fsl_replay_spine::route::route_bounds(value, cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let name = protocol.name.as_str();
     let input = admitted.input().ok_or_else(|| {
         invalid(
@@ -362,25 +369,17 @@ fn stream_admitted(
         limits,
     };
     // A cancellation during open returns its original cause without a stream.
-    let mut monitor = match ProtocolMonitor::open(input, request(), cancel) {
-        Err(refusal)
-            if matches!(
-                refusal.native_prefix(),
-                Some(fsl_replay::NativeProtocolPrefixRefusal::Cancelled(_))
-            ) =>
-        {
-            let Some(fsl_replay::NativeProtocolPrefixRefusal::Cancelled(cause)) =
-                refusal.native_prefix()
-            else {
-                unreachable!("the guard identified cancellation");
-            };
-            return Err(super::cause_of(
-                fsl_foundation::diagnostic::StageFailure::Cancelled(*cause),
-            ));
+    let mut monitor = match ProtocolMonitor::open(input, request(), &mut ctx) {
+        Err(refusal) => {
+            if let Some(cause) = prefix_cancelled(&refusal) {
+                return Err(super::cause_of(
+                    fsl_foundation::diagnostic::StageFailure::Cancelled(cause),
+                ));
+            }
+            return Err(invalid("protocol", refusal.to_string()));
         }
-        opened => opened,
-    }
-    .map_err(|refusal| invalid("protocol", refusal.to_string()))?;
+        Ok(monitor) => monitor,
+    };
     root.poll();
     root.finish_window();
     crate::command::poll_cancel(cancel)?;
@@ -390,6 +389,7 @@ fn stream_admitted(
         records,
         sink,
         cancel,
+        &mut ctx,
         limits.observation_input_bytes,
         root,
     )?;
@@ -415,6 +415,17 @@ fn stream_admitted(
     Ok(written(&summary, name, &counts))
 }
 
+/// The caller's cancellation, when it is what stopped a record or the open.
+fn prefix_cancelled(refusal: &RecordingRefusal) -> Option<filament_exact::CancelCause> {
+    match refusal.native_prefix() {
+        Some(fsl_replay::NativeProtocolPrefixRefusal::Stopped {
+            stop: filament_exact::Stop::Cancelled { cause },
+            ..
+        }) => Some(*cause),
+        _ => None,
+    }
+}
+
 /// What a stream read.
 struct Counts {
     read: u64,
@@ -430,6 +441,7 @@ fn stream(
     records: Box<dyn Iterator<Item = Result<Vec<u8>>> + '_>,
     sink: &mut dyn FnMut(&MonitorEvent),
     cancel: &Cancel,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
     bound: u64,
     root: &RouteDeadline<'_>,
 ) -> Result<Counts> {
@@ -499,9 +511,13 @@ fn stream(
                     return Ok(true);
                 }
             };
-            match monitor.step_with_checkpoint(record, &|| {
-                window.commit_at(DeadlineCheckpoint::ProtocolRecord(index));
-            }) {
+            match monitor.step_with_checkpoint(
+                record,
+                &|| {
+                    window.commit_at(DeadlineCheckpoint::ProtocolRecord(index));
+                },
+                ctx,
+            ) {
                 Ok(events) => {
                     read = read.saturating_add(1);
                     // FR-895-AC-69: the retention limit settles the stream; the
@@ -534,10 +550,8 @@ fn stream(
                     }
                 }
                 Err(refusal) => {
-                    if let Some(fsl_replay::NativeProtocolPrefixRefusal::Cancelled(cause)) =
-                        refusal.native_prefix()
-                    {
-                        stopped = Some(*cause);
+                    if let Some(cause) = prefix_cancelled(&refusal) {
+                        stopped = Some(cause);
                         return Ok(false);
                     }
                     window.commit_at(DeadlineCheckpoint::ProtocolRecord(index));

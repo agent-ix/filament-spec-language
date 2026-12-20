@@ -20,7 +20,8 @@ use fsl_analyze::monitor::{
 use fsl_foundation::diagnostic::{LimitExceeded, Locus};
 use fsl_foundation::{AccountingSetting, Setting, SettingLimits, SettingName};
 use fsl_replay::spine::SpineLimits;
-use fsl_replay::{AccountingLimits, CallerLimits};
+use fsl_replay::CallerLimits;
+use fsl_replay_base::limits::{value_setting_bounds_a_value, ValueLimitsExt as _};
 use ix_trace_rs::implements;
 
 /// The command entry point a [`CommandLimits`] configures.
@@ -300,7 +301,7 @@ pub struct CommandLimits {
     #[cfg(feature = "test-support")]
     pub protocol_selection_bound: Option<u64>,
     stage: BTreeMap<Setting, u64>,
-    accounting: BTreeMap<AccountingSetting, u64>,
+    value: BTreeMap<AccountingSetting, u64>,
     preparation: MonitorPreparationLimits,
 }
 
@@ -311,7 +312,7 @@ impl CommandLimits {
             #[cfg(feature = "test-support")]
             protocol_selection_bound: None,
             stage: BTreeMap::new(),
-            accounting: BTreeMap::new(),
+            value: BTreeMap::new(),
             preparation,
         }
     }
@@ -438,24 +439,25 @@ impl CommandLimits {
         self.stage.contains_key(&setting)
     }
 
-    /// Set the bound `name` names. Every accounting counter is exposed by
-    /// every operation.
+    /// Set the bound `name` names. Every value limit is exposed by every
+    /// operation; `work_units`, `result_units` and `projection_bytes` bound
+    /// no value and are exposed by none.
     ///
     /// # Errors
     ///
-    /// [`SettingUnavailable`] when the operation does not expose a stage
+    /// [`SettingUnavailable`] when the operation does not expose the
     /// setting; nothing changes.
     pub fn set(&mut self, name: SettingName, bound: u64) -> Result<(), SettingUnavailable> {
         match name {
             SettingName::Stage(setting) if self.set_bound(setting, bound) => Ok(()),
-            SettingName::Stage(_) => Err(SettingUnavailable {
+            SettingName::Accounting(setting) if value_setting_bounds_a_value(setting) => {
+                self.value.insert(setting, bound);
+                Ok(())
+            }
+            SettingName::Stage(_) | SettingName::Accounting(_) => Err(SettingUnavailable {
                 operation: self.operation,
                 setting: name,
             }),
-            SettingName::Accounting(setting) => {
-                self.accounting.insert(setting, bound);
-                Ok(())
-            }
         }
     }
 
@@ -546,7 +548,7 @@ impl CommandLimits {
             limits.protocol_selection_bound = self.protocol_selection_bound;
         }
         let mut caller = CallerLimits {
-            accounting: AccountingLimits(limits.subject.meter),
+            value: limits.value,
             observation: limits.subject.observation,
             replay: limits.replay,
             ..CallerLimits::default()
@@ -554,7 +556,7 @@ impl CommandLimits {
         caller.spine.model = limits.subject.normalization;
         caller.spine.imports = limits.read;
         self.apply(&mut caller);
-        limits.subject.meter = caller.accounting.0;
+        limits.value = caller.value;
         limits.subject.observation = caller.observation;
         limits.subject.normalization = caller.spine.model;
         limits.replay = caller.replay;
@@ -587,7 +589,7 @@ impl CommandLimits {
             clause: fsl_replay::spine::CarriedClauseLimits {
                 observation: caller.observation,
                 model: caller.spine.model,
-                accounting: caller.accounting.0,
+                accounting: caller.value,
                 max_window_values: bound(
                     Setting::MonitorMaxWindowValues,
                     DEFAULT_MAX_WINDOW_VALUES,
@@ -605,12 +607,12 @@ impl CommandLimits {
         }
     }
 
-    /// The replay request's `stage_limits` and `accounting_limits` with each
-    /// set setting replacing the request's entry for it.
+    /// The replay request's `stage_limits` and value limits with each set
+    /// setting replacing the request's entry for it.
     pub(super) fn apply_to_replay(
         &self,
         stage_limits: &mut BTreeMap<String, u64>,
-        accounting: &mut filament_exact::ScalarLimits,
+        value: &mut filament_exact::ValueLimits,
     ) {
         for (setting, bound) in &self.stage {
             // The reader bound is an argument, not a request member.
@@ -621,20 +623,19 @@ impl CommandLimits {
                 stage_limits.insert(setting.name().to_owned(), *bound);
             }
         }
-        let mut limits = AccountingLimits(*accounting);
-        for (setting, bound) in &self.accounting {
-            limits.set_bound(*setting, *bound);
-        }
-        *accounting = limits.0;
+        *value = filament_exact::ValueLimits::with_entries(*value, self.value_entries());
+    }
+
+    /// The value limits the caller set, as `(setting, bound)`.
+    pub(super) fn value_entries(&self) -> impl Iterator<Item = (AccountingSetting, u64)> + '_ {
+        self.value.iter().map(|(setting, bound)| (*setting, *bound))
     }
 
     fn apply(&self, caller: &mut CallerLimits) {
         for (setting, bound) in &self.stage {
             caller.set_bound(*setting, *bound);
         }
-        for (setting, bound) in &self.accounting {
-            caller.accounting.set_bound(*setting, *bound);
-        }
+        caller.value = filament_exact::ValueLimits::with_entries(caller.value, self.value_entries());
     }
 
     fn resolved(&self) -> CallerLimits {
