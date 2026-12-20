@@ -112,7 +112,8 @@ pub use value_parity::{replay_value_parity, ValueParityReport, ValueParityResult
 
 mod state_clause;
 pub use state_clause::{
-    clone_witness_with_funding, separating_records_equal_with_funding, separation_refusal,
+    clone_witness_with_funding, copy_witness, separating_records_equal_with_funding,
+    separation_refusal,
 };
 pub use state_clause::{separate, settle_separation, stopped_reason, SeparationOutcome};
 

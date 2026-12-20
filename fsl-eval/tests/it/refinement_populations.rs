@@ -220,7 +220,7 @@ fn elements(value: &Value) -> Vec<String> {
 
 /// `value`, rendered: `Value` has no equality of its own.
 fn render(value: &Value) -> String {
-    format!("{value:?}")
+    crate::support::kernel::value_text(value)
 }
 
 /// FR-139-AC-3 (TC-544 step 3): at the state `head = 1`, `size = 2`,

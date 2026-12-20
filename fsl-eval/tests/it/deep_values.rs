@@ -24,6 +24,10 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 const DEPTH: u64 = 100_000;
 
+/// The storage owners of the long-list case. Its charge is linear in
+/// [`DEPTH`] and passes the route's default owners.
+const LIST_BYTES: u64 = 1 << 30;
+
 fn on_small_stack<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> T {
     std::thread::Builder::new()
         .stack_size(512 * 1024)
@@ -114,15 +118,25 @@ pub(super) fn a_100_000_deep_recursive_call_completes_and_stops_when_cancelled()
 
         // A cancelled handle is a typed stop with its cause, not a crash.
         let cancelled = route::cancelled(filament_exact::CancelCause::Deadline);
-        let outcome = call(&package, "tally", DEPTH, &mut route::root(&cancelled));
+        let result = package.call(
+            &QualifiedName::unqualified(
+                "tally",
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("an identifier"),
+            vec![Value::Integer(Integer::from(DEPTH))],
+            &ObjectEnvironment::default(),
+            &mut route::root(&cancelled),
+        );
         assert!(
             matches!(
-                outcome,
-                FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::Cancelled {
-                    cause: filament_exact::CancelCause::Deadline
-                }))
+                result,
+                Err(CallFailure::Cancelled(
+                    filament_exact::CancelCause::Deadline
+                ))
             ),
-            "{outcome:?}"
+            "{result:?}"
         );
     });
 }
@@ -227,11 +241,11 @@ pub(super) fn a_100_000_long_list_evaluates_compares_clones_and_drops() {
     on_small_stack(|| {
         let package = package_of(CHAIN);
         let bounds = route::bounds();
-        let storage = route::builder(route::STORAGE_BYTES);
-        let FamilyOutcome::Evaluated(Outcome::Completed(value)) =
-            call(&package, "chain", DEPTH, &mut route::root(&bounds))
-        else {
-            panic!("step 1: the list evaluates");
+        let storage = route::builder(LIST_BYTES);
+        let deep_root = |bounds| route::root_with_storage(bounds, LIST_BYTES);
+        let value = match call(&package, "chain", DEPTH, &mut deep_root(&bounds)) {
+            FamilyOutcome::Evaluated(Outcome::Completed(value)) => value,
+            other => panic!("step 1: the list evaluates: {other:?}"),
         };
         assert_eq!(chain_length(&value), DEPTH);
         let cloned = value.route_copy();
@@ -242,7 +256,7 @@ pub(super) fn a_100_000_long_list_evaluates_compares_clones_and_drops() {
         // A list one link shorter is not equal: the comparison is not
         // trivially true.
         let FamilyOutcome::Evaluated(Outcome::Completed(shorter)) =
-            call(&package, "chain", DEPTH - 1, &mut route::root(&bounds))
+            call(&package, "chain", DEPTH - 1, &mut deep_root(&bounds))
         else {
             panic!("the shorter list evaluates");
         };
@@ -286,8 +300,9 @@ pub(super) fn a_100_000_deep_value_type_clones_compares_hashes_formats_and_drops
         };
         assert_eq!(hash(&value_type), hash(&cloned));
         let debug = format!("{value_type:?}");
-        assert_eq!(debug.matches("Option(").count(), 100_000);
-        assert!(debug.contains("Boolean"));
+        // The kernel's `Debug` names the outermost kind and never walks the
+        // shared type graph.
+        assert_eq!(debug, "ValueType(\"Option\")");
         drop(cloned);
         drop(value_type);
     });

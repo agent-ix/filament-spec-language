@@ -19,7 +19,7 @@ use crate::simulation::model::domain::Domain;
 
 use super::super::application::{Applications, OperationRef};
 use super::super::walk::{rows_of, CandidateCount};
-use super::super::{explore_model, ModelSystem, StepEffect};
+use super::super::{explore_model, ModelSimState, ModelSystem, StepEffect};
 use crate::simulation::expansion::ExpansionLimit;
 use crate::simulation::explore::{ExplorationLimits, Outcome};
 use crate::simulation::sampled::world::{initial, Model, Operation, World, BOOLEAN};
@@ -171,6 +171,38 @@ fn apply(system: &ModelSystem<'_>, name: &str) -> (Applications, u64) {
     })
 }
 
+/// `value` with what it holds: its `Debug` names only its kind. Integers
+/// here are native size, so their `Debug` is exact.
+fn value_text(value: &Value) -> String {
+    match value {
+        Value::Boolean(value) => value.to_string(),
+        Value::Integer(value) => format!("{value:?}"),
+        Value::Option(option) => format!("{:?}", option.payload().map(value_text)),
+        Value::Collection(collection) => format!(
+            "{:?}",
+            collection
+                .elements()
+                .iter()
+                .map(value_text)
+                .collect::<Vec<_>>()
+        ),
+        other => format!("{other:?}"),
+    }
+}
+
+/// Every object field of `state`.
+fn state_text(state: &ModelSimState) -> String {
+    let mut text = format!("{:?}", state.anchor());
+    for objects in state.state().populations.values() {
+        for (id, object) in objects.iter() {
+            for (field, value) in &object.fields {
+                text.push_str(&format!(" {id}.{field:?}={}", value_text(value)));
+            }
+        }
+    }
+    text
+}
+
 /// The successors' transitions, arguments and post-states, and the
 /// findings.
 fn view(applications: &Applications) -> (Vec<String>, String) {
@@ -179,8 +211,10 @@ fn view(applications: &Applications) -> (Vec<String>, String) {
         .iter()
         .map(|applied| {
             format!(
-                "{:?} {:?} {:?}",
-                applied.transition, applied.arguments, applied.state
+                "{:?} {:?} {}",
+                applied.transition,
+                applied.arguments.iter().map(value_text).collect::<Vec<_>>(),
+                state_text(&applied.state)
             )
         })
         .collect();
@@ -613,8 +647,16 @@ fn an_undefined_leading_conjunct_narrows_nothing() {
     let expand = |world: &World, max: u64| {
         let system = world.system_within(max);
         let state = initial(&system);
-        crate::simulation::test_route::with_ctx(|ctx| system.successors(&state, ctx))
-            .map(|expansion| format!("{expansion:?}"))
+        crate::simulation::test_route::with_ctx(|ctx| system.successors(&state, ctx)).map(
+            |expansion| {
+                let successors: Vec<_> = expansion
+                    .successors
+                    .iter()
+                    .map(|(transition, post)| format!("{transition:?} {}", state_text(post)))
+                    .collect();
+                format!("{successors:?} {:?}", expansion.findings)
+            },
+        )
     };
     let complete = expand(&narrowed, 404).expect("the expansion fits 404 candidates");
     assert_eq!(

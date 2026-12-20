@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::Meter;
+use fsl_eval::context::EvalContext;
 use fsl_eval::temporal::{HoldsStop, PackagePositions, TimestampedTrace};
 use fsl_package::occurrence_source::OccurrenceSourceRefusal;
 use ix_trace_rs::implements;
@@ -26,7 +26,7 @@ fn evaluate(
     absent: &[(u64, u64)],
     silent_from: Option<u64>,
     classes: &[usize],
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<WindowRun, PackageSelectionNotRead> {
     let window_input = fsl_eval::temporal::PackageFiniteWindowInput {
         evaluator: context.evaluator,
@@ -40,7 +40,7 @@ fn evaluate(
             classes,
             silent_from,
         },
-        meter,
+        ctx: &mut *ctx,
     };
     let observed = if !context.clause.aggregates().is_empty() {
         fsl_eval::temporal::evaluate_package_window_with_aggregates(
@@ -73,7 +73,7 @@ fn evaluate(
                 refused_at: Some(at.index()),
                 ..WindowRun::stopped(
                     context
-                        .refused(evaluation, meter)
+                        .refused(evaluation, ctx)
                         .map(ClauseDisposition::Evaluate)?,
                 )
             }),
@@ -85,16 +85,16 @@ fn evaluate(
                 refused_at: Some(at.index()),
                 ..WindowRun::stopped(
                     context
-                        .refused_at_slot(evaluation, &slot, meter)
+                        .refused_at_slot(evaluation, &slot, ctx)
                         .map(ClauseDisposition::Evaluate)?,
                 )
             }),
-            HoldsStop::Failed(failure) => {
-                Ok(WindowRun::stopped(super::package_call_disposition(failure)))
-            }
-            HoldsStop::FailedUse { failure, .. } => {
-                Ok(WindowRun::stopped(super::package_call_disposition(failure)))
-            }
+            HoldsStop::Failed(failure) => Ok(WindowRun::stopped(super::package_call_disposition(
+                failure, ctx,
+            ))),
+            HoldsStop::FailedUse { failure, .. } => Ok(WindowRun::stopped(
+                super::package_call_disposition(failure, ctx),
+            )),
             HoldsStop::Use(reason) => Err(context.use_failure(reason)),
             HoldsStop::UseAt { failure, slot } => Err(context.use_failure_at_slot(failure, &slot)),
         };
@@ -140,7 +140,7 @@ fn evaluate(
         if labels.contains_key(&atom) {
             continue;
         }
-        match context.render_atom(atom) {
+        match context.render_atom(atom, ctx) {
             Ok(rendered) => {
                 regions.insert(atom, rendered.region);
                 labels.insert(atom, rendered.name);
@@ -158,7 +158,7 @@ fn evaluate(
             context.attribution(atom.index(), OccurrenceSourceRefusal::UnknownOccurrence)
         })
     };
-    let guard = context.project_guard()?.and_then(|term| {
+    let guard = context.project_guard(ctx)?.and_then(|term| {
         term.projection()
             .location(term.projection().root())
             .cloned()
@@ -174,8 +174,7 @@ fn evaluate(
                     ),
                 )));
             };
-            let key = fsl_foundation::node_wire::node_key_to_text(context.key)
-                .map_err(|_| context.attribution(0, OccurrenceSourceRefusal::UnknownNode))?;
+            let key = node_text(context.key, ctx)?;
             let named_atom_region = named_atom.and_then(|atom| regions.get(&atom).cloned());
             return Ok(WindowRun {
                 disposition: ClauseDisposition::Temporal(verdict),
@@ -213,8 +212,7 @@ fn evaluate(
             ),
         )));
     };
-    let key = fsl_foundation::node_wire::node_key_to_text(context.key)
-        .map_err(|_| context.attribution(0, OccurrenceSourceRefusal::UnknownNode))?;
+    let key = node_text(context.key, ctx)?;
     let mut report = super::finite_window_report_named(
         (
             evaluation.basis,
@@ -239,6 +237,17 @@ fn evaluate(
         undefined,
         refused_at: None,
     })
+}
+
+/// The canonical text of the clause node `key`, its bytes reserved before
+/// they are copied; the route's stop while it is spelled is carried.
+fn node_text(
+    key: &filament_exact::NodeKey,
+    ctx: &EvalContext<'_>,
+) -> Result<String, PackageSelectionNotRead> {
+    fsl_foundation::node_wire::node_key_to_text(key, ctx.bounds(), ctx.builder())
+        .and_then(|text| super::owned_text(text.as_str()))
+        .map_err(PackageSelectionNotRead::Stopped)
 }
 
 pub(super) fn screen(
@@ -277,7 +286,7 @@ pub(super) fn screen(
 pub(super) fn progressed(
     clause: &CheckedTemporalClause,
     trace: &TraceInput,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<TimestampedTrace>, Box<ClauseDisposition>> {
     let TraceInput::Progressed {
         trace,
@@ -303,11 +312,17 @@ pub(super) fn progressed(
         },
     };
     let evaluator_clause = clause;
+    let facts = fsl_eval::temporal::evidence::ClauseFacts::of_checked(
+        evaluator_clause,
+        ctx.bounds(),
+        ctx.builder(),
+    )
+    .map_err(|stop| Box::new(super::carried_stop(ctx, stop)))?;
     match TimestampedTrace::admit_progressed(
-        &fsl_eval::temporal::evidence::ClauseFacts::of_checked(evaluator_clause),
+        &facts,
         trace.iter().map(super::observation_identity).collect(),
         assertion,
-        meter,
+        ctx,
     ) {
         Ok(Ok(trace)) => Ok(Some(trace)),
         Ok(Err(fsl_eval::temporal::ProgressedRefusal::Incomplete(incomplete))) => Err(Box::new(
@@ -352,9 +367,9 @@ pub(super) fn run(
     ledger: Option<&super::ProgressLedger>,
     capacity: u64,
     admitted: fsl_semantics::model::observation::AdmissionUsage,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<super::ClauseRunReport, PackageSelectionNotRead> {
-    let classes = context.classes()?;
+    let classes = context.classes(ctx)?;
     let ledger_positions;
     let accepted_ledger;
     let fresh = super::ProgressLedger::new();
@@ -363,7 +378,7 @@ pub(super) fn run(
         let Some((assertion, positions)) = trace.progress() else {
             return Ok(*super::disposition_report(
                 super::refused("invalid-value", BTreeMap::new()),
-                super::ClauseRunUsage::from_meter(meter, admitted),
+                super::ClauseRunUsage::from_admission(admitted),
             ));
         };
         ledger_positions = positions.len();
@@ -379,7 +394,7 @@ pub(super) fn run(
             Err(disposition) => {
                 let mut report = super::disposition_report(
                     *disposition,
-                    super::ClauseRunUsage::from_meter(meter, admitted),
+                    super::ClauseRunUsage::from_admission(admitted),
                 );
                 report.ledger = ledger.cloned();
                 return Ok(*report);
@@ -396,7 +411,7 @@ pub(super) fn run(
             &[],
             Some(u64::try_from(progressed.observed()).unwrap_or(u64::MAX)),
             &classes,
-            meter,
+            ctx,
         )?
     } else if let TraceInput::Timestamped {
         observations,
@@ -417,10 +432,8 @@ pub(super) fn run(
             &classes,
             None,
             &mut trace_positions,
-            meter,
-            |trace, absent, meter| {
-                evaluate(context, positions, trace, absent, None, &classes, meter)
-            },
+            ctx,
+            |trace, absent, ctx| evaluate(context, positions, trace, absent, None, &classes, ctx),
         )?
     } else {
         return Err(PackageSelectionNotRead::selection(
@@ -452,7 +465,7 @@ pub(super) fn run(
                         key: context.key,
                         positions,
                         trace: shape,
-                        meter,
+                        ctx: &mut *ctx,
                     },
                     fsl_eval::temporal::PackageUseContext {
                         claim: &context.claim,
@@ -466,7 +479,7 @@ pub(super) fn run(
                     context.key,
                     positions,
                     shape,
-                    meter,
+                    ctx,
                 )
             };
             let search = match observed.stopped.take() {
@@ -478,13 +491,13 @@ pub(super) fn run(
                     evaluation, slot, ..
                 }) => {
                     disposition = context
-                        .refused_at_slot(evaluation, &slot, meter)
+                        .refused_at_slot(evaluation, &slot, ctx)
                         .map(ClauseDisposition::Evaluate)?;
                     counterexample = None;
                     None
                 }
                 Some(HoldsStop::FailedUse { failure, .. }) => {
-                    disposition = super::package_call_disposition(failure);
+                    disposition = super::package_call_disposition(failure, ctx);
                     counterexample = None;
                     None
                 }
@@ -498,7 +511,7 @@ pub(super) fn run(
                 search,
                 disposition,
                 counterexample,
-                |atom, meter| {
+                |atom, ctx| {
                     let slot = usize::try_from(atom.position.index())
                         .ok()
                         .and_then(|at| super::observation_slot(trace, at));
@@ -517,12 +530,12 @@ pub(super) fn run(
                                 authority: document.authority.clone(),
                                 identity: document.identity.clone(),
                             },
-                            meter,
+                            ctx,
                         ),
                         &mut use_failure,
                     )
                 },
-                meter,
+                ctx,
             );
             if let Some(failure) = use_failure {
                 return Err(failure);
@@ -534,7 +547,7 @@ pub(super) fn run(
         filament_semantic_value::catalog::Category::Refusal
             | filament_semantic_value::catalog::Category::InternalFailure
     );
-    let mut usage = super::ClauseRunUsage::from_meter(meter, admitted);
+    let mut usage = super::ClauseRunUsage::from_admission(admitted);
     usage.temporal_visits = window.visits;
     usage.trace_positions = u64::try_from(trace_positions).unwrap_or(u64::MAX);
     usage.ledger_positions = u64::try_from(ledger_positions).unwrap_or(u64::MAX);

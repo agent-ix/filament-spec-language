@@ -1736,7 +1736,8 @@ fn root_admission_disagreement_is_a_failed_result_record() {
 }
 
 /// A text domain whose count table exceeds the run's value bounds, or a run
-/// whose handle is cancelled, settles an incomplete record before any case.
+/// settles an incomplete record before any case; a run whose handle was
+/// cancelled before entry is refused on `cancel` before any case.
 #[trace("TC-3068", "FR-752-AC-10")]
 #[trace("FSpec-TC-1600", "FSpec-FR-190-AC-22")]
 #[test]
@@ -1748,16 +1749,16 @@ fn text_domain_bounds_settle_a_record_before_any_case() {
             1_099_511_627_776_u64,
             "nfc",
             &live,
-            ModelBasedTestEvidence::Incomplete,
+            Some(ModelBasedTestEvidence::Incomplete),
         ),
         (
             1_099_511_627_776,
             "unicode-scalars",
             &live,
-            ModelBasedTestEvidence::Incomplete,
+            Some(ModelBasedTestEvidence::Incomplete),
         ),
-        (4, "nfc", &cancelled, ModelBasedTestEvidence::Incomplete),
-        (4, "nfc", &live, ModelBasedTestEvidence::Tested),
+        (4, "nfc", &cancelled, None),
+        (4, "nfc", &live, Some(ModelBasedTestEvidence::Tested)),
     ] {
         let world = world_with_level_bound(
             vec![operation("observe", &[], None, frame(&[], false, false))],
@@ -1796,8 +1797,19 @@ fn text_domain_bounds_settle_a_record_before_any_case() {
             &request,
             &NativeAdmission,
             &mut route::root(bounds),
-        )
-        .expect("a bound or cancellation stop is a run record");
+        );
+        let Some(expected) = expected else {
+            assert!(
+                matches!(
+                    &result,
+                    Err(ModelBasedTestError::RequestRefused(refusal))
+                        if refusal.member == "cancel" && refusal.cause == "deadline"
+                ),
+                "{maximum} {profile}: the cancellation refuses the request"
+            );
+            continue;
+        };
+        let result = result.expect("a bound stop is a run record");
         assert_eq!(result.limits.positions, 10_000);
         assert_eq!(result.limits.exploration, ExplorationLimits::default());
         assert_eq!(result.result, expected, "{maximum} {profile}");
@@ -2448,9 +2460,9 @@ fn temporal_violation_shrinks_and_retains_the_same_clause_failure() {
 }
 
 /// FR-752-AC-15: a cancelled handle stops a model-based run over an invariant,
-/// a precondition, a postcondition and a temporal clause, and the run settles
-/// `incomplete` with a cause or reports what the live run reports. A stop is
-/// never read as a clause failure, a discard or a defect.
+/// a precondition, a postcondition and a temporal clause. Cancelled before
+/// entry, the request is refused on `cancel` with the original cause and no
+/// record: a stop is never read as a clause failure, a discard or a defect.
 #[trace("FR-752-AC-15")]
 #[test]
 fn every_cancelled_run_settles_incomplete_or_reports_the_live_result() {
@@ -2488,7 +2500,7 @@ fn every_cancelled_run_settles_incomplete_or_reports_the_live_result() {
                     .with_max_transitions(1_000),
                 &mut route::root(bounds),
             )
-            .map_err(|error| format!("{error:?}"))
+            .map_err(Box::new)
         };
         let control = run(&route::bounds()).expect("the live run");
         assert_ne!(
@@ -2496,18 +2508,15 @@ fn every_cancelled_run_settles_incomplete_or_reports_the_live_result() {
             ModelBasedTestEvidence::Incomplete,
             "{clause}"
         );
-        let stopped = run(&route::cancelled(filament_exact::CancelCause::Deadline))
-            .unwrap_or_else(|error| panic!("{clause}: a stop is a run record: {error}"));
-        assert_eq!(
-            stopped.evidence,
-            ModelBasedTestEvidence::Incomplete,
-            "{clause}: {:?}",
-            stopped.cause
-        );
-        assert!(stopped.cause.is_some(), "{clause}");
+        let stopped = run(&route::cancelled(filament_exact::CancelCause::Deadline));
+        let error = stopped.expect_err("the cancellation refuses the request");
         assert!(
-            stopped.counterexample.is_none(),
-            "{clause}: no clause failure"
+            matches!(
+                &*error,
+                ModelBasedTestError::RequestRefused(refusal)
+                    if refusal.member == "cancel" && refusal.cause == "deadline"
+            ),
+            "{clause}: {error:?}"
         );
     }
 }

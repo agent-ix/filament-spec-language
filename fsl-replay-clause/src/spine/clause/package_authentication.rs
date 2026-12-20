@@ -16,7 +16,7 @@ use fsl_replay_spine::spine::SpineLimits;
 /// read back: the `temporal_bindings` rows and the admitted package a
 /// `Progressed` or `Timestamped` trace's binding is compared with.
 pub struct PackageAuthentication {
-    emission: Emission,
+    emission: std::sync::Arc<Emission>,
     admitted: filament_contract_model::CheckedPackageV2,
 }
 

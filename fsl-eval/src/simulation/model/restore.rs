@@ -661,7 +661,9 @@ impl Restore<'_, '_, '_> {
                                 self.ctx.bounds(),
                                 self.ctx.builder(),
                             )
-                            .map_err(stopped)?
+                            // A key spelled twice is the key text's own
+                            // defect: malformed input, not a stop.
+                            .map_err(unreadable)?
                         }
                         Finish::Composite(key, _) => {
                             completed(filament_exact::from_admitted_slots(

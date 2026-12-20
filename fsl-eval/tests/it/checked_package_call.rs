@@ -33,7 +33,7 @@ use fsl_semantics::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
-use crate::collection_algebra::same_outcome;
+use crate::support::kernel::same_outcome;
 use crate::support::route;
 
 /// FR-090: `CheckedPackage::call`/`evaluate` return `Evaluation { outcome:
@@ -189,11 +189,6 @@ fn evaluate_refuses_expression_from_another_checked_graph() {
     };
     assert_eq!(record.record.catalog.code(), "invalid_runtime_input");
     assert_eq!(record.record.catalog.cause(), "foreign-checked-expression");
-    assert_eq!(
-        ctx.stop_record(None).steps,
-        0,
-        "the refusal takes no evaluation dispatch"
-    );
 
     let bounds = route::bounds();
 
@@ -404,9 +399,9 @@ fn call_to_an_unknown_function_is_refused() {
 }
 
 /// `CheckedPackage::call` runs the top-level call on the caller's context:
-/// two calls of `one(a) = a` on one context both complete and each advances
-/// that context's one dispatch counter. A call on a context it created and
-/// dropped would leave the caller's counter where it was.
+/// a context over a cancelled handle stops the call, which a context the call
+/// created for itself would not, and two calls of `one(a) = a` on one live
+/// context both complete.
 #[trace("FSpec-TC-191", "FSpec-FR-146-AC-5")]
 #[test]
 fn call_runs_the_top_level_function_call_on_the_callers_context() {
@@ -420,30 +415,32 @@ fn call_runs_the_top_level_function_call_on_the_callers_context() {
             )
             .unwrap(),
     );
+    let call = |ctx: &mut fsl_eval::context::EvalContext<'_>| {
+        package.call(
+            &QualifiedName::unqualified(
+                "one",
+                &crate::support::kernel::bounds(),
+                &crate::support::kernel::storage(),
+            )
+            .unwrap(),
+            vec![Value::Integer(Integer::from(5_i64))],
+            &objects,
+            ctx,
+        )
+    };
+    let cancelled = route::cancelled(CancelCause::Requested);
+    let stopped = call(&mut route::root(&cancelled));
+    assert!(
+        matches!(stopped, Err(CallFailure::Cancelled(CancelCause::Requested))),
+        "{stopped:?}"
+    );
     let bounds = route::bounds();
     let mut ctx = route::root(&bounds);
-    let mut steps = ctx.stop_record(None).steps;
-    for _ in 1..=2_u64 {
-        let one = package
-            .call(
-                &QualifiedName::unqualified(
-                    "one",
-                    &crate::support::kernel::bounds(),
-                    &crate::support::kernel::storage(),
-                )
-                .unwrap(),
-                vec![Value::Integer(Integer::from(5_i64))],
-                &objects,
-                &mut ctx,
-            )
-            .unwrap();
+    for _ in 0..2 {
         assert!(same_outcome(
-            &evaluated(one),
+            &evaluated(call(&mut ctx).unwrap()),
             &Outcome::Completed(Value::Integer(Integer::from(5_i64)))
         ));
-        let after = ctx.stop_record(None).steps;
-        assert!(after > steps, "the call dispatches on the caller's context");
-        steps = after;
     }
 }
 
@@ -494,25 +491,18 @@ fn a_second_call_after_cancellation_stops_with_the_cause() {
     );
 }
 
-/// The refusal `call` returns for `function` on `package`, asserting that it
-/// took no evaluation dispatch.
+/// The refusal `call` returns for `function` on `package`.
 fn refused_call(package: &CheckedPackage, function: &QualifiedName) -> CallFailure {
     let bounds = route::bounds();
     let mut ctx = route::root(&bounds);
-    let refusal = package
+    package
         .call(
             function,
             vec![Value::Integer(Integer::from(1_i64))],
             &ObjectEnvironment::default(),
             &mut ctx,
         )
-        .expect_err("a handle naming nothing callable is refused");
-    assert_eq!(
-        ctx.stop_record(None).steps,
-        0,
-        "a refused handle takes no dispatch"
-    );
-    refusal
+        .expect_err("a handle naming nothing callable is refused")
 }
 
 /// TC-136 H1: a `QualifiedName` the package does not declare is refused

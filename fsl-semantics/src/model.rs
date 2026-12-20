@@ -274,8 +274,8 @@ pub mod reward {
 /// Source names and bounded spellings retained independently of checked identities.
 pub mod spelling {
     pub use fsl_semantics_model::model::spelling::{
-        bounded_quantity_spelling, fsl_spelling, unit_spelling_by, AliasNode, AliasTree,
-        MemberSlot, SourceSpellings, TypeView,
+        bounded_quantity_spelling, fsl_spelling, resolved_fsl_spelling, unit_spelling_by, AliasNode,
+        AliasTree, MemberSlot, SourceSpellings, TypeView,
     };
 }
 /// Retained model views, state storage and snapshot admission for checked state-family execution.

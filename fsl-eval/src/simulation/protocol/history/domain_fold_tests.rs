@@ -14,7 +14,6 @@ use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticStop, Diagn
 use fsl_semantics::model::object_environment::ReferenceOrigins;
 use ix_trace_rs::trace;
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 
 struct Attempt {
     result: Result<(), ExpansionStop>,
@@ -157,44 +156,37 @@ fn source_and_bare_shared_fold_choices_match_original_nested_domain_order() {
 #[test]
 fn shared_fold_real_request_zero_exact_and_neighbor_grants_keep_native_prefix() {
     let ty = "Sequence<Option<Boolean>>[0, 2]";
-    let mut costs = BTreeMap::new();
-    super::over_domain_tests::fixture(ty, |source, bare| {
-        for (route, system) in [("source", source), ("bare", bare)] {
-            let full = attempt(system, 100_000_000, None);
-            assert!(full.result.is_ok());
-            assert_values_equal(&full.values, &full.expected);
-            assert!(full.usage.retained_bytes > 0);
-            costs.insert(route, full.usage);
-        }
-    });
-    for extra in [0, 1] {
-        super::over_domain_tests::fixture(ty, |source, bare| {
-            for (route, system) in [("source", source), ("bare", bare)] {
-                let cost = costs[route];
-                let exact = attempt(system, cost.retained_bytes + extra, None);
-                assert!(exact.result.is_ok());
-                assert_values_equal(&exact.values, &exact.expected);
-                assert_eq!(exact.usage, cost);
-            }
-        });
-    }
-    {
-        for zero in [false, true] {
+    for route in 0..2 {
+        let run = |retained| {
+            let mut actual = None;
             super::over_domain_tests::fixture(ty, |source, bare| {
-                for (route, system) in [("source", source), ("bare", bare)] {
-                    let cost = costs[route];
-                    let retained = if zero { 0 } else { cost.retained_bytes - 1 };
-                    let denied = attempt(system, retained, None);
-                    assert!(denied.result.is_err());
-                    assert!(
-                        original_owner_stop(&denied),
-                        "actual first owner stop is retained"
-                    );
-                    assert!(denied.values.len() <= denied.expected.len());
-                    assert_values_equal(&denied.expected[..denied.values.len()], &denied.values);
-                    assert!(denied.usage.retained_bytes <= retained);
-                }
+                let system = if route == 0 { source } else { bare };
+                actual = Some(attempt(system, retained, None));
             });
+            actual.expect("the fixture invokes its route")
+        };
+        let least = super::test_kit::least_grant(|retained| run(retained).result.is_ok());
+        let full = run(100_000_000);
+        assert!(full.result.is_ok());
+        assert_values_equal(&full.values, &full.expected);
+        for extra in [0, 1] {
+            let exact = run(least + extra);
+            assert!(exact.result.is_ok());
+            assert_values_equal(&exact.values, &exact.expected);
+            assert_eq!(exact.usage, full.usage);
+        }
+        for retained in [0, least - 1] {
+            let denied = run(retained);
+            assert!(denied.result.is_err());
+            assert!(
+                original_owner_stop(&denied),
+                "actual first owner stop is retained: {:?}, {:?}",
+                denied.first,
+                denied.native
+            );
+            assert!(denied.values.len() <= denied.expected.len());
+            assert_values_equal(&denied.expected[..denied.values.len()], &denied.values);
+            assert!(denied.usage.retained_bytes <= retained);
         }
     }
 }

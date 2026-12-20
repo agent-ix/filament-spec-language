@@ -1683,7 +1683,7 @@ fn assess(
         Ok(trace) => trace,
         Err(stopped) => return Ok(*stopped),
     };
-    let owner = super::owner::admit_trace(
+    let owner = match super::owner::admit_trace(
         producer,
         facts.subject.package_subject,
         request,
@@ -1691,7 +1691,19 @@ fn assess(
         facts.subject.occurrence,
         &trace,
         &Numbers::of(&*ctx),
-    )?;
+    ) {
+        Ok(owner) => owner,
+        Err(super::owner::OwnerFailure::Call(failure)) => return Err(failure),
+        Err(super::owner::OwnerFailure::Stopped(stop)) => {
+            return match crate::temporal::visit::portable(ctx, stop) {
+                Ok(record) => Ok(Outcome::stopped(EvidenceIncomplete::Stopped {
+                    record,
+                    instance: None,
+                })),
+                Err(stop) => Err(subject_stop(stop)),
+            };
+        }
+    };
     let canonical_anchor = (0..trace.len())
         .find(|index| {
             trace
@@ -2016,9 +2028,9 @@ fn evaluate(
             return match refused {
                 TemporalRefusal::Fault(internal) => Err(CallFailure::Fault(internal)),
                 // A bound or an interruption ends the call `Incomplete`.
-                TemporalRefusal::Stopped(record) => Ok(Outcome::stopped(
-                    incomplete_of(call.stopped(record)),
-                )),
+                TemporalRefusal::Stopped(record) => {
+                    Ok(Outcome::stopped(incomplete_of(call.stopped(record))))
+                }
                 // The evidence letters read no S6a condition, so none can
                 // be refused.
                 TemporalRefusal::ConditionRefused { .. } => Err(CallFailure::Fault(

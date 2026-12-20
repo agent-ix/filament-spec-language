@@ -23,10 +23,10 @@ fn run(request: ClauseRunRequest) -> (ClauseRunReport, Option<Json>) {
             false,
             None,
             None,
-            None,
             super::super::ClauseObservers {
                 retain_source_map: Some(&mut retain),
                 consequent_limits: None,
+                cancel_override: None,
             },
             &mut binding,
         )

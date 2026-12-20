@@ -1389,6 +1389,12 @@ impl<C> EmittedUnit<C> {
         &self.emission
     }
 
+    /// The same emission as [`Self::emission`], as the shared handle a
+    /// strict read-back of the package holds.
+    pub fn shared_emission(&self) -> &Arc<pkg::Emission> {
+        &self.emission
+    }
+
     /// The source provision: the unit's source and every resolved library's,
     /// each by its caller-named reference ([`Source::reference`]).
     pub fn sources(&self) -> &[Source] {

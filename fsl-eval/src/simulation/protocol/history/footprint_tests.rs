@@ -10,8 +10,7 @@ use filament_checked::key::DeclarationKey;
 use filament_eval::SessionLimits;
 use filament_exact::{Cancel, Value, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticUsage};
-use fsl_foundation::Setting;
+use fsl_foundation::budget::{DiagnosticBudget, DiagnosticUsage};
 use ix_trace_rs::trace;
 
 use super::admission::ProjectionStop;
@@ -151,35 +150,27 @@ fn exercise(
 #[test]
 fn original_static_operation_footprints_keep_native_fields_and_membership_at_exact_retained_bound()
 {
-    let (result, usage, stopped, expected) = exercise(1_000_000);
-    let footprint = result.unwrap_or_else(|error| {
-        panic!(
-            "preliminary retained-cost measurement stopped: {error:?}; usage={usage:?}; cause={stopped:?}"
-        )
-    });
-    assert_eq!(footprint, expected);
+    let least = super::test_kit::least_grant(|bound| exercise(bound).0.is_ok());
+    let (result, usage, stopped, expected) = exercise(least);
+    assert_eq!(result.expect("the exact grant completes"), expected);
     assert!(stopped.is_none());
-    assert!(usage.retained_bytes > 0);
-    for bound in [
-        0,
-        usage.retained_bytes - 1,
-        usage.retained_bytes,
-        usage.retained_bytes + 1,
-    ] {
+    for bound in [0, least - 1] {
+        let (result, used, stopped, _) = exercise(bound);
+        assert!(result.is_err());
+        let Some(ProjectionStop::Owned(original)) = stopped else {
+            panic!("original diagnostic storage denial: {stopped:?}");
+        };
+        assert!(
+            super::test_kit::is_storage_denial(&original, bound),
+            "{original:?}"
+        );
+        assert!(used.retained_bytes <= bound);
+    }
+    for bound in [least, least + 1] {
         let (result, used, stopped, expected) = exercise(bound);
-        if bound < usage.retained_bytes {
-            assert!(result.is_err());
-            let Some(ProjectionStop::Owned(BudgetStop::Limit(original))) = stopped else {
-                panic!("original diagnostic retained-byte denial");
-            };
-            assert_eq!(original.setting(), Setting::AnalysisRetainedBytes);
-            assert_eq!(original.configured_bound(), bound);
-            assert!(used.retained_bytes <= bound);
-        } else {
-            assert_eq!(result.unwrap(), expected);
-            assert!(stopped.is_none());
-            assert_eq!(used, usage);
-        }
+        assert_eq!(result.unwrap(), expected);
+        assert!(stopped.is_none());
+        assert_eq!(used, usage);
     }
 }
 

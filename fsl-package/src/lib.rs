@@ -26,6 +26,8 @@ pub use fsl_package_read::source_read::identity_rows;
 pub use fsl_package_write::temporal_clock_selection;
 
 #[cfg(feature = "std")]
+pub use fsl_package_read::occurrence_source::OccurrenceSourceRefusal;
+#[cfg(feature = "std")]
 pub use fsl_package_read::reference_catalog::{
     ReferenceCatalog, ReferenceCatalogError, ReferenceDeclaration,
 };

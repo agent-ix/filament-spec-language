@@ -2,6 +2,7 @@
 //! FR-091-AC-13 (TC-399): a function compiled from complete-V1 source text
 //! through S1, S2 and the assembler is checked, linked and called by name.
 
+use crate::support::kernel::same_outcome;
 use crate::support::route;
 use filament_eval::FamilyOutcome;
 use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice, SessionLimits};
@@ -97,12 +98,12 @@ fn a_function_compiled_from_source_is_called_by_name() {
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
         panic!("a kernel outcome, not {:?}", evaluation.outcome);
     };
-    assert_eq!(
-        format!("{outcome:?}"),
-        format!(
-            "{:?}",
-            Outcome::Completed(Value::Integer(Integer::from(2_i64)))
-        )
+    assert!(
+        same_outcome(
+            &outcome,
+            &Outcome::Completed(Value::Integer(Integer::from(2_i64)))
+        ),
+        "{outcome:?}"
     );
 }
 
@@ -395,7 +396,7 @@ fn completes_true(package: &CheckedPackage, name: &str) -> bool {
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
         panic!("a kernel outcome, not {:?}", evaluation.outcome);
     };
-    format!("{outcome:?}") == format!("{:?}", Outcome::Completed(Value::Boolean(true)))
+    same_outcome(&outcome, &Outcome::Completed(Value::Boolean(true)))
 }
 
 fn operator_declarations(body: &str, parameters: &str, result: &str) -> PackageDeclarations {
@@ -520,32 +521,26 @@ fn integer_division_operators_follow_each_selected_signed_law() {
         let rem = integer_operator("rem", Some(profile));
         let modulo = integer_operator("mod", Some(profile));
         for ((a, b), (q, r)) in pairs.into_iter().zip(expected) {
-            assert_eq!(
-                format!("{:?}", call_integer(&div, a, b)),
-                format!("{:?}", Outcome::Completed(Value::Integer(Integer::from(q))))
-            );
-            assert_eq!(
-                format!("{:?}", call_integer(&rem, a, b)),
-                format!("{:?}", Outcome::Completed(Value::Integer(Integer::from(r))))
-            );
+            assert!(same_outcome(
+                &call_integer(&div, a, b),
+                &Outcome::Completed(Value::Integer(Integer::from(q)))
+            ));
+            assert!(same_outcome(
+                &call_integer(&rem, a, b),
+                &Outcome::Completed(Value::Integer(Integer::from(r)))
+            ));
             let euclidean = a.rem_euclid(b.abs());
-            assert_eq!(
-                format!("{:?}", call_integer(&modulo, a, b)),
-                format!(
-                    "{:?}",
-                    Outcome::Completed(Value::Integer(Integer::from(euclidean)))
-                )
-            );
+            assert!(same_outcome(
+                &call_integer(&modulo, a, b),
+                &Outcome::Completed(Value::Integer(Integer::from(euclidean)))
+            ));
         }
     }
     let modulo_without_division = integer_operator("mod", None);
-    assert_eq!(
-        format!("{:?}", call_integer(&modulo_without_division, -7, 3)),
-        format!(
-            "{:?}",
-            Outcome::Completed(Value::Integer(Integer::from(2_i64)))
-        )
-    );
+    assert!(same_outcome(
+        &call_integer(&modulo_without_division, -7, 3),
+        &Outcome::Completed(Value::Integer(Integer::from(2_i64)))
+    ));
 }
 
 #[trace("FR-091-AC-39", "FSpec-FR-147-AC-2", "FSpec-FR-147-AC-5", "TC-394")]
@@ -554,31 +549,25 @@ fn integer_division_zero_and_signed_minimum_remain_exact() {
     for profile in DivisionProfile::ALL {
         for operator in ["div", "rem", "mod"] {
             let package = integer_operator(operator, Some(profile));
-            assert_eq!(
-                format!("{:?}", call_integer(&package, 7, 0)),
-                format!(
-                    "{:?}",
-                    Outcome::<Value>::Stopped(Stop::Semantic(SemanticStop::Undefined(
-                        Undefined::DivisionByZero
-                    )))
-                )
-            );
+            assert!(same_outcome(
+                &call_integer(&package, 7, 0),
+                &Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+                    Undefined::DivisionByZero
+                )))
+            ));
         }
         let div = integer_operator("div", Some(profile));
         let expected = crate::kernel::parse_integer("170141183460469231731687303715884105728");
-        assert_eq!(
-            format!("{:?}", call_integer(&div, i128::MIN, -1)),
-            format!("{:?}", Outcome::Completed(Value::Integer(expected)))
-        );
+        assert!(same_outcome(
+            &call_integer(&div, i128::MIN, -1),
+            &Outcome::Completed(Value::Integer(expected))
+        ));
         for operator in ["rem", "mod"] {
             let package = integer_operator(operator, Some(profile));
-            assert_eq!(
-                format!("{:?}", call_integer(&package, i128::MIN, -1)),
-                format!(
-                    "{:?}",
-                    Outcome::Completed(Value::Integer(Integer::from(0_i64)))
-                )
-            );
+            assert!(same_outcome(
+                &call_integer(&package, i128::MIN, -1),
+                &Outcome::Completed(Value::Integer(Integer::from(0_i64)))
+            ));
         }
     }
 }
@@ -988,8 +977,8 @@ fn modulo_through_the_evaluator_matches_the_filament_eval_operation() {
     let Outcome::Completed(remainder) = expected else {
         panic!("-7 mod 2 completes, got {expected:?}");
     };
-    assert_eq!(
-        format!("{outcome:?}"),
-        format!("{:?}", Outcome::Completed(Value::Integer(remainder)))
+    assert!(
+        same_outcome(&outcome, &Outcome::Completed(Value::Integer(remainder))),
+        "{outcome:?}"
     );
 }

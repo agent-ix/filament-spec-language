@@ -265,46 +265,52 @@ fn source_and_strict_bare_first_state_uses_original_native_order_and_custody() {
 #[test]
 fn first_native_state_exact_grants_keep_denial_and_cancellation_distinct_from_exhaustion() {
     for input in [Input::Snapshot, Input::Product] {
-        let mut costs = BTreeMap::new();
-        with_models(input, |route, model| {
-            let full = measured(model, 10_000_000, false);
-            assert!(matches!(full.result, Ok(Some(_))));
-            assert!(full.usage.retained_bytes > 0);
-            costs.insert(route.to_owned(), full.usage);
-        });
-        for extra in [0, 1] {
-            with_models(input, |route, model| {
-                let cost = costs[route];
-                let exact = measured(model, cost.retained_bytes + extra, false);
-                assert!(matches!(exact.result, Ok(Some(_))), "{route}");
-                assert_eq!(exact.usage, cost);
+        for wanted in ["source", "bare"] {
+            let run = |retained, cancelled| {
+                let mut actual = None;
+                with_models(input, |route, model| {
+                    if route == wanted {
+                        actual = Some(measured(model, retained, cancelled));
+                    }
+                });
+                actual.expect("the fixture invokes its route")
+            };
+            let least = super::test_kit::least_grant(|retained| {
+                matches!(run(retained, false).result, Ok(Some(_)))
+            });
+            let full = run(10_000_000, false);
+            assert!(matches!(full.result, Ok(Some(_))), "{wanted}");
+            for extra in [0, 1] {
+                let exact = run(least + extra, false);
+                assert!(matches!(exact.result, Ok(Some(_))), "{wanted}");
+                assert_eq!(exact.usage, full.usage);
                 assert!(exact.first.is_none());
                 assert!(exact.native.is_none());
-            });
-        }
-        {
-            with_models(input, |route, model| {
-                let cost = costs[route];
-                let denied = measured(model, cost.retained_bytes - 1, false);
-                assert!(
-                    denied.result.is_err(),
-                    "a real owner stop is never an empty native domain"
-                );
-                assert!(
-                    original_denial(&denied),
-                    "original typed native owner cause: {route}"
-                );
-                assert!(denied.usage.retained_bytes <= cost.retained_bytes);
-            });
-        }
-        with_models(input, |route, model| {
-            let cancelled = measured(model, 0, true);
-            assert!(cancelled.result.is_err(), "{route}");
-            assert!(original_denial(&cancelled));
+            }
+            let denied = run(least - 1, false);
+            assert!(
+                denied.result.is_err(),
+                "a real owner stop is never an empty native domain"
+            );
+            assert!(
+                original_denial(&denied),
+                "original typed native owner cause: {wanted}: {:?}, {:?}",
+                denied.first,
+                denied.native
+            );
+            assert!(denied.usage.retained_bytes < least);
+            let cancelled = run(0, true);
+            assert!(cancelled.result.is_err(), "{wanted}");
+            assert!(
+                original_denial(&cancelled),
+                "{wanted}: {:?}, {:?}",
+                cancelled.first,
+                cancelled.native
+            );
             assert_eq!(cancelled.usage.retained_bytes, 0);
             #[cfg(feature = "test-support")]
             assert_eq!(cancelled.produced, 0);
-        });
+        }
     }
 }
 
@@ -369,7 +375,7 @@ fn original_first_state_cache_reuses_success_and_genuine_exhaustion_without_rege
             let before = model.generated_initial_count();
             model
                 .prepare_precheck_state_with_constructor(&construct)
-                .expect("original controlled FIRST");
+                .unwrap_or_else(|stop| panic!("{route}: {stop:?}: {:?}", first.borrow()));
             let prepared = model
                 .prepared_precheck_state()
                 .expect("original cache was published");
@@ -440,12 +446,16 @@ fn original_first_state_cache_never_publishes_preparation_denial_as_exhaustion()
             model.prepared_precheck_state().is_none(),
             "no forged cached None"
         );
-        assert!(matches!(
-            &*first.borrow(),
-            Some(ValueConstructionStop::Projection(
-                super::admission::ProjectionStop::Owned(BudgetStop::Limit(_))
-            ))
-        ));
+        assert!(
+            matches!(
+                &*first.borrow(),
+                Some(ValueConstructionStop::Projection(
+                    super::admission::ProjectionStop::Owned(original)
+                )) if super::test_kit::is_storage_denial(original, 0)
+            ),
+            "{:?}",
+            first.borrow()
+        );
         let prefix = owner.usage();
         owner.cancel(CancelCause::Requested);
         assert_eq!(owner.usage(), prefix);
