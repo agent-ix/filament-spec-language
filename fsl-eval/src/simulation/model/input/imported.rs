@@ -14,9 +14,6 @@ use super::super::ModelSystem;
 use super::{ModelCheckInput, PackageModelInput, PendingPackageForm};
 use crate::value::OperationClause;
 
-#[path = "imported/frame_lookup.rs"]
-mod frame_lookup;
-
 #[implements("FR-1039-AC-19", "FR-940-AC-77")]
 pub(super) fn state_clauses(
     package: &BarePackage<'_>,
@@ -137,18 +134,24 @@ impl PackageModelInput<'_> {
         &'a self,
         context: &'a filament_exact::EffectiveId,
         name: &str,
-        preparation: &mut InputPreparation<'_>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Option<PackageOperationFrame<'a>>, PendingPackageForm> {
         use filament_checked::model::operation::OperationLookup;
 
-        let resolved = frame_lookup::resolve(
-            &self.operations,
-            self.world.types(),
-            &self.model.views,
-            context,
-            name,
-            preparation,
-        )?;
+        let mut preparation = InputPreparation::new(
+            bounds,
+            storage,
+            NativeJoinLocus {
+                source: NativeJoinLocusSource::Package,
+                form: "frame-effective-operation",
+            },
+        );
+        let preparation = &mut preparation;
+        let selecting = preparation.copy_effective(context)?;
+        let resolved = self
+            .operations
+            .resolve(self.world.types(), selecting, name, bounds, storage)?;
         let OperationLookup::Declared {
             declaring,
             operation,

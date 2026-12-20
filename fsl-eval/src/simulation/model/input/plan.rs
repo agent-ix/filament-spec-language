@@ -7,6 +7,7 @@ use super::{
 };
 use crate::context::EvalContext;
 use crate::simulation::model::ModelSystem;
+use filament_exact::{Bounds, Stop, StorageBudget};
 use ix_trace_rs::implements;
 
 impl PackageModelInput<'_> {
@@ -24,21 +25,21 @@ impl PackageModelInput<'_> {
     }
 
     /// Read a plan from this input's own admitted graph and world on the
-    /// original native invocation and scalar evaluation allowances.
+    /// caller's bounds and storage.
     pub fn project_plan(
         &self,
         declaring: &BarePackage<'_>,
         declaration: &CheckedNodeId,
         ctx: &mut EvalContext<'_>,
     ) -> Result<fsl_package_read::BareSynthesis, PendingPackageForm> {
-        self.prepare_node_key(declaring, declaration)?;
-        self.with_plan_projection("plan-synthesis", |preparation| {
+        let (bounds, storage) = (ctx.bounds(), ctx.builder());
+        self.prepare_node_key(declaring, declaration, bounds, storage)?;
+        self.with_plan_projection("plan-synthesis", bounds, storage, |preparation| {
             declaring.project_plan_synthesis_with(
                 declaration,
                 self.refinement_world(),
                 &self.timed_keys,
                 preparation,
-                ctx,
             )
         })
     }
@@ -48,11 +49,11 @@ impl PackageModelInput<'_> {
     pub fn plan_view(
         &self,
         projected: &fsl_package_read::BareSynthesis,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<&fsl_semantics::model::normalize::EffectiveView, PendingPackageForm> {
-        let models = self
-            .model
-            .normalized_models();
-        self.with_plan_projection("plan-model-selection", |preparation| {
+        let models = self.model.normalized_models();
+        self.with_plan_projection("plan-model-selection", bounds, storage, |preparation| {
             self.package.plan_model_view(projected, models, preparation)
         })
     }
@@ -61,14 +62,23 @@ impl PackageModelInput<'_> {
     pub fn plan_time_source(
         &self,
         synthesis: &fsl_package_read::BareSynthesis,
-    ) -> Option<&CheckedTimeSourceRef> {
-        let grammar = synthesis.grammar()?;
-        self.time_sources.iter().find(|source| {
-            self.model
-                .direct_dense_model_context(source.model_node())
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<&CheckedTimeSourceRef>, Stop> {
+        let Some(grammar) = synthesis.grammar() else {
+            return Ok(None);
+        };
+        for source in &self.time_sources {
+            if self
+                .model
+                .direct_dense_model_context(source.model_node(), bounds, storage)?
                 .as_ref()
                 == Some(grammar)
-        })
+            {
+                return Ok(Some(source));
+            }
+        }
+        Ok(None)
     }
 
     /// The authenticated `over` binder of this actual package policy declaration.
@@ -78,11 +88,13 @@ impl PackageModelInput<'_> {
         declaration: &CheckedNodeId,
         ctx: &mut EvalContext<'_>,
     ) -> Result<NodeKey, PendingPackageForm> {
-        let parameter = self.with_plan_projection("plan-policy-over", |preparation| {
-            self.package
-                .plan_temporal_parameter(declaration, &self.timed_keys, preparation, ctx)
-        })?;
-        self.prepare_node_key(self.package, &parameter)
+        let (bounds, storage) = (ctx.bounds(), ctx.builder());
+        let parameter =
+            self.with_plan_projection("plan-policy-over", bounds, storage, |preparation| {
+                self.package
+                    .plan_temporal_parameter(declaration, &self.timed_keys, preparation)
+            })?;
+        self.prepare_node_key(self.package, &parameter, bounds, storage)
     }
 
     /// Whether the actual policy over type belongs to the selected plan model.
@@ -91,11 +103,13 @@ impl PackageModelInput<'_> {
         &self,
         view: &fsl_semantics::model::normalize::EffectiveView,
         over: &ValueType,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<bool, PendingPackageForm> {
         let ValueType::Reference(object) = over else {
             return Ok(false);
         };
-        self.with_plan_projection("plan-policy-model", |preparation| {
+        self.with_plan_projection("plan-policy-model", bounds, storage, |preparation| {
             self.package
                 .plan_model_contains_object(view, object, preparation)
         })
@@ -109,8 +123,10 @@ impl PackageModelInput<'_> {
         view: &fsl_semantics::model::normalize::EffectiveView,
         system: &ModelSystem<'_>,
         source: Option<&CheckedTimeSourceRef>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<filament_checked::model::plan::CheckedPlan, PendingPackageForm> {
-        self.with_plan_projection("plan-shape", |preparation| {
+        self.with_plan_projection("plan-shape", bounds, storage, |preparation| {
             self.package.admit_plan_shape(
                 projected,
                 self.refinement_world(),
@@ -131,10 +147,10 @@ impl PackageModelInput<'_> {
         clause: &StateClauseEntry,
         ctx: &mut EvalContext<'_>,
     ) -> Result<fsl_package_read::BareStateClause, PendingPackageForm> {
-        let cancel = ctx.bounds().cancel().clone();
-        self.with_plan_projection_on(
+        self.with_plan_projection(
             "plan-result-postcondition",
-            &cancel,
+            ctx.bounds(),
+            ctx.builder(),
             |preparation| {
                 self.package.project_plan_postcondition(
                     &clause.identity,
@@ -142,28 +158,17 @@ impl PackageModelInput<'_> {
                     self.refinement_world(),
                     &self.timed_keys,
                     preparation,
-                    ctx,
                 )
             },
         )
     }
 
+    #[implements("FSpec-FR-801-AC-3", "FR-940-AC-67")]
     fn with_plan_projection<T>(
         &self,
         form: &'static str,
-        project: impl FnOnce(
-            &mut fsl_package_read::input_preparation::InputPreparation<'_>,
-        )
-            -> Result<T, fsl_package_read::bare_synthesis::PlanSynthesisReadFailure>,
-    ) -> Result<T, PendingPackageForm> {
-        self.with_plan_projection_on(form, &self.preparation_cancel, project)
-    }
-
-    #[implements("FSpec-FR-801-AC-3", "FR-940-AC-67")]
-    fn with_plan_projection_on<T>(
-        &self,
-        form: &'static str,
-        cancel: &filament_exact::Cancel,
+        bounds: &Bounds,
+        storage: &StorageBudget,
         project: impl FnOnce(
             &mut fsl_package_read::input_preparation::InputPreparation<'_>,
         ) -> Result<T, fsl_package_read::bare_synthesis::PlanSynthesisReadFailure>,
@@ -171,19 +176,9 @@ impl PackageModelInput<'_> {
         if !self.original_binding_valid() {
             return Err(PendingPackageForm::InvalidBinding);
         }
-        use fsl_package_read::input_preparation::{InputPreparation, InputPreparationFailure};
-        let unavailable = || {
-            InputPreparationFailure::Codec(
-                fsl_package_base::wire_id::WireGraphPreparationError::Denied,
-            )
-        };
-        let (original, _) = self.reference_budget.as_ref().ok_or_else(unavailable)?;
-        let Ok(mut budget) = original.lock() else {
-            return Err(unavailable().into());
-        };
-        let mut preparation = InputPreparation::new(
-            Some(&mut *budget),
-            cancel,
+        let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
+            bounds,
+            storage,
             filament_contract_model::NativeJoinLocus {
                 source: filament_contract_model::NativeJoinLocusSource::Package,
                 form,
