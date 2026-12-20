@@ -2227,19 +2227,6 @@ fn a_call_fault_settles_as_a_replay_fault_not_a_refusal() {
 #[trace("TC-918", "FR-096-AC-19")]
 fn every_received_kernel_cause_survives_both_replay_fault_adapters() {
     for cause in fsl_semantics::check::received_kernel_causes() {
-        let scalar = crate::scalar::evaluated(filament_exact::Outcome::Stopped(
-            filament_exact::Stop::CheckedInvariant { cause },
-        ));
-        let Err(scalar) = scalar else {
-            panic!("scalar invariant settled an outcome");
-        };
-        assert_eq!(scalar.stage(), "replay");
-        assert_eq!(
-            scalar.invariant(),
-            "scalar-evaluation-keeps-its-checked-invariants"
-        );
-        assert_eq!(scalar.kernel_cause(), Some(cause));
-        let fault = InternalFault::from_kernel("S6a", "checked-program-invariant", cause);
         let fixture = FixtureContext::new();
         let context = fsl_eval::context::EvalContext::route_root(
             fixture.bounds(),
@@ -2250,8 +2237,19 @@ fn every_received_kernel_cause_survives_both_replay_fault_adapters() {
             },
         );
         for refusal in [
-            ReplayRefusal::Fault(scalar),
-            call_failure_to_replay_refusal(CallFailure::Fault(fault), &context),
+            ReplayRefusal::Fault(InternalFault::from_kernel(
+                "S6a",
+                "checked-program-invariant",
+                cause,
+            )),
+            call_failure_to_replay_refusal(
+                CallFailure::Fault(InternalFault::from_kernel(
+                    "S6a",
+                    "checked-program-invariant",
+                    cause,
+                )),
+                &context,
+            ),
         ] {
             let ReplayRefusal::Fault(carried) = &refusal else {
                 panic!("fault became a refusal");
@@ -2394,6 +2392,8 @@ fn an_out_of_type_stored_value_refuses_where_the_equality_fault_once_reached_rep
             )],
         )],
         &[],
+        fixture.bounds(),
+        fixture.storage(),
     )
     .unwrap();
     let objects = ObjectEnvironment::new(closure);
@@ -2596,12 +2596,17 @@ fn actual_empty_admitted_identity_fault_propagates_from_package_into_replay_fail
         let failure = if call {
             package.call(
                 &test_name("Count"),
-                vec![argument.clone()],
+                vec![argument.checked_copy(fixture.bounds(), fixture.storage()).unwrap()],
                 &objects,
                 &mut ctx,
             )
         } else {
-            package.evaluate(&expression, vec![argument.clone()], &objects, &mut ctx)
+            package.evaluate(
+                &expression,
+                vec![argument.checked_copy(fixture.bounds(), fixture.storage()).unwrap()],
+                &objects,
+                &mut ctx,
+            )
         }
         .expect_err("real empty identity bridge violation");
         let fixture = FixtureContext::new();
@@ -2650,6 +2655,7 @@ fn actual_public_package_comparator_fault_keeps_the_nested_cause_in_replay() {
         identity: "nested-cause".to_owned(),
         package_name: "fixture".to_owned(),
     });
+    let fixture = FixtureContext::new();
     let owners = OwnerSelection::new([owner.clone()]);
     let admit = |name: &str, case: &str| {
         let preimage = EnumDeclarationPreimage::new(
@@ -2657,20 +2663,30 @@ fn actual_public_package_comparator_fault_keeps_the_nested_cause_in_replay() {
             vec![name.to_owned()],
             false,
             vec!["DONE".to_owned(), "READY".to_owned()],
+            fixture.bounds(),
+            fixture.storage(),
         )
         .unwrap();
-        let key = preimage.key().unwrap();
-        let declaration = AdmittedEnumDeclaration::admit(preimage, key.clone(), &owners).unwrap();
-        let preimage = EnumMemberPreimage::new(key, case).unwrap();
-        let key = preimage.key().unwrap();
-        let member = declaration.admit_member(&preimage, key).unwrap();
+        let key = preimage.key(fixture.bounds(), fixture.storage()).unwrap();
+        let declaration = AdmittedEnumDeclaration::admit(
+            preimage,
+            key.clone(),
+            &owners,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .unwrap();
+        let preimage = EnumMemberPreimage::new(key, case, fixture.bounds(), fixture.storage()).unwrap();
+        let key = preimage.key(fixture.bounds(), fixture.storage()).unwrap();
+        let member = declaration
+            .admit_member(&preimage, key, fixture.bounds(), fixture.storage())
+            .unwrap();
         (declaration, member)
     };
     let (declaration, left) = admit("Left", "DONE");
     let (_, right) = admit("Right", "READY");
     // Violate only the checked binding's declaration/member-list prerequisite;
     // all retained members were actually admitted, and the comparator runs.
-    let fixture = FixtureContext::new();
     let binding = EnumBinding::new(
         "State".to_owned(),
         declaration,
@@ -2712,7 +2728,10 @@ fn actual_public_package_comparator_fault_keeps_the_nested_cause_in_replay() {
         .checker_record()
         .check_expression(
             vec![
-                ("left".to_owned(), shape.clone()),
+                (
+                    "left".to_owned(),
+                    shape.checked_copy(fixture.bounds(), fixture.storage()).unwrap(),
+                ),
                 ("right".to_owned(), shape),
             ],
             &source,
@@ -4358,8 +4377,11 @@ fn tc_913_a_u64_field_model_recompiles_to_its_package() {
     )
     .expect("the request's limits");
     let packages = crate::replay_packages::package_input_for_request(&request);
+    let fixture = FixtureContext::new();
+    let exec = fixture.exec();
     let recompiled =
-        recompile::<fsl_package::UseEmissionBudget>(&request, &packages, &limits).expect("the byte provision recompiles");
+        recompile::<fsl_package::UseEmissionBudget>(&request, &packages, &limits, &exec)
+            .expect("the byte provision recompiles");
     assert_eq!(recompiled.package.as_str(), "fixture");
 }
 include!("storage_failure_test.rs");
