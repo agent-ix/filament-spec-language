@@ -3,8 +3,8 @@
 //! route (FR-329, FR-327, FR-501). The fixed record model and formulas are
 //! checked by `run_clause`; no mock evaluator supplies the fuzz oracle.
 
-use std::collections::BTreeMap;
 use fsl_eval::temporal::evidence::TraceBinding;
+use std::collections::BTreeMap;
 
 use filament_exact::ValueLimits;
 use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
@@ -13,9 +13,9 @@ use fsl_replay::spine::{
     self, ClauseDisposition, ClauseRunRequest, ClauseRunSource, RequestClocks,
     TimestampedObservation,
 };
-use fsl_replay_spine::spine::{ClauseRunSelection, TimestampedWindow, TraceInput};
-use fsl_replay_clause::spine::clause::ClauseRunReport;
 use fsl_replay::{DocumentRef, SourceIdentity};
+use fsl_replay_clause::spine::clause::ClauseRunReport;
+use fsl_replay_spine::spine::{ClauseRunSelection, TimestampedWindow, TraceInput};
 use fsl_semantics::model::observation::AdmissionFailure;
 
 const MAX_POSITIONS: usize = 16;

@@ -34,17 +34,18 @@ use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::domain_package::OperationEffect;
 use filament_exact::{CardinalityBound, CollectionKind, CollectionType, ValueType};
 use fsl_foundation::IntakeLimits;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::conformance::{resolve_redefinition_target, RedefinitionTargetOutcome};
 use fsl_semantics::model::dispatch::GeneralizationClosure;
-use filament_checked::model::domain_package::OperationEffect;
 use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord};
 use fsl_semantics::model::index::ModelIndex;
 use fsl_semantics::model::intake::{
     admit, meaning, read_domain_package, read_records, ModelPackageDocument, ModelPackageInput,
 };
+use fsl_semantics::model::model_query::{evaluate_all_instances, ModelQueryHalt};
 use fsl_semantics::model::normalize::{
     normalize_shared, EffectiveView, ModelRefusal, NormalizeOutcome,
 };
@@ -53,7 +54,6 @@ use fsl_semantics::model::population::{
     admit_binding, admit_invocation, AdmissionMeter, AdmissionOutcome, InvocationContext,
     InvocationDelta, PopulationAdmissionLimits, PopulationDocument, PopulationMember,
 };
-use fsl_semantics::model::model_query::{evaluate_all_instances, ModelQueryHalt};
 use serde_json::{json, Value};
 
 /// Package sizes in the widening-redefinition benchmark and probe.
@@ -623,8 +623,9 @@ mod tests {
             serde_json::from_slice(&seed).expect("the generated document is JSON");
         value["types"][0]["fields"][0]["typeRef"] = json!("ix://bench/model/Absent");
         let bytes = serde_json::to_vec(&value).expect("the invalid fixture serializes");
-        let refusals = fsl_model_intake::parse_document_with_causes(&bytes, IntakeLimits::default())
-            .expect_err("the byte reader rejects the absent field type");
+        let refusals =
+            fsl_model_intake::parse_document_with_causes(&bytes, IntakeLimits::default())
+                .expect_err("the byte reader rejects the absent field type");
         let refusals: Vec<_> = refusals.iter().collect();
         assert_eq!(
             refusals.len(),
@@ -654,7 +655,8 @@ mod tests {
             "agent-ix.semantic-ir.UNRESOLVED_TYPE_REF",
             " at /ir/types/0/fields/0/typeRef: "
         )));
-        let first = parse_document(&bytes).expect_err("the benchmark reader refuses the same bytes");
+        let first =
+            parse_document(&bytes).expect_err("the benchmark reader refuses the same bytes");
         assert_eq!(first.cause, refusal.cause);
     }
 
