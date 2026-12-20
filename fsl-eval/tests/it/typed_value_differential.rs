@@ -20,8 +20,8 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use filament_eval::{CallFailure, FamilyOutcome};
 use filament_exact::{
-    CardinalityBound, CollectionKind, CollectionType, Decimal, DecimalType, Integer,
-    IntegerInterval, Outcome, Rational, RationalDomain, RoundingMode, Value, ValueType,
+    CardinalityBound, CollectionKind, CollectionType, DecimalType, Integer, IntegerInterval,
+    Outcome, RationalDomain, RoundingMode, Value, ValueType,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::value::CheckedPackageEvaluation;

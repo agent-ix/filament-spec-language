@@ -10,7 +10,7 @@
 
 use filament_eval::FamilyOutcome;
 use filament_exact::{
-    CollectionKind, FieldValue, IllTypedCause, Integer, Outcome, Value, ValueType,
+    CollectionKind, CollectionType, FieldValue, IllTypedCause, Integer, Outcome, Value, ValueType,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::value::CheckedPackageEvaluation;
