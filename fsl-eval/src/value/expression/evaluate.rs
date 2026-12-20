@@ -6798,10 +6798,17 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             slot,
             &witnesses,
             objects.holds_out_of_range(),
+            self.ctx.bounds(),
+            self.ctx.builder(),
         ) {
             Ok(true) => Ok((slot, !witnesses.is_empty())),
             Ok(false) => Err(refuse()),
-            Err(failure) => Err(invariant(slot_admission::fault_identifier(&failure))),
+            Err(filament_semantic_value::declaration::EnvironmentError::Stopped(stop)) => {
+                Err(Halt::Stop(stop))
+            }
+            Err(filament_semantic_value::declaration::EnvironmentError::Failure(failure)) => {
+                Err(invariant(slot_admission::fault_identifier(&failure)))
+            }
         }
     }
 

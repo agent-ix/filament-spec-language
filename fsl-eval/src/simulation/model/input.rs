@@ -72,7 +72,7 @@ use fsl_semantics::model::footprint::{
     derive_atom_reads, derive_attempt_footprint_fallback_with_reference_literals,
     derive_constraint_reads, derive_footprint, derive_guard_reads, derive_node_reads,
     derive_selected_footprint_with_reference_literals, derive_slot_reads, reference_literals_of,
-    FootprintRefusal, ReferenceLiterals, SymbolicFootprint, SymbolicLocation,
+    FootprintDerivationError, FootprintRefusal, ReferenceLiterals, SymbolicFootprint, SymbolicLocation,
 };
 use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -888,6 +888,12 @@ impl From<fsl_package_read::input_preparation::InputPreparationFailure> for Pend
     }
 }
 
+impl From<Stop> for PendingPackageForm {
+    fn from(stop: Stop) -> Self {
+        Self::Preparation(Box::new(stop.into()))
+    }
+}
+
 /// Why the package route built no package form of a temporal clause (FR-940).
 #[derive(Debug, thiserror::Error)]
 pub enum PendingClauseForm {
@@ -903,6 +909,12 @@ pub enum PendingClauseForm {
     /// The facts read do not rebuild the clause.
     #[error("the package form of the clause was not built: {0}")]
     Build(fsl_semantics::source::PackageClauseRefusal),
+}
+
+impl From<Stop> for PendingClauseForm {
+    fn from(stop: Stop) -> Self {
+        Self::Read(fsl_package_read::BareClauseRefusal::Stopped(stop))
+    }
 }
 
 impl From<fsl_package_read::BareClauseRefusal> for PendingClauseForm {
@@ -969,23 +981,16 @@ impl<'p> ProbabilisticParts<'p> {
     fn read(
         inputs: ProbabilisticPackageInputs<'p, '_>,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        cancel: &filament_exact::Cancel,
         source_objects: bool,
         retain_unavailable_sources: bool,
-        mut native_budget: Option<&mut filament_contract_model::NativeJoinBudget>,
+        budget: &mut filament_contract_model::NativeJoinBudget,
         keys: Option<&fsl_package_base::wire_id::WireGraph>,
     ) -> Result<Self, PendingPackageForm> {
         let ProbabilisticPackageInputs { package, packages } = inputs;
-        let mut world = if let Some(budget) = native_budget.as_deref_mut() {
-            if source_objects {
-                package.world_with_source_objects_and_native_budget(budget)
-            } else {
-                package.world_with_native_budget(budget)
-            }
-        } else if source_objects {
-            package.world_with_source_objects()
+        let mut world = if source_objects {
+            package.world_with_source_objects(budget.bounds(), budget.storage())
         } else {
-            package.world()
+            package.world(budget.bounds(), budget.storage())
         }
         .map_err(|original| PendingPackageForm::World(Box::new(original)))?;
         let model_selections =
@@ -994,8 +999,7 @@ impl<'p> ProbabilisticParts<'p> {
             package,
             source_objects,
             retain_unavailable_sources,
-            native_budget.as_deref_mut(),
-            cancel,
+            budget,
             keys,
         )?;
         let mut selections = model_selections.clone();
@@ -1005,22 +1009,32 @@ impl<'p> ProbabilisticParts<'p> {
                 .iter()
                 .map(|source| source.model_selection.clone()),
         );
-        let clock_table = clock_table_of(package.clock_declaration_table())?;
+        let clock_table =
+            clock_table_of(package.clock_declaration_table(budget.bounds(), budget.storage()))?;
         let model_inputs = ModelSelections::new(&selections, &source.packages);
         let model_inputs = match clock_table.as_ref() {
             Some(table) => model_inputs.with_clock_declaration_table(table),
             None => model_inputs,
         };
-        let mut model =
-            StateModel::prepare_normalized_models(model_inputs, packages, normalization)
-                .and_then(|owners| {
-                    fsl_package_read::bare::state_model_with_population_domains(
-                        model_inputs,
-                        world.types(),
-                        &owners,
-                    )
-                })
-                .map_err(PendingPackageForm::Model)?;
+        let mut model = StateModel::prepare_normalized_models(
+            model_inputs,
+            packages,
+            normalization,
+            budget.bounds(),
+            budget.storage(),
+        )
+        .and_then(|owners| {
+            let types = world
+                .types()
+                .checked_copy(budget.bounds(), budget.storage())
+                .map_err(AdmissionFailure::Stopped)?;
+            fsl_package_read::bare::state_model_with_population_domains(
+                model_inputs,
+                types,
+                &owners,
+            )
+        })
+        .map_err(PendingPackageForm::Model)?;
         let declared = package
             .supply()
             .and_then(|supply| supply.equality)
@@ -1050,15 +1064,15 @@ impl<'p> ProbabilisticParts<'p> {
             .read_state_object_types(
                 &mut model,
                 &unit_names,
-                cancel,
-                native_budget.as_deref_mut(),
+                budget,
             )
             .map_err(|failure| match failure {
                 fsl_package_read::BareStateObjectFailure::Native(failure) => {
                     PendingPackageForm::World(Box::new(
-                        fsl_package_read::BareSelectionFailure::NativeJoin(failure),
+                        fsl_package_read::BareSelectionFailure::NativeJoin(Box::new(failure)),
                     ))
                 }
+                fsl_package_read::BareStateObjectFailure::Stopped(stop) => stop.into(),
                 fsl_package_read::BareStateObjectFailure::Admission(failure) => {
                     PendingPackageForm::Model(failure)
                 }
@@ -1067,7 +1081,7 @@ impl<'p> ProbabilisticParts<'p> {
                 }
             })?;
         let mut nodes = package
-            .probabilistic()
+            .probabilistic(budget.bounds(), budget.storage())
             .map_err(PendingPackageForm::ProbabilisticNodes)?;
         if let Some(unread) = source.unread_named(&nodes) {
             return Err(PendingPackageForm::SourceModel(Box::new(
@@ -1078,10 +1092,16 @@ impl<'p> ProbabilisticParts<'p> {
                 },
             )));
         }
-        unavailable_sources.retain_available(&mut nodes, native_budget, cancel)?;
-        let (probabilistic, _) =
-            package_probabilistic_model(&model, &operations, &nodes, Vec::new())
-                .map_err(PendingPackageForm::Probabilistic)?;
+        unavailable_sources.retain_available(&mut nodes, budget)?;
+        let (probabilistic, _) = package_probabilistic_model(
+            &model,
+            &operations,
+            &nodes,
+            Vec::new(),
+            budget.bounds(),
+            budget.storage(),
+        )
+        .map_err(PendingPackageForm::Probabilistic)?;
         Ok(Self {
             world,
             model,
@@ -1094,6 +1114,22 @@ impl<'p> ProbabilisticParts<'p> {
             clock_declarations: clock_table,
         })
     }
+}
+
+/// A copy of a time source kind, its tick period copied under `bounds`.
+fn copy_time_source(
+    source: &filament_checked::model::temporal::TimeSourceKind,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<filament_checked::model::temporal::TimeSourceKind, Stop> {
+    use filament_checked::model::temporal::TimeSourceKind;
+    Ok(match source {
+        TimeSourceKind::Dense => TimeSourceKind::Dense,
+        TimeSourceKind::Tick { operation, period } => TimeSourceKind::Tick {
+            operation: operation.clone(),
+            period: period.checked_copy(bounds, storage)?,
+        },
+    })
 }
 
 /// The package's clock declaration table, or `None` when the package does not
@@ -1231,11 +1267,10 @@ struct TraceInputRequest<'package, 'request> {
     package: &'package BarePackage<'package>,
     packages: &'request fsl_semantics::model::intake::ModelPackageInput,
     normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-    cancel: &'request filament_exact::Cancel,
     timed_trace: bool,
     source_objects: bool,
     retain_unavailable_sources: bool,
-    native_budget: Option<&'request mut filament_contract_model::NativeJoinBudget>,
+    budget: &'request mut filament_contract_model::NativeJoinBudget,
     refinements: Option<&'request [fsl_package_read::refinement_view::RefinementView<'package>]>,
     selected_tasks: Option<&'request [(&'request CheckedNodeId, u64)]>,
     held_keys: Option<&'package fsl_package_base::wire_id::WireGraph>,
@@ -1255,7 +1290,6 @@ pub struct PackageModelInput<'p> {
     model: StateModel,
     model_selections: Vec<DomainPackageRef>,
     operations: OperationTable,
-    probabilistic: CheckedProbabilisticModel,
     source_probabilistic: SourceProbabilisticModel,
     probability_facts: fsl_semantics::source::ProbabilisticModelFacts,
     rewards: PackageRewards,
@@ -1265,8 +1299,6 @@ pub struct PackageModelInput<'p> {
     clock_size_places: Vec<NodeKey>,
     timed_keys: std::borrow::Cow<'p, fsl_package_base::wire_id::WireGraph>,
     dependency_keys: std::sync::Mutex<Vec<(usize, fsl_package_base::wire_id::WireGraph)>>,
-    preparation_cancel: filament_exact::Cancel,
-    native_preparation_required: bool,
     task_sets: Vec<filament_checked::model::task::CheckedTaskSets>,
     task_input_identities: Vec<(&'p CheckedNodeId, u64)>,
     task_input_refusals: Vec<((&'p CheckedNodeId, u64), fsl_package_read::TaskInputRefusal)>,
@@ -1292,37 +1324,28 @@ impl<'p> PackageModelInput<'p> {
         &self,
         declaring: &BarePackage<'_>,
         declaration: &CheckedNodeId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<NodeKey, PendingPackageForm> {
         if !std::ptr::eq(declaring, self.package) {
             if !self.original_binding_valid() {
                 return Err(PendingPackageForm::InvalidBinding);
             }
-            return self.prepare_dependency_node_key(declaring, declaration);
+            return self.prepare_dependency_node_key(declaring, declaration, bounds, storage);
         }
-        if (self.native_preparation_required || self.reference_budget.is_some())
-            && !self.original_binding_valid()
-        {
+        if self.reference_budget.is_some() && !self.original_binding_valid() {
             return Err(PendingPackageForm::InvalidBinding);
         }
-        let run = |budget| {
-            let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
-                budget,
-                &self.preparation_cancel,
-                filament_contract_model::NativeJoinLocus {
-                    source: filament_contract_model::NativeJoinLocusSource::Package,
-                    form: "timed-model-input",
-                },
-            );
-            self.prepare_local_node_key(declaration, &mut preparation)
-        };
-        match &self.reference_budget {
-            Some((original, _)) => {
-                let mut budget = original.lock().map_err(|original| PendingPackageForm::World(Box::new(
-                    fsl_package_read::SlotSelectionFailure::Fault(poisoned_input_lock("reference-budget", original)).into())))?;
-                run(Some(&mut *budget)).map_err(PendingPackageForm::from)
-            }
-            None => run(None).map_err(PendingPackageForm::from),
-        }
+        let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
+            bounds,
+            storage,
+            filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::Package,
+                form: "timed-model-input",
+            },
+        );
+        self.prepare_local_node_key(declaration, &mut preparation)
+            .map_err(PendingPackageForm::from)
     }
 
     /// Resolve an admitted local node under the caller's borrowed preparation
@@ -1345,11 +1368,13 @@ impl<'p> PackageModelInput<'p> {
     pub fn probability_claim_form(
         &self,
         claim: &OccurrenceKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<
         fsl_semantics::source::PackageProbabilityClaimForm,
         fsl_package_read::ProbabilityReadFailure,
     > {
-        self.with_probability_preparation(|preparation| {
+        Self::with_probability_preparation(bounds, storage, |preparation| {
             self.package.probability_claim_form(
                 claim,
                 self.unavailable_sources.timed_model_nodes(),
@@ -1367,8 +1392,10 @@ impl<'p> PackageModelInput<'p> {
     pub fn probability_claim_policy(
         &self,
         claim: &OccurrenceKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<(), fsl_package_read::ProbabilityReadFailure> {
-        self.with_probability_preparation(|preparation| {
+        Self::with_probability_preparation(bounds, storage, |preparation| {
             self.package.probability_claim_policy(
                 claim,
                 self.unavailable_sources.timed_model_nodes(),
@@ -1380,49 +1407,21 @@ impl<'p> PackageModelInput<'p> {
 
     #[implements("FR-940-AC-67")]
     fn with_probability_preparation<R>(
-        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
         read: impl FnOnce(
             &mut fsl_package_read::input_preparation::InputPreparation<'_>,
         ) -> Result<R, fsl_package_read::ProbabilityReadFailure>,
     ) -> Result<R, fsl_package_read::ProbabilityReadFailure> {
-        if self.native_preparation_required && self.reference_budget.is_none() {
-            return Err(fsl_package_read::BareClauseRefusal::Selection(
-                fsl_package_read::BareSelectionFailure::Slot(
-                    fsl_package_read::SlotSelectionFailure::Fault(InternalFault::new(
-                        "probability-input",
-                        "the-original-native-budget-is-retained",
-                    )),
-                ),
-            )
-            .into());
-        }
-        let run = |budget| {
-            let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
-                budget,
-                &self.preparation_cancel,
-                filament_contract_model::NativeJoinLocus {
-                    source: filament_contract_model::NativeJoinLocusSource::Package,
-                    form: "timed-model-input",
-                },
-            );
-            read(&mut preparation)
-        };
-        match &self.reference_budget {
-            Some((original, _)) => {
-                let mut budget = original.lock().map_err(|_| {
-                    fsl_package_read::BareClauseRefusal::Selection(
-                        fsl_package_read::BareSelectionFailure::Slot(
-                            fsl_package_read::SlotSelectionFailure::Fault(InternalFault::new(
-                                "probability-input",
-                                "the-original-native-budget-is-accessible",
-                            )),
-                        ),
-                    )
-                })?;
-                run(Some(&mut *budget))
-            }
-            None => run(None),
-        }
+        let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
+            bounds,
+            storage,
+            filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::Package,
+                form: "timed-model-input",
+            },
+        );
+        read(&mut preparation)
     }
 
     /// The exact consuming occurrences whose admitted native task conversion refused.
@@ -1471,11 +1470,6 @@ impl<'p> PackageModelInput<'p> {
             .zip(self.reference_budget.as_ref()).is_some_and(|(original, actual)| {
                 std::sync::Arc::ptr_eq(&original.0, &actual.0) && original.1 == actual.1
             })
-    }
-
-    /// The cancellation handle retained from the original package admission.
-    pub fn preparation_cancel(&self) -> &filament_exact::Cancel {
-        &self.preparation_cancel
     }
 
     /// Borrow the actual preparation allowance after checking its original binding.
@@ -1540,22 +1534,21 @@ impl<'p> PackageModelInput<'p> {
         package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+        budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input(
             package,
             packages,
             normalization,
-            &filament_exact::Cancel::new(),
             false,
             false,
-            None,
+            budget,
         )
     }
 
-    /// [`Self::of`] under the request's own `cancel`: the state-machine and
-    /// process object types are declared against the model's retained
-    /// allowance, stop when `cancel` trips, and are charged to `native_budget`
-    /// when the caller holds an invocation ledger.
+    /// [`Self::of`] that also refuses selected model object types with no
+    /// checked attributes: the state-machine and process object types are
+    /// declared under the bounds and storage owner of `budget`.
     ///
     /// # Errors
     ///
@@ -1565,17 +1558,15 @@ impl<'p> PackageModelInput<'p> {
         package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        cancel: &filament_exact::Cancel,
-        native_budget: Option<&mut filament_contract_model::NativeJoinBudget>,
+        budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
         let input = Self::of_trace_input(
             package,
             packages,
             normalization,
-            cancel,
             false,
             false,
-            native_budget,
+            budget,
         )?;
         input.with_model_object_attributes()
     }
@@ -1593,30 +1584,29 @@ impl<'p> PackageModelInput<'p> {
                 }
                 fsl_package_read::BareStateObjectFailure::Native(failure) => {
                     PendingPackageForm::World(Box::new(
-                        fsl_package_read::BareSelectionFailure::NativeJoin(failure),
+                        fsl_package_read::BareSelectionFailure::NativeJoin(Box::new(failure)),
                     ))
                 }
+                fsl_package_read::BareStateObjectFailure::Stopped(stop) => stop.into(),
             })?;
         Ok(self)
     }
 
-    /// [`Self::of`] using the invocation's cumulative native ledger for the
-    /// package world's actual type-environment work, when retained, and its
-    /// original cancellation token. This keeps the ordinary reconstruction mode.
+    /// [`Self::of`] under the invocation's own `budget`: the package world's
+    /// type-environment work runs under its bounds and storage owner. This keeps
+    /// the ordinary reconstruction mode.
     #[implements("FR-1044-AC-16")]
     #[implements("FR-1051-AC-43")]
     pub fn of_with_native_budget(
         package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        cancel: &filament_exact::Cancel,
-        budget: Option<&mut filament_contract_model::NativeJoinBudget>,
+        budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input(
             package,
             packages,
             normalization,
-            cancel,
             false,
             false,
             budget,
@@ -1625,7 +1615,7 @@ impl<'p> PackageModelInput<'p> {
 
     /// Prepare shared item inputs while retaining unavailable optional source
     /// models for their own consuming-item settlements. Each available model
-    /// is normalized once under the original allowance and cancellation.
+    /// is normalized once under the bounds and storage owner of `native_budget`.
     ///
     /// # Errors
     /// As [`Self::of`]; unavailable optional source-model facts instead remain
@@ -1637,11 +1627,10 @@ impl<'p> PackageModelInput<'p> {
         selected_tasks: &[(&CheckedNodeId, u64)],
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        cancel: &filament_exact::Cancel,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
         Self::item_inputs_with_keys(
-            package, refinements, selected_tasks, packages, normalization, cancel, native_budget,
+            package, refinements, selected_tasks, packages, normalization, native_budget,
             None, true,
         )
     }
@@ -1657,13 +1646,12 @@ impl<'p> PackageModelInput<'p> {
         selected_tasks: &[(&CheckedNodeId, u64)],
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        cancel: &filament_exact::Cancel,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
         hybrid: &'p fsl_package_read::PackageHybridReader<'_>,
         whole_package_observation: bool,
     ) -> Result<Self, PendingPackageForm> {
         Self::item_inputs_with_keys(
-            package, refinements, selected_tasks, packages, normalization, cancel, native_budget,
+            package, refinements, selected_tasks, packages, normalization, native_budget,
             hybrid.wire_for(package), !whole_package_observation,
         )
     }
@@ -1675,7 +1663,6 @@ impl<'p> PackageModelInput<'p> {
         selected_tasks: &[(&CheckedNodeId, u64)],
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        cancel: &filament_exact::Cancel,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
         held_keys: Option<&'p fsl_package_base::wire_id::WireGraph>,
         ordinary_item_scope: bool,
@@ -1686,11 +1673,10 @@ impl<'p> PackageModelInput<'p> {
             package,
             packages,
             normalization,
-            cancel,
             timed_trace: false,
             source_objects: false,
             retain_unavailable_sources: true,
-            native_budget: Some(native_budget),
+            budget: native_budget,
             refinements,
             selected_tasks: Some(selected_tasks),
             held_keys,
@@ -1708,7 +1694,6 @@ impl<'p> PackageModelInput<'p> {
         refinements: &[fsl_package_read::refinement_view::RefinementView<'p>],
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        cancel: &filament_exact::Cancel,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
         let input = Self::of_trace_input_for_refinements(TraceInputRequest {
@@ -1717,11 +1702,10 @@ impl<'p> PackageModelInput<'p> {
             package,
             packages,
             normalization,
-            cancel,
             timed_trace: false,
             source_objects: false,
             retain_unavailable_sources: false,
-            native_budget: Some(native_budget),
+            budget: native_budget,
             refinements: Some(refinements),
             selected_tasks: None,
             held_keys: None,
@@ -1741,15 +1725,15 @@ impl<'p> PackageModelInput<'p> {
         package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+        budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input(
             package,
             packages,
             normalization,
-            &filament_exact::Cancel::new(),
             false,
             true,
-            None,
+            budget,
         )
     }
 
@@ -1766,10 +1750,9 @@ impl<'p> PackageModelInput<'p> {
             package,
             packages,
             normalization,
-            &filament_exact::Cancel::new(),
             false,
             true,
-            Some(budget),
+            budget,
         )
     }
 
@@ -1783,15 +1766,15 @@ impl<'p> PackageModelInput<'p> {
         package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+        budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input(
             package,
             packages,
             normalization,
-            &filament_exact::Cancel::new(),
             true,
             false,
-            None,
+            budget,
         )
     }
 
@@ -1801,10 +1784,9 @@ impl<'p> PackageModelInput<'p> {
         package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        cancel: &filament_exact::Cancel,
         timed_trace: bool,
         source_objects: bool,
-        native_budget: Option<&mut filament_contract_model::NativeJoinBudget>,
+        budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input_for_refinements(TraceInputRequest {
             #[cfg(test)]
@@ -1812,11 +1794,10 @@ impl<'p> PackageModelInput<'p> {
             package,
             packages,
             normalization,
-            cancel,
             timed_trace,
             source_objects,
             retain_unavailable_sources: false,
-            native_budget,
+            budget,
             refinements: None,
             selected_tasks: None,
             held_keys: None,
@@ -1836,34 +1817,24 @@ impl<'p> PackageModelInput<'p> {
             package,
             packages,
             normalization,
-            cancel,
             timed_trace,
             mut source_objects,
             retain_unavailable_sources,
-            mut native_budget,
+            budget,
             refinements,
             selected_tasks,
             held_keys,
             ordinary_item_scope,
         } = request;
-        let native_preparation_required = native_budget.is_some();
         source_objects |= package
             .supply()
             .is_some_and(|supply| !supply.identities.source_objects().is_empty());
         // Timed nodes are validated in full below before a simulation input
         // is published. Supplied trace stamps keep their existing route.
         let unread = if let Some(refinements) = refinements {
-            let budget = native_budget.as_deref_mut().ok_or_else(|| {
-                PendingPackageForm::World(Box::new(fsl_package_read::BareSelectionFailure::Slot(
-                    fsl_package_read::SlotSelectionFailure::Fault(InternalFault::new(
-                        "protocol-refinement-input",
-                        "the-original-native-budget-is-retained",
-                    )),
-                )))
-            })?;
             package
                 .first_unread_protocol_refinement_form(
-                    refinements, None, budget, cancel, ordinary_item_scope,
+                    refinements, None, budget, ordinary_item_scope,
                 )
                 .map_err(imported::package_form)?
         } else if ordinary_item_scope {
@@ -1882,7 +1853,7 @@ impl<'p> PackageModelInput<'p> {
         let timed_keys = match held_keys {
             Some(keys) => std::borrow::Cow::Borrowed(keys),
             None => std::borrow::Cow::Owned(package_preparation::timed_keys(
-                package, native_budget.as_deref_mut(), cancel,
+                package, budget.bounds(), budget.storage(),
             )?),
         };
         let ProbabilisticParts {
@@ -1898,24 +1869,15 @@ impl<'p> PackageModelInput<'p> {
         } = ProbabilisticParts::read(
             ProbabilisticPackageInputs { package, packages },
             normalization,
-            cancel,
             source_objects,
             retain_unavailable_sources,
-            native_budget.as_deref_mut(),
+            &mut *budget,
             Some(&timed_keys),
         )?;
         if let Some(refinements) = refinements {
-            let budget = native_budget.as_deref_mut().ok_or_else(|| {
-                PendingPackageForm::World(Box::new(fsl_package_read::BareSelectionFailure::Slot(
-                    fsl_package_read::SlotSelectionFailure::Fault(InternalFault::new(
-                        "protocol-refinement-input",
-                        "the-original-native-budget-is-retained",
-                    )),
-                )))
-            })?;
             if let Some((form, node)) = package
                 .first_unread_protocol_refinement_form(
-                    refinements, Some((&model, &world, &timed_keys)), budget, cancel, ordinary_item_scope,
+                    refinements, Some((&model, &world, &timed_keys)), budget, ordinary_item_scope,
                 )
                 .map_err(imported::package_form)? {
                 return Err(PendingPackageForm::Form {
@@ -1924,10 +1886,10 @@ impl<'p> PackageModelInput<'p> {
                 });
             }
         }
-        let preparation_cancel = {
+        {
             let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
-                native_budget.as_deref_mut(),
-                cancel,
+                budget.bounds(),
+                budget.storage(),
                 filament_contract_model::NativeJoinLocus {
                     source: filament_contract_model::NativeJoinLocusSource::Package,
                     form: "timed-model-input",
@@ -1949,24 +1911,30 @@ impl<'p> PackageModelInput<'p> {
             preparation
                 .storage(1, 0)
                 .map_err(fsl_package_read::input_preparation::InputPreparationFailure::from)?;
-            cancel.clone()
-        };
+        }
         let claim_forms = package_preparation::probability_claim_forms(
             package,
             unavailable_sources.timed_model_nodes(),
             &timed_keys,
-            native_budget.as_deref_mut(),
-            cancel,
+            budget.bounds(),
+            budget.storage(),
         )?;
         let (source_probabilistic, probability_facts) =
-            package_probabilistic_model(&model, &operations, &probabilistic_nodes, claim_forms)
-                .map_err(PendingPackageForm::Probabilistic)?;
+            package_probabilistic_model(
+                &model,
+                &operations,
+                &probabilistic_nodes,
+                claim_forms,
+                budget.bounds(),
+                budget.storage(),
+            )
+            .map_err(PendingPackageForm::Probabilistic)?;
         let (timed_models, time_sources, clock_size_places) = if timed_trace {
             (Vec::new(), Vec::new(), Vec::new())
         } else {
             let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
-                native_budget.as_deref_mut(),
-                cancel,
+                budget.bounds(),
+                budget.storage(),
                 filament_contract_model::NativeJoinLocus {
                     source: filament_contract_model::NativeJoinLocusSource::Package,
                     form: "timed-model-input",
@@ -1988,15 +1956,14 @@ impl<'p> PackageModelInput<'p> {
             &mut model,
             &time_sources,
             &unit_names,
-            cancel,
-            native_budget.as_deref_mut(),
+            budget,
             #[cfg(test)]
             dense_observer,
         )?;
         let time_sources = time_sources
             .iter()
-            .map(|source| source.checked_ref())
-            .collect();
+            .map(|source| source.checked_ref(budget.bounds(), budget.storage()))
+            .collect::<Result<Vec<_>, Stop>>()?;
         let rewards = PackageRewards::of(package, world.clone(), &source_probabilistic)?;
         let retain_task_input_refusals = selected_tasks.is_some();
         let all_tasks;
@@ -2004,8 +1971,8 @@ impl<'p> PackageModelInput<'p> {
             selected
         } else {
             let mut context = fsl_package_read::input_preparation::InputPreparation::new(
-                native_budget.as_deref_mut(),
-                cancel,
+                budget.bounds(),
+                budget.storage(),
                 filament_contract_model::NativeJoinLocus {
                     source: filament_contract_model::NativeJoinLocusSource::Package,
                     form: "task-product-selection",
@@ -2039,8 +2006,7 @@ impl<'p> PackageModelInput<'p> {
                 &operations,
                 selected_tasks,
                 &timed_keys,
-                native_budget.as_deref_mut(),
-                cancel,
+                budget,
             )
             .map_err(|failure| match failure {
                 fsl_package_read::TaskInputRefusal::Preparation(original) => {
@@ -2062,11 +2028,10 @@ impl<'p> PackageModelInput<'p> {
             }
             Vec::new()
         };
-        let probabilistic = source_probabilistic.clone();
         // FR-940: the state clauses by their `claim_names` rows (FSpec
         // FR-322), in source order, as the source route lists them.
         let state_clauses = imported::state_clauses(
-            package, &model, &timed_keys, native_budget.as_deref_mut(), cancel,
+            package, &model, &timed_keys, budget.bounds(), budget.storage(),
         )?
             .into_iter()
             .map(|declaration| StateClauseEntry {
@@ -2083,10 +2048,17 @@ impl<'p> PackageModelInput<'p> {
             .collect();
         // FR-411, FR-940: the `terminal` declarations by their admitted rows.
         let terminals = package
-            .terminal_declarations_in(&world)
+            .terminal_declarations_in(&world, budget.bounds(), budget.storage())
             .map_err(|original| PendingPackageForm::World(Box::new(original)))?;
         let imported_clauses =
-            imported::prepare(package, &model, &world, &timed_keys, native_budget, cancel)?;
+            imported::prepare(
+                package,
+                &model,
+                &world,
+                &timed_keys,
+                budget.bounds(),
+                budget.storage(),
+            )?;
         Ok(Self {
             package,
             imported_clauses,
@@ -2094,7 +2066,6 @@ impl<'p> PackageModelInput<'p> {
             model,
             model_selections,
             operations,
-            probabilistic,
             source_probabilistic,
             probability_facts,
             rewards,
@@ -2104,8 +2075,6 @@ impl<'p> PackageModelInput<'p> {
             clock_size_places,
             timed_keys,
             dependency_keys: std::sync::Mutex::new(Vec::new()),
-            preparation_cancel,
-            native_preparation_required,
             task_sets,
             task_input_refusals,
             task_input_identities,
@@ -2142,6 +2111,7 @@ impl<'p> PackageModelInput<'p> {
         package: &BarePackage<'_>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+        budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<SourceProbabilisticModel, PendingPackageForm> {
         if let Some((form, node)) = package.first_unread_node_form() {
             return Err(PendingPackageForm::Form {
@@ -2152,10 +2122,9 @@ impl<'p> PackageModelInput<'p> {
         Ok(ProbabilisticParts::read(
             ProbabilisticPackageInputs { package, packages },
             normalization,
-            &filament_exact::Cancel::new(),
             true,
             false,
-            None,
+            budget,
             None,
         )?
         .probabilistic)
@@ -2180,8 +2149,10 @@ impl<'p> PackageModelInput<'p> {
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         position_limit: u64,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<CheckedTemporalClause, PendingClauseForm> {
-        self.temporal_clause_with_source(claim, position_limit)
+        self.temporal_clause_with_source(claim, position_limit, bounds, storage)
             .map(|(clause, _)| clause)
     }
 
@@ -2193,12 +2164,14 @@ impl<'p> PackageModelInput<'p> {
         &self,
         claim: &OccurrenceKey,
         position_limit: u64,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<fsl_semantics::source::ClauseCheck, PendingClauseForm> {
         let clause = claim.node();
         if self.reference_budget.is_none()
             && self
                 .package
-                .temporal_clause_profile(clause)
+                .temporal_clause_profile(clause, bounds, storage)
                 .map_err(PendingClauseForm::Read)?
                 == filament_checked::model::temporal::TemporalProfile::Timed
         {
@@ -2213,13 +2186,13 @@ impl<'p> PackageModelInput<'p> {
                 .map_err(PendingClauseForm::Use)?
         } else {
             self.package
-                .temporal_clause_run_form(claim)
+                .temporal_clause_run_form(claim, bounds, storage)
                 .map_err(PendingClauseForm::Read)?
         };
         let pending = |fact| -> Result<PendingClauseForm, PendingClauseForm> {
             let node = self
                 .package
-                .temporal_clause_node(clause)
+                .temporal_clause_node(clause, bounds, storage)
                 .map_err(PendingClauseForm::Read)?;
             Ok(PendingClauseForm::Read(
                 fsl_package_read::BareClauseRefusal::Pending {
@@ -2236,14 +2209,25 @@ impl<'p> PackageModelInput<'p> {
             return Err(pending("profile")?);
         }
         if let ValueType::Reference(object) = &form.over.1 {
-            form.populations = self.model.overlapping_populations(object.clone());
+            form.populations = self.model.overlapping_populations(object, bounds, storage)?;
         }
         let source = match form.profile {
             filament_checked::model::temporal::TemporalProfile::Timed => {
-                let Some(source) = self.time_sources.iter().find(|source| {
-                    matches!(&form.over.1, ValueType::Reference(object)
-                        if self.model.direct_dense_model_context(source.model_node()).as_ref() == Some(object))
-                }) else {
+                let mut selected = None;
+                if let ValueType::Reference(object) = &form.over.1 {
+                    for source in &self.time_sources {
+                        let context = self.model.direct_dense_model_context(
+                            source.model_node(),
+                            bounds,
+                            storage,
+                        )?;
+                        if context.as_ref() == Some(object) {
+                            selected = Some(source);
+                            break;
+                        }
+                    }
+                }
+                let Some(source) = selected else {
                     return Err(pending("model-time")?);
                 };
                 fsl_semantics::source::package_model_time_clause(
@@ -2252,15 +2236,19 @@ impl<'p> PackageModelInput<'p> {
                     position_limit,
                     fsl_semantics::source::model_time_binding(
                         source.model().to_owned(),
-                        source.source().clone(),
+                        copy_time_source(source.source(), bounds, storage)?,
                         source.unit().to_owned(),
                     ),
+                    bounds,
+                    storage,
                 )
             }
             _ => fsl_semantics::source::package_clause(
                 form,
                 self.model.type_environment(),
                 position_limit,
+                bounds,
+                storage,
             ),
         }
         .map_err(PendingClauseForm::Build)?;
@@ -2282,8 +2270,10 @@ impl<'p> PackageModelInput<'p> {
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         position_limit: u64,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<CheckedTemporalClause, PendingClauseForm> {
-        self.temporal_run_clause_with_source(claim, position_limit)
+        self.temporal_run_clause_with_source(claim, position_limit, bounds, storage)
             .map(|(clause, _)| clause)
     }
 
@@ -2295,8 +2285,10 @@ impl<'p> PackageModelInput<'p> {
         &self,
         claim: &OccurrenceKey,
         position_limit: u64,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<fsl_semantics::source::ClauseCheck, PendingClauseForm> {
-        self.temporal_run_clause_for_owner(self.package, claim, position_limit)
+        self.temporal_run_clause_for_owner(self.package, claim, position_limit, bounds, storage)
     }
 
     #[implements("FR-940-AC-39", "FR-752-AC-26")]
@@ -2305,6 +2297,8 @@ impl<'p> PackageModelInput<'p> {
         declaring: &BarePackage<'_>,
         claim: &OccurrenceKey,
         position_limit: u64,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<fsl_semantics::source::ClauseCheck, PendingClauseForm> {
         let mut form = if let Some((shared, _)) = self.reference_budget.as_ref() {
             let mut budget = shared
@@ -2315,14 +2309,20 @@ impl<'p> PackageModelInput<'p> {
                 .map_err(PendingClauseForm::Use)?
         } else {
             declaring
-                .temporal_clause_run_form(claim)
+                .temporal_clause_run_form(claim, bounds, storage)
                 .map_err(PendingClauseForm::Read)?
         };
         if let ValueType::Reference(object) = &form.over.1 {
-            form.populations = self.model.overlapping_populations(object.clone());
+            form.populations = self.model.overlapping_populations(object, bounds, storage)?;
         }
         let source =
-            fsl_semantics::source::package_run_clause(form, self.world.types(), position_limit)
+            fsl_semantics::source::package_run_clause(
+                form,
+                self.world.types(),
+                position_limit,
+                bounds,
+                storage,
+            )
                 .map_err(PendingClauseForm::Build)?;
         Ok(source)
     }
@@ -2343,8 +2343,10 @@ impl<'p> PackageModelInput<'p> {
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         position_limit: u64,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<filament_checked::model::hyper::CheckedHyperClause, PendingClauseForm> {
-        self.rebuild_hyper_clause(claim, position_limit)
+        self.rebuild_hyper_clause(claim, position_limit, bounds, storage)
             .map(|(clause, _facts)| clause)
     }
 
@@ -2355,6 +2357,8 @@ impl<'p> PackageModelInput<'p> {
         &self,
         claim: &OccurrenceKey,
         position_limit: u64,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<
         (
             filament_checked::model::hyper::CheckedHyperClause,
@@ -2362,7 +2366,7 @@ impl<'p> PackageModelInput<'p> {
         ),
         PendingClauseForm,
     > {
-        let (clause, facts) = self.rebuild_hyper_clause(claim, position_limit)?;
+        let (clause, facts) = self.rebuild_hyper_clause(claim, position_limit, bounds, storage)?;
         let source = fsl_semantics::source::hyper_clause_metadata(&clause, &facts, claim.node());
         Ok((clause, source))
     }
@@ -2372,6 +2376,8 @@ impl<'p> PackageModelInput<'p> {
         &self,
         claim: &OccurrenceKey,
         position_limit: u64,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<
         (
             filament_checked::model::hyper::CheckedHyperClause,
@@ -2379,9 +2385,20 @@ impl<'p> PackageModelInput<'p> {
         ),
         PendingClauseForm,
     > {
-        let mut form = self.selected_hyper_form(claim)?;
-        fsl_semantics::source::PackageHyperForm::bind_populations(&mut form, &self.model);
-        fsl_semantics::source::package_hyper_clause(form, self.world.types(), position_limit)
+        let mut form = self.selected_hyper_form(claim, bounds, storage)?;
+        fsl_semantics::source::PackageHyperForm::bind_populations(
+            &mut form,
+            &self.model,
+            bounds,
+            storage,
+        )?;
+        fsl_semantics::source::package_hyper_clause(
+            form,
+            self.world.types(),
+            position_limit,
+            bounds,
+            storage,
+        )
             .map_err(PendingClauseForm::Build)
     }
 
@@ -2390,23 +2407,27 @@ impl<'p> PackageModelInput<'p> {
     pub fn hyper_clause_form(
         &self,
         claim: &OccurrenceKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<fsl_semantics::source::PackageHyperForm, PendingClauseForm> {
-        self.selected_hyper_form(claim)
+        self.selected_hyper_form(claim, bounds, storage)
     }
 
     #[implements("FR-940-AC-82", "FR-940-AC-84")]
     fn selected_hyper_form(
         &self,
         claim: &OccurrenceKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<fsl_semantics::source::PackageHyperForm, PendingClauseForm> {
         // Strict admission checks visibility, which includes inherited names.
         // The fairness key must name the declaring owner itself.
         fsl_package_read::BarePackage::hyper_clause_form_with_model(
             self.package,
             claim,
-            &self.model,
-            self.world.types(),
-            &self.operations,
+            bounds,
+            storage,
+            (&self.model, self.world.types(), &self.operations),
             || PendingClauseForm::Build(fsl_semantics::source::PackageClauseRefusal::Shape),
             |owner, name, charge| -> Result<(), PendingClauseForm> {
                 charge(1, 0)?;
@@ -2442,15 +2463,23 @@ impl<'p> PackageModelInput<'p> {
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         position_limit: u64,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<filament_checked::model::state_graph::CheckedStateGraphClaim, PendingClauseForm>
     {
         let form = if self.time_sources.is_empty() {
-            self.package.state_graph_claim_form(claim)
+            self.package.state_graph_claim_form(claim, bounds, storage)
         } else {
-            self.package.direct_dense_state_graph_form(claim)
+            self.package.direct_dense_state_graph_form(claim, bounds, storage)
         }
         .map_err(PendingClauseForm::Read)?;
-        fsl_semantics::source::package_state_graph_claim(form, self.world.types(), position_limit)
+        fsl_semantics::source::package_state_graph_claim(
+            form,
+            self.world.types(),
+            position_limit,
+            bounds,
+            storage,
+        )
             .map(|(claim, _facts)| claim)
             .map_err(PendingClauseForm::Build)
     }
@@ -2492,29 +2521,38 @@ impl<'p> PackageModelInput<'p> {
         &self,
         entry: &StateClauseEntry,
         position_limit: u64,
-    ) -> Option<Vec<fsl_foundation::bound::DomainKind>> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Vec<fsl_foundation::bound::DomainKind>>, Stop> {
         let receiver = ValueType::Reference(entry.context.clone());
-        let mut kinds: Vec<fsl_foundation::bound::DomainKind> =
-            match fsl_semantics::family::classify_extent(
-                &[(entry.identity.clone(), &receiver)],
-                self.world.types(),
-                position_limit,
-            )
-            .ok()?
-            {
-                fsl_semantics::family::ClaimExtent::Bounded => Vec::new(),
-                fsl_semantics::family::ClaimExtent::Unbounded(domains) => {
-                    domains.iter().map(|(_, kind)| kind).collect()
-                }
-            };
+        let extent = match fsl_semantics::family::classify_extent(
+            &[(entry.identity.clone(), &receiver)],
+            self.world.types(),
+            position_limit,
+            bounds,
+            storage,
+        ) {
+            Ok(extent) => extent,
+            Err(fsl_semantics::family::ClassifyFailure::Stopped(stop)) => return Err(stop),
+            Err(_) => return Ok(None),
+        };
+        let mut kinds: Vec<fsl_foundation::bound::DomainKind> = match extent {
+            fsl_semantics::family::ClaimExtent::Bounded => Vec::new(),
+            fsl_semantics::family::ClaimExtent::Unbounded(domains) => {
+                domains.iter().map(|(_, kind)| kind).collect()
+            }
+        };
         // A domain package population declares no maximum, and the
         // package route reads no authored bound, as for a temporal clause's
         // populations.
-        self.model
-            .covering_population(entry.context.clone())
-            .ok()??;
+        if !matches!(
+            self.model.covering_population(&entry.context, bounds, storage)?,
+            Ok(Some(_))
+        ) {
+            return Ok(None);
+        }
         kinds.push(fsl_foundation::bound::DomainKind::Population);
-        Some(kinds)
+        Ok(Some(kinds))
     }
 
     /// The package this input was built from.
@@ -2549,7 +2587,7 @@ impl<'p> PackageModelInput<'p> {
             && input.clock_declarations.map(std::ptr::from_ref)
                 == self.clock_declarations.as_ref().map(std::ptr::from_ref)
             && std::ptr::eq(input.time_sources, self.time_sources.as_slice())
-            && std::ptr::eq(input.probabilistic, &self.probabilistic)
+            && std::ptr::eq(input.probabilistic, &self.source_probabilistic)
             && input
                 .read_rewards
                 .is_some_and(|rewards| std::ptr::eq(rewards, &self.rewards))
@@ -2574,7 +2612,7 @@ impl<'p> PackageModelInput<'p> {
                                             actual,
                                         )),
                                         fsl_package_read::BareTerminalDeclaration::When(owned),
-                                    ) => std::ptr::eq(*actual, owned),
+                                    ) => std::ptr::eq(*actual, &**owned),
                                     _ => false,
                                 }
                         })
@@ -2597,7 +2635,7 @@ impl<'p> PackageModelInput<'p> {
             task_sets: &self.task_sets,
             clock_declarations: self.clock_declarations.as_ref(),
             time_sources: &self.time_sources,
-            probabilistic: &self.probabilistic,
+            probabilistic: &self.source_probabilistic,
             source_probabilistic: Some(&self.source_probabilistic),
             state_clauses: self.state_clauses.clone(),
             terminals: Ok(self
@@ -3158,7 +3196,9 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         model: &StateModel,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         role: filament_checked::model::state_graph::PredicateRole,
-    ) -> Result<BodyReads, FootprintRefusal>;
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<BodyReads, FootprintDerivationError>;
 
     /// [`Self::evaluate_state_graph_predicate`] for an instance whose key
     /// holds no object conforming to the `over` parameter's type, as
@@ -3320,7 +3360,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         >,
         fsl_foundation::diagnostic::DiagnosticFrameError,
     > {
-        points.0.clear_invocation();
+        points.clear_invocation();
         Err(fsl_foundation::diagnostic::DiagnosticFrameError::Fault(
             SOURCE_FORM,
         ))
@@ -3413,7 +3453,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         >,
         fsl_foundation::diagnostic::DiagnosticFrameError,
     > {
-        points.0.clear_invocation();
+        points.clear_invocation();
         Err(fsl_foundation::diagnostic::DiagnosticFrameError::Fault(
             SOURCE_FORM,
         ))
@@ -3590,7 +3630,9 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         arguments: &[(String, EffectiveId)],
         reference_literals: &ReferenceLiterals,
         select: &dyn Fn(NodeKey) -> bool,
-    ) -> Result<SymbolicFootprint, FootprintRefusal>;
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<SymbolicFootprint, FootprintDerivationError>;
 
     /// ADR-027 FT-1: [`Self::selected_footprint`] for an attempt whose
     /// clauses hold a form with no footprint rule.
@@ -3611,7 +3653,9 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         arguments: &[(String, EffectiveId)],
         reference_literals: &ReferenceLiterals,
         select: &dyn Fn(NodeKey) -> bool,
-    ) -> Result<SymbolicFootprint, FootprintRefusal>;
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<SymbolicFootprint, FootprintDerivationError>;
 
     /// FSpec FR-383: the footprint of `operation` over every clause.
     ///
@@ -3625,7 +3669,9 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         declaring: EffectiveId,
         operation: &OperationDeclaration,
         arguments: &[(String, EffectiveId)],
-    ) -> Result<SymbolicFootprint, FootprintRefusal>;
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<SymbolicFootprint, FootprintDerivationError>;
 
     /// FR-156 "Visibility": the reads of the state constraint `name`, `None`
     /// for a name the package declares no state clause under.
@@ -3637,7 +3683,9 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         &self,
         model: &StateModel,
         name: &str,
-    ) -> Option<Result<BodyReads, FootprintRefusal>>;
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Option<Result<BodyReads, FootprintDerivationError>>;
 
     /// FR-156 "Atom footprints" over the package route: the reads of the
     /// `holds` atom at use `position` of the temporal clause `clause`,
@@ -3652,7 +3700,9 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         model: &StateModel,
         clause: &NodeKey,
         position: usize,
-    ) -> Result<BodyReads, FootprintRefusal>;
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<BodyReads, FootprintDerivationError>;
 
     /// FR-337 over the package route: the reads of the `when` guard of the
     /// `on each` activation of the temporal clause `clause`, over `binders`,
@@ -3665,7 +3715,9 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         &self,
         model: &StateModel,
         clause: &NodeKey,
-    ) -> Result<Option<BodyReads>, FootprintRefusal>;
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<BodyReads>, FootprintDerivationError>;
 
     /// FR-337-AC-14: the reads of one package capture initializer, with
     /// over, trigger and earlier capture object reads using the over receiver.
@@ -3674,8 +3726,10 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         _model: &StateModel,
         _clause: &NodeKey,
         _index: usize,
-    ) -> Result<BodyReads, FootprintRefusal> {
-        Err(NO_SOURCE_FOOTPRINT)
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
+    ) -> Result<BodyReads, FootprintDerivationError> {
+        Err(NO_SOURCE_FOOTPRINT.into())
     }
 
     /// The captures an admitted clause's holds conditions read, ascending.
@@ -3683,8 +3737,10 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         &self,
         _clause: &CheckedTemporalClause,
         _key: &NodeKey,
-    ) -> Result<Vec<usize>, FootprintRefusal> {
-        Err(NO_SOURCE_FOOTPRINT)
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
+    ) -> Result<Vec<usize>, FootprintDerivationError> {
+        Err(NO_SOURCE_FOOTPRINT.into())
     }
 
     /// ADR-027 FT-3: the reads of a protocol expression.
@@ -3698,7 +3754,9 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         name: &str,
         parameters: &[(String, ValueType)],
         body: CheckedNode<'_>,
-    ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal>;
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError>;
 
     /// ADR-025 MA-1: the reads of a protocol node's constraint.
     ///
@@ -3711,7 +3769,9 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         name: &str,
         parameters: &[(String, ValueType)],
         body: CheckedNode<'_>,
-    ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal>;
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError>;
 
     /// FR-156 "Atom footprints": the reads of a `holds` atom's condition.
     ///
@@ -3723,7 +3783,9 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         model: &StateModel,
         over: &(String, ValueType),
         condition: CheckedNode<'_>,
-    ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal>;
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError>;
 
     /// FR-337: the reads of an activation guard or capture.
     ///
@@ -3735,7 +3797,9 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         model: &StateModel,
         binders: &[(String, ValueType)],
         condition: CheckedNode<'_>,
-    ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal>;
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError>;
 }
 
 impl ModelEvaluator for CheckedPackage {
@@ -4220,7 +4284,9 @@ impl ModelEvaluator for CheckedPackage {
         model: &StateModel,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         role: filament_checked::model::state_graph::PredicateRole,
-    ) -> Result<BodyReads, FootprintRefusal> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<BodyReads, FootprintDerivationError> {
         let body =
             source_predicate(self, claim, role).map_err(|_| FootprintRefusal::Unresolved {
                 what: "state-graph predicate",
@@ -4476,7 +4542,9 @@ impl ModelEvaluator for CheckedPackage {
         arguments: &[(String, EffectiveId)],
         reference_literals: &ReferenceLiterals,
         select: &dyn Fn(NodeKey) -> bool,
-    ) -> Result<SymbolicFootprint, FootprintRefusal> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<SymbolicFootprint, FootprintDerivationError> {
         derive_selected_footprint_with_reference_literals(
             self,
             model,
@@ -4486,6 +4554,8 @@ impl ModelEvaluator for CheckedPackage {
             arguments,
             reference_literals,
             select,
+            bounds,
+            storage,
         )
     }
 
@@ -4498,7 +4568,9 @@ impl ModelEvaluator for CheckedPackage {
         arguments: &[(String, EffectiveId)],
         reference_literals: &ReferenceLiterals,
         select: &dyn Fn(NodeKey) -> bool,
-    ) -> Result<SymbolicFootprint, FootprintRefusal> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<SymbolicFootprint, FootprintDerivationError> {
         derive_attempt_footprint_fallback_with_reference_literals(
             self,
             model,
@@ -4508,6 +4580,8 @@ impl ModelEvaluator for CheckedPackage {
             arguments,
             reference_literals,
             select,
+            bounds,
+            storage,
         )
     }
 
@@ -4518,18 +4592,31 @@ impl ModelEvaluator for CheckedPackage {
         declaring: EffectiveId,
         operation: &OperationDeclaration,
         arguments: &[(String, EffectiveId)],
-    ) -> Result<SymbolicFootprint, FootprintRefusal> {
-        derive_footprint(self, model, receiver_type, declaring, operation, arguments)
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<SymbolicFootprint, FootprintDerivationError> {
+        derive_footprint(
+            self,
+            model,
+            receiver_type,
+            declaring,
+            operation,
+            arguments,
+            bounds,
+            storage,
+        )
     }
 
     fn constraint_reads(
         &self,
         model: &StateModel,
         name: &str,
-    ) -> Option<Result<BodyReads, FootprintRefusal>> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Option<Result<BodyReads, FootprintDerivationError>> {
         let clause = self.state_clause(name)?;
         Some(
-            derive_constraint_reads(self, model, clause).map(|reads| BodyReads {
+            derive_constraint_reads(self, model, clause, bounds, storage).map(|reads| BodyReads {
                 reads,
                 literals: reference_literals_of(clause.body().root()),
             }),
@@ -4541,16 +4628,20 @@ impl ModelEvaluator for CheckedPackage {
         _model: &StateModel,
         _clause: &NodeKey,
         _position: usize,
-    ) -> Result<BodyReads, FootprintRefusal> {
-        Err(SOURCE_ROUTE_FOOTPRINT)
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
+    ) -> Result<BodyReads, FootprintDerivationError> {
+        Err(SOURCE_ROUTE_FOOTPRINT.into())
     }
 
     fn activation_guard_reads(
         &self,
         _model: &StateModel,
         _clause: &NodeKey,
-    ) -> Result<Option<BodyReads>, FootprintRefusal> {
-        Err(SOURCE_ROUTE_FOOTPRINT)
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
+    ) -> Result<Option<BodyReads>, FootprintDerivationError> {
+        Err(SOURCE_ROUTE_FOOTPRINT.into())
     }
 
     fn slot_reads(
@@ -4559,8 +4650,10 @@ impl ModelEvaluator for CheckedPackage {
         name: &str,
         parameters: &[(String, ValueType)],
         body: CheckedNode<'_>,
-    ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-        derive_slot_reads(self, model, name, parameters, body)
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+        derive_slot_reads(self, model, name, parameters, body, bounds, storage)
     }
 
     fn node_reads(
@@ -4569,8 +4662,10 @@ impl ModelEvaluator for CheckedPackage {
         name: &str,
         parameters: &[(String, ValueType)],
         body: CheckedNode<'_>,
-    ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-        derive_node_reads(self, model, name, parameters, body)
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+        derive_node_reads(self, model, name, parameters, body, bounds, storage)
     }
 
     fn atom_reads(
@@ -4578,8 +4673,10 @@ impl ModelEvaluator for CheckedPackage {
         model: &StateModel,
         over: &(String, ValueType),
         condition: CheckedNode<'_>,
-    ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-        derive_atom_reads(self, model, over, condition)
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+        derive_atom_reads(self, model, over, condition, bounds, storage)
     }
 
     fn guard_reads(
@@ -4587,8 +4684,10 @@ impl ModelEvaluator for CheckedPackage {
         model: &StateModel,
         binders: &[(String, ValueType)],
         condition: CheckedNode<'_>,
-    ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-        derive_guard_reads(self, model, binders, condition)
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+        derive_guard_reads(self, model, binders, condition, bounds, storage)
     }
 }
 
@@ -5229,7 +5328,9 @@ impl ModelEvaluator for BarePackage<'_> {
         model: &StateModel,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         role: filament_checked::model::state_graph::PredicateRole,
-    ) -> Result<BodyReads, FootprintRefusal> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<BodyReads, FootprintDerivationError> {
         let unresolved = || FootprintRefusal::Unresolved {
             what: "state-graph predicate",
         };
@@ -5659,7 +5760,9 @@ impl ModelEvaluator for BarePackage<'_> {
         arguments: &[(String, EffectiveId)],
         reference_literals: &ReferenceLiterals,
         select: &dyn Fn(NodeKey) -> bool,
-    ) -> Result<SymbolicFootprint, FootprintRefusal> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<SymbolicFootprint, FootprintDerivationError> {
         package_footprint(
             self,
             model,
@@ -5669,6 +5772,8 @@ impl ModelEvaluator for BarePackage<'_> {
             arguments,
             reference_literals,
             select,
+            bounds,
+            storage,
         )
     }
 
@@ -5681,7 +5786,9 @@ impl ModelEvaluator for BarePackage<'_> {
         arguments: &[(String, EffectiveId)],
         reference_literals: &ReferenceLiterals,
         select: &dyn Fn(NodeKey) -> bool,
-    ) -> Result<SymbolicFootprint, FootprintRefusal> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<SymbolicFootprint, FootprintDerivationError> {
         package_footprint(
             self,
             model,
@@ -5691,6 +5798,8 @@ impl ModelEvaluator for BarePackage<'_> {
             arguments,
             reference_literals,
             select,
+            bounds,
+            storage,
         )
     }
 
@@ -5701,7 +5810,9 @@ impl ModelEvaluator for BarePackage<'_> {
         declaring: EffectiveId,
         operation: &OperationDeclaration,
         arguments: &[(String, EffectiveId)],
-    ) -> Result<SymbolicFootprint, FootprintRefusal> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<SymbolicFootprint, FootprintDerivationError> {
         package_footprint(
             self,
             model,
@@ -5718,7 +5829,9 @@ impl ModelEvaluator for BarePackage<'_> {
         &self,
         model: &StateModel,
         name: &str,
-    ) -> Option<Result<BodyReads, FootprintRefusal>> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Option<Result<BodyReads, FootprintDerivationError>> {
         let declarations = match self.state_clause_declarations() {
             Ok(declarations) => declarations,
             Err(failure) => return Some(Err(selection_refusal(name, failure))),
@@ -5771,7 +5884,9 @@ impl ModelEvaluator for BarePackage<'_> {
         model: &StateModel,
         clause: &NodeKey,
         index: usize,
-    ) -> Result<BodyReads, FootprintRefusal> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<BodyReads, FootprintDerivationError> {
         let term = self
             .project_capture(clause, index)
             .map_err(|failure| selection_refusal("capture", failure))?;
@@ -5787,7 +5902,9 @@ impl ModelEvaluator for BarePackage<'_> {
         &self,
         clause: &CheckedTemporalClause,
         key: &NodeKey,
-    ) -> Result<Vec<usize>, FootprintRefusal> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<usize>, FootprintDerivationError> {
         let mut reads = std::collections::BTreeSet::new();
         for (position, node) in clause.formula().nodes().iter().enumerate() {
             if !matches!(node, filament_checked::model::temporal::FormulaNode::Holds) {
@@ -5810,7 +5927,9 @@ impl ModelEvaluator for BarePackage<'_> {
         model: &StateModel,
         clause: &NodeKey,
         position: usize,
-    ) -> Result<BodyReads, FootprintRefusal> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<BodyReads, FootprintDerivationError> {
         let term = self
             .project_holds(clause, position)
             .map_err(|failure| selection_refusal("holds", failure))?;
@@ -5825,7 +5944,9 @@ impl ModelEvaluator for BarePackage<'_> {
         &self,
         model: &StateModel,
         clause: &NodeKey,
-    ) -> Result<Option<BodyReads>, FootprintRefusal> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<BodyReads>, FootprintDerivationError> {
         let Some(term) = self
             .project_guard(clause)
             .map_err(|failure| selection_refusal("guard", failure))?
@@ -5848,8 +5969,10 @@ impl ModelEvaluator for BarePackage<'_> {
         _name: &str,
         _parameters: &[(String, ValueType)],
         _body: CheckedNode<'_>,
-    ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-        Err(NO_SOURCE_FOOTPRINT)
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+        Err(NO_SOURCE_FOOTPRINT.into())
     }
 
     fn node_reads(
@@ -5858,8 +5981,10 @@ impl ModelEvaluator for BarePackage<'_> {
         _name: &str,
         _parameters: &[(String, ValueType)],
         _body: CheckedNode<'_>,
-    ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-        Err(NO_SOURCE_FOOTPRINT)
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+        Err(NO_SOURCE_FOOTPRINT.into())
     }
 
     fn atom_reads(
@@ -5867,8 +5992,10 @@ impl ModelEvaluator for BarePackage<'_> {
         _model: &StateModel,
         _over: &(String, ValueType),
         _condition: CheckedNode<'_>,
-    ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-        Err(NO_SOURCE_FOOTPRINT)
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+        Err(NO_SOURCE_FOOTPRINT.into())
     }
 
     fn guard_reads(
@@ -5876,8 +6003,10 @@ impl ModelEvaluator for BarePackage<'_> {
         _model: &StateModel,
         _binders: &[(String, ValueType)],
         _condition: CheckedNode<'_>,
-    ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-        Err(NO_SOURCE_FOOTPRINT)
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+        Err(NO_SOURCE_FOOTPRINT.into())
     }
 }
 
