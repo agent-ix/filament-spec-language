@@ -301,7 +301,7 @@ pub mod type_invariant {
 /// Borrowed traversal of an effective view's declarations and members.
 pub mod view_declarations {
     pub use fsl_semantics_model::model::view_declarations::{
-        DeclarationIter, DeclarationRef, Declarations, MemberIter,
+        DeclarationIter, DeclarationRef, Declarations, FactRef, MemberIter,
     };
 }
 
