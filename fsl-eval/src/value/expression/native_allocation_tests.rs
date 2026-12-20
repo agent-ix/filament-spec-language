@@ -366,7 +366,7 @@ fn number_under(
 }
 
 /// A builder budget one byte below what the clause holds at its peak stops
-/// it at the attribute that copies the observed heap integer, as a physical
+/// it inside the clause's read of the observed heap integer, as a physical
 /// storage stop naming the builder owner; the held budget itself completes.
 #[trace("FR-262-AC-14")]
 #[test]
@@ -416,10 +416,18 @@ fn an_exhausted_builder_budget_stops_the_heap_integer_observation_physically() {
         );
     };
     assert_eq!(*bound, held - 1);
-    assert_eq!(
-        stopped.evaluation.location,
-        Some(attribute_location(&package, "Number", "heap")),
-        "the detecting point is the attribute that reads the heap integer"
+    // The peak is reached inside the clause's own `self.heap` read (its
+    // receiver), not in the `ready()` call before it.
+    let heap = attribute_location(&package, "Number", "heap");
+    let location = stopped
+        .evaluation
+        .location
+        .as_ref()
+        .expect("the stop is located");
+    assert_eq!(location.origin, heap.origin);
+    assert!(
+        location.path().starts_with(&heap.path()),
+        "{location:?} lies under {heap:?}"
     );
     assert!(
         stopped.evaluation.stop.is_some(),

@@ -148,13 +148,15 @@ fn a_dangling_reference_in_a_union_payload_is_refused_by_the_reference_walk() {
 fn a_ten_thousand_level_supplied_tree_is_admitted() {
     let objects = ObjectEnvironment::default();
     let tree = fixture::tree(10_000);
-    let (bounds, storage) = crate::test_support::context();
+    let (bounds, _) = crate::test_support::context();
+    // The tree and its copy are held at once, past the shared fixture owner.
+    let storage = StorageBudget::new(StorageClass::Builder, 1 << 26);
     assert_eq!(
         crate::test_support::built(tree.occ(&bounds, &storage)).to_u64(),
         Some(29_999)
     );
     assert!(admit(fixture::union_type("Tree"), &tree, &objects).is_ok());
-    let copy = crate::test_support::copy(&tree);
+    let copy = crate::test_support::built(tree.checked_copy(&bounds, &storage));
     assert_eq!(
         crate::test_support::built(compare_keys(&tree, &copy, &bounds, &storage)),
         Some(Ordering::Equal)
