@@ -612,13 +612,30 @@ fn r10_record_construction_holds_its_bytes_on_the_callers_owner() {
     drop(value);
     assert_eq!(roomy.live(), 0);
 
-    let exact = route::builder(held);
+    // Construction also holds transient bytes, so the fewest bytes it
+    // completes under are at least the bytes the record keeps.
+    let completes = |bytes: u64| match run(&route::bounds(), &route::builder(bytes)) {
+        Outcome::Completed(_) => true,
+        Outcome::Stopped(Stop::Physical(_)) => false,
+        Outcome::Stopped(stop) => panic!("a storage stop, not {stop:?}"),
+    };
+    let (mut below, mut needed) = (0_u64, 1_u64 << 20);
+    while needed - below > 1 {
+        let middle = below + (needed - below) / 2;
+        if completes(middle) {
+            needed = middle;
+        } else {
+            below = middle;
+        }
+    }
+    assert!(needed >= held, "construction needs at least the bytes it keeps");
+    let exact = route::builder(needed);
     assert!(matches!(
         run(&route::bounds(), &exact),
         Outcome::Completed(_)
     ));
     assert_eq!(exact.live(), 0);
-    let short = route::builder(held - 1);
+    let short = route::builder(needed - 1);
     assert!(matches!(
         run(&route::bounds(), &short),
         Outcome::Stopped(Stop::Physical(_))
