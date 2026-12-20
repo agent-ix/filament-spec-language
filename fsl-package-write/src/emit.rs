@@ -8473,16 +8473,20 @@ pub(crate) fn emitted_document_nodes(
 #[implements("FR-530-AC-11")]
 /// FSpec FR-490, FR-491: each guarantee and composition declaration is a
 /// `correspondence` node beside the graph's own.
-fn declared_forms_for_emission(graph: &SourceCheckedGraph) -> Vec<(SemanticNode, Location)> {
+fn declared_forms_for_emission(
+    graph: &SourceCheckedGraph,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<(SemanticNode, Location)>, Stop> {
     graph
         .implementation_guarantees()
         .iter()
-        .map(|guarantee| guarantee.semantic_node())
+        .map(|guarantee| Ok(guarantee.semantic_node()))
         .chain(
             graph
                 .compositions()
                 .iter()
-                .map(|composition| composition.semantic_node()),
+                .map(|composition| composition.semantic_node(bounds, storage)),
         )
         .collect()
 }
@@ -8671,7 +8675,7 @@ fn emit_package_nodes_with(
             .or_default()
             .push(TimedModelRef { model, facts });
     }
-    let declared_forms = declared_forms_for_emission(graph);
+    let declared_forms = declared_forms_for_emission(graph, bounds, storage)?;
     // FSpec FR-491: a component's subject and clauses are nodes of a
     // dependency, whose operands this package names by their position there.
     let mut foreign = ForeignNodes::of(package, limits)?;
@@ -9138,20 +9142,23 @@ fn emit_package_nodes_with(
                     .iter()
                     .map(|segment| segment.as_str().into())
                     .collect(),
-                filament_exact::UnitId::declared(unit.key.clone()),
+                filament_exact::UnitId::Declared(unit.key.clone()),
             ))
         })
         .collect();
     let (selected_enum_declaration_rows, selected_enum_member_rows) =
         source_enum_rows(graph, &emitted_node_ids)?;
     let selected_model_enum_shape_rows = model_enum_shape_rows(graph, &emitted_node_ids)?;
-    let selected_model_union_rows = model_union_rows(graph, &emitted_node_ids)?;
-    let selected_source_union_rows = source_union_rows(graph, &emitted_node_ids)?;
-    let selected_source_record_rows = source_record_rows(graph, &emitted_node_ids)?;
+    let selected_model_union_rows = model_union_rows(graph, &emitted_node_ids, bounds, storage)?;
+    let selected_source_union_rows = source_union_rows(graph, &emitted_node_ids, bounds, storage)?;
+    let selected_source_record_rows =
+        source_record_rows(graph, &emitted_node_ids, bounds, storage)?;
     let (selected_source_object_rows, source_object_member_facts, source_object_operations) =
-        source_object_rows(graph, &emitted_node_ids)?;
-    let selected_source_operation_rows = source_operation_rows(graph, &emitted_node_ids)?;
-    let selected_source_tuple_rows = source_tuple_rows(graph, &emitted_node_ids)?;
+        source_object_rows(graph, &emitted_node_ids, bounds, storage)?;
+    let selected_source_operation_rows =
+        source_operation_rows(graph, &emitted_node_ids, bounds, storage)?;
+    let selected_source_tuple_rows =
+        source_tuple_rows(graph, &emitted_node_ids, bounds, storage)?;
     let relation_rows =
         model_relation_requirements::rows(graph, &emitted_node_ids, &emitted_refinement_ids)?;
     let requirement_rows = value_validity_requirements::rows(
@@ -9171,7 +9178,8 @@ fn emit_package_nodes_with(
     if let Some(rows) = &type_invariant_forms {
         meter.charge(rows)?;
     }
-    let selected_source_collection_rows = source_collection_rows(graph, &emitted_node_ids)?;
+    let selected_source_collection_rows =
+        source_collection_rows(graph, &emitted_node_ids, bounds, storage)?;
     let operation_effects = graph
         .operation_effects()
         .and_then(|frames| operation_effect_rows(frames, &nodes));
@@ -9472,18 +9480,21 @@ fn retain_refused_graph(
     use_budget: &mut UseEmissionBudget,
     probe: &mut dyn EmitProbe,
 ) -> Result<(), EmitRefusal> {
+    let (bounds, storage) = execution(use_budget);
     let node_ids = nodes
         .iter()
         .map(|node| node.node_id.clone())
         .collect::<Vec<_>>();
-    let wire = crate::wire_id::WireGraph::with_operand_rows(&node_ids, operand_rows)
-        .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+    let invariant = || fsl_package_base::EmitRefusal::SourceMapInvariant;
+    let wire =
+        crate::wire_id::WireGraph::with_operand_rows(&node_ids, operand_rows, &bounds, &storage)
+            .map_err(|error| wire_id_refusal(error, invariant()))?;
     let mut final_unavailable = BTreeMap::new();
     for (key, cause) in std::mem::take(&mut retained.unavailable) {
         if let Some(id) = producer_node_ids.get(&key) {
             let canonical = wire
-                .key(id)
-                .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+                .key(id, &bounds, &storage)
+                .map_err(|error| wire_id_refusal(error, invariant()))?;
             final_unavailable.insert(canonical, cause.clone());
         }
         final_unavailable.insert(key, cause);
@@ -9715,7 +9726,7 @@ fn time_source_root_id(
     let key = graph
         .time_source_root_key(index)
         .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?
-        .map_err(encoding)?;
+        .map_err(|stop| EmitRefusal::from(stop.clone()))?;
     Ok(node_id(ids, key.clone()))
 }
 
@@ -10457,6 +10468,8 @@ pub(crate) fn source_enum_rows(
 fn source_union_rows(
     graph: &SourceCheckedGraph,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<filament_contract_model::SelectedSourceUnionRow>, EmitRefusal> {
     use filament_semantic_value::declaration::CompositeShape;
 
@@ -10495,6 +10508,8 @@ fn source_union_rows(
             payloads,
             emitted,
             graph.source_clock_members(&declaration.key()),
+            bounds,
+            storage,
         )?;
         rows.push(filament_contract_model::SelectedSourceUnionRow::new(
             structural_node.clone(),
@@ -10522,6 +10537,8 @@ fn source_union_rows(
 fn model_union_rows(
     graph: &SourceCheckedGraph,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<filament_contract_model::SelectedModelUnionRow>, EmitRefusal> {
     use filament_contract_model::{
         SelectedModelUnionCaseRow as CaseRow, SelectedModelUnionPayload as Payload,
@@ -10538,7 +10555,7 @@ fn model_union_rows(
         let declaration = graph
             .scope()
             .types()
-            .composite(node_key.clone())
+            .composite(node_key, bounds, storage)?
             .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         let CompositeShape::Union(declared) = declaration.shape() else {
             return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
@@ -10569,7 +10586,7 @@ fn model_union_rows(
                         .get(node)
                         .cloned()
                         .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?,
-                    original_type: original_type.clone(),
+                    original_type: Arc::new(original_type.checked_copy(bounds, storage)?),
                 },
             };
             cases.push(CaseRow {
@@ -10578,10 +10595,12 @@ fn model_union_rows(
                 position: u64::try_from(case.position)
                     .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?,
                 name: case.name.clone(),
-                original_case: filament_exact::OriginalDeclarationKey::new(
-                    selected.selected_document.as_ref(),
-                    case.original_identity.as_ref(),
-                ),
+                original_case: filament_exact::OriginalDeclarationKey::construct(
+                    selected.selected_document.as_ref().into(),
+                    case.original_identity.as_ref().into(),
+                    bounds,
+                    storage,
+                )?,
                 member: sealed.clone(),
                 payload,
             });
@@ -10604,8 +10623,10 @@ fn model_union_rows(
 fn source_record_rows(
     graph: &SourceCheckedGraph,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<SelectedSourceRecordRow>, EmitRefusal> {
-    source_record_rows_over(graph, emitted, emission_composites(graph))
+    source_record_rows_over(graph, emitted, emission_composites(graph), bounds, storage)
 }
 
 /// [`source_record_rows`] over the record declarations `declarations`. An
@@ -10618,6 +10639,8 @@ fn source_record_rows_over<'d>(
     graph: &SourceCheckedGraph,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
     declarations: impl Iterator<Item = &'d filament_semantic_value::declaration::CompositeDeclaration>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<SelectedSourceRecordRow>, EmitRefusal> {
     use filament_semantic_value::declaration::CompositeShape;
 
@@ -10652,6 +10675,8 @@ fn source_record_rows_over<'d>(
             bindings,
             emitted,
             graph.source_clock_members(&declaration.key()),
+            bounds,
+            storage,
         )?;
         rows.push((
             node_key.clone(),
@@ -10716,6 +10741,8 @@ fn object_type_declared<'g>(
 fn source_object_rows(
     graph: &SourceCheckedGraph,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<SourceObjectRows, EmitRefusal> {
     use filament_contract_model::{SelectedSourceObjectMember, SelectedSourcePopulation};
 
@@ -10843,7 +10870,7 @@ fn source_object_rows(
                     declared.key.node.as_str().into(),
                     name.into(),
                     field.presence(),
-                    Some(field.value_type().clone()),
+                    Some(Arc::new(field.value_type().checked_copy(bounds, storage)?)),
                 ),
             ));
         }
@@ -10992,18 +11019,16 @@ fn source_object_rows(
                         .strip_prefix(&parameter_prefix)
                         .filter(|name| !name.is_empty() && !name.contains('/'))
                         .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
-                    let node = graph
+                    let declared = graph
                         .source_parameter_node(&node.key(), operation_name, name)
-                        .and_then(|key| emitted.get(key))
-                        .or_else(|| {
-                            parameter
-                                .value_type
-                                .as_package()
-                                .and_then(|key| {
-                                    fsl_semantics::model::key::object_type_node_key(key).ok()
-                                })
-                                .and_then(|key| emitted.get(&key))
-                        });
+                        .and_then(|key| emitted.get(key));
+                    let node = match (declared, parameter.value_type.as_package()) {
+                        (Some(node), _) => Some(node),
+                        (None, Some(key)) => emitted.get(
+                            &fsl_semantics::model::key::object_type_node_key(key, bounds, storage)?,
+                        ),
+                        (None, None) => None,
+                    };
                     Ok(match node {
                         Some(node) => SelectedSourceObjectMember::data(
                             name,
@@ -11012,7 +11037,7 @@ fn source_object_rows(
                         ),
                         None => {
                             let collections = collection_layers(&parameter.multiplicity);
-                            let element = parameter.value_type.to_string();
+                            let element = parameter.value_type.identity(bounds, storage)?;
                             let rendering = match collections.first() {
                                 Some(layer) => {
                                     let wrapper =
@@ -11090,9 +11115,11 @@ fn source_object_rows(
 fn source_operation_rows(
     graph: &SourceCheckedGraph,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<filament_contract_model::SelectedSourceOperationRow>, EmitRefusal> {
     let mut rows = Vec::new();
-    for operation in declared_source_operations(graph) {
+    for operation in declared_source_operations(graph, bounds, storage)? {
         let structural_node = emitted
             .get(&operation.anchor)
             .cloned()
@@ -11121,8 +11148,10 @@ fn source_operation_rows(
 fn source_tuple_rows(
     graph: &SourceCheckedGraph,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<filament_contract_model::SelectedSourceTupleRow>, EmitRefusal> {
-    source_tuple_rows_over(graph, emitted, emission_composites(graph))
+    source_tuple_rows_over(graph, emitted, emission_composites(graph), bounds, storage)
 }
 
 /// [`source_tuple_rows`] over the declarations `declarations`. An emitted
@@ -11134,6 +11163,8 @@ fn source_tuple_rows_over<'d>(
     graph: &SourceCheckedGraph,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
     declarations: impl Iterator<Item = &'d filament_semantic_value::declaration::CompositeDeclaration>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<filament_contract_model::SelectedSourceTupleRow>, EmitRefusal> {
     use filament_semantic_value::declaration::CompositeShape;
 
@@ -11167,6 +11198,8 @@ fn source_tuple_rows_over<'d>(
             nodes,
             emitted,
             graph.source_clock_members(&declaration.key()),
+            bounds,
+            storage,
         )?;
         rows.push((
             node_key.clone(),
@@ -11213,6 +11246,8 @@ fn tuple_position_rows(
     nodes: Vec<NodeKey>,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
     clock: Option<&fsl_semantics::check::SourceClockMembers>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<filament_contract_model::SelectedTuplePositionRow>, EmitRefusal> {
     if nodes.len() != declared.len() {
         return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
@@ -11230,7 +11265,7 @@ fn tuple_position_rows(
                     .cloned()
                     .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?,
             ),
-            value_type: Some(value_type.clone()),
+            value_type: Some(Arc::new(value_type.checked_copy(bounds, storage)?)),
             member_type: None,
             collections: Vec::new(),
         })
@@ -11330,6 +11365,8 @@ fn model_enum_shape_rows(
 fn source_collection_rows(
     graph: &SourceCheckedGraph,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<SelectedSourceCollectionRow>, EmitRefusal> {
     let semantic = graph.semantic_graph();
     semantic
@@ -11345,7 +11382,7 @@ fn source_collection_rows(
                         None => node.tuple_position_nodes(),
                         Some(_) => node.map_operand_nodes(),
                     });
-            collection_row(structural_node, collection, base, emitted)
+            collection_row(structural_node, collection, base, emitted, bounds, storage)
         })
         .collect()
 }
@@ -11359,6 +11396,8 @@ fn collection_row(
     collection: &fsl_semantics::check::SourceCollection,
     base_references: Option<Vec<NodeKey>>,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<SelectedSourceCollectionRow, EmitRefusal> {
     let expected: Vec<NodeKey> = match (&collection.value_type, &collection.key) {
         (filament_exact::ValueType::Collection(_), None) => vec![collection.element.clone()],
@@ -11381,7 +11420,7 @@ fn collection_row(
         node(&collection.base)?,
         node(&collection.element)?,
         collection.key.as_ref().map(node).transpose()?,
-        collection.value_type.clone(),
+        Arc::new(collection.value_type.checked_copy(bounds, storage)?),
     ))
 }
 
@@ -11422,6 +11461,8 @@ fn record_member_rows(
     bindings: Vec<(&str, NodeKey)>,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
     clock: Option<&fsl_semantics::check::SourceClockMembers>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<SelectedSourceRecordMemberRow>, EmitRefusal> {
     if bindings.len() != declared.len() {
         return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
@@ -11452,7 +11493,7 @@ fn record_member_rows(
                     .cloned()
                     .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?,
             ),
-            Some(field.value_type().clone()),
+            Some(Arc::new(field.value_type().checked_copy(bounds, storage)?)),
             None,
             Vec::new(),
         ))
@@ -11500,6 +11541,8 @@ fn union_member_rows(
     payloads: Vec<(&str, Vec<NodeKey>)>,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
     clock: Option<&fsl_semantics::check::SourceClockMembers>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<filament_contract_model::SelectedUnionMemberRow>, EmitRefusal> {
     if payloads.len() != declared.len() {
         return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
@@ -11524,7 +11567,11 @@ fn union_member_rows(
             let mut row = filament_contract_model::SelectedUnionMemberRow::new(
                 (*sealed).clone(),
                 payload_nodes,
-                declared.positions().to_vec(),
+                declared
+                    .positions()
+                    .iter()
+                    .map(|position| position.checked_copy(bounds, storage))
+                    .collect::<Result<Vec<_>, _>>()?,
             );
             // FSpec FR-367 "Member entries": a clock payload position has no
             // node; its entry is keyed by its ordinal in the declared payload.
@@ -13523,12 +13570,9 @@ fn interned_component_operands<'g>(
                 .map(SemanticNode::key)
         }))
         .collect();
-    local.extend(
-        graph
-            .compositions()
-            .iter()
-            .map(|composition| composition.semantic_node().0.key()),
-    );
+    for composition in graph.compositions() {
+        local.insert(composition.semantic_node(bounds, storage)?.0.key());
+    }
     let mut pending = component_operand_requirements(package, graph, bounds, storage)?;
     let mut interned = BTreeMap::new();
     while let Some((key, preferred_package)) = pending.pop_first() {
