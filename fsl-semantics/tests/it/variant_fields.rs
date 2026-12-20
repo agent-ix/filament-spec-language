@@ -517,7 +517,7 @@ fn a_second_alias_names_the_same_variant_record_and_object_types() {
     assert!(matches!(&read[0], ValueType::Composite(_)), "{read:?}");
     assert_eq!(read_result, tier);
     assert_eq!(signature("gold").0, std::slice::from_ref(&tier));
-    assert_eq!(signature("standard"), (vec![tier.clone()], tier.clone()));
+    assert_eq!(signature("standard"), (vec![tier.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied")], tier.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied")));
     let (same, _) = signature("same");
     assert!(matches!(&same[0], ValueType::Reference(_)), "{same:?}");
     assert_eq!(same[0], same[1]);
@@ -2170,7 +2170,7 @@ fn an_admitted_variant_value_encodes_as_its_form_and_decodes_to_itself() {
     let present = encoder
         .encode(&filament_exact::OptionValue::from_admitted(
             ValueType::Enum(tier_shape),
-            Some(backup.clone()),
+            Some(backup.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied")),
         ), &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("an Option of a variant encodes");
     assert_eq!(

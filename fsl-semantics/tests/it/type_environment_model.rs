@@ -1114,7 +1114,7 @@ fn record_and_tuple_admit_a_subtype_reference_by_conformance() {
                 "R",
                 CompositeShape::Record(vec![FieldDeclaration::new(
                     "r",
-                    target.clone(),
+                    target.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied"),
                     Presence::Required,
                 )]),
             ),
@@ -1133,7 +1133,7 @@ fn record_and_tuple_admit_a_subtype_reference_by_conformance() {
     environment
         .record(
             record_key.clone(),
-            vec![("r", FieldValue::Present(sub.clone()))],
+            vec![("r", FieldValue::Present(sub.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied")))],
         )
         .expect("a Sub reference fits a Reference<M::CV> field");
     environment
@@ -1143,7 +1143,7 @@ fn record_and_tuple_admit_a_subtype_reference_by_conformance() {
         environment
             .record(
                 record_key.clone(),
-                vec![("r", FieldValue::Present(other.clone()))]
+                vec![("r", FieldValue::Present(other.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied")))]
             )
             .unwrap_err(),
         ConstructionRefusal {

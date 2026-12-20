@@ -1067,7 +1067,7 @@ fn duration_resolves_to_the_units_seconds_quantity_and_refuses_unfit_seconds() {
             .functions()
             .callable(name)
             .expect("a callable");
-        callable.parameters()[0].1.clone()
+        callable.parameters()[0].1.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied")
     };
     assert_eq!(
         declared("d"),
@@ -1226,7 +1226,7 @@ fn a_selected_packages_seconds_does_not_change_source_duration() {
             .expect("a callable")
             .parameters()[0]
             .1
-            .clone()
+            .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied")
     };
     assert_eq!(parameter("d"), parameter("q"), "the unit's own Quantity<s>");
 }
