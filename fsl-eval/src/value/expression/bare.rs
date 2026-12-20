@@ -455,11 +455,13 @@ pub(super) fn refusal(package: &BarePackage<'_>, failure: BareSelectionFailure) 
 
 fn clock_declarations(
     package: &BarePackage<'_>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable, CallFailure>
 {
     use fsl_semantics::model::observation::AdmissionFailure;
     package
-        .clock_declaration_table(ctx.bounds(), ctx.builder())
+        .clock_declaration_table(bounds, storage)
         .map_err(|failure| match failure {
             AdmissionFailure::Fault(fault) => CallFailure::Fault(fault),
             AdmissionFailure::Refused(record) => CallFailure::Admission(Box::new(
@@ -675,6 +677,7 @@ fn evaluate_hyper_holds_inner(
 fn function_projection(
     package: &BarePackage<'_>,
     function: &QualifiedName,
+    ctx: &EvalContext<'_>,
 ) -> Result<fsl_package_read::reader_protocol_projection::ReaderProtocolProjection, CallFailure> {
     let name = function
         .as_unqualified()
@@ -723,11 +726,21 @@ struct BareHost<'w, 'p> {
     package: &'w BarePackage<'p>,
     world: &'w BareWorld,
     levels: BTreeMap<NodeKey, usize>,
+    bounds: &'w filament_exact::Bounds,
+    storage: &'w filament_exact::StorageBudget,
 }
 
 impl SlotHost for BareHost<'_, '_> {
     fn types(&self) -> &filament_semantic_value::declaration::TypeEnvironment {
         self.world.types()
+    }
+
+    fn bounds(&self) -> &filament_exact::Bounds {
+        self.bounds
+    }
+
+    fn storage(&self) -> &filament_exact::StorageBudget {
+        self.storage
     }
 
     fn clock_declarations(
@@ -736,7 +749,7 @@ impl SlotHost for BareHost<'_, '_> {
         fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
         CallFailure,
     > {
-        clock_declarations(self.package)
+        clock_declarations(self.package, self.bounds, self.storage)
     }
 
     fn binder_level(&self, key: &NodeKey) -> usize {
@@ -1642,6 +1655,8 @@ fn evaluate_protocol_projection_with_mode<const PRESERVE: bool>(
             .iter()
             .map(|source| (source.binder().to_owned(), source.level()))
             .collect(),
+        bounds: ctx.bounds(),
+        storage: ctx.builder(),
     };
     let AdmittedSupply {
         mut frame,
@@ -1656,7 +1671,8 @@ fn evaluate_protocol_projection_with_mode<const PRESERVE: bool>(
         .map(|observation| observation.environment())
         .unwrap_or(&empty);
     let no_reads = BTreeMap::new();
-    frame.resize(projection.frame_slots().max(frame.len()), None);
+    frame.resize_with(projection.frame_slots().max(frame.len()), || None);
+    let declarations = clock_declarations(package, ctx.bounds(), ctx.builder())?;
     let machine = Machine::with_world(
         World::Bytes(&world),
         objects,
@@ -1665,7 +1681,7 @@ fn evaluate_protocol_projection_with_mode<const PRESERVE: bool>(
         ctx,
         &[],
     )
-    .with_clock_declarations(clock_declarations(package)?)
+    .with_clock_declarations(declarations)
     .with_reference_origins(reference_origins);
     let machine = match session {
         Some(session) => machine.with_session_limits(session),
@@ -1707,7 +1723,9 @@ fn clause_arguments(
     over: &Value,
     captures: &[Value],
 ) -> Result<Vec<Value>, CallFailure> {
-    let mut arguments = vec![None; term.binders().len()];
+    let mut arguments = std::iter::repeat_with(|| None)
+        .take(term.binders().len())
+        .collect::<Vec<_>>();
     for (slot, binder) in term.binders() {
         let source = match binder {
             ClauseBinder::Over | ClauseBinder::Trigger => over,
@@ -1744,7 +1762,7 @@ fn copy_value(ctx: &EvalContext<'_>, value: &Value) -> Result<Value, Stop> {
 }
 
 /// A bounded copy of a local frame, slot by slot.
-fn copy_frame(
+pub(super) fn copy_frame(
     ctx: &EvalContext<'_>,
     frame: &[Option<Value>],
 ) -> Result<Vec<Option<Value>>, CallFailure> {
@@ -1763,7 +1781,7 @@ fn copy_frame(
 /// The call failure of a stop that interrupted the copy of the argument at
 /// `parameter`: a cancellation keeps its cause, every other stop names the
 /// argument whose admission it interrupted.
-fn call_stop(parameter: usize, stop: Stop) -> CallFailure {
+pub(super) fn call_stop(parameter: usize, stop: Stop) -> CallFailure {
     match stop {
         Stop::Cancelled { cause } => CallFailure::Cancelled(cause),
         stop => CallFailure::Storage { parameter, stop },
@@ -1816,6 +1834,7 @@ pub fn evaluate_frame(
     operations: &impl PackageOperations,
     frame: &NodeKey,
     invocation: &fsl_semantics::model::observation::AdmittedInvocation<'_>,
+    ctx: &EvalContext<'_>,
 ) -> Result<FrameEvaluation, CallFailure> {
     if invocation.frame != *frame {
         return Err(InputRefusal::ObservationsMismatch.into());
@@ -1868,12 +1887,19 @@ fn state_clause(
     name: &QualifiedName,
     observations: &fsl_semantics::model::observation::AdmittedObservations,
     types: &filament_semantic_value::declaration::TypeEnvironment,
+    ctx: &EvalContext<'_>,
 ) -> Result<fsl_package_read::BareStateClause, CallFailure> {
     let declared = name
         .as_unqualified()
         .ok_or_else(|| InputRefusal::UnknownClause(name.render_double_colon()))?;
     package
-        .project_state_clause_with_types(&observations.clause, declared, types, ctx.bounds(), ctx.builder())
+        .project_state_clause_with_types(
+            &observations.clause,
+            declared,
+            types,
+            ctx.bounds(),
+            ctx.builder(),
+        )
         .map_err(|failure| match failure {
             BareSelectionFailure::Slot(
                 fsl_package_read::SlotSelectionFailure::MissingNode(_)
@@ -1924,7 +1950,7 @@ fn evaluate_state_clause_observed(
     ctx: &mut EvalContext<'_>,
     limits: Option<super::ConsequentObservationLimits>,
 ) -> Result<ClauseEvaluation, CallFailure> {
-    let clause = state_clause(package, name, observations, types)?;
+    let clause = state_clause(package, name, observations, types, ctx)?;
     run_state_clause(package, &clause, observations, types, ctx, limits)
 }
 
@@ -1967,7 +1993,7 @@ fn run_state_clause(
         reference_origins,
         mut trail,
         receiver_path,
-    } = super::bind_clause(clause.observation(), &names, binds_result, observations)?;
+    } = super::bind_clause(clause.observation(), &names, binds_result, observations, ctx)?;
     trail.consequents = limits.map(super::ConsequentObservation::new);
     let bounds = match population::projected(clause, observations).map_err(CallFailure::Fault)? {
         Preflight::Passed(bounds) => bounds,
@@ -1982,6 +2008,7 @@ fn run_state_clause(
             .into_iter()
             .map(|location| (location, Observation::Pre))
             .collect();
+    let declarations = clock_declarations(package, ctx.bounds(), ctx.builder())?;
     let (evaluation, trail) = Machine::with_world(
         World::BytesWithTypes {
             world: &world,
@@ -1993,7 +2020,7 @@ fn run_state_clause(
         ctx,
         &[],
     )
-    .with_clock_declarations(clock_declarations(package)?)
+    .with_clock_declarations(declarations)
     .with_checked_population_bounds(Some(bounds))
     .with_reference_origins(reference_origins)
     .with_trail(trail)
@@ -2147,7 +2174,7 @@ pub(crate) fn post_targets(
     let world = package
         .world(ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
-    let clause = state_clause(package, name, observations, world.types())?;
+    let clause = state_clause(package, name, observations, world.types(), ctx)?;
     let names: Vec<String> = clause
         .parameters()
         .iter()
@@ -2156,7 +2183,8 @@ pub(crate) fn post_targets(
     let binds_result = clause.observation() == Observation::Post
         && names.len() > 1
         && observations.result.is_some();
-    let binding = super::bind_clause(clause.observation(), &names, binds_result, observations)?;
+    let binding =
+        super::bind_clause(clause.observation(), &names, binds_result, observations, ctx)?;
     let reads: BTreeMap<filament_semantic_value::location::ExpressionLocation, Observation> =
         clause
             .projection()
@@ -2165,7 +2193,7 @@ pub(crate) fn post_targets(
             .map(|location| (location, Observation::Pre))
             .collect();
     let mut frame: Vec<Option<Value>> = binding.bindings.into_iter().map(Some).collect();
-    frame.resize(clause.projection().frame_slots().max(frame.len()), None);
+    frame.resize_with(clause.projection().frame_slots().max(frame.len()), || None);
     super::post_targets::targets(
         ReaderNode::root(clause.projection()),
         binds_result,
@@ -2205,8 +2233,10 @@ impl ProjectedReward {
     pub fn of(
         package: &BarePackage<'_>,
         reward: &filament_checked::model::probabilistic::CheckedReadReward,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, BareSelectionFailure> {
-        let projection = package.project_clause_function(reward.function(), ctx.bounds(), ctx.builder())?;
+        let projection = package.project_clause_function(reward.function(), bounds, storage)?;
         let selected = projection.selected_function().ok_or_else(|| {
             fsl_package_read::SlotSelectionFailure::MalformedNode(reward.function().clone())
         })?;
@@ -2253,8 +2283,9 @@ impl super::clause_set::ClauseHost for BarePackage<'_> {
         name: &QualifiedName,
         observations: &fsl_semantics::model::observation::AdmittedObservations,
         types: &filament_semantic_value::declaration::TypeEnvironment,
+        ctx: &EvalContext<'_>,
     ) -> Result<filament_checked::model::observation::Observation, CallFailure> {
-        Ok(state_clause(self, name, observations, types)?.observation())
+        Ok(state_clause(self, name, observations, types, ctx)?.observation())
     }
 
     #[implements("FR-940-AC-78")]
@@ -2354,7 +2385,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         let mut function_evaluations = 0;
         let mut function_case_limit_reached = false;
         let evaluation = (|| {
-            let projection = function_projection(self, function)?;
+            let projection = function_projection(self, function, ctx)?;
             let selected = projection.selected_function().ok_or_else(|| {
                 CallFailure::Fault(InternalFault::new(
                     "FR-945",
@@ -2376,7 +2407,15 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
                 ctx.builder().clone(),
             )
             .map_err(CallFailure::Supplied)?;
-            super::admit_arguments(&parameters, &arguments, objects, world.types(), &mut run)?;
+            super::admit_arguments(
+                &parameters,
+                &arguments,
+                objects,
+                world.types(),
+                &mut run,
+                ctx.bounds(),
+                ctx.builder(),
+            )?;
             if options.function_case_limit == 0 {
                 function_case_limit_reached = true;
                 return Ok(Evaluation {
@@ -2425,7 +2464,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         ctx: &mut EvalContext<'_>,
         run: &mut SuppliedRun,
     ) -> Result<Evaluation, CallFailure> {
-        let projection = function_projection(self, function)?;
+        let projection = function_projection(self, function, ctx)?;
         let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
         prepared_function::call(&world, &projection, arguments, objects, ctx, run)
     }
@@ -3108,10 +3147,18 @@ pub(crate) fn evaluate_model_relation_tuple(
         .resolved_graph()
         .nodes
         .iter()
-        .find(|node| package.node_key(&node.node_id, ctx.bounds(), ctx.builder()).as_ref() == Some(relation.occurrence().node()))
-        .ok_or_else(fault)?
-        .node_id
-        .clone();
+        .find_map(|node| {
+            match package.node_key(&node.node_id, ctx.bounds(), ctx.builder()) {
+                Ok(Some(key)) if &key == relation.occurrence().node() => Some(Ok(node)),
+                Ok(_) => None,
+                Err(stop) => Some(Err(stop)),
+            }
+        });
+    let declaration = match declaration {
+        Some(Ok(node)) => node.node_id.clone(),
+        Some(Err(stop)) => return super::RelationBindHalt::Stopped(stop).settle(),
+        None => return Err(fault()),
+    };
     let claim = fsl_package_read::analysis_view::ClaimOccurrence {
         declaration,
         occurrence: filament_contract_model::CheckedOccurrence {
@@ -3119,8 +3166,18 @@ pub(crate) fn evaluate_model_relation_tuple(
             ordinal: relation.occurrence().origin().ordinal(),
         },
     };
-    let form = package.model_relation_form(&claim, ctx.bounds(), ctx.builder()).map_err(|_| fault())?;
-    let body = package.project_model_relation(&form, ctx.bounds(), ctx.builder()).map_err(|_| fault())?;
+    let form = match package.model_relation_form(&claim, ctx.bounds(), ctx.builder()) {
+        Ok(form) => form,
+        Err(fsl_package_read::model_relation_form::ModelRelationFormRefusal::Stopped(
+            stop,
+        )) => {
+            return super::RelationBindHalt::Stopped(stop).settle();
+        }
+        Err(_) => return Err(fault()),
+    };
+    let body = package
+        .project_model_relation(&form, ctx.bounds(), ctx.builder())
+        .map_err(|_| fault())?;
     if body.executions() != relation.executions()
         || body.parameters() != relation.parameters()
         || tuple.pre.len() != relation.executions().len()
@@ -3128,14 +3185,20 @@ pub(crate) fn evaluate_model_relation_tuple(
     {
         return Err(fault());
     }
-    let arguments = super::bind_model_relation_transitions(
+    let arguments = match super::bind_model_relation_transitions(
         relation.executions(),
         body.parameters(),
         tuple.transitions,
         tuple.results,
-    )?;
+        ctx,
+    ) {
+        Ok(arguments) => arguments,
+        Err(halt) => return halt.settle(),
+    };
     let current = tuple.post.first().copied().ok_or_else(fault)?;
-    let world = package.world(ctx.bounds(), ctx.builder()).map_err(|_| fault())?;
+    let world = package
+        .world(ctx.bounds(), ctx.builder())
+        .map_err(|_| fault())?;
     let observations = body
         .projection()
         .pre_read_locations()

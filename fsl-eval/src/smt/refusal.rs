@@ -369,6 +369,17 @@ pub enum SmtEncodingRefusal {
     /// settles `failed`.
     #[error("encoding broke invariant {0:?}")]
     Fault(InternalFault),
+    /// The encoding stopped under the caller's bounds: cancellation, a
+    /// value limit, a storage bound or an allocator denial, unchanged. It
+    /// is neither a refusal nor a fault.
+    #[error("the encoding stopped")]
+    Stopped(filament_exact::Stop),
+}
+
+impl From<filament_exact::Stop> for SmtEncodingRefusal {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
 /// FR-315 rows 5 to 8: the refusal of each of FR-125's instancing outcomes,
@@ -396,13 +407,6 @@ impl From<Refusal> for SmtEncodingRefusal {
 }
 
 impl SmtEncodingRefusal {
-    pub(crate) fn native_construction(stop: crate::simulation::ExpansionStop) -> Self {
-        match stop.allocation_requested {
-            Some(requested) => Self::Allocation { requested },
-            None => Self::fault("ordinary-native-reservation-never-denies"),
-        }
-    }
-
     /// A broken invariant of a well-formed request, named by `invariant`.
     pub const fn fault(invariant: &'static str) -> Self {
         Self::Fault(InternalFault::new("smt-encoding", invariant))
@@ -413,7 +417,7 @@ impl SmtEncodingRefusal {
         match self {
             Self::Refused(refusal) => Some(refusal.code()),
             Self::Allocation { .. } => Some("resource_exhausted"),
-            Self::Fault(_) => None,
+            Self::Fault(_) | Self::Stopped(_) => None,
         }
     }
 
@@ -423,7 +427,7 @@ impl SmtEncodingRefusal {
         match self {
             Self::Refused(refusal) => refusal.row(),
             Self::Allocation { .. } => 0,
-            Self::Fault(_) => 0,
+            Self::Fault(_) | Self::Stopped(_) => 0,
         }
     }
 }

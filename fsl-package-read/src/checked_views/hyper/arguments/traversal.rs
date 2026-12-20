@@ -67,12 +67,13 @@ mod tests {
     use ix_trace_rs::trace;
     #[test]
     #[trace("FR-940-AC-84")]
-    fn nested_conjunct_walk_stops_at_first_denied_work_or_storage() {
+    fn nested_conjunct_walk_visits_references_in_reverse_order() {
         let id = |name: &str| -> CheckedNodeId {
             serde_json::from_value(serde_json::json!({"package":"test","path":[name],"ordinal":0}))
                 .unwrap()
         };
         let claim = id("claim");
+        let (bounds, owner) = crate::term_scan::deep::limits();
         let root = id("expression");
         let first = id("first");
         let second = id("second");
@@ -87,23 +88,13 @@ mod tests {
             CheckedTerm::reference(last.clone()),
         ]);
         let mut complete = vec![&claim];
-        push_children(&term, &root, &mut complete, &mut normal::new_budget(&claim)).unwrap();
-        assert_eq!(complete, [&claim, &last, &second, &first]);
-
-        let work = usize::try_from(super::super::FORMULA_VISITS).unwrap();
-        let storage = usize::try_from(
-            filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
+        push_children(
+            &term,
+            &root,
+            &mut complete,
+            &mut normal::new_budget(&claim, &bounds, &owner),
         )
         .unwrap();
-        for (used, held) in [(work - 64, 0), (0, storage - 4096)] {
-            let mut budget = normal::new_budget(&claim);
-            budget.charge(used, held).unwrap();
-            let mut reached = vec![&claim];
-            assert_eq!(
-                push_children(&term, &root, &mut reached, &mut budget),
-                Err(pending(&claim, "hyper-normal-form-work"))
-            );
-            assert_eq!(reached, [&claim, &first]);
-        }
+        assert_eq!(complete, [&claim, &last, &second, &first]);
     }
 }

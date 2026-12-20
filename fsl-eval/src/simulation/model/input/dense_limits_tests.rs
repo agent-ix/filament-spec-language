@@ -20,7 +20,7 @@ pub(super) enum Stage {
 }
 
 pub(super) type Observer<'a> =
-    dyn FnMut(Stage, &StateModel, &[ModelTimeSource], Option<&NativeJoinBudget>, &Cancel) + 'a;
+    dyn FnMut(Stage, &StateModel, &[ModelTimeSource], &NativeJoinBudget) + 'a;
 
 fn fixture(run: impl FnOnce(&BarePackage<'_>, &fsl_semantics::model::intake::ModelPackageInput)) {
     fixture_models(false, false, |bare, packages, _checked| run(bare, packages));

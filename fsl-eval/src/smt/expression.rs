@@ -563,7 +563,7 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
         if let (0, NodeKind::Let { slot, .. }) = (at, open.node.kind()) {
             let slots = &mut self.reader.slots;
             if slots.len() <= *slot {
-                slots.resize(*slot + 1, None);
+                slots.resize_with(*slot + 1, || None);
             }
             let previous = slots[*slot].replace(operand.sym.clone());
             self.bound.push((*slot, previous));
@@ -861,7 +861,7 @@ mod tests {
             } => {
                 let bound = recursive(reader, node.at(*value))?;
                 if reader.slots.len() <= *slot {
-                    reader.slots.resize(*slot + 1, None);
+                    reader.slots.resize_with(*slot + 1, || None);
                 }
                 let previous = reader.slots[*slot].replace(bound.sym.clone());
                 let inner = recursive(reader, node.at(*body));

@@ -232,9 +232,11 @@ pub(crate) struct ProjectedClause {
 fn clause_body<'p>(
     projected: &'p ProjectedClause,
     operation: Option<&filament_checked::model::operation::OperationDeclaration>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<
     fsl_semantics::model::footprint::ClauseBody<'p, ReaderNode<'p>>,
-    fsl_semantics::model::footprint::FootprintRefusal,
+    fsl_semantics::model::footprint::FootprintDerivationError,
 > {
     use filament_checked::model::observation::Observation;
     use fsl_semantics::model::footprint::FootprintRefusal;
@@ -245,15 +247,12 @@ fn clause_body<'p>(
         if declaration.observation == Observation::Post {
             if let Some(result) = operation.result() {
                 binds_result = true;
-                types.push(result.clone());
+                types.push(result.checked_copy(bounds, storage)?);
             }
         }
-        types.extend(
-            operation
-                .parameters()
-                .iter()
-                .map(|(_, value_type)| value_type.clone()),
-        );
+        for (_, value_type) in operation.parameters() {
+            types.push(value_type.checked_copy(bounds, storage)?);
+        }
     }
     // The footprint reads a parameter by its slot, so the package's own
     // parameters must take their slots in declaration order, one for each
@@ -267,7 +266,8 @@ fn clause_body<'p>(
     {
         return Err(FootprintRefusal::Unresolved {
             what: "state clause parameters in slot order",
-        });
+        }
+        .into());
     }
     let parameters: Vec<(String, ValueType)> = declared
         .iter()
@@ -314,13 +314,15 @@ pub(crate) fn package_operation_footprint(
     >,
     operation: fsl_semantics::model::footprint::PackageOperation<'_>,
     select: &dyn Fn(filament_exact::NodeKey) -> bool,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<
     fsl_semantics::model::footprint::SymbolicFootprint,
-    fsl_semantics::model::footprint::FootprintRefusal,
+    fsl_semantics::model::footprint::FootprintDerivationError,
 > {
     let bodies: Vec<_> = clauses
         .iter()
-        .map(|clause| clause_body(clause, Some(operation.operation)))
+        .map(|clause| clause_body(clause, Some(operation.operation), bounds, storage))
         .collect::<Result<_, _>>()?;
     fsl_semantics::model::footprint::derive_selected_footprint_over(
         types,
@@ -329,8 +331,8 @@ pub(crate) fn package_operation_footprint(
         reference_literals,
         operation,
         select,
-        ctx.bounds(),
-        ctx.builder(),
+        bounds,
+        storage,
     )
 }
 
@@ -344,9 +346,13 @@ pub(crate) fn package_constraint_reads(
     types: &filament_semantic_value::declaration::TypeEnvironment,
     model: &fsl_semantics::model::state::StateModel,
     clause: &ProjectedClause,
-) -> Result<BodyReads, fsl_semantics::model::footprint::FootprintRefusal> {
-    let body = clause_body(clause, None)?;
-    let reads = fsl_semantics::model::footprint::derive_constraint_reads_over(types, model, &body, ctx.bounds(), ctx.builder())?;
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<BodyReads, fsl_semantics::model::footprint::FootprintDerivationError> {
+    let body = clause_body(clause, None, bounds, storage)?;
+    let reads = fsl_semantics::model::footprint::derive_constraint_reads_over(
+        types, model, &body, bounds, storage,
+    )?;
     Ok(BodyReads {
         reads,
         literals: fsl_semantics::model::footprint::reference_literals_of(body.root),
@@ -365,10 +371,14 @@ pub(crate) fn package_term_reads(
     types: &filament_semantic_value::declaration::TypeEnvironment,
     model: &fsl_semantics::model::state::StateModel,
     receivers: &[usize],
-) -> Result<BodyReads, fsl_semantics::model::footprint::FootprintRefusal> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<BodyReads, fsl_semantics::model::footprint::FootprintDerivationError> {
     let root = ReaderNode::root(projection);
     Ok(BodyReads {
-        reads: fsl_semantics::model::footprint::derive_atom_reads_over(types, model, receivers, root, ctx.bounds(), ctx.builder())?,
+        reads: fsl_semantics::model::footprint::derive_atom_reads_over(
+            types, model, receivers, root, bounds, storage,
+        )?,
         literals: fsl_semantics::model::footprint::reference_literals_of(root),
     })
 }
@@ -386,7 +396,9 @@ pub(crate) fn package_guard_reads(
     types: &filament_semantic_value::declaration::TypeEnvironment,
     model: &fsl_semantics::model::state::StateModel,
     receivers: &[usize],
-) -> Result<BodyReads, fsl_semantics::model::footprint::FootprintRefusal> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<BodyReads, fsl_semantics::model::footprint::FootprintDerivationError> {
     let root = ReaderNode::root(projection);
     Ok(BodyReads {
         reads: fsl_semantics::model::footprint::derive_guard_reads_over(
@@ -395,8 +407,8 @@ pub(crate) fn package_guard_reads(
             &[],
             receivers,
             root,
-            ctx.bounds(),
-            ctx.builder(),
+            bounds,
+            storage,
         )?,
         literals: fsl_semantics::model::footprint::reference_literals_of(root),
     })
@@ -411,10 +423,14 @@ pub(crate) fn package_node_reads(
     name: &str,
     parameters: &[(String, ValueType)],
     receivers: &[usize],
-) -> Result<BodyReads, fsl_semantics::model::footprint::FootprintRefusal> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<BodyReads, fsl_semantics::model::footprint::FootprintDerivationError> {
     let root = ReaderNode::root(projection);
     Ok(BodyReads {
-        reads: fsl_semantics::model::footprint::derive_node_reads_over(types, model, name, parameters, receivers, root, ctx.bounds(), ctx.builder())?,
+        reads: fsl_semantics::model::footprint::derive_node_reads_over(
+            types, model, name, parameters, receivers, root, bounds, storage,
+        )?,
         literals: fsl_semantics::model::footprint::reference_literals_of(root),
     })
 }
@@ -680,10 +696,14 @@ pub(crate) fn package_slot_reads(
     model: &fsl_semantics::model::state::StateModel,
     name: &str,
     parameters: &[(String, ValueType)],
-) -> Result<BodyReads, fsl_semantics::model::footprint::FootprintRefusal> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<BodyReads, fsl_semantics::model::footprint::FootprintDerivationError> {
     let root = ReaderNode::root(projection);
     Ok(BodyReads {
-        reads: fsl_semantics::model::footprint::derive_slot_reads_over(types, model, name, parameters, root, ctx.bounds(), ctx.builder())?,
+        reads: fsl_semantics::model::footprint::derive_slot_reads_over(
+            types, model, name, parameters, root, bounds, storage,
+        )?,
         literals: fsl_semantics::model::footprint::reference_literals_of(root),
     })
 }

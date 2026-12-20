@@ -19,11 +19,13 @@
 use std::collections::BTreeMap;
 
 use filament_eval::{CallAdmissionFailure, CallAdmissionLocus, CallAdmissionRecord, CallFailure};
-use filament_exact::{FieldValue, ObjectReference, Presence, Value, ValueType};
+use filament_exact::{
+    Bounds, FieldValue, ObjectReference, Presence, StorageBudget, Stop, Value, ValueType,
+};
 use filament_semantic_value::admission::{AdmissionRecord, PathStep};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::declaration::{
-    CompositeShape, EnvironmentFailure, FieldDeclaration, TypeEnvironment,
+    CompositeShape, EnvironmentError, EnvironmentFailure, FieldDeclaration, TypeEnvironment,
 };
 use filament_semantic_value::supplied_stop::{SuppliedPhase, SuppliedRun};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -48,6 +50,8 @@ pub(super) fn admit_objects(
     types: &TypeEnvironment,
     run: &mut SuppliedRun,
     position: usize,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(), CallFailure> {
     for (reference, held) in objects.objects().iter() {
         run.check_cancelled(SuppliedPhase::Admission, position)?;
@@ -63,9 +67,20 @@ pub(super) fn admit_objects(
             };
             let witnesses: Vec<&OutOfRange> =
                 objects.witnesses(types, reference, &identity).collect();
-            if !admits_slot(types, field, slot, &witnesses, objects.holds_out_of_range())
-                .map_err(entry_fault)?
-            {
+            let admitted = admits_slot(
+                types,
+                field,
+                slot,
+                &witnesses,
+                objects.holds_out_of_range(),
+                bounds,
+                storage,
+            )
+            .map_err(|failure| match failure {
+                EnvironmentError::Failure(failure) => entry_fault(&failure),
+                EnvironmentError::Stopped(stop) => super::bare::call_stop(position, stop),
+            })?;
+            if !admitted {
                 return Err(refused(reference, Some(field.name())));
             }
         }
@@ -119,17 +134,15 @@ fn refused(reference: &ObjectReference, field: Option<&str>) -> CallFailure {
     )))
 }
 
-fn entry_fault(failure: EnvironmentFailure) -> CallFailure {
-    CallFailure::Fault(InternalFault::new("S6a", fault_identifier(&failure)))
+fn entry_fault(failure: &EnvironmentFailure) -> CallFailure {
+    CallFailure::Fault(InternalFault::new("S6a", fault_identifier(failure)))
 }
 
 /// The FR-090 invariant a failed admission of a stored value reports: the
-/// package's own declarations admit a value with no limit or refusal, so
-/// only storage can fail.
+/// package's own declarations admit a value with no limit or refusal; a
+/// stop is no failure here and propagates unchanged.
 pub(super) fn fault_identifier(failure: &EnvironmentFailure) -> &'static str {
     match failure {
-        EnvironmentFailure::Allocation(_) => "object-field-admission-allocation-denied",
-        EnvironmentFailure::Capacity(_) => "object-field-admission-capacity-overflow",
         EnvironmentFailure::Limit(_) | EnvironmentFailure::Refused(_) => {
             "object-field-admission-contract-broken"
         }
@@ -146,11 +159,22 @@ pub(super) fn admits_slot(
     slot: &FieldValue,
     witnesses: &[&OutOfRange],
     widened: bool,
-) -> Result<bool, EnvironmentFailure> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, EnvironmentError> {
     match slot {
         FieldValue::Present(value) => {
             let root = presence_steps(field.presence());
-            admits(types, field.value_type(), value, root, witnesses, widened)
+            admits(
+                types,
+                field.value_type(),
+                value,
+                root,
+                witnesses,
+                widened,
+                bounds,
+                storage,
+            )
         }
         FieldValue::Absent | FieldValue::Null => {
             Ok(field.presence() == Presence::Optional && witnesses.is_empty())
@@ -190,6 +214,10 @@ fn presence_steps(presence: Presence) -> Vec<PathStep> {
 /// to `Integer` in the type the value carries. Such a carried type is
 /// admitted for its declared one; each integer is still checked at its
 /// declared range.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the walk takes the slot, its witnesses and the caller's bounds and storage"
+)]
 fn admits(
     types: &TypeEnvironment,
     declared: &ValueType,
@@ -197,10 +225,18 @@ fn admits(
     root: Vec<PathStep>,
     witnesses: &[&OutOfRange],
     widened: bool,
-) -> Result<bool, EnvironmentFailure> {
-    let carries = |actual: &ValueType, declared: &ValueType| {
-        types.same_type(actual, declared, ctx.bounds())
-            || (widened && types.same_type(actual, &widen_integer_ranges(declared), ctx.bounds()))
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, EnvironmentError> {
+    let carries = |actual: &ValueType, declared: &ValueType| -> Result<bool, Stop> {
+        if types.same_type(actual, declared, bounds)? {
+            return Ok(true);
+        }
+        if !widened {
+            return Ok(false);
+        }
+        let declared = widen_integer_ranges(declared, bounds, storage)?;
+        types.same_type(actual, &declared, bounds)
     };
     let targets: Vec<Vec<PathStep>> = witnesses
         .iter()
@@ -229,7 +265,7 @@ fn admits(
     while let Some((declared, value, path)) = pending.pop() {
         match (declared, value) {
             (ValueType::Int(range), Value::Integer(held)) => {
-                if range.contains(held) {
+                if crate::value::interval_contains(range, held, bounds)? {
                     continue;
                 }
                 let Some(path) = &path else {
@@ -237,7 +273,7 @@ fn admits(
                 };
                 let mut witnessed = false;
                 for ((witness, target), named) in witnesses.iter().zip(&targets).zip(&mut named) {
-                    if target == path && witness.observed == *held {
+                    if target == path && *witness.observed == *held {
                         *named = true;
                         witnessed = true;
                     }
@@ -247,7 +283,7 @@ fn admits(
                 }
             }
             (ValueType::Option(payload), Value::Option(option)) => {
-                if !carries(option.payload_type(), payload) {
+                if !carries(option.payload_type(), payload)? {
                     return Ok(false);
                 }
                 if let Some(present) = option.payload() {
@@ -258,7 +294,7 @@ fn admits(
                 let actual = held.collection_type();
                 if actual.kind() != collection.kind()
                     || actual.bound() != collection.bound()
-                    || !carries(actual.element(), collection.element())
+                    || !carries(actual.element(), collection.element())?
                 {
                     return Ok(false);
                 }
@@ -271,11 +307,11 @@ fn admits(
                 }
             }
             (ValueType::Composite(key), Value::Composite(record)) => {
-                let own = record.declaration().clone();
-                if !types.composite_conforms(own.clone(), key.clone()) {
+                let own = record.declaration();
+                if !types.composite_conforms(own, key, bounds, storage)? {
                     return Ok(false);
                 }
-                let Some(declaration) = types.composite(own) else {
+                let Some(declaration) = types.composite(own, bounds, storage)? else {
                     return Ok(false);
                 };
                 match declaration.shape() {
@@ -321,11 +357,11 @@ fn admits(
                 // Membership checks the member and each payload position's
                 // declared type; a record in the payload is then admitted
                 // member by member like any other.
-                if !types.admits(declared, value, ctx.bounds(), ctx.builder())? {
+                if !types.admits(declared, value, bounds, storage)? {
                     return Ok(false);
                 }
                 let Some((_, member)) =
-                    types.union_member(union.declaration().clone(), union.variant().clone())
+                    types.union_member(union.declaration(), union.variant(), bounds)?
                 else {
                     return Ok(false);
                 };
@@ -334,7 +370,7 @@ fn admits(
                 }
             }
             _ => {
-                if !types.admits(declared, value, ctx.bounds(), ctx.builder())? {
+                if !types.admits(declared, value, bounds, storage)? {
                     return Ok(false);
                 }
             }
@@ -346,7 +382,11 @@ fn admits(
 /// `value_type` with every `Int[lo, hi]` it is, or holds as the payload of an
 /// option or the element of a collection or map at any depth, widened to
 /// `Integer`: the type FR-106 check 6.5's widened environment gives it.
-fn widen_integer_ranges(value_type: &ValueType) -> ValueType {
+fn widen_integer_ranges(
+    value_type: &ValueType,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ValueType, Stop> {
     // The option, collection and map layers above the innermost type,
     // outermost first; they are rebuilt around the widened type inside out.
     let mut layers: Vec<Layer<'_>> = Vec::new();
@@ -359,22 +399,32 @@ fn widen_integer_ranges(value_type: &ValueType) -> ValueType {
                 (Layer::Collection(collection), collection.element())
             }
             ValueType::Map(map) => (Layer::Map(map), map.values()),
-            other => break other.clone(),
+            other => break other.checked_copy(bounds, storage)?,
         };
         layers.push(layer);
         value_type = inner;
     };
     while let Some(layer) = layers.pop() {
         widened = match layer {
-            Layer::Option => ValueType::option(widened, ctx.bounds(), ctx.builder()),
-            Layer::Collection(collection) => ValueType::collection(filament_exact::CollectionType::new(collection.kind(), widened, collection.bound()), ctx.bounds(), ctx.builder()),
-            Layer::Map(map) => ValueType::Map(std::sync::Arc::new(
-                filament_exact::MapType::new(map.key().clone(), widened, map.bound())
-                    .expect("a built map key is a leaf"),
-            )),
+            Layer::Option => ValueType::option(widened, bounds, storage)?,
+            Layer::Collection(collection) => ValueType::collection(
+                filament_exact::CollectionType::new(collection.kind(), widened, collection.bound()),
+                bounds,
+                storage,
+            )?,
+            Layer::Map(map) => ValueType::map(
+                filament_exact::MapType::new(
+                    map.key().checked_copy(bounds, storage)?,
+                    widened,
+                    map.bound(),
+                )
+                .expect("a built map key is a leaf"),
+                bounds,
+                storage,
+            )?,
         };
     }
-    widened
+    Ok(widened)
 }
 
 /// One option, collection or map layer [`widen_integer_ranges`] rebuilds.

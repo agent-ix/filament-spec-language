@@ -41,7 +41,7 @@ struct EqualityRows {
 }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 test_support_api! {
 fn admitted_equality(
     emission: &Emission,
@@ -55,7 +55,7 @@ fn admitted_equality(
     // them against this package's admitted decision before returning it.
     let rows = equality_rows(emission, budget)?;
     admitted_equality_from(emission, &rows, package, application, occurrence, budget)
-        .map_err(|error| fsl_package_base::NativeJoinFailure::Equality(error))
+        .map_err(fsl_package_base::NativeJoinFailure::Equality)
 }
 }
 

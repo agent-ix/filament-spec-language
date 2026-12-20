@@ -189,9 +189,9 @@ fn predicate_policy_requires_the_graph_of_the_held_package() {
         assert_eq!(unrelated.keys(), context.keys.keys());
         for keys in [&crossed, &unrelated] {
             for error in [
-                bare.probability_claim_policy(&claim, context.roots, keys, &mut **preparation)
+                bare.probability_claim_policy(&claim, context.roots, keys, &mut preparation)
                     .unwrap_err(),
-                bare.probability_claim_form(&claim, context.roots, keys, &mut **preparation)
+                bare.probability_claim_form(&claim, context.roots, keys, &mut preparation)
                     .unwrap_err(),
             ] {
                 let ProbabilityReadFailure::Form(BareClauseRefusal::Selection(
@@ -204,7 +204,7 @@ fn predicate_policy_requires_the_graph_of_the_held_package() {
             }
         }
         let Err(ProbabilityReadFailure::Policy(policy)) =
-            bare.probability_claim_policy(&claim, context.roots, context.keys, &mut **preparation)
+            bare.probability_claim_policy(&claim, context.roots, context.keys, &mut preparation)
         else {
             panic!("the genuine graph reaches clock policy");
         };
@@ -427,7 +427,7 @@ fn the_decoder_requires_its_joined_witness_while_policy_needs_no_witness() {
         ));
         let mut preparation = context.preparation.borrow_mut();
         let ProbabilityReadFailure::Policy(policy) = without
-            .probability_claim_form(&claim, context.roots, context.keys, &mut **preparation)
+            .probability_claim_form(&claim, context.roots, context.keys, &mut preparation)
             .unwrap_err()
         else {
             panic!("public policy precedes the unrelated missing witness")

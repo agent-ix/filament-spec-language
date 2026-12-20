@@ -1112,7 +1112,7 @@ mod tests {
             &stored,
             Provenance::member(observation.clone(), object.clone(), "holder".to_owned()),
         );
-        machine.note_field(holder, 0, &items);
+        machine.note_field(holder, 0, &items).unwrap();
         let path = |steps: Vec<ValuePathStep>| RuntimeValuePath {
             observation: observation.clone(),
             subject: ValuePathSubject::Object(object.clone()),
