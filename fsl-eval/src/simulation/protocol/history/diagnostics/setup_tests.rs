@@ -278,7 +278,7 @@ fn point_column_preserves_late_child_denial_before_its_parent_slot() {
                 super::super::source_tests::LIMITS,
                 &Cancel::new(),
             );
-            let mut producers = Producers::new(&owner);
+            let producers = Producers::new(&owner);
             let points = super::prepare_source_points(source.checked(), &[], &owner, &producers)
                 .unwrap_or_else(|_| panic!("actual native point preparation"));
             let prepared_bytes = owner.usage().retained_bytes;
@@ -314,7 +314,7 @@ fn point_column_preserves_late_child_denial_before_its_parent_slot() {
                 super::super::source_tests::LIMITS,
                 &Cancel::new(),
             );
-            let mut producers = Producers::new(&owner);
+            let producers = Producers::new(&owner);
             let points = super::prepare_source_points(source.checked(), &[], &owner, &producers)
                 .unwrap_or_else(|_| panic!("same actual point setup fits measured prefix"));
             assert_eq!(owner.usage().retained_bytes, prepared_bytes);

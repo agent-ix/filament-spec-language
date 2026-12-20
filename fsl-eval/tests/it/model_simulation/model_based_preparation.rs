@@ -134,15 +134,17 @@ fn prepare_under(
     request: &ModelBasedTestRequest<'_>,
     bounds: &Bounds,
     storage: &StorageBudget,
-) -> Result<(), ModelBasedTestError> {
-    input.prepare_model_based_target(request, bounds, storage)
+) -> Result<(), Box<ModelBasedTestError>> {
+    input
+        .prepare_model_based_target(request, bounds, storage)
+        .map_err(Box::new)
 }
 
 /// Prepare `request` under the generous test route.
 fn prepare(
     input: &PackageModelInput<'_>,
     request: &ModelBasedTestRequest<'_>,
-) -> Result<(), ModelBasedTestError> {
+) -> Result<(), Box<ModelBasedTestError>> {
     prepare_under(
         input,
         request,
@@ -243,7 +245,7 @@ fn a_generous_temporal_preparation_cannot_authorize_an_insufficient_position_bou
     let low = request(&world, &initial, 0);
     let cold = with_input(&world, |input, _| {
         let limit = classification_limit(
-            prepare(&input, &low)
+            *prepare(&input, &low)
                 .expect_err("zero positions cannot classify the actual subject root"),
         );
         assert_unprepared(&input, &low);
@@ -252,7 +254,7 @@ fn a_generous_temporal_preparation_cannot_authorize_an_insufficient_position_bou
     with_input(&world, |input, _| {
         prepare(&input, &high).expect("the high bound prepares the actual claim");
         let warm = classification_limit(
-            prepare(&input, &low)
+            *prepare(&input, &low)
                 .expect_err("the high success cannot replace low-bound classification"),
         );
         assert_eq!(
@@ -276,7 +278,7 @@ fn a_prepared_cache_hit_observes_the_callers_cancellation() {
     with_input(&world, |input, _| {
         prepare(&input, &request).expect("the target prepares before cancellation");
         let stop = kernel_stop(
-            prepare_under(
+            *prepare_under(
                 &input,
                 &request,
                 &route::cancelled(CancelCause::Deadline),
@@ -376,7 +378,7 @@ fn identical_reference_binding_preserves_preparation_but_ledger_or_policy_rebind
                 IdentityLimits::default()
             };
             let input = input.with_reference_budget(replacement, policy);
-            let failure = prepare(&input, &request)
+            let failure = *prepare(&input, &request)
                 .expect_err("a different ledger or identity policy cannot inherit preparation");
             let ModelBasedTestError::RequestRefused(refusal) = failure else {
                 panic!("rebinding is the specified package-binding refusal: {failure:?}");

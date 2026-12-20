@@ -422,7 +422,10 @@ fn the_model_check_input_retains_source_object_declarations_and_effects() {
         assert_eq!(population.name.as_ref(), "os");
         assert!(!population.symmetric);
         let consumer = input.input();
-        assert_eq!(consumer.model_selections, [table.selection.clone()]);
+        assert_eq!(
+            consumer.model_selections,
+            std::slice::from_ref(&table.selection)
+        );
         let steps = consumer.operations.declared_by(identity.clone());
         assert_eq!(
             steps.len(),

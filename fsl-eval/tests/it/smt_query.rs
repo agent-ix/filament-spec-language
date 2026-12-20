@@ -2456,16 +2456,6 @@ fn a_later_result_fails_only_where_the_earlier_ones_are_rejected() {
     assert!(step[1].starts_with("(and (or "), "{}", step[1]);
 }
 
-fn invariant_of(result: Result<String, SmtEncodingRefusal>) -> &'static str {
-    match result {
-        Err(SmtEncodingRefusal::Fault(fault)) => {
-            assert_eq!(fault.stage(), "smt-encoding");
-            fault.invariant()
-        }
-        other => panic!("expected a fault, got {other:?}"),
-    }
-}
-
 /// FR-315-AC-31 (the violation order): the violation of `always[0,3]` is
 /// `h<p>` and then the negation of the atom, as two disjuncts, at positions
 /// 0 to 3 and at no position past 3. S3 proves no range for AC-31's

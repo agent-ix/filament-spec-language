@@ -147,7 +147,7 @@ impl RouteCopy for fsl_eval::value::SuppliedValue {
     fn route_copy(&self) -> Self {
         match self {
             Self::Value(value) => Self::Value(value.route_copy()),
-            Self::Unavailable(code) => Self::Unavailable(code.clone()),
+            Self::Unavailable(code) => Self::Unavailable(*code),
         }
     }
 }

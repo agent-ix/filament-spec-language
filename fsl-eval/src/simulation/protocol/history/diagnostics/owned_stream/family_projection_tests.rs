@@ -34,7 +34,7 @@ pub(super) fn native_family(
     diagnostics: &LoadBufferingDiagnostics<'_>,
 ) -> Production<usize> {
     use super::super::super::source_tests::SESSION;
-    let mut producers = diagnostics.producers.borrow_mut();
+    let producers = diagnostics.producers.borrow_mut();
     let function = source
         .checker_record()
         .function_identity("refers")

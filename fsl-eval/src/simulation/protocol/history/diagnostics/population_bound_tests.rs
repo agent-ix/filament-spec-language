@@ -137,7 +137,7 @@ invariant SkipWalk using v on M::ConfigVersion at current {
         with_bare(source, &models, |bare, world, _| {
             let kit = super::super::test_kit::kit();
             let owner = DiagnosticBudget::new(100_000_000, LIMITS, &Cancel::new());
-            let mut producers = Producers::new(&owner);
+            let producers = Producers::new(&owner);
             let source_points = prepare_source_points(source.checked(), &[], &owner, &producers)
                 .unwrap_or_else(|_| panic!("prepare original source points"));
             let source_result = evaluate_state_clause_frame_with_points_diagnostic(

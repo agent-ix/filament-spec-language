@@ -55,7 +55,7 @@ fn run(
     if cancelled {
         owner.cancel(CancelCause::Requested);
     }
-    let mut producers = Producers::new(&owner);
+    let producers = Producers::new(&owner);
     let function = world
         .package
         .checker_record()

@@ -399,16 +399,14 @@ impl Orders {
             )
             .unwrap_or_else(|refusal| panic!("r.{role} checks: {refusal:?}"));
         let mut ctx = route::root(bounds);
-        let evaluation = self
-            .package
+        self.package
             .evaluate(
                 &checked,
                 vec![Value::Reference(receiver.clone())],
                 objects,
                 &mut ctx,
             )
-            .expect("the evaluation does not fault");
-        evaluation
+            .expect("the evaluation does not fault")
     }
 
     fn set_of_pumps(&self, bounds: (u64, u64), kind: CollectionKind, pumps: &[&str]) -> String {
