@@ -51,7 +51,6 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, VecDeque};
 
 use filament_checked::model::task::ClockOp;
-use filament_exact::Rational;
 use fsl_engine_kernel::model_check::refinement_kernel::{
     step::{check_initial, check_step},
     subject::{open_systems, RefinementSystems},
@@ -78,9 +77,11 @@ use fsl_semantics::model::observation::DocumentRef;
 use fsl_semantics::model::state::ModelState;
 
 use super::certificate::Proof;
-use super::concretise::{concretise, Stage, Target};
+use super::concretise::{Stage, Target};
 use super::divergence::{Escape, EscapeWitness};
+use crate::numbers::not_positive;
 use super::search::{
+    copy_constraint,
     not_simulated, widen, Halt, Inserted, Judged, Run, Searched, ZoneArrival, ZoneCheckLimit,
     ZoneCheckLimits, ZoneCheckRefusal, ZoneStop, ZoneUndecided,
 };
@@ -335,10 +336,8 @@ fn check_refinement_with_time_source<'a, S>(
 }
 
 /// A state-key error as the run's halt: a kernel stop stays a stop.
-fn key_halt<'r>(
-    run: &'r Run<'_, '_, '_, '_>,
-) -> impl Fn(fsl_eval::simulation::StateKeyError) -> Halt + 'r {
-    move |error| match error {
+fn key_halt(run: &Run<'_, '_, '_, '_>, error: fsl_eval::simulation::StateKeyError) -> Halt {
+    match error {
         fsl_eval::simulation::StateKeyError::Stopped(stop) => run.stopped(stop),
         _ => Halt::from(ZoneCheckRefusal::Fault("position-key")),
     }
@@ -528,12 +527,12 @@ impl Product<'_, '_> {
                 let pre_state = self
                     .abstract_system
                     .state_key_of(pre_state, &run.ctx())
-                    .map_err(key_halt(run))?
+                    .map_err(|error| key_halt(run, error))?
                     .0;
                 let post_state = self
                     .abstract_system
                     .state_key_of(post_state, &run.ctx())
-                    .map_err(key_halt(run))?
+                    .map_err(|error| key_halt(run, error))?
                     .0;
                 if pre_state != post_state {
                     return Err(ZoneCheckRefusal::Fault("candidate-stutter-state-preserved").into());
@@ -553,7 +552,7 @@ impl Product<'_, '_> {
         let concrete = run.timed.system();
         let initial = run
             .timed
-            .initial()
+            .initial(&run.ctx())
             .map_err(|stop| Halt::from(ZoneCheckRefusal::NativeConstruction(stop)))?;
         let scale = run.scale.clone();
         let mut queue = VecDeque::new();
@@ -573,6 +572,7 @@ impl Product<'_, '_> {
                 self.abstract_system,
                 index,
                 discrete.state(),
+                &mut run.ctx(),
             );
             let judged = self.judge(verdict, run)?;
             let candidate_blocks = match &judged {
@@ -859,6 +859,7 @@ impl Product<'_, '_> {
                         transition: Some(&fsl_replay_base::certificate::simulation::vocabulary::ConcreteTransition::Model(step.transition().clone())),
                         post: step.post(),
                     },
+                    &mut run.ctx(),
                 );
                 let edge = match self.judge(result.verdict, run)? {
                     Judgement::Passes(next, taken) => Edge::Passes(next, taken),
@@ -944,7 +945,7 @@ impl Product<'_, '_> {
                         continue;
                     }
                 }
-                Some(Edge::Fails(failed)) => {
+                Some(Edge::Fails(_)) => {
                     // ADR-026 TV-1 and TS-4: the failing step refutes only
                     // when the behaviour can go on from it, time diverging:
                     // its post-state, the successor's zone, has a valuation
@@ -967,7 +968,11 @@ impl Product<'_, '_> {
                         )?;
                         continue;
                     }
-                    let failed = (**failed).clone();
+                    // The failure ends the run here, so the judged edge is taken.
+                    let Some(Edge::Fails(failed)) = judged.remove(&successor.step) else {
+                        return Err(ZoneCheckRefusal::Fault("refinement-edge").into());
+                    };
+                    let failed = *failed;
                     let counterexample = self.counterexample(
                         run,
                         CounterexampleContext {
@@ -1038,12 +1043,13 @@ impl Product<'_, '_> {
         let state = timed
             .system()
             .pre_state(candidate.clone(), timed.system().declared_anchor());
-        let mut constraints = run.timed(timed.invariants(&state))?;
-        constraints.sort();
-        Ok(auxiliary_constraints(
+        let mut constraints = run.timed(timed.invariants(&state, &mut run.ctx()))?;
+        sort_constraints(run, &mut constraints)?;
+        auxiliary_constraints(
+            run,
             run.timed.places().len() + block * timed.places().len(),
             &constraints,
-        ))
+        )
     }
 
     /// A point in `zone` at which every alive candidate's mapped abstract
@@ -1072,7 +1078,7 @@ impl Product<'_, '_> {
             let invariants = Self::candidate_invariants_at(run, timed, block, candidate)?;
             let mut next = Vec::new();
             for region in &regions {
-                for branch in negation_branches(&invariants) {
+                for branch in negation_branches(run, &invariants)? {
                     let mut piece = region.clone();
                     run.constrain(&mut piece, &branch)?;
                     if !piece.is_empty() {
@@ -1101,11 +1107,12 @@ impl Product<'_, '_> {
         let Some(timed) = run.auxiliary_timed else {
             return Ok(q);
         };
-        let position = self
-            .positions
-            .get(q)
-            .ok_or(ZoneCheckRefusal::Fault("auxiliary-position"))?
-            .clone();
+        let position = run.kernel(
+            self.positions
+                .get(q)
+                .ok_or(ZoneCheckRefusal::Fault("auxiliary-position"))?
+                .copy_within(run.bounds, &run.builder),
+        )?;
         let mut alive = Vec::with_capacity(position.abstract_states.len());
         let mut alive_ordinals = Vec::new();
         for (ordinal, candidate) in position.abstract_states.iter().enumerate() {
@@ -1138,7 +1145,7 @@ impl Product<'_, '_> {
                 physical_clock_block_count(&position),
             ),
         )?;
-        let mut pruned = position;
+        let mut pruned = run.kernel(position.copy_within(run.bounds, &run.builder))?;
         pruned.abstract_states = alive;
         pruned.candidate_clock_blocks = layout;
         self.intern(pruned, run)
@@ -1166,7 +1173,7 @@ impl Product<'_, '_> {
         let mut inside = zone.clone();
         run.constrain(&mut inside, constraints)?;
         let mut outside = Vec::new();
-        for branch in negation_branches(constraints) {
+        for branch in negation_branches(run, constraints)? {
             let mut piece = zone.clone();
             run.constrain(&mut piece, &branch)?;
             if !piece.is_empty() {
@@ -1207,19 +1214,19 @@ impl Product<'_, '_> {
                 if !inside.is_empty() {
                     let mut alive = piece.alive.clone();
                     alive.push(index);
-                    let mut cut = piece.cut.clone();
-                    cut.extend(own.iter().cloned());
+                    let mut cut = run.copy_constraints(&piece.cut)?;
+                    cut.extend(run.copy_constraints(own)?);
                     next.push(PatternPiece {
                         zone: inside,
                         alive,
                         cut,
                     });
                 }
-                for branch in negation_branches(own) {
+                for branch in negation_branches(run, own)? {
                     let mut outside = piece.zone.clone();
                     run.constrain(&mut outside, &branch)?;
                     if !outside.is_empty() {
-                        let mut cut = piece.cut.clone();
+                        let mut cut = run.copy_constraints(&piece.cut)?;
                         cut.extend(branch);
                         next.push(PatternPiece {
                             zone: outside,
@@ -1271,7 +1278,7 @@ impl Product<'_, '_> {
             let key = self
                 .abstract_system
                 .state_key_of(candidate, &run.ctx())
-                .map_err(key_halt(run))?
+                .map_err(|error| key_halt(run, error))?
                 .0;
             let state = timed
                 .system()
@@ -1301,7 +1308,7 @@ impl Product<'_, '_> {
                         let post_key = self
                             .abstract_system
                             .state_key_of(step.post().state(), &run.ctx())
-                            .map_err(key_halt(run))?
+                            .map_err(|error| key_halt(run, error))?
                             .0;
                         let mut post_candidate = 0;
                         for (index, candidate) in
@@ -1310,7 +1317,7 @@ impl Product<'_, '_> {
                             let key = self
                                 .abstract_system
                                 .state_key_of(candidate, &run.ctx())
-                                .map_err(key_halt(run))?
+                                .map_err(|error| key_halt(run, error))?
                                 .0;
                             if key == post_key {
                                 post_candidate = index;
@@ -1402,11 +1409,12 @@ impl Product<'_, '_> {
         };
         let concrete_clocks = run.timed.places().len();
         let abstract_clocks = timed.places().len();
-        let post = self
-            .positions
-            .get(target)
-            .ok_or(ZoneCheckRefusal::Fault("auxiliary-position"))?
-            .clone();
+        let post = run.kernel(
+            self.positions
+                .get(target)
+                .ok_or(ZoneCheckRefusal::Fault("auxiliary-position"))?
+                .copy_within(run.bounds, &run.builder),
+        )?;
         let rows = match self.rows(run, timed, source, target, taken)? {
             None => Vec::new(),
             Some(None) => return Ok((Vec::new(), vec![(zone, "mapped-operation".to_owned())])),
@@ -1426,12 +1434,14 @@ impl Product<'_, '_> {
                     Some(
                         step.parts()
                             .iter()
-                            .map(|part| auxiliary_constraints(offset, part))
-                            .collect::<Vec<_>>(),
+                            .map(|part| auxiliary_constraints(run, offset, part))
+                            .collect::<Result<Vec<_>, Halt>>()?,
                     )
                 }
             };
-            if let Some((members, _)) = groups.iter_mut().find(|(_, existing)| existing == &covers)
+            if let Some((members, _)) = groups
+                .iter_mut()
+                .find(|(_, existing)| same_covers(existing, &covers))
             {
                 members.push(ordinal);
             } else {
@@ -1528,33 +1538,33 @@ impl Product<'_, '_> {
             for (block, row) in ordered_holding.iter().enumerate() {
                 let Some(step) = &row.step else { continue };
                 let offset = run.timed.places().len() + block * timed.places().len();
-                let period = timed.tick_of(step.operation());
-                if period > Rational::from_integer(filament_exact::Integer::zero()) {
-                    let amount = run.scaled(&period);
+                let period = timed
+                    .tick_of(step.operation())
+                    .filter(|period| !not_positive(period));
+                if let Some(period) = period {
+                    let amount = run.scaled(period)?;
                     let clocks: Vec<_> = (0..timed.places().len())
                         .map(|place| offset + place + 1)
                         .collect();
                     zone.translate_clocks(&clocks, &amount)?;
-                    all_advances.extend(
-                        (0..timed.places().len()).map(|place| (offset + place, period.clone())),
-                    );
+                    for place in 0..timed.places().len() {
+                        all_advances.push((offset + place, run.kernel(run.num().copy(period))?));
+                    }
                 }
                 all_carries.extend(
                     step.carries()
                         .iter()
                         .map(|(to, from)| (offset + to, offset + from)),
                 );
-                all_resets.extend(
-                    step.resets()
-                        .iter()
-                        .map(|(place, value)| (offset + place, value.clone())),
-                );
+                for (place, value) in step.resets() {
+                    all_resets.push((offset + place, run.kernel(run.num().copy(value))?));
+                }
             }
             if !all_carries.is_empty() || !all_resets.is_empty() || !all_advances.is_empty() {
                 transform = Some(super::concretise::ClockTransform {
                     carries: all_carries.clone(),
-                    resets: all_resets.clone(),
-                    advances: all_advances.clone(),
+                    resets: run.kernel(run.num().copy_indexed(&all_resets))?,
+                    advances: run.kernel(run.num().copy_indexed(&all_advances))?,
                 });
                 zone.assign_clocks(
                     &all_carries
@@ -1563,8 +1573,8 @@ impl Product<'_, '_> {
                         .collect::<Vec<_>>(),
                     &all_resets
                         .iter()
-                        .map(|(place, value)| (place + 1, run.scaled(value)))
-                        .collect::<Vec<_>>(),
+                        .map(|(place, value)| Ok((place + 1, run.scaled(value)?)))
+                        .collect::<Result<Vec<_>, Halt>>()?,
                 )?;
             }
             // The post candidates of the holding rows.
@@ -1582,7 +1592,7 @@ impl Product<'_, '_> {
                 let key = self
                     .abstract_system
                     .state_key_of(candidate, &run.ctx())
-                    .map_err(key_halt(run))?
+                    .map_err(|error| key_halt(run, error))?
                     .0;
                 candidates.push(candidate.clone());
                 candidate_keys.push(key);
@@ -1670,7 +1680,7 @@ impl Product<'_, '_> {
                         ),
                     )?;
                 }
-                let mut position = post.clone();
+                let mut position = run.kernel(post.copy_within(run.bounds, &run.builder))?;
                 position.abstract_states = unique_states;
                 position.candidate_clock_blocks = (0..position.abstract_states.len()).collect();
                 let kept = match taken {
@@ -1717,7 +1727,7 @@ impl Product<'_, '_> {
                 pieces.push(StepPiece {
                     zone,
                     target: leads,
-                    transform: transform.clone(),
+                    transform: run.kernel(copy_transform(&run.num(), &transform))?,
                     candidate_stutters,
                     taken: kept,
                 });
@@ -1749,11 +1759,12 @@ impl Product<'_, '_> {
             return Ok(None);
         }
         let q = run.nodes[node].q;
-        let position = self
-            .positions
-            .get(q)
-            .ok_or(ZoneCheckRefusal::Fault("auxiliary-position"))?
-            .clone();
+        let position = run.kernel(
+            self.positions
+                .get(q)
+                .ok_or(ZoneCheckRefusal::Fault("auxiliary-position"))?
+                .copy_within(run.bounds, &run.builder),
+        )?;
         let count = position.abstract_states.len();
         if count == 0 {
             return Ok(None);
@@ -1765,7 +1776,7 @@ impl Product<'_, '_> {
                 .ok_or(ZoneCheckRefusal::Fault("candidate-clock-layout"))?;
             invariants.push(Self::candidate_invariants_at(run, timed, block, candidate)?);
         }
-        let concrete = run.timed(run.timed.invariants(&state))?;
+        let concrete = run.timed(run.timed.invariants(&state, &mut run.ctx()))?;
         let mut base = run.nodes[node].zone.clone();
         run.up_zone(&mut base)?;
         run.constrain(&mut base, &concrete)?;
@@ -1852,7 +1863,7 @@ impl Product<'_, '_> {
                 )?;
                 continue;
             }
-            let mut survivors = position.clone();
+            let mut survivors = run.kernel(position.copy_within(run.bounds, &run.builder))?;
             survivors.abstract_states = piece
                 .alive
                 .iter()
@@ -1922,7 +1933,9 @@ impl Product<'_, '_> {
             .map(|edge| self.taken[edge].clone())
             .collect();
         let concrete = run.timed.system();
-        let encodes = |_| Halt::from(ZoneCheckRefusal::Fault("position-key"));
+        let encodes = |_: fsl_foundation::diagnostic::EncodingRefusal| {
+            Halt::from(ZoneCheckRefusal::Fault("position-key"))
+        };
         let mut positions = Vec::with_capacity(reserved);
         for position in &self.positions {
             let abstract_states: Vec<fsl_eval::simulation::StateKey> = position
@@ -1934,7 +1947,7 @@ impl Product<'_, '_> {
                         .map(|(bytes, _)| {
                             fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
                         })
-                        .map_err(encodes)
+                        .map_err(|error| key_halt(run, error))
                 })
                 .collect::<Result<_, _>>()?;
             let candidate_blocks = run.auxiliary_timed.map(|_| {
@@ -1949,7 +1962,7 @@ impl Product<'_, '_> {
                 concrete: fsl_eval::simulation::StateKey::from_canonical_bytes(
                     concrete
                         .state_key_of(&position.concrete, &run.ctx())
-                        .map_err(encodes)?
+                        .map_err(|error| key_halt(run, error))?
                         .0,
                 ),
                 history: position.history.key(concrete).map_err(encodes)?,
@@ -2034,15 +2047,17 @@ impl Product<'_, '_> {
         run: &Run<'_, '_, '_, '_>,
     ) -> Result<usize, Halt> {
         let concrete = run.timed.system();
-        let encodes = |_| Halt::from(ZoneCheckRefusal::Fault("position-key"));
-        let (state, _) = concrete.state_key_of(&position.concrete, &run.ctx()).map_err(encodes)?;
+        let encodes = |_: fsl_foundation::diagnostic::EncodingRefusal| {
+            Halt::from(ZoneCheckRefusal::Fault("position-key"))
+        };
+        let (state, _) = concrete.state_key_of(&position.concrete, &run.ctx()).map_err(|error| key_halt(run, error))?;
         let history = position.history.key(concrete).map_err(encodes)?;
         let mut candidates = Vec::with_capacity(position.abstract_states.len());
         for candidate in &position.abstract_states {
             candidates.push(
                 self.abstract_system
                     .state_key_of(candidate, &run.ctx())
-                    .map_err(encodes)?
+                    .map_err(|error| key_halt(run, error))?
                     .0,
             );
         }
@@ -2086,21 +2101,22 @@ impl Product<'_, '_> {
             // A death edge is a silent stage held to the survivors' invariants
             // and the dying candidate's failing one.
             if let Some(Some(cut)) = self.death_cuts.get(*edge) {
-                stage.invariants.extend(cut.iter().cloned());
+                let cut = run.copy_constraints(cut)?;
+                stage.invariants.extend(cut);
                 stage.silent = true;
             }
             let Some(Some(transform)) = self.auxiliary_transforms.get(*edge) else {
                 continue;
             };
             stage.auxiliary_carries.clone_from(&transform.carries);
-            stage.auxiliary_resets.clone_from(&transform.resets);
-            stage.auxiliary_advances.clone_from(&transform.advances);
+            stage.auxiliary_resets = run.kernel(run.num().copy_indexed(&transform.resets))?;
+            stage.auxiliary_advances = run.kernel(run.num().copy_indexed(&transform.advances))?;
         }
         let state: &ModelSimState = &lifted.state;
         stages.push(Stage {
-            invariants: run.timed(run.timed.invariants(state))?,
+            invariants: run.timed(run.timed.invariants(state, &mut run.ctx()))?,
             elapses: run.elapses(state)?,
-            target: run.timed(run.timed.invariants(step.post()))?,
+            target: run.timed(run.timed.invariants(step.post(), &mut run.ctx()))?,
             step: Some((step.clone(), part)),
             position: Vec::new(),
             position_resets: Vec::new(),
@@ -2124,21 +2140,19 @@ impl Product<'_, '_> {
                 .max()
                 .unwrap_or(0),
         );
-        let within = targets.into_iter().find_map(|zone| {
-            concretise(
-                run.timed,
-                clocks,
-                &stages,
-                &Target::Within(zone),
-                &run.scale,
-            )
-            .ok()
-        });
+        let mut within = None;
+        for zone in targets {
+            if let Some(concrete) = run.concrete(clocks, &stages, &Target::Within(zone), &run.scale)? {
+                within = Some(concrete);
+                break;
+            }
+        }
         let concrete = match within {
             Some(concrete) => concrete,
             None => {
-                let concrete = concretise(run.timed, clocks, &stages, &Target::Any, &run.scale)
-                    .map_err(|_| ZoneCheckRefusal::Fault("concretisation"))?;
+                let concrete = run
+                    .concrete(clocks, &stages, &Target::Any, &run.scale)?
+                    .ok_or(ZoneCheckRefusal::Fault("concretisation"))?;
                 // FR-241 names no cause for a finite path with no divergent
                 // concretisation; `LassoNotConcretized` is reused, as for a
                 // claim (spec gap STD-493).
@@ -2153,17 +2167,93 @@ impl Product<'_, '_> {
 }
 
 /// Move auxiliary-place constraints after the concrete model's places.
-fn auxiliary_constraints(offset: usize, constraints: &[PlaceConstraint]) -> Vec<PlaceConstraint> {
-    constraints
-        .iter()
-        .map(|constraint| {
-            PlaceConstraint::new(
-                offset + constraint.place(),
-                constraint.op(),
-                constraint.bound().clone(),
-            )
+pub(super) fn auxiliary_constraints(
+    run: &Run<'_, '_, '_, '_>,
+    offset: usize,
+    constraints: &[PlaceConstraint],
+) -> Result<Vec<PlaceConstraint>, Halt> {
+    let num = run.num();
+    run.kernel(
+        constraints
+            .iter()
+            .map(|constraint| copy_constraint(&num, offset + constraint.place(), constraint))
+            .collect(),
+    )
+}
+
+/// Order `constraints` by place, comparison and bound.
+fn sort_constraints(
+    run: &Run<'_, '_, '_, '_>,
+    constraints: &mut Vec<PlaceConstraint>,
+) -> Result<(), Halt> {
+    let num = run.num();
+    let rank = |op: ClockOp| match op {
+        ClockOp::Less => 0,
+        ClockOp::LessOrEqual => 1,
+        ClockOp::Equal => 2,
+        ClockOp::GreaterOrEqual => 3,
+        ClockOp::Greater => 4,
+    };
+    let mut sorted: Vec<PlaceConstraint> = Vec::with_capacity(constraints.len());
+    for constraint in constraints.drain(..) {
+        let mut at = sorted.len();
+        while at > 0 {
+            let held = &sorted[at - 1];
+            let order = held
+                .place()
+                .cmp(&constraint.place())
+                .then(rank(held.op()).cmp(&rank(constraint.op())));
+            let order = match order {
+                std::cmp::Ordering::Equal => run.kernel(num.order(held.bound(), constraint.bound()))?,
+                other => other,
+            };
+            if order == std::cmp::Ordering::Greater {
+                at -= 1;
+            } else {
+                break;
+            }
+        }
+        sorted.insert(at, constraint);
+    }
+    *constraints = sorted;
+    Ok(())
+}
+
+/// A copy of a clock transform under `num`.
+pub(super) fn copy_transform(
+    num: &crate::numbers::Numbers<'_>,
+    transform: &Option<super::concretise::ClockTransform>,
+) -> Result<Option<super::concretise::ClockTransform>, filament_exact::Stop> {
+    transform
+        .as_ref()
+        .map(|transform| {
+            Ok(super::concretise::ClockTransform {
+                carries: transform.carries.clone(),
+                resets: num.copy_indexed(&transform.resets)?,
+                advances: num.copy_indexed(&transform.advances)?,
+            })
         })
-        .collect()
+        .transpose()
+}
+
+/// Whether two cover lists hold the same constraints.
+fn same_covers(
+    left: &Option<Vec<Vec<PlaceConstraint>>>,
+    right: &Option<Vec<Vec<PlaceConstraint>>>,
+) -> bool {
+    match (left, right) {
+        (None, None) => true,
+        (Some(left), Some(right)) => {
+            left.len() == right.len()
+                && left.iter().zip(right).all(|(a, b)| {
+                    a.len() == b.len()
+                        && a.iter().zip(b).all(|(p, q)| {
+                            p.place() == q.place() && p.op() == q.op() && p.bound() == q.bound()
+                        })
+                })
+        }
+        _ => false,
+    }
 }
 
 /// Number of trailing clocks after concrete and per-candidate blocks.
@@ -2308,20 +2398,24 @@ struct CounterexampleContext<'a> {
 
 /// The convex branches whose union negates the conjunction `constraints`:
 /// the first `k` constraints hold and the `k`-th fails.
-fn negation_branches(constraints: &[PlaceConstraint]) -> Vec<Vec<PlaceConstraint>> {
+fn negation_branches(
+    run: &Run<'_, '_, '_, '_>,
+    constraints: &[PlaceConstraint],
+) -> Result<Vec<Vec<PlaceConstraint>>, Halt> {
+    let num = run.num();
     let mut branches = Vec::new();
     for (index, constraint) in constraints.iter().enumerate() {
         for op in negations(constraint.op()) {
-            let mut branch = constraints[..index].to_vec();
+            let mut branch = run.copy_constraints(&constraints[..index])?;
             branch.push(PlaceConstraint::new(
                 constraint.place(),
                 op,
-                constraint.bound().clone(),
+                run.kernel(num.copy(constraint.bound()))?,
             ));
             branches.push(branch);
         }
     }
-    branches
+    Ok(branches)
 }
 
 /// The convex branches that negate one atomic clock comparison.

@@ -1971,7 +1971,7 @@ impl Run<'_, '_, '_, '_> {
     /// The concretisation of `stages` over `places` clocks into `target`, or
     /// `None` when the path has none; a kernel stop is a halt, never an
     /// absent path.
-    fn concrete(
+    pub(super) fn concrete(
         &self,
         places: usize,
         stages: &[Stage],
