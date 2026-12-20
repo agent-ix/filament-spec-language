@@ -193,7 +193,7 @@ fn witness_call(function: &str, values: &[WitnessValue]) -> ReplayRequestWire {
             format!(
                 "{}={}",
                 fsl_replay_base::test_support::pn(&parameter(&compiled, function, index)),
-                value.to_value_text().expect("the value encodes")
+                super::bounded_witness_text(&value)
             )
         })
         .collect();

@@ -16,15 +16,17 @@ use filament_semantic_value::declaration::{
 use fsl_package::CheckedPackage;
 use ix_trace_rs::trace;
 
-use super::{default_run, refused_parameter, WitnessValue, UNLIMITED};
+use super::{default_run, refused_parameter, WitnessValue};
 use crate::execute::argument::convert_arguments;
 use fsl_replay_base::witness::{WitnessField, WitnessSlot};
 
 fn key(label: &str) -> NodeKey {
-    NodeKey::new(
-        "fixture",
+    NodeKey::construct(
+        "fixture".to_owned(),
         vec![filament_exact::PathSegment::Text(label.to_owned())],
         0,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("a fixture node")
 }
@@ -45,7 +47,7 @@ fn record(label: &str, fields: &[&str], supertypes: &[&str]) -> CompositeDeclara
 
 /// `Money <- TaxedMoney <- GiftTaxedMoney` and the unrelated `Fee`.
 fn package() -> CheckedPackage {
-    let types = TypeEnvironment::new(
+    let types = TypeEnvironment::bounded(
         [
             record("Money", &["amount_minor"], &[]),
             record("TaxedMoney", &["amount_minor", "tax_minor"], &["Money"]),
@@ -57,6 +59,9 @@ fn package() -> CheckedPackage {
             record("Fee", &["fee_minor"], &[]),
         ],
         [],
+        filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+        &fsl_replay_base::test_support::fixture_bounds(),
+        &fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the records admit");
     let mut declarations = fsl_semantics::check::PackageDeclarations::new(
@@ -114,7 +119,6 @@ fn converted(value: WitnessValue, declared: ValueType) -> Result<Value, usize> {
         &package(),
         &[declared],
         &[value],
-        &UNLIMITED,
         &mut default_run(),
         &crate::execute::argument::ReferenceModel::unselected(),
     ) {
@@ -181,10 +185,11 @@ fn a_record_that_does_not_conform_refuses_wrong_value_kind() {
 #[trace("FR-359-AC-9", "TC-1002")]
 #[test]
 fn a_child_record_is_admitted_as_a_payload_and_as_an_element() {
-    let money = composite("Money");
+    let bounds = fsl_replay_base::test_support::fixture_bounds();
+    let storage = fsl_replay_base::test_support::fixture_storage();
     let option = converted(
         WitnessValue::Option(Some(Box::new(taxed()))),
-        ValueType::option(money.clone()),
+        ValueType::option(composite("Money"), &bounds, &storage).unwrap(),
     )
     .expect("a TaxedMoney in an Option<Money>");
     let Value::Option(option) = &option else {
@@ -196,7 +201,7 @@ fn a_child_record_is_admitted_as_a_payload_and_as_an_element() {
     );
     assert!(converted(
         WitnessValue::Option(Some(Box::new(witness("Fee", &[("fee_minor", 1)])))),
-        ValueType::option(money.clone()),
+        ValueType::option(composite("Money"), &bounds, &storage).unwrap(),
     )
     .is_err());
     for kind in [
@@ -205,11 +210,18 @@ fn a_child_record_is_admitted_as_a_payload_and_as_an_element() {
         CollectionKind::Bag,
         CollectionKind::OrderedSet,
     ] {
-        let declared = ValueType::collection(CollectionType::new(
-            kind,
-            money.clone(),
-            Some(CardinalityBound::new(0, 4).unwrap()),
-        ));
+        let declared = || {
+            ValueType::collection(
+                CollectionType::new(
+                    kind,
+                    composite("Money"),
+                    Some(CardinalityBound::new(0, 4).unwrap()),
+                ),
+                &bounds,
+                &storage,
+            )
+            .unwrap()
+        };
         let elements = vec![taxed(), plain()];
         let value = match kind {
             CollectionKind::Sequence => WitnessValue::Sequence(elements),
@@ -217,7 +229,7 @@ fn a_child_record_is_admitted_as_a_payload_and_as_an_element() {
             CollectionKind::Bag => WitnessValue::Bag(elements),
             CollectionKind::OrderedSet => WitnessValue::OrderedSet(elements),
         };
-        let formed = converted(value, declared.clone()).unwrap_or_else(|_| panic!("{kind:?}"));
+        let formed = converted(value, declared()).unwrap_or_else(|_| panic!("{kind:?}"));
         let Value::Collection(collection) = &formed else {
             panic!("a collection");
         };
@@ -242,7 +254,7 @@ fn a_child_record_is_admitted_as_a_payload_and_as_an_element() {
                     WitnessValue::OrderedSet(vec![witness("Fee", &[("fee_minor", 1)])])
                 }
             },
-            declared,
+            declared(),
         );
         assert!(bad.is_err(), "{kind:?}: an unrelated record is refused");
     }

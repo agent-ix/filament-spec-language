@@ -102,8 +102,8 @@ fn union_values_round_trip_through_their_witness_spelling() {
         let declared = fixture::union_type(name);
         let kernel = convert(&declared, &witness, &UNLIMITED).expect("a member of its union");
         assert!(equal(&kernel, &expected), "{witness:?}");
-        let text = witness.to_value_text().expect("a union has a value text");
-        let again = WitnessValue::from_value_text(&text).expect("the text reads back");
+        let text = super::bounded_witness_text(&witness);
+        let again = super::parse_test_witness_value(&text).expect("the text reads back");
         assert_eq!(again, witness);
         let kernel_again = convert(&declared, &again, &UNLIMITED).expect("converts again");
         assert!(equal(&kernel_again, &expected));

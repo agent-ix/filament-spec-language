@@ -4,7 +4,6 @@ use crate::request_fixture::wire;
 use fsl_replay_certificate_check::request::decoder::{decode, to_wire};
 use fsl_replay_base::request::ReplayRequestRefusal;
 use fsl_replay_base::target::{ReplayTarget, ReplayTargetMembers, RequestTargetWire};
-use filament_exact::Identifier;
 use fsl_foundation::QualifiedName;
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::trace;
@@ -15,7 +14,9 @@ use ix_trace_rs::trace;
 #[trace("FSpec-TC-1484", "FSpec-FR-323-AC-36", "FSpec-FR-323-AC-37")]
 #[test]
 fn a_function_target_round_trips_its_owner() {
-    let function = QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap();
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    let function = QualifiedName::parse("f", &bounds, exec.storage().budget()).unwrap();
     let owner = LibraryName::new("test/units".to_owned()).unwrap();
     let key = fsl_replay_base::target::test_key();
     let mut owned = wire(1);
@@ -26,7 +27,8 @@ fn a_function_target_round_trips_its_owner() {
     assert_eq!(target.function_owner(), Some(&owner));
     assert_eq!(target.as_function(), Some(&function));
     let again = decode(
-        to_wire(&request).expect("external request target converts"),
+        to_wire(&request, &bounds, exec.storage().budget())
+            .expect("external request target converts"),
         fsl_replay_base::bounds::ReplayLimits::default(),
     )
     .unwrap();

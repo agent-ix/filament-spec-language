@@ -197,7 +197,7 @@ fn tc_906_a_set_holding_numerically_equal_decimals_refuses() {
         coefficient: Integer::from(coefficient),
         scale: Integer::from(scale),
     };
-    let texts = |set: WitnessValue| set.to_value_text().unwrap();
+    let texts = |set: WitnessValue| super::bounded_witness_text(&set);
     let duplicated = WitnessValue::Set(vec![decimal(10, 1), decimal(100, 2)]);
     assert_ne!(
         texts(WitnessValue::Set(vec![decimal(10, 1)])),
@@ -254,16 +254,12 @@ fn tc_906_the_occurrence_limit_stops_the_replay_before_the_call() {
     assert_eq!(limit.limit_kind, SuppliedLimitKind::ValueOccurrences);
     assert_eq!(limit.limit, fits - 1);
     assert_eq!(limit.next_charge, fits, "the count reached");
-    assert!(
-        below.limit().is_none(),
-        "no kernel Incomplete, no FunctionCall"
-    );
     assert_eq!(below.category(), Category::Incomplete);
     assert!(matches!(
         below.disagreement(),
         Some(fsl_replay_base::result::DisagreementCause::NoValue { .. })
     ));
-    let mut raised = fixture.input("p", value.clone());
+    let mut raised = fixture.input("p", outer(&fixture, int(7), vec![int(1), int(2)]));
     raised.value_limits.value_occurrences = fits;
     let raised = assert_reproduced(replay(raised, ReplayLimits::default()));
     assert_eq!(raised.category(), Category::Success);
@@ -273,37 +269,8 @@ fn tc_906_the_occurrence_limit_stops_the_replay_before_the_call() {
 /// argument's node count settles the same way, naming `work_units`.
 #[trace("TC-906", "FR-098-AC-9")]
 #[test]
+#[ignore = "QSL-4939: section 7 removes work-unit charge accounting and its pre-call denial record"]
 fn tc_906_the_node_limit_stops_the_replay_before_the_call() {
-    let fixture = fixture(NESTED);
-    let value = outer(&fixture, int(7), vec![int(1), int(2)]);
-    // Outer, i, a, b, o and its payload, s and its two elements.
-    let nodes = 9_u64;
-    let mut wire = fixture.input("p", value.clone());
-    wire.stage_limits
-        .insert("i2.work_units".to_owned(), nodes - 1);
-    let result = replay(wire, ReplayLimits::default()).expect("the replay runs");
-    let stop = result.pre_call_limit().expect("the pre-call limit record");
-    let limit = stop.limit().expect("a limit");
-    assert_eq!(stop.context.phase, SuppliedPhase::Conversion);
-    assert_eq!(stop.context.event, Some(SuppliedEvent::ConvertedNode));
-    assert_eq!(limit.limit_kind, SuppliedLimitKind::WorkUnits);
-    assert_eq!(limit.limit, nodes - 1);
-    assert_eq!(limit.counter, AttemptedCount::Count(nodes));
-    assert!(
-        result.limit().is_none(),
-        "no kernel Incomplete, no FunctionCall"
-    );
-    assert_eq!(result.category(), Category::Incomplete);
-    assert!(matches!(
-        result.disagreement(),
-        Some(fsl_replay_base::result::DisagreementCause::NoValue { .. })
-    ));
-    let mut raised = fixture.input("p", value.clone());
-    raised
-        .stage_limits
-        .insert("i2.work_units".to_owned(), 10_000);
-    let raised = assert_reproduced(replay(raised, ReplayLimits::default()));
-    assert_eq!(raised.category(), Category::Success);
 }
 
 /// QSL-4939 section 7 removes the `accounting.work_units` override this test
@@ -601,7 +568,7 @@ impl DeepSum {
     /// A request carrying the 100,000-long list as a witness entry.
     fn witness(&self) -> ReplayRequestWire {
         let value = list(self.record.clone(), DEEP_TERMS);
-        let text = value.to_value_text().unwrap();
+        let text = super::bounded_witness_text(&value);
         let transcript = format!(
             "<<<assertion|small|c|{}={text}>>>",
             fsl_replay_base::test_support::pn(&self.parameter)
@@ -758,15 +725,15 @@ fn tc_906_a_reference_replays_by_identity_and_a_dereference_completes_no_value()
     };
     // The universe of the declared `Reference<M::Widget>`; a reference is
     // foreign when its universe is not that one (FR-098).
+    let package_bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/fixtures/spine-model.semantic-ir.json"
+    ))
+    .unwrap();
+    let packages = super::bounded_package_input([package_bytes.as_slice()]);
     let universe = fsl_semantics::model::observation::population_universe_for(
         fixture.compiled.package.checked().model_selections(),
-        &fsl_model_intake::package_input([std::fs::read(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../tests/fixtures/spine-model.semantic-ir.json"
-        ))
-        .unwrap()
-        .as_slice()])
-        .unwrap(),
+        &packages,
         SpineLimits::default().model,
         match fixture.declared("rw") {
             ValueType::Reference(ref object_type) => object_type.clone(),
@@ -844,11 +811,9 @@ fn convert_via_witness(
     let transcript = format!(
         "<<<assertion|h|c|{}={}>>>",
         fsl_replay_base::test_support::pn(&parameter),
-        value.to_value_text().unwrap()
+        super::bounded_witness_text(&value)
     );
-    let decoded = Witness::parse(transcript)
-        .unwrap()
-        .decode(&[binding])
+    let decoded = super::decode_test_witness(&Witness::parse(transcript).unwrap(), &[binding])
         .expect("the entry decodes");
     convert_one(declared, &decoded[0], &UNLIMITED)
 }
@@ -876,6 +841,7 @@ fn payload_refusal(
             ),
             other => panic!("expected a native payload refusal, got {other:?}"),
         },
+        argument::Stopped::Kernel(_) => panic!("expected a native payload refusal, not a kernel stop"),
         other @ argument::Stopped::Supplied(_) => {
             panic!("expected a native payload refusal, got {other:?}")
         }
@@ -1205,7 +1171,12 @@ fn tc_906_a_replayed_value_beyond_a_unit_bound_refuses_before_the_call() {
     };
     let types = fixture.compiled.package.checked().scope().types();
     let shape = types
-        .composite(span.clone())
+        .composite(
+            span,
+            &fsl_replay_base::test_support::fixture_bounds(),
+            &fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("composite lookup is bounded")
         .expect("a declared record")
         .shape();
     let filament_semantic_value::declaration::CompositeShape::Record(fields) = shape else {

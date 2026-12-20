@@ -309,7 +309,11 @@ impl Unit {
         );
         wire.declared_domains = domains;
         let decoded = fsl_replay_certificate_check::request::decoder::decode(wire, ReplayLimits::default()).unwrap();
-        let wire = fsl_replay_certificate_check::request::decoder::to_wire(&decoded)
+        let wire = fsl_replay_certificate_check::request::decoder::to_wire(
+            &decoded,
+            &fsl_replay_base::test_support::fixture_bounds(),
+            &fsl_replay_base::test_support::fixture_storage(),
+        )
             .expect("decoded request round-trips to its wire form");
         let limits = request_limits(
             decoded.stage_limits(),
@@ -1265,15 +1269,22 @@ fn tc_907_an_unbounded_collection_is_covered_only_by_a_declared_cardinality() {
     use filament_exact::{CollectionKind, CollectionType, IntegerInterval, ValueType};
 
     let unit = unit();
-    let element =
-        ValueType::Int(IntegerInterval::new(Integer::from(0_i64), Integer::from(9_i64)).unwrap());
     for kind in [
         CollectionKind::Sequence,
         CollectionKind::Set,
         CollectionKind::Bag,
         CollectionKind::OrderedSet,
     ] {
-        let unbounded = ValueType::collection(CollectionType::new(kind, element.clone(), None));
+        let unbounded = ValueType::collection(
+            CollectionType::new(
+                kind,
+                ValueType::Int(IntegerInterval::new(Integer::from(0_i64), Integer::from(9_i64)).unwrap()),
+                None,
+            ),
+            &fsl_replay_base::test_support::fixture_bounds(),
+            &fsl_replay_base::test_support::fixture_storage(),
+        )
+        .unwrap();
         let parameter = fsl_replay_base::test_support::fixture_node(5);
         let package = unit.compiled.checked.package();
         let positions = || derive(&[(parameter.clone(), &unbounded)], package, 1_000).unwrap();
@@ -1402,7 +1413,7 @@ fn tc_907_a_preimage_the_encoder_refuses_never_yields_an_identity() {
     ));
     site.occurrence = OccurrenceKey::new(
         claim.node.clone(),
-        filament_exact::Origin::new(filament_exact::Role::new("expression"), 1_u64 << 60),
+        super::test_origin("expression", 1_u64 << 60),
     );
     assert!(matches!(
         identity_tie(&zero, &compiled, &site, &claim),
@@ -1500,7 +1511,7 @@ fn tc_907_each_occurrence_of_a_shared_node_settles_under_its_own_identity() {
     // An occurrence the node has in no body, and one it has in another
     // function.
     let mut absent = at(1);
-    absent.occurrence = filament_exact::Origin::new(filament_exact::Role::new("expression"), 99);
+    absent.occurrence = super::test_origin("expression", 99);
     let mut elsewhere = at(1);
     elsewhere.occurrence = unit.occurrence_n("f", 0);
     for claim in [absent, elsewhere] {
