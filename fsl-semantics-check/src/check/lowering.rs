@@ -10233,6 +10233,20 @@ fn walked_operands(
     }
 }
 
+/// An owned key equal to the one `view` borrows, built under the caller's
+/// bounds and live storage owner.
+///
+/// # Errors
+///
+/// The [`Stop`](filament_exact::Stop) of a copy.
+pub fn owned_node_key(
+    view: filament_exact::NodeKeyView<'_>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<NodeKey, filament_exact::Stop> {
+    owned_key(view, super::exact_ops::Exact::new(bounds, storage))
+}
+
 /// An owned key equal to the one `view` borrows, admitted under `exact`'s
 /// bounds.
 fn owned_key(
