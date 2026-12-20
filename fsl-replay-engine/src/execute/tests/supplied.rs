@@ -490,7 +490,7 @@ fn the_node_and_occurrence_limits_are_conversion_phase_pre_call_records() {
         "the successful per-argument prefix"
     );
     let limit = stop.limit().expect("a limit");
-    assert_eq!(limit.limit_kind, SuppliedLimitKind::WorkUnits);
+    assert_eq!(limit.limit_kind, SuppliedLimitKind::NumericMagnitudeBits);
     assert_eq!(limit.limit, nodes - 1);
     assert_eq!(limit.next_charge, 1);
     assert_eq!(limit.counter, AttemptedCount::Count(nodes));
