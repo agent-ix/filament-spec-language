@@ -2,9 +2,9 @@
 //! Compare a paid capture with its original projection and caller budget.
 
 use super::super::{admission::ProjectionStop, source_tests, values::ValueConstructionStop};
-use super::{assert_same_product, attempt, with_bare, Attempt, LIMITS};
+use super::{assert_same_product, attempt, with_bare, Attempt};
 use filament_eval::FamilyOutcome;
-use filament_exact::{CancelCause, Integer, LimitKind, Meter, Outcome, Value};
+use filament_exact::{CancelCause, Outcome, Value};
 use fsl_foundation::budget::BudgetStop;
 use fsl_package::{BareWorld, ProtocolSlotDescriptor, ReaderProtocolProjection};
 use ix_trace_rs::trace;
@@ -24,12 +24,14 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
 }"#;
 
 fn boolean(world: &BareWorld, projection: &ReaderProtocolProjection) -> bool {
-    let evaluation = crate::value::evaluate_bare_expression(
-        world,
-        projection,
-        vec![None; projection.frame_slots()],
-        &mut Meter::new(LIMITS),
-    )
+    let evaluation = crate::simulation::test_route::with_ctx(|ctx| {
+        crate::value::evaluate_bare_expression(
+            world,
+            projection,
+            vec![None; projection.frame_slots()],
+            ctx,
+        )
+    })
     .expect("evaluate the closed capture");
     match evaluation.outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(value))) => value,
@@ -50,7 +52,7 @@ fn denial(paid: &Attempt) -> &BudgetStop {
 
 #[trace("FR-226-AC-13", "FR-940-AC-86")]
 #[test]
-fn paid_text_equality_retains_the_first_denial_and_cancellation() {
+fn paid_text_equality_retains_the_byte_denial_and_cancellation() {
     let models = fsl_model_intake::package_input([include_bytes!(
         "../../../../../../examples/config-version/model.semantic-ir.json"
     )
@@ -75,19 +77,17 @@ fn paid_text_equality_retains_the_first_denial_and_cancellation() {
                     .project_protocol_slot(&slot)
                     .expect("ordinary projection");
                 assert_eq!(boolean(world, &ordinary), expected);
-                let run =
-                    |bytes, work, cancel| attempt(bare, world, &descriptor, bytes, work, cancel);
-                let full = run(100_000_000, 1_000_000_000, None);
+                let run = |bytes, cancel| attempt(bare, world, &descriptor, bytes, cancel);
+                let full = run(100_000_000, None);
                 assert_same_product(&full, &slot, &ordinary);
                 let bytes = full.usage.retained_bytes;
-                let work = full.usage.work_units;
-                assert!(bytes > 0 && work > 0);
-                let exact = run(bytes, work, None);
+                assert!(bytes > 0);
+                let exact = run(bytes, None);
                 assert_same_product(&exact, &slot, &ordinary);
                 assert_eq!(exact.usage, full.usage);
                 assert_eq!(boolean(world, &exact.product.unwrap().1), expected);
 
-                let short = run(bytes - 1, work, None);
+                let short = run(bytes - 1, None);
                 let BudgetStop::Limit(limit) = denial(&short) else {
                     panic!("byte denial")
                 };
@@ -97,21 +97,12 @@ fn paid_text_equality_retains_the_first_denial_and_cancellation() {
                 );
                 assert_eq!(limit.configured_bound(), bytes - 1);
                 assert_eq!(limit.actual(), u128::from(bytes));
-                let short = run(bytes, work - 1, None);
-                let BudgetStop::Accounting(limit) = denial(&short) else {
-                    panic!("work denial")
-                };
-                assert_eq!(limit.limit_kind, LimitKind::WorkUnits);
-                assert_eq!(limit.limit, work - 1);
-                assert_eq!(limit.consumed, short.usage.work_units);
-                assert_eq!(limit.next_charge, Integer::from(work - limit.consumed));
                 for cause in [CancelCause::Requested, CancelCause::Deadline] {
-                    let cancelled = run(bytes, work, Some(cause));
+                    let cancelled = run(bytes, Some(cause));
                     assert!(
                         matches!(denial(&cancelled), BudgetStop::Cancelled(actual) if *actual == cause)
                     );
                     assert_eq!(cancelled.usage.retained_bytes, 0);
-                    assert_eq!(cancelled.usage.work_units, 0);
                 }
             }
         });

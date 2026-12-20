@@ -188,6 +188,7 @@ mod tests {
     use fsl_foundation::diagnostic::LimitExceeded;
     use ix_trace_rs::trace;
 
+    use super::super::super::producer::Producers;
     use super::super::super::source_tests::LIMITS;
     use super::*;
 
@@ -212,12 +213,6 @@ mod tests {
                 ValuePathStep, ValuePathSubject,
             },
         };
-        let mut owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 256,
-                output_bytes: 4096,
-            },
-        );
         let cause = UnavailableObservation::new(3)
             .attach_value_path(
                 RuntimeValuePath {
@@ -235,7 +230,8 @@ mod tests {
                     steps: vec![ValuePathStep::Member("items".into())],
                 },
                 3,
-                &mut |request| owner.admit_value_funding(request),
+                &filament_exact::Bounds::new(LIMITS, Cancel::new()),
+                &filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 4096),
             )
             .unwrap();
         DiagnosticEvaluation::FamilyIncomplete {
@@ -249,23 +245,18 @@ mod tests {
     #[test]
     fn incomplete_projection_preserves_original_on_each_request_owner_denial() {
         let request = Cancel::new();
-        let _counting = request.count_charges();
         let owner = DiagnosticBudget::new(1_000_000, LIMITS, &request);
         let mut producers = Producers::new(&owner);
         assert!(project(incomplete(), &mut producers).is_ok());
         let measured = owner.usage();
-        assert!(measured.retained_bytes > 0 && measured.work_units > 0);
-        for (storage, work) in [
-            (0, measured.work_units),
-            (measured.retained_bytes - 1, measured.work_units),
-            (measured.retained_bytes, 0),
-            (measured.retained_bytes, measured.work_units - 1),
-            (measured.retained_bytes, measured.work_units),
-            (measured.retained_bytes + 1, measured.work_units + 1),
+        assert!(measured.retained_bytes > 0);
+        for storage in [
+            0,
+            measured.retained_bytes - 1,
+            measured.retained_bytes,
+            measured.retained_bytes + 1,
         ] {
-            let mut limits = LIMITS;
-            limits.work_units = work;
-            let owner = DiagnosticBudget::new(storage, limits, &request);
+            let owner = DiagnosticBudget::new(storage, LIMITS, &request);
             let mut producers = Producers::new(&owner);
             let original = incomplete();
             let DiagnosticEvaluation::FamilyIncomplete {
@@ -282,7 +273,7 @@ mod tests {
             let location = location.clone();
             assert!(locus.is_none());
             match project(original, &mut producers) {
-                Ok(_) => assert!(storage >= measured.retained_bytes && work >= measured.work_units),
+                Ok(_) => assert!(storage >= measured.retained_bytes),
                 Err((
                     DiagnosticEvaluation::FamilyIncomplete {
                         cause,
@@ -291,7 +282,7 @@ mod tests {
                     },
                     error,
                 )) => {
-                    assert!(storage < measured.retained_bytes || work < measured.work_units);
+                    assert!(storage < measured.retained_bytes);
                     assert!(matches!(error, FamilyProjectionError::Owner(_)));
                     assert_eq!(
                         (&*cause
@@ -310,14 +301,13 @@ mod tests {
                 Err(_) => panic!("projection replaced the original semantic family"),
             }
         }
-        assert_eq!(request.charges(), 0);
+        assert_eq!(request.tripped(), None);
     }
 
     #[trace("FR-226-AC-13", "FSpec-FR-331-AC-80")]
     #[test]
     fn actual_original_fsl_family_uses_same_request_owner_at_exact_projection_bounds() {
         let request = Cancel::new();
-        let _counting = request.count_charges();
         let owner = DiagnosticBudget::new(1_000_000, LIMITS, &request);
         let mut producers = Producers::new(&owner);
         let output = project(original(), &mut producers).unwrap_or_else(|_| {
@@ -339,8 +329,7 @@ mod tests {
         assert_eq!(fields.get("bound"), Some("7"));
         assert_eq!(fields.get("actual"), Some("18446744073709551632"));
         let measured = owner.usage();
-        assert!(measured.retained_bytes > 0 && measured.work_units > 0);
-        assert_eq!(request.charges(), 0);
+        assert!(measured.retained_bytes > 0);
         for storage in [
             measured.retained_bytes - 1,
             measured.retained_bytes,
@@ -362,30 +351,6 @@ mod tests {
                 assert_eq!(cause.catalog_code().cause(), "input-bytes-exceeded");
             } else if storage < measured.retained_bytes {
                 panic!("original family and original owner denial must both survive");
-            }
-        }
-        for work in [
-            0,
-            measured.work_units - 1,
-            measured.work_units,
-            measured.work_units + 1,
-        ] {
-            let mut limits = LIMITS;
-            limits.work_units = work;
-            let owner = DiagnosticBudget::new(measured.retained_bytes, limits, &request);
-            let mut producers = Producers::new(&owner);
-            let result = project(original(), &mut producers);
-            assert_eq!(result.is_ok(), work >= measured.work_units);
-            if work < measured.work_units {
-                assert!(matches!(
-                    result,
-                    Err((
-                        DiagnosticEvaluation::FamilyRefused { .. },
-                        FamilyProjectionError::Owner(ProjectionStop::Owned(
-                            BudgetStop::Accounting(_)
-                        ))
-                    ))
-                ));
             }
         }
     }
@@ -412,7 +377,6 @@ mod tests {
             ))
         ));
         assert_eq!(owner.usage().retained_bytes, 0);
-        assert_eq!(owner.usage().work_units, 0);
     }
 
     #[derive(Debug)]

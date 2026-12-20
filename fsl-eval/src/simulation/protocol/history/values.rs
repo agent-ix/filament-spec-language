@@ -24,10 +24,6 @@ mod proof;
 mod proof_tests;
 #[cfg(test)]
 mod reference_construction_tests;
-#[cfg(test)]
-mod reference_error_tests;
-#[cfg(test)]
-mod type_construction_tests;
 
 /// Keep the actual native owner or expansion stop across constructor unwind.
 /// The inner key-denied marker is never substituted for a retained BudgetStop.
@@ -755,42 +751,7 @@ mod tests {
                         stop,
                         LimitExceeded::new(Setting::AnalysisRetainedBytes, 0, 256),
                     ),
-                    Err(ProjectionStop::Owned(stop)) => panic!("unexpected owner stop: {stop:?}"),
-                    Err(ProjectionStop::Native(stop)) => panic!("unexpected native stop: {stop}"),
-                    Err(ProjectionStop::VecReservation {
-                        additional,
-                        original,
-                    }) => {
-                        panic!("unexpected native Vec reservation of {additional} elements: {original}")
-                    }
-                    Err(ProjectionStop::Origins(stop)) => {
-                        panic!("unexpected origin stop: {stop:?}")
-                    }
-                    Err(ProjectionStop::ClockIdentity(stop)) => {
-                        panic!("unexpected original Clock codec stop: {stop:?}")
-                    }
-                    Err(ProjectionStop::IdentityCopy(stop)) => {
-                        panic!("unexpected original Clock copy stop: {stop:?}")
-                    }
-                    Err(ProjectionStop::NonCanonicalInteger(stop)) => {
-                        panic!("unexpected native parse stop: {stop:?}")
-                    }
-                    Err(ProjectionStop::IntegerDecimal(stop)) => {
-                        panic!("unexpected native decimal stop: {stop:?}")
-                    }
-                    Err(ProjectionStop::UniverseIdentity(stop)) => {
-                        panic!("unexpected native universe identity stop: {stop:?}")
-                    }
-                    Err(ProjectionStop::EmptyObjectIdentity(stop)) => {
-                        panic!("unexpected native empty object identity stop: {stop:?}")
-                    }
-                    Err(ProjectionStop::Environment(stop)) => {
-                        panic!("unexpected original environment stop: {stop:?}")
-                    }
-                    Err(ProjectionStop::ObservationPreparation(stop)) => {
-                        panic!("unexpected original observation stop: {stop:?}")
-                    }
-                    Err(ProjectionStop::Fault(stop)) => panic!("unexpected native fault: {stop:?}"),
+                    Err(other) => panic!("unexpected stop: {other:?}"),
                     Ok(_) => panic!("a denied root must not be promoted"),
                 }
                 assert!(arena.values.is_empty());

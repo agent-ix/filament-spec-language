@@ -68,9 +68,6 @@ mod footprint_tests;
 mod observation_closure_tests;
 
 #[cfg(test)]
-mod effective_copy_work_tests;
-
-#[cfg(test)]
 mod first_initial_tests;
 
 #[cfg(test)]

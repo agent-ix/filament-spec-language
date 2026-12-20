@@ -3,7 +3,7 @@
 //! These controls qualify prepared products, not warning-history completion.
 
 use filament_eval::SessionLimits;
-use filament_exact::{Cancel, CancelCause, Meter, ScalarLimits, Value};
+use filament_exact::{Cancel, CancelCause, Value, ValueLimits};
 use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticUsage};
 use fsl_package::{
     BarePackage, BareProtocolPreparationError, BareSlot, BareSupply, BareWorld,
@@ -21,7 +21,7 @@ const SESSION: SessionLimits = SessionLimits {
     live_occurrences: 4096,
     held: 0,
 };
-const LIMITS: ScalarLimits = ScalarLimits {
+const LIMITS: ValueLimits = ValueLimits {
     integer_bits: 100_000,
     decimal_digits: 100_000,
     scale_expansion: 100_000,
@@ -30,9 +30,6 @@ const LIMITS: ScalarLimits = ScalarLimits {
     normalized_scalars: 100_000,
     unit_edges: 100_000,
     value_occurrences: 100_000,
-    work_units: 10_000_000,
-    result_units: 100_000,
-    projection_bytes: 0,
 };
 
 /// All fixture admission is explicit setup outside the measured diagnostic
@@ -133,19 +130,10 @@ fn attempt(
     world: &BareWorld,
     descriptor: &ProtocolSlotDescriptor,
     retained: u64,
-    work: u64,
     cancellation: Option<CancelCause>,
 ) -> Attempt {
     let verdict_cancel = Cancel::new();
-    let _polls = verdict_cancel.count_charges();
-    let owner = DiagnosticBudget::new(
-        retained,
-        ScalarLimits {
-            work_units: work,
-            ..LIMITS
-        },
-        &verdict_cancel,
-    );
+    let owner = DiagnosticBudget::new(retained, LIMITS, &verdict_cancel);
     if let Some(source) = cancellation {
         owner.cancel(source);
     }
@@ -156,8 +144,15 @@ fn attempt(
     let mut product = None;
     let mut refusal = None;
     let mut build =
-        |meter: &mut Meter, _: SessionLimits, admission: &mut dyn DiagnosticValueAdmission| {
-            match bare.prepare_protocol_slot_with(descriptor, world, meter, admission) {
+        |_: &mut crate::value::expression::EvalContext<'_>,
+         _: SessionLimits,
+         admission: &mut dyn DiagnosticValueAdmission| {
+            match bare.prepare_protocol_slot_with(
+                descriptor,
+                world,
+                admission.bounds(),
+                admission.storage(),
+            ) {
                 Ok(prepared) => product = Some(prepared),
                 Err(original) => refusal = Some(original),
             }
@@ -169,11 +164,6 @@ fn attempt(
         // owner accepts the entire construction/admission result.
         product = None;
     }
-    assert_eq!(
-        verdict_cancel.charges(),
-        0,
-        "diagnostic preparation does not poll the original verdict token"
-    );
     assert_eq!(verdict_cancel.tripped(), None);
     Attempt {
         original,
@@ -222,7 +212,7 @@ fn assert_same_product(
 
 #[trace("FR-226-AC-13")]
 #[test]
-fn paid_preparation_uses_real_native_retention_at_exact_storage_and_work_bounds() {
+fn paid_preparation_uses_real_native_retention_at_exact_storage_bounds() {
     // The original fixture has both an actual function/reference capture and
     // a Boolean capture. Equality of results is established by the ordinary
     // original selector/projector, independently of the paid construction.
@@ -240,19 +230,17 @@ fn paid_preparation_uses_real_native_retention_at_exact_storage_and_work_bounds(
                 world,
                 descriptor,
                 100_000_000,
-                LIMITS.work_units,
                 None,
             );
             assert_same_product(&full, &original_slot, &original);
             assert!(full.usage.retained_bytes > 0);
-            assert!(full.usage.work_units > 0);
             for retained in [
                 0,
                 full.usage.retained_bytes - 1,
                 full.usage.retained_bytes,
                 full.usage.retained_bytes + 1,
             ] {
-                let paid = attempt(bare, world, descriptor, retained, LIMITS.work_units, None);
+                let paid = attempt(bare, world, descriptor, retained, None);
                 if retained < full.usage.retained_bytes {
                     assert!(paid.product.is_none());
                     let Err(ValueConstructionStop::Projection(ProjectionStop::Owned(
@@ -271,34 +259,6 @@ fn paid_preparation_uses_real_native_retention_at_exact_storage_and_work_bounds(
                     assert_eq!(original.configured_bound(), retained);
                     assert!(original.actual() > u128::from(retained));
                     assert!(paid.usage.retained_bytes <= retained);
-                } else {
-                    assert_same_product(&paid, &original_slot, &original);
-                    assert_eq!(paid.usage, full.usage);
-                }
-            }
-            for work in [
-                0,
-                full.usage.work_units - 1,
-                full.usage.work_units,
-                full.usage.work_units + 1,
-            ] {
-                let paid = attempt(bare, world, descriptor, 100_000_000, work, None);
-                if work < full.usage.work_units {
-                    assert!(paid.product.is_none());
-                    let Err(ValueConstructionStop::Projection(ProjectionStop::Owned(
-                        BudgetStop::Accounting(original),
-                    ))) = &paid.original
-                    else {
-                        panic!(
-                            "the original work refusal is preserved: {:?}",
-                            paid.original
-                        );
-                    };
-                    assert_eq!(original.limit_kind, filament_exact::LimitKind::WorkUnits);
-                    assert_eq!(original.limit, work);
-                    assert_eq!(original.consumed, paid.usage.work_units);
-                    assert!(original.next_charge > filament_exact::Integer::zero());
-                    assert!(paid.usage.work_units <= work);
                 } else {
                     assert_same_product(&paid, &original_slot, &original);
                     assert_eq!(paid.usage, full.usage);
@@ -350,7 +310,6 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                     world,
                     descriptor,
                     100_000_000,
-                    LIMITS.work_units,
                     None,
                 );
                 let (slot, projected) = full.product.as_ref().expect("funded projection");
@@ -430,30 +389,24 @@ fn assert_local_preparation_bounds(
     descriptor: &ProtocolSlotDescriptor,
     usage: DiagnosticUsage,
 ) {
-    let run = |storage, work| attempt(bare, world, descriptor, storage, work, None);
-    let exact = run(usage.retained_bytes, usage.work_units);
+    let run = |storage| attempt(bare, world, descriptor, storage, None);
+    let exact = run(usage.retained_bytes);
     let (slot, projected) = exact.product.expect("exactly funded direct local");
     assert_eq!(projected.node_key(projected.root()), Some(slot.root()));
     assert_eq!(exact.usage, usage);
-    let storage = run(usage.retained_bytes - 1, usage.work_units);
+    let storage = run(usage.retained_bytes - 1);
     assert!(storage.product.is_none());
     assert!(matches!(storage.original,
         Err(ValueConstructionStop::Projection(ProjectionStop::Owned(BudgetStop::Limit(limit))))
             if limit.configured_bound() == usage.retained_bytes - 1
                 && limit.setting() == fsl_foundation::setting::Setting::AnalysisRetainedBytes));
-    let work = run(usage.retained_bytes, usage.work_units - 1);
-    assert!(work.product.is_none());
-    assert!(matches!(work.original,
-        Err(ValueConstructionStop::Projection(ProjectionStop::Owned(BudgetStop::Accounting(limit))))
-            if limit.limit_kind == filament_exact::LimitKind::WorkUnits
-                && limit.limit == usage.work_units - 1 && limit.consumed == work.usage.work_units));
 }
 
 #[trace("FR-226-AC-13")]
 #[test]
 fn paid_preparation_refuses_a_foreign_original_world_before_request_work() {
     with_package(0, |bare, _, foreign, descriptor| {
-        let paid = attempt(bare, foreign, descriptor, 0, 0, None);
+        let paid = attempt(bare, foreign, descriptor, 0, None);
         assert!(matches!(paid.original, Ok(None)));
         assert!(matches!(
             paid.refusal,
@@ -461,7 +414,6 @@ fn paid_preparation_refuses_a_foreign_original_world_before_request_work() {
         ));
         assert!(paid.product.is_none());
         assert_eq!(paid.usage.retained_bytes, 0);
-        assert_eq!(paid.usage.work_units, 0);
     });
 }
 
@@ -475,7 +427,6 @@ fn paid_preparation_retains_the_original_diagnostic_cancellation_source() {
                 world,
                 descriptor,
                 100_000_000,
-                LIMITS.work_units,
                 Some(source),
             );
             assert!(
@@ -483,7 +434,6 @@ fn paid_preparation_retains_the_original_diagnostic_cancellation_source() {
             );
             assert!(paid.product.is_none());
             assert_eq!(paid.usage.retained_bytes, 0);
-            assert_eq!(paid.usage.work_units, 0);
         }
     });
 }
@@ -540,30 +490,22 @@ invariant PopulationHasMembers using v on M::ConfigVersion at current {
                 !expected.1.is_empty(),
                 "original member identities are retained"
             );
-            let run = |retained, work| {
+            let run = |retained| {
                 let request = Cancel::new();
-                let _polls = request.count_charges();
-                let owner = DiagnosticBudget::new(
-                    retained,
-                    ScalarLimits {
-                        work_units: work,
-                        ..LIMITS
-                    },
-                    &request,
-                );
+                let owner = DiagnosticBudget::new(retained, LIMITS, &request);
                 let mut values = NativeValues::new(&owner);
                 let mut clause = None;
                 let mut refusal = None;
                 let mut build =
-                    |meter: &mut Meter,
+                    |_: &mut crate::value::expression::EvalContext<'_>,
                      _: SessionLimits,
                      admission: &mut dyn DiagnosticValueAdmission| {
                         match bare.project_state_clause_with(
                             &declaration.identity,
                             &declaration.name,
                             world,
-                            meter,
-                            admission,
+                            admission.bounds(),
+                            admission.storage(),
                         ) {
                             Ok(prepared) => clause = Some(prepared),
                             Err(original) => refusal = Some(original),
@@ -590,25 +532,20 @@ invariant PopulationHasMembers using v on M::ConfigVersion at current {
                         .collect();
                     assert_eq!(locations, original.projection().pre_read_locations());
                 }
-                assert_eq!(request.charges(), 0);
                 assert_eq!(request.tripped(), None);
                 (result, clause.is_some(), owner.usage())
             };
-            // Wire preparation admits the full checked package graph before
-            // the focused state-clause projection; keep the exact-bound
-            // checks below while giving that baseline sufficient work.
-            let (result, complete, required) = run(100_000_000, 100_000_000);
+            let (result, complete, required) = run(100_000_000);
             assert!(matches!(result, Ok(None)));
             assert!(complete);
             assert!(required.retained_bytes > 0);
-            assert!(required.work_units > 0);
             for retained in [
                 0,
                 required.retained_bytes - 1,
                 required.retained_bytes,
                 required.retained_bytes + 1,
             ] {
-                let (result, complete, used) = run(retained, 100_000_000);
+                let (result, complete, used) = run(retained);
                 if retained < required.retained_bytes {
                     assert!(!complete);
                     let Err(ValueConstructionStop::Projection(ProjectionStop::Owned(
@@ -619,29 +556,6 @@ invariant PopulationHasMembers using v on M::ConfigVersion at current {
                     };
                     assert_eq!(original.configured_bound(), retained);
                     assert!(used.retained_bytes <= retained);
-                } else {
-                    assert!(matches!(result, Ok(None)));
-                    assert!(complete);
-                    assert_eq!(used, required);
-                }
-            }
-            for work in [
-                0,
-                required.work_units - 1,
-                required.work_units,
-                required.work_units + 1,
-            ] {
-                let (result, complete, used) = run(100_000_000, work);
-                if work < required.work_units {
-                    assert!(!complete);
-                    let Err(ValueConstructionStop::Projection(ProjectionStop::Owned(
-                        BudgetStop::Accounting(original),
-                    ))) = result
-                    else {
-                        panic!("the original native work record");
-                    };
-                    assert_eq!(original.limit, work);
-                    assert_eq!(original.consumed, used.work_units);
                 } else {
                     assert!(matches!(result, Ok(None)));
                     assert!(complete);
@@ -735,7 +649,7 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                 }
                 None
             };
-            let (_place, slots) = selected_place(&original, true)
+            let (place, slots) = selected_place(&original, true)
                 .expect("the actual declared selected Clock place is reached");
             assert_eq!(
                 slots.len(),
@@ -750,24 +664,16 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                 world,
                 &descriptor,
                 100_000_000,
-                LIMITS.work_units,
                 None,
             );
-            assert!(
-                paid.product.is_none(),
-                "a refused paid product does not escape"
+            assert_same_product(&paid, &slot, &original);
+            let (_, projected) = paid.product.as_ref().expect("complete Clock product");
+            assert_eq!(
+                selected_place(projected, true),
+                Some((place, slots)),
+                "the paid product keeps the declared place and its selector"
             );
-            let Err(ValueConstructionStop::Projection(ProjectionStop::Owned(
-                BudgetStop::Accounting(cause),
-            ))) = &paid.original
-            else {
-                panic!("the native work refusal is preserved: {:?}", paid.original);
-            };
-            assert_eq!(cause.limit_kind, filament_exact::LimitKind::WorkUnits);
-            assert_eq!(cause.limit, LIMITS.work_units);
-            assert_eq!(cause.consumed, paid.usage.work_units);
-            assert!(cause.next_charge > filament_exact::Integer::zero());
-            assert!(paid.usage.work_units <= LIMITS.work_units);
+            assert_eq!(selected_place(projected, false), Some(scalar_place));
         });
     });
 }
@@ -777,63 +683,6 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
 fn paid_unit_equality_copy_preserves_native_affine_and_compound_tables_at_bounds() {
     use filament_checked::node::NodeKind;
     use filament_semantic_value::declaration::EqualitySchedule;
-
-    fn required_graph_work(bare: &BarePackage<'_>) -> (u64, u64) {
-        use filament_contract_model::CheckedNodePathSegment;
-        use filament_exact::PathSegmentView;
-
-        let nodes = &bare.package().resolved_graph().nodes;
-        let paths: usize = nodes.iter().map(|node| node.node_id.path.len()).sum();
-        let copied_nodes: usize = nodes
-            .iter()
-            .flat_map(|node| &node.node_id.path)
-            .filter(|segment| matches!(segment, CheckedNodePathSegment::Node(_)))
-            .count();
-        assert_eq!((nodes.len(), paths, copied_nodes), (39, 225, 0));
-        // All held IDs are rebuilt before graph index insertion. Each rebuild
-        // owes one setup plus five bounded steps per direct segment. The new
-        // work for direct Node copies is zero for this fixture.
-        let added = u64::try_from(nodes.len() + 5 * paths + copied_nodes).unwrap();
-        assert_eq!(added, 1_164);
-
-        // These original native keys establish the map's actual entry count;
-        // neither raw position alone nor equal-looking unit data implies it.
-        let mut preceding = Vec::new();
-        for node in nodes.iter().take(22) {
-            let key = bare
-                .node_key(&node.node_id)
-                .expect("original fixture native key");
-            assert!(!preceding.contains(&key));
-            preceding.push(key);
-        }
-        let key = bare
-            .node_key(&nodes[22].node_id)
-            .expect("original refused index key");
-        assert!(!preceding.contains(&key));
-        assert_eq!(preceding.len(), 22);
-        let mut pending = vec![key.view()];
-        let (mut heads, mut segments, mut text) = (0_usize, 0_usize, 0_usize);
-        while let Some(view) = pending.pop() {
-            heads += 1;
-            text += view.package().len();
-            for segment in view.path() {
-                segments += 1;
-                match segment {
-                    PathSegmentView::Text(value) => text += value.len(),
-                    PathSegmentView::Node(child) => pending.push(child),
-                }
-            }
-        }
-        assert_eq!((heads, segments, text), (29, 104, 1093));
-        // One head visit and one terminal visit per expanded node, plus each
-        // path segment, give 162 visits. Native comparison bounds use twice
-        // that structure count and the original UTF8 text bytes per entry.
-        let structure = 2 * (2 * heads + segments);
-        let next = u64::try_from(preceding.len() * structure * (structure + text)).unwrap();
-        assert_eq!(next, 10_100_376);
-        assert!(next > LIMITS.work_units);
-        (added, next)
-    }
 
     // These native checked functions exercise a selected affine conversion and
     // a genuine compound UnitId. Parsing, checking, emission and strict reading
@@ -907,38 +756,8 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                     world,
                     &descriptor,
                     100_000_000,
-                    LIMITS.work_units,
                     None,
                 );
-                if let Err(ValueConstructionStop::Projection(ProjectionStop::Owned(
-                    BudgetStop::Accounting(cause),
-                ))) = &full.original
-                {
-                    assert!(full.product.is_none(), "a refused product escapes");
-                    assert!(
-                        full.refusal.is_some(),
-                        "the native refusal marker is retained"
-                    );
-                    assert_eq!(cause.limit_kind, filament_exact::LimitKind::WorkUnits);
-                    assert_eq!(cause.limit, LIMITS.work_units);
-                    assert_eq!(cause.consumed, full.usage.work_units);
-                    assert!(cause.next_charge > filament_exact::Integer::zero());
-                    assert_eq!(cause.charge_point, filament_exact::ChargePoint::GraphEdge);
-                    if capture == 0 {
-                        // Inspect original fixture facts only AFTER the paid
-                        // call: setup/cache warming cannot alter its ledger.
-                        let (added, next) = required_graph_work(bare);
-                        // The fixed native/equality work and the independently
-                        // derived held-ID rebuild work make up this paid prefix.
-                        assert_eq!(cause.consumed, 5_372_691 + added);
-                        assert_eq!(cause.next_charge, filament_exact::Integer::from(next));
-                        assert_eq!(
-                            cause.next_charge,
-                            filament_exact::Integer::from(10_100_376_i64)
-                        );
-                    }
-                    return;
-                }
                 assert_same_product(&full, &slot, &original);
                 assert_eq!(
                     equality_nodes(&full.product.as_ref().expect("full native product").1),
@@ -951,7 +770,7 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                     full.usage.retained_bytes,
                     full.usage.retained_bytes + 1,
                 ] {
-                    let paid = attempt(bare, world, &descriptor, retained, LIMITS.work_units, None);
+                    let paid = attempt(bare, world, &descriptor, retained, None);
                     if retained < full.usage.retained_bytes {
                         assert!(paid.product.is_none());
                         let Err(ValueConstructionStop::Projection(ProjectionStop::Owned(
@@ -967,34 +786,11 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                         assert_eq!(paid.usage, full.usage);
                     }
                 }
-                for work in [
-                    0,
-                    full.usage.work_units - 1,
-                    full.usage.work_units,
-                    full.usage.work_units + 1,
-                ] {
-                    let paid = attempt(bare, world, &descriptor, 100_000_000, work, None);
-                    if work < full.usage.work_units {
-                        assert!(paid.product.is_none());
-                        let Err(ValueConstructionStop::Projection(ProjectionStop::Owned(
-                            BudgetStop::Accounting(original),
-                        ))) = paid.original
-                        else {
-                            panic!("actual original work denial");
-                        };
-                        assert_eq!(original.limit, work);
-                        assert_eq!(original.consumed, paid.usage.work_units);
-                    } else {
-                        assert_same_product(&paid, &slot, &original);
-                        assert_eq!(paid.usage, full.usage);
-                    }
-                }
                 let cancelled = attempt(
                     bare,
                     world,
                     &descriptor,
                     100_000_000,
-                    LIMITS.work_units,
                     Some(CancelCause::Requested),
                 );
                 assert!(cancelled.product.is_none());
@@ -1073,7 +869,6 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                     world,
                     &descriptor,
                     100_000_000,
-                    LIMITS.work_units,
                     None,
                 );
                 assert!(matches!(full.original, Ok(None)));
@@ -1109,7 +904,7 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                     full.usage.retained_bytes,
                     full.usage.retained_bytes + 1,
                 ] {
-                    let paid = attempt(bare, world, &descriptor, retained, LIMITS.work_units, None);
+                    let paid = attempt(bare, world, &descriptor, retained, None);
                     if retained < full.usage.retained_bytes {
                         assert!(paid.product.is_none());
                         let Err(ValueConstructionStop::Projection(ProjectionStop::Owned(
@@ -1139,14 +934,13 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
 /// independent equal package cannot borrow authority from the projection.
 #[trace("FR-226-AC-13", "FR-226-AC-16")]
 #[test]
-fn prepared_equality_inputs_keep_original_owner_and_first_work_stop() {
+fn prepared_equality_inputs_keep_original_owner_and_cancellation() {
     use filament_semantic_value::declaration::AdmittedEqualityDecision;
     use fsl_foundation::diagnostic::DiagnosticFrameError;
 
     fn inspect<'a>(
         bare: &'a BarePackage<'_>,
         projection: &ReaderProtocolProjection,
-        work: u64,
         cancelled: bool,
     ) -> (
         Result<bool, DiagnosticFrameError>,
@@ -1155,14 +949,7 @@ fn prepared_equality_inputs_keep_original_owner_and_first_work_stop() {
         Option<&'a AdmittedEqualityDecision>,
     ) {
         let verdict = Cancel::new();
-        let owner = DiagnosticBudget::new(
-            10_000_000,
-            ScalarLimits {
-                work_units: work,
-                ..LIMITS
-            },
-            &verdict,
-        );
+        let owner = DiagnosticBudget::new(10_000_000, LIMITS, &verdict);
         if cancelled {
             owner.cancel(CancelCause::Requested);
         }
@@ -1170,7 +957,7 @@ fn prepared_equality_inputs_keep_original_owner_and_first_work_stop() {
         let mut visited = 0;
         let result = bare.try_for_each_projection_equality_input_with_work(
             projection,
-            &mut |units| {
+            &mut |_| {
                 owner
                     .bounds()
                     .poll()
@@ -1221,14 +1008,14 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                     "captures",
                     Some(0),
                 );
-                let prepared = attempt(bare, world, &descriptor, 10_000_000, 10_000_000, None);
+                let prepared = attempt(bare, world, &descriptor, 10_000_000, None);
                 assert!(matches!(prepared.original, Ok(None)));
                 assert!(prepared.refusal.is_none());
                 let (_, projection) = prepared
                     .product
                     .as_ref()
                     .expect("actual paid native projection");
-                let (result, exact, visited, first) = inspect(bare, projection, 10_000_000, false);
+                let (result, _, visited, first) = inspect(bare, projection, false);
                 assert!(matches!(result, Ok(true)));
                 assert!(
                     visited > 0,
@@ -1240,38 +1027,19 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                     2,
                     "actual admitted enum decision retains both original ordered members"
                 );
-                let (again, _, count, original) =
-                    inspect(bare, projection, exact.work_units, false);
+                let (again, _, count, original) = inspect(bare, projection, false);
                 assert!(matches!(again, Ok(true)));
                 assert_eq!(count, visited);
                 assert!(std::ptr::eq(
                     first,
                     original.expect("same original decision")
                 ));
-                for work in [
-                    0,
-                    exact.work_units - 1,
-                    exact.work_units,
-                    exact.work_units + 1,
-                ] {
-                    let (result, usage, _, _) = inspect(bare, projection, work, false);
-                    assert_eq!(matches!(result, Ok(true)), work >= exact.work_units);
-                    if work < exact.work_units {
-                        assert!(matches!(
-                            result,
-                            Err(DiagnosticFrameError::Budget(BudgetStop::Accounting(_)))
-                        ));
-                        assert!(usage.work_units <= work);
-                    }
-                }
-                let (foreign, usage, count, borrowed) = inspect(other, projection, 1, false);
+                let (foreign, usage, count, borrowed) = inspect(other, projection, false);
                 assert!(matches!(foreign, Ok(false)));
                 assert_eq!(count, 0);
                 assert!(borrowed.is_none());
-                assert_eq!(usage.work_units, 1);
                 assert_eq!(usage.retained_bytes, 0);
-                let (cancelled, usage, count, _) =
-                    inspect(bare, projection, exact.work_units, true);
+                let (cancelled, usage, count, _) = inspect(bare, projection, true);
                 assert!(matches!(
                     cancelled,
                     Err(DiagnosticFrameError::Budget(BudgetStop::Cancelled(
@@ -1279,7 +1047,6 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                     )))
                 ));
                 assert_eq!(count, 0);
-                assert_eq!(usage.work_units, 0);
                 assert_eq!(usage.retained_bytes, 0);
             });
         },

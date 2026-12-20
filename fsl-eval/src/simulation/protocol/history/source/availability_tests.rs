@@ -183,31 +183,22 @@ protocol Lazy using p over (input: Boolean) on origin {
                     observation: None,
                 };
                 for evaluated in [
-                    CheckedPackageEvaluation::evaluate_protocol_slot(
-                        source,
-                        &slot,
-                        &supply,
-                        &mut filament_exact::Meter::new(LIMITS),
-                    ),
-                    CheckedPackageEvaluation::evaluate_protocol_slot(
-                        &bare,
-                        &slot,
-                        &supply,
-                        &mut filament_exact::Meter::new(LIMITS),
-                    ),
+                    crate::simulation::test_route::with_ctx(|ctx| {
+                        CheckedPackageEvaluation::evaluate_protocol_slot(source, &slot, &supply, ctx)
+                    }),
+                    crate::simulation::test_route::with_ctx(|ctx| {
+                        CheckedPackageEvaluation::evaluate_protocol_slot(&bare, &slot, &supply, ctx)
+                    }),
                 ] {
                     let evaluated = evaluated.expect("real native ordinary frame");
                     if expected_read {
-                        let ProtocolSlotEvaluation::Unavailable {
-                            binder, charges, ..
-                        } = evaluated
+                        let ProtocolSlotEvaluation::Unavailable { binder, .. } = evaluated
                         else {
                             panic!("the second branch genuinely reads original input");
                         };
                         assert_eq!(&binder, *input);
-                        assert!(charges.binder(input).is_some());
                     } else {
-                        let ProtocolSlotEvaluation::Evaluated(evaluation, charges) = evaluated
+                        let ProtocolSlotEvaluation::Evaluated(evaluation) = evaluated
                         else {
                             panic!("helper local0 must not read unavailable caller root0");
                         };
@@ -219,10 +210,6 @@ protocol Lazy using p over (input: Boolean) on origin {
                                 ))
                             )
                         ));
-                        assert!(
-                            charges.binder(input).is_none(),
-                            "unread root stays absent from native binder charges"
-                        );
                     }
                 }
                 // The actual diagnostic Source adapter uses that SAME Machine.

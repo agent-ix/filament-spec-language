@@ -29,7 +29,6 @@ fn consuming_real_source_bare_context_exhaustion_preserves_incomplete_after_owne
                 .expect("original explicit exhausted initial image");
             let session = system.model.native_protocol_session_policy();
             let request = Cancel::new();
-            let _polls = request.count_charges();
             let grant = grant();
             let owner = grant.budget(&request);
             let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
@@ -80,7 +79,6 @@ fn consuming_real_source_bare_context_exhaustion_preserves_incomplete_after_owne
             let read: DiagnosticCause<()> =
                 serde_json::from_value(wire.clone()).expect("same closed shared cause decoder");
             assert_eq!(serde_json::to_value(read).unwrap(), wire);
-            assert_eq!(request.charges(), 0);
             assert_eq!(request.tripped(), None);
         }
     });
@@ -93,7 +91,6 @@ fn consuming_original_setup_budget_stop_projects_without_retry_or_fresh_owner() 
         for system in [source, bare] {
             let session = system.model.native_protocol_session_policy();
             let request = Cancel::new();
-            let _polls = request.count_charges();
             let mut grant = grant();
             grant.retained_bytes = 0;
             let owner = grant.budget(&request);
@@ -145,7 +142,6 @@ fn consuming_original_setup_budget_stop_projects_without_retry_or_fresh_owner() 
                 cause.is_fixed_storage(),
                 "original inline policy, not a new reservation"
             );
-            assert_eq!(request.charges(), 0);
             assert_eq!(request.tripped(), None);
         }
     });
@@ -157,7 +153,6 @@ fn consuming_wire_refusal_keeps_adverse_original_leaf_and_exact_codec_error_sepa
     let request = Cancel::new();
     let mut grant = grant();
     grant.retained_bytes = 0;
-    grant.scalar_limits.work_units = 0;
     let owner = grant.budget(&request);
     owner.cancel(CancelCause::Requested);
     let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
@@ -197,7 +192,6 @@ fn consuming_wire_refusal_keeps_adverse_original_leaf_and_exact_codec_error_sepa
     assert_eq!(limit.setting(), fsl_foundation::Setting::S3WorkUnits);
     assert_eq!(limit.configured_bound(), 17);
     assert_eq!(limit.actual(), 19);
-    assert_eq!(stream.usage().work_units, 0);
     assert_eq!(stream.usage().retained_bytes, 0);
     assert!(stream.try_into_complete::<()>().is_err());
 }
@@ -208,7 +202,6 @@ fn consuming_unavailable_native_family_preserves_whole_stream_and_projection_fai
     use super::family_projection_tests as original;
     original::with_source(|source| {
         let request = Cancel::new();
-        let _polls = request.count_charges();
         let grant = original::grant(100_000_000);
         let owner = grant.budget(&request);
         let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
@@ -235,7 +228,6 @@ fn consuming_unavailable_native_family_preserves_whole_stream_and_projection_fai
             })
         ));
         assert_eq!(stream.usage(), usage);
-        assert_eq!(request.charges(), 0);
         assert_eq!(request.tripped(), None);
     });
 }
@@ -256,24 +248,11 @@ fn consuming_adverse_budget_records_restore_exact_driver_wrapper_and_point() {
             )),
             DiagnosticWireError::LimitSetting,
         ),
-        (
-            BudgetStop::Accounting(filament_exact::Incomplete {
-                limit_kind: filament_exact::LimitKind::WorkUnits,
-                limit: 7,
-                consumed: 3,
-                next_charge: "-1"
-                    .parse::<filament_exact::Integer>()
-                    .expect("adverse original number"),
-                charge_point: filament_exact::ChargePoint::CollectionVisit,
-            }),
-            DiagnosticWireError::NonnegativeDecimal,
-        ),
     ];
     for (stop, expected) in records {
         let request = Cancel::new();
         let mut grant = grant();
         grant.retained_bytes = 0;
-        grant.scalar_limits.work_units = 0;
         let owner = grant.budget(&request);
         owner.cancel(CancelCause::Deadline);
         let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
@@ -305,16 +284,10 @@ fn consuming_adverse_budget_records_restore_exact_driver_wrapper_and_point() {
                 assert_eq!(limit.configured_bound(), 17);
                 assert_eq!(limit.actual(), 19);
             }
-            BudgetStop::Accounting(record) => {
-                assert_eq!(record.limit, 7);
-                assert_eq!(record.consumed, 3);
-                assert!(record.next_charge.is_negative());
-            }
-            BudgetStop::Cancelled(_) | BudgetStop::NotHeld(_) => {
+            BudgetStop::Kernel(_) | BudgetStop::Cancelled(_) | BudgetStop::NotHeld(_) => {
                 panic!("late cancellation cannot replace the original")
             }
         }
-        assert_eq!(stream.usage().work_units, 0);
         assert_eq!(stream.usage().retained_bytes, 0);
         assert!(
             stream.native_evaluation().is_none(),

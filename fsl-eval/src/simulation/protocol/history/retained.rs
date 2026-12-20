@@ -1836,8 +1836,8 @@ fn overflow() -> ProjectionStop {
 #[cfg(test)]
 mod tests {
     use filament_exact::{
-        admit_text, Cancel, Decimal, Meter, Outcome, ScalarLimits, TextPayload, TextProfile,
-        TextType,
+        admit_text, text_from_str, Bounds, Cancel, Decimal, Outcome, StorageBudget, StorageClass,
+        TextPayload, TextProfile, TextType, ValueLimits,
     };
     use fsl_foundation::budget::BudgetStop;
     use fsl_foundation::Setting;
@@ -1845,8 +1845,8 @@ mod tests {
 
     use super::*;
 
-    fn limits(work_units: u64) -> ScalarLimits {
-        ScalarLimits {
+    fn limits() -> ValueLimits {
+        ValueLimits {
             integer_bits: 64,
             decimal_digits: 64,
             scale_expansion: 64,
@@ -1855,17 +1855,15 @@ mod tests {
             normalized_scalars: 64,
             unit_edges: 64,
             value_occurrences: 64,
-            work_units,
-            result_units: 64,
-            projection_bytes: 0,
         }
     }
 
     fn literal() -> Value {
         let payload = TextPayload::from_source_literal("a", r#""\u0061""#);
         let kind = TextType::new(0, 1, TextProfile::UnicodeScalars).expect("text bounds");
-        let Outcome::Completed(value) = admit_text(&payload, &kind, &mut Meter::new(limits(64)))
-        else {
+        let bounds = Bounds::new(limits(), Cancel::new());
+        let storage = StorageBudget::new(StorageClass::Builder, 1 << 20);
+        let Outcome::Completed(value) = admit_text(&payload, &kind, &bounds, &storage) else {
             panic!("native fixture text admission");
         };
         Value::Text(value)
@@ -1891,14 +1889,12 @@ mod tests {
             + 8;
         for bound in [0, exact - 1, exact, exact + 1] {
             let request = Cancel::new();
-            let _request_polls = request.count_charges();
-            let owner = DiagnosticBudget::new(bound, limits(2), &request);
+            let owner = DiagnosticBudget::new(bound, limits(), &request);
             let mut retention = LogicalValueRetention::new(&owner);
             match retention.retain(&value) {
                 Ok(()) => {
                     assert!(bound >= exact);
                     assert_eq!(owner.usage().retained_bytes, exact);
-                    assert_eq!(owner.usage().work_units, 2);
                 }
                 Err(ProjectionStop::Owned(BudgetStop::Limit(stop))) => {
                     assert!(bound < exact);
@@ -1914,7 +1910,6 @@ mod tests {
                 }
                 Err(_) => panic!("original diagnostic owner must own the bound"),
             }
-            assert_eq!(request.charges(), 0);
             let Value::Text(text) = &value else {
                 panic!("original Text");
             };
@@ -1926,24 +1921,17 @@ mod tests {
         }
     }
 
-    /// Copy work is additional to inspection and logical storage; native
-    /// shared children keep their original ownership and are not deep-copied.
+    /// Copy admission retains the same logical bytes as retention; a checked
+    /// native copy keeps its data.
     #[trace("FR-226-AC-13")]
     #[test]
-    fn native_copy_work_counts_owned_buffers_without_rebilling_logical_lengths() {
-        use fsl_foundation::native_allocation::NoQuotaReservation;
-        let native_reserved = |profile| {
-            let mut allocation = NoQuotaReservation;
-            let payload = TextPayload::from_str_reserved("e\u{301}", &mut allocation)
-                .expect("actual typed native UTF8 input");
+    fn native_copy_admission_retains_the_same_logical_bytes() {
+        let native_runtime = |profile| {
             let kind = TextType::new(0, 2, profile).expect("native bounds");
-            let Outcome::Completed(text) = filament_exact::admit_text_reserved(
-                payload,
-                &kind,
-                &mut Meter::new(limits(64)),
-                &mut allocation,
-            )
-            .expect("native reserved buffers") else {
+            let bounds = Bounds::new(limits(), Cancel::new());
+            let storage = StorageBudget::new(StorageClass::Builder, 1 << 20);
+            let Outcome::Completed(text) = text_from_str("e\u{301}", &kind, &bounds, &storage)
+            else {
                 panic!("actual native Text")
             };
             Value::Text(text)
@@ -1953,17 +1941,17 @@ mod tests {
             Value::String("é".into()),
             Value::Bytes(vec![0, 1, 2]),
             literal(),
-            native_reserved(TextProfile::UnicodeScalars),
-            native_reserved(TextProfile::Nfc),
+            native_runtime(TextProfile::UnicodeScalars),
+            native_runtime(TextProfile::Nfc),
             decimal,
-            OptionValue::from_admitted(ValueType::String, Some(Value::String("child".repeat(16)))),
+            crate::test_support::option(ValueType::String, Some(Value::String("child".repeat(16)))),
         ] {
             let request = Cancel::new();
-            let retained = DiagnosticBudget::new(1_000_000, limits(4096), &request);
+            let retained = DiagnosticBudget::new(1_000_000, limits(), &request);
             LogicalValueRetention::new(&retained)
                 .retain(&value)
                 .expect("native retention");
-            let copied = DiagnosticBudget::new(1_000_000, limits(4096), &request);
+            let copied = DiagnosticBudget::new(1_000_000, limits(), &request);
             LogicalValueRetention::new(&copied)
                 .retain_copy(&value)
                 .expect("native copy admission");
@@ -1971,32 +1959,7 @@ mod tests {
                 copied.usage().retained_bytes,
                 retained.usage().retained_bytes
             );
-            let extra = match &value {
-                Value::String(text) => 1 + u64::try_from(text.len()).unwrap(),
-                Value::Bytes(bytes) => 1 + u64::try_from(bytes.len()).unwrap(),
-                Value::Text(text) => {
-                    let spelling = match text.payload().provenance() {
-                        TextProvenance::SourceLiteral(spelling) => spelling.len(),
-                        TextProvenance::Runtime => 0,
-                    };
-                    3 + u64::try_from(
-                        text.payload().as_str().len()
-                            + text.retained_storage().map_or(0, str::len)
-                            + spelling,
-                    )
-                    .unwrap()
-                }
-                // Original Value dispatch + Decimal copy + BOTH original
-                // small coefficients' source-grounded four-limb bound.
-                Value::Decimal(_) => 1 + 1 + 4 + 4,
-                Value::Option(_) => 1,
-                _ => panic!("closed fixture kinds"),
-            };
-            assert_eq!(
-                copied.usage().work_units,
-                retained.usage().work_units + extra
-            );
-            let actual = value.clone();
+            let actual = crate::test_support::copy(&value);
             match (&value, &actual) {
                 (Value::String(left), Value::String(right)) => {
                     assert_eq!(left, right);
@@ -2032,46 +1995,46 @@ mod tests {
         }
     }
 
-    /// The extra owned-byte copy work is funded before the actual native
-    /// clone. No allocation failure is injected into an infallible Clone.
+    /// The copy's retained bytes are admitted before the native copy; a
+    /// refused copy keeps the original input.
     #[trace("FR-226-AC-13")]
     #[test]
-    fn native_copy_work_denial_keeps_original_prefix_and_input() {
+    fn native_copy_denial_keeps_original_prefix_and_input() {
         let value = Value::String("original".into());
         let request = Cancel::new();
-        let probe = DiagnosticBudget::new(4096, limits(4096), &request);
+        let probe = DiagnosticBudget::new(4096, limits(), &request);
         LogicalValueRetention::new(&probe)
             .retain_copy(&value)
             .unwrap();
         let required = probe.usage();
         for bound in [
             0,
-            required.work_units - 1,
-            required.work_units,
-            required.work_units + 1,
+            required.retained_bytes - 1,
+            required.retained_bytes,
+            required.retained_bytes + 1,
         ] {
-            let owner = DiagnosticBudget::new(4096, limits(bound), &request);
+            let owner = DiagnosticBudget::new(bound, limits(), &request);
             let mut retention = LogicalValueRetention::new(&owner);
             match retention.retain_copy(&value) {
                 Ok(()) => {
-                    assert!(bound >= required.work_units);
+                    assert!(bound >= required.retained_bytes);
                     assert_eq!(owner.usage(), required);
-                    let Value::String(copied) = value.clone() else {
+                    let Value::String(copied) = crate::test_support::copy(&value) else {
                         panic!("native String clone")
                     };
                     assert_eq!(copied, "original");
                 }
-                Err(ProjectionStop::Owned(BudgetStop::Accounting(original))) => {
-                    assert!(bound < required.work_units);
-                    assert_eq!(original.limit_kind, filament_exact::LimitKind::WorkUnits);
-                    assert_eq!(original.limit, bound);
-                    assert!(owner.usage().work_units <= bound);
+                Err(ProjectionStop::Owned(BudgetStop::Limit(original))) => {
+                    assert!(bound < required.retained_bytes);
+                    assert_eq!(original.setting(), Setting::AnalysisRetainedBytes);
+                    assert_eq!(original.configured_bound(), bound);
+                    assert!(owner.usage().retained_bytes <= bound);
                     assert!(retention.seen.is_empty());
                 }
-                Err(other) => panic!("original work stop: {other:?}"),
+                Err(other) => panic!("original retained stop: {other:?}"),
             }
         }
-        let owner = DiagnosticBudget::new(4096, limits(4096), &request);
+        let owner = DiagnosticBudget::new(4096, limits(), &request);
         owner.cancel(filament_exact::CancelCause::Requested);
         let mut retention = LogicalValueRetention::new(&owner);
         assert!(matches!(
@@ -2090,9 +2053,9 @@ mod tests {
     #[test]
     fn shared_nested_payload_is_pinned_once_across_promotions() {
         let request = Cancel::new();
-        let owner = DiagnosticBudget::new(8192, limits(128), &request);
+        let owner = DiagnosticBudget::new(8192, limits(), &request);
         let mut retention = LogicalValueRetention::new(&owner);
-        let value = OptionValue::none(ValueType::Boolean);
+        let value = crate::test_support::option_none(ValueType::Boolean);
         let Value::Option(payload) = &value else {
             panic!("native option");
         };
@@ -2111,7 +2074,7 @@ mod tests {
             256 + 8 + u64::try_from(size_of::<Task<'_>>()).expect("task size") + 8
         );
         assert_eq!(ValueArc::count(payload), 2, "no second payload pin");
-        let fresh = OptionValue::none(ValueType::Boolean);
+        let fresh = crate::test_support::option_none(ValueType::Boolean);
         let before = owner.usage().retained_bytes;
         assert!(retention.retain(&fresh).is_ok());
         assert_eq!(
@@ -2133,7 +2096,7 @@ mod tests {
             .expect("native parent identity");
         let parent_value = Value::Population(filament_exact::PopulationId::new(parent));
         let child_value = Value::Population(filament_exact::PopulationId::new(child));
-        let owner = DiagnosticBudget::new(16384, limits(256), &Cancel::new());
+        let owner = DiagnosticBudget::new(16384, limits(), &Cancel::new());
         let mut retention = LogicalValueRetention::new(&owner);
         assert!(retention.retain(&parent_value).is_ok());
         assert_eq!(retention.seen.len(), 2);
@@ -2163,11 +2126,11 @@ mod tests {
     #[trace("FR-226-AC-13")]
     #[test]
     fn failed_promotion_discards_new_pins_without_refunding_the_owner() {
-        let value = OptionValue::none(ValueType::Boolean);
+        let value = crate::test_support::option_none(ValueType::Boolean);
         let Value::Option(payload) = &value else {
             panic!("native option");
         };
-        let owner = DiagnosticBudget::new(512, limits(32), &Cancel::new());
+        let owner = DiagnosticBudget::new(512, limits(), &Cancel::new());
         let mut retention = LogicalValueRetention::new(&owner);
         assert!(matches!(
             retention.retain(&value),
@@ -2199,7 +2162,7 @@ mod tests {
         let compact = String::from("same");
         let mut usage = Vec::new();
         for value in [Value::String(spacious), Value::String(compact)] {
-            let owner = DiagnosticBudget::new(4096, limits(32), &Cancel::new());
+            let owner = DiagnosticBudget::new(4096, limits(), &Cancel::new());
             assert!(LogicalValueRetention::new(&owner).retain(&value).is_ok());
             usage.push(owner.usage());
         }
@@ -2209,13 +2172,13 @@ mod tests {
         let Value::Decimal(original) = &decimal else {
             panic!("native Decimal");
         };
-        let owner = DiagnosticBudget::new(4096, limits(32), &Cancel::new());
+        let owner = DiagnosticBudget::new(4096, limits(), &Cancel::new());
         assert!(LogicalValueRetention::new(&owner).retain(&decimal).is_ok());
         let cold = owner.usage();
         // Warm the native implementation cache outside the diagnostic owner;
         // this does not change either original representation or logical limbs.
         let _ = original.representation().coefficient().as_big();
-        let warmed = DiagnosticBudget::new(4096, limits(32), &Cancel::new());
+        let warmed = DiagnosticBudget::new(4096, limits(), &Cancel::new());
         assert!(LogicalValueRetention::new(&warmed).retain(&decimal).is_ok());
         assert_eq!(cold, warmed.usage());
         assert_eq!(
@@ -2237,7 +2200,7 @@ mod tests {
             .expect("actual native parent");
         let child_address = child.package().as_ptr() as usize;
         let parent_address = parent.package().as_ptr() as usize;
-        let owner = DiagnosticBudget::new(1_000_000, limits(100_000), &Cancel::new());
+        let owner = DiagnosticBudget::new(1_000_000, limits(), &Cancel::new());
         let mut retained = LogicalValueRetention::new(&owner);
         retained
             .retain(&Value::Population(filament_exact::PopulationId::new(
@@ -2294,7 +2257,7 @@ mod tests {
             };
             let root = reference.universe().root_type();
             let id = StorageId::Node(root.package().as_ptr() as usize);
-            let owner = DiagnosticBudget::new(10_000_000, limits(1_000_000), &Cancel::new());
+            let owner = DiagnosticBudget::new(10_000_000, limits(), &Cancel::new());
             let mut retained = LogicalValueRetention::new(&owner);
             retained.retain_prepared_reference(&reference).unwrap();
             assert!(retained.contains(id).unwrap());
@@ -2328,7 +2291,7 @@ mod tests {
             let Value::Reference(reference) = value else {
                 panic!("the fixture's original native reference")
             };
-            let owner = DiagnosticBudget::new(10_000_000, limits(1_000_000), &Cancel::new());
+            let owner = DiagnosticBudget::new(10_000_000, limits(), &Cancel::new());
             let mut retained = LogicalValueRetention::new(&owner);
             retained.retain_prepared_reference(&reference).unwrap();
             let held = retained.seen.len();
@@ -2376,7 +2339,7 @@ mod tests {
         let contracts = supplied_native_contracts();
         let alias = Arc::clone(&contracts);
         let separate = Arc::new(contracts.as_ref().clone());
-        let owner = DiagnosticBudget::new(10_000_000, limits(1_000_000), &Cancel::new());
+        let owner = DiagnosticBudget::new(10_000_000, limits(), &Cancel::new());
         let mut retained = LogicalValueRetention::new(&owner);
         let holds = Arc::strong_count(&contracts);
         retained.retain_contracts(&contracts).unwrap();
@@ -2419,7 +2382,7 @@ mod tests {
     #[test]
     fn native_contract_mark_preserves_only_live_original_parent_pin_without_refund() {
         let contracts = supplied_native_contracts();
-        let owner = DiagnosticBudget::new(10_000_000, limits(1_000_000), &Cancel::new());
+        let owner = DiagnosticBudget::new(10_000_000, limits(), &Cancel::new());
         let mut retained = LogicalValueRetention::new(&owner);
         retained.retain_contracts(&contracts).unwrap();
         assert_eq!(Arc::strong_count(&contracts), 2);
@@ -2455,15 +2418,15 @@ mod tests {
 
     #[trace("FR-226-AC-13")]
     #[test]
-    fn native_contract_registration_keeps_zero_exact_work_storage_and_cancel_prefixes() {
+    fn native_contract_registration_keeps_zero_exact_storage_and_cancel_prefixes() {
         let contracts = supplied_native_contracts();
-        let measured = DiagnosticBudget::new(10_000_000, limits(1_000_000), &Cancel::new());
+        let measured = DiagnosticBudget::new(10_000_000, limits(), &Cancel::new());
         {
             let mut retained = LogicalValueRetention::new(&measured);
             retained.retain_contracts(&contracts).unwrap();
         }
         let exact = measured.usage();
-        assert!(exact.retained_bytes > 0 && exact.work_units > 0);
+        assert!(exact.retained_bytes > 0);
         assert_eq!(Arc::strong_count(&contracts), 1);
         for bytes in [
             0,
@@ -2471,7 +2434,7 @@ mod tests {
             exact.retained_bytes,
             exact.retained_bytes + 1,
         ] {
-            let owner = DiagnosticBudget::new(bytes, limits(exact.work_units + 1), &Cancel::new());
+            let owner = DiagnosticBudget::new(bytes, limits(), &Cancel::new());
             let mut retained = LogicalValueRetention::new(&owner);
             let result = retained.retain_contracts(&contracts);
             assert_eq!(result.is_ok(), bytes >= exact.retained_bytes);
@@ -2484,28 +2447,8 @@ mod tests {
                 assert!(owner.usage().retained_bytes <= bytes);
             }
         }
-        for units in [
-            0,
-            exact.work_units - 1,
-            exact.work_units,
-            exact.work_units + 1,
-        ] {
-            let owner = DiagnosticBudget::new(exact.retained_bytes, limits(units), &Cancel::new());
-            let mut retained = LogicalValueRetention::new(&owner);
-            let result = retained.retain_contracts(&contracts);
-            assert_eq!(result.is_ok(), units >= exact.work_units);
-            if units < exact.work_units {
-                assert!(matches!(
-                    result,
-                    Err(ProjectionStop::Owned(BudgetStop::Accounting(_)))
-                ));
-                assert!(retained.seen.is_empty());
-                assert_eq!(Arc::strong_count(&contracts), 1);
-                assert!(owner.usage().work_units <= units);
-            }
-        }
         let request = Cancel::new();
-        let owner = DiagnosticBudget::new(exact.retained_bytes, limits(exact.work_units), &request);
+        let owner = DiagnosticBudget::new(exact.retained_bytes, limits(), &request);
         owner.cancel(filament_exact::CancelCause::Requested);
         let mut retained = LogicalValueRetention::new(&owner);
         assert!(matches!(
