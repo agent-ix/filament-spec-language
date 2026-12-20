@@ -60,32 +60,33 @@ fn agreement() -> ScalarAgreement {
 #[trace("FR-357-AC-10")]
 #[test]
 fn a_different_exact_outcome_cannot_supply_an_agreement() {
-    let exact = ScalarOutcome::OtherRefusal;
     let bounds = fsl_replay_spine::route::test_bounds();
     let exec = fsl_replay_spine::route::route_exec(&bounds);
-    assert_eq!(
+    assert!(
         scalar_agreement(
             function_claim(Vec::new()),
-            exact.clone(),
+            ScalarOutcome::OtherRefusal,
             &fsl_foundation::identity_text::WireLimits::new(&bounds, exec.storage().budget()),
         )
         .expect("the comparison read stays within bounds")
-        .unwrap_err(),
-        exact
+        .unwrap_err()
+        .same_as(
+            &ScalarOutcome::OtherRefusal,
+            &fsl_foundation::identity_text::WireLimits::new(&bounds, exec.storage().budget()),
+        )
+        .expect("the outcome comparison stays within bounds")
     );
 }
 
-/// FR-357-AC-10: a copy of the cause names the claim and the outcome, and
-/// is measured and printed as the original is.
+/// FR-357-AC-10: the retained claim and outcome are measured and printed.
 #[trace("TC-904", "FR-357-AC-10")]
 #[test]
-fn tc_904_a_copied_agreement_names_its_claim_and_outcome() {
+fn tc_904_an_agreement_names_its_claim_and_outcome() {
     let original = agreement();
-    let copy = original.clone();
-    assert!(matches!(copy.claim(), Some(ScalarClaim::Function(_))));
-    assert_eq!(copy.outcome(), Some(&ScalarOutcome::OutOfRange));
-    assert_eq!(copy.measured_bytes(), original.measured_bytes());
-    let printed = format!("{copy:?}");
+    assert!(matches!(original.claim(), Some(ScalarClaim::Function(_))));
+    assert!(matches!(original.outcome(), Some(ScalarOutcome::OutOfRange)));
+    assert!(original.measured_bytes() > 0);
+    let printed = format!("{original:?}");
     assert!(
         printed.starts_with("ScalarAgreement { claim: Function("),
         "{printed}"
@@ -315,13 +316,14 @@ fn tc_178_refuses_an_oversized_scalar_agreement_cause() {
     let bounds = fsl_replay_spine::route::test_bounds();
     let exec = fsl_replay_spine::route::route_exec(&bounds);
     let oversized = scalar_agreement(
-        function_claim(vec![
-            CanonicalAssignment {
+        function_claim(
+            std::iter::repeat_with(|| CanonicalAssignment {
                 parameter: fsl_replay_base::test_support::fixture_node(0),
                 value: WitnessValue::Integer(0),
-            };
-            DEFAULT_INPUT_BYTES / 40 + 1
-        ]),
+            })
+            .take(DEFAULT_INPUT_BYTES / 40 + 1)
+            .collect(),
+        ),
         ScalarOutcome::OutOfRange,
         &fsl_foundation::identity_text::WireLimits::new(&bounds, exec.storage().budget()),
     )

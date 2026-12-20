@@ -239,7 +239,20 @@ mod tests {
     #[trace("FR-895-AC-61", "FR-895-AC-71", "FR-990-AC-21")]
     fn duplicate_effect_decisive_owner_remaps_every_reference_or_refuses() {
         let instance = WorkflowInstanceKey::try_new("test".into(), vec![1]).unwrap();
-        let anchor = NodeKey::new("fixture", vec![PathSegment::Text("Paid".into())], 0).unwrap();
+        let bounds = fsl_replay_spine::route::test_bounds();
+        let ctx = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits::default(),
+        );
+        let mut funds = crate::protocol_analysis::recording::RouteFunds::new(&ctx);
+        let anchor = NodeKey::construct(
+            "fixture".into(),
+            vec![PathSegment::Text("Paid".into())],
+            0,
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .unwrap();
         let row = RecordingObligation {
             publication_key: PublicationKey::new(
                 Subject::DuplicateEffect(NodeSubject {
@@ -304,12 +317,10 @@ mod tests {
         let mut missing = assessment.clone();
         missing.obligations.clear();
         let refusal =
-            lifecycle::remap_assessment_to_original(&mut missing, &[1, 3], &mut |_, _| Ok(()))
-                .unwrap_err();
+            lifecycle::remap_assessment_to_original(&mut missing, &[1, 3], &mut funds).unwrap_err();
         assert_eq!(refusal.cause(), "recording-original-indices");
 
-        lifecycle::remap_assessment_to_original(&mut assessment, &[1, 3, 6], &mut |_, _| Ok(()))
-            .unwrap();
+        lifecycle::remap_assessment_to_original(&mut assessment, &[1, 3, 6], &mut funds).unwrap();
         assert_eq!(assessment.trace_position, Some(1));
         let row = assessment.decisive_obligation().unwrap();
         assert_eq!(row.witness, [6, 1]);

@@ -8364,7 +8364,6 @@ mod tests {
 /// on a small stack.
 #[cfg(test)]
 mod walk_tests {
-    use super::super::recording_input::{Obligations, Slots};
     use super::*;
     use filament_checked::model::protocol::CheckedControl;
     use filament_exact::{NodeKey, PathSegment, Presence};
@@ -8380,8 +8379,14 @@ mod walk_tests {
         let row = |anchor: &str, kind: &str, cause, witness: Vec<usize>| RecordingObligation {
             publication_key: PublicationKey::new(
                 Subject::Control(super::super::obligation_order::NodeSubject {
-                    anchor: NodeKey::new("fixture", vec![PathSegment::Text(anchor.into())], 0)
-                        .unwrap(),
+                    anchor: NodeKey::construct(
+                        "fixture".to_owned(),
+                        vec![PathSegment::Text(anchor.into())],
+                        0,
+                        &fsl_replay_base::test_support::fixture_bounds(),
+                        &fsl_replay_base::test_support::fixture_storage(),
+                    )
+                    .unwrap(),
                     member: None,
                 }),
                 Occurrence::Static,
@@ -8714,49 +8719,48 @@ mod walk_tests {
         value: &serde_json::Value,
         value_type: &ValueType,
         types: &TypeEnvironment,
-    ) -> Option<Value> {
+        ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> bool {
         match (value, value_type) {
-            (serde_json::Value::Bool(value), ValueType::Boolean) => Some(Value::Boolean(*value)),
+            (serde_json::Value::Bool(_), ValueType::Boolean) => true,
             (serde_json::Value::Number(value), ValueType::Integer | ValueType::Int(_)) => value
                 .as_i64()
-                .map(|value| Value::Integer(Integer::from(value)))
-                .or_else(|| {
-                    value
-                        .as_u64()
-                        .map(|value| Value::Integer(Integer::from(value)))
-                }),
-            (serde_json::Value::String(value), ValueType::String) => {
-                Some(Value::String(value.clone()))
-            }
-            (serde_json::Value::Null, ValueType::Option(payload)) => {
-                Some(filament_exact::OptionValue::none((**payload).clone()))
-            }
+                .is_some()
+                || value.as_u64().is_some(),
+            (serde_json::Value::String(_), ValueType::String) => true,
+            (serde_json::Value::Null, ValueType::Option(_)) => true,
             (value, ValueType::Option(payload)) => {
-                let value = recording_value_recursive(value, payload, types)?;
-                filament_exact::OptionValue::present((**payload).clone(), value).ok()
+                recording_value_recursive(value, payload, types, ctx)
             }
             (serde_json::Value::Object(values), ValueType::Composite(key)) => {
-                let declaration = types.composite(key.clone())?;
+                let declaration = types
+                    .composite(key, ctx.bounds(), ctx.builder())
+                    .ok()
+                    .flatten();
+                let Some(declaration) = declaration else {
+                    return false;
+                };
                 let CompositeShape::Record(fields) = declaration.shape() else {
-                    return None;
+                    return false;
                 };
                 if values
                     .keys()
                     .any(|name| !fields.iter().any(|field| field.name() == name))
                 {
-                    return None;
+                    return false;
                 }
-                let mut supplied = Vec::new();
                 for field in fields {
-                    let Some(member) = values.get(field.name()) else {
-                        continue;
-                    };
-                    let value = recording_value_recursive(member, field.value_type(), types)?;
-                    supplied.push((field.name(), FieldValue::Present(value)));
+                    match values.get(field.name()) {
+                        Some(member)
+                            if recording_value_recursive(member, field.value_type(), types, ctx) => {}
+                        Some(_) => return false,
+                        None if field.presence() == filament_exact::Presence::Optional => {}
+                        None => return false,
+                    }
                 }
-                types.record(key.clone(), supplied).ok()
+                true
             }
-            _ => None,
+            _ => false,
         }
     }
 
@@ -8776,34 +8780,9 @@ mod walk_tests {
     /// A protocol `P` that holds only the control tree `controls`, whose
     /// first control is the root.
     pub(super) fn protocol(controls: Vec<CheckedControl>) -> CheckedProtocol<'static> {
-        CheckedProtocol {
-            order_keys: Default::default(),
-            name: "P".to_owned(),
-            on_each: false,
-            obligations: Obligations {
-                compensations: Vec::new(),
-                package: None,
-            },
-            controls: filament_checked::construct::checked_control_tree(controls),
-            package_control_nodes: None,
-            roles: Vec::new(),
-            owners: Vec::new(),
-            vias: Vec::new(),
-            edges: Vec::new(),
-            finish: None,
-            slots: Slots {
-                bodies: Vec::new(),
-                choices: Vec::new(),
-                repeats: Vec::new(),
-                binders: Vec::new(),
-                package_binders: Vec::new(),
-            },
-            channels: Vec::new(),
-            requirements: Vec::new(),
-            awaits: Vec::new(),
-            parallels: Vec::new(),
-            recommendations: BTreeMap::new(),
-        }
+        CheckedProtocol::test_control_tree(filament_checked::construct::checked_control_tree(
+            controls,
+        ))
     }
 
     /// A control named `n<node>` (qualified `P::n<node>`).
@@ -9161,7 +9140,15 @@ mod walk_tests {
     }
 
     fn node_key(seed: usize) -> NodeKey {
-        NodeKey::new("fixture", vec![PathSegment::Text(format!("r{seed}"))], 0)
+        let bounds = fsl_replay_base::test_support::fixture_bounds();
+        let storage = fsl_replay_base::test_support::fixture_storage();
+        NodeKey::construct(
+            "fixture".to_owned(),
+            vec![PathSegment::Text(format!("r{seed}"))],
+            0,
+            &bounds,
+            &storage,
+        )
             .expect("a fixture node identity is well formed")
     }
 
@@ -9170,16 +9157,29 @@ mod walk_tests {
     #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn recording_values_match_the_recursive_reader() {
+        let bounds = fsl_replay_spine::route::test_bounds();
+        let ctx = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits::default(),
+        );
         let field =
             |name: &str, value_type| FieldDeclaration::new(name, value_type, Presence::Required);
-        let types = TypeEnvironment::new(
+        let types = TypeEnvironment::bounded(
             [
                 CompositeDeclaration::new(
                     node_key(0),
                     "A",
                     CompositeShape::Record(vec![
                         field("x", ValueType::Integer),
-                        field("y", ValueType::option(ValueType::Composite(node_key(1)))),
+                        field(
+                            "y",
+                            ValueType::option(
+                                ValueType::Composite(node_key(1)),
+                                ctx.bounds(),
+                                ctx.builder(),
+                            )
+                            .expect("the test route admits an option type"),
+                        ),
                     ]),
                 ),
                 CompositeDeclaration::new(
@@ -9187,7 +9187,15 @@ mod walk_tests {
                     "B",
                     CompositeShape::Record(vec![
                         field("s", ValueType::String),
-                        field("b", ValueType::option(ValueType::Boolean)),
+                        field(
+                            "b",
+                            ValueType::option(
+                                ValueType::Boolean,
+                                ctx.bounds(),
+                                ctx.builder(),
+                            )
+                            .expect("the test route admits an option type"),
+                        ),
                     ]),
                 ),
                 CompositeDeclaration::new(
@@ -9197,9 +9205,16 @@ mod walk_tests {
                 ),
             ],
             [],
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            ctx.bounds(),
+            ctx.builder(),
         )
         .expect("the records admit");
-        fn random_type(rng: &mut Rng, depth: usize) -> ValueType {
+        fn random_type(
+            rng: &mut Rng,
+            depth: usize,
+            ctx: &fsl_eval::context::EvalContext<'_>,
+        ) -> ValueType {
             match if depth == 0 {
                 rng.below(4)
             } else {
@@ -9209,7 +9224,12 @@ mod walk_tests {
                 1 => ValueType::Integer,
                 2 => ValueType::String,
                 3 => ValueType::Composite(node_key(rng.below(4))),
-                _ => ValueType::option(random_type(rng, depth - 1)),
+                _ => ValueType::option(
+                    random_type(rng, depth - 1, ctx),
+                    ctx.bounds(),
+                    ctx.builder(),
+                )
+                .expect("the test route admits an option type"),
             }
         }
         fn random_json(rng: &mut Rng, depth: usize) -> serde_json::Value {
@@ -9237,16 +9257,14 @@ mod walk_tests {
         let mut rng = Rng(0xD1B5_4A32_D192_ED03);
         let mut read = 0;
         for _ in 0..5000 {
-            let value_type = random_type(&mut rng, 4);
+            let value_type = random_type(&mut rng, 4, &ctx);
             let json = random_json(&mut rng, 3);
-            let walked = recording_value(&json, &value_type, &types);
-            let recursive = recording_value_recursive(&json, &value_type, &types);
-            read += usize::from(recursive.is_some());
-            assert_eq!(
-                format!("{walked:?}"),
-                format!("{recursive:?}"),
-                "{json} {value_type:?}"
-            );
+            let walked = recording_value(&json, &value_type, &types, &ctx)
+                .expect("the bounded test route admits the walk")
+                .is_some();
+            let recursive = recording_value_recursive(&json, &value_type, &types, &ctx);
+            read += usize::from(recursive);
+            assert_eq!(walked, recursive, "{json} {value_type:?}");
         }
         assert!(read > 500, "the cases read: {read}");
     }
@@ -9263,12 +9281,26 @@ mod walk_tests {
     #[test]
     fn a_deep_option_type_reads_a_scalar_on_a_small_stack() {
         on_small_stack(|| {
+            let bounds = fsl_replay_spine::route::test_bounds();
+            let ctx = fsl_replay_spine::route::route_ctx(
+                &bounds,
+                filament_eval::StorageLimits::default(),
+            );
             let mut value_type = ValueType::Boolean;
             for _ in 0..OPTION_DEPTH {
-                value_type = ValueType::option(value_type);
+                value_type = ValueType::option(value_type, ctx.bounds(), ctx.builder())
+                    .expect("the test route admits an option type");
             }
-            let types = TypeEnvironment::new([], []).expect("an empty environment admits");
-            let value = recording_value(&serde_json::json!(true), &value_type, &types)
+            let types = TypeEnvironment::bounded(
+                [],
+                [],
+                filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .expect("an empty environment admits");
+            let value = recording_value(&serde_json::json!(true), &value_type, &types, &ctx)
+                .expect("value construction is admitted")
                 .expect("a present chain reads");
             let mut layers = 0;
             let mut at = &value;
@@ -9294,11 +9326,21 @@ mod walk_tests {
     #[test]
     fn a_deep_record_reads_on_a_small_stack() {
         on_small_stack(|| {
+            let bounds = fsl_replay_spine::route::test_bounds();
+            let ctx = fsl_replay_spine::route::route_ctx(
+                &bounds,
+                filament_eval::StorageLimits::default(),
+            );
             let records = (0..RECORD_DEPTH).map(|level| {
                 let next = if level + 1 == RECORD_DEPTH {
                     ValueType::Boolean
                 } else {
-                    ValueType::option(ValueType::Composite(node_key(level + 1)))
+                    ValueType::option(
+                        ValueType::Composite(node_key(level + 1)),
+                        ctx.bounds(),
+                        ctx.builder(),
+                    )
+                    .expect("the test route admits an option type")
                 };
                 CompositeDeclaration::new(
                     node_key(level),
@@ -9310,7 +9352,14 @@ mod walk_tests {
                     )]),
                 )
             });
-            let types = TypeEnvironment::new(records, []).expect("the records admit");
+            let types = TypeEnvironment::bounded(
+                records,
+                [],
+                filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .expect("the records admit");
             let mut json = serde_json::json!({"next": true});
             for _ in 1..RECORD_DEPTH {
                 // Moved in, not `json!`, which serializes its operand by
@@ -9319,8 +9368,8 @@ mod walk_tests {
                 object.insert("next".to_owned(), json);
                 json = serde_json::Value::Object(object);
             }
-            let value = recording_value(&json, &ValueType::Composite(node_key(0)), &types);
-            assert!(value.is_some(), "the nested record reads");
+            let value = recording_value(&json, &ValueType::Composite(node_key(0)), &types, &ctx);
+            assert!(value.expect("the bounded test route admits the walk").is_some(), "the nested record reads");
             while let serde_json::Value::Object(mut object) = json {
                 json = object.remove("next").unwrap_or(serde_json::Value::Null);
             }

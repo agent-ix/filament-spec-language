@@ -335,7 +335,6 @@ mod tests {
             normalization: Default::default(),
             observation: Default::default(),
             expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 97 },
-            meter: fsl_replay_base::limits::spine_limits::default_accounting(101),
             emit: fsl_package_base::EmitLimits::fixture(),
         }
     }
@@ -372,7 +371,7 @@ mod tests {
             fsl_replay_base::limits::spine_limits::StageLimits::decode(stage, true).unwrap();
         let caller = fsl_replay_certificate_check::execute::recompile::request_limits(
             &stage,
-            subject.meter,
+            fsl_replay_base::test_support::scalar_limits(),
             ReplayLimits::default(),
         )
         .unwrap();
