@@ -1312,7 +1312,7 @@ fn checked_term(
             }
             Ok(CheckedTerm::Application {
                 operator: application_operator(application.operator),
-                operation: operation_term(ids, &application.operation)?,
+                operation: operation_term(ids, &application.operation, bounds, storage)?,
                 result_type: admitted_id(ids, &application.result_type)?,
                 arguments,
                 temporal_profile: application.temporal_profile.map(profile_definition),
@@ -1817,6 +1817,8 @@ fn application_operator(operator: Operator) -> ApplicationOperator {
 fn operation_term(
     ids: &StructuralIds,
     operation: &fsl_semantics::check::Operation,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<filament_contract_model::CheckedApplicationOperation, EmitRefusal> {
     use filament_contract_model as ir;
     let laws = |laws: &[OperationLaw]| -> Result<Vec<ir::CheckedOperationLaw>, EmitRefusal> {
@@ -1886,7 +1888,7 @@ fn operation_term(
         .collect::<Result<Vec<_>, EmitRefusal>>()?;
     let (mut member, execution_point) = match operation.member() {
         Some(value) => {
-            let (member, point) = member_value(ids, value)?;
+            let (member, point) = member_value(ids, value, bounds, storage)?;
             (Some(member), point)
         }
         None => (None, None),
@@ -1919,6 +1921,8 @@ fn operation_term(
 fn member_value(
     ids: &StructuralIds,
     member: &Member,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<
     (
         filament_contract_model::CheckedOperationMember,
@@ -1927,10 +1931,16 @@ fn member_value(
     EmitRefusal,
 > {
     use filament_contract_model as ir;
-    let integer = |value: u64| filament_exact::Integer::from(value);
-    let rational = |value: &filament_exact::Rational| ir::CheckedOperationRational {
-        numerator: value.numerator().clone(),
-        denominator: value.denominator().clone(),
+    let admit = |value: filament_exact::Integer| {
+        let value = ir::CheckedOperationInteger::new(value, bounds, storage)?;
+        filament_exact::StorageBox::admitted(value, bounds, storage)
+    };
+    let integer = |value: u64| admit(filament_exact::Integer::from(value));
+    let rational = |value: &filament_exact::Rational| -> Result<_, Stop> {
+        Ok(ir::CheckedOperationRational {
+            numerator: admit(value.numerator().checked_copy(bounds, storage)?)?,
+            denominator: admit(value.denominator().checked_copy(bounds, storage)?)?,
+        })
     };
     let end = |closed: bool| {
         if closed {
@@ -1965,7 +1975,7 @@ fn member_value(
             position,
         } => ir::CheckedOperationMember::Position {
             declaration: node_id(ids, declaration),
-            position: integer(*position),
+            position: integer(*position)?,
         },
         Member::StepIdentityComponent { name } => {
             ir::CheckedOperationMember::StepIdentityComponent {
@@ -2020,20 +2030,24 @@ fn member_value(
             }
         }
         Member::TemporalInterval { interval } => ir::CheckedOperationMember::TemporalInterval {
-            interval: interval.map(|interval| ir::CheckedOperationInterval::Integer {
-                lower: integer(interval.lower()),
-                upper: match interval.upper() {
-                    filament_semantic_value::bound::TemporalUpper::Finite(value) => {
-                        Some(integer(value))
-                    }
-                    filament_semantic_value::bound::TemporalUpper::Open => None,
-                },
-            }),
+            interval: interval
+                .map(|interval| -> Result<_, Stop> {
+                    Ok(ir::CheckedOperationInterval::Integer {
+                        lower: integer(interval.lower())?,
+                        upper: match interval.upper() {
+                            filament_semantic_value::bound::TemporalUpper::Finite(value) => {
+                                Some(integer(value)?)
+                            }
+                            filament_semantic_value::bound::TemporalUpper::Open => None,
+                        },
+                    })
+                })
+                .transpose()?,
         },
         Member::TimedInterval(timed) => ir::CheckedOperationMember::TemporalInterval {
             interval: Some(ir::CheckedOperationInterval::Timed {
-                lower: rational(&timed.lower),
-                upper: timed.upper.as_ref().map(rational),
+                lower: rational(&timed.lower)?,
+                upper: timed.upper.as_ref().map(|upper| rational(upper)).transpose()?,
                 lower_end: end(timed.lower_closed),
                 upper_end: end(timed.upper_closed),
             }),
@@ -2795,11 +2809,13 @@ fn catalog_selections(
 
 /// Every occurrence `check` recorded, by node, with its FR-322 role and the
 /// location it was recorded at.
-fn recorded_occurrences(
-    graph: &SourceCheckedGraph,
-) -> Result<HashMap<NodeKey, Recorded<'_>>, EmitRefusal> {
-    let mut by_node: HashMap<NodeKey, Recorded<'_>> = HashMap::new();
-    for (key, origin, location) in graph.occurrences() {
+fn recorded_occurrences<'g>(
+    graph: &'g SourceCheckedGraph,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<HashMap<NodeKey, Recorded<'g>>, EmitRefusal> {
+    let mut by_node: HashMap<NodeKey, Recorded<'g>> = HashMap::new();
+    for (key, origin, location) in graph.occurrences(bounds, storage)? {
         let occurrence = CheckedOccurrence {
             role: checked_occurrence_role(&key, &origin)?,
             ordinal: origin.ordinal(),
@@ -2915,6 +2931,8 @@ fn equality_producer_emission_rows(
     graph: &SourceCheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
     source_map: &[CheckedSourceMapEntry],
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<EqualityProducerEmissionRow>, EmitRefusal> {
     equality_producer_emission_rows_excluding(
         graph,
@@ -2922,6 +2940,8 @@ fn equality_producer_emission_rows(
         source_map,
         &HashSet::new(),
         &BTreeSet::new(),
+        bounds,
+        storage,
     )
 }
 
@@ -2932,6 +2952,8 @@ fn equality_producer_emission_rows_excluding(
     source_map: &[CheckedSourceMapEntry],
     omitted_nodes: &HashSet<NodeKey>,
     reset_equality_nodes: &BTreeSet<NodeKey>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<EqualityProducerEmissionRow>, EmitRefusal> {
     let producer_data = graph.equality_producer_data();
     let producer_identities = graph.equality_producer_identities();
@@ -2949,10 +2971,10 @@ fn equality_producer_emission_rows_excluding(
     if producer_identities.is_empty() {
         return Ok(Vec::new());
     }
-    let expression_role = Role::new("expression");
+    let expression_role = Role::construct("expression".into(), bounds, storage)?;
     let mut occurrences_by_location: BTreeMap<(NodeKey, Location), Vec<(NodeKey, Origin)>> =
         BTreeMap::new();
-    for (node, origin, location) in graph.occurrences() {
+    for (node, origin, location) in graph.occurrences(bounds, storage)? {
         if origin.role() == &expression_role {
             occurrences_by_location
                 .entry((node.clone(), location.clone()))
@@ -2992,7 +3014,8 @@ fn equality_producer_emission_rows_excluding(
             };
             let Some(producer_data) = producer_data
                 .get(&(application.clone(), expression_location.clone()))
-                .cloned()
+                .map(|data| data.checked_copy(bounds, storage))
+                .transpose()?
             else {
                 return Err(
                     fsl_package_base::EmitRefusal::MissingEqualityIdentityContext {
@@ -3061,9 +3084,9 @@ fn equality_producer_emission_rows_excluding(
                 application.clone(),
                 checked_node,
                 occurrence,
-                filament_exact::Location::new(node.clone(), origin.clone()),
+                filament_exact::Location::construct(node.clone(), origin.clone(), bounds, storage)?,
                 source_map_entry,
-                producer_identity.clone(),
+                producer_identity.checked_copy(bounds, storage)?,
                 producer_data,
             ))
         })
@@ -3098,7 +3121,7 @@ fn push_equality_fact_witness(
     row: &EqualityProducerEmissionRow,
     key: &NodeKey,
     fact: EqualityFactWitness,
-    value_type: Option<filament_exact::ValueType>,
+    value_type: Option<Arc<filament_exact::ValueType>>,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
     wire_nodes: &[CheckedSemanticNodeV2],
     witnesses: &mut Vec<EqualityFactWitnessRow>,
@@ -3170,6 +3193,8 @@ fn equality_fact_witness_rows(
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
     wire_nodes: &[CheckedSemanticNodeV2],
     rows: &[EqualityProducerEmissionRow],
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<EqualityFactWitnessRow>, EmitRefusal> {
     let graph_nodes = graph
         .semantic_graph()
@@ -3197,7 +3222,7 @@ fn equality_fact_witness_rows(
                         }
                     },
                 },
-                Some(producer_fact.value_type.clone()),
+                Some(Arc::new(producer_fact.value_type.checked_copy(bounds, storage)?)),
                 emitted_node_ids,
                 wire_nodes,
                 &mut witnesses,
@@ -3278,7 +3303,7 @@ fn equality_fact_witness_rows(
                             }
                         },
                     },
-                    Some(typed_fact.value_type.clone()),
+                    Some(Arc::new(typed_fact.value_type.checked_copy(bounds, storage)?)),
                     emitted_node_ids,
                     wire_nodes,
                     &mut witnesses,
@@ -3335,7 +3360,7 @@ fn equality_fact_witness_rows(
                         ordinal: *ordinal,
                         ordered: *ordered,
                     },
-                    Some((*enum_type).clone()),
+                    Some(Arc::new(enum_type.checked_copy(bounds, storage)?)),
                     emitted_node_ids,
                     wire_nodes,
                     &mut witnesses,
@@ -3352,6 +3377,8 @@ fn equality_fact_witness_rows(
                 emitted_node_ids,
                 wire_nodes,
                 &mut witnesses,
+                bounds,
+                storage,
             )?;
         }
     }
@@ -3366,6 +3393,8 @@ fn quantity_equality_witness_rows(
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
     wire_nodes: &[CheckedSemanticNodeV2],
     witnesses: &mut Vec<EqualityFactWitnessRow>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(), EmitRefusal> {
     let identity = row.producer_identity();
     for unit_fact in identity.unit_facts() {
@@ -3548,7 +3577,7 @@ fn quantity_equality_witness_rows(
                         ordinal: term.ordinal,
                         base: term.base.clone(),
                         base_node,
-                        exponent: term.exponent.to_string().into_boxed_str(),
+                        exponent: term.exponent.to_decimal_text(bounds, storage)?.as_str().into(),
                     },
                     None,
                     emitted_node_ids,
@@ -3596,8 +3625,8 @@ fn quantity_equality_witness_rows(
                         ordinal: edge.ordinal,
                         target: edge.target.clone(),
                         target_node,
-                        scale: checked_rational(payload.factor()),
-                        offset: checked_rational(payload.offset()),
+                        scale: checked_rational(payload.factor(), bounds, storage)?,
+                        offset: checked_rational(payload.offset(), bounds, storage)?,
                     },
                     None,
                     emitted_node_ids,
@@ -3622,6 +3651,8 @@ fn checked_equality_term_data(
         filament_contract_model::SelectedModelEnumMemberRow,
     )],
     rows: &[EqualityProducerEmissionRow],
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Option<filament_contract_model::CheckedTermDataV2>, EmitRefusal> {
     if rows.is_empty() {
         return Ok(None);
@@ -3869,6 +3900,8 @@ fn checked_equality_term_data(
                 row.producer_data(),
                 row.producer_identity(),
                 quantity_type_keys,
+                bounds,
+                storage,
             )?
         } else {
             Vec::new()
@@ -4033,11 +4066,15 @@ fn emission_composites(
 /// during checking, but they are not available to a package reader.
 fn source_declaration_key_rewrites(
     graph: &SourceCheckedGraph,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<SourceDeclarationKeys, EmitRefusal> {
     fsl_semantics::check::source_declarations_from_graph_with_composites(
         graph,
         emission_composites(graph),
-    )
+        bounds,
+        storage,
+    )?
     .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)
 }
 
@@ -4434,6 +4471,8 @@ fn checked_dispatch_tables(
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
     source_map: &[CheckedSourceMapEntry],
     source_keys: &SourceDeclarationKeys,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<filament_contract_model::CheckedDispatchCandidateTable>, EmitRefusal> {
     let mut rows = Vec::with_capacity(graph.dispatch_producer_decisions().len());
     for ((application, location), decision) in graph.dispatch_producer_decisions() {
@@ -4445,7 +4484,7 @@ fn checked_dispatch_tables(
             .cloned()
             .ok_or_else(refusal)?;
         let mut occurrences = graph
-            .occurrences()
+            .occurrences(bounds, storage)?
             .filter(|(node, _, found_location)| node == application && *found_location == location);
         let Some((_, origin, _)) = occurrences.next() else {
             return Err(refusal());
@@ -4588,17 +4627,21 @@ fn checked_term_data(
     regions: &impl Fn(&Location) -> Option<SourceRegion>,
     meter: &mut OutputMeter,
     use_budget: &mut impl use_locations::UseProducerBudget,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Option<filament_contract_model::CheckedTermDataV2>, EmitRefusal> {
     let mut term_data = checked_equality_term_data(
         graph,
         producer_node_ids,
         selected_model_members,
         equality_rows,
+        bounds,
+        storage,
     )?
     .unwrap_or_default();
     meter.charge(&term_data.equality_decisions)?;
     term_data.dispatch_tables =
-        checked_dispatch_tables(graph, emitted_node_ids, source_map, source_keys)?;
+        checked_dispatch_tables(graph, emitted_node_ids, source_map, source_keys, bounds, storage)?;
     meter.charge(&term_data.dispatch_tables)?;
     term_data.protocol_locations =
         protocol_locations::checked_protocol_locations(graph, producer_node_ids)?;
@@ -4880,6 +4923,8 @@ fn equality_units(
     data: &fsl_semantics::check::EqualityProducerData,
     identity: &fsl_semantics::check::EqualityProducerIdentity,
     quantity_type_keys: Vec<NodeKey>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<filament_contract_model::CheckedResolvedEqualityUnit>, EmitRefusal> {
     let mut rows = Vec::new();
     let mut seen = BTreeSet::new();
@@ -4907,7 +4952,6 @@ fn equality_units(
         let selected_unit = data
             .units()
             .get(selected_id.clone())
-            .cloned()
             .ok_or_else(
                 || fsl_package_base::EmitRefusal::MissingEqualityIdentityContext {
                     application: application.clone(),
@@ -4964,7 +5008,7 @@ fn equality_units(
                             application: application.clone(),
                         }
                     })?,
-                    exponent: exponent.to_string().into_boxed_str(),
+                    exponent: exponent.to_decimal_text(bounds, storage)?.as_str().into(),
                 })
             })
             .collect::<Result<Vec<_>, EmitRefusal>>()?;
@@ -4980,7 +5024,7 @@ fn equality_units(
                                     application: application.clone(),
                                 },
                             )?,
-                            exponent: exponent.to_string().into_boxed_str(),
+                            exponent: exponent.to_decimal_text(bounds, storage)?.as_str().into(),
                         })
                     })
                     .collect::<Result<Vec<_>, EmitRefusal>>()?,
@@ -5031,8 +5075,8 @@ fn equality_units(
                             application: application.clone(),
                         }
                     })?,
-                    scale: checked_rational(edge.scale()),
-                    offset: checked_rational(edge.offset()),
+                    scale: checked_rational(edge.scale(), bounds, storage)?,
+                    offset: checked_rational(edge.offset(), bounds, storage)?,
                 });
                 current = target;
             }
@@ -8108,8 +8152,10 @@ fn candidates_of<'g>(
     abstraction: Option<&'g AbstractionNodes>,
     declared_forms: &'g [(SemanticNode, Location)],
     interned: &[InternedNode<'g>],
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Candidates<'g>, EmitRefusal> {
-    let mut recorded = recorded_occurrences(graph)?;
+    let mut recorded = recorded_occurrences(graph, bounds, storage)?;
     // CW-05 is an original compiler product: keep the presence expression,
     // without publishing its declaration as a separate clause node.
     let unwritten_clauses: HashSet<NodeKey> = graph
@@ -8528,7 +8574,7 @@ fn emit_package_nodes_with(
         return Err(refusal);
     }
     let graph = package.checker_record();
-    let source_keys = source_declaration_key_rewrites(graph)?;
+    let source_keys = source_declaration_key_rewrites(graph, bounds, storage)?;
     let mut timed_models_by_source: BTreeMap<(String, NodeKey), Vec<TimedModelRef<'_>>> =
         BTreeMap::new();
     for (model, facts) in graph
@@ -8548,10 +8594,18 @@ fn emit_package_nodes_with(
     let mut foreign = ForeignNodes::of(package, limits)?;
     let abstraction = package
         .abstraction()
-        .map(|relation| graph.abstraction_nodes(relation))
+        .map(|relation| graph.abstraction_nodes(relation, bounds, storage))
+        .transpose()?
         .transpose()
         .map_err(fsl_package_base::EmitRefusal::Abstraction)?;
-    let interned = interned_component_operands(package, graph, abstraction.as_ref(), &foreign)?;
+    let interned = interned_component_operands(
+        package,
+        graph,
+        abstraction.as_ref(),
+        &foreign,
+        bounds,
+        storage,
+    )?;
     let candidates = candidates_of(
         ids,
         &foreign,
@@ -8559,6 +8613,8 @@ fn emit_package_nodes_with(
         abstraction.as_ref(),
         &declared_forms,
         &interned,
+        bounds,
+        storage,
     )?;
     let OmissionPlan {
         selected_dimension_packages,
@@ -8894,12 +8950,16 @@ fn emit_package_nodes_with(
         &source_map,
         &omitted_keys,
         &clock_union_reset_projection.equality_keys,
+        bounds,
+        storage,
     )?;
     let mut equality_fact_witness_rows = equality_fact_witness_rows(
         graph,
         &producer_node_ids,
         &nodes,
         &equality_producer_identity_rows,
+        bounds,
+        storage,
     )?;
     let omitted_use_keys = if has_consuming_roots && !dropped.is_empty() {
         original_omitted_use_keys(&candidates, &dropped, use_budget)?
@@ -8923,6 +8983,8 @@ fn emit_package_nodes_with(
         &regions,
         &mut meter,
         &mut use_budget,
+        bounds,
+        storage,
     )?;
     drop(omitted_use_keys);
     if value_validity.renumbering.renumbers() {
@@ -13260,6 +13322,8 @@ fn interned_component_operands<'g>(
     graph: &'g SourceCheckedGraph,
     abstraction: Option<&'g AbstractionNodes>,
     foreign: &ForeignNodes,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<InternedNode<'g>>, EmitRefusal> {
     let mut local: HashSet<NodeKey> = graph
         .semantic_graph()
@@ -13355,7 +13419,7 @@ fn interned_component_operands<'g>(
     interned
         .into_iter()
         .map(|(key, (source_graph, node))| {
-            let mut occurrences = recorded_occurrences(source_graph)?
+            let mut occurrences = recorded_occurrences(source_graph, bounds, storage)?
                 .remove(&key)
                 .unwrap_or_default();
             if occurrences.is_empty() {

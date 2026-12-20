@@ -1491,7 +1491,7 @@ fn data_at_lowered_types(
     data: &EqualityProducerData,
     exact: super::exact_ops::Exact<'_>,
 ) -> Result<EqualityProducerData, filament_exact::Stop> {
-    let mut data = data.checked_copy(exact)?;
+    let mut data = data.checked_copy(exact.bounds(), exact.storage())?;
     for fact in &mut data.operand_type_facts {
         if fact.role != super::ir::EqualityUnitOperandRole::Source {
             continue;

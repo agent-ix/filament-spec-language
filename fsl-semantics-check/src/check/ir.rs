@@ -296,13 +296,17 @@ fn copy_operands(
 }
 
 impl EqualityProducerData {
-    /// These facts copied under `exact`.
+    /// These facts copied under the caller's bounds and live storage owner.
     ///
     /// # Errors
     ///
     /// The [`Stop`] of a copy.
-    pub(crate) fn checked_copy(&self, exact: Exact<'_>) -> Result<Self, Stop> {
-        let (bounds, storage) = (exact.bounds(), exact.storage());
+    pub fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, Stop> {
+        let exact = Exact::new(bounds, storage);
         Ok(Self {
             operator: self.operator,
             schedule: self.schedule,
@@ -338,12 +342,17 @@ impl EqualityProducerData {
 }
 
 impl EqualityProducerIdentity {
-    /// This witness copied under `exact`.
+    /// This witness copied under the caller's bounds and live storage owner.
     ///
     /// # Errors
     ///
     /// The [`Stop`] of a copy.
-    pub(crate) fn checked_copy(&self, exact: Exact<'_>) -> Result<Self, Stop> {
+    pub fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, Stop> {
+        let exact = Exact::new(bounds, storage);
         Ok(Self {
             application: self.application.clone(),
             location: self.location.clone(),
