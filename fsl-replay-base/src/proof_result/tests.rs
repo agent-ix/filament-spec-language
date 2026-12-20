@@ -843,7 +843,8 @@ fn retained_replay_stop_frames_cannot_bypass_envelope_bound() {
         read_backend_provider_envelope(&provider, limits).unwrap_err(),
         ProofResultRefusal::BoundExceeded(BoundExceeded {
             bound: (base + 1) as u64,
-            actual: (base + 2) as u128,
+            // The 99-byte call-frame callee is counted in full.
+            actual: (base + 99) as u128,
         })
     );
 
