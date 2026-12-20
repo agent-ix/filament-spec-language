@@ -39,13 +39,22 @@ impl<S> Clone for PlanPrefix<'_, S> {
 /// Required operations at the producer's existing evaluation points.
 pub trait PlanOperations<R> {
     /// Original step retained in prefixes and certificates.
-    type Step: Clone + std::fmt::Debug;
+    type Step: std::fmt::Debug;
     /// Original stopped rule evaluation.
     type Stop: std::fmt::Debug + From<fsl_eval::automaton::PolicyStateError>;
     /// Validated original semantic-incomplete conjunction handle.
     type Retained: std::fmt::Debug;
     /// Canonical operation and argument order.
     type StepKey: Ord + Clone;
+    /// Make a route-bounded owned copy of one already admitted step.
+    ///
+    /// # Errors
+    /// The caller's stop when the copy cannot fit its route bounds or storage.
+    fn copy_step(
+        &self,
+        ctx: &EvalContext<'_>,
+        step: &Self::Step,
+    ) -> Result<Self::Step, Self::Stop>;
     /// Read the objective direction.
     fn direction(&self, rules: &R) -> Direction;
     /// Read the admitted objective classification.
@@ -128,8 +137,18 @@ pub trait PlanOperations<R> {
         None
     }
     /// Attach a solver's exact dense delay under the original plan request.
-    fn with_delay(&self, step: &Self::Step, _delay: Rational) -> Self::Step {
-        step.clone()
+    fn with_delay(
+        &self,
+        ctx: &EvalContext<'_>,
+        step: &Self::Step,
+        delay: Rational,
+    ) -> Result<Self::Step, Self::Stop> {
+        Ok(self.set_delay(self.copy_step(ctx, step)?, delay))
+    }
+    /// Attach a delay to an owned copy. Integrations without a delay retain
+    /// the original step by default.
+    fn set_delay(&self, step: Self::Step, _delay: Rational) -> Self::Step {
+        step
     }
     /// Whether the original objective minimizes the dense elapsed time.
     fn minimizes_elapsed(&self, _rules: &R) -> bool {

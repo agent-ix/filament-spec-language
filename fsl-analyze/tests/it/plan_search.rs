@@ -112,8 +112,11 @@ impl<R: PlanRules> PlanOperations<R> for NativePlanOperations {
     fn native_values<'s>(&self, step: &'s PlanStep) -> Option<(&'s ObjectReference, &'s [Value])> {
         step.native_values()
     }
-    fn with_delay(&self, step: &PlanStep, delay: Rational) -> PlanStep {
-        step.clone().with_delay(delay)
+    fn copy_step(&self, exec: &EvalContext<'_>, step: &PlanStep) -> Result<PlanStep, RuleStop> {
+        step.checked_copy(exec)
+    }
+    fn set_delay(&self, step: PlanStep, delay: Rational) -> PlanStep {
+        step.with_delay(delay)
     }
     fn minimizes_elapsed(&self, rules: &R) -> bool {
         rules.minimizes_elapsed()
