@@ -5,9 +5,7 @@ use filament_exact::{Integer, Value};
 use ix_trace_rs::implements;
 
 use super::values::{admit_text_value, Values};
-use super::{
-    choosing, text_domain_count_selected, text_unrank_selected, Domain, TextCache,
-};
+use super::{choosing, text_domain_count_selected, text_unrank_selected, Domain, TextCache};
 use crate::context::EvalContext;
 use crate::simulation::model::ModelKeyExpansionError;
 

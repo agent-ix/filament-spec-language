@@ -869,24 +869,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             }
             ControlStep::Send => {
                 if self.gate(state, step.path, GatedStep::Send) {
-                    self.send(
-                        state,
-                        step,
-                        after,
-                        gathered,
-                        ctx,
-                    )?;
+                    self.send(state, step, after, gathered, ctx)?;
                 }
             }
             ControlStep::Receive => {
                 if self.gate(state, step.path, GatedStep::Receive) {
-                    self.receive(
-                        state,
-                        step,
-                        after,
-                        gathered,
-                        ctx,
-                    )?;
+                    self.receive(state, step, after, gathered, ctx)?;
                 }
             }
             ControlStep::Event if self.program.recommendations.contains_key(&step.node) => {
@@ -907,13 +895,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             ControlStep::Fence => {
                 let ordering = self.program.fence_ordering(step.node)?;
                 if self.gate(state, step.path, GatedStep::Fence(ordering)) {
-                    self.fence(
-                        state,
-                        step,
-                        after,
-                        gathered,
-                        ctx,
-                    )?;
+                    self.fence(state, step, after, gathered, ctx)?;
                 }
             }
             ControlStep::Sequence
@@ -1481,7 +1463,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         gathered: &mut Gathered<M>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<(), ExpansionStop> {
-        let ThreadStep { ordinal, path, node } = step;
+        let ThreadStep {
+            ordinal,
+            path,
+            node,
+        } = step;
         let text = self.program.text(node)?.to_owned();
         let ordering = self.program.fence_ordering(node)?;
         let mut next = state.clone();

@@ -1321,7 +1321,8 @@ pub struct PackageModelInput<'p> {
     world: std::sync::Arc<fsl_package_read::BareWorld>,
     value_worlds: std::sync::Mutex<Vec<std::sync::Arc<fsl_package_read::BareWorld>>>,
     value_parameters: std::sync::Mutex<ValueParameterFacts>,
-    pub(in crate::simulation::model) model_test_preparation: std::sync::Mutex<super::model_based_test::preparation::PreparationCache>,
+    pub(in crate::simulation::model) model_test_preparation:
+        std::sync::Mutex<super::model_based_test::preparation::PreparationCache>,
     model: StateModel,
     model_selections: Vec<DomainPackageRef>,
     operations: OperationTable,

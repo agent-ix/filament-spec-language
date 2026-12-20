@@ -6,9 +6,8 @@
 use super::{ModelKeyError, ModelKeyExpansionError};
 use crate::context::EvalContext;
 use filament_exact::{
-    ClockPlaceReference, CollectionKind, CollectionType, FieldValue, Integer, MapType,
-    NodeKey, ObjectReference, Presence, TextType, UnionMember, Value,
-    ValueType,
+    ClockPlaceReference, CollectionKind, CollectionType, FieldValue, Integer, MapType, NodeKey,
+    ObjectReference, Presence, TextType, UnionMember, Value, ValueType,
 };
 use filament_semantic_value::admission::PathStep;
 use filament_semantic_value::declaration::{

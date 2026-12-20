@@ -289,7 +289,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         gathered: &mut Gathered<M>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<(), ModelKeyExpansionError> {
-        let ThreadStep { ordinal, path, node } = step;
+        let ThreadStep {
+            ordinal,
+            path,
+            node,
+        } = step;
         let message = self.message(node)?;
         let channel = self.channel_of(node)?;
         let text = self.program.text(node)?.to_owned();
@@ -750,7 +754,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         gathered: &mut Gathered<M>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<(), ModelKeyExpansionError> {
-        let ThreadStep { ordinal, path, node } = step;
+        let ThreadStep {
+            ordinal,
+            path,
+            node,
+        } = step;
         let message = self.message(node)?;
         let channel = self.channel_of(node)?.name.clone();
         let text = self.program.text(node)?.to_owned();

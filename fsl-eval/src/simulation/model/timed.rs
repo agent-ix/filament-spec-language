@@ -3468,9 +3468,22 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 let site = || TimedSite::Guard {
                     clause: guard.clause().to_owned(),
                 };
-                if self.guard_predicate(GuardReadContext { state, vector }, part, None, &site, policy, ctx)? {
-                    let Some(base) =
-                        self.bound(state, &vector.receiver, part.clocks(), instance, before, ctx)?
+                if self.guard_predicate(
+                    GuardReadContext { state, vector },
+                    part,
+                    None,
+                    &site,
+                    policy,
+                    ctx,
+                )? {
+                    let Some(base) = self.bound(
+                        state,
+                        &vector.receiver,
+                        part.clocks(),
+                        instance,
+                        before,
+                        ctx,
+                    )?
                     else {
                         continue;
                     };
@@ -4250,7 +4263,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     )? {
                         continue;
                     }
-                    if self.guard_predicate(GuardReadContext { state, vector }, part, Some(slot), site, policy, ctx)? {
+                    if self.guard_predicate(
+                        GuardReadContext { state, vector },
+                        part,
+                        Some(slot),
+                        site,
+                        policy,
+                        ctx,
+                    )? {
                         enabled.push(self.placed_at(
                             state,
                             receiver,
