@@ -523,7 +523,7 @@ pub(crate) fn package_operation_footprint_diagnostic_selecting(
 > {
     use filament_checked::model::observation::Observation;
     use fsl_semantics::model::footprint::{
-        ClauseBody, FootprintAdmission, FootprintDerivationError, FootprintRefusal,
+        ClauseBody, FootprintAdmission, FootprintRefusal,
     };
     let admission = FootprintAdmission::new(bounds, storage);
     let mut texts = TextLease::new(storage);

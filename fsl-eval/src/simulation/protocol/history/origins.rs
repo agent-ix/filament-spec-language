@@ -198,21 +198,6 @@ impl<'owner> LogicalOriginRetention<'owner> {
         result
     }
 
-    /// Validate actual original O metadata BEFORE even its outgoing index
-    /// handle copy. No product, index, pin or extra owned reference is made.
-    #[implements("FR-226-AC-9", "FR-226-AC-13")]
-    pub(super) fn validate_environment_inputs(
-        &self,
-        environment: &ObjectEnvironment,
-        native: &mut LogicalValueRetention<'owner>,
-    ) -> Result<(), ProjectionStop> {
-        self.require_native_owner(native)?;
-        environment.visit_reference_origin_storage(&mut KnownInput {
-            ledger: self,
-            native,
-        })
-    }
-
     /// The controlled upper entry runs this BEFORE the original native delta
     /// factory. Every input root/view/locus/node must belong to these SAME
     /// original ledgers, including empty selections retaining an old locus.
@@ -273,64 +258,6 @@ impl<'owner> LogicalOriginRetention<'owner> {
             ledger: self,
             native,
         });
-        if result.is_err() {
-            self.seen.truncate(checkpoint);
-        }
-        result
-    }
-
-    /// Validate the original mask before the SAME typed native writer runs.
-    /// No new mask/root is inferred from entries or semantic state keys.
-    pub(super) fn validate_state_writes_inputs(
-        &self,
-        original: Option<&Arc<ReferenceOriginWrites>>,
-        native: &mut LogicalValueRetention<'owner>,
-    ) -> Result<(), ProjectionStop> {
-        self.require_native_owner(native)?;
-        if let Some(original) = original {
-            visit_reference_origin_writes(
-                original,
-                &mut KnownInput {
-                    ledger: self,
-                    native,
-                },
-            )?;
-        }
-        Ok(())
-    }
-
-    /// Immediate continuation of the ORIGINAL funded typed mask writer.
-    /// Its new root/entries/owned strings were initialized under the same
-    /// constructor. Only this ledger's actual pin/slot and inspection are new.
-    pub(super) fn adopt_constructed_state_writes(
-        &mut self,
-        original: Option<&Arc<ReferenceOriginWrites>>,
-        constructed: &Arc<ReferenceOriginWrites>,
-        native: &mut LogicalValueRetention<'owner>,
-    ) -> Result<(), ProjectionStop> {
-        self.validate_state_writes_inputs(original, native)?;
-        let id = OriginId::WriteMask(Arc::as_ptr(constructed) as usize);
-        for pin in &self.seen {
-            work(self.owner)?;
-            if pin.id() == id {
-                return Ok(());
-            }
-        }
-        let checkpoint = self.seen.len();
-        let result = (|| {
-            self.admit_constructed_pin()?;
-            self.seen.push(Pin::WriteMask(Arc::clone(constructed)));
-            // The original owner visitor lends exactly the newly returned
-            // mask. KnownInput inspects initialized entries without owning
-            // their paid strings again; mask rows contain no Value payloads.
-            visit_reference_origin_writes(
-                constructed,
-                &mut KnownInput {
-                    ledger: self,
-                    native,
-                },
-            )
-        })();
         if result.is_err() {
             self.seen.truncate(checkpoint);
         }

@@ -5,7 +5,7 @@ use super::super::{key_budget, walk::exhausted, ModelKeyError, ModelKeyExpansion
 use super::*;
 use crate::context::EvalContext;
 use crate::simulation::ExpansionLimit;
-use filament_exact::{Outcome, Stop, ValueType};
+use filament_exact::{Outcome, ValueType};
 use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// Run `run` under the key policy the context's bounds and builder budget

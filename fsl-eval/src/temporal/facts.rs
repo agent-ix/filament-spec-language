@@ -338,15 +338,16 @@ fn aggregate_binding<'a>(term: &'a CheckedTerm, key: &str) -> Option<&'a Checked
 }
 
 /// Why an aggregate atom was not read from its package term: a member is not
-/// readable, or a bound or an interruption stopped the read.
+/// readable (the evaluator faults where it reads that atom), or a bound or an
+/// interruption stopped the read.
 enum AggregateRead {
-    Unreadable(InternalFault),
+    Unreadable,
     Stopped(Stop),
 }
 
 impl From<InternalFault> for AggregateRead {
-    fn from(fault: InternalFault) -> Self {
-        Self::Unreadable(fault)
+    fn from(_: InternalFault) -> Self {
+        Self::Unreadable
     }
 }
 
@@ -435,7 +436,7 @@ fn aggregate_atom(
         _ => return Err(aggregate_fault().into()),
     };
     let min_count = aggregate_count(term, "min_count", numbers)?;
-    let aggregate = match AggregateTerm::new(kind, window, min_count, numbers) {
+    let aggregate = match AggregateTerm::new(kind, window, min_count, numbers.bounds(), numbers.storage()) {
         Ok(aggregate) => aggregate,
         Err(TermError::Stopped(stop)) => return Err(stop.into()),
         Err(TermError::Refused(_)) => return Err(aggregate_fault().into()),
@@ -623,7 +624,7 @@ impl Built {
                 // where the evaluator reads it. A stop ends the build.
                 let atom = match aggregate_atom(term, numbers) {
                     Ok(atom) => atom,
-                    Err(AggregateRead::Unreadable(_)) => continue,
+                    Err(AggregateRead::Unreadable) => continue,
                     Err(AggregateRead::Stopped(stop)) => return Err(stop),
                 };
                 if let Some(slot) = usize::try_from(number)

@@ -70,6 +70,10 @@ mod verus_proofs;
 /// The number of `length`-element sequences of distinct values drawn from
 /// `base` values, P(`base`, `length`), saturating at `u128::MAX`; 0 when
 /// `length` exceeds `base`.
+///
+/// The reference the funded [`arrangements_with_work`] is proved and tested
+/// against.
+#[cfg(any(test, kani, verus_keep_ghost))]
 #[cfg_attr(not(verus_keep_ghost), implements("FR-120-AC-28"))]
 #[inline(always)]
 #[cfg_attr(

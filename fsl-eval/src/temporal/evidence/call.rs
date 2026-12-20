@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::temporal::{Activation as ClauseActivation, TemporalProfile};
 use filament_eval::{CallAdmissionFailure, CallAdmissionLocus, CallAdmissionRecord, CallFailure};
-use filament_exact::{LimitKind, Stop};
+use filament_exact::Stop;
 use filament_semantic_value::admission::AdmissionRecord;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 

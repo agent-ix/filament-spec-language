@@ -85,17 +85,12 @@ impl<'c> Numbers<'c> {
     }
 
     /// The rational whose value is `count`.
-    pub(crate) fn from_count(&self, count: u64) -> Result<Rational, Stop> {
+    pub(crate) fn count(&self, count: u64) -> Result<Rational, Stop> {
         self.rational(&Integer::from(count))
     }
 
     /// A copy of `value` under this storage owner.
     pub(crate) fn copy(&self, value: &Rational) -> Result<Rational, Stop> {
-        value.checked_copy(self.bounds, self.storage)
-    }
-
-    /// A copy of the integer `value` under this storage owner.
-    pub(crate) fn copy_integer(&self, value: &Integer) -> Result<Integer, Stop> {
         value.checked_copy(self.bounds, self.storage)
     }
 
@@ -106,13 +101,8 @@ impl<'c> Numbers<'c> {
             .map(|text| text.as_str().to_owned())
     }
 
-    /// The integer a canonical decimal spelling names.
-    pub(crate) fn parse_integer(&self, spelling: &str) -> Result<Integer, Stop> {
-        Integer::parse_canonical(spelling, self.bounds, self.storage)
-    }
-
     /// `value` as an `i128`, or `None` when it does not fit.
-    pub(crate) fn to_i128(&self, value: &Integer) -> Result<Option<i128>, Stop> {
+    pub(crate) fn to_i128(self, value: &Integer) -> Result<Option<i128>, Stop> {
         Ok(self.decimal(value)?.parse::<i128>().ok())
     }
 
@@ -191,40 +181,6 @@ impl<'c> Numbers<'c> {
     /// The order of `left` and `right`.
     pub(crate) fn order(&self, left: &Rational, right: &Rational) -> Result<Ordering, Stop> {
         fsl_eval_kernel::rational_compare(left, right, self.bounds, self.storage)
-    }
-
-    /// The least of `left` and `right`, the first when they are equal.
-    pub(crate) fn least<'v>(
-        &self,
-        left: &'v Rational,
-        right: &'v Rational,
-    ) -> Result<&'v Rational, Stop> {
-        Ok(if self.order(right, left)?.is_lt() {
-            right
-        } else {
-            left
-        })
-    }
-
-    /// The order of `left` and `right`, integers.
-    pub(crate) fn order_integers(&self, left: &Integer, right: &Integer) -> Result<Ordering, Stop> {
-        if completed(order_numbers(
-            OrderingOperator::Less,
-            OrderedOperands::Integers(left, right),
-            self.bounds,
-            self.storage,
-        ))? {
-            Ok(Ordering::Less)
-        } else if completed(order_numbers(
-            OrderingOperator::Greater,
-            OrderedOperands::Integers(left, right),
-            self.bounds,
-            self.storage,
-        ))? {
-            Ok(Ordering::Greater)
-        } else {
-            Ok(Ordering::Equal)
-        }
     }
 
     /// The floor quotient and the remainder of `numerator` by the non-zero
