@@ -33,7 +33,8 @@ use crate::model::object_environment::{
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::OperationDeclaration;
 use filament_semantic_value::declaration::{
-    CompositeDeclaration, CompositeShape, FieldDeclaration, FieldRef, TypeEnvironment,
+    CompositeDeclaration, CompositeShape, EnvironmentError, FieldDeclaration, FieldRef,
+    ObjectTypeDeclaration, TypeEnvironment, TypeEnvironmentLimits,
 };
 use filament_semantic_value::object_closure::{
     ObjectClosure, ObjectClosureCause, ObjectClosureError, ObjectClosureRefusal,
@@ -4078,6 +4079,10 @@ pub(super) struct PopulationValues<'t> {
     /// Each post-state integer admitted outside its declared range, in
     /// walk order.
     out_of_range: Vec<OutOfRange>,
+    /// The FR-082 ceiling the package's type environment was admitted
+    /// under, which a closure over widened declarations is admitted under
+    /// too.
+    ancestor_steps: u64,
     /// The contexts of the snapshot the clause reads (FR-106 "Behavior",
     /// "read contexts"), in document order: empty for a clause whose
     /// receiver is an object.
@@ -5108,6 +5113,7 @@ fn admit_population_values_with_clock_shapes<'t>(
         unresolved: references.unresolved,
         clock_references: references.clock_references,
         out_of_range,
+        ancestor_steps,
         read_contexts,
     })
 }
@@ -5740,12 +5746,16 @@ pub(super) fn finish_populations(
     let out_of_range = values.out_of_range;
     // The closure admits each slot against its declared type, which an
     // out-of-range post-state integer breaks by definition. Such a closure
-    // needs the declarations with `Int[lo, hi]` widened to `Integer`, and the
-    // shared type environment offers no copy of its composites and unit
-    // table to build that environment from.
-    if !out_of_range.is_empty() {
-        return Err(fault("post-state-range-widening-unavailable"));
-    }
+    // is built over the declarations with `Int[lo, hi]` widened to
+    // `Integer`; evaluation still resolves fields through the checked
+    // package's own `types`, and reads the exact slots.
+    let widened;
+    let closure_types = if out_of_range.is_empty() {
+        types
+    } else {
+        widened = widen_ranges(types, values.ancestor_steps, bounds, storage)?;
+        &widened
+    };
     let population_provenance = values.facts.population_provenance(bounds, storage)?;
     let population_reference_closures = values.population_reference_closures.clone();
     let extents = super::relationships::build_extents(
@@ -5796,10 +5806,17 @@ pub(super) fn finish_populations(
     let mut closure_references = BTreeSet::new();
     for (reference, attributes) in values.objects {
         if closure_references.insert(reference.clone()) {
+            // A widened environment declares widened collection and option
+            // types, which a value of one carries.
+            let attributes = if out_of_range.is_empty() {
+                attributes
+            } else {
+                widen_attributes(attributes, bounds, storage)?
+            };
             closure_objects.push((reference, attributes));
         }
     }
-    let closure = ObjectClosure::new(types, closure_objects, &tolerated, bounds, storage)
+    let closure = ObjectClosure::new(closure_types, closure_objects, &tolerated, bounds, storage)
         .map_err(map_closure_error)?;
     let environment = ObjectEnvironment::new(closure)
         .with_references(references)
@@ -5823,6 +5840,249 @@ pub(super) fn finish_populations(
         completeness: values.completeness,
         out_of_range,
     })
+}
+
+/// `types` with every object field declared `Int[lo, hi]` declared
+/// `Integer` instead, everything else unchanged: the declaration order,
+/// presence, redefinitions, supertypes, composites and units all carry
+/// over, so a slot position means the same field in either environment.
+/// The widened declarations are admitted under the package's own
+/// `ancestor_steps`, which `types` was admitted under.
+fn widen_ranges(
+    types: &TypeEnvironment,
+    ancestor_steps: u64,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<TypeEnvironment, AdmissionFailure> {
+    let composites = types
+        .composites()
+        .map(|declaration| declaration.checked_copy(bounds, storage))
+        .collect::<Result<Vec<_>, Stop>>()?;
+    let mut object_types = Vec::new();
+    for declaration in types.object_types() {
+        let mut attributes = Vec::with_capacity(declaration.attributes().len());
+        for field in declaration.attributes() {
+            let value_type = widen_range(field.value_type(), bounds, storage)?;
+            let widened = FieldDeclaration::new(field.name(), value_type, field.presence());
+            attributes.push(match field.redefines() {
+                Some(target) => widened.with_redefines(target.clone()),
+                None => widened,
+            });
+        }
+        object_types.push(
+            ObjectTypeDeclaration::new(declaration.key(), declaration.name(), attributes)
+                .with_supertypes(declaration.supertypes().to_vec()),
+        );
+    }
+    let units = types.units().checked_copy(bounds, storage)?;
+    match TypeEnvironment::bounded(
+        composites,
+        object_types,
+        TypeEnvironmentLimits { ancestor_steps },
+        bounds,
+        storage,
+    ) {
+        Ok(widened) => Ok(widened.with_units(units)),
+        Err(EnvironmentError::Stopped(stop)) => Err(stop.into()),
+        Err(_) => Err(fault("widened-type-environment-refused")),
+    }
+}
+
+/// The attributes of one object with every present value widened by
+/// [`widen_value`].
+fn widen_attributes<'t>(
+    attributes: Vec<(&'t str, FieldValue)>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<(&'t str, FieldValue)>, AdmissionFailure> {
+    attributes
+        .into_iter()
+        .map(|(name, slot)| match slot {
+            FieldValue::Present(value) => Ok((
+                name,
+                FieldValue::Present(widen_value(&value, bounds, storage)?),
+            )),
+            other => Ok((name, other)),
+        })
+        .collect()
+}
+
+/// A node of a widening walk: entered before its children, left after.
+enum Widening<'a, T> {
+    Enter(&'a T),
+    Leave(&'a T),
+}
+
+/// `value` with the declared type of every option, collection and map it
+/// is, or holds as a payload, element or map value at any depth, widened by
+/// [`widen_range`], so the type a value carries is the one a widened
+/// environment declares. Elements, entries and their order are unchanged:
+/// an integer's canonical key does not depend on its declared range. Every
+/// other value is copied as it is. The walk keeps its own stack, so the
+/// value's nesting is not the native stack's depth.
+fn widen_value(
+    value: &Value,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Value, AdmissionFailure> {
+    let mut visits = vec![Widening::Enter(value)];
+    let mut done: Vec<Value> = Vec::new();
+    while let Some(visit) = visits.pop() {
+        match visit {
+            Widening::Enter(node) => match node {
+                Value::Collection(collection) => {
+                    visits.push(Widening::Leave(node));
+                    visits.extend(collection.elements().iter().rev().map(Widening::Enter));
+                }
+                Value::Option(option) => {
+                    visits.push(Widening::Leave(node));
+                    visits.extend(option.payload().map(Widening::Enter));
+                }
+                Value::Map(map) => {
+                    visits.push(Widening::Leave(node));
+                    visits.extend(map.entries().iter().rev().map(|(_, v)| Widening::Enter(v)));
+                }
+                other => done.push(other.checked_copy(bounds, storage)?),
+            },
+            Widening::Leave(node) => {
+                let widened = match node {
+                    Value::Collection(collection) => {
+                        let declared = collection.collection_type();
+                        let elements = take_last(&mut done, collection.elements().len())?;
+                        let widened = filament_exact::CollectionType::new(
+                            declared.kind(),
+                            widen_range(declared.element(), bounds, storage)?,
+                            declared.bound(),
+                        );
+                        completed(filament_exact::form_grouped(
+                            &widened, elements, bounds, storage,
+                        ))?
+                    }
+                    Value::Option(option) => {
+                        let payload = match option.payload() {
+                            Some(_) => Some(take_last(&mut done, 1)?.remove(0)),
+                            None => None,
+                        };
+                        completed(filament_exact::OptionValue::construct_admitted(
+                            widen_range(option.payload_type(), bounds, storage)?,
+                            payload,
+                            bounds,
+                            storage,
+                        ))?
+                    }
+                    Value::Map(map) => {
+                        let declared = map.map_type();
+                        let values = take_last(&mut done, map.entries().len())?;
+                        let mut entries = Vec::with_capacity(values.len());
+                        for ((key, _), value) in map.entries().iter().zip(values) {
+                            entries.push((key.checked_copy(bounds, storage)?, value));
+                        }
+                        filament_exact::from_admitted_map(
+                            widened_map_type(declared, bounds, storage)?,
+                            entries,
+                            bounds,
+                            storage,
+                        )?
+                    }
+                    _ => return Err(fault("widening-left-a-leaf")),
+                };
+                done.push(widened);
+            }
+        }
+    }
+    match (done.pop(), done.is_empty()) {
+        (Some(widened), true) => Ok(widened),
+        _ => Err(fault("widening-left-no-single-value")),
+    }
+}
+
+/// The last `count` results of a widening walk, in walk order.
+fn take_last<T>(done: &mut Vec<T>, count: usize) -> Result<Vec<T>, AdmissionFailure> {
+    let at = done
+        .len()
+        .checked_sub(count)
+        .ok_or_else(|| fault("widening-lost-a-child"))?;
+    Ok(done.split_off(at))
+}
+
+/// `Map<key, values>` of `map` with its value type widened by
+/// [`widen_range`]; the key is a leaf and is copied as it is.
+fn widened_map_type(
+    map: &filament_exact::MapType,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<filament_exact::MapType, AdmissionFailure> {
+    filament_exact::MapType::new(
+        map.key().checked_copy(bounds, storage)?,
+        widen_range(map.values(), bounds, storage)?,
+        map.bound(),
+    )
+    .map_err(|_| fault("widened-map-key-not-a-leaf"))
+}
+
+/// `value_type` with every `Int[lo, hi]` it is, or holds as the payload of
+/// an option, the element of a collection or the value type of a map at
+/// any depth, widened to `Integer`. Every other node is copied as it is.
+/// The walk keeps its own stack, so the type's nesting is not the native
+/// stack's depth.
+fn widen_range(
+    value_type: &ValueType,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ValueType, AdmissionFailure> {
+    let mut visits = vec![Widening::Enter(value_type)];
+    let mut done: Vec<ValueType> = Vec::new();
+    while let Some(visit) = visits.pop() {
+        match visit {
+            Widening::Enter(node) => match node {
+                ValueType::Int(_) => done.push(ValueType::Integer),
+                ValueType::Option(option) => {
+                    visits.push(Widening::Leave(node));
+                    visits.push(Widening::Enter(option.payload()));
+                }
+                ValueType::Collection(collection) => {
+                    visits.push(Widening::Leave(node));
+                    visits.push(Widening::Enter(collection.element()));
+                }
+                ValueType::Map(map) => {
+                    visits.push(Widening::Leave(node));
+                    visits.push(Widening::Enter(map.values()));
+                }
+                other => done.push(other.checked_copy(bounds, storage)?),
+            },
+            Widening::Leave(node) => {
+                let inner = take_last(&mut done, 1)?.remove(0);
+                let widened = match node {
+                    ValueType::Option(_) => ValueType::option(inner, bounds, storage)?,
+                    ValueType::Collection(collection) => ValueType::collection(
+                        filament_exact::CollectionType::new(
+                            collection.kind(),
+                            inner,
+                            collection.bound(),
+                        ),
+                        bounds,
+                        storage,
+                    )?,
+                    ValueType::Map(map) => ValueType::map(
+                        filament_exact::MapType::new(
+                            map.key().checked_copy(bounds, storage)?,
+                            inner,
+                            map.bound(),
+                        )
+                        .map_err(|_| fault("widened-map-key-not-a-leaf"))?,
+                        bounds,
+                        storage,
+                    )?,
+                    _ => return Err(fault("widening-left-a-leaf")),
+                };
+                done.push(widened);
+            }
+        }
+    }
+    match (done.pop(), done.is_empty()) {
+        (Some(widened), true) => Ok(widened),
+        _ => Err(fault("widening-left-no-single-type")),
+    }
 }
 
 /// FR-106 checks 6 to 8 over one observation (a single document, not a
