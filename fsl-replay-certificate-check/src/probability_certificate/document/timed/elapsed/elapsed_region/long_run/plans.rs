@@ -447,7 +447,7 @@ pub(super) fn laws_at_fire(
     {
         return Ok(Vec::new());
     }
-    let mut given_probability = Rational::from_integer(filament_exact::Integer::from(1_u64));
+    let mut given_probability = budget.meter.integer(1)?;
     for (racer, (_, ticks)) in conditioned.iter().zip(given) {
         let (_, mass) = racer
             .support
@@ -810,7 +810,10 @@ mod tests {
     use ix_trace_rs::trace;
 
     fn fraction(numerator: u64, denominator: u64) -> Rational {
-        Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
+        crate::exec_fixture::fixture_rational(
+            i64::try_from(numerator).unwrap(),
+            i64::try_from(denominator).unwrap(),
+        )
     }
 
     #[trace("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]

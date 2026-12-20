@@ -47,6 +47,13 @@ use crate::refinement::history::HistoryValues;
 use fsl_replay_base::refinement::map::vocabulary;
 pub use vocabulary::{HiddenSlot, Lifting, MappedState, MappingFailure};
 
+#[cfg(test)]
+fn option_type(payload: ValueType) -> ValueType {
+    let root = crate::exec_fixture::Root::new();
+    let ctx = root.ctx();
+    ValueType::option(payload, ctx.bounds(), ctx.builder()).expect("the option type is admitted")
+}
+
 /// `invalid_runtime_input`/`wrong-role-mapping`: a system over another model
 /// than the refinement's.
 const WRONG_ROLE_MAPPING: CatalogCode =
@@ -1514,12 +1521,6 @@ mod tests {
         .expect("none is admitted")
     }
 
-    fn option_type(payload: ValueType) -> ValueType {
-        let root = crate::exec_fixture::Root::new();
-        let ctx = root.ctx();
-        ValueType::option(payload, ctx.bounds(), ctx.builder()).expect("the option type is admitted")
-    }
-
     fn collection_type(collection: filament_exact::CollectionType) -> ValueType {
         let root = crate::exec_fixture::Root::new();
         let ctx = root.ctx();
@@ -1548,20 +1549,22 @@ mod tests {
     #[trace("TC-1086", "FR-140-AC-16")]
     #[test]
     fn an_option_payload_is_lifted_and_none_stays_none() {
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         let declared = option_type(ValueType::Reference(effective("Queue")));
-        let lifted = lift_nested(&mut ring_to_queue, &declared, option_of("a", "Ring"))
+        let lifted = lift_nested(&mut ring_to_queue, &declared, option_of("a", "Ring"), &ctx)
             .expect("the payload lifts");
         same(&lifted, &option_of("a", "Queue"));
 
         let none = none_of("Ring");
-        let kept = lift_nested(&mut ring_to_queue, &declared, none).expect("none lifts");
+        let kept = lift_nested(&mut ring_to_queue, &declared, none, &ctx).expect("none lifts");
         same(
             &kept,
             &none_of("Queue"),
         );
 
-        let unmapped = lift_nested(&mut ring_to_queue, &declared, option_of("a", "Sub"));
-        assert!(matches!(unmapped, Err(Lifting::Unmapped(found)) if found.node == "Sub"));
+        let unmapped = lift_nested(&mut ring_to_queue, &declared, option_of("a", "Sub"), &ctx);
+        assert!(matches!(unmapped, Err(LiftError::Lifting(Lifting::Unmapped(found))) if found.node == "Sub"));
     }
 
     /// FR-140-AC-16 (TC-1086 step 10): a map keeps its entry order and the
@@ -1570,11 +1573,15 @@ mod tests {
     #[trace("TC-1086", "FR-140-AC-16")]
     #[test]
     fn a_map_lifts_its_values_and_reference_keys_and_keeps_its_order() {
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         let map = |key: &str, value: &str, entries: &[(&str, &str)]| {
             let map_type = filament_exact::MapType::new(
                 ValueType::Reference(effective(key)),
                 ValueType::Reference(effective(value)),
                 bound(),
+                ctx.bounds(),
+                ctx.builder(),
             )
             .expect("a leaf key");
             let entries = entries
@@ -1586,20 +1593,27 @@ mod tests {
                     )
                 })
                 .collect();
-            filament_exact::from_admitted_map(map_type, entries).expect("a map")
+            filament_exact::from_admitted_map(map_type, entries, ctx.bounds(), ctx.builder())
+                .expect("a map")
         };
-        let declared = ValueType::Map(std::sync::Arc::new(
+        let declared = ValueType::map(
             filament_exact::MapType::new(
                 ValueType::Reference(effective("Queue")),
                 ValueType::Reference(effective("Queue")),
                 bound(),
+                ctx.bounds(),
+                ctx.builder(),
             )
             .expect("a leaf key"),
-        ));
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .expect("the map type is admitted");
         let lifted = lift_nested(
             &mut ring_to_queue,
             &declared,
             map("Ring", "Ring", &[("a", "b"), ("c", "a")]),
+            &ctx,
         )
         .expect("the map lifts");
         same(&lifted, &map("Queue", "Queue", &[("a", "b"), ("c", "a")]));
@@ -1608,14 +1622,16 @@ mod tests {
             &mut ring_to_queue,
             &declared,
             map("Ring", "Sub", &[("a", "b")]),
+            &ctx,
         );
-        assert!(matches!(value_unmapped, Err(Lifting::Unmapped(_))));
+        assert!(matches!(value_unmapped, Err(LiftError::Lifting(Lifting::Unmapped(_)))));
         let key_unmapped = lift_nested(
             &mut ring_to_queue,
             &declared,
             map("Sub", "Ring", &[("a", "b")]),
+            &ctx,
         );
-        assert!(matches!(key_unmapped, Err(Lifting::Unmapped(_))));
+        assert!(matches!(key_unmapped, Err(LiftError::Lifting(Lifting::Unmapped(_)))));
     }
 
     /// FR-135-AC-6 "at every depth" (TC-1086 step 10): a `Sequence<Option<
@@ -1623,6 +1639,8 @@ mod tests {
     #[trace("TC-1086", "FR-140-AC-16")]
     #[test]
     fn a_reference_two_carriers_deep_is_lifted_in_order() {
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         let sequence = |type_name: &str| {
             sequence_value(
                 option_type(ValueType::Reference(effective(type_name))),
@@ -1636,7 +1654,7 @@ mod tests {
         let declared = collection_type(sequence_of(option_type(ValueType::Reference(
             effective("Queue"),
         ))));
-        let lifted = lift_nested(&mut ring_to_queue, &declared, sequence("Ring"))
+        let lifted = lift_nested(&mut ring_to_queue, &declared, sequence("Ring"), &ctx)
             .expect("the sequence lifts");
         same(&lifted, &sequence("Queue"));
     }
@@ -1648,6 +1666,8 @@ mod tests {
     #[trace("TC-546", "FR-141-AC-13")]
     #[test]
     fn an_argument_without_a_declared_type_is_lifted_by_its_own_type() {
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         let sequence = |type_name: &str| {
             sequence_value(
                 option_type(ValueType::Reference(effective(type_name))),
@@ -1658,16 +1678,16 @@ mod tests {
             if *concrete == effective("Ring") {
                 Ok(effective("Queue"))
             } else {
-                Err(Lifting::Fault)
+                Err(Lifting::Fault.into())
             }
         };
         let lifted =
-            lift_own(&mut ring_to_queue, &mut types, sequence("Ring")).expect("the argument lifts");
+            lift_own(&mut ring_to_queue, &mut types, sequence("Ring"), &ctx).expect("the argument lifts");
         same(&lifted, &sequence("Queue"));
-        let kept = lift_own(&mut ring_to_queue, &mut types, Value::Boolean(true));
+        let kept = lift_own(&mut ring_to_queue, &mut types, Value::Boolean(true), &ctx);
         assert!(matches!(kept, Ok(Value::Boolean(true))));
-        let unmapped = lift_own(&mut ring_to_queue, &mut types, sequence("Sub"));
-        assert!(matches!(unmapped, Err(Lifting::Unmapped(_))));
+        let unmapped = lift_own(&mut ring_to_queue, &mut types, sequence("Sub"), &ctx);
+        assert!(matches!(unmapped, Err(LiftError::Lifting(Lifting::Unmapped(_)))));
     }
 
     /// FR-140-AC-17 (TC-1086 step 11): of the object rows that name a concrete
@@ -1687,27 +1707,27 @@ mod tests {
         // `Cell` and `Queue` both specialize `Parent`, and `Special`
         // specializes `Cell`.
         let conforms = |sub: &EffectiveId, sup: &EffectiveId| {
-            sub == sup
+            Ok(sub == sup
                 || (*sup == parent && (*sub == cell || *sub == queue || *sub == special))
-                || (*sub == special && *sup == cell)
+                || (*sub == special && *sup == cell))
         };
         let rows = [
             ("queue row", Some(queue.clone())),
             ("cell row", Some(cell.clone())),
         ];
-        assert_eq!(choose_row(&rows, Some(&cell), &conforms), Ok("cell row"));
-        assert_eq!(choose_row(&rows, Some(&queue), &conforms), Ok("queue row"));
+        assert_eq!(choose_row(&rows, Some(&cell), &conforms), Ok(Ok("cell row")));
+        assert_eq!(choose_row(&rows, Some(&queue), &conforms), Ok(Ok("queue row")));
         assert_eq!(
             choose_row(&rows, Some(&parent), &conforms),
-            Err(RowChoice::Ambiguous)
+            Ok(Err(RowChoice::Ambiguous))
         );
         assert_eq!(
             choose_row(&rows, Some(&other), &conforms),
-            Err(RowChoice::Ambiguous)
+            Ok(Err(RowChoice::Ambiguous))
         );
         assert_eq!(
             choose_row(&rows, None, &conforms),
-            Err(RowChoice::Ambiguous)
+            Ok(Err(RowChoice::Ambiguous))
         );
         // A supertype of exactly one candidate picks it.
         let supertype = [
@@ -1716,7 +1736,7 @@ mod tests {
         ];
         assert_eq!(
             choose_row(&supertype, Some(&cell), &conforms),
-            Ok("special row")
+            Ok(Ok("special row"))
         );
         // Of two conforming candidates the most specific wins.
         let nested = [
@@ -1725,14 +1745,14 @@ mod tests {
         ];
         assert_eq!(
             choose_row(&nested, Some(&parent), &conforms),
-            Ok("special row")
+            Ok(Ok("special row"))
         );
         let lone = [("queue row", Some(queue.clone()))];
-        assert_eq!(choose_row(&lone, Some(&other), &conforms), Ok("queue row"));
+        assert_eq!(choose_row(&lone, Some(&other), &conforms), Ok(Ok("queue row")));
         let none: [(&str, Option<EffectiveId>); 0] = [];
         assert_eq!(
             choose_row(&none, Some(&cell), &conforms),
-            Err(RowChoice::NoRow)
+            Ok(Err(RowChoice::NoRow))
         );
     }
 
@@ -1741,7 +1761,7 @@ mod tests {
     fn incomparable_conforming_rows_are_ambiguous() {
         let (queue, cell, parent) = (effective("Queue"), effective("Cell"), effective("Parent"));
         let conforms = |sub: &EffectiveId, sup: &EffectiveId| {
-            sub == sup || (*sup == parent && (*sub == queue || *sub == cell))
+            Ok(sub == sup || (*sup == parent && (*sub == queue || *sub == cell)))
         };
         let rows = [
             ("queue row", Some(queue.clone())),
@@ -1750,7 +1770,7 @@ mod tests {
 
         assert_eq!(
             choose_row(&rows, Some(&parent), &conforms),
-            Err(RowChoice::Ambiguous)
+            Ok(Err(RowChoice::Ambiguous))
         );
     }
 
@@ -1759,11 +1779,15 @@ mod tests {
     #[trace("TC-1086", "FR-140-AC-16")]
     #[test]
     fn two_keys_lifting_to_one_abstract_key_are_a_fault() {
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         let map_type = |type_name: &str| {
             filament_exact::MapType::new(
                 ValueType::Reference(effective(type_name)),
                 ValueType::Boolean,
                 bound(),
+                ctx.bounds(),
+                ctx.builder(),
             )
             .expect("a leaf key")
         };
@@ -1779,6 +1803,8 @@ mod tests {
                     Value::Boolean(false),
                 ),
             ],
+            ctx.bounds(),
+            ctx.builder(),
         )
         .expect("a map");
         let mut to_one_key =
@@ -1787,10 +1813,11 @@ mod tests {
             };
         let lifted = lift_nested(
             &mut to_one_key,
-            &ValueType::Map(std::sync::Arc::new(map_type("Queue"))),
+            &ValueType::map(map_type("Queue"), ctx.bounds(), ctx.builder()).expect("map type"),
             concrete,
+            &ctx,
         );
-        assert!(matches!(lifted, Err(Lifting::Fault)));
+        assert!(matches!(lifted, Err(LiftError::Lifting(Lifting::Fault))));
     }
 
     /// FR-140: a value whose shape is not the declared type's is a fault, as
@@ -1798,16 +1825,20 @@ mod tests {
     #[trace("TC-1086", "FR-140-AC-16")]
     #[test]
     fn a_value_of_another_shape_than_its_declared_type_is_a_fault() {
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         let lifted = lift_nested(
             &mut ring_to_queue,
             &ValueType::Boolean,
             option_of("a", "Ring"),
+            &ctx,
         );
-        assert!(matches!(lifted, Err(Lifting::Fault)));
+        assert!(matches!(lifted, Err(LiftError::Lifting(Lifting::Fault))));
         let kept = lift_nested(
             &mut ring_to_queue,
             &ValueType::Boolean,
             Value::Boolean(true),
+            &ctx,
         );
         assert!(matches!(kept, Ok(Value::Boolean(true))));
     }
@@ -1852,6 +1883,8 @@ mod deep_tests {
         std::thread::Builder::new()
             .stack_size(512 * 1024)
             .spawn(|| {
+                let root = crate::exec_fixture::Root::new();
+                let ctx = root.ctx();
                 let mut declared = ValueType::Boolean;
                 let mut value = Value::Boolean(true);
                 for _ in 0..100_000 {
@@ -1860,11 +1893,11 @@ mod deep_tests {
                     declared = option_type(declared);
                 }
                 let mut lift = |id: &EffectiveId| Ok(id.clone());
-                let _lifted_type = lift_type(&mut lift, &declared).expect("the type lifts");
+                let _lifted_type = lift_type(&mut lift, &declared, &ctx).expect("the type lifts");
                 let mut reference =
                     |found: &ObjectReference, _: Option<&EffectiveId>| Ok(found.clone());
                 let _lifted =
-                    lift_nested(&mut reference, &declared, value).expect("the value lifts");
+                    lift_nested(&mut reference, &declared, value, &ctx).expect("the value lifts");
             })
             .expect("the thread starts")
             .join()

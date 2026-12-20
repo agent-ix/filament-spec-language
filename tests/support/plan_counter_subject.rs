@@ -8,13 +8,12 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{Bounds, Rational};
+use filament_exact::{Bounds, Rational, StorageBudget, StorageClass};
 use fsl_eval::context::EvalContext;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimState, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
-use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::SourceIdentity;
 use fsl_replay_base::plan_certificate_transport::{
     CertificateKind, CertificateNodeKey, CertificateObjective, CertificateStep,
@@ -36,6 +35,8 @@ pub(crate) fn with_counter_subject(
     second_model: bool,
     test: impl FnOnce(&ModelSimulationRequest<'_>, &ModelSystem<'_>, ModelSimState),
 ) {
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let storage = StorageBudget::new(StorageClass::Builder, 64 * 1024 * 1024);
     let domain = filament_specification::published_file(
         "proposals/planning-v1/fixtures/counter/model.semantic-ir.json",
     )
@@ -47,6 +48,8 @@ pub(crate) fn with_counter_subject(
     });
     let packages = fsl_model_intake::package_input(
         std::iter::once(domain).chain(other.as_deref().map(str::as_bytes)),
+        &bounds,
+        &storage,
     )
     .expect("the model packages admit");
     let unit = format!(
@@ -73,6 +76,8 @@ pub(crate) fn with_counter_subject(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
@@ -90,6 +95,8 @@ pub(crate) fn with_counter_subject(
         built,
         models,
         Vec::new(),
+        &bounds,
+        &storage,
     )
     .expect("the unit assembles");
     let graph = declarations
@@ -144,7 +151,6 @@ pub(crate) fn with_counter_subject(
             emit: fsl_package_base::EmitLimits::fixture(),
         },
     };
-    let bounds = fsl_replay_spine::route::test_bounds();
     let mut ctx = test_ctx(&bounds);
     let system = if second_model {
         ModelSystem::over_model(request.clone(), "example/plan-counter", &mut ctx)
@@ -223,6 +229,7 @@ pub(crate) fn one_steps(
     let operations = increment_operations(system);
     let mut found = Vec::new();
     let bounds = fsl_replay_spine::route::test_bounds();
+    let storage = StorageBudget::new(StorageClass::Builder, 64 * 1024 * 1024);
     let mut ctx = test_ctx(&bounds);
     system
         .visit_plan_candidates(initial, &operations, &mut |event| {
@@ -238,9 +245,25 @@ pub(crate) fn one_steps(
                     CertificateStep {
                         invocation: transition.clone(),
                         outcome_ordinal: outcome,
-                        delay: Rational::from_integer(0_i64.into()),
+                        delay: Rational::from_parts(
+                            &filament_exact::Integer::zero(),
+                            &filament_exact::Integer::one(),
+                            &bounds,
+                            &storage,
+                        )
+                        .expect("zero delay fits the route bounds"),
                         objective_bound: None,
-                        native: Some(std::sync::Arc::new((receiver.clone(), arguments.to_vec()))),
+                        native: Some(std::sync::Arc::new((
+                            receiver.clone(),
+                            arguments
+                                .iter()
+                                .map(|value| {
+                                    value
+                                        .checked_copy(&bounds, &storage)
+                                        .expect("native arguments fit the route bounds")
+                                })
+                                .collect(),
+                        ))),
                         scheduled: None,
                     },
                     state.clone(),
@@ -260,14 +283,17 @@ pub(crate) fn two_entry_transport(
     initial: ModelSimState,
 ) -> PlanCertificateTransport {
     let steps = one_steps(system, &initial);
-    let mut root = entry(system, initial, 0, None);
-    let mut entries = vec![root.clone()];
-    for (step, successor) in steps {
+    let parent_steps = one_steps(system, &initial)
+        .into_iter()
+        .map(|(step, _)| step)
+        .collect::<Vec<_>>();
+    let root = entry(system, initial, 0, None);
+    let mut entries = vec![root];
+    for ((root_step, successor), parent_step) in steps.into_iter().zip(parent_steps) {
         let target = entries.len();
-        root.successors.push((step.clone(), target));
-        entries.push(entry(system, successor, 1, Some((0, step))));
+        entries[0].successors.push((root_step, target));
+        entries.push(entry(system, successor, 1, Some((0, parent_step))));
     }
-    entries[0] = root;
     transport(entries)
 }
 

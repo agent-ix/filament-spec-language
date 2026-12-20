@@ -1290,15 +1290,15 @@ mod tests {
                 predicate_states: vec![state.clone()],
                 values: vec![ExactProbabilityValue {
                     state: state.clone(),
-                    value: filament_exact::Rational::new(1_i64.into(), 1_i64.into()).unwrap(),
+                    value: crate::exec_fixture::fixture_rational(1, 1),
                 }],
                 components: vec![LongRunProbabilityComponent {
                     zero_weight: None,
-                    value: filament_exact::Rational::new(1_i64.into(), 1_i64.into()).unwrap(),
-                    gain: filament_exact::Rational::new(1_i64.into(), 1_i64.into()).unwrap(),
+                    value: crate::exec_fixture::fixture_rational(1, 1),
+                    gain: crate::exec_fixture::fixture_rational(1, 1),
                     bias: vec![ExactProbabilityValue {
                         state: state.clone(),
-                        value: filament_exact::Rational::new(0_i64.into(), 1_i64.into()).unwrap(),
+                        value: crate::exec_fixture::fixture_rational(0, 1),
                     }],
                     policy: Some(vec![LongRunPolicyRow {
                         state,
@@ -1494,7 +1494,7 @@ mod tests {
         );
         let component = &mut document.certificate.components[0];
         component.zero_weight = Some(super::super::LongRunClassPair {
-            value: component.value.clone(),
+            value: crate::exec_fixture::copy_rational(&component.value),
             gain: filament_exact::Rational::from_integer(0_u64.into()),
             bias: component.bias.clone(),
             policy: component.policy.clone().unwrap(),

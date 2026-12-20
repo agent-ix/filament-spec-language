@@ -414,7 +414,7 @@ mod tests {
                                 .keys()
                                 .map(|key| crate::ExactProbabilityValue {
                                     state: key.clone(),
-                                    value: meter.integer(0)?,
+                                    value: crate::probability_certificate::document::timed::probability_fixture_integer(0),
                                 })
                                 .collect(),
                             components: Vec::new(),
@@ -432,7 +432,7 @@ mod tests {
                             .unwrap(),
                         None
                     );
-                    offered.certificate.values[0].value = meter.integer(1)?;
+                    offered.certificate.values[0].value = crate::probability_certificate::document::timed::probability_fixture_integer(1);
                     assert!(
                         matches!(
                             graph

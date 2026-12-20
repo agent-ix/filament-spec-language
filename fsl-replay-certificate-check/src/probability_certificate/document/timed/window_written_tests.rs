@@ -88,9 +88,9 @@ fn owner() -> OccurrenceKey {
 fn interval(lower: u64, upper: u64) -> CheckedInterval {
     CheckedInterval::Timed(
         TimedInterval::new(
-            Rational::from_integer(Integer::from(lower)),
+            crate::exec_fixture::fixture_rational(i64::try_from(lower).unwrap(), 1),
             true,
-            Rational::from_integer(Integer::from(upper)),
+            crate::exec_fixture::fixture_rational(i64::try_from(upper).unwrap(), 1),
             true,
         )
         .unwrap(),
@@ -225,12 +225,12 @@ fn window_written_preserves_checked_predicate_order_and_option_failures() {
         residual::Written::Predicate { index: 1, .. }
     ));
     // Scaling failure happens before visiting the child (and its holds predicate).
-    let half = Rational::new(Integer::from(1u64), Integer::from(2u64)).unwrap();
+    let half = crate::exec_fixture::fixture_rational(1, 2);
     let fraction = CheckedInterval::Timed(
         TimedInterval::new(
             half,
             true,
-            Rational::from_integer(Integer::from(1u64)),
+            crate::exec_fixture::fixture_rational(1, 1),
             true,
         )
         .unwrap(),

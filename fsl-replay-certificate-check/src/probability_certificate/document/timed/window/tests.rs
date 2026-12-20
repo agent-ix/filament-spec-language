@@ -4,8 +4,7 @@ use crate::{ExactProbabilityValue, ProbabilityDocumentLimit};
 use ix_trace_rs::trace;
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator))
-        .expect("nonzero denominator")
+    crate::exec_fixture::fixture_rational(numerator, denominator)
 }
 
 fn at(p: bool) -> Observed {
@@ -36,7 +35,7 @@ fn start_window(query: &WindowQuery, observed: Observed) -> Window {
 }
 
 fn wait_window(query: &WindowQuery, window: &Window, units: u64) -> Window {
-    with_check(|check| query.advance(window, units, check).expect("window advances"))
+    query.advance(window, units).expect("window advances")
 }
 
 fn fire_window(query: &WindowQuery, window: &Window, reward: i64, observed: Observed) -> Window {
@@ -48,7 +47,7 @@ fn fire_window(query: &WindowQuery, window: &Window, reward: i64, observed: Obse
 }
 
 fn tail_window(query: &WindowQuery, window: &Window) -> Window {
-    with_check(|check| query.tail(window, check).expect("window tails"))
+    query.tail(window).expect("window tails")
 }
 
 #[derive(Clone, Copy)]
@@ -237,7 +236,7 @@ fn delay_fraction_authenticates_original_clock_free_given_source() {
     let clock = claims.iter().find(|claim| claim.name() == "Clock").unwrap();
     assert!(fsl_semantics::check::claim_reads_clock(clock));
     assert!(matches!(
-        window_claim(&system, clock, 1, limits, &cancel, &mut storage),
+        window_claim(&system, clock, 1, limits, &cancel, &mut storage, &with_check(|check| check)),
         Err(ProbabilityDocumentError::Unsupported)
     ));
     let huge = claims.iter().find(|claim| claim.name() == "Huge").unwrap();
@@ -245,7 +244,7 @@ fn delay_fraction_authenticates_original_clock_free_given_source() {
     assert!(horizon.numerator().magnitude_bits() > 128);
     let mut oversize_storage = 0;
     assert!(matches!(
-        window_claim(&system, huge, 1, limits, &cancel, &mut oversize_storage),
+        window_claim(&system, huge, 1, limits, &cancel, &mut oversize_storage, &with_check(|check| check)),
         Err(ProbabilityDocumentError::Unsupported)
     ));
     assert_eq!(
@@ -254,7 +253,7 @@ fn delay_fraction_authenticates_original_clock_free_given_source() {
     );
     let data = claims.iter().find(|claim| claim.name() == "Data").unwrap();
     assert!(!fsl_semantics::check::claim_reads_clock(data));
-    let admitted = window_claim(&system, data, 1, limits, &cancel, &mut storage)
+    let admitted = window_claim(&system, data, 1, limits, &cancel, &mut storage, &with_check(|check| check))
         .unwrap()
         .unwrap();
     let timed = TimedSystem::for_subject(&system, data.subject()).unwrap();
@@ -321,7 +320,7 @@ fn accumulate(horizon: u64, c: i64) -> WindowQuery {
 }
 
 fn paid(query: &WindowQuery, window: &Window) -> Rational {
-    match query.payoff(window) {
+    with_check(|check| match query.payoff(window, check).expect("window payoff")) {
         Some(Payoff::Value(value)) => value,
         other => panic!("expected a decided value, got {other:?}"),
     }
@@ -361,7 +360,7 @@ fn checker_reads_a_time_lock_against_the_window_end() {
         let query = fraction(horizon, weighted);
         let window = run(&query, at(true), &events);
         assert_eq!(
-            query.locked(&window),
+            with_check(|check| query.locked(&window, check).expect("window lock")),
             Payoff::Value(expected),
             "[0, {horizon}] weighted {weighted}"
         );
