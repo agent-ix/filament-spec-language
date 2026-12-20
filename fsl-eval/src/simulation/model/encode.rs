@@ -306,7 +306,9 @@ fn take_effective<'t>(
         ) else {
             return Ok(None);
         };
-        originals.try_reserve(1).map_err(|_| allocation::<OriginalDeclarationKey>(1))?;
+        originals
+            .try_reserve(1)
+            .map_err(|_| allocation::<OriginalDeclarationKey>(1))?;
         originals.push(OriginalDeclarationKey::construct(
             String::from(package),
             String::from(node),
@@ -330,7 +332,12 @@ fn take_effective<'t>(
     }
     let mut id: Option<EffectiveId> = None;
     for original in originals.into_iter().rev() {
-        id = Some(EffectiveId::construct(id.as_ref(), original, bounds, storage)?);
+        id = Some(EffectiveId::construct(
+            id.as_ref(),
+            original,
+            bounds,
+            storage,
+        )?);
     }
     Ok(id.map(|id| (id, rest)))
 }
@@ -352,10 +359,7 @@ fn take_reference<'t>(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Parsed<(ObjectReference, &'t str)> {
-    let Some((identity, rest)) = text
-        .strip_prefix(r#"{"identity":"#)
-        .and_then(take_json)
-    else {
+    let Some((identity, rest)) = text.strip_prefix(r#"{"identity":"#).and_then(take_json) else {
         return Ok(None);
     };
     let Some(rest) = rest.strip_prefix(r#","object_type":"#) else {
@@ -1306,8 +1310,8 @@ pub(super) fn with_initial_model_key<T>(
 #[cfg(test)]
 mod tests {
     use filament_exact::{
-        CollectionKind, CollectionType, Integer, Quantity, Rational, Timestamp,
-        UnitId, Uuid, ValueType,
+        CollectionKind, CollectionType, Integer, Quantity, Rational, Timestamp, UnitId, Uuid,
+        ValueType,
     };
     use ix_trace_rs::trace;
 
@@ -1327,7 +1331,11 @@ mod tests {
     /// The object reference `object` of fixture type `owned` in universe `[1]`.
     fn reference_to(owned: EffectiveId, object: &str) -> ObjectReference {
         let (bounds, storage) = context();
-        let object = built(filament_exact::ObjectId::construct(object.to_owned(), &bounds, &storage));
+        let object = built(filament_exact::ObjectId::construct(
+            object.to_owned(),
+            &bounds,
+            &storage,
+        ));
         built(ObjectReference::construct(
             crate::test_ids::universe_id([1]),
             owned,
@@ -1881,7 +1889,11 @@ mod tests {
             );
         }
 
-        let option_type = built(ValueType::option(copy_type(&decimal_type), &bounds, &storage));
+        let option_type = built(ValueType::option(
+            copy_type(&decimal_type),
+            &bounds,
+            &storage,
+        ));
         let option = crate::test_support::option(decimal_type, Some(decimal));
         let nested = crate::test_support::collection(
             CollectionType::new(CollectionKind::Set, option_type, None),
@@ -1924,22 +1936,17 @@ mod tests {
     #[trace("TC-471", "FR-120-AC-4")]
     #[test]
     fn an_option_value_encodes_as_an_option_object() {
-        let int = ValueType::Int(
-            {
-                let (bounds, storage) = context();
-                built(filament_exact::IntegerInterval::construct(
-                    Integer::from(0_i64),
-                    Integer::from(2_i64),
-                    &bounds,
-                    &storage,
-                ))
-            },
-        );
+        let int = ValueType::Int({
+            let (bounds, storage) = context();
+            built(filament_exact::IntegerInterval::construct(
+                Integer::from(0_i64),
+                Integer::from(2_i64),
+                &bounds,
+                &storage,
+            ))
+        });
         let none = crate::test_support::option_none(copy_type(&int));
-        let some = crate::test_support::option(
-            int,
-            Some(Value::Integer(Integer::from(1_i64))),
-        );
+        let some = crate::test_support::option(int, Some(Value::Integer(Integer::from(1_i64))));
         let text = |value: &Value| {
             untyped_value_enc(value)
                 .canonical_text(Limits::new(1024))
@@ -2254,8 +2261,7 @@ mod tests {
             let nest = |leaf: bool| {
                 let mut value = Value::Boolean(leaf);
                 for _ in 0..DEEP {
-                    value =
-                        crate::test_support::option(ValueType::Boolean, Some(value));
+                    value = crate::test_support::option(ValueType::Boolean, Some(value));
                 }
                 value
             };

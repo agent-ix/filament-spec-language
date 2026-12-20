@@ -397,7 +397,8 @@ fn real_deep_value_projection_uses_heap_frames_and_the_complete_writer() {
         .expect("declaration text serializes");
     let mut expected = r#"{"components":["#.repeat(DEPTH);
     expected.push_str(r#"{"type":"integer","value":"42"}"#);
-    expected.push_str(&format!(r#"],"member":"wrap","name":{name},"type":"union"}}"#).repeat(DEPTH));
+    expected
+        .push_str(&format!(r#"],"member":"wrap","name":{name},"type":"union"}}"#).repeat(DEPTH));
     assert_eq!(
         constrained,
         expected.as_bytes(),

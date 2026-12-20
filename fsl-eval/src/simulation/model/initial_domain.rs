@@ -450,7 +450,8 @@ mod tests {
             .expect("all four assignments fit");
         let value = |state: &ModelSimState, key: &str| {
             let objects = state.state().populations.values().next().expect("cells");
-            let Value::Integer(value) = &**objects[key].fields.values().next().expect("value") else {
+            let Value::Integer(value) = &**objects[key].fields.values().next().expect("value")
+            else {
                 panic!("integer value")
             };
             let (bounds, storage) = crate::test_support::context();
@@ -553,7 +554,7 @@ mod tests {
             )
             .into_iter()
             .collect::<Result<Vec<_>, _>>()
-                .expect("symmetric initial keys fit the complete allowance");
+            .expect("symmetric initial keys fit the complete allowance");
             assert_eq!(generated.len(), states.len());
         }
         let declaration_bound = u64::try_from(

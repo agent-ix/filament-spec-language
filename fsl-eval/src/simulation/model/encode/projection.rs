@@ -710,10 +710,7 @@ impl ValueSink for Retained<'_, '_> {
         object: &'v StateObject,
         key: &DeclarationKey,
     ) -> Result<Option<Field<'v>>, Self::Error> {
-        Ok(object
-            .fields
-            .get(key)
-            .map(|value| Field::Borrowed(value)))
+        Ok(object.fields.get(key).map(|value| Field::Borrowed(value)))
     }
 
     fn declaration_equal(
@@ -2260,7 +2257,10 @@ mod tests {
             vec![("elements", Enc::Array(vec![x_enc.clone(), y_enc.clone()]))],
         );
         assert_eq!(
-            set_of(vec![crate::test_support::copy(&y), crate::test_support::copy(&x)]),
+            set_of(vec![
+                crate::test_support::copy(&y),
+                crate::test_support::copy(&x)
+            ]),
             expected
         );
         assert_eq!(set_of(vec![x, y]), expected);
@@ -2300,14 +2300,8 @@ mod tests {
             .expect("a typed clock reference has a state key")
         };
         assert_eq!(state_key(&xy), state_key(&yx));
-        let set_xy = set_of(vec![
-            clock("x"),
-            clock("y"),
-        ]);
-        let set_yx = set_of(vec![
-            clock("y"),
-            clock("x"),
-        ]);
+        let set_xy = set_of(vec![clock("x"), clock("y")]);
+        let set_yx = set_of(vec![clock("y"), clock("x")]);
         assert_eq!(state_key(&set_xy), state_key(&set_yx));
         let set_x = set_of(vec![clock("x")]);
         assert_ne!(

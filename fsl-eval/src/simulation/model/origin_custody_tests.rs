@@ -7,9 +7,9 @@ use super::{
     PackageModelInput, PopulationUniverse,
 };
 use crate::context::{EvalContext, StorageSettings};
+use crate::simulation::test_route;
 use filament_checked::key::DeclarationKey;
 use filament_eval::StorageLimits;
-use crate::simulation::test_route;
 use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, Value, ValueLimits};
 use filament_semantic_value::admission::PathStep;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
@@ -168,8 +168,12 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
 
 /// An owned copy of `value` for a cell write under `ctx`.
 fn boxed(value: &Value, ctx: &EvalContext<'_>) -> filament_exact::StorageBox<Value> {
-    filament_exact::StorageBox::admitted(crate::test_support::copy(value), ctx.bounds(), ctx.builder())
-        .expect("the copy fits the route")
+    filament_exact::StorageBox::admitted(
+        crate::test_support::copy(value),
+        ctx.bounds(),
+        ctx.builder(),
+    )
+    .expect("the copy fits the route")
 }
 
 fn population() -> DeclarationKey {
@@ -339,7 +343,9 @@ fn actual_native_equal_scalar_and_absent_cell_writes_shadow_only_their_field() {
                 "scalar write cannot erase unrelated genuine evidence"
             );
             let mut rewritten = original.clone();
-            let old_key = system.state_key_of(original.state(), &ctx).expect("original key");
+            let old_key = system
+                .state_key_of(original.state(), &ctx)
+                .expect("original key");
             rewritten.set_cell(
                 &parent,
                 Some(boxed(rewritten.cell(&parent).expect("reference"), &ctx)),
@@ -381,7 +387,9 @@ fn arbitrary_equal_state_mutation_cannot_keep_original_admission_authority() {
         let ctx = test_route::root(&bounds);
         for system in [&source, &bare] {
             let mut state = system.initial_base[0].clone();
-            let before = system.state_key_of(state.state(), &ctx).expect("original key");
+            let before = system
+                .state_key_of(state.state(), &ctx)
+                .expect("original key");
             let _arbitrary = state.state_mut();
             assert!(state.origin_custody().is_none());
             assert_eq!(
@@ -638,8 +646,12 @@ fn actual_source_and_bare_equal_reference_application_keeps_native_keys_and_shad
             );
             let after = &result.successors[0].state;
             assert_eq!(
-                system.state_key_of(state.state(), &ctx).expect("native pre key"),
-                system.state_key_of(after.state(), &ctx).expect("native post key")
+                system
+                    .state_key_of(state.state(), &ctx)
+                    .expect("native pre key"),
+                system
+                    .state_key_of(after.state(), &ctx)
+                    .expect("native post key")
             );
             assert!(origins_for(
                 system,

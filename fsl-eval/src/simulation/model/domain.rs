@@ -1626,8 +1626,7 @@ impl<'d> Fold for Counter<'_, 'd, '_, '_, '_, '_> {
                             value_poll(self.origins).ok_or(NoDomain)?;
                             kids.try_push(Counted::Space(space)).map_err(|_| NoDomain)?;
                         }
-                        value_push(self.origins, &mut lengths, positions.len())
-                            .ok_or(NoDomain)?;
+                        value_push(self.origins, &mut lengths, positions.len()).ok_or(NoDomain)?;
                     }
                     Counting::Union(lengths)
                 }
@@ -1992,8 +1991,8 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                 for count in *min..=*max {
                     value_poll(self.origins).ok_or(PastEnd)?;
                     let count = u128::from(count);
-                    let total = combinations_selected(base, count, *repeat, self.origins)
-                        .ok_or(PastEnd)?;
+                    let total =
+                        combinations_selected(base, count, *repeat, self.origins).ok_or(PastEnd)?;
                     if remaining >= total {
                         remaining -= total;
                         continue;
@@ -2001,11 +2000,9 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                     // Unrank the ascending index combination: each position
                     // takes the least index whose completions cover
                     // `remaining`.
-                    let mut indices = value_capacity(
-                        self.origins,
-                        usize::try_from(count).map_err(|_| PastEnd)?,
-                    )
-                    .ok_or(PastEnd)?;
+                    let mut indices =
+                        value_capacity(self.origins, usize::try_from(count).map_err(|_| PastEnd)?)
+                            .ok_or(PastEnd)?;
                     let mut least = 0u128;
                     for position in 0..count {
                         value_poll(self.origins).ok_or(PastEnd)?;
@@ -2017,13 +2014,9 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                                 return Err(PastEnd);
                             }
                             let after = if *repeat { candidate } else { candidate + 1 };
-                            let completions = combinations_selected(
-                                base - after,
-                                left,
-                                *repeat,
-                                self.origins,
-                            )
-                            .ok_or(PastEnd)?;
+                            let completions =
+                                combinations_selected(base - after, left, *repeat, self.origins)
+                                    .ok_or(PastEnd)?;
                             if remaining < completions {
                                 break;
                             }
@@ -2053,19 +2046,16 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                 for length in *min..=*max {
                     value_poll(self.origins).ok_or(PastEnd)?;
                     let length = u128::from(length);
-                    let total =
-                        arrangements_selected(base, length, self.origins).ok_or(PastEnd)?;
+                    let total = arrangements_selected(base, length, self.origins).ok_or(PastEnd)?;
                     if remaining >= total {
                         remaining -= total;
                         continue;
                     }
                     // Each position takes the least unused element whose
                     // completions cover `remaining`.
-                    let mut used: Vec<u128> = value_capacity(
-                        self.origins,
-                        usize::try_from(length).map_err(|_| PastEnd)?,
-                    )
-                    .ok_or(PastEnd)?;
+                    let mut used: Vec<u128> =
+                        value_capacity(self.origins, usize::try_from(length).map_err(|_| PastEnd)?)
+                            .ok_or(PastEnd)?;
                     for position in 0..length {
                         value_poll(self.origins).ok_or(PastEnd)?;
                         let block = arrangements_selected(
@@ -2212,19 +2202,16 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                             (false, _) => Some((space, digit)),
                         });
                 }
-                let mut ready_slots =
-                    value_capacity(self.origins, slots.len()).ok_or(PastEnd)?;
+                let mut ready_slots = value_capacity(self.origins, slots.len()).ok_or(PastEnd)?;
                 for slot in slots {
                     value_poll(self.origins).ok_or(PastEnd)?;
                     value_push(self.origins, &mut ready_slots, slot.ok_or(PastEnd)?)
                         .ok_or(PastEnd)?;
                 }
-                let mut present =
-                    value_capacity(self.origins, ready_slots.len()).ok_or(PastEnd)?;
+                let mut present = value_capacity(self.origins, ready_slots.len()).ok_or(PastEnd)?;
                 for (slot, selected) in ready_slots.into_iter().enumerate() {
                     value_poll(self.origins).ok_or(PastEnd)?;
-                    value_push(self.origins, &mut present, selected.is_some())
-                        .ok_or(PastEnd)?;
+                    value_push(self.origins, &mut present, selected.is_some()).ok_or(PastEnd)?;
                     if let Some((space, index)) = selected {
                         let path = if self.origins.collect {
                             RankPath {
@@ -2304,8 +2291,7 @@ impl<'d> Fold for Unranker<'_, 'd, '_, '_, '_, '_> {
                         .ok_or(PastEnd)?
                 }
                 Ranking::Collection(collection) => {
-                    let mut elements =
-                        value_capacity(self.origins, child_count).ok_or(PastEnd)?;
+                    let mut elements = value_capacity(self.origins, child_count).ok_or(PastEnd)?;
                     for value in values {
                         value_poll(self.origins).ok_or(PastEnd)?;
                         value_push(self.origins, &mut elements, value).ok_or(PastEnd)?;
@@ -2317,8 +2303,7 @@ impl<'d> Fold for Unranker<'_, 'd, '_, '_, '_, '_> {
                         .ok_or(PastEnd)?
                 }
                 Ranking::Union(member) => {
-                    let mut payload =
-                        value_capacity(self.origins, child_count).ok_or(PastEnd)?;
+                    let mut payload = value_capacity(self.origins, child_count).ok_or(PastEnd)?;
                     for value in values {
                         value_poll(self.origins).ok_or(PastEnd)?;
                         value_push(self.origins, &mut payload, value).ok_or(PastEnd)?;
@@ -2333,8 +2318,7 @@ impl<'d> Fold for Unranker<'_, 'd, '_, '_, '_, '_> {
                     declaration,
                     present,
                 } => {
-                    let mut slots =
-                        value_capacity(self.origins, present.len()).ok_or(PastEnd)?;
+                    let mut slots = value_capacity(self.origins, present.len()).ok_or(PastEnd)?;
                     for present in present {
                         value_poll(self.origins).ok_or(PastEnd)?;
                         let ready = if present {
@@ -4118,9 +4102,12 @@ mod tests {
         let unit = fsl_forms::build_unit(&parsed).expect("forms build");
         let bounds = super::values::tests::roomy_bounds(filament_exact::Cancel::new());
         let ctx = super::values::tests::context(&bounds);
-        let packages =
-            fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), ctx.bounds(), ctx.builder())
-                .expect("source-only package input");
+        let packages = fsl_model_intake::package_input(
+            std::iter::empty::<&[u8]>(),
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .expect("source-only package input");
         let models = admit_unit(
             &unit.selections().models,
             &packages,
@@ -4376,13 +4363,8 @@ mod tests {
         assert_eq!(values, ["-1", "0", "1"]);
         assert!(domain.at(3).is_none());
 
-        let option = of(
-            &option_type(int(0, 1)),
-            &[],
-            &types(),
-            &RecordOrders::new(),
-        )
-        .expect("enumerable");
+        let option =
+            of(&option_type(int(0, 1)), &[], &types(), &RecordOrders::new()).expect("enumerable");
         assert_eq!(option.size(), 3);
         let Some(Value::Option(none)) = option.at(0) else {
             panic!("index 0 is an option")
@@ -4986,7 +4968,9 @@ mod tests {
 
 #[cfg(test)]
 mod clock_reference_tests {
-    use super::roomy::{clock_reference_paths, environment, of_with_clocks, option_type, Enumerated};
+    use super::roomy::{
+        clock_reference_paths, environment, of_with_clocks, option_type, Enumerated,
+    };
     use super::{enumerable, RecordOrders};
     use filament_exact::{Value, ValueType};
     use filament_semantic_value::declaration::TypeEnvironment;
@@ -5155,10 +5139,15 @@ mod deep_tests {
             assert_eq!(domain.size(), 3);
             assert!(domain.at(2).is_some());
             assert!(domain.at(3).is_none());
-            let values =
-                composite_values::<ModelKeyExpansionError>(&root, &[], &types, &RecordOrders::new(), || Ok(()))
-                    .expect("no stop")
-                    .expect("a finite space");
+            let values = composite_values::<ModelKeyExpansionError>(
+                &root,
+                &[],
+                &types,
+                &RecordOrders::new(),
+                || Ok(()),
+            )
+            .expect("no stop")
+            .expect("a finite space");
             assert_eq!(values.len(), 3);
             drop(values);
             drop(domain);

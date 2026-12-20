@@ -1682,14 +1682,13 @@ mod tests {
                 &mut V2ReadLimits::fixture().native_join_budget(),
             )
             .expect("authentic strict package owner");
-        let input =
-            PackageModelInput::of(
-                &bare,
-                world.packages(),
-                ModelNormalizationLimits::default(),
-                &mut V2ReadLimits::fixture().native_join_budget(),
-            )
-            .expect("actual package input");
+        let input = PackageModelInput::of(
+            &bare,
+            world.packages(),
+            ModelNormalizationLimits::default(),
+            &mut V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("actual package input");
         let bounds = bounds();
         let ctx = context(&bounds);
         let system = world

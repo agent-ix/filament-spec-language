@@ -229,9 +229,9 @@ fn completed(outcome: Outcome<Value>) -> Result<Value, ExpansionStop> {
 /// A native buffer for `count` values, refused as an allocation stop.
 fn buffer<T>(count: usize) -> Result<Vec<T>, ExpansionStop> {
     let mut buffer = Vec::new();
-    buffer.try_reserve_exact(count).map_err(|_| {
-        ExpansionStop::allocation(count.saturating_mul(std::mem::size_of::<T>()))
-    })?;
+    buffer
+        .try_reserve_exact(count)
+        .map_err(|_| ExpansionStop::allocation(count.saturating_mul(std::mem::size_of::<T>())))?;
     Ok(buffer)
 }
 
@@ -507,9 +507,14 @@ impl ModelSystem<'_> {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<ModelSimState, ExpansionStop> {
-        Ok(state.without_effect(
-            self.permute_state(state.state(), permutation, bounds, storage)?,
-        ))
+        Ok(
+            state.without_effect(self.permute_state(
+                state.state(),
+                permutation,
+                bounds,
+                storage,
+            )?),
+        )
     }
 
     /// The state-only projection of [`Self::permute`], for initial recipes

@@ -70,9 +70,8 @@ fn bounded<T>(
     copy: impl FnOnce(&Bounds, &StorageBudget) -> Result<T, Stop>,
 ) -> Result<T, ExpansionStop> {
     match policy {
-        Some(policy) => {
-            copy(policy.bounds(), policy.storage()).map_err(|stop| policy.fail(ModelKeyError::Stopped(stop)))
-        }
+        Some(policy) => copy(policy.bounds(), policy.storage())
+            .map_err(|stop| policy.fail(ModelKeyError::Stopped(stop))),
         None => {
             let ordinary = super::OrdinaryBounds::new();
             copy(ordinary.bounds(), ordinary.storage()).map_err(ExpansionStop::from_stop)
@@ -737,14 +736,11 @@ mod ownership_tests {
     #[test]
     fn ownership_shared_payload_size_stops_at_authentic_handle() {
         let short = crate::test_support::option(ValueType::String, Some(string("x")));
-        let long = crate::test_support::option(ValueType::String, Some(string(&"x".repeat(20_000))));
+        let long =
+            crate::test_support::option(ValueType::String, Some(string(&"x".repeat(20_000))));
         assert_eq!(measure(&short), measure(&long));
         assert_eq!(measure(&short), 1, "one retained shared handle");
-        assert_eq!(
-            measure(&string("x")),
-            2,
-            "one owned buffer plus byte"
-        );
+        assert_eq!(measure(&string("x")), 2, "one owned buffer plus byte");
         assert_eq!(measure(&string("xxx")), 4);
     }
 
