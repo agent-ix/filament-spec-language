@@ -517,6 +517,18 @@ fn refused(outcome: Result<AdmittedObservations, AdmissionFailure>) -> Admission
     }
 }
 
+fn refused_ref(outcome: &Result<AdmittedObservations, AdmissionFailure>) -> &AdmissionRecord {
+    match outcome {
+        Err(AdmissionFailure::Refused(record)) => record,
+        other => panic!("a refusal, not {other:?}"),
+    }
+}
+
+/// Whether `value` lies in the inclusive `range`.
+fn within(range: &filament_exact::IntegerInterval, value: &filament_exact::Integer) -> bool {
+    range.lower() <= value && value <= range.upper()
+}
+
 fn assert_refusal(record: &AdmissionRecord, code: Code, cause: &str, named: &[(&str, &str)]) {
     assert_eq!(
         (record.catalog.code(), record.catalog.cause()),
@@ -744,7 +756,7 @@ fn a_snapshot_must_hold_exactly_one_context_of_the_machine() {
                 snapshot: p1,
                 self_object: None,
                 parameters: BTreeMap::from([(
-                    filament_exact::Identifier::new("flags").unwrap(),
+                    crate::support::kernel::identifier("flags").unwrap(),
                     SnapshotValue::record(
                         id("Flags"),
                         vec![("placed".to_owned(), SnapshotValue::boolean(true))],
@@ -795,7 +807,7 @@ fn a_snapshot_must_hold_exactly_one_context_of_the_machine() {
     };
     assert!(pre_side.is_ok() && required.is_ok() && by_pre_call.is_ok());
     for outcome in [post_side, ensured] {
-        let record = refused(outcome.clone());
+        let record = refused_ref(outcome);
         assert_refusal(
             &record,
             Code::InvalidModelBinding,
@@ -1127,10 +1139,13 @@ fn the_post_state_range_witness_reaches_a_context() {
         panic!("one OutOfRange: {:?}", observation.out_of_range);
     };
     assert_eq!(breach.field.name, "retries");
-    assert_eq!(breach.observed, filament_exact::Integer::from(-1_i64));
-    assert!(breach.range.contains(&filament_exact::Integer::from(0_i64)));
-    assert!(breach.range.contains(&filament_exact::Integer::from(5_i64)));
-    assert!(!breach.range.contains(&filament_exact::Integer::from(6_i64)));
+    assert_eq!(&*breach.observed, &filament_exact::Integer::from(-1_i64));
+    assert!(within(&breach.range, &filament_exact::Integer::from(0_i64)));
+    assert!(within(&breach.range, &filament_exact::Integer::from(5_i64)));
+    assert!(!within(
+        &breach.range,
+        &filament_exact::Integer::from(6_i64)
+    ));
     let express = orders
         .package
         .checked()
@@ -1491,6 +1506,8 @@ fn a_context_reference_closes_against_the_snapshot() {
         &docs.snapshots,
         &env,
         ObservationLimits::default(),
+        &crate::support::kernel::bounds(),
+        &crate::support::kernel::storage(),
     ) else {
         panic!("an environment document with contexts refuses");
     };
