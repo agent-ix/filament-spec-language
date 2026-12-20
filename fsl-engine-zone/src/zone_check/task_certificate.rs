@@ -13,8 +13,10 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, VecDeque};
 use std::hash::{Hash, Hasher};
 
-use filament_exact::Integer;
+use crate::numbers::Numbers;
+use filament_exact::Stop;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ClockRole, TaskAutomaton, TaskProductSystem};
 use fsl_eval::simulation::StateKey;
 use fsl_replay_base::certificate::task_product::vocabulary::{
@@ -43,21 +45,25 @@ pub fn no_release_task_product_certificate(
     product: &TaskProductSystem<'_, '_>,
     obligation: OccurrenceKey,
     limits: super::ZoneCheckLimits,
-    exec: &fsl_foundation::exec::Exec<'_>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<StoredZoneCertificate<OccurrenceKey>>, super::ZoneCheckRefusal> {
     use super::search::{Halt, Judged, Run, Searched};
+    let settled = |halt: Halt| match halt {
+        Halt::Outcome(searched) => Ok(*searched),
+        Halt::Refusal(refusal) => Err(refusal),
+    };
     let mut run = Run::new(
         product.source(),
         Judged::SourceClosure,
         None,
         &[],
         limits,
-        exec,
-    );
+        ctx,
+    )
+    .map_err(super::search::refusal_of)?;
     let searched = match run.search() {
         Ok(searched) => searched,
-        Err(Halt::Outcome(searched)) => *searched,
-        Err(Halt::Refusal(refusal)) => return Err(refusal),
+        Err(halt) => settled(halt)?,
     };
     let proof = match searched {
         Searched::Holds { proof, .. } => proof,
@@ -68,12 +74,12 @@ pub fn no_release_task_product_certificate(
         }
     };
     for index in 0..run.edges.len() {
-        if exec.bounds().cancel().poll() {
+        if run.cancel.poll() {
             return Err(super::ZoneCheckRefusal::Stopped(super::ZoneStop::Cancelled));
         }
-        let edge = run.edges[index].clone();
-        if let Some((step, _)) = edge.step {
-            let steps = match run.steps_of(edge.from) {
+        let from = run.edges[index].from;
+        if let Some((step, _)) = run.edges[index].step {
+            let steps = match run.steps_of(from) {
                 Ok(steps) => steps,
                 Err(Halt::Refusal(refusal)) => return Err(refusal),
                 Err(Halt::Outcome(searched)) => {
@@ -98,7 +104,8 @@ pub fn no_release_task_product_certificate(
             }
         }
     }
-    let rows = crate::task_admission::product::queue_bounds(product.plan().task_set)
+    let rows = crate::task_admission::product::queue_bounds(product.plan().task_set, ctx.route())
+        .map_err(super::search::refusal_of_stop)?
         .ok_or(super::ZoneCheckRefusal::Fault("source-closure-queues"))?;
     let mut certificate = proof.proving(obligation);
     certificate.task_product = crate::task_admission::product::closed_no_release_product(rows);
@@ -109,8 +116,10 @@ pub fn no_release_task_product_certificate(
 }
 
 /// Why no certificate was built from a closed quotient.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TaskCertificateRefusal {
+    /// A bound, cancellation or storage stop of the route ended the build.
+    Stopped(Stop),
     /// A deadline miss is reachable: the set is not proved schedulable.
     Missed,
     /// The product admits no time-divergent behaviour the checker can read.
@@ -150,15 +159,15 @@ fn looser(left: &Cell, right: &Cell) -> Cell {
 }
 
 /// The all-zero zone a node holds until its hull replaces it.
-fn placeholder_zone(dim: usize) -> Option<StoredZone> {
-    stored_zone(
-        dim,
-        vec![Some((BigInt::from(0), false)); dim.checked_mul(dim)?],
-    )
+fn placeholder_zone(num: &Numbers<'_>, dim: usize) -> Result<Option<StoredZone>, Stop> {
+    let Some(count) = dim.checked_mul(dim) else {
+        return Ok(None);
+    };
+    stored_zone(num, dim, vec![Some((BigInt::from(0), false)); count])
 }
 
-fn core_zone(dim: usize, cells: Vec<Cell>) -> Option<StoredZone> {
-    stored_zone(dim, cells)
+fn core_zone(num: &Numbers<'_>, dim: usize, cells: Vec<Cell>) -> Result<Option<StoredZone>, Stop> {
+    stored_zone(num, dim, cells)
 }
 
 /// Whether a cycle's effects advance time by a fixed positive amount: some
@@ -191,26 +200,29 @@ fn advances(effects: &[&super::task_symbolic::SymbolicEffect]) -> bool {
 fn member(
     automaton: &TaskAutomaton<'_, '_, '_>,
     graph: &SymbolicGraph,
-) -> Option<TaskProductCertificate> {
-    let rows = crate::task_admission::product::queue_bounds(automaton.product().plan().task_set)?;
+    ctx: &EvalContext<'_>,
+) -> Result<Option<TaskProductCertificate>, Stop> {
+    let num = Numbers::under(ctx.bounds(), ctx.builder());
+    let Some(rows) =
+        crate::task_admission::product::queue_bounds(automaton.product().plan().task_set, ctx.route())?
+    else {
+        return Ok(None);
+    };
     let clocks = automaton.clocks();
     let mut ceilings = Vec::new();
     for (index, clock) in clocks.iter().enumerate() {
         if matches!(clock.role, ClockRole::Task(_)) {
             ceilings.push(TaskClockCeiling {
                 clock: clock.name.clone(),
-                maximum: Integer::from_big(graph.ceilings[index].clone()),
+                maximum: num.from_big(&graph.ceilings[index])?,
             });
         }
     }
     let name = |index: usize| clocks[index - 1].name.clone();
+    let scale = num.rational_of_big(&graph.scale)?;
     let mut diagonals = Vec::new();
-    for diagonal in automaton.diagonals() {
-        let value = diagonal
-            .constant
-            .mul(&filament_exact::Rational::from_integer(Integer::from_big(
-                graph.scale.clone(),
-            )));
+    for diagonal in automaton.diagonals(ctx)? {
+        let value = num.mul(&diagonal.constant, &scale)?;
         diagonals.push(TaskDiagonalConstraint {
             left: name(diagonal.left),
             operator: if diagonal.strict {
@@ -219,19 +231,25 @@ fn member(
                 TaskDiagonalOperator::GreaterOrEqual
             },
             right: name(diagonal.right),
-            constant: Integer::from_big(value.numerator().as_big().clone()),
+            constant: num.from_big(&num.to_big(value.numerator())?)?,
         });
     }
-    let subtractions = graph
-        .subtractions
-        .iter()
-        .map(|row| TaskSubtraction {
+    let mut subtractions = Vec::with_capacity(graph.subtractions.len());
+    for row in &graph.subtractions {
+        subtractions.push(TaskSubtraction {
             transition: row.template.clone(),
             clock: row.clock.clone(),
-            constant: Integer::from_big(row.constant.clone()),
-        })
-        .collect();
-    crate::task_admission::product::closed_finite_product(rows, ceilings, diagonals, subtractions)
+            constant: num.from_big(&row.constant)?,
+        });
+    }
+    Ok(
+        crate::task_admission::product::closed_finite_product(
+            rows,
+            ceilings,
+            diagonals,
+            subtractions,
+        ),
+    )
 }
 
 /// Builds the certificate of the closed quotient `graph` of `automaton` for
@@ -245,11 +263,13 @@ pub fn task_product_certificate(
     automaton: &TaskAutomaton<'_, '_, '_>,
     graph: &SymbolicGraph,
     obligation: OccurrenceKey,
+    ctx: &EvalContext<'_>,
 ) -> Result<StoredZoneCertificate<OccurrenceKey>, TaskCertificateRefusal> {
     use TaskCertificateRefusal as Refusal;
     if graph.vertices.iter().any(|vertex| vertex.missed) {
         return Err(Refusal::Missed);
     }
+    let num = Numbers::under(ctx.bounds(), ctx.builder());
     let dim = automaton.clocks().len() + 1;
     let mut node_of_key = BTreeMap::new();
     let mut hulls: Vec<Vec<Cell>> = Vec::new();
@@ -268,7 +288,9 @@ pub fn task_product_certificate(
             nodes.push(StoredCertNode {
                 state_key: vertex.key.clone(),
                 automaton_state: 0,
-                zone: placeholder_zone(dim).ok_or(Refusal::Shape)?,
+                zone: placeholder_zone(&num, dim)
+                    .map_err(Refusal::Stopped)?
+                    .ok_or(Refusal::Shape)?,
                 locked: false,
                 product: None,
             });
@@ -284,7 +306,9 @@ pub fn task_product_certificate(
         node_of_vertex.push(node);
     }
     for (node, hull) in nodes.iter_mut().zip(hulls) {
-        node.zone = core_zone(dim, hull).ok_or(Refusal::Shape)?;
+        node.zone = core_zone(&num, dim, hull)
+            .map_err(Refusal::Stopped)?
+            .ok_or(Refusal::Shape)?;
     }
     // One certificate edge per distinct (node, identity, node).
     let mut edge_of = BTreeMap::new();
@@ -321,7 +345,11 @@ pub fn task_product_certificate(
     for (new, &old) in order.iter().enumerate() {
         renumber[old] = new;
     }
-    let edges: Vec<CertEdge> = order.iter().map(|&old| list[old].clone()).collect();
+    let mut listed: Vec<Option<CertEdge>> = list.into_iter().map(Some).collect();
+    let edges = order
+        .iter()
+        .map(|&old| listed[old].take().ok_or(Refusal::Shape))
+        .collect::<Result<Vec<CertEdge>, _>>()?;
     for index in edge_of.values_mut() {
         *index = renumber[*index];
     }
@@ -339,9 +367,12 @@ pub fn task_product_certificate(
         })
         .collect();
     let admitted = witness(graph, &node_of_vertex, &edge_of).ok_or(Refusal::NoDivergence)?;
+    let task_product = member(automaton, graph, ctx)
+        .map_err(Refusal::Stopped)?
+        .ok_or(Refusal::NoMember)?;
     Ok(StoredZoneCertificate {
         obligation,
-        scale: Integer::from_big(graph.scale.clone()),
+        scale: num.from_big(&graph.scale).map_err(Refusal::Stopped)?,
         lu_bounds: fsl_replay_base::certificate::zone_certificate::vocabulary::LuBounds {
             lower: Vec::new(),
             upper: Vec::new(),
@@ -355,7 +386,7 @@ pub fn task_product_certificate(
         admitted: Some(admitted),
         state_graph: None,
         refinement: None,
-        task_product: Some(member(automaton, graph).ok_or(Refusal::NoMember)?),
+        task_product: Some(task_product),
     })
 }
 

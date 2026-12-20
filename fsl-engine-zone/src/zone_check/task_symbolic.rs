@@ -23,19 +23,20 @@
 //! (FR-239).
 
 use std::borrow::Cow;
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell, RefMut};
 use std::collections::{BTreeMap, VecDeque};
 use std::mem::size_of;
 use std::rc::Rc;
 
 use crate::task_admission::key::TaskProductKey;
-use filament_exact::{Rational, Stop, StorageBudget, StorageClass, StorageLease};
+use crate::numbers::Numbers;
+use filament_exact::{Bounds, Rational, Stop, StorageBudget, StorageClass, StorageLease};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     AllowancePhase, CertificationRefusal, ClockAtom, EdgeKind, JobPhase, LiveJob, LocationInfo,
     TaskAutomaton, TaskAutomatonRefusal, TaskEdge, TaskLocation, TaskTemplate,
 };
 use fsl_eval::simulation::StateKey;
-use fsl_foundation::exec::Exec;
 use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::Setting;
 use fsl_replay_base::certificate::task_product::key::{
@@ -182,8 +183,12 @@ impl From<super::dbm::DbmError> for SymbolicStop {
 /// What the pass counts and holds against the route: discrete visits on the
 /// route's keyed counters, zone and retained bytes as leases that live as
 /// long as the pass, and the tally of check-work visits it reports.
-struct Ledger<'e> {
-    exec: &'e Exec<'e>,
+struct Ledger<'e, 'b> {
+    /// The route context every automaton read runs under. Reads are one at a
+    /// time, so a read borrows it for the call and drops it before the next.
+    ctx: RefCell<&'e mut EvalContext<'b>>,
+    bounds: &'b Bounds,
+    builder: StorageBudget,
     limits: ZoneCheckLimits,
     work_bound: u64,
     work: Cell<u64>,
@@ -192,10 +197,12 @@ struct Ledger<'e> {
     retained_lease: RefCell<Option<StorageLease>>,
 }
 
-impl<'e> Ledger<'e> {
-    fn new(exec: &'e Exec<'e>, limits: ZoneCheckLimits) -> Self {
+impl<'e, 'b> Ledger<'e, 'b> {
+    fn new(ctx: &'e mut EvalContext<'b>, limits: ZoneCheckLimits) -> Self {
         Self {
-            exec,
+            bounds: ctx.bounds(),
+            builder: ctx.builder().clone(),
+            ctx: RefCell::new(ctx),
             work_bound: limits
                 .max_check_work
                 .unwrap_or_else(|| Setting::ZoneCheckMaxCheckWork.default_bound().unwrap_or(0)),
@@ -212,6 +219,38 @@ impl<'e> Ledger<'e> {
         self.work.get()
     }
 
+    /// The route context, borrowed for one read.
+    fn ctx(&self) -> RefMut<'_, EvalContext<'b>> {
+        RefMut::map(self.ctx.borrow_mut(), |ctx| &mut **ctx)
+    }
+
+    /// Exact arithmetic under the route's bounds and builder storage.
+    fn num(&self) -> Numbers<'_> {
+        Numbers::under(self.bounds, &self.builder)
+    }
+
+    /// A kernel stop as the pass's failure.
+    fn kernel(&self, stop: Stop) -> Failure {
+        Failure::Stop(self.stop_of(stop, None))
+    }
+
+    /// `value` in units of `1 / scale`, or the denominator that does not
+    /// divide the scale.
+    fn scaled(&self, value: &Rational, scale: &BigInt) -> Done<BigInt> {
+        let num = self.num();
+        let denominator = num
+            .to_big(value.denominator())
+            .map_err(|stop| self.kernel(stop))?;
+        if (scale % &denominator).is_zero() {
+            let numerator = num
+                .to_big(value.numerator())
+                .map_err(|stop| self.kernel(stop))?;
+            Ok(numerator * (scale / denominator))
+        } else {
+            Err(Failure::Rescale(Rescale(denominator)))
+        }
+    }
+
     /// Take `amount` of `setting` before the step it pays for: one visit of a
     /// counted setting, or `amount` more bytes of a stored-bytes setting.
     fn charge(&self, setting: Setting, amount: u64) -> Done<()> {
@@ -224,16 +263,12 @@ impl<'e> Ledger<'e> {
                 return self.reserve(&self.zone_lease, &self.zones, setting, amount);
             }
             Setting::AnalysisRetainedBytes => {
-                return self.reserve(
-                    &self.retained_lease,
-                    self.exec.storage().budget(),
-                    setting,
-                    amount,
-                );
+                let owner = self.ctx.borrow().route().storage().budget().clone();
+                return self.reserve(&self.retained_lease, &owner, setting, amount);
             }
             _ => return Err(Failure::Stop(SymbolicStop::Fault("ledger-setting"))),
         };
-        counted(self.exec, setting, bound)
+        counted(self.ctx.borrow().route(), setting, bound)
             .map_err(|record| Failure::Stop(SymbolicStop::Stopped(record)))?;
         if setting == Setting::ZoneCheckMaxCheckWork {
             self.work.set(self.work.get().saturating_add(1));
@@ -250,7 +285,8 @@ impl<'e> Ledger<'e> {
         setting: Setting,
         amount: u64,
     ) -> Done<()> {
-        self.exec
+        self.ctx
+            .borrow()
             .poll()
             .map_err(|record| Failure::Stop(SymbolicStop::Stopped(record)))?;
         let mut slot = slot.borrow_mut();
@@ -261,15 +297,17 @@ impl<'e> Ledger<'e> {
                 *slot = Some(lease);
             })
         };
-        grown.map_err(|stop| Failure::Stop(self.storage_stop(stop, setting)))
+        grown.map_err(|stop| Failure::Stop(self.stop_of(stop, Some(setting))))
     }
 
-    /// The record of a refused reservation, naming the setting whose bound
-    /// it reached.
-    fn storage_stop(&self, stop: Stop, setting: Setting) -> SymbolicStop {
-        match self.exec.stop_record(stop) {
+    /// The record of a refused reservation or kernel operation, naming the
+    /// setting whose bound it reached when there is one.
+    fn stop_of(&self, stop: Stop, setting: Option<Setting>) -> SymbolicStop {
+        match self.ctx.borrow().route().stop_record(stop) {
             Ok(mut record) => {
-                record.setting = Some(setting.name());
+                if let Some(setting) = setting {
+                    record.setting = Some(setting.name());
+                }
                 SymbolicStop::Stopped(record)
             }
             Err(_) => SymbolicStop::Fault("storage"),
@@ -294,7 +332,7 @@ impl<T: Into<SymbolicStop>> From<T> for Failure {
 type Done<T> = Result<T, Failure>;
 
 /// Explores `automaton` into its closed refined-region quotient, charging
-/// `exec` under `limits` and choosing the least scale that makes every constant an
+/// the route context under `limits` and choosing the least scale that makes every constant an
 /// integer. A rescaled attempt starts over; what the dropped attempt charged
 /// stays charged.
 /// `same_identity` compares finite transition templates for subtraction-row
@@ -308,7 +346,7 @@ type Done<T> = Result<T, Failure>;
 pub fn explore(
     automaton: &TaskAutomaton<'_, '_, '_>,
     limits: ZoneCheckLimits,
-    exec: &Exec<'_>,
+    ctx: &mut EvalContext<'_>,
     same_identity: fn(&TaskTransitionTemplate, &TaskTransitionTemplate) -> bool,
 ) -> Result<SymbolicGraph, SymbolicStop> {
     match automaton.certification() {
@@ -320,7 +358,7 @@ pub fn explore(
             | CertificationRefusal::Jitter,
         ) => return Err(SymbolicStop::Uncertified),
     }
-    let ledger = Ledger::new(exec, limits);
+    let ledger = Ledger::new(ctx, limits);
     let mut scale = BigInt::one();
     loop {
         match Explorer::run(automaton, &scale, &ledger, same_identity) {
@@ -330,17 +368,6 @@ pub fn explore(
                 scale = scale.lcm(&denominator);
             }
         }
-    }
-}
-
-/// `value` in units of `1 / scale`, or the denominator that does not divide
-/// the scale.
-fn scaled(value: &Rational, scale: &BigInt) -> Result<BigInt, Rescale> {
-    let denominator = value.denominator().as_big();
-    if (scale % denominator).is_zero() {
-        Ok(value.numerator().as_big() * (scale / denominator))
-    } else {
-        Err(Rescale(denominator.clone()))
     }
 }
 
@@ -405,10 +432,10 @@ fn narrowed_views<'r, 'm>(
     Ok(Some((region, meet)))
 }
 
-struct Explorer<'t, 's, 'a, 'c> {
+struct Explorer<'t, 's, 'a, 'c, 'l, 'b> {
     automaton: &'t TaskAutomaton<'t, 's, 'a>,
     scale: &'c BigInt,
-    ledger: &'c Ledger<'c>,
+    ledger: &'c Ledger<'l, 'b>,
     same_identity: fn(&TaskTransitionTemplate, &TaskTransitionTemplate) -> bool,
     dim: usize,
     ceilings: Vec<BigInt>,
@@ -492,8 +519,8 @@ fn fingerprint(zone: &Dbm) -> Fingerprint {
 /// The refinement of one zone into regions ([`Explorer::regions`]): the
 /// budget each narrowing charges, and the clock ceilings and diagonals it
 /// cuts by.
-struct RegionWalk<'w> {
-    ledger: &'w Ledger<'w>,
+struct RegionWalk<'w, 'l, 'b> {
+    ledger: &'w Ledger<'l, 'b>,
     dim: usize,
     ceilings: &'w [BigInt],
     diagonals: &'w [Diagonal],
@@ -607,7 +634,7 @@ enum Level<'z> {
     },
 }
 
-impl RegionWalk<'_> {
+impl RegionWalk<'_, '_, '_> {
     /// The refined regions `zone` meets, in the order the classes, orders
     /// and truths are tried. Each level is a frame on an explicit heap stack,
     /// so the walk's native stack use does not grow with the clock, pair or
@@ -897,23 +924,26 @@ impl RegionWalk<'_> {
     }
 }
 
-impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
+impl<'t, 's, 'a, 'c, 'l, 'b> Explorer<'t, 's, 'a, 'c, 'l, 'b> {
     fn run(
         automaton: &'t TaskAutomaton<'t, 's, 'a>,
         scale: &'c BigInt,
-        ledger: &'c Ledger<'c>,
+        ledger: &'c Ledger<'l, 'b>,
         same_identity: fn(&TaskTransitionTemplate, &TaskTransitionTemplate) -> bool,
     ) -> Done<SymbolicGraph> {
         let mut ceilings = Vec::new();
         for clock in automaton.clocks() {
-            ceilings.push(scaled(&clock.ceiling, scale).map_err(Failure::Rescale)?);
+            ceilings.push(ledger.scaled(&clock.ceiling, scale)?);
         }
         let mut diagonals = Vec::new();
-        for diagonal in automaton.diagonals() {
+        let found = automaton
+            .diagonals(&ledger.ctx())
+            .map_err(|stop| ledger.kernel(stop))?;
+        for diagonal in found {
             diagonals.push(Diagonal {
                 left: diagonal.left,
                 right: diagonal.right,
-                value: scaled(&diagonal.constant, scale).map_err(Failure::Rescale)?,
+                value: ledger.scaled(&diagonal.constant, scale)?,
                 // The automaton states `left - right > c` (or `>=`); the
                 // region keeps the truth of its complement `left - right <= c`.
                 strict: !diagonal.strict,
@@ -967,7 +997,7 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
     }
 
     fn sc(&self, value: &Rational) -> Done<BigInt> {
-        scaled(value, self.scale).map_err(Failure::Rescale)
+        self.ledger.scaled(value, self.scale)
     }
 
     fn constrain(&self, zone: &mut Dbm, atoms: &[ClockAtom]) -> Done<()> {
@@ -1008,11 +1038,15 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
         if let Some(found) = self.data.get(&key) {
             return Ok((key, std::rc::Rc::clone(found)));
         }
-        let info = self.automaton.location_info(location)?;
+        let info = self
+            .automaton
+            .location_info(location, &mut self.ledger.ctx())?;
         let (edges, overflows) = if location.control().missed {
             (None, Vec::new())
         } else {
-            let successors = self.automaton.successors(location)?;
+            let successors = self
+                .automaton
+                .successors(location, &mut self.ledger.ctx())?;
             (Some(successors.edges), successors.overflows)
         };
         let count = edges.as_ref().map_or(0, Vec::len);
@@ -1082,7 +1116,8 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
 
     fn initial(&mut self) -> Done<VecDeque<usize>> {
         let mut queue = VecDeque::new();
-        for (location, valuation) in self.automaton.initial()? {
+        let initials = self.automaton.initial(&mut self.ledger.ctx())?;
+        for (location, valuation) in initials {
             self.spend()?;
             let (key, data) = self.location(&location)?;
             let mut zone = Dbm::zero(self.dim);
