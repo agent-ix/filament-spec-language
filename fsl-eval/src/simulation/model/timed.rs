@@ -29,15 +29,19 @@
 //! is about. An object the state does not hold has no clocks to constrain:
 //! a predicate about it does not apply.
 
+use std::cmp::Ordering;
 use std::mem::size_of;
 use std::sync::Arc;
 
 use crate::context::EvalContext;
-use filament_exact::{EffectiveId, Integer, ObjectReference, Rational, Value};
+use filament_exact::{
+    Bounds, EffectiveId, Integer, ObjectReference, Rational, Stop, StorageBox, StorageBudget,
+    StorageLease, Value,
+};
 use filament_semantic_value::catalog::UndefinedReason;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval_kernel::PlaceConstraint;
+use fsl_eval_kernel::{rational_compare, try_sort_by, PlaceConstraint};
 use ix_trace_rs::implements;
 
 use filament_checked::model::temporal::TimeSourceKind;
@@ -89,6 +93,7 @@ use super::BROKEN;
 use super::{ModelSimState, ModelSystem};
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::reduction::Permutation;
+use crate::temporal::Numbers;
 use crate::temporal::UndefinedCause;
 use crate::value::Provenance;
 
@@ -204,29 +209,161 @@ impl ClockPlace {
 }
 
 /// The value of every clock place, in [`TimedSystem::places`] order.
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct ClockValuation(Vec<Rational>);
+///
+/// Its values and their buffer are held under the storage owner that built
+/// it; a clone shares them. It has no `Ord`: ordering two valuations orders
+/// their rationals under bounds ([`Self::compare`], [`Self::sort`]).
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct ClockValuation(StorageBox<HeldClocks>);
+
+/// The values of a valuation with the reservation of their buffer.
+struct HeldClocks {
+    values: Vec<Rational>,
+    _buffer: StorageLease,
+}
+
+impl PartialEq for HeldClocks {
+    fn eq(&self, other: &Self) -> bool {
+        self.values == other.values
+    }
+}
+
+impl Eq for HeldClocks {}
+
+impl std::hash::Hash for HeldClocks {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.values.hash(state);
+    }
+}
+
+impl std::fmt::Debug for HeldClocks {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.values.fmt(formatter)
+    }
+}
 
 impl ClockValuation {
-    /// The valuation holding `values`, in [`TimedSystem::places`] order.
-    pub fn new(values: Vec<Rational>) -> Self {
-        Self(values)
+    /// The valuation holding `values`, in [`TimedSystem::places`] order: the
+    /// buffer of `values` is reserved from `storage` and held with them.
+    ///
+    /// # Errors
+    ///
+    /// The stop of the reservation or of the shared allocation.
+    pub fn new(
+        values: Vec<Rational>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        let bytes = values.capacity().saturating_mul(size_of::<Rational>());
+        let buffer = storage.reserve(filament_exact::length_amount(bytes))?;
+        Ok(Self(StorageBox::admitted(
+            HeldClocks {
+                values,
+                _buffer: buffer,
+            },
+            bounds,
+            storage,
+        )?))
+    }
+
+    /// The valuation of `count` places whose value at each place `value`
+    /// gives; the buffer is reserved before it is allocated.
+    ///
+    /// # Errors
+    ///
+    /// The first stop of `value`, of the reservation or of an allocation.
+    pub fn from_fn(
+        count: usize,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+        mut value: impl FnMut(usize) -> Result<Rational, Stop>,
+    ) -> Result<Self, Stop> {
+        let bytes = count.saturating_mul(size_of::<Rational>());
+        let buffer = storage.reserve(filament_exact::length_amount(bytes))?;
+        let mut values = Vec::new();
+        values.try_reserve_exact(count).map_err(|_| {
+            Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: bytes,
+            })
+        })?;
+        for place in 0..count {
+            bounds.poll()?;
+            values.push(value(place)?);
+        }
+        Ok(Self(StorageBox::admitted(
+            HeldClocks {
+                values,
+                _buffer: buffer,
+            },
+            bounds,
+            storage,
+        )?))
     }
 
     /// The value of the place at `index`.
     pub fn get(&self, index: usize) -> Option<&Rational> {
-        self.0.get(index)
+        self.0.values.get(index)
     }
 
     /// Every value, in place order.
     pub fn values(&self) -> &[Rational] {
-        &self.0
+        &self.0.values
     }
 
     /// Every clock advanced by `delay`.
-    #[must_use]
-    pub fn delayed(&self, delay: &Rational) -> Self {
-        Self(self.0.iter().map(|value| value.add(delay)).collect())
+    ///
+    /// # Errors
+    ///
+    /// The stop of an addition, a reservation or an allocation.
+    pub fn delayed(
+        &self,
+        delay: &Rational,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        let numbers = Numbers::under(bounds, storage);
+        Self::from_fn(self.values().len(), bounds, storage, |place| {
+            numbers.add(&self.values()[place], delay)
+        })
+    }
+
+    /// The order of `self` and `other`: place by place, then the shorter
+    /// valuation first, each value ordered under `bounds` and `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The stop of a bounded ordering.
+    pub fn compare(
+        &self,
+        other: &Self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Ordering, Stop> {
+        for (left, right) in self.values().iter().zip(other.values()) {
+            let order = rational_compare(left, right, bounds, storage)?;
+            if order.is_ne() {
+                return Ok(order);
+            }
+        }
+        Ok(self.values().len().cmp(&other.values().len()))
+    }
+
+    /// Sort `items` into ascending [`Self::compare`] order of the valuation
+    /// `clocks` reads from each; equal items keep their order.
+    ///
+    /// # Errors
+    ///
+    /// The first stop of a bounded ordering; `items` is then left in some
+    /// permutation of its input.
+    pub fn sort<T>(
+        items: &mut [T],
+        clocks: impl Fn(&T) -> &Self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<(), Stop> {
+        try_sort_by(items, |left, right| {
+            clocks(left).compare(clocks(right), bounds, storage)
+        })
     }
 }
 
@@ -247,7 +384,7 @@ pub enum TaskArrivalKind {
 
 /// The checked timing and demand bounds of one task carried by a timed
 /// subject (FR-249, FSpec FR-418 `queue_bounds`).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct TaskTimingRow {
     taskset: String,
     task: String,
@@ -452,8 +589,8 @@ pub struct GuardedStep {
     receiver: ObjectReference,
     operation: String,
     post: ModelSimState,
-    parts: Vec<Vec<PlaceConstraint>>,
-    resets: Vec<(usize, Rational)>,
+    parts: StorageBox<Vec<Vec<PlaceConstraint>>>,
+    resets: StorageBox<Vec<(usize, Rational)>>,
     carries: Vec<(usize, usize)>,
     guards: Vec<String>,
     /// Checked task bindings activated by this source operation.
@@ -527,24 +664,22 @@ impl GuardedStep {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<ClockValuation, filament_exact::Stop> {
-        let mut values = Vec::new();
-        for (place, value) in clocks.0.iter().enumerate() {
-            bounds.poll()?;
+        let values = clocks.values();
+        ClockValuation::from_fn(values.len(), bounds, storage, |place| {
             let reset = self.resets.iter().rev().find(|(to, _)| *to == place);
             let carried = || {
                 self.carries
                     .iter()
                     .rev()
                     .filter(|(to, _)| *to == place)
-                    .find_map(|(_, from)| clocks.0.get(*from))
+                    .find_map(|(_, from)| clocks.get(*from))
             };
             let value = reset
                 .map(|(_, value)| value)
                 .or_else(carried)
-                .unwrap_or(value);
-            values.push(value.checked_copy(bounds, storage)?);
-        }
-        Ok(ClockValuation(values))
+                .unwrap_or(&values[place]);
+            value.checked_copy(bounds, storage)
+        })
     }
 }
 
@@ -687,6 +822,12 @@ impl From<ExpansionStop> for TimedStop {
     }
 }
 
+impl From<Stop> for TimedStop {
+    fn from(stop: Stop) -> Self {
+        Self::Expansion(ExpansionStop::from_stop(stop))
+    }
+}
+
 /// Why a [`TimedSystem`] cannot be built over a subject.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum TimedSubjectRefusal {
@@ -714,6 +855,12 @@ pub enum TimedSubjectRefusal {
     /// never expanded.
     #[error(transparent)]
     NotSimulated(#[from] crate::simulation::NotSimulated),
+}
+
+impl From<Stop> for TimedSubjectRefusal {
+    fn from(stop: Stop) -> Self {
+        Self::Construction(ExpansionStop::from_stop(stop))
+    }
 }
 
 /// The held slots of `constraint`; `None` when one is a family's template
@@ -799,6 +946,10 @@ pub struct TimedSystem<'s, 'a> {
     clock_selectors: super::domain::ClockSelectorMaxima,
     /// The object references each predicate's `self` type ranges over.
     objects: std::collections::BTreeMap<EffectiveId, Vec<ObjectReference>>,
+    /// For each object type a place, holder or predicate object names, the
+    /// declared object types that conform to it: what a stored object's type
+    /// is checked against without ordering types again.
+    conforming: Conforming,
     /// The declaration identity text of each `urgent O` operation.
     urgent_operations: Vec<String>,
     /// The declaration identity text of a tick source's operation.
@@ -835,7 +986,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ) -> Result<GuardedStep, super::ModelKeyError> {
         use super::key_budget::{
             admit_declaration_clone, admit_reference_copy, admit_state_clone, admit_text_clone,
-            admit_transition_clone, copy_rational, KeyPolicy,
+            admit_transition_clone, KeyPolicy,
         };
         let scope = super::key_budget::KeyScope::new(identity, ctx);
         let result = (|| {
@@ -845,29 +996,6 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             admit_reference_copy(&step.receiver, policy)?;
             admit_text_clone(&step.operation, policy)?;
             admit_state_clone(&step.post, policy)?;
-            let mut parts = Vec::new();
-            reserve(policy, &mut parts, step.parts.len())?;
-            for part in &step.parts {
-                visit(policy)?;
-                let mut copied = Vec::new();
-                reserve(policy, &mut copied, part.len())?;
-                for constraint in part {
-                    visit(policy)?;
-                    let bound = copy_rational(constraint.bound(), policy)?;
-                    copied.push(PlaceConstraint::new(
-                        constraint.place(),
-                        constraint.op(),
-                        bound,
-                    ));
-                }
-                parts.push(copied);
-            }
-            let mut resets = Vec::new();
-            reserve(policy, &mut resets, step.resets.len())?;
-            for (place, value) in &step.resets {
-                visit(policy)?;
-                resets.push((*place, copy_rational(value, policy)?));
-            }
             scope.admit(std::mem::size_of_val(step.carries.as_slice()))?;
             visit(policy)?;
             scope.admit(std::mem::size_of_val(step.guards.as_slice()))?;
@@ -887,8 +1015,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 receiver: step.receiver.clone(),
                 operation: step.operation.clone(),
                 post: step.post.clone(),
-                parts,
-                resets,
+                parts: step.parts.clone(),
+                resets: step.resets.clone(),
                 carries: step.carries.clone(),
                 guards: step.guards.clone(),
                 task_releases: step.task_releases.clone(),
@@ -1029,8 +1157,13 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             for (key, (_, populations)) in owners {
                 let reference = system
                     .model
-                    .object_reference(owner_type, key)
-                    .map_err(|_| unbounded())?;
+                    .object_reference(owner_type, key, ctx.bounds(), ctx.builder())
+                    .map_err(|failure| match failure {
+                        fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
+                            TimedSubjectRefusal::from(stop)
+                        }
+                        _ => unbounded(),
+                    })?;
                 references.push(reference.clone());
                 pairs.push((Arc::from(populations), reference));
             }
@@ -1099,12 +1232,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             .collect();
         let tick = match (source.source(), source.tick_operation_key()) {
             (TimeSourceKind::Tick { period, .. }, Some(key)) => {
-                declaration_text(key, filament_canonical::Limits::new(u64::MAX))
-                    .ok()
-                    .map(|text| (text, period.clone()))
+                match declaration_text(key, filament_canonical::Limits::new(u64::MAX)) {
+                    Ok(text) => Some((text, period.checked_copy(ctx.bounds(), ctx.builder())?)),
+                    Err(_) => None,
+                }
             }
             _ => None,
         };
+        let conforming = conforming_types(system, &places, &holders, &objects, ctx)?;
         Ok(Self {
             system,
             model: Some(timed),
@@ -1113,6 +1248,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             places,
             clock_selectors,
             objects,
+            conforming,
             urgent_operations,
             tick,
             max_clocks,
@@ -1174,6 +1310,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             places: Vec::new(),
             clock_selectors: super::domain::ClockSelectorMaxima::default(),
             objects: std::collections::BTreeMap::new(),
+            conforming: std::collections::BTreeMap::new(),
             urgent_operations: Vec::new(),
             tick: None,
             max_clocks,
@@ -1276,7 +1413,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 // An absent `Option<Clock>` holds no clock.
                 let absent = field.presence_bit()
                     && !matches!(
-                        stored.fields.get(field.field()),
+                        stored.fields.get(field.field()).map(|value| &**value),
                         Some(filament_exact::Value::Boolean(true))
                     );
                 if !absent {
@@ -1294,7 +1431,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             for declared in fields.iter() {
                 visit(policy)?;
                 if declared.name == *first {
-                    selected = stored.fields.get(&declared.key);
+                    selected = stored.fields.get(&declared.key).map(|value| &**value);
                     break;
                 }
             }
@@ -1604,15 +1741,6 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         })
     }
 
-    /// The presence at `state` of every guarded place outside collections
-    /// a predicate names `r.f` or `r.f.c`, by object, field and union case:
-    /// what `present(r.f)` of another object reads (FR-230 "Presence is
-    /// derived").
-    fn place_presences(&self, state: &ModelState) -> PlacePresences {
-        self.place_presences_in(state, None)
-            .expect("unqualified presence construction has no admission refusal")
-    }
-
     /// Derive ordinary clock presence using the original caller's local
     /// work and storage prefix. The model must use that caller's work scope.
     ///
@@ -1628,15 +1756,20 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         ctx: &EvalContext<'_>,
     ) -> Result<PlacePresences, super::ModelKeyError> {
         let scope = super::key_budget::KeyScope::new(identity, ctx);
-        scope.finish_key(self.place_presences_in(state, Some(&scope)))
+        scope.finish_key(self.place_presences_in(state, &scope))
     }
 
+    /// The presence at `state` of every guarded place outside collections
+    /// a predicate names `r.f` or `r.f.c`, by object, field and union case:
+    /// what `present(r.f)` of another object reads (FR-230 "Presence is
+    /// derived"), admitted under `scope`.
     #[implements("FR-204-AC-45", "FR-230-AC-78")]
     fn place_presences_in(
         &self,
         state: &ModelState,
-        policy: Option<&dyn KeyPolicy>,
+        scope: &dyn KeyPolicy,
     ) -> Result<PlacePresences, ExpansionStop> {
+        let policy = Some(scope);
         visit(policy)?;
         let mut slots = std::collections::BTreeMap::new();
         for holder in &self.holders {
@@ -1654,6 +1787,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             let Some(filament_exact::Value::Collection(bits)) = holder
                 .stored_in_policy(state, policy)?
                 .and_then(|stored| stored.fields.get(field.field()))
+                .map(|value| &**value)
             else {
                 continue;
             };
@@ -1698,9 +1832,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 self.live_in_policy(place, state, policy)?,
             );
         }
-        if let Some(observations) =
-            self.system
-                .clock_size_observations(state, slots.len(), policy)?
+        if let Some(observations) = self
+            .system
+            .clock_size_observations(state, slots.len(), scope)?
         {
             slots.insert(
                 ClockSlotKey::SelectedSizes,
@@ -1722,7 +1856,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         post: &ModelSimState,
         writes: &[usize],
     ) -> bool {
-        let bits = |state: &ModelSimState, place: &ClockPlace, field: &DeclarationKey| match place
+        let bits = |state: &ModelSimState, place: &ClockPlace, field: &DeclarationKey| match &**place
             .stored(state)?
             .fields
             .get(field)?
@@ -1941,7 +2075,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         // (FR-230 "Presence bit").
         if field.presence_bit() && place.slots.is_empty() {
             return Ok(matches!(
-                stored.fields.get(field.field()),
+                stored.fields.get(field.field()).map(|value| &**value),
                 Some(filament_exact::Value::Boolean(true))
             ));
         }
@@ -1979,7 +2113,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         for declared in fields.iter() {
             visit(policy)?;
             if declared.name == *first {
-                selected = stored.fields.get(&declared.key);
+                selected = stored.fields.get(&declared.key).map(|value| &**value);
                 break;
             }
         }
@@ -2053,27 +2187,28 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         }
         let initial = self.system.initial_states()?;
         let mut result = Vec::new();
+        let stopped = ExpansionStop::from_stop;
         if self.free_delay {
+            let none =
+                ClockValuation::new(Vec::new(), ctx.bounds(), ctx.builder()).map_err(stopped)?;
             for state in initial {
                 if let Some(policy) = policy {
                     policy.poll()?;
                 }
                 super::key_budget::admit_state_clone(state, policy)?;
                 super::key_budget::reserve(policy, &mut result, 1)?;
-                result.push(TimedState::new(
-                    state.clone(),
-                    ClockValuation::new(Vec::new()),
-                ));
+                result.push(TimedState::new(state.clone(), none.clone()));
             }
             return Ok(result);
         }
         if let Some(policy) = policy {
             policy.poll()?;
         }
-        let mut clocks = Vec::new();
-        super::key_budget::reserve(policy, &mut clocks, self.places.len())?;
-        clocks.resize(self.places.len(), zero());
-        let zero = ClockValuation(clocks);
+        let numbers = Numbers::of(ctx);
+        let zero = ClockValuation::from_fn(self.places.len(), ctx.bounds(), ctx.builder(), |_| {
+            numbers.zero()
+        })
+        .map_err(stopped)?;
         let mut discrete: Vec<(u64, ModelSimState)> = Vec::new();
         for state in initial {
             if let Some(policy) = policy {
@@ -2095,11 +2230,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             if let Some(policy) = policy {
                 policy.poll()?;
             }
-            let mut clocks = Vec::new();
-            super::key_budget::reserve(policy, &mut clocks, zero.values().len())?;
-            clocks.extend_from_slice(zero.values()); // Original all-zero inline scalars.
             super::key_budget::reserve(policy, &mut result, 1)?;
-            result.push(TimedState::new(discrete, ClockValuation::new(clocks)));
+            result.push(TimedState::new(discrete, zero.clone()));
         }
         Ok(result)
     }
@@ -2257,7 +2389,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         ) -> Result<PredicateReading, TimedStop>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<PredicateReading>, TimedStop> {
-        let presence = self.place_presences_in(state.state(), policy)?;
+        let mut fallback = None;
+        let scope = policy_or(policy, &mut fallback, ctx);
+        let presence = self.place_presences_in(state.state(), scope)?;
         if self.retain_plan_predicate_stops {
             self.system
                 .plan_predicates_with_in(state, bound, presence, policy, inspect, ctx)
@@ -2282,7 +2416,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         for object in self.objects.get(context).into_iter().flatten() {
             visit(policy)?;
             if self
-                .stored(state, object)
+                .stored(state, object, ctx)?
                 .is_some_and(|stored| self.owner_type_matches(object, stored))
             {
                 reserve(policy, &mut present, 1)?;
@@ -2449,7 +2583,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     invariant.bounds(),
                     &state.discrete,
                     None,
-                    |bound| Ok(bound.holds(&state.clocks)),
+                    |bound| {
+                        bound
+                            .holds(&state.clocks, ctx.bounds(), ctx.builder())
+                            .map_err(ExpansionStop::from_stop)
+                    },
                 )? {
                     return Ok(Some(invariant.name().to_owned()));
                 }
@@ -3001,7 +3139,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         Result<Vec<super::probabilistic::Action>, super::probabilistic::UndecidedSuccessor>,
         ExpansionStop,
     > {
-        let post_presence = |candidate: &ModelState| Ok(self.place_presences(candidate));
+        let scope = super::key_budget::KeyScope::new(Default::default(), ctx);
+        let post_presence = |candidate: &ModelState| self.place_presences_in(candidate, &scope);
         let selectors = self.selectors_at(state, None, ctx)?;
         self.system
             .actions_with_timed_context(state, &post_presence, &selectors, None, ctx)
@@ -3024,7 +3163,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     > {
         let scope = super::key_budget::KeyScope::new(identity, ctx);
         let post_presence =
-            |candidate: &ModelState| self.place_presences_in(candidate, Some(&scope));
+            |candidate: &ModelState| self.place_presences_in(candidate, &scope);
         let selectors = scope.finish(self.selectors_at(state, Some(&scope), ctx))?;
         scope.finish(self.system.actions_with_timed_context(
             state,
@@ -3057,7 +3196,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     > {
         let scope = super::key_budget::KeyScope::new(identity, ctx);
         let post_presence =
-            |candidate: &ModelState| self.place_presences_in(candidate, Some(&scope));
+            |candidate: &ModelState| self.place_presences_in(candidate, &scope);
         let selectors = scope.finish(self.selectors_at(state, Some(&scope), ctx))?;
         scope.finish(self.system.actions_with_timed_context_and_findings(
             state,
@@ -3187,8 +3326,10 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             args: parameters
                 .iter()
                 .zip(arguments)
-                .map(|((name, _), value)| (name.clone(), value.clone()))
-                .collect(),
+                .map(|((name, _), value)| {
+                    Ok((name.clone(), value.checked_copy(ctx.bounds(), ctx.builder())?))
+                })
+                .collect::<Result<_, Stop>>()?,
             successors: 0..1,
         };
         let before = self.within_max_clocks(state, None)?;
@@ -3261,7 +3402,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 };
                 if self.guard_predicate(state, vector, part, None, &site, policy, ctx)? {
                     let Some(base) =
-                        self.bound(state, &vector.receiver, part.clocks(), instance, before)?
+                        self.bound(state, &vector.receiver, part.clocks(), instance, before, ctx)?
                     else {
                         continue;
                     };
@@ -3276,14 +3417,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     )?);
                 }
             }
-            parts = parts
-                .iter()
-                .flat_map(|left| {
-                    clause_parts
-                        .iter()
-                        .map(move |right| left.iter().chain(right).cloned().collect::<Vec<_>>())
-                })
-                .collect();
+            parts = conjoined(&parts, &clause_parts, ctx)?;
         }
 
         let mut resets = Vec::new();
@@ -3328,7 +3462,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     None => self.place(&vector.receiver, reset.clock()),
                 };
                 if let Some(place) = place {
-                    resets.push((place, reset.value().clone()));
+                    let value = reset.value().checked_copy(ctx.bounds(), ctx.builder())?;
+                    resets.push((place, value));
                 }
                 continue;
             };
@@ -3336,7 +3471,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 let Some(place) = self.place_at(&vector.receiver, reset.clock(), &[slot]) else {
                     break;
                 };
-                let Some(element) = self.element(post, &vector.receiver, selection.path(), slot)
+                let Some(element) =
+                    self.element(post, &vector.receiver, selection.path(), slot, ctx)?
                 else {
                     continue;
                 };
@@ -3368,7 +3504,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     }
                 };
                 if selected {
-                    resets.push((place, reset.value().clone()));
+                    let value = reset.value().checked_copy(ctx.bounds(), ctx.builder())?;
+                    resets.push((place, value));
                 }
             }
         }
@@ -3389,7 +3526,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 && resets.iter().all(|(reset, _)| *reset != place)
                 && carries.iter().all(|(carried, _)| *carried != place)
             {
-                resets.push((place, zero()));
+                resets.push((place, Numbers::of(ctx).zero()?));
             }
         }
         Ok(Some(GuardedStep {
@@ -3397,8 +3534,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             receiver: vector.receiver.clone(),
             operation: vector.operation.clone(),
             post: post.clone(),
-            parts,
-            resets,
+            parts: StorageBox::admitted(parts, ctx.bounds(), ctx.builder())?,
+            resets: StorageBox::admitted(resets, ctx.bounds(), ctx.builder())?,
             carries,
             guards,
             task_releases,
@@ -3423,7 +3560,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         }
         // A postcondition's `present(self.v)` reads the candidate's presence
         // bits (FSpec FR-322 `CW-05`).
-        let post_presence = |candidate: &ModelState| self.place_presences_in(candidate, key_policy);
+        let mut fallback = None;
+        let scope = policy_or(key_policy, &mut fallback, ctx);
+        let post_presence = |candidate: &ModelState| self.place_presences_in(candidate, scope);
         let selectors = self.selectors_at(state, key_policy, ctx)?;
         let (expansion, enabled) = super::walk::expand_enabled_with_context(
             self.system,
@@ -3517,11 +3656,13 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             None,
             Some(&self.clock_selectors),
             candidates,
-            None,
             key_policy,
+            ctx,
         )?;
         let undefined = first_undefined(&expansion.findings);
         let refused = first_refused(&expansion.findings);
+        let unguarded = StorageBox::admitted(vec![Vec::new()], ctx.bounds(), ctx.builder())?;
+        let no_resets = StorageBox::admitted(Vec::new(), ctx.bounds(), ctx.builder())?;
         let mut steps = Vec::new();
         for vector in enabled {
             for position in vector.successors.clone() {
@@ -3539,8 +3680,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                         receiver: vector.receiver.clone(),
                         operation: vector.operation.clone(),
                         post: post.clone(),
-                        parts: vec![Vec::new()],
-                        resets: Vec::new(),
+                        parts: unguarded.clone(),
+                        resets: no_resets.clone(),
                         carries: Vec::new(),
                         guards: Vec::new(),
                         task_releases: Vec::new(),
@@ -3867,13 +4008,13 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         constraints: &[CheckedClockConstraint],
         instance: &[(usize, usize)],
         layout: &Layout,
+        ctx: &EvalContext<'_>,
     ) -> Result<Option<Vec<PlaceConstraint>>, ExpansionStop> {
         let (parameters, own): (Vec<&CheckedClockConstraint>, Vec<&CheckedClockConstraint>) =
             constraints
                 .iter()
                 .partition(|constraint| constraint.parameter().is_some());
-        let own: Vec<CheckedClockConstraint> = own.into_iter().cloned().collect();
-        let mut placed = self.placed(state, receiver, &own, layout)?;
+        let mut placed = self.placed(state, receiver, own, layout, ctx)?;
         for constraint in parameters {
             let place = instance
                 .iter()
@@ -3894,11 +4035,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             let Some(place) = place else {
                 return Ok(None);
             };
-            placed.push(PlaceConstraint::new(
-                place,
-                constraint.op(),
-                constraint.bound().clone(),
-            ));
+            let bound = constraint
+                .bound()
+                .checked_copy(ctx.bounds(), ctx.builder())
+                .map_err(ExpansionStop::from_stop)?;
+            placed.push(PlaceConstraint::new(place, constraint.op(), bound));
         }
         Ok(Some(placed))
     }
@@ -3948,18 +4089,20 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// resolve to a present object of the universe, which FR-120's closure
     /// of a required single reference rules out.
     #[implements("FR-230-AC-78")]
-    fn placed(
+    fn placed<'c>(
         &self,
         state: &ModelSimState,
         receiver: &ObjectReference,
-        constraints: &[CheckedClockConstraint],
+        constraints: impl IntoIterator<Item = &'c CheckedClockConstraint>,
         layout: &Layout,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<PlaceConstraint>, ExpansionStop> {
         constraints
-            .iter()
+            .into_iter()
             .map(|constraint| {
                 let place = self
-                    .holder(state, receiver, constraint.via())
+                    .holder(state, receiver, constraint.via(), ctx)
+                    .map_err(ExpansionStop::from_stop)?
                     .and_then(|holder| {
                         layout.find(
                             &self.places,
@@ -3976,11 +4119,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                                 .is_some_and(|held| held.present(state))
                     })
                     .ok_or_else(|| stop(BROKEN))?;
-                Ok(PlaceConstraint::new(
-                    place,
-                    constraint.op(),
-                    constraint.bound().clone(),
-                ))
+                let bound = constraint
+                    .bound()
+                    .checked_copy(ctx.bounds(), ctx.builder())
+                    .map_err(ExpansionStop::from_stop)?;
+                Ok(PlaceConstraint::new(place, constraint.op(), bound))
             })
             .collect()
     }
@@ -4013,7 +4156,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let mut alternatives = vec![base];
         let mut budget = super::walk::CandidateCount::new(self.system.limits.max_candidates);
         for family in families {
-            let held = self.held(state, receiver, family.path());
+            let held = self.held(state, receiver, family.path(), ctx)?;
             let mut per_slot = Vec::with_capacity(held);
             for slot in 0..held {
                 let slot = u64::try_from(slot).map_err(|_| stop(BROKEN))?;
@@ -4029,6 +4172,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                             part.clocks(),
                             slot,
                             layout,
+                            ctx,
                         )?);
                     }
                 }
@@ -4043,14 +4187,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 budget
                     .charge_many(alternatives.len().saturating_mul(option.len()), ctx)
                     .map_err(TimedStop::Expansion)?;
-                alternatives = alternatives
-                    .iter()
-                    .flat_map(|left| {
-                        option
-                            .iter()
-                            .map(move |right| left.iter().chain(right).cloned().collect())
-                    })
-                    .collect();
+                alternatives = conjoined(&alternatives, &option, ctx)?;
             }
         }
         Ok(alternatives)
@@ -4058,9 +4195,16 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
     /// How many elements the collection of `object` at `path` holds at
     /// `state`.
-    fn held(&self, state: &ModelSimState, object: &ObjectReference, path: &[String]) -> usize {
-        self.collection(state, object, path)
-            .map_or(0, |collection| collection.elements().len())
+    fn held(
+        &self,
+        state: &ModelSimState,
+        object: &ObjectReference,
+        path: &[String],
+        ctx: &EvalContext<'_>,
+    ) -> Result<usize, Stop> {
+        Ok(self
+            .collection(state, object, path, ctx)?
+            .map_or(0, |collection| collection.elements().len()))
     }
 
     /// [`Self::placed`] with each family slot of a constraint read at `slot`.
@@ -4072,6 +4216,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         constraints: &[CheckedClockConstraint],
         slot: u64,
         layout: &Layout,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<PlaceConstraint>, ExpansionStop> {
         constraints
             .iter()
@@ -4085,16 +4230,17 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     })
                     .collect();
                 let place = self
-                    .holder(state, receiver, constraint.via())
+                    .holder(state, receiver, constraint.via(), ctx)
+                    .map_err(ExpansionStop::from_stop)?
                     .and_then(|holder| {
                         layout.find(&self.places, &holder, constraint.clock(), &slots)
                     })
                     .ok_or_else(|| stop(BROKEN))?;
-                Ok(PlaceConstraint::new(
-                    place,
-                    constraint.op(),
-                    constraint.bound().clone(),
-                ))
+                let bound = constraint
+                    .bound()
+                    .checked_copy(ctx.bounds(), ctx.builder())
+                    .map_err(ExpansionStop::from_stop)?;
+                Ok(PlaceConstraint::new(place, constraint.op(), bound))
             })
             .collect()
     }
@@ -4149,7 +4295,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 ClockSlotRef::Held(slot) => slot,
                 ClockSlotRef::Family => family.ok_or_else(|| stop(BROKEN))?,
             };
-            let Some(value) = self.element(state, &vector.receiver, element.path(), slot) else {
+            let Some(value) =
+                self.element(state, &vector.receiver, element.path(), slot, ctx)?
+            else {
                 return Ok(false);
             };
             values.push(super::key_budget::copy_value(value, policy)?);
@@ -4174,10 +4322,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         object: &ObjectReference,
         path: &[String],
         slot: u64,
-    ) -> Option<&'t Value> {
-        self.collection(state, object, path)?
-            .elements()
-            .get(usize::try_from(slot).ok()?)
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<&'t Value>, Stop> {
+        let Some(collection) = self.collection(state, object, path, ctx)? else {
+            return Ok(None);
+        };
+        Ok(usize::try_from(slot)
+            .ok()
+            .and_then(|slot| collection.elements().get(slot)))
     }
 
     /// The collection `object` holds at `state` at the field path `path`:
@@ -4187,13 +4339,29 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         state: &'t ModelSimState,
         object: &ObjectReference,
         path: &[String],
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<&'t filament_exact::CollectionValue>, Stop> {
+        let Some(first) = path.first() else {
+            return Ok(None);
+        };
+        let Some(stored) = self.stored(state, object, ctx)? else {
+            return Ok(None);
+        };
+        Ok(self.collection_in(stored, first, &path[1..]))
+    }
+
+    /// The collection `stored` holds at its field `first` and the record
+    /// fields `below` it.
+    fn collection_in<'t>(
+        &self,
+        stored: &'t fsl_semantics::model::state::StateObject,
+        first: &str,
+        below: &[String],
     ) -> Option<&'t filament_exact::CollectionValue> {
-        let (first, below) = path.split_first()?;
-        let stored = self.stored(state, object)?;
         let fields = self.system.fields.get(&stored.type_identity)?;
-        let field = fields.iter().find(|field| field.name == *first)?;
+        let field = fields.iter().find(|field| field.name == first)?;
         let typing = self.system.typing();
-        let mut value = stored.fields.get(&field.key)?;
+        let mut value: &Value = stored.fields.get(&field.key)?;
         for name in below {
             value = typing.component(value, name)?;
         }
@@ -4208,14 +4376,13 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         object: &ObjectReference,
         stored: &fsl_semantics::model::state::StateObject,
     ) -> bool {
+        let Some(conforming) = self.conforming.get(object.object_type()) else {
+            return false;
+        };
         self.system
             .model
             .type_identity(&stored.type_identity)
-            .is_some_and(|actual| {
-                self.system
-                    .types
-                    .conforms(actual, object.object_type().clone())
-            })
+            .is_some_and(|actual| conforming.contains(&actual))
     }
 
     /// The stored object `object` names at `state`: held under its key in
@@ -4224,15 +4391,31 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         &self,
         state: &'t ModelSimState,
         object: &ObjectReference,
-    ) -> Option<&'t fsl_semantics::model::state::StateObject> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<&'t fsl_semantics::model::state::StateObject>, Stop> {
         let model = &self.system.model;
-        state.state().populations.values().find_map(|objects| {
-            let stored = objects.get(object.object().as_str())?;
-            let reference = model
-                .object_reference(&stored.type_identity, object.object().as_str())
-                .ok()?;
-            (reference.universe() == object.universe()).then_some(stored.as_ref())
-        })
+        let key = object.object().as_str();
+        for objects in state.state().populations.values() {
+            let Some(stored) = objects.get(key) else {
+                continue;
+            };
+            let reference = match model.object_reference(
+                &stored.type_identity,
+                key,
+                ctx.bounds(),
+                ctx.builder(),
+            ) {
+                Ok(reference) => reference,
+                Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
+                    return Err(stop)
+                }
+                Err(_) => continue,
+            };
+            if reference.universe() == object.universe() {
+                return Ok(Some(stored.as_ref()));
+            }
+        }
+        Ok(None)
     }
 
     /// The object `object` reaches at `state` through the reference fields
@@ -4242,22 +4425,28 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         state: &ModelSimState,
         object: &ObjectReference,
         via: &[ClockPlaceStep],
-    ) -> Option<ObjectReference> {
-        let model = &self.system.model;
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<ObjectReference>, Stop> {
         let mut at = object.clone();
         for step in via {
             let ClockPlaceStep::Field(name) = step else {
-                return None;
+                return Ok(None);
             };
-            let stored = self.stored(state, &at)?;
-            let fields = model.fields(&stored.type_identity).ok()??;
-            let field = fields.iter().find(|field| field.name == *name)?;
-            match stored.fields.get(&field.key)? {
-                filament_exact::Value::Reference(next) => at = next.clone(),
-                _ => return None,
+            let Some(stored) = self.stored(state, &at, ctx)? else {
+                return Ok(None);
+            };
+            let next = self
+                .system
+                .fields
+                .get(&stored.type_identity)
+                .and_then(|fields| fields.iter().find(|field| field.name == *name))
+                .and_then(|field| stored.fields.get(&field.key));
+            match next.map(|value| &**value) {
+                Some(filament_exact::Value::Reference(next)) => at = next.clone(),
+                _ => return Ok(None),
             }
         }
-        Some(at)
+        Ok(Some(at))
     }
 
     /// `predicate` at `state` with `self` bound to `object` and the slots
@@ -4323,11 +4512,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         if self.tick.is_some() || self.is_urgent(&state.discrete, ctx)? {
             return Ok(None);
         }
-        let clocks = state.clocks.delayed(delay);
-        let admitted = self
-            .invariants(&state.discrete, ctx)?
-            .iter()
-            .all(|bound| bound.holds(&clocks));
+        let clocks = state.clocks.delayed(delay, ctx.bounds(), ctx.builder())?;
+        let invariants = self.invariants(&state.discrete, ctx)?;
+        let admitted = all_hold(&invariants, &clocks, ctx)?;
         Ok(admitted.then(|| TimedState {
             discrete: state.discrete.clone(),
             clocks,
@@ -4440,20 +4627,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<ClockValuation>, TimedStop> {
         visit(policy)?;
-        if !step.parts.iter().any(|part| {
-            part.iter()
-                .all(|constraint| constraint.holds(&state.clocks))
-        }) {
+        if !any_part_holds(&step.parts, &state.clocks, ctx)? {
             return Ok(None);
         }
         let clocks = step
             .reset(&state.clocks, ctx.bounds(), ctx.builder())
             .map_err(super::walk::stopped)?;
-        if !self
-            .invariants_in(&step.post, policy, ctx)?
-            .iter()
-            .all(|bound| bound.holds(&clocks))
-        {
+        let invariants = self.invariants_in(&step.post, policy, ctx)?;
+        if !all_hold(&invariants, &clocks, ctx)? {
             return Ok(None);
         }
         Ok(Some(clocks))
@@ -4471,7 +4652,12 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// [`fsl_foundation::diagnostic::EncodingRefusal`] when the state has no
     /// canonical encoding within the identity limits.
     #[implements("FR-236-AC-1", "FR-230-AC-78")]
-    fn state_key_encoding(&self, state: &TimedState, layout: &Layout) -> super::encode::Enc {
+    fn state_key_encoding(
+        &self,
+        state: &TimedState,
+        layout: &Layout,
+        ctx: &EvalContext<'_>,
+    ) -> Result<super::encode::Enc, Stop> {
         let clocks = self
             .places
             .iter()
@@ -4482,6 +4668,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     .then_some((place, slots, value))
             })
             .map(|(place, slots, value)| {
+                let value = value.checked_copy(ctx.bounds(), ctx.builder())?;
                 let (field, path) = self
                     .model
                     .and_then(|model| model.clock(place.clock))
@@ -4501,7 +4688,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                             )
                         },
                     );
-                super::encode::Enc::tagged(
+                Ok(super::encode::Enc::tagged(
                     "clock",
                     vec![
                         ("object", super::encode::reference_enc(&place.object)),
@@ -4510,15 +4697,15 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                         (
                             "value",
                             super::encode::value_enc(
-                                &filament_exact::Value::Rational(value.clone()),
+                                &filament_exact::Value::Rational(value),
                                 self.system.typing(),
                             ),
                         ),
                     ],
-                )
+                ))
             })
-            .collect();
-        super::encode::Enc::tagged(
+            .collect::<Result<_, Stop>>()?;
+        Ok(super::encode::Enc::tagged(
             "timed-state",
             vec![
                 (
@@ -4531,7 +4718,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 ),
                 ("clocks", super::encode::Enc::Array(clocks)),
             ],
-        )
+        ))
     }
 
     /// FR-236's complete canonical timed-state key: discrete state and exact
@@ -4540,25 +4727,26 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     pub fn state_key(
         &self,
         state: &TimedState,
-    ) -> Result<crate::simulation::StateKey, fsl_foundation::diagnostic::EncodingRefusal> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<crate::simulation::StateKey, super::ModelKeyError> {
         let layout = self.layout(state.discrete(), None).map_err(|_| {
             fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(
                 "nested clock layout".to_owned(),
             )
         })?;
-        crate::simulation::key::canonical_state_key(
-            &self.state_key_encoding(state, &layout),
+        Ok(crate::simulation::key::canonical_state_key(
+            &self.state_key_encoding(state, &layout, ctx)?,
             super::identity_limits(),
-        )
+        )?)
     }
 
     /// The time a step of `operation` advances a tick source's time stamp:
-    /// its period when `operation` is the tick operation, 0 otherwise and
-    /// under a dense source.
-    pub fn tick_of(&self, operation: &str) -> Rational {
+    /// its period when `operation` is the tick operation; `None`, a step that
+    /// advances no time, otherwise and under a dense source.
+    pub fn tick_of(&self, operation: &str) -> Option<&Rational> {
         match &self.tick {
-            Some((tick, period)) if tick == operation => period.clone(),
-            _ => zero(),
+            Some((tick, period)) if tick == operation => Some(period),
+            _ => None,
         }
     }
 
@@ -4587,12 +4775,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             })();
             scope.finish_key(matching)?
         };
-        let zero = zero();
-        let value = match (&self.tick, matched) {
-            (Some((_, period)), true) => period,
-            _ => &zero,
-        };
-        self.system.clone_rational_with_budget(value, identity, ctx)
+        match (&self.tick, matched) {
+            (Some((_, period)), true) => period.checked_copy(ctx.bounds(), ctx.builder()),
+            _ => Numbers::of(ctx).zero(),
+        }
+        .map_err(super::ModelKeyError::Stopped)
     }
 
     /// The model system the subject is read over.
@@ -4646,7 +4833,7 @@ fn place_presence_key(
 #[derive(Clone, Debug)]
 pub struct TimedPosition {
     state: TimedState,
-    stamp: Rational,
+    stamp: StorageBox<Rational>,
     step: Option<GuardedStep>,
 }
 
@@ -4681,11 +4868,20 @@ pub enum MoveRefusal {
     /// The behaviour ends at a state that is not quiescent, so it has no
     /// idle tail and no divergent reading (FR-231).
     NotDivergent,
+    /// Reading the behaviour's stamps as a timed trace stopped at a bound
+    /// or an interruption: no trace was read, and the stop is no verdict.
+    TraceStopped(Box<fsl_foundation::stop_record::StopRecord>),
 }
 
 impl From<TimedStop> for MoveRefusal {
     fn from(stop: TimedStop) -> Self {
         Self::Stopped(stop)
+    }
+}
+
+impl From<Stop> for MoveRefusal {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(TimedStop::from(stop))
     }
 }
 
@@ -4697,14 +4893,19 @@ pub struct TimedBehaviour {
 
 impl TimedBehaviour {
     /// The behaviour of the one position `initial`, at time 0.
-    pub fn new(initial: TimedState) -> Self {
-        Self {
+    ///
+    /// # Errors
+    ///
+    /// The stop of building the stamp 0 under the bounds of `ctx`.
+    pub fn new(initial: TimedState, ctx: &EvalContext<'_>) -> Result<Self, Stop> {
+        let stamp = Numbers::of(ctx).zero()?;
+        Ok(Self {
             positions: vec![TimedPosition {
                 state: initial,
-                stamp: zero(),
+                stamp: StorageBox::admitted(stamp, ctx.bounds(), ctx.builder())?,
                 step: None,
             }],
-        }
+        })
     }
 
     /// The positions.
@@ -4722,7 +4923,12 @@ impl TimedBehaviour {
     /// Append the position `state` stamped `stamp`, reached by `step`, or by
     /// no step for a tick source's stutter position. The caller has taken
     /// the move, so no admissibility is checked here.
-    pub(crate) fn push(&mut self, state: TimedState, stamp: Rational, step: Option<GuardedStep>) {
+    pub(crate) fn push(
+        &mut self,
+        state: TimedState,
+        stamp: StorageBox<Rational>,
+        step: Option<GuardedStep>,
+    ) {
         self.positions.push(TimedPosition { state, stamp, step });
     }
 
@@ -4765,7 +4971,12 @@ impl TimedBehaviour {
             .into_iter()
             .find(|(step, state)| accept(step, state))
             .ok_or(MoveRefusal::Step)?;
-        let stamp = last.stamp.add(delay).add(&system.tick_of(&step.operation));
+        let numbers = Numbers::of(ctx);
+        let mut stamp = numbers.add(&last.stamp, delay)?;
+        if let Some(period) = system.tick_of(&step.operation) {
+            stamp = numbers.add(&stamp, period)?;
+        }
+        let stamp = StorageBox::admitted(stamp, ctx.bounds(), ctx.builder())?;
         self.positions.push(TimedPosition {
             state,
             stamp,
@@ -4775,8 +4986,106 @@ impl TimedBehaviour {
     }
 }
 
-fn zero() -> Rational {
-    Rational::from_integer(Integer::zero())
+/// Whether every constraint of `constraints` holds at `clocks`, each
+/// comparison under the bounds of `ctx`.
+fn all_hold(
+    constraints: &[PlaceConstraint],
+    clocks: &ClockValuation,
+    ctx: &EvalContext<'_>,
+) -> Result<bool, Stop> {
+    for constraint in constraints {
+        if !constraint.holds(clocks, ctx.bounds(), ctx.builder())? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Whether some part of `parts` holds whole at `clocks`.
+fn any_part_holds(
+    parts: &[Vec<PlaceConstraint>],
+    clocks: &ClockValuation,
+    ctx: &EvalContext<'_>,
+) -> Result<bool, Stop> {
+    for part in parts {
+        if all_hold(part, clocks, ctx)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Each required object type with the declared types that conform to it.
+type Conforming = std::collections::BTreeMap<EffectiveId, std::collections::BTreeSet<EffectiveId>>;
+
+/// For each object type the places, holders and predicate objects name, the
+/// declared object types of `system` that conform to it, each conformance
+/// decided under the bounds of `ctx`.
+fn conforming_types(
+    system: &ModelSystem<'_>,
+    places: &[ClockPlace],
+    holders: &[ClockPlace],
+    objects: &std::collections::BTreeMap<EffectiveId, Vec<ObjectReference>>,
+    ctx: &EvalContext<'_>,
+) -> Result<Conforming, Stop> {
+    let mut conforming = std::collections::BTreeMap::new();
+    let named = places
+        .iter()
+        .chain(holders)
+        .map(|place| &place.object)
+        .chain(objects.values().flatten());
+    for object in named {
+        let required = object.object_type();
+        if conforming.contains_key(required) {
+            continue;
+        }
+        let mut types = std::collections::BTreeSet::new();
+        for declared in system.types.object_types() {
+            if system
+                .types
+                .conforms(declared.key_ref(), required, ctx.bounds(), ctx.builder())?
+            {
+                types.insert(declared.key());
+            }
+        }
+        conforming.insert(required.clone(), types);
+    }
+    Ok(conforming)
+}
+
+/// Every conjunction of one part of `left` with one part of `right`, in
+/// order, each constraint copied under the bounds of `ctx`.
+fn conjoined(
+    left: &[Vec<PlaceConstraint>],
+    right: &[Vec<PlaceConstraint>],
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<Vec<PlaceConstraint>>, Stop> {
+    let mut product = Vec::new();
+    for left in left {
+        for right in right {
+            let mut joined = Vec::new();
+            for constraint in left.iter().chain(right) {
+                ctx.bounds().poll()?;
+                let bound = constraint.bound().checked_copy(ctx.bounds(), ctx.builder())?;
+                joined.push(PlaceConstraint::new(constraint.place(), constraint.op(), bound));
+            }
+            product.push(joined);
+        }
+    }
+    Ok(product)
+}
+
+/// The caller's key policy, else a scope over the bounds of `ctx` kept in
+/// `fallback`: a route without a caller policy admits under its own bounds.
+fn policy_or<'p, 'a: 'p>(
+    policy: Option<&'p dyn KeyPolicy>,
+    fallback: &'p mut Option<super::key_budget::KeyScope<'a>>,
+    ctx: &EvalContext<'a>,
+) -> &'p dyn KeyPolicy {
+    match policy {
+        Some(policy) => policy,
+        None => fallback.insert(super::key_budget::KeyScope::new(Default::default(), ctx)),
+    }
 }
 
 /// Whether `cause` is the absent-key undefinedness of an object the state
@@ -4808,11 +5117,17 @@ impl TimedBehaviour {
         idle_tail: bool,
         ctx: &mut EvalContext<'_>,
     ) -> Result<crate::temporal::TimedTrace, MoveRefusal> {
-        let stamps: Vec<Rational> = self
-            .positions
-            .iter()
-            .map(|position| position.stamp.clone())
-            .collect();
+        let mut stamps = Vec::new();
+        stamps
+            .try_reserve_exact(self.positions.len())
+            .map_err(|_| {
+                Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                    requested_bytes: self.positions.len().saturating_mul(size_of::<Rational>()),
+                })
+            })?;
+        for position in &self.positions {
+            stamps.push(position.stamp.checked_copy(ctx.bounds(), ctx.builder())?);
+        }
         let quiescent = idle_tail && system.is_quiescent(&self.last().state.discrete, ctx)?;
         if idle_tail && !quiescent {
             // FR-231 admits a behaviour only when its time stamps diverge;
@@ -4821,15 +5136,18 @@ impl TimedBehaviour {
         }
         let trace = if quiescent {
             let last = u64::try_from(self.positions.len().saturating_sub(1)).unwrap_or(u64::MAX);
-            let delay = system
-                .tick_period()
-                .cloned()
-                .unwrap_or_else(|| Rational::from_integer(Integer::one()));
-            crate::temporal::TimedTrace::lasso(stamps, last, delay)
+            let delay = match system.tick_period() {
+                Some(period) => period.checked_copy(ctx.bounds(), ctx.builder())?,
+                None => Numbers::of(ctx).one()?,
+            };
+            crate::temporal::TimedTrace::lasso(stamps, last, delay, ctx)
         } else {
-            crate::temporal::TimedTrace::new(stamps)
+            crate::temporal::TimedTrace::new(stamps, ctx)
         };
-        trace.map_err(|_| MoveRefusal::Delay)
+        trace.map_err(|refusal| match refusal {
+            crate::temporal::TemporalRefusal::Stopped(record) => MoveRefusal::TraceStopped(record),
+            _ => MoveRefusal::Delay,
+        })
     }
 }
 

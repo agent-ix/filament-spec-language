@@ -44,6 +44,7 @@ mod input;
 mod ledger;
 mod letters;
 mod numbers;
+pub(crate) use numbers::Numbers;
 mod observed;
 mod observed_aggregate;
 mod observed_window;
