@@ -1404,7 +1404,13 @@ pub(super) fn finish(
     let lock = base.lock().clone();
     super::order_dependencies(&mut nodes, invariant)?;
     let (requirement_rows, path_condition_frames, renumbered, synthetics) =
-        super::value_validity_requirements::carry_rows(base, &mut nodes, &mut source_map)?;
+        super::value_validity_requirements::carry_rows(
+            base,
+            &mut nodes,
+            &mut source_map,
+            use_budget.bounds(),
+            use_budget.storage(),
+        )?;
     let operand_rows = super::write_operand_slots(&mut nodes, limits)?;
     let semantic_graph = CheckedSemanticGraphV2 {
         graph_version: base.graph().graph_version().into(),
@@ -1525,7 +1531,9 @@ pub(super) fn finish(
         &renumbered,
         &synthetics,
         &source_map,
-    );
+        use_budget.bounds(),
+        use_budget.storage(),
+    )?;
     follow_final_bindings(&mut rows.selected_source_record_rows, &nodes)?;
     follow_final_positions(&mut rows.selected_source_tuple_rows, &nodes)?;
     follow_final_collections(&mut rows.selected_source_collection_rows, &nodes)?;

@@ -122,7 +122,7 @@ impl Renumbering {
             source_map,
             bounds,
             storage,
-        );
+        )
     }
 
     fn synthetics(&self, ids: &HashMap<NodeKey, CheckedNodeId>) -> Synthetics {
@@ -715,12 +715,13 @@ pub(in crate::emit) fn relabel_term_data(
 /// schedule, operands and facts are the application's), so the copy follows the
 /// row of the use the occurrence copies when that use has one and the node's
 /// first row otherwise. `at` names a row's application and occurrence.
-fn synthetic_copies<T: Clone>(
+fn synthetic_copies<T>(
     rows: &[T],
     synthetics: &Synthetics,
     at: impl Fn(&T) -> (&CheckedNodeId, &CheckedOccurrence),
     at_mut: impl Fn(&mut T) -> &mut CheckedOccurrence,
-) -> Vec<T> {
+    copy: impl Fn(&T) -> Result<T, Stop>,
+) -> Result<Vec<T>, Stop> {
     let mut copies = Vec::new();
     for (application, wanted) in synthetics {
         let mut own: Vec<(u64, &T)> = Vec::new();
@@ -741,14 +742,14 @@ fn synthetic_copies<T: Clone>(
             };
             for (old, row) in &own {
                 if *old == source {
-                    let mut copy = (*row).clone();
-                    at_mut(&mut copy).ordinal = ordinal;
-                    copies.push(copy);
+                    let mut copied = copy(row)?;
+                    at_mut(&mut copied).ordinal = ordinal;
+                    copies.push(copied);
                 }
             }
         }
     }
-    copies
+    Ok(copies)
 }
 
 /// Move the equality rows that name a renumbered expression occurrence to its
@@ -764,9 +765,11 @@ pub(in crate::emit) fn relabel_equality_rows(
     by_id: &BTreeMap<CheckedNodeId, Mapping>,
     synthetics: &Synthetics,
     source_map: &[CheckedSourceMapEntry],
-) {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(), Stop> {
     if by_id.is_empty() {
-        return;
+        return Ok(());
     }
     relabel_occurrences(
         producers,
@@ -774,14 +777,16 @@ pub(in crate::emit) fn relabel_equality_rows(
         synthetics,
         |row| (row.checked_node(), row.occurrence()),
         fsl_package_base::internal::equality_producer_occurrence_mut,
-    );
+        |row| row.checked_copy(bounds, storage),
+    )?;
     relabel_occurrences(
         facts,
         by_id,
         synthetics,
         |row| (row.checked_application(), row.occurrence()),
         fsl_package_base::internal::equality_fact_occurrence_mut,
-    );
+        |row| Ok(row.clone()),
+    )?;
     let entries: BTreeMap<(&CheckedNodeId, u64), &CheckedSourceMapEntry> = source_map
         .iter()
         .filter(|entry| entry.role == CheckedOccurrenceRole::Expression)
@@ -796,14 +801,19 @@ pub(in crate::emit) fn relabel_equality_rows(
             }
         }
         if row.location().occurrence().ordinal() != row.occurrence().ordinal {
+            let origin = filament_exact::Origin::construct(
+                row.location().occurrence().role().clone(),
+                row.occurrence().ordinal,
+                bounds,
+                storage,
+            )?;
             *fsl_package_base::internal::equality_producer_location_mut(row) =
-                filament_exact::Location::new(
+                filament_exact::Location::construct(
                     row.location().node().clone(),
-                    filament_exact::Origin::new(
-                        row.location().occurrence().role().clone(),
-                        row.occurrence().ordinal,
-                    ),
-                );
+                    origin,
+                    bounds,
+                    storage,
+                )?;
         }
     }
     for row in facts.iter_mut() {
@@ -815,19 +825,21 @@ pub(in crate::emit) fn relabel_equality_rows(
             }
         }
     }
+    Ok(())
 }
 
 /// Move the rows of one equality kind that name a renumbered expression
 /// occurrence, drop the rows of a use dropped with its omitted owner and add the
 /// copies the synthetic occurrences need.
-fn relabel_occurrences<T: Clone>(
+fn relabel_occurrences<T>(
     rows: &mut Vec<T>,
     by_id: &BTreeMap<CheckedNodeId, Mapping>,
     synthetics: &Synthetics,
     at: impl Fn(&T) -> (&CheckedNodeId, &CheckedOccurrence),
     at_mut: impl Fn(&mut T) -> &mut CheckedOccurrence,
-) {
-    let copies = synthetic_copies(rows, synthetics, &at, &at_mut);
+    copy: impl Fn(&T) -> Result<T, Stop>,
+) -> Result<(), Stop> {
+    let copies = synthetic_copies(rows, synthetics, &at, &at_mut, copy)?;
     // A row of a use dropped with its omitted owner is dropped too, as
     // the checked-term decision of that use is.
     rows.retain_mut(|row| {
@@ -851,6 +863,7 @@ fn relabel_occurrences<T: Clone>(
         }
     });
     rows.extend(copies);
+    Ok(())
 }
 
 fn relabel_term_data_inner(
@@ -890,7 +903,8 @@ fn relabel_term_data_inner(
         synthetics,
         |row| (&row.application, &row.occurrence),
         |row| &mut row.occurrence,
-    );
+        |row| Ok(row.clone()),
+    )?;
     let mut changed = !copies.is_empty();
     data.equality_decisions.retain_mut(|row| {
         let moved = relabel(&row.application, &mut row.occurrence);
