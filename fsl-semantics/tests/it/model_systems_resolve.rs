@@ -630,7 +630,8 @@ fn a_view_holding_only_another_owners_entry_refuses() {
 }
 
 fn viewed_owner_ids(package: &DomainPackage) -> usize {
-    let NormalizeOutcome::Completed(view) = crate::kernel::normalize(package, ModelNormalizationLimits::UNLIMITED)
+    let NormalizeOutcome::Completed(view) =
+        crate::kernel::normalize(package, ModelNormalizationLimits::UNLIMITED)
     else {
         panic!("normalizes");
     };

@@ -76,7 +76,12 @@ struct Case {
 impl Case {
     fn new(value_type: ValueType, raw: SnapshotValue, result: serde_json::Value) -> Self {
         Self {
-            parameters: vec![("arg".to_owned(), value_type.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied"))],
+            parameters: vec![(
+                "arg".to_owned(),
+                value_type
+                    .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                    .expect("copied"),
+            )],
             supplied: BTreeMap::from([("arg".to_owned(), raw)]),
             wire_parameters: json!({"arg": result.clone()}),
             result_type: Some(value_type),
@@ -328,7 +333,8 @@ fn sequences_retain_empty_values_duplicates_and_occurrence_order() {
 /// Trace: FR-106-AC-2, FR-106-AC-8
 #[test]
 fn nested_option_sequence_values_keep_their_declared_types_and_payloads() {
-    let declared = crate::kernel::option_type(sequence(crate::kernel::option_type(ValueType::Boolean)));
+    let declared =
+        crate::kernel::option_type(sequence(crate::kernel::option_type(ValueType::Boolean)));
     let raw = SnapshotValue::present(SnapshotValue::sequence(vec![
         SnapshotValue::absent(),
         SnapshotValue::present(SnapshotValue::boolean(false)),
@@ -401,7 +407,11 @@ fn malformed_nested_values_refuse_at_the_first_declared_parameter() {
         for pre_call in [false, true] {
             for witness in [false, true] {
                 let mut case = Case::new(
-                    sequence(crate::kernel::option_type(bounded.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied"))),
+                    sequence(crate::kernel::option_type(
+                        bounded
+                            .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                            .expect("copied"),
+                    )),
                     SnapshotValue::sequence(vec![SnapshotValue::present(raw.clone())]),
                     json!({"sequence": [{"present": wire}]}),
                 );
@@ -550,7 +560,8 @@ fn nested_references_resolve_parameters_in_pre_and_results_in_post() {
     let ty = crate::kernel::option_type(sequence(ValueType::Reference(context.clone())));
     let make = |key: &str| {
         let mut case = Case::new(
-            ty.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied"),
+            ty.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                .expect("copied"),
             SnapshotValue::present(SnapshotValue::sequence(vec![reference(key)])),
             json!({"present": {"sequence": [{"reference": {"population": POPULATION, "key": key}}]}}),
         );
@@ -704,7 +715,10 @@ fn declared_parameter_order_controls_admission_and_first_refusal() {
     );
     case.pre_call = true;
     case.parameters = vec![
-        ("z".to_owned(), crate::kernel::option_type(ValueType::Boolean)),
+        (
+            "z".to_owned(),
+            crate::kernel::option_type(ValueType::Boolean),
+        ),
         ("a".to_owned(), sequence(ValueType::Integer)),
     ];
     case.supplied = BTreeMap::from([
@@ -797,14 +811,24 @@ fn declared_sequence_bounds_are_checked_before_retaining_values() {
     for count in [0, 1, 2, 3] {
         let raw = SnapshotValue::sequence(vec![SnapshotValue::boolean(false); count]);
         let wire = json!({"sequence": vec![json!({"boolean": false}); count]});
-        let mut parameter = Case::new(declared.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied"), raw, wire.clone());
+        let mut parameter = Case::new(
+            declared
+                .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                .expect("copied"),
+            raw,
+            wire.clone(),
+        );
         parameter.pre_call = true;
         let mut result = Case::new(
             crate::kernel::option_type(ValueType::Boolean),
             SnapshotValue::absent(),
             json!({"absent": {}}),
         );
-        result.result_type = Some(declared.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied"));
+        result.result_type = Some(
+            declared
+                .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                .expect("copied"),
+        );
         result.result = wire;
         if [1, 2].contains(&count) {
             let admitted = parameter.admit().expect("within bound");
@@ -870,7 +894,9 @@ fn model_owned_sequence_signature_admits_through_real_intake_and_checking() {
 // ---------------------------------------------------------------------------
 
 fn int9() -> ValueType {
-    ValueType::Int(crate::kernel::interval(Integer::from(0_i64), Integer::from(9_i64)).expect("range"))
+    ValueType::Int(
+        crate::kernel::interval(Integer::from(0_i64), Integer::from(9_i64)).expect("range"),
+    )
 }
 
 fn collection_of(kind: CollectionKind, element: ValueType, bound: Option<(u64, u64)>) -> ValueType {
@@ -976,7 +1002,13 @@ fn collection_kinds_admit_with_their_element_order() {
     ] {
         let declared = collection_of(kind, int9(), None);
         for pre_call in [true, false] {
-            let mut case = collection_case(declared.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied"), kind, integers(&supplied));
+            let mut case = collection_case(
+                declared
+                    .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                    .expect("copied"),
+                kind,
+                integers(&supplied),
+            );
             case.pre_call = pre_call;
             let admitted = case.admit().expect("the collection admits");
             assert_eq!(
@@ -1045,7 +1077,15 @@ fn duplicates_refuse_in_sets_and_ordered_sets_only() {
     ] {
         let declared = collection_of(kind, int9(), None);
         let records = refused_both_ways(
-            || collection_case(declared.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied"), kind, integers(&supplied)),
+            || {
+                collection_case(
+                    declared
+                        .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                        .expect("copied"),
+                    kind,
+                    integers(&supplied),
+                )
+            },
             Code::InvalidRuntimeInput,
             "duplicate-member",
         );
@@ -1061,7 +1101,13 @@ fn duplicates_refuse_in_sets_and_ordered_sets_only() {
     for kind in [CollectionKind::Bag, CollectionKind::Sequence] {
         let declared = collection_of(kind, int9(), None);
         for pre_call in [true, false] {
-            let mut case = collection_case(declared.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied"), kind, integers(&["1", "2", "1"]));
+            let mut case = collection_case(
+                declared
+                    .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                    .expect("copied"),
+                kind,
+                integers(&["1", "2", "1"]),
+            );
             case.pre_call = pre_call;
             let admitted = case.admit().expect("equal elements admit");
             assert_eq!(
@@ -1075,7 +1121,15 @@ fn duplicates_refuse_in_sets_and_ordered_sets_only() {
     let mut items = integers(&["1", "1"]);
     items.push((SnapshotValue::integer("x"), json!({"integer": "x"})));
     let records = refused_both_ways(
-        || collection_case(declared.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied"), CollectionKind::Set, items.clone()),
+        || {
+            collection_case(
+                declared
+                    .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                    .expect("copied"),
+                CollectionKind::Set,
+                items.clone(),
+            )
+        },
         Code::InvalidRuntimeInput,
         "invalid-value",
     );
@@ -1095,7 +1149,15 @@ fn bounds_refuse_before_any_element_is_read() {
     ] {
         let declared = collection_of(kind, int9(), Some((0, 2)));
         for record in refused_both_ways(
-            || collection_case(declared.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied"), kind, integers(&supplied)),
+            || {
+                collection_case(
+                    declared
+                        .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                        .expect("copied"),
+                    kind,
+                    integers(&supplied),
+                )
+            },
             Code::CardinalityOutOfBound,
             "above-maximum",
         ) {
@@ -1105,7 +1167,15 @@ fn bounds_refuse_before_any_element_is_read() {
     }
     let below = collection_of(CollectionKind::Sequence, int9(), Some((1, 3)));
     for record in refused_both_ways(
-        || collection_case(below.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied"), CollectionKind::Sequence, vec![]),
+        || {
+            collection_case(
+                below
+                    .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                    .expect("copied"),
+                CollectionKind::Sequence,
+                vec![],
+            )
+        },
         Code::CardinalityOutOfBound,
         "below-minimum",
     ) {
@@ -1114,20 +1184,39 @@ fn bounds_refuse_before_any_element_is_read() {
     // The bound comes before the duplicate decision and before any element.
     let set = collection_of(CollectionKind::Set, int9(), Some((0, 2)));
     refused_both_ways(
-        || collection_case(set.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied"), CollectionKind::Set, integers(&["1", "1", "1"])),
+        || {
+            collection_case(
+                set.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                    .expect("copied"),
+                CollectionKind::Set,
+                integers(&["1", "1", "1"]),
+            )
+        },
         Code::CardinalityOutOfBound,
         "above-maximum",
     );
     let mut with_boolean = integers(&["1", "2"]);
     with_boolean.push(boolean_true());
     refused_both_ways(
-        || collection_case(set.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied"), CollectionKind::Set, with_boolean.clone()),
+        || {
+            collection_case(
+                set.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                    .expect("copied"),
+                CollectionKind::Set,
+                with_boolean.clone(),
+            )
+        },
         Code::CardinalityOutOfBound,
         "above-maximum",
     );
     // At the bound the collection admits.
     for pre_call in [true, false] {
-        let mut case = collection_case(set.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied"), CollectionKind::Set, integers(&["2", "1"]));
+        let mut case = collection_case(
+            set.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                .expect("copied"),
+            CollectionKind::Set,
+            integers(&["2", "1"]),
+        );
         case.pre_call = pre_call;
         let admitted = case.admit().expect("a set at its bound admits");
         assert_eq!(element_spellings(&admitted.parameters[0].1), ["1", "2"]);
@@ -1147,7 +1236,15 @@ fn forms_of_another_kind_and_unreadable_forms_refuse_as_wrong_value_kind() {
     ] {
         let declared = collection_of(declared_kind, int9(), None);
         refused_both_ways(
-            || collection_case(declared.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied"), supplied_kind, integers(&["1"])),
+            || {
+                collection_case(
+                    declared
+                        .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                        .expect("copied"),
+                    supplied_kind,
+                    integers(&["1"]),
+                )
+            },
             Code::InvalidRuntimeInput,
             "wrong-value-kind",
         );
@@ -1155,7 +1252,11 @@ fn forms_of_another_kind_and_unreadable_forms_refuse_as_wrong_value_kind() {
     let set = collection_of(CollectionKind::Set, int9(), None);
     let bag = collection_of(CollectionKind::Bag, int9(), None);
     for (declared, wire) in [
-        (set.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied"), json!({"set": {}})),
+        (
+            set.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                .expect("copied"),
+            json!({"set": {}}),
+        ),
         (
             bag,
             json!({"bag": [{"element": {"integer": "1"}, "count": "2"}]}),
@@ -1213,7 +1314,9 @@ fn native_elements_decide_duplicates_by_their_payload() {
     for record in refused_both_ways(
         || {
             collection_case(
-                declared.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied"),
+                declared
+                    .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                    .expect("copied"),
                 CollectionKind::Set,
                 vec![uuid(first), uuid(first)],
             )
@@ -1225,7 +1328,9 @@ fn native_elements_decide_duplicates_by_their_payload() {
     }
     for pre_call in [true, false] {
         let mut case = collection_case(
-            declared.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied"),
+            declared
+                .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                .expect("copied"),
             CollectionKind::Set,
             vec![uuid(first), uuid(second)],
         );
@@ -1298,7 +1403,8 @@ fn text_elements_are_one_member_when_their_retained_sequences_are_equal() {
     for record in refused_both_ways(
         || {
             collection_case(
-                set.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied"),
+                set.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                    .expect("copied"),
                 CollectionKind::Set,
                 vec![element(composed), element(decomposed)],
             )
@@ -1315,7 +1421,8 @@ fn text_elements_are_one_member_when_their_retained_sequences_are_equal() {
     let bag = collection_of(CollectionKind::Bag, ValueType::Text(text_type), None);
     for pre_call in [true, false] {
         let mut case = collection_case(
-            bag.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied"),
+            bag.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                .expect("copied"),
             CollectionKind::Bag,
             vec![element(decomposed), element(composed)],
         );
@@ -1371,7 +1478,15 @@ fn the_first_duplicate_in_array_order_is_the_one_refused() {
     for kind in [CollectionKind::Set, CollectionKind::OrderedSet] {
         let declared = collection_of(kind, int9(), None);
         let records = refused_both_ways(
-            || collection_case(declared.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied"), kind, integers(&["1", "2", "2", "1"])),
+            || {
+                collection_case(
+                    declared
+                        .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                        .expect("copied"),
+                    kind,
+                    integers(&["1", "2", "2", "1"]),
+                )
+            },
             Code::InvalidRuntimeInput,
             "duplicate-member",
         );

@@ -8,9 +8,7 @@
 use filament_checked::model::observation::Observation;
 use filament_checked::node::{NodeKind, Visit};
 use filament_checked::CheckedNode;
-use filament_exact::{
-    CardinalityBound, CollectionKind, ValueType,
-};
+use filament_exact::{CardinalityBound, CollectionKind, ValueType};
 use filament_semantic_value::bound::DomainKey;
 use fsl_foundation::bound::DomainKind;
 use fsl_semantics::check::SourceCheckedGraph;

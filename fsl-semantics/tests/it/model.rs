@@ -92,11 +92,6 @@ mod tc235_business_meanings;
 #[cfg(feature = "test-support")]
 mod type_environment_model;
 
-/// A checked copy of a rational under the roomy limits.
-pub(crate) fn rat_copy(value: &filament_exact::Rational) -> filament_exact::Rational {
-    kernel::built(value.checked_copy(&kernel::bounds(), &kernel::storage()))
-}
-
 /// A checked copy of a value type under the roomy limits.
 pub(crate) fn type_copy(value: &filament_exact::ValueType) -> filament_exact::ValueType {
     kernel::built(value.checked_copy(&kernel::bounds(), &kernel::storage()))

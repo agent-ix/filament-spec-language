@@ -1040,7 +1040,11 @@ fn a_bound_step_relation_has_a_code_claim_beside_its_model_claim() {
         },
     };
     let bound = graph
-        .check_abstraction(&[binding], &crate::kernel::bounds(), &crate::kernel::storage())
+        .check_abstraction(
+            &[binding],
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
+        )
         .expect("the binding checks");
     let code =
         relation_code_claim(det.0.executions(), &det.1, &bound).expect("every operation is bound");

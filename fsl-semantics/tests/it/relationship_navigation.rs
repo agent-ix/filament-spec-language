@@ -8,17 +8,14 @@ use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::node::{EndSide, NodeKind};
 use filament_checked::CheckedNode;
 use filament_exact::{
-    CardinalityBound, CollectionKind, EffectiveId, IllTypedCause, Presence,
-    ValueType,
+    CardinalityBound, CollectionKind, EffectiveId, IllTypedCause, Presence, ValueType,
 };
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::FieldRef;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::SourceCheckedGraph;
-use fsl_semantics::check::{
-    AmbiguousMember, CheckCause, MemberCandidate, SemanticCheckRefusal,
-};
+use fsl_semantics::check::{AmbiguousMember, CheckCause, MemberCandidate, SemanticCheckRefusal};
 use fsl_semantics::family::FamilyKind;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{

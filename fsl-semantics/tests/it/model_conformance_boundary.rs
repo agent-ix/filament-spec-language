@@ -9,8 +9,7 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    CheckCause, ModelConformanceFailure, RefinementObligation,
-    SemanticCheckRefusal,
+    CheckCause, ModelConformanceFailure, RefinementObligation, SemanticCheckRefusal,
 };
 use fsl_semantics::model::accounting::{
     ModelNormalizationLimits, NormalizationChargePoint, NormalizationIncomplete,

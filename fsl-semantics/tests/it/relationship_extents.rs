@@ -699,7 +699,13 @@ fn manifest_rows(
     extents: &RelationshipExtents,
     orders: &Orders,
 ) -> (ManifestState, Vec<(DeclarationKey, Vec<EffectiveId>, bool)>) {
-    let manifest = extents.manifest(orders.types(), &crate::kernel::bounds(), &crate::kernel::storage()).expect("a manifest");
+    let manifest = extents
+        .manifest(
+            orders.types(),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
+        )
+        .expect("a manifest");
     (
         manifest.state(),
         manifest
@@ -818,7 +824,13 @@ fn an_enumerator_failure_leaves_a_partial_manifest() {
         &crate::kernel::storage(),
     )
     .expect("admits");
-    let manifest = extents.manifest(orders.types(), &crate::kernel::bounds(), &crate::kernel::storage()).expect("a manifest");
+    let manifest = extents
+        .manifest(
+            orders.types(),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
+        )
+        .expect("a manifest");
     assert_eq!(manifest.state(), ManifestState::Partial);
     assert_eq!(manifest.rows().count(), 1);
     assert_eq!(
@@ -853,7 +865,13 @@ fn resolve(
         &bundle_key,
         Keyed {
             key: bundle_key.clone(),
-            part: extents.manifest(orders.types(), &crate::kernel::bounds(), &crate::kernel::storage()).expect("a manifest"),
+            part: extents
+                .manifest(
+                    orders.types(),
+                    &crate::kernel::bounds(),
+                    &crate::kernel::storage(),
+                )
+                .expect("a manifest"),
         },
         Keyed {
             key: bundle_key.clone(),
@@ -975,7 +993,8 @@ fn a_type_no_row_covers_is_undecidable_never_vacuously_dangling() {
         Resolution::Dangling
     );
     // Row 11: a reference whose type is no object type of the model.
-    let unknown = crate::kernel::effective_id(None, crate::kernel::original_key("fixture", "unknown"));
+    let unknown =
+        crate::kernel::effective_id(None, crate::kernel::original_key("fixture", "unknown"));
     let stranger = crate::kernel::object_reference(
         crate::kernel::universe_id(fixture_key(9)),
         unknown,
@@ -1140,7 +1159,8 @@ fn condition_three_checks_the_type_of_an_end_whose_object_is_absent() {
     let refusal = refused(wrong(orders.at("Tank", "t1")).expect_err("a wrong type, held"));
     assert_eq!(refusal.catalog.cause(), "wrong-value-kind");
     // A reference whose type is no object type of the model.
-    let unknown = crate::kernel::effective_id(None, crate::kernel::original_key("fixture", "unknown"));
+    let unknown =
+        crate::kernel::effective_id(None, crate::kernel::original_key("fixture", "unknown"));
     let stranger = crate::kernel::object_reference(
         crate::kernel::universe_id(fixture_key(9)),
         unknown,
@@ -1184,7 +1204,13 @@ fn a_part_with_another_key_is_refused_before_it_can_classify_anything() {
             &selected,
             Keyed {
                 key: manifest_key.clone(),
-                part: bound.manifest(orders.types(), &crate::kernel::bounds(), &crate::kernel::storage()).expect("a manifest"),
+                part: bound
+                    .manifest(
+                        orders.types(),
+                        &crate::kernel::bounds(),
+                        &crate::kernel::storage(),
+                    )
+                    .expect("a manifest"),
             },
             Keyed {
                 key: closure_key.clone(),

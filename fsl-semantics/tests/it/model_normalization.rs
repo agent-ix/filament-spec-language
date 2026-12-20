@@ -20,8 +20,7 @@ use fsl_semantics::model::key::{
     RULE_SUBSET,
 };
 use fsl_semantics::model::normalize::{
-    ModelRefusal, ModelRefusalCause, NormalizeOutcome,
-    ObjectUniverse, Refusals,
+    ModelRefusal, ModelRefusalCause, NormalizeOutcome, ObjectUniverse, Refusals,
 };
 use ix_trace_rs::trace;
 
@@ -763,7 +762,10 @@ fn n01_normalizes_f1_to_stable_deterministic_identities() {
     let universe_rerun = completed(&fixture_f1(), ModelNormalizationLimits::UNLIMITED)
         .object_universe()
         .clone();
-    assert_eq!(universe.identity(&crate::kernel::bounds(), &crate::kernel::storage()), universe_rerun.identity(&crate::kernel::bounds(), &crate::kernel::storage()));
+    assert_eq!(
+        universe.identity(&crate::kernel::bounds(), &crate::kernel::storage()),
+        universe_rerun.identity(&crate::kernel::bounds(), &crate::kernel::storage())
+    );
 }
 
 /// TC-195 N02: `A`/`B`/`C`/`D` in F2's diamond (`B`, `C` <- `A`; `D` <- `B`,
@@ -955,16 +957,31 @@ fn oqe_a_disconnected_model_produces_two_universes_each_type_maps_to_its_own() {
     let b_universe = view
         .object_universe_of(&DeclarationKey::fixture("ix://test/orders/B"))
         .unwrap();
-    assert_eq!(b_universe.identity(&crate::kernel::bounds(), &crate::kernel::storage()), ab_universe.identity(&crate::kernel::bounds(), &crate::kernel::storage()));
+    assert_eq!(
+        b_universe.identity(&crate::kernel::bounds(), &crate::kernel::storage()),
+        ab_universe.identity(&crate::kernel::bounds(), &crate::kernel::storage())
+    );
 
     // Every returned universe is one of the two per-type universes above --
     // `object_universes` and `object_universe_of` agree.
     let identities: std::collections::BTreeSet<_> = universes
         .iter()
-        .map(|universe| universe.identity(&crate::kernel::bounds(), &crate::kernel::storage()).unwrap())
+        .map(|universe| {
+            universe
+                .identity(&crate::kernel::bounds(), &crate::kernel::storage())
+                .unwrap()
+        })
         .collect();
-    assert!(identities.contains(&ab_universe.identity(&crate::kernel::bounds(), &crate::kernel::storage()).unwrap()));
-    assert!(identities.contains(&e_universe.identity(&crate::kernel::bounds(), &crate::kernel::storage()).unwrap()));
+    assert!(identities.contains(
+        &ab_universe
+            .identity(&crate::kernel::bounds(), &crate::kernel::storage())
+            .unwrap()
+    ));
+    assert!(identities.contains(
+        &e_universe
+            .identity(&crate::kernel::bounds(), &crate::kernel::storage())
+            .unwrap()
+    ));
 }
 
 #[trace("FSpec-TC-195")]
@@ -2224,7 +2241,8 @@ fn derivation_duplicate_comparison_includes_the_rule() {
 #[trace("FSpec-TC-195", "FSpec-FR-150-AC-1", "FSpec-FR-150-AC-8")]
 #[test]
 fn n01_charges_the_exact_ground_truth_sequence_in_order() {
-    let (outcome, meter) = crate::kernel::normalize_with_meter(&fixture_f1(), ModelNormalizationLimits::UNLIMITED);
+    let (outcome, meter) =
+        crate::kernel::normalize_with_meter(&fixture_f1(), ModelNormalizationLimits::UNLIMITED);
     match outcome {
         NormalizeOutcome::Completed(_) => {}
         other => panic!("expected Completed, got {other:?}"),
@@ -2317,7 +2335,8 @@ fn f1_a_members_own_subsets_property_charges_no_extra_normalize_record() {
 #[trace("FSpec-TC-195", "FSpec-FR-150-AC-4", "FSpec-FR-150-AC-6")]
 #[test]
 fn n02_charges_thirteen_facts_and_four_cycle_checks() {
-    let (outcome, meter) = crate::kernel::normalize_with_meter(&fixture_f2(), ModelNormalizationLimits::UNLIMITED);
+    let (outcome, meter) =
+        crate::kernel::normalize_with_meter(&fixture_f2(), ModelNormalizationLimits::UNLIMITED);
     assert!(matches!(outcome, NormalizeOutcome::Completed(_)));
 
     let admitted = meter.admitted_charges();
@@ -2711,7 +2730,8 @@ fn n06_wide_ancestry_with_a_single_uncontested_redefiner_completes() {
     for n_parents in [128usize, 200usize] {
         let domain_package = fixture_wide_ancestry_single_redefiner(n_parents);
         let start = std::time::Instant::now();
-        let outcome = crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED);
+        let outcome =
+            crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED);
         let elapsed = start.elapsed();
         assert!(
             elapsed < std::time::Duration::from_secs(5),
@@ -2808,7 +2828,8 @@ fn n06_wide_ancestry_with_two_contesting_redefiners_completes() {
     for n_parents in [128usize, 200usize] {
         let domain_package = fixture_wide_ancestry_contested_redefiners(n_parents);
         let start = std::time::Instant::now();
-        let outcome = crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED);
+        let outcome =
+            crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED);
         let elapsed = start.elapsed();
         assert!(
             elapsed < std::time::Duration::from_secs(5),
@@ -3582,7 +3603,10 @@ fn n06_conflict_refusal_order_matches_effective_identity_not_producer_key() {
     for (index, first) in prefixes.iter().enumerate() {
         for second in prefixes.iter().skip(index + 1) {
             let domain_package = fixture_two_diamonds_with_prefixes(first, second);
-            let refusals = match crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+            let refusals = match crate::kernel::normalize(
+                &domain_package,
+                ModelNormalizationLimits::UNLIMITED,
+            ) {
                 NormalizeOutcome::Refused(refusals) => refusals,
                 other => panic!("expected conflicting diamond families, got {other:?}"),
             };
@@ -4854,8 +4878,10 @@ fn every_fixture_normalizes_identically_at_the_default_limits() {
         ("two_owners", fixture_two_owners("aaa", "zzz")),
     ];
     for (name, domain_package) in &fixtures {
-        let defaults = crate::kernel::normalize(domain_package, ModelNormalizationLimits::default());
-        let unlimited = crate::kernel::normalize(domain_package, ModelNormalizationLimits::UNLIMITED);
+        let defaults =
+            crate::kernel::normalize(domain_package, ModelNormalizationLimits::default());
+        let unlimited =
+            crate::kernel::normalize(domain_package, ModelNormalizationLimits::UNLIMITED);
         match (defaults, unlimited) {
             (NormalizeOutcome::Completed(at_defaults), NormalizeOutcome::Completed(free)) => {
                 assert_eq!(at_defaults.declarations(), free.declarations(), "{name}");

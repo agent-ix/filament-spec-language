@@ -1122,14 +1122,23 @@ fn the_snapshot_built_manifest_is_closed_and_every_stored_end_is_present() {
         let types = admission.graph.scope().types();
         let bundle = reader
             .admitted
-            .bundle(ObservationRole::Current, &source, types, &crate::kernel::bounds(), &crate::kernel::storage())
+            .bundle(
+                ObservationRole::Current,
+                &source,
+                types,
+                &crate::kernel::bounds(),
+                &crate::kernel::storage(),
+            )
             .expect("a bundle");
         for (relationship, source_name) in [(COMPOSITION, "s1"), (HOUSING, "p1")] {
             for target in reader.targets(relationship, source_name) {
                 assert_eq!(bundle.resolve(&target), Resolution::Present);
             }
         }
-        let manifest = reader.extents().manifest(types, &crate::kernel::bounds(), &crate::kernel::storage()).expect("a manifest");
+        let manifest = reader
+            .extents()
+            .manifest(types, &crate::kernel::bounds(), &crate::kernel::storage())
+            .expect("a manifest");
         (
             manifest.state(),
             manifest
@@ -1340,7 +1349,11 @@ impl Admission {
             .expect("the operation resolves");
         let (context, frame) = self
             .graph
-            .operation_frame(&selection, &crate::kernel::bounds(), &crate::kernel::storage())
+            .operation_frame(
+                &selection,
+                &crate::kernel::bounds(),
+                &crate::kernel::storage(),
+            )
             .expect("a clause names the operation, so the package holds its frame")
             .expect("a frame");
         let facts = FrameFacts {
@@ -1803,7 +1816,11 @@ fn a_frame_a_package_declares_with_modifies_of_a_relationship_grants_its_links()
         .expect("the operation resolves");
     let (_, frame) = admission
         .graph
-        .operation_frame(&selection, &crate::kernel::bounds(), &crate::kernel::storage())
+        .operation_frame(
+            &selection,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
+        )
         .expect("a frame")
         .expect("a frame");
     assert_eq!(

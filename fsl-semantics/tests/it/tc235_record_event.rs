@@ -1304,7 +1304,12 @@ fn money_value(
     }
     declarations
         .types
-        .record(assembled_composite(declarations, name).key(), fields, &crate::kernel::bounds(), &crate::kernel::storage())
+        .record(
+            assembled_composite(declarations, name).key(),
+            fields,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
+        )
         .expect("the record constructs")
 }
 
@@ -1351,11 +1356,21 @@ fn qsl_732_composite_subtype_is_admitted_at_its_parent_slot_only() {
     let unrelated = money_value(&declarations, "M::Discount", false);
 
     assert_eq!(
-        types.admits(&ValueType::Composite(money.clone()), &child, &crate::kernel::bounds(), &crate::kernel::storage()),
+        types.admits(
+            &ValueType::Composite(money.clone()),
+            &child,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage()
+        ),
         Ok(true)
     );
     assert_eq!(
-        types.admits(&ValueType::Composite(taxed.clone()), &child, &crate::kernel::bounds(), &crate::kernel::storage()),
+        types.admits(
+            &ValueType::Composite(taxed.clone()),
+            &child,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage()
+        ),
         Ok(true)
     );
     // The child keeps its own identity when admitted at the parent's slot.
@@ -1365,23 +1380,48 @@ fn qsl_732_composite_subtype_is_admitted_at_its_parent_slot_only() {
     assert_eq!(record.declaration(), &taxed);
 
     assert_eq!(
-        types.admits(&ValueType::Composite(taxed.clone()), &parent, &crate::kernel::bounds(), &crate::kernel::storage()),
+        types.admits(
+            &ValueType::Composite(taxed.clone()),
+            &parent,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage()
+        ),
         Ok(false)
     );
     assert_eq!(
-        types.admits(&ValueType::Composite(money.clone()), &unrelated, &crate::kernel::bounds(), &crate::kernel::storage()),
+        types.admits(
+            &ValueType::Composite(money.clone()),
+            &unrelated,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage()
+        ),
         Ok(false)
     );
     assert_eq!(
-        types.admits(&ValueType::Composite(taxed.clone()), &unrelated, &crate::kernel::bounds(), &crate::kernel::storage()),
+        types.admits(
+            &ValueType::Composite(taxed.clone()),
+            &unrelated,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage()
+        ),
         Ok(false)
     );
     assert_eq!(
-        types.admits(&ValueType::Composite(discount.clone()), &child, &crate::kernel::bounds(), &crate::kernel::storage()),
+        types.admits(
+            &ValueType::Composite(discount.clone()),
+            &child,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage()
+        ),
         Ok(false)
     );
     assert_eq!(
-        types.admits(&ValueType::Composite(discount.clone()), &parent, &crate::kernel::bounds(), &crate::kernel::storage()),
+        types.admits(
+            &ValueType::Composite(discount.clone()),
+            &parent,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage()
+        ),
         Ok(false)
     );
 }
@@ -1469,7 +1509,11 @@ fn tc235_m17_run1_taxed_money_is_admitted_at_order_total_and_not_equal_to_money(
                 let value = match (field.name(), field.value_type()) {
                     ("amount_minor", _) => Value::Integer(Integer::from(100_i64)),
                     ("tax_minor", _) => Value::Integer(Integer::from(tax.expect("tax_minor"))),
-                    ("currency", ValueType::String) => crate::kernel::built(Value::string("EUR", &crate::kernel::bounds(), &crate::kernel::storage())),
+                    ("currency", ValueType::String) => crate::kernel::built(Value::string(
+                        "EUR",
+                        &crate::kernel::bounds(),
+                        &crate::kernel::storage(),
+                    )),
                     (other, ty) => panic!("unexpected field {other}: {ty:?}"),
                 };
                 (field.name(), FieldValue::Present(value))
@@ -1477,13 +1521,26 @@ fn tc235_m17_run1_taxed_money_is_admitted_at_order_total_and_not_equal_to_money(
             .collect();
         declarations
             .types
-            .record(composite.key(), slots, &crate::kernel::bounds(), &crate::kernel::storage())
+            .record(
+                composite.key(),
+                slots,
+                &crate::kernel::bounds(),
+                &crate::kernel::storage(),
+            )
             .expect("the record constructs")
     };
     let child = build("M::TaxedMoney", Some(20));
     let parent = build("M::Money", None);
 
-    assert_eq!(declarations.types.admits(&total_type, &child, &crate::kernel::bounds(), &crate::kernel::storage()), Ok(true));
+    assert_eq!(
+        declarations.types.admits(
+            &total_type,
+            &child,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage()
+        ),
+        Ok(true)
+    );
     let Value::Composite(record) = &child else {
         panic!("t is a composite value");
     };

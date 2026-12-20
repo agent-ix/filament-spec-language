@@ -11,9 +11,7 @@ use filament_checked::model::refinement::{
     CheckedPopulationUse, CheckedRefinement, CheckedRow, PopulationValue,
 };
 use filament_checked::node::NodeKind;
-use filament_exact::{
-    CardinalityBound, CollectionKind, ValueType,
-};
+use filament_exact::{CardinalityBound, CollectionKind, ValueType};
 use fsl_foundation::Code;
 use fsl_semantics::check::{
     ApplicationTerm, Binding, BindingValue, BodyTerm, LeafTerm, MemberTerm, RefinementCause,
@@ -109,8 +107,21 @@ fn admission_substitutes_the_universe_size_into_the_recorded_bounds() {
     let [count, objects] = uses[..] else {
         panic!("two recorded bounds");
     };
-    assert_eq!(crate::kernel::built(admitted_population_type(count, 2, &crate::kernel::bounds(), &crate::kernel::storage())), Some(interval(0, 2)));
-    let admitted = crate::kernel::built(admitted_population_type(objects, 2, &crate::kernel::bounds(), &crate::kernel::storage()));
+    assert_eq!(
+        crate::kernel::built(admitted_population_type(
+            count,
+            2,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage()
+        )),
+        Some(interval(0, 2))
+    );
+    let admitted = crate::kernel::built(admitted_population_type(
+        objects,
+        2,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
+    ));
     let Some(ValueType::Collection(set)) = &admitted else {
         panic!("a collection");
     };
@@ -122,7 +133,13 @@ fn admission_substitutes_the_universe_size_into_the_recorded_bounds() {
     assert_eq!(admitted.as_ref(), Some(objects.required()));
     let universes = BTreeMap::from([(slots(), 2)]);
     assert!(matches!(
-        crate::kernel::built(admit_universes(refinement, &graph.refinement_facts()[0], &universes, &crate::kernel::bounds(), &crate::kernel::storage())),
+        crate::kernel::built(admit_universes(
+            refinement,
+            &graph.refinement_facts()[0],
+            &universes,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage()
+        )),
         Ok(())
     ));
 }
@@ -175,8 +192,13 @@ fn a_universe_that_overflows_the_used_type_is_refused_at_admission() {
     );
     // A subject that supplies no universe for the population admits nothing
     // about it.
-    let Err(missing) = crate::kernel::built(admit_universes(refinement, &graph.refinement_facts()[0], &BTreeMap::new(), &crate::kernel::bounds(), &crate::kernel::storage()))
-    else {
+    let Err(missing) = crate::kernel::built(admit_universes(
+        refinement,
+        &graph.refinement_facts()[0],
+        &BTreeMap::new(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
+    )) else {
         panic!("no universe for R::slots");
     };
     assert_eq!(missing.len(), 1);
@@ -448,7 +470,15 @@ fn a_row_bound_depending_on_population_size_checks() {
         panic!("the row retains its population-dependent count bound");
     };
     assert_eq!(count.value(), &PopulationValue::Count);
-    assert_eq!(crate::kernel::built(admitted_population_type(count, 2, &crate::kernel::bounds(), &crate::kernel::storage())), Some(interval(0, 2)));
+    assert_eq!(
+        crate::kernel::built(admitted_population_type(
+            count,
+            2,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage()
+        )),
+        Some(interval(0, 2))
+    );
     assert!(matches!(
         crate::kernel::built(admit_universes(
             refinement,
@@ -550,7 +580,15 @@ fn a_sum_records_its_bound_and_is_checked_at_admission() {
         summand,
         &crate::kernel::interval(0_i64.into(), 1_i64.into()).expect("an interval")
     );
-    assert_eq!(crate::kernel::built(admitted_population_type(used, 2, &crate::kernel::bounds(), &crate::kernel::storage())), Some(interval(0, 2)));
+    assert_eq!(
+        crate::kernel::built(admitted_population_type(
+            used,
+            2,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage()
+        )),
+        Some(interval(0, 2))
+    );
     let Err(found) = crate::kernel::built(admit_universes(
         refinement,
         &graph.refinement_facts()[0],

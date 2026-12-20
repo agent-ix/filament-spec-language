@@ -11,10 +11,7 @@ use fsl_semantics::model::accounting::{
 };
 use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::index::ModelIndex;
-use fsl_semantics::model::intake::{
-    admit, meaning, ModelPackageDocument,
-    ModelPackageInput,
-};
+use fsl_semantics::model::intake::{admit, meaning, ModelPackageDocument, ModelPackageInput};
 use fsl_semantics::model::normalize::NormalizeOutcome;
 use fsl_semantics::model::systems::{
     check_allocation, check_connection, classify, AllocationCheckOutcome, ConnectionCheckOutcome,
@@ -176,7 +173,8 @@ fn intake_reference_refusals(
         fsl_foundation::IntakeLimits::default(),
     )
     .expect("the matching package selection admits before semantic validation");
-    crate::kernel::read_domain_package(selection, &admitted).expect_err("the missing graph reference refuses")
+    crate::kernel::read_domain_package(selection, &admitted)
+        .expect_err("the missing graph reference refuses")
 }
 
 fn assert_reference_refusal(
@@ -540,7 +538,8 @@ fn reads_a_bounded_rational_value_type_from_a_package_document() {
     let ratio = format!("ix://{package}/Ratio");
     let document = rational_intake_document();
     let parsed = parse_document(&serde_json::to_vec(&document).expect("serialize package"));
-    let records = crate::kernel::read_records(package, &parsed).expect("bounded Rational package reads");
+    let records =
+        crate::kernel::read_records(package, &parsed).expect("bounded Rational package reads");
     let scalar = records
         .iter()
         .find_map(|record| match record {
@@ -676,7 +675,8 @@ fn rational_bound_operands_refuse_noncanonical_strings_and_shapes() {
         let mut document = rational_intake_document();
         set_rational_bound(&mut document, "minNumerator", value.clone());
         let parsed = parse_document(&serde_json::to_vec(&document).unwrap());
-        let refusals = crate::kernel::read_records("test/rational-value-type", &parsed).unwrap_err();
+        let refusals =
+            crate::kernel::read_records("test/rational-value-type", &parsed).unwrap_err();
         assert!(
             matches!(& refusals[0].cause,
                 fsl_semantics::model::refusal::ModelRefusalCause::IntakeMalformedDeclaration { node, member, .. }
@@ -692,7 +692,8 @@ fn rational_bound_operands_refuse_noncanonical_strings_and_shapes() {
         let mut document = rational_intake_document();
         document["types"][0]["constraints"][1]["operands"] = operands;
         let parsed = parse_document(&serde_json::to_vec(&document).unwrap());
-        let refusals = crate::kernel::read_records("test/rational-value-type", &parsed).unwrap_err();
+        let refusals =
+            crate::kernel::read_records("test/rational-value-type", &parsed).unwrap_err();
         assert!(
             matches!(& refusals[0].cause,
                 fsl_semantics::model::refusal::ModelRefusalCause::IntakeMalformedDeclaration { member, .. }
@@ -742,7 +743,8 @@ fn rational_string_bounds_preserve_missing_operand_and_domain_refusal_order() {
         );
         document["types"][0]["unit"] = serde_json::json!("ix://filament/unit/absent");
         let parsed = parse_document(&serde_json::to_vec(&document).unwrap());
-        let refusals = crate::kernel::read_records("test/rational-value-type", &parsed).unwrap_err();
+        let refusals =
+            crate::kernel::read_records("test/rational-value-type", &parsed).unwrap_err();
         assert!(
             matches!(& refusals[0].cause, ModelRefusalCause::UnsupportedDeclarationForm { member, .. }
             if member.to_string() == "TypeDefinition.constraints"),
@@ -907,7 +909,8 @@ fn unit_intake_projection_charge_denial_returns_no_selected_models() {
         &parsed,
     )
     .expect("the one-field package reads");
-    let (outcome, meter) = crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
+    let (outcome, meter) =
+        crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
     assert!(matches!(outcome, NormalizeOutcome::Completed(_)));
     let normalization_work = meter.consumed(NormalizationLimitKind::WorkUnits);
     let limits = ModelNormalizationLimits {
@@ -1098,8 +1101,8 @@ fn missing_field_type_ref_retains_the_field_identity_origin_and_pointer() {
         .unwrap()
         .remove("origin");
     let parsed = parse_document(&serde_json::to_vec(&missing).unwrap());
-    let refusals =
-        crate::kernel::read_records("test/origins", &parsed).expect_err("a field with no origin refuses");
+    let refusals = crate::kernel::read_records("test/origins", &parsed)
+        .expect_err("a field with no origin refuses");
     assert_eq!(refusals.len(), 1, "{refusals:?}");
     assert_eq!(refusals[0].code, fsl_foundation::Code::InvalidModelBinding);
     assert_eq!(refusals[0].cause.as_str(), "malformed-declaration");
@@ -2220,8 +2223,8 @@ fn composite_cycle_walk_uses_only_true_owner_to_target_edges() {
             (3, 0, false, "source-to-target"),
         ],
     );
-    let records =
-        crate::kernel::read_records(package, &all_false).expect("ordinary reference cycles remain valid");
+    let records = crate::kernel::read_records(package, &all_false)
+        .expect("ordinary reference cycles remain valid");
     assert_eq!(
         records
             .iter()
@@ -2243,7 +2246,8 @@ fn composite_cycle_walk_uses_only_true_owner_to_target_edges() {
             (3, 0, true, "source-to-target"),
         ],
     );
-    let records = crate::kernel::read_records(package, &mixed).expect("the false edge breaks the owned cycle");
+    let records = crate::kernel::read_records(package, &mixed)
+        .expect("the false edge breaks the owned cycle");
     assert_eq!(
         records
             .iter()
@@ -2308,7 +2312,8 @@ fn composite_self_edge_uses_its_own_origin_and_relationship_slot() {
     let closing = "ix://acme/orders/relationship/C0-has-C0";
 
     for refusals in [
-        crate::kernel::read_records(package, &document).expect_err("the typed reader refuses a self-cycle"),
+        crate::kernel::read_records(package, &document)
+            .expect_err("the typed reader refuses a self-cycle"),
         crate::kernel::read_domain_package(
             DomainPackageRef {
                 identity: package.to_owned(),
@@ -3156,11 +3161,7 @@ mod float_members {
         };
         declarations
             .types
-            .composite(
-                key,
-                &crate::kernel::bounds(),
-                &crate::kernel::storage(),
-            )
+            .composite(key, &crate::kernel::bounds(), &crate::kernel::storage())
             .expect("the lookup is built")
             .expect("the composite is declared")
             .shape()
@@ -3706,9 +3707,7 @@ fn bare_native_text_rational_and_decimal_model_members_are_admitted() {
 #[trace("TC-3031", "FR-056-AC-63")]
 #[test]
 fn a_value_type_bound_to_a_data_native_by_target_is_that_native() {
-    use filament_exact::{
-        CollectionKind, FloatType, IeeeWidth, RoundingMode, ValueType,
-    };
+    use filament_exact::{CollectionKind, FloatType, IeeeWidth, RoundingMode, ValueType};
 
     let package = "test/rational-value-type";
     for (native, expected) in [
@@ -3739,7 +3738,9 @@ fn a_value_type_bound_to_a_data_native_by_target_is_that_native() {
                 serde_json::json!({"lower": 0, "ordered": false, "unique": true}),
                 crate::kernel::collection_type(
                     CollectionKind::Set,
-                    expected.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied"),
+                    expected
+                        .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                        .expect("copied"),
                     None,
                 ),
             ),

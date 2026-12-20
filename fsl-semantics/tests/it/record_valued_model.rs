@@ -21,11 +21,11 @@ use fsl_foundation::diagnostic::Code;
 use fsl_foundation::{IntakeLimits, SourceIdentity};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::check::SourceCheckedGraph;
-use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::intake::admit;
 use fsl_semantics::model::normalize::NormalizeOutcome;
+use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
     admit_current_snapshot, admit_frame_invocation, population_universe_for, AdmissionFailure,
     DocumentRef, FrameChange, FrameFacts, FrameVerdict, ObservationLimits, OperationFacts,
@@ -156,7 +156,9 @@ fn refusals_of(document: &Value) -> Vec<fsl_semantics::model::normalize::ModelRe
     match read(document) {
         Err(refusals) => refusals,
         Ok(package) => {
-            match crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default()).0 {
+            match crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default())
+                .0
+            {
                 NormalizeOutcome::Refused(refusals) => refusals.iter().cloned().collect(),
                 other => panic!("the package refuses, not {other:?}"),
             }
@@ -644,7 +646,11 @@ impl World {
         )
         .unwrap_or_else(|failure| panic!("the invocation admits: {failure:?}"));
         admitted
-            .check_frame(facts.operation.declaration.effect(), &crate::kernel::bounds(), &crate::kernel::storage())
+            .check_frame(
+                facts.operation.declaration.effect(),
+                &crate::kernel::bounds(),
+                &crate::kernel::storage(),
+            )
             .expect("check 11 evaluates")
     }
 }
@@ -797,11 +803,11 @@ fn same_value(left: &FieldValue, right: &FieldValue) -> bool {
     match (left, right) {
         (FieldValue::Present(left), FieldValue::Present(right)) => {
             crate::kernel::built(filament_exact::compare_keys(
-        left,
-        right,
-        &crate::kernel::bounds(),
-        &crate::kernel::storage(),
-    )) == Some(std::cmp::Ordering::Equal)
+                left,
+                right,
+                &crate::kernel::bounds(),
+                &crate::kernel::storage(),
+            )) == Some(std::cmp::Ordering::Equal)
         }
         _ => false,
     }
@@ -887,11 +893,11 @@ fn member_type(declarations: &PackageDeclarations, owner: &str, field: &str) -> 
     {
         return crate::type_copy(
             object
-            .attributes()
-            .iter()
-            .find(|attribute| attribute.name() == field)
-            .unwrap_or_else(|| panic!("{owner}.{field} is declared"))
-            .value_type(),
+                .attributes()
+                .iter()
+                .find(|attribute| attribute.name() == field)
+                .unwrap_or_else(|| panic!("{owner}.{field} is declared"))
+                .value_type(),
         );
     }
     let composite = declarations

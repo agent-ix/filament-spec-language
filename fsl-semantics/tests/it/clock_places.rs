@@ -3,8 +3,8 @@
 //! record or a clock alias, read and reset by its path.
 
 use filament_checked::model::task::ClockOp;
-use filament_checked::model::timed::ClockSlotRef as SlotRef;
 use filament_checked::model::timed::ClockPlaceStep;
+use filament_checked::model::timed::ClockSlotRef as SlotRef;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::declaration::CompositeShape;
 use fsl_foundation::diagnostic::Code;
@@ -594,10 +594,7 @@ fn a_record_collection_holds_one_clock_place_per_slot() {
             .expect("t.x");
         assert_eq!(single.bound(), Some(1));
         // `t.x`, `u.x` and `x`, one each, and the slots of `ts`.
-        assert_eq!(
-            model.dimension(place.owner()),
-            Some(3 + upper.unwrap_or(0))
-        );
+        assert_eq!(model.dimension(place.owner()), Some(3 + upper.unwrap_or(0)));
     }
 }
 
@@ -1364,10 +1361,7 @@ fn a_clock_collection_field_parameter_and_result_check_with_their_bounds() {
             .iter()
             .find(|operation| operation.name() == "bump")
             .expect("bump");
-        assert_eq!(
-            bump.parameters(),
-            &[("p".to_owned(), crate::type_copy(r))]
-        );
+        assert_eq!(bump.parameters(), &[("p".to_owned(), crate::type_copy(r))]);
         assert_eq!(bump.result(), Some(r));
         model.dimension(owner)
     };

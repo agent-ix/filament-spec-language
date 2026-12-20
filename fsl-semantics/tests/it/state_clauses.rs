@@ -263,7 +263,8 @@ fn the_configversion_state_clauses_check() {
         attribute_types.contains(&&version_number_type),
         "self.versionNumber: Int[0, 1000]: {attribute_types:?}"
     );
-    let parent_type = crate::kernel::option_type(ValueType::Reference(parent_order.context().clone()));
+    let parent_type =
+        crate::kernel::option_type(ValueType::Reference(parent_order.context().clone()));
     assert!(
         attribute_types.contains(&&parent_type),
         "self.parent: Option<Reference<Config::ConfigVersion>>: {attribute_types:?}"
@@ -5871,7 +5872,11 @@ fn tc465_check_frame(
         )
         .expect("the operation resolves");
     let (context, operation_frame) = graph
-        .operation_frame(&selection, &crate::kernel::bounds(), &crate::kernel::storage())
+        .operation_frame(
+            &selection,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
+        )
         .expect("a clause names the operation, so the package holds its frame")
         .expect("a frame");
     let facts = FrameFacts {

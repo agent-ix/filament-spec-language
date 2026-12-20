@@ -624,7 +624,12 @@ fn all_instances_requires_declared_subtype_closure() {
     };
     let reordered = PopulationDocument {
         model_identity: complete_document.model_identity.clone(),
-        members: complete_document.members.iter().rev().map(copy_member).collect(),
+        members: complete_document
+            .members
+            .iter()
+            .rev()
+            .map(copy_member)
+            .collect(),
     };
     let complete_binding = |document: &PopulationDocument| match admit_binding(
         &view,
@@ -4858,18 +4863,23 @@ fn copy_member(member: &PopulationMember) -> PopulationMember {
         field_values: member
             .field_values
             .iter()
-            .map(|values| fsl_semantics::model::population::MemberFieldValues {
-                field: values.field.clone(),
-                values: values
-                    .values
-                    .iter()
-                    .map(|value| {
-                        crate::kernel::built(
-                            value.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
-                        )
-                    })
-                    .collect(),
-            })
+            .map(
+                |values| fsl_semantics::model::population::MemberFieldValues {
+                    field: values.field.clone(),
+                    values: values
+                        .values
+                        .iter()
+                        .map(|value| {
+                            crate::kernel::built(
+                                value.checked_copy(
+                                    &crate::kernel::bounds(),
+                                    &crate::kernel::storage(),
+                                ),
+                            )
+                        })
+                        .collect(),
+                },
+            )
             .collect(),
     }
 }

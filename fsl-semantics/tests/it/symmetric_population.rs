@@ -654,7 +654,8 @@ fn a_malformed_marker_refuses() {
     let bytes = serde_json::to_vec(&envelope).expect("valid JSON");
     let package =
         ModelPackageDocument::from_value(serde_json::from_slice(&bytes).expect("fixture JSON"));
-    let refusals = crate::kernel::read_records(PACKAGE_IDENTITY, &package).expect_err("symmetric refuses");
+    let refusals =
+        crate::kernel::read_records(PACKAGE_IDENTITY, &package).expect_err("symmetric refuses");
     let [refusal] = &refusals[..] else {
         panic!("one refusal, not {refusals:?}");
     };

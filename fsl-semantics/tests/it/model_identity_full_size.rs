@@ -73,8 +73,10 @@ fn child() {
             .stack_size(STACK_BYTES)
             .spawn_scoped(scope, || {
                 let started = Instant::now();
-                let (outcome, meter) =
-                    crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
+                let (outcome, meter) = crate::kernel::normalize_with_meter(
+                    &package,
+                    ModelNormalizationLimits::default(),
+                );
                 let elapsed = started.elapsed();
                 (
                     elapsed,

@@ -14,9 +14,7 @@ use fsl_semantics::model::domain_package::{
     RelationshipEnd, RelationshipRecord,
 };
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
-use fsl_semantics::model::normalize::{
-    ModelRefusal, ModelRefusalCause, NormalizeOutcome,
-};
+use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause, NormalizeOutcome};
 use fsl_semantics::model::refusal::{MemberPath, MemberRoot};
 use ix_trace_rs::trace;
 

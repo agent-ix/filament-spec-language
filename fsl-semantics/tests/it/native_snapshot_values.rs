@@ -18,8 +18,8 @@ use fsl_forms::build_unit;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::check::SourceCheckedGraph;
-use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
     admit_current_snapshot, admit_frame_invocation, admit_observations,
     admit_value_invariant_selection, population_universe_for, AdmissionFailure,
@@ -649,7 +649,12 @@ impl Replay {
         let snapshots = BTreeMap::from([(reference.clone(), bytes)]);
         let parameters = parameters
             .into_iter()
-            .map(|(name, value)| (crate::kernel::identifier(name).expect("an identifier"), value))
+            .map(|(name, value)| {
+                (
+                    crate::kernel::identifier(name).expect("an identifier"),
+                    value,
+                )
+            })
             .collect();
         self.select(
             operation,
@@ -713,7 +718,11 @@ impl Replay {
         )
         .unwrap_or_else(|failure| panic!("the invocation admits: {failure:?}"));
         admitted
-            .check_frame(facts.operation.declaration.effect(), &crate::kernel::bounds(), &crate::kernel::storage())
+            .check_frame(
+                facts.operation.declaration.effect(),
+                &crate::kernel::bounds(),
+                &crate::kernel::storage(),
+            )
             .expect("check 11 evaluates")
     }
 }
@@ -1373,10 +1382,7 @@ fn any_scalar_sequence_admits_as_a_string_unchanged() {
         &crate::kernel::storage(),
     )
     .expect("the escaped pair admits");
-    assert!(is_string(
-        &replay.value(&environment, "label"),
-        "\u{1f600}"
-    ));
+    assert!(is_string(&replay.value(&environment, "label"), "\u{1f600}"));
 
     let fields = with(
         with(base_fields(), "note", json!({"present": string("n")})),
@@ -1914,10 +1920,7 @@ fn the_base_snapshot_admits_a_text() {
         &crate::kernel::storage(),
     )
     .unwrap_or_else(|failure| panic!("the respelled document admits: {failure:?}"));
-    assert!(is_text(
-        &replay.value(&environment, "title"),
-        "Ready"
-    ));
+    assert!(is_text(&replay.value(&environment, "title"), "Ready"));
 }
 
 /// TC-1038 step 3 (FR-106-AC-33): an invocation of `retitle` admits `name` and
@@ -3247,7 +3250,11 @@ fn a_bounded_rational_member_admits_its_normalized_value_or_refuses_the_pair() {
         let Datum::Rational(value) = replay.value(&found, "level") else {
             panic!("{numerator}/{denominator}: a Rational");
         };
-        assert_eq!(crate::kernel::rational_text(&value), admitted, "{numerator}/{denominator}");
+        assert_eq!(
+            crate::kernel::rational_text(&value),
+            admitted,
+            "{numerator}/{denominator}"
+        );
     }
     for (numerator, denominator, normalized) in [
         ("8", "1", "8/1"),
@@ -3524,7 +3531,13 @@ fn pre_call_ms(magnitude: i64) -> SnapshotValue {
         filament_exact::Integer::from(1_i64),
     )
     .expect("a denominator of one");
-    SnapshotValue::quantity("ms".to_owned(), &magnitude, &crate::kernel::bounds(), &crate::kernel::storage()).expect("the roomy test limits stop nothing")
+    SnapshotValue::quantity(
+        "ms".to_owned(),
+        &magnitude,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
+    )
+    .expect("the roomy test limits stop nothing")
 }
 
 /// The whole refusal of `meter`'s argument `q` beyond `Item`'s `max` `3` on
@@ -3881,10 +3894,13 @@ fn an_initial_state_field_beyond_its_unit_bound_refuses() {
     let replay = bounded_quantity_replay();
     let model = fsl_semantics::model::state::StateModel::new(
         replay.graph.checked().model_selections(),
-        crate::kernel::built(replay.graph.scope().types().checked_copy(
-            &crate::kernel::bounds(),
-            &crate::kernel::storage(),
-        )),
+        crate::kernel::built(
+            replay
+                .graph
+                .scope()
+                .types()
+                .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+        ),
         &replay.packages,
         ModelNormalizationLimits::default(),
         &crate::kernel::bounds(),
@@ -3900,7 +3916,13 @@ fn an_initial_state_field_beyond_its_unit_bound_refuses() {
         let bytes = document.to_string().into_bytes();
         let reference = document_ref("start");
         let provision = BTreeMap::from([(reference.clone(), bytes)]);
-        model.admit_initial(&provision, &reference, ObservationLimits::default(), &crate::kernel::bounds(), &crate::kernel::storage())
+        model.admit_initial(
+            &provision,
+            &reference,
+            ObservationLimits::default(),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
+        )
     };
     admit("3").unwrap_or_else(|failure| panic!("3 ms admits: {failure:?}"));
     let record = record_of(admit("4"));

@@ -186,7 +186,8 @@ pub(super) fn timed(graph: &SourceCheckedGraph) -> &TimedModel {
 }
 
 pub(super) fn exact(numerator: i64, denominator: i64) -> Rational {
-    crate::kernel::rational(Integer::from(numerator), Integer::from(denominator)).expect("a rational")
+    crate::kernel::rational(Integer::from(numerator), Integer::from(denominator))
+        .expect("a rational")
 }
 
 /// The one timed refusal of `body` over `document`, with the text it is
@@ -1444,7 +1445,6 @@ fn a_place_selected_by_a_clock_or_a_recursive_expansion_refuses() {
 #[trace("FR-480-AC-17")]
 #[test]
 fn a_later_units_timed_predicate_names_types_through_its_own_alias() {
-    
     use fsl_semantics::check::AssemblyLimits;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
@@ -1479,12 +1479,9 @@ fn a_later_units_timed_predicate_names_types_through_its_own_alias() {
         .iter()
         .map(|(_, unit)| unit.selections().models.as_slice())
         .collect();
-    let selected = crate::kernel::admit_units(
-        &selections,
-        &packages,
-        ModelNormalizationLimits::default(),
-    )
-    .expect("b's model selection admits");
+    let selected =
+        crate::kernel::admit_units(&selections, &packages, ModelNormalizationLimits::default())
+            .expect("b's model selection admits");
     let graph = crate::kernel::assemble_units(
         crate::TEST_PACKAGE_NAME.to_owned(),
         units,
@@ -1521,7 +1518,6 @@ fn a_later_units_timed_predicate_names_types_through_its_own_alias() {
 #[trace("FR-480")]
 #[test]
 fn a_clock_reading_parameter_names_its_own_units_package() {
-    
     use fsl_semantics::check::AssemblyLimits;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
@@ -1565,12 +1561,9 @@ fn a_clock_reading_parameter_names_its_own_units_package() {
         .iter()
         .map(|(_, unit)| unit.selections().models.as_slice())
         .collect();
-    let selected = crate::kernel::admit_units(
-        &selections,
-        &packages,
-        ModelNormalizationLimits::default(),
-    )
-    .expect("each unit's model selection admits");
+    let selected =
+        crate::kernel::admit_units(&selections, &packages, ModelNormalizationLimits::default())
+            .expect("each unit's model selection admits");
     let graph = crate::kernel::assemble_units(
         crate::TEST_PACKAGE_NAME.to_owned(),
         units,

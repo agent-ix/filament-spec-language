@@ -3,11 +3,10 @@
 //! checks them at S3 under the timed-complete facet. Run over TC-458's
 //! `ConfigVersion` fixture package (`crate::model_operations`).
 
-use fsl_semantics::check::SourceCheckedGraph;
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::diagnostic::Code;
-use fsl_semantics::check::{
-    AssemblyCause, CheckCause, TemporalCause, TimedConstruct};
+use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::check::{AssemblyCause, CheckCause, TemporalCause, TimedConstruct};
 use fsl_semantics::value::HeaderLayer;
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -684,10 +683,7 @@ fn overriding_document() -> Vec<u8> {
 fn tick_over(
     document: &[u8],
     operation: &str,
-) -> Result<
-    SourceCheckedGraph,
-    Vec<fsl_semantics::check::SemanticCheckRefusal>,
-> {
+) -> Result<SourceCheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let body = format!("dimension Time;\nunit ms : Time = rational(1, 1);\ntime Config tick {operation} period 1 ms unit ms;\n");
     admit_and_assemble_with_profiles(
         document,
@@ -1616,7 +1612,10 @@ fn guard_and_reset(
     let [reset] = resets.resets() else {
         panic!("one reset");
     };
-    (crate::rat_copy(bound.bound()), crate::rat_copy(reset.value()))
+    (
+        crate::rat_copy(bound.bound()),
+        crate::rat_copy(reset.value()),
+    )
 }
 
 /// The period of `body`'s one tick source.
@@ -1624,7 +1623,9 @@ fn tick_period(packages: &[(&str, &str, Vec<u8>)], body: &str) -> filament_exact
     let (_, checked) = check_selected(packages, body);
     let graph = checked.unwrap_or_else(|refusals| panic!("{body}: {refusals:?}"));
     match &graph.time_sources()[0].source {
-        filament_checked::model::temporal::TimeSourceKind::Tick { period, .. } => crate::rat_copy(period),
+        filament_checked::model::temporal::TimeSourceKind::Tick { period, .. } => {
+            crate::rat_copy(period)
+        }
         other => panic!("a tick source: {other:?}"),
     }
 }

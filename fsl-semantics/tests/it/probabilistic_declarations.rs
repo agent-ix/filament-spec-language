@@ -23,8 +23,7 @@ use filament_checked::model::probabilistic::{
 use filament_checked::model::task::{ProbabilisticOperation, Workload};
 use filament_checked::node::CheckedLiteral;
 use filament_exact::{
-    Bounds, Integer, PathSegment, Rational, StorageBudget,
-    Value as KernelValue, ValueType,
+    Bounds, Integer, PathSegment, Rational, StorageBudget, Value as KernelValue, ValueType,
 };
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::CheckMode;
@@ -605,12 +604,18 @@ fn the_service_model_checks_and_records_its_declarations() {
     assert_eq!(d.operation().model(), "Service");
     assert_eq!(d.position(), 0);
     let probabilities: Vec<&Rational> = d.support().iter().map(|v| v.probability()).collect();
-    assert_eq!(probabilities, [&ratio(9, 10), &ratio(7, 100), &ratio(3, 100)]);
+    assert_eq!(
+        probabilities,
+        [&ratio(9, 10), &ratio(7, 100), &ratio(3, 100)]
+    );
     let values = [1_i64, 3, 12]
         .map(|value| CheckedLiteral(filament_exact::Value::Integer(Integer::from(value))));
     assert_eq!(d.support().len(), values.len());
     for (support, value) in d.support().iter().zip(&values) {
-        assert!(same_literal(support.value(), value), "{support:?} is not {value:?}");
+        assert!(
+            same_literal(support.value(), value),
+            "{support:?} is not {value:?}"
+        );
     }
     assert_eq!(
         outcome
@@ -990,7 +995,13 @@ fn exact_values_are_bounded_as_written() {
         ),
         (
             "decimal(1, 19728)".to_owned(),
-            crate::kernel::whole(Integer::one()).divided_by_power_of_ten(19_728, &crate::kernel::bounds(), &crate::kernel::storage()).expect("the roomy test limits stop nothing"),
+            crate::kernel::whole(Integer::one())
+                .divided_by_power_of_ten(
+                    19_728,
+                    &crate::kernel::bounds(),
+                    &crate::kernel::storage(),
+                )
+                .expect("the roomy test limits stop nothing"),
         ),
         ("decimal(25, 3)".to_owned(), ratio(1, 40)),
         ("decimal(5, 0)".to_owned(), ratio(5, 1)),
@@ -4658,10 +4669,12 @@ fn assert_rebuilds_s3(document: &[u8], body: &str) {
     let (_, packages) = service_unit_over(document, body);
     let model = StateModel::new(
         graph.checked().model_selections(),
-        crate::kernel::built(graph.scope().types().checked_copy(
-            &crate::kernel::bounds(),
-            &crate::kernel::storage(),
-        )),
+        crate::kernel::built(
+            graph
+                .scope()
+                .types()
+                .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+        ),
         &packages,
         ModelNormalizationLimits::default(),
         &crate::kernel::bounds(),
@@ -4674,8 +4687,12 @@ fn assert_rebuilds_s3(document: &[u8], body: &str) {
             .random_parameters()
             .iter()
             .map(|random| PackageRandomParameter {
-                declaring: object_type_node_key(random.operation().declaring_key().unwrap(), &crate::kernel::bounds(), &crate::kernel::storage())
-                    .unwrap(),
+                declaring: object_type_node_key(
+                    random.operation().declaring_key().unwrap(),
+                    &crate::kernel::bounds(),
+                    &crate::kernel::storage(),
+                )
+                .unwrap(),
                 operation: random.operation().name().to_owned(),
                 parameter: random.parameter().to_owned(),
                 support: random
@@ -4693,13 +4710,22 @@ fn assert_rebuilds_s3(document: &[u8], body: &str) {
             .iter()
             .map(|workload| PackageWorkload {
                 name: workload.name().to_owned(),
-                model: object_type_node_key(workload.model_key().expect("a model type"), &crate::kernel::bounds(), &crate::kernel::storage()).unwrap(),
+                model: object_type_node_key(
+                    workload.model_key().expect("a model type"),
+                    &crate::kernel::bounds(),
+                    &crate::kernel::storage(),
+                )
+                .unwrap(),
                 weights: workload
                     .operations()
                     .iter()
                     .map(|(operation, weight)| PackageWeight {
-                        declaring: object_type_node_key(operation.declaring_key().unwrap(), &crate::kernel::bounds(), &crate::kernel::storage())
-                            .unwrap(),
+                        declaring: object_type_node_key(
+                            operation.declaring_key().unwrap(),
+                            &crate::kernel::bounds(),
+                            &crate::kernel::storage(),
+                        )
+                        .unwrap(),
                         operation: operation.name().to_owned(),
                         weight: copy_rational(weight),
                     })
@@ -4709,9 +4735,15 @@ fn assert_rebuilds_s3(document: &[u8], body: &str) {
         delays: Vec::new(),
         rewards: Vec::new(),
     };
-    let (read, _) =
-        package_probabilistic_model(&model, graph.scope().operations(), &package, Vec::new(), &crate::kernel::bounds(), &crate::kernel::storage())
-            .unwrap_or_else(|refusal| panic!("{body}: the records rebuild: {refusal}"));
+    let (read, _) = package_probabilistic_model(
+        &model,
+        graph.scope().operations(),
+        &package,
+        Vec::new(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
+    )
+    .unwrap_or_else(|refusal| panic!("{body}: the records rebuild: {refusal}"));
     let content = |operation: &ProbabilisticOperation| {
         (
             operation.key().clone(),
@@ -4809,8 +4841,12 @@ fn enum_literals_rebuild_against_their_package_under_a_shared_alias() {
             .random_parameters()
             .iter()
             .map(|random| PackageRandomParameter {
-                declaring: object_type_node_key(random.operation().declaring_key().unwrap(), &crate::kernel::bounds(), &crate::kernel::storage())
-                    .unwrap(),
+                declaring: object_type_node_key(
+                    random.operation().declaring_key().unwrap(),
+                    &crate::kernel::bounds(),
+                    &crate::kernel::storage(),
+                )
+                .unwrap(),
                 operation: random.operation().name().to_owned(),
                 parameter: random.parameter().to_owned(),
                 support: random
@@ -4831,39 +4867,37 @@ fn enum_literals_rebuild_against_their_package_under_a_shared_alias() {
         crate::package_input([primary.as_slice(), alternate.as_slice()]).expect("packages");
     let model = StateModel::new(
         graph.checked().model_selections(),
-        crate::kernel::built(graph.scope().types().checked_copy(
-            &crate::kernel::bounds(),
-            &crate::kernel::storage(),
-        )),
+        crate::kernel::built(
+            graph
+                .scope()
+                .types()
+                .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+        ),
         &packages,
         ModelNormalizationLimits::default(),
         &crate::kernel::bounds(),
         &crate::kernel::storage(),
     )
     .expect("both selected package models");
-    let (rebuilt, _) =
-        package_probabilistic_model(&model, graph.scope().operations(), &package, Vec::new(), &crate::kernel::bounds(), &crate::kernel::storage())
-            .expect("random parameters rebuild against their selected packages");
+    let (rebuilt, _) = package_probabilistic_model(
+        &model,
+        graph.scope().operations(),
+        &package,
+        Vec::new(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
+    )
+    .expect("random parameters rebuild against their selected packages");
 
     let actual: Vec<_> = rebuilt
         .random_parameters()
         .iter()
-        .map(|random| {
-            (
-                random.operation().key().package.as_str(),
-                random.support(),
-            )
-        })
+        .map(|random| (random.operation().key().package.as_str(), random.support()))
         .collect();
     let checked: Vec<_> = expected
         .random_parameters()
         .iter()
-        .map(|random| {
-            (
-                random.operation().key().package.as_str(),
-                random.support(),
-            )
-        })
+        .map(|random| (random.operation().key().package.as_str(), random.support()))
         .collect();
     assert_eq!(actual.len(), checked.len());
     for ((package, support), (expected_package, expected)) in actual.iter().zip(&checked) {
