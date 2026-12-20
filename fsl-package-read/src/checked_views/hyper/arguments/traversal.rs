@@ -94,4 +94,51 @@ mod tests {
         .unwrap();
         assert_eq!(complete, [&claim, &last, &second, &first]);
     }
+
+    #[test]
+    #[trace("FR-940-AC-84")]
+    fn nested_conjunct_walk_stops_on_a_small_storage_budget() {
+        let id = |name: &str| -> CheckedNodeId {
+            serde_json::from_value(serde_json::json!({"package":"test","path":[name],"ordinal":0}))
+                .unwrap()
+        };
+        let claim = id("claim");
+        let (bounds, _) = crate::term_scan::deep::limits();
+        let mut nested = CheckedTerm::reference(id("second"));
+        for _ in 0..128 {
+            nested = CheckedTerm::aggregate(vec![nested]);
+        }
+        let term = CheckedTerm::aggregate(vec![
+            CheckedTerm::reference(id("first")),
+            nested,
+            CheckedTerm::reference(id("last")),
+        ]);
+        let owner = |bound| {
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, bound)
+        };
+        let walk = |storage: &filament_exact::StorageBudget| {
+            let mut reached = vec![&claim];
+            let mut budget = normal::new_budget(&bounds, storage);
+            let result = push_children(&term, &mut reached, &mut budget);
+            (result, reached.len(), storage.live())
+        };
+        let funded = owner(1 << 24);
+        let (result, reached, held) = walk(&funded);
+        result.expect("a funded owner admits the walk");
+        assert_eq!(reached, 4);
+        assert!(held > 0);
+        assert_eq!(funded.live(), 0);
+        let short = owner(held - 1);
+        let (result, _, _) = walk(&short);
+        assert!(
+            matches!(
+                result,
+                Err(BareClauseRefusal::Stopped(filament_exact::Stop::Physical(
+                    _
+                )))
+            ),
+            "{result:?}"
+        );
+        assert_eq!(short.live(), 0);
+    }
 }

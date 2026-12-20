@@ -44,13 +44,13 @@ fn plain_document_value(
     graph.document_value_accounted(value, &native(), IdentityLimits::default(), &Cancel::new())
 }
 
-fn component_key_structural(
+fn plain_component_key(
     graph: &WireGraph,
     package: Option<&str>,
     key: &serde_json::Value,
     assumptions: &[usize],
-) -> Result<serde_json::Value, WireGraphError> {
-    component_key_structural_accounted(
+) -> Result<serde_json::Value, ComponentKeyRefusal> {
+    component_key_structural(
         graph,
         package,
         key,
@@ -774,7 +774,7 @@ fn library_key(index: u64, identity: &str) -> serde_json::Value {
 fn a_component_key_resolves_in_the_component_graph() {
     let graph = library_graph();
     let held = library_key(6, "test/predicates using m");
-    let structural = component_key_structural(&graph, Some(LIBRARY), &held, &[]).expect("resolves");
+    let structural = plain_component_key(&graph, Some(LIBRARY), &held, &[]).expect("resolves");
     let node =
         fsl_foundation::node_wire::node_key_to_json(&graph.keys()[8], b(), s()).expect("json");
     assert_eq!(structural["claim"]["node"], node);
@@ -809,14 +809,12 @@ fn an_interface_id_resolves_in_the_component_graph() {
 #[test]
 fn a_component_key_index_out_of_range_names_its_member() {
     let held = library_key(19, "test/predicates using m");
-    let refusal = component_key_structural(&library_graph(), Some(LIBRARY), &held, &[]);
+    let refusal = plain_component_key(&library_graph(), Some(LIBRARY), &held, &[]);
     assert!(
         matches!(
             &refusal,
-            Err(WireGraphError::Id(WireIdError::IndexOutOfRange {
-                index: 19,
-                len: 19
-            }))
+            Err(ComponentKeyRefusal::IndexOutOfRange { pointer, index: 19, len: 19 })
+                if pointer == "/claim/node/path/2/node"
         ),
         "{refusal:?}"
     );
@@ -831,17 +829,17 @@ fn a_component_key_of_another_package_is_refused_before_the_range_check() {
     let graph = library_graph();
     let foreign = library_key(19, "other using m");
     assert!(matches!(
-        component_key_structural(&graph, Some(LIBRARY), &foreign, &[]),
-        Err(WireGraphError::ComponentPackage)
+        plain_component_key(&graph, Some(LIBRARY), &foreign, &[]),
+        Err(ComponentKeyRefusal::Package)
     ));
     assert!(matches!(
-        component_key_structural(
+        plain_component_key(
             &graph,
             None,
             &library_key(6, "test/predicates using m"),
             &[]
         ),
-        Err(WireGraphError::ComponentPackage)
+        Err(ComponentKeyRefusal::Package)
     ));
     let plain = serde_json::json!({"claim": {"node": {"package": LIBRARY, "ordinal": 0,
         "path": ["x"]}}, "temporal": {"subject": {"identity": "other using m"}}});
@@ -865,8 +863,8 @@ fn a_component_key_without_a_subject_identity_is_read_by_its_component_package()
     let mut foreign = own.clone();
     foreign["component_package"] = serde_json::json!("other");
     assert!(matches!(
-        component_key_structural(&graph, Some(LIBRARY), &foreign, &[]),
-        Err(WireGraphError::ComponentPackage)
+        plain_component_key(&graph, Some(LIBRARY), &foreign, &[]),
+        Err(ComponentKeyRefusal::Package)
     ));
     let mut unnamed = own.clone();
     unnamed
@@ -877,6 +875,21 @@ fn a_component_key_without_a_subject_identity_is_read_by_its_component_package()
         check_component_key_package(Some(LIBRARY), &unnamed),
         Err(ComponentKeyRefusal::Package)
     ));
+}
+
+/// FR-322-AC-520: the first out-of-range segment in canonical order is
+/// named, so position 2 precedes position 10.
+#[ix_trace_rs::trace("FSpec-TC-233", "FSpec-FR-322-AC-520")]
+#[test]
+fn the_first_out_of_range_segment_is_in_canonical_order() {
+    let mut path = vec![serde_json::json!("p"); 12];
+    path[10] = serde_json::json!({"node": 40});
+    path[2] = serde_json::json!({"node": 50});
+    let value = serde_json::json!({"claim": {"node": {"path": path}}});
+    assert_eq!(
+        out_of_range_segment(&value, 19),
+        Some(("/claim/node/path/2/node".to_owned(), 50))
+    );
 }
 
 /// Structural conversion converts a shared descendant once and keeps the
@@ -934,6 +947,16 @@ fn structural_key_materialization_converts_shared_descendants_once() {
         expected
     );
     assert_eq!(keys.by_operand.len(), 1);
+    let empty = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
+    let unfunded = NativeJoinBudget::new(1_000_000, 1_000_000).with_execution(b(), &empty);
+    assert!(matches!(
+        StructuralKeys::default().try_key(&root, &unfunded, locus),
+        Err(StructuralKeyMaterializationError::Stopped {
+            stop: filament_exact::Stop::Physical(_),
+            ..
+        })
+    ));
+    assert_eq!(empty.live(), 0);
     let (cancelled, storage) = test_limits::limits_cancelled(filament_exact::CancelCause::Deadline);
     let stopped = NativeJoinBudget::new(1_000_000, 1_000_000).with_execution(&cancelled, &storage);
     assert!(matches!(
