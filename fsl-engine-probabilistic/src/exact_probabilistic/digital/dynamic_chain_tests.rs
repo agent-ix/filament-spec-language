@@ -2,6 +2,7 @@
 //! Original Ready shares through one observed native due episode.
 
 use super::*;
+use crate::exact_probabilistic::item::fixture::shared;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use ix_trace_rs::{implements, trace};
 
@@ -20,22 +21,29 @@ pub(super) fn run_scenario<'model, S: Scenario<'model>>(name: &str, scenario: &m
     true
 }
 
-fn fraction(numerator: u64, denominator: u64) -> Rational {
-    Rational::new(numerator.into(), denominator.into()).unwrap()
+fn fraction(numerator: u64, denominator: u64) -> Q {
+    shared(Cancel::new())
+        .small(
+            i64::try_from(numerator).expect("a small numerator"),
+            i64::try_from(denominator).expect("a small denominator"),
+        )
+        .expect("a small rational fits the test bounds")
 }
 
 #[implements("FR-204-AC-20", "FR-196-AC-13")]
 fn episode<'model, S: Scenario<'model>>(index: usize, scenario: &mut S) -> Vec<Planned> {
     let (request, claim, _) = scenario.fixture(index);
-    let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+    let item = shared(Cancel::new());
+    let system = ModelSystem::new(request, &mut item.ctx_mut()).expect("the system admits");
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
     let initial = timed
-        .initial()
+        .initial(&item.ctx())
         .expect("the fixture initial domain constructs")
         .remove(0);
-    let fire = timed.delay(&initial, &one()).unwrap().unwrap();
-    let cancel = Cancel::new();
-    let item = open_item(cancel.clone());
+    let fire = timed
+        .delay(&initial, &item.one().unwrap(), &mut item.ctx_mut())
+        .unwrap()
+        .unwrap();
     let mut builder = configured(
         &system,
         timed,
@@ -121,8 +129,8 @@ fn episode<'model, S: Scenario<'model>>(index: usize, scenario: &mut S) -> Vec<P
                 identities: &due,
                 factors: &[],
             },
-            &one(),
-            (one(), false, elapsed, representative),
+            &item.one().unwrap(),
+            (item.one().unwrap(), false, elapsed, representative),
             None,
             &mut planned,
         )
@@ -137,6 +145,7 @@ fn dynamic_native_due_episode_keeps_original_denominators_and_b_last_one_sixth<
 >(
     scenario: &mut S,
 ) {
+    let item = shared(Cancel::new());
     for outside in 0..2 {
         let mut distributions = Vec::new();
         for claim_index in 0..2 {
@@ -147,12 +156,12 @@ fn dynamic_native_due_episode_keeps_original_denominators_and_b_last_one_sixth<
                 "B first, each A then B, and both A orders before B"
             );
             assert_eq!(
-                planned
-                    .iter()
-                    .fold(zero(), |mass, edge| mass.add(&edge.probability)),
-                one()
+                planned.iter().fold(item.zero().unwrap(), |mass, edge| item
+                    .add(&mass, &edge.probability)
+                    .unwrap()),
+                fraction(1, 1)
             );
-            let mut b_last = zero();
+            let mut b_last = item.zero().unwrap();
             let mut distribution = Vec::new();
             for edge in &planned {
                 let taken = edge.step.as_ref().expect("actual complete native history");
@@ -161,10 +170,9 @@ fn dynamic_native_due_episode_keeps_original_denominators_and_b_last_one_sixth<
                     taken.choice_source.is_none(),
                     "Given workload choice is automatic"
                 );
-                let product = taken
-                    .chain
-                    .iter()
-                    .fold(one(), |mass, hop| mass.mul(&hop.probability));
+                let product = taken.chain.iter().fold(item.one().unwrap(), |mass, hop| {
+                    item.mul(&mass, &hop.probability).unwrap()
+                });
                 assert_eq!(product, edge.probability);
                 assert_eq!(taken.chain[0].elapsed_ticks, 1);
                 assert!(taken.chain[1..].iter().all(|hop| hop.elapsed_ticks == 0));
@@ -185,9 +193,9 @@ fn dynamic_native_due_episode_keeps_original_denominators_and_b_last_one_sixth<
                     if taken.chain.len() == 3 {
                         assert!(taken.chain[1].action.operation.contains("Call/a"));
                         assert!(taken.chain[2].action.operation.contains("Call/b"));
-                        assert_eq!(taken.chain[2].probability, one());
+                        assert_eq!(taken.chain[2].probability, fraction(1, 1));
                         assert_eq!(edge.probability, fraction(1, 12));
-                        b_last = b_last.add(&edge.probability);
+                        b_last = item.add(&b_last, &edge.probability).unwrap();
                     } else {
                         assert!(taken.chain[1].action.operation.contains("Call/b"));
                         assert_eq!(edge.probability, fraction(1, 6));
@@ -196,7 +204,13 @@ fn dynamic_native_due_episode_keeps_original_denominators_and_b_last_one_sixth<
                 distribution.push((taken.chain.len(), edge.probability.clone()));
             }
             assert_eq!(b_last, fraction(1, 6));
-            distribution.sort();
+            // PORT-JUDGEMENT: exact rationals have no `Ord`; the distribution sorts
+            // by chain length, then by the item's exact comparison.
+            distribution.sort_by(|left, right| {
+                left.0
+                    .cmp(&right.0)
+                    .then_with(|| item.cmp(&left.1, &right.1).unwrap())
+            });
             distributions.push(distribution);
         }
         assert_eq!(
@@ -213,6 +227,7 @@ fn dynamic_native_due_episode_rechecks_disable_reenable_before_each_positive_cho
 >(
     scenario: &mut S,
 ) {
+    let item = shared(Cancel::new());
     let planned = episode(0, scenario);
     assert_eq!(
         planned.len(),
@@ -220,10 +235,10 @@ fn dynamic_native_due_episode_rechecks_disable_reenable_before_each_positive_cho
         "B first or C, then either original A, then re-enabled B"
     );
     assert_eq!(
-        planned
-            .iter()
-            .fold(zero(), |mass, edge| mass.add(&edge.probability)),
-        one()
+        planned.iter().fold(item.zero().unwrap(), |mass, edge| item
+            .add(&mass, &edge.probability)
+            .unwrap()),
+        fraction(1, 1)
     );
     let mut c_first = 0;
     let mut native_a = Vec::new();
@@ -231,10 +246,9 @@ fn dynamic_native_due_episode_rechecks_disable_reenable_before_each_positive_cho
         let taken = edge.step.as_ref().unwrap();
         assert_eq!(taken.probability, edge.probability);
         assert_eq!(
-            taken
-                .chain
-                .iter()
-                .fold(one(), |mass, hop| mass.mul(&hop.probability)),
+            taken.chain.iter().fold(item.one().unwrap(), |mass, hop| {
+                item.mul(&mass, &hop.probability).unwrap()
+            }),
             edge.probability,
             "one retained native history carries exactly its own mass"
         );
@@ -250,7 +264,7 @@ fn dynamic_native_due_episode_rechecks_disable_reenable_before_each_positive_cho
             assert!(taken.chain[2].action.operation.contains("Call/b"));
             assert_eq!(taken.chain[0].probability, fraction(1, 2));
             assert_eq!(taken.chain[1].probability, fraction(1, 2));
-            assert_eq!(taken.chain[2].probability, one());
+            assert_eq!(taken.chain[2].probability, fraction(1, 1));
             assert_eq!(edge.probability, fraction(1, 4));
         }
     }

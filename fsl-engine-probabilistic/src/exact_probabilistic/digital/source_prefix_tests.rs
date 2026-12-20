@@ -2,9 +2,20 @@
 //! Original caller admission at the existing source arithmetic owner.
 
 use super::*;
+use crate::exact_probabilistic::item::fixture::{shared, shared_with};
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
+use fsl_foundation::stop_record::StopCause;
 use ix_trace_rs::trace;
+
+/// Lease every free byte of the item's builder storage, so that the next
+/// reservation stops.
+fn exhaust(item: &ItemExec<'_>) -> filament_exact::StorageLease {
+    let storage = item.storage();
+    storage
+        .reserve(storage.bound() - storage.live())
+        .expect("the free bytes reserve")
+}
 
 #[trace("FR-204-AC-45", "FR-877-AC-10")]
 fn source_valuation_denies_original_storage_scalar_work_and_cancel_prefixes<
@@ -15,14 +26,13 @@ fn source_valuation_denies_original_storage_scalar_work_and_cancel_prefixes<
 ) {
     for case in 0..3 {
         let (request, claim, _) = scenario.fixture(case);
-        let system = ModelSystem::new(request).expect("the system admits");
-        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+        let setup = shared(Cancel::new());
+        let system = ModelSystem::new(request, &mut setup.ctx_mut()).expect("the system admits");
+        let timed = TimedSystem::for_subject(&system, claim.subject(), &setup.ctx()).unwrap();
         let limits = scenario.exact_limits();
         let cancel = Cancel::new();
         let integer_bits = if case == 1 { 3 } else { 1 << 20 };
-        let item = test_item(cancel.clone(), u64::MAX, integer_bits);
-        // The retained admission must drop before this ledger.
-        let mut storage;
+        let item = shared_with(cancel.clone(), u64::MAX, integer_bits);
         let mut builder = configured(
             &system,
             timed,
@@ -36,35 +46,28 @@ fn source_valuation_denies_original_storage_scalar_work_and_cancel_prefixes<
         if case == 2 {
             cancel.cancel(filament_exact::CancelCause::Deadline);
         }
-        storage = 17;
-        let bound = if case == 0 { 17 } else { 1 << 20 };
-        let admission = scenario.operations().admission(item, &mut storage, bound);
+        // PORT-JUDGEMENT: case 0 spent a 17-byte prefix against a 17-byte bound.
+        // The storage is now the item's builder budget, so case 0 leases every
+        // free byte and the first reservation of the valuation must stop.
+        let exhausted = (case == 0).then(|| exhaust(item));
+        let admission = scenario.operations().admission(item);
         builder.caller_admission = Some(Rc::new(RefCell::new(admission)));
         builder.working_bytes = None;
         let refusal = builder
             .valuation(&[8])
             .expect_err("the original prefix refuses before producing a valuation");
         match (case, refusal) {
-            (
-                0,
-                Halt::Refusal(ProductRefusal::Stopped(ProductStop::Limit {
-                    limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-                    value: 17,
-                })),
-            ) => {}
+            (0, Halt::Refusal(ProductRefusal::Stopped(stopped)))
+                if stop_cause(&stopped) == Some(StopCause::StorageLimit) => {}
             (1, Halt::Refusal(ProductRefusal::Stopped(_))) => {}
-            (
-                2,
-                Halt::Refusal(ProductRefusal::Stopped(ProductStop::Cancelled(
-                    filament_exact::CancelCause::Deadline,
-                ))),
-            ) => {}
+            (2, Halt::Refusal(ProductRefusal::Stopped(stopped)))
+                if stop_cause(&stopped) == Some(StopCause::Deadline) => {}
             (_, _) => panic!("the original caller cause must survive as a stop"),
         }
         drop(builder);
-        if case != 1 {
-            assert_eq!(storage, 17);
-        }
+        // PORT-JUDGEMENT: `assert_eq!(storage, 17)` asserted a cumulative counter
+        // that leases no longer have; the typed first stop is asserted above.
+        drop(exhausted);
     }
 }
 
@@ -76,12 +79,10 @@ fn admitted_source_valuation_and_grid_conversion_keep_legacy_exact_values<
     scenario: &mut S,
 ) {
     let (request, claim, _) = scenario.fixture(0);
-    let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+    let item = shared(Cancel::new());
+    let system = ModelSystem::new(request, &mut item.ctx_mut()).expect("the system admits");
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
     let limits = scenario.exact_limits();
-    let item = open_item(Cancel::new());
-    // The retained admission must drop before this ledger.
-    let mut storage;
     let mut builder = configured(
         &system,
         timed,
@@ -101,8 +102,8 @@ fn admitted_source_valuation_and_grid_conversion_keep_legacy_exact_values<
     let legacy_grid = builder
         .digital(&expected)
         .unwrap_or_else(|_| panic!("legacy grid"));
-    storage = 23;
-    let admission = scenario.operations().admission(item, &mut storage, 1 << 20);
+    let retained_before = item.storage().live();
+    let admission = scenario.operations().admission(item);
     builder.caller_admission = Some(Rc::new(RefCell::new(admission)));
     builder.working_bytes = None;
     let actual = builder
@@ -115,8 +116,10 @@ fn admitted_source_valuation_and_grid_conversion_keep_legacy_exact_values<
             .unwrap_or_else(|_| panic!("admitted grid")),
         legacy_grid
     );
+    // PORT-JUDGEMENT: `storage > 23` read the cumulative prefix; the admitted
+    // view and its valuation now lease from the item, so its live bytes grow.
+    assert!(item.storage().live() > retained_before);
     drop(builder);
-    assert!(storage > 23);
 }
 
 #[trace("FR-196-AC-28", "FR-204-AC-45")]
@@ -127,21 +130,19 @@ fn source_scheduled_identity_copy_denies_the_original_retained_prefix<
     scenario: &mut S,
 ) {
     let (request, claim, _) = scenario.fixture(0);
-    let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+    let item = shared(Cancel::new());
+    let system = ModelSystem::new(request, &mut item.ctx_mut()).expect("the system admits");
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
     let initial = timed
-        .initial()
+        .initial(&item.ctx())
         .expect("the fixture initial domain constructs");
     let actions = timed
-        .actions_with_cancel(initial[0].discrete(), &Cancel::new())
+        .actions(initial[0].discrete(), &mut item.ctx_mut())
         .expect("defined original actions")
         .expect("decided actions");
     let identity = &actions[0].identity;
     assert!(!identity.operation.is_empty());
     let limits = scenario.exact_limits();
-    let item = open_item(Cancel::new());
-    // The retained admission must drop before this ledger.
-    let mut storage;
     let mut builder = configured(
         &system,
         timed,
@@ -152,20 +153,23 @@ fn source_scheduled_identity_copy_denies_the_original_retained_prefix<
         scenario.operations(),
     )
     .unwrap();
-    storage = 19;
-    let admission = scenario.operations().admission(item, &mut storage, 19);
+    // PORT-JUDGEMENT: the old test spent a 19-byte prefix against a 19-byte
+    // bound. The copy is now leased from the item's builder budget, so the
+    // test leases every free byte before the copy.
+    let exhausted = exhaust(item);
+    let admission = scenario.operations().admission(item);
     builder.caller_admission = Some(Rc::new(RefCell::new(admission)));
     builder.working_bytes = None;
     let result = builder.copy_schedule(identity);
     assert!(matches!(
         result,
-        Err(Halt::Refusal(ProductRefusal::Stopped(ProductStop::Limit {
-            limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-            value: 19,
-        })))
+        Err(Halt::Refusal(ProductRefusal::Stopped(stopped)))
+            if stop_cause(&stopped) == Some(StopCause::StorageLimit)
     ));
     drop(builder);
-    assert_eq!(storage, 19);
+    // PORT-JUDGEMENT: `assert_eq!(storage, 19)` asserted a cumulative counter
+    // that leases no longer have; the typed stop is asserted above.
+    drop(exhausted);
 }
 
 #[trace("FR-204-AC-45", "FR-877-AC-10")]
@@ -176,21 +180,28 @@ fn source_clock_comparison_preserves_the_original_intermediate_integer_ceiling<
     scenario: &mut S,
 ) {
     let (request, claim, _) = scenario.fixture(0);
-    let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+    let setup = shared(Cancel::new());
+    let system = ModelSystem::new(request, &mut setup.ctx_mut()).expect("the system admits");
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &setup.ctx()).unwrap();
     let initial = timed
-        .initial()
+        .initial(&setup.ctx())
         .expect("the fixture initial domain constructs");
     let constraints = timed
-        .invariants(initial[0].discrete())
+        .invariants(initial[0].discrete(), &mut setup.ctx_mut())
         .expect("actual invariant bounds");
     assert!(!constraints.is_empty());
-    let clocks = ClockValuation::new(vec![Rational::from_integer(Integer::from(7_u64))]);
-    assert!(!constraints.iter().all(|bound| bound.holds(&clocks)));
+    let seven = setup
+        .integer(7)
+        .expect("seven fits the setup bounds")
+        .checked_copy(setup.bounds(), setup.storage())
+        .expect("seven copies under the setup bounds");
+    let clocks = ClockValuation::new(vec![seven], setup.bounds(), setup.storage())
+        .expect("one clock fits the setup bounds");
+    assert!(!constraints.iter().all(|bound| bound
+        .holds(&clocks, setup.bounds(), setup.storage())
+        .expect("the setup bounds hold every operand")));
     let limits = scenario.exact_limits();
-    let item = test_item(Cancel::new(), u64::MAX, 3);
-    // The retained admission must drop before this ledger.
-    let mut storage;
+    let item = shared_with(Cancel::new(), u64::MAX, 3);
     let mut builder = configured(
         &system,
         timed,
@@ -201,8 +212,7 @@ fn source_clock_comparison_preserves_the_original_intermediate_integer_ceiling<
         scenario.operations(),
     )
     .unwrap();
-    storage = 0;
-    let admission = scenario.operations().admission(item, &mut storage, 1 << 20);
+    let admission = scenario.operations().admission(item);
     builder.caller_admission = Some(Rc::new(RefCell::new(admission)));
     builder.working_bytes = None;
     // Each original operand fits three bits. Ordering's cross-product
@@ -224,17 +234,15 @@ fn source_capacity_growth_uses_original_prefix_before_changing_the_buffer<
 ) {
     for case in 0..2 {
         let cancel = Cancel::new();
-        let item = open_item(cancel.clone());
-        let mut storage = 17;
+        let item = shared(cancel.clone());
+        // PORT-JUDGEMENT: case 0 spent a 17-byte prefix against a 17-byte bound.
+        // The storage is now the item's builder budget, so case 0 leases every
+        // free byte and the first growth request must stop.
+        let exhausted = (case == 0).then(|| exhaust(item));
         if case == 1 {
             cancel.cancel(filament_exact::CancelCause::Deadline);
         }
-        let bound = if case == 0 { 17 } else { 1 << 20 };
-        let admission = Rc::new(RefCell::new(scenario.operations().admission(
-            item,
-            &mut storage,
-            bound,
-        )));
+        let admission = Rc::new(RefCell::new(scenario.operations().admission(item)));
         let mut values: Vec<u64> = Vec::new();
         let refusal = reserve_source_capacity(Some(&admission), &mut values, 1)
             .expect_err("original consumed storage or cancel refuses the actual growth request");
@@ -245,23 +253,17 @@ fn source_capacity_growth_uses_original_prefix_before_changing_the_buffer<
             "denial precedes even the first requested allocation"
         );
         match (case, refusal) {
-            (
-                0,
-                Halt::Refusal(ProductRefusal::Stopped(ProductStop::Limit {
-                    limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-                    value: 17,
-                })),
-            ) => (),
-            (
-                1,
-                Halt::Refusal(ProductRefusal::Stopped(ProductStop::Cancelled(
-                    filament_exact::CancelCause::Deadline,
-                ))),
-            ) => (),
+            (0, Halt::Refusal(ProductRefusal::Stopped(stopped)))
+                if stop_cause(&stopped) == Some(StopCause::StorageLimit) => {}
+            (1, Halt::Refusal(ProductRefusal::Stopped(stopped)))
+                if stop_cause(&stopped) == Some(StopCause::Deadline) => {}
             _ => panic!("the original caller cause survives the capacity owner"),
         }
         drop(admission);
-        assert_eq!(storage, 17, "no copied or re-funded storage prefix");
+        // PORT-JUDGEMENT: `assert_eq!(storage, 17, "no copied or re-funded storage
+        // prefix")` asserted a cumulative counter that leases no longer have; the
+        // view that stopped holds only the leased free bytes of this test.
+        drop(exhausted);
     }
 }
 
@@ -272,13 +274,9 @@ fn source_capacity_growth_remains_geometric_and_preserves_legacy_none<
 >(
     scenario: &mut S,
 ) {
-    let item = open_item(Cancel::new());
-    let mut storage = 11;
-    let admission = Rc::new(RefCell::new(scenario.operations().admission(
-        item,
-        &mut storage,
-        4096,
-    )));
+    let item = shared(Cancel::new());
+    let retained_before = item.storage().live();
+    let admission = Rc::new(RefCell::new(scenario.operations().admission(item)));
     let mut values = Vec::new();
     for value in 0_u64..64 {
         reserve_source_capacity(Some(&admission), &mut values, 1).unwrap_or_else(|_| {
@@ -287,8 +285,12 @@ fn source_capacity_growth_remains_geometric_and_preserves_legacy_none<
         values.push(value);
     }
     assert_eq!(values, (0_u64..64).collect::<Vec<_>>());
+    // PORT-JUDGEMENT: the cumulative prefix `storage > 11 && storage <= 4096` is
+    // gone; the view holds its requested layouts as leases on the item until it
+    // drops, so the same bound reads as the bytes the view leased.
+    let leased = item.storage().live() - retained_before;
+    assert!(leased > 0 && leased <= 4096);
     drop(admission);
-    assert!(storage > 11 && storage <= 4096);
     let mut legacy: Vec<u64> = Vec::new();
     assert!(reserve_source_capacity(
         None::<&Rc<RefCell<<S::Operations as ProbabilityOperations>::Admission<'_>>>>,
@@ -311,12 +313,10 @@ fn source_intern_denies_node_capacity_before_mutating_the_index_or_queue<
     scenario: &mut S,
 ) {
     let (request, claim, _) = scenario.fixture(0);
-    let system = ModelSystem::new(request).expect("the system admits");
-    let item = open_item(Cancel::new());
-    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+    let item = shared(Cancel::new());
+    let system = ModelSystem::new(request, &mut item.ctx_mut()).expect("the system admits");
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
     let limits = scenario.exact_limits();
-    // The retained admission must drop before this ledger.
-    let mut storage;
     let mut builder = configured(
         &system,
         timed,
@@ -329,7 +329,7 @@ fn source_intern_denies_node_capacity_before_mutating_the_index_or_queue<
     .unwrap();
     let initial = builder
         .timed
-        .initial()
+        .initial(&builder.item.ctx())
         .expect("the fixture initial domain constructs")
         .remove(0);
     let (model, clocks) = initial.into_parts();
@@ -356,19 +356,18 @@ fn source_intern_denies_node_capacity_before_mutating_the_index_or_queue<
         resolution: None,
         trace_step: None,
     };
-    storage = 23;
-    builder.caller_admission = Some(Rc::new(RefCell::new(scenario.operations().admission(
-        item,
-        &mut storage,
-        23,
-    ))));
+    // PORT-JUDGEMENT: the old test spent a 23-byte prefix against a 23-byte
+    // bound. The storage is now the item's builder budget, so the test leases
+    // every free byte before the intern.
+    let exhausted = exhaust(item);
+    builder.caller_admission = Some(Rc::new(RefCell::new(
+        scenario.operations().admission(item),
+    )));
     builder.working_bytes = None;
     assert!(matches!(
         builder.intern(target, None, None, 0),
-        Err(Halt::Refusal(ProductRefusal::Stopped(ProductStop::Limit {
-            limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-            value: 23,
-        })))
+        Err(Halt::Refusal(ProductRefusal::Stopped(stopped)))
+            if stop_cause(&stopped) == Some(StopCause::StorageLimit)
     ));
     assert!(builder.nodes.is_empty() && builder.index.is_empty() && builder.queue.is_empty());
     assert_eq!(
@@ -377,7 +376,9 @@ fn source_intern_denies_node_capacity_before_mutating_the_index_or_queue<
         "real intern refuses before its first node allocation"
     );
     drop(builder);
-    assert_eq!(storage, 23);
+    // PORT-JUDGEMENT: `assert_eq!(storage, 23)` asserted a cumulative counter
+    // that leases no longer have; the typed stop is asserted above.
+    drop(exhausted);
 }
 
 #[trace("FR-877-AC-10")]
@@ -385,10 +386,10 @@ fn builder_visits_stop_at_the_item_bound_exact_fit_and_one_over<'model, S: Scena
     scenario: &mut S,
 ) {
     let (request, claim, _) = scenario.fixture(0);
-    let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+    let item = shared_with(Cancel::new(), 3, 1 << 20);
+    let system = ModelSystem::new(request, &mut item.ctx_mut()).expect("the system admits");
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
     let limits = scenario.exact_limits();
-    let item = test_item(Cancel::new(), 3, 1 << 20);
     let builder = configured(
         &system,
         timed,

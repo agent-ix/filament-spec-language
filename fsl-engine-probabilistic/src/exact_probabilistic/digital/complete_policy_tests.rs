@@ -2,11 +2,31 @@
 //! Complete original Given policies through the native due frontier.
 
 use super::*;
+use crate::exact_probabilistic::item::fixture::shared;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
 use filament_exact::CancelCause;
+use fsl_foundation::stop_record::StopCause;
 use fsl_replay_base::product_action::FreeDelay;
 use ix_trace_rs::{implements, trace};
+
+/// The rational `numerator / denominator` as the retained exact value the product
+/// fields hold.
+fn ratio(numerator: i64, denominator: i64) -> Q {
+    shared(Cancel::new())
+        .small(numerator, denominator)
+        .expect("a small rational fits the test bounds")
+}
+
+// PORT-JUDGEMENT: `FreeDelayRow` holds plain `ScheduledIdentity` values while the
+// builder works in shared `Sid`s, so the row comparison is by identity value.
+fn same_given(row: &[(ScheduledIdentity, u64)], drawn: &[(Sid, u64)]) -> bool {
+    row.len() == drawn.len()
+        && row
+            .iter()
+            .zip(drawn)
+            .all(|((got, got_ticks), (want, want_ticks))| got == &**want && got_ticks == want_ticks)
+}
 
 pub(super) fn run_scenario<'model, S: Scenario<'model>>(name: &str, scenario: &mut S) -> bool {
     match name {
@@ -75,16 +95,18 @@ fn native_ready_with_bound<'model, S: Scenario<'model>>(
     ),
 ) {
     let (request, claim, _) = scenario.fixture(usize::from(stop.unwrap_or(0)));
-    let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+    let cancel = Cancel::new();
+    let item = shared(cancel.clone());
+    let system = ModelSystem::new(request, &mut item.ctx_mut()).expect("the system admits");
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
     let initial = timed
-        .initial()
+        .initial(&item.ctx())
         .expect("the fixture initial domain constructs")
         .remove(0);
-    let fire = timed.delay(&initial, &one()).unwrap().unwrap();
-    let cancel = Cancel::new();
-    let item = open_item(cancel.clone());
-    let mut storage = 19;
+    let fire = timed
+        .delay(&initial, &item.one().unwrap(), &mut item.ctx_mut())
+        .unwrap()
+        .unwrap();
     let mut builder = configured(
         &system,
         timed,
@@ -157,23 +179,32 @@ fn native_ready_with_bound<'model, S: Scenario<'model>>(
     let windows = builder
         .windows(&trajectory)
         .unwrap_or_else(|_| panic!("window discovery retains partial positive draws"));
+    // PORT-JUDGEMENT: the old stop 0 spent a 19-byte prefix against a 19-byte
+    // bound. The storage is now the item's builder budget, so stop 0 leases
+    // every free byte, and the first reservation of the search must stop.
+    let exhausted = (stop == Some(0)).then(|| {
+        let storage = item.storage();
+        storage
+            .reserve(storage.bound() - storage.live())
+            .expect("the free bytes reserve")
+    });
     if let Some(stop) = stop {
         if stop == 1 {
             cancel.cancel(CancelCause::Deadline);
             cancel.cancel(CancelCause::Requested);
         }
-        builder.caller_admission = Some(Rc::new(RefCell::new(scenario.operations().admission(
-            item,
-            &mut storage,
-            19,
-        ))));
+        builder.caller_admission = Some(Rc::new(RefCell::new(
+            scenario.operations().admission(item),
+        )));
         builder.working_bytes = None;
     }
     consume(&mut builder, at, &ready, &trajectory, &windows);
     drop(builder);
-    if stop.is_some() {
-        assert_eq!(storage, 19, "the failed search cannot refund its prefix");
-    }
+    // PORT-JUDGEMENT: `assert_eq!(storage, 19, "the failed search cannot refund
+    // its prefix")` asserted a cumulative counter, which leases no longer have
+    // (a failed search releases what it dropped). The exhausted stop is
+    // asserted by `consume` itself.
+    drop(exhausted);
 }
 
 #[trace("FR-204-AC-20", "FR-196-AC-29", "FR-202-AC-8")]
@@ -184,6 +215,7 @@ fn complete_tick_policy_searches_every_positive_given_row_beyond_candidate_zero<
     scenario: &mut S,
 ) {
     native_ready(None, scenario, |builder, at, _, trajectory, windows| {
+        let item = builder.item;
         let b = windows
             .iter()
             .find(|window| window.identity.operation.contains("Call/b"))
@@ -206,15 +238,12 @@ fn complete_tick_policy_searches_every_positive_given_row_beyond_candidate_zero<
             let row = builder
                 .first_complete_tick_row(trajectory, &original, &drawn, &free)
                 .unwrap_or_else(|_| panic!("a later native completion exists"));
-            assert_eq!(row.given, drawn);
+            assert!(same_given(&row.given, &drawn));
             assert_eq!(row.free[0].1, FreeDelay::Tick(given + 1));
         }
         let racers = vec![(
             c,
-            vec![
-                (0, Rational::new(1_u64.into(), 2_u64.into()).unwrap()),
-                (1, Rational::new(1_u64.into(), 2_u64.into()).unwrap()),
-            ],
+            vec![(0, item.small(1, 2).unwrap()), (1, item.small(1, 2).unwrap())],
         )];
         let planned = builder
             .free_delays_moves(at, trajectory, racers, windows)
@@ -232,7 +261,7 @@ fn complete_tick_policy_searches_every_positive_given_row_beyond_candidate_zero<
             );
             assert_eq!(rows[0].given[0].1, 0);
             assert_eq!(rows[1].given[0].1, 1);
-            for row in rows {
+            for row in rows.iter() {
                 let FreeDelay::Tick(ticks) = row.free[0].1 else {
                     panic!("native Tick family")
                 };
@@ -274,19 +303,10 @@ fn complete_tick_policy_preserves_typed_stop_before_trying_another_assignment<
                     &free,
                 );
                 match (stop, result) {
-                    (
-                        0,
-                        Err(Halt::Refusal(ProductRefusal::Stopped(ProductStop::Limit {
-                            limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-                            value: 19,
-                        }))),
-                    ) => {}
-                    (
-                        1,
-                        Err(Halt::Refusal(ProductRefusal::Stopped(ProductStop::Cancelled(
-                            CancelCause::Deadline,
-                        )))),
-                    ) => {}
+                    (0, Err(Halt::Refusal(ProductRefusal::Stopped(stopped))))
+                        if stop_cause(&stopped) == Some(StopCause::StorageLimit) => {}
+                    (1, Err(Halt::Refusal(ProductRefusal::Stopped(stopped))))
+                        if stop_cause(&stopped) == Some(StopCause::Deadline) => {}
                     _ => panic!("a typed first stop is not a disabled assignment"),
                 }
             },
@@ -305,14 +325,13 @@ fn native_undefined_policy_from<'model, S: Scenario<'model>>(
     with_parent_episode: bool,
 ) -> UndefinedPath {
     let (request, claim, _) = scenario.fixture(0);
-    let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+    let item = shared(Cancel::new());
+    let system = ModelSystem::new(request, &mut item.ctx_mut()).expect("the system admits");
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
     let initial = timed
-        .initial()
+        .initial(&item.ctx())
         .expect("the fixture initial domain constructs")
         .remove(0);
-    let cancel = Cancel::new();
-    let item = open_item(cancel.clone());
     let mut builder = configured(
         &system,
         timed,
@@ -374,12 +393,12 @@ fn native_undefined_policy_from<'model, S: Scenario<'model>>(
         for edge in &completed {
             assert_eq!(
                 edge.probability,
-                Rational::new(1_u64.into(), 2_u64.into()).unwrap(),
+                ratio(1, 2),
                 "factored graph-edge masses remain unchanged"
             );
             assert_eq!(
                 edge.step.as_ref().unwrap().probability,
-                one(),
+                ratio(1, 1),
                 "only the actual visible trace merges the Given rows"
             );
         }
@@ -413,13 +432,20 @@ fn native_policy_move<N: ProbabilityOperations>(
         .find(|window| window.identity.operation.contains("Call/a"))
         .unwrap();
     let support = a.given.as_ref().unwrap();
-    let total = support
-        .iter()
-        .fold(zero(), |mass, (_, probability)| mass.add(probability));
+    let item = builder.item;
+    let mut total = item.zero()?;
+    for (_, probability) in support {
+        total = item.add(&total, probability)?;
+    }
     let conditioned = support
         .iter()
-        .map(|(ticks, probability)| (*ticks, probability.div(&total).unwrap()))
-        .collect();
+        .map(|(ticks, probability)| {
+            let share = item
+                .div(probability, &total)?
+                .ok_or_else(|| fault("given-support-has-mass"))?;
+            Ok((*ticks, share))
+        })
+        .collect::<Step<Vec<_>>>()?;
     builder.free_delays_moves(at, &trajectory, vec![(a, conditioned)], &windows)
 }
 
@@ -434,10 +460,10 @@ fn complete_tick_policy_merges_disjoint_given_rows_at_the_first_undefined_post<
     assert_eq!(path.steps.len(), 1);
     assert_eq!(
         path.probability,
-        one(),
+        ratio(1, 1),
         "both positive Given rows yield this same original visible post"
     );
-    assert_eq!(path.steps[0].probability, one());
+    assert_eq!(path.steps[0].probability, ratio(1, 1));
     assert_eq!(
         path.read,
         UndefinedRead::Predicate(super::super::PredicateRole::Target)
@@ -462,16 +488,16 @@ fn complete_tick_policy_conditions_each_visible_prefix_before_later_histories_di
     assert_eq!(path.steps.len(), 2);
     assert_eq!(
         path.steps[0].probability,
-        Rational::new(1_u64.into(), 3_u64.into()).unwrap(),
+        ratio(1, 3),
         "both later second-operation histories contribute to the shared first prefix"
     );
     assert_eq!(
         path.steps[1].probability,
-        Rational::new(1_u64.into(), 2_u64.into()).unwrap()
+        ratio(1, 2)
     );
     assert_eq!(
         path.probability,
-        Rational::new(1_u64.into(), 6_u64.into()).unwrap(),
+        ratio(1, 6),
         "sum Given/PM2 histories once; do not sum free assignments"
     );
     assert_ne!(path.steps[0].action, path.steps[1].action);
@@ -511,7 +537,7 @@ fn complete_tick_policy_refuses_an_unobserved_positive_given_row_without_a_compl
             .first_complete_tick_row(trajectory, &original, &[(c.identity.clone(), 0)], &free)
             .unwrap_or_else(|_| panic!("observed row is legal"));
         assert_eq!(good.free[0].1, FreeDelay::Tick(1));
-        let half = Rational::new(1_u64.into(), 2_u64.into()).unwrap();
+        let half = ratio(1, 2);
         match builder.free_delays_moves(
             at,
             trajectory,
@@ -550,13 +576,13 @@ fn complete_tick_policy_retains_merged_factors_in_a_completed_parent_episode<
     assert_eq!(path.position, 2);
     assert_eq!(
         path.probability,
-        one(),
+        ratio(1, 1),
         "each of two whole episodes has the same visible B post under both Given rows"
     );
     for step in &path.steps {
         assert_eq!(
             step.probability,
-            one(),
+            ratio(1, 1),
             "a completed parent trace cannot retain one latent Given row's half mass"
         );
         assert!(step.action.as_ref().unwrap().operation.contains("Call/b"));
@@ -579,10 +605,9 @@ fn native_automatic_given_path<'model, S: Scenario<'model>>(
     scenario: &mut S,
 ) -> UndefinedPath {
     let (request, claim, _) = scenario.fixture(index);
-    let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-    let cancel = Cancel::new();
-    let item = open_item(cancel.clone());
+    let item = shared(Cancel::new());
+    let system = ModelSystem::new(request, &mut item.ctx_mut()).expect("the system admits");
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
     let mut builder = configured(
         &system,
         timed,
@@ -612,18 +637,18 @@ fn automatic_given_histories_merge_without_manufacturing_a_free_delay_policy<
         assert_eq!(path.steps.len(), usize::try_from(stop).unwrap());
         assert_eq!(
             path.probability,
-            one(),
+            ratio(1, 1),
             "both independent original Given rows produce every visible B episode"
         );
         for step in path.steps {
-            assert_eq!(step.probability, one());
+            assert_eq!(step.probability, ratio(1, 1));
             assert!(
                 step.choice_source.is_none(),
                 "automatic Given draws do not create a scheduler decision"
             );
             assert!(matches!(step.choice, Some(ProductAction::Identity(_))));
             assert!(step.action.as_ref().unwrap().operation.contains("Call/b"));
-            assert!(step.draw.as_ref().is_some_and(Vec::is_empty));
+            assert!(step.draw.as_ref().is_some_and(|draw| draw.is_empty()));
         }
     }
 }
@@ -638,7 +663,7 @@ fn automatic_given_first_undefined_post_precedes_its_remaining_due_kernel<
     let path = native_automatic_given_path(0, scenario);
     assert_eq!(path.position, 1);
     assert_eq!(path.steps.len(), 1);
-    assert_eq!(path.probability, one());
+    assert_eq!(path.probability, ratio(1, 1));
     assert_eq!(
         path.read,
         UndefinedRead::Predicate(super::super::PredicateRole::Target),
@@ -661,10 +686,9 @@ fn automatic_given_distribution_keeps_distinct_complete_physical_chains<
     scenario: &mut S,
 ) {
     let (request, claim, _) = scenario.fixture(0);
-    let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-    let cancel = Cancel::new();
-    let item = open_item(cancel.clone());
+    let item = shared(Cancel::new());
+    let system = ModelSystem::new(request, &mut item.ctx_mut()).expect("the system admits");
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
     let mut builder = configured(
         &system,
         timed,
@@ -685,13 +709,15 @@ fn automatic_given_distribution_keeps_distinct_complete_physical_chains<
         .filter(|edge| edge.from == root)
         .map(|edge| edge.probability.clone())
         .collect();
-    masses.sort();
+    // PORT-JUDGEMENT: exact rationals have no `Ord`, so the masses sort by the
+    // item's exact comparison.
+    masses.sort_by(|left, right| item.cmp(left, right).unwrap());
     assert_eq!(
         masses,
         vec![
-            Rational::new(1_u64.into(), 4_u64.into()).unwrap(),
-            Rational::new(1_u64.into(), 4_u64.into()).unwrap(),
-            Rational::new(1_u64.into(), 2_u64.into()).unwrap(),
+            ratio(1, 4),
+            ratio(1, 4),
+            ratio(1, 2),
         ],
         "the two C/A/B chains cannot merge merely because their first action and final state agree"
     );

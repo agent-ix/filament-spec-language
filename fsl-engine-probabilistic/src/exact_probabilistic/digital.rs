@@ -9766,42 +9766,23 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
     }
 }
 
-/// An item for a scenario: the given cancel handle, state and edge visit
-/// bound and integer-bit value limit, over generous storage. The bounds and
-/// route root are leaked so the item is `'static`; a test process is
-/// short-lived.
+/// The cause a stop of a scenario carries, whichever form the view kept it
+/// in: a stop record, the cancellation cause the document vocabulary still
+/// names, or the working-bytes limit it still maps a storage refusal to.
 #[cfg(any(test, feature = "test-support"))]
-pub(super) fn test_item(
-    cancel: Cancel,
-    max_state_edge_visits: u64,
-    integer_bits: u64,
-) -> &'static ItemExec<'static> {
-    use filament_exact::{StorageBudget, StorageClass};
-    use fsl_foundation::exec::{Exec, StorageOwner};
-    const WIDE: u64 = 1 << 20;
-    let limits = ValueLimits {
-        integer_bits,
-        decimal_digits: WIDE,
-        scale_expansion: WIDE,
-        text_input_bytes: WIDE,
-        text_scalars: WIDE,
-        normalized_scalars: WIDE,
-        unit_edges: 1 << 10,
-        value_occurrences: WIDE,
-    };
-    let bounds: &'static ValueBounds = Box::leak(Box::new(ValueBounds::new(limits, cancel)));
-    let storage = StorageOwner::new(
-        StorageBudget::new(StorageClass::Builder, 1 << 30),
-        "storage.builder_bytes",
-    );
-    let exec: &'static Exec<'static> = Box::leak(Box::new(Exec::route_root(bounds, storage)));
-    Box::leak(Box::new(ItemExec::new(exec, max_state_edge_visits)))
-}
-
-/// An item no scenario exhausts, stopped only by `cancel`.
-#[cfg(any(test, feature = "test-support"))]
-pub(super) fn open_item(cancel: Cancel) -> &'static ItemExec<'static> {
-    test_item(cancel, u64::MAX, 1 << 20)
+pub(super) fn stop_cause(stop: &ProductStop) -> Option<fsl_foundation::stop_record::StopCause> {
+    use filament_exact::CancelCause;
+    use fsl_foundation::stop_record::StopCause;
+    match stop {
+        ProductStop::Record(record) => Some(record.cause),
+        ProductStop::Cancelled(CancelCause::Deadline) => Some(StopCause::Deadline),
+        ProductStop::Cancelled(CancelCause::Requested) => Some(StopCause::Cancelled),
+        ProductStop::Limit {
+            limit: ModelCheckLimit::CertificateMaxWorkingBytes,
+            ..
+        } => Some(StopCause::StorageLimit),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

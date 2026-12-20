@@ -2,6 +2,7 @@
 //! Actual-position observation and the original graph-admission boundary.
 
 use super::*;
+use crate::exact_probabilistic::item::fixture::shared;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
 use ix_trace_rs::{implements, trace};
@@ -28,7 +29,7 @@ fn initial<N: ProbabilityOperations>(
 ) -> DState {
     let initial = builder
         .timed
-        .initial()
+        .initial(&builder.item.ctx())
         .expect("the fixture initial domain constructs")
         .remove(0);
     DState {
@@ -92,10 +93,9 @@ fn silent_delay_holds_truth_and_actual_idle_observation_reads_the_advanced_clock
     scenario: &mut S,
 ) {
     let (request, claim, _) = scenario.fixture(0);
-    let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-    let cancel = Cancel::new();
-    let item = open_item(cancel.clone());
+    let item = shared(Cancel::new());
+    let system = ModelSystem::new(request, &mut item.ctx_mut()).expect("the system admits");
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
     let mut builder = configured(
         &system,
         timed,
@@ -166,10 +166,9 @@ fn initial_each_first_undefined_preserves_guard_before_target_and_native_phase<
     .enumerate()
     {
         let (request, claim, _) = scenario.fixture(index);
-        let system = ModelSystem::new(request).expect("the system admits");
-        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-        let cancel = Cancel::new();
-        let item = open_item(cancel.clone());
+        let item = shared(Cancel::new());
+        let system = ModelSystem::new(request, &mut item.ctx_mut()).expect("the system admits");
+        let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
         let mut builder = configured(
             &system,
             timed,
@@ -207,10 +206,9 @@ fn actual_each_post_keeps_activation_sticky_when_the_guard_later_becomes_undefin
     scenario: &mut S,
 ) {
     let (request, claim, _) = scenario.fixture(0);
-    let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-    let cancel = Cancel::new();
-    let item = open_item(cancel.clone());
+    let item = shared(Cancel::new());
+    let system = ModelSystem::new(request, &mut item.ctx_mut()).expect("the system admits");
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
     let mut builder = configured(
         &system,
         timed,
@@ -258,10 +256,9 @@ fn later_each_activation_precedes_the_first_undefined_target_at_the_actual_post<
     scenario: &mut S,
 ) {
     let (request, claim, _) = scenario.fixture(0);
-    let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-    let cancel = Cancel::new();
-    let item = open_item(cancel.clone());
+    let item = shared(Cancel::new());
+    let system = ModelSystem::new(request, &mut item.ctx_mut()).expect("the system admits");
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
     let mut builder = configured(
         &system,
         timed,
@@ -322,10 +319,9 @@ fn certificate_key_attaches_the_actual_native_pending_draw_even_when_the_draw_is
     scenario: &mut S,
 ) {
     let (request, claim, _) = scenario.fixture(0);
-    let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-    let cancel = Cancel::new();
-    let item = open_item(cancel.clone());
+    let item = shared(Cancel::new());
+    let system = ModelSystem::new(request, &mut item.ctx_mut()).expect("the system admits");
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
     let mut builder = configured(
         &system,
         timed,
@@ -349,19 +345,16 @@ fn certificate_key_attaches_the_actual_native_pending_draw_even_when_the_draw_is
     let scheduled = system
         .scheduled_transition(draw.transition)
         .expect("actual original scheduled transition");
-    let mut used = 0;
-    let identity_bytes = {
-        let mut admission = scenario.operations().admission(item, &mut used, 1 << 20);
-        system
-            .pending_transition_key_bytes_with_budget(
-                &scheduled,
-                &draw.random,
-                IdentityLimits::default(),
-                &mut admission,
-                &cancel,
-            )
-            .unwrap()
-    };
+    // PORT-JUDGEMENT: the funded view that paid for these bytes is gone; the
+    // item's context pays for the encoding directly.
+    let identity_bytes = system
+        .pending_transition_key_bytes_with_budget(
+            &scheduled,
+            &draw.random,
+            IdentityLimits::default(),
+            &item.ctx(),
+        )
+        .unwrap();
     let pending = Pending {
         identity: action.identity.clone(),
         random: draw.random.clone(),
@@ -396,10 +389,9 @@ fn a_native_post_resolution_retains_its_actual_complete_drawn_invocation<
     scenario: &mut S,
 ) {
     let (request, claim, _) = scenario.fixture(0);
-    let system = ModelSystem::new(request).expect("the system admits");
-    let cancel = Cancel::new();
-    let item = open_item(cancel.clone());
-    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+    let item = shared(Cancel::new());
+    let system = ModelSystem::new(request, &mut item.ctx_mut()).expect("the system admits");
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
     let mut builder = configured(
         &system,
         timed,
@@ -426,19 +418,18 @@ fn a_native_post_resolution_retains_its_actual_complete_drawn_invocation<
     };
     assert!(draw.random.is_empty());
     assert_eq!(draw.posts.len(), 2);
-    let expected = builder
-        .with_key_budget(|budget| {
-            let scheduled = system
-                .scheduled_transition(draw.transition)
-                .expect("independent native scheduled reference");
-            system.pending_transition_key_bytes_with_budget(
-                &scheduled,
-                &draw.random,
-                IdentityLimits::default(),
-                budget,
-                &cancel,
-            )
-        })
+    // PORT-JUDGEMENT: the reference bytes were read through the builder's key
+    // view; the item's context now pays for the same encoding directly.
+    let scheduled = system
+        .scheduled_transition(draw.transition)
+        .expect("independent native scheduled reference");
+    let expected = system
+        .pending_transition_key_bytes_with_budget(
+            &scheduled,
+            &draw.random,
+            IdentityLimits::default(),
+            &item.ctx(),
+        )
         .unwrap_or_else(|_| panic!("native reference drawn bytes"));
     let choice = ProductAction::Identity(action.identity.clone());
     let mut planned = Vec::new();
@@ -446,7 +437,7 @@ fn a_native_post_resolution_retains_its_actual_complete_drawn_invocation<
         .picked_edges_scaled(
             at,
             (&state, action),
-            one(),
+            item.one().unwrap(),
             &[],
             (&choice, true),
             &mut planned,
@@ -488,10 +479,9 @@ fn a_legal_post_is_observed_before_its_later_undefined_kernel_is_expanded<
     scenario: &mut S,
 ) {
     let (request, claim, _) = scenario.fixture(0);
-    let system = ModelSystem::new(request).expect("the system admits");
-    let cancel = Cancel::new();
-    let item = open_item(cancel.clone());
-    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+    let item = shared(Cancel::new());
+    let system = ModelSystem::new(request, &mut item.ctx_mut()).expect("the system admits");
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
     let mut builder = configured(
         &system,
         timed,
@@ -548,10 +538,9 @@ fn native_tied_continuation_reads_the_updated_window_residual_and_restores_the_f
     scenario: &mut S,
 ) {
     let (request, claim, _) = scenario.fixture(0);
-    let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-    let cancel = Cancel::new();
-    let item = open_item(cancel.clone());
+    let item = shared(Cancel::new());
+    let system = ModelSystem::new(request, &mut item.ctx_mut()).expect("the system admits");
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
     let mut builder = configured(
         &system,
         timed,
@@ -615,7 +604,7 @@ fn native_tied_continuation_reads_the_updated_window_residual_and_restores_the_f
         original_ready, ordered,
         "both original free identities are eligible and due in this native fixture"
     );
-    let factors = [one(), one()];
+    let factors = [item.one().unwrap(), item.one().unwrap()];
     let mut planned = Vec::new();
     builder
         .chain_edges(
@@ -624,8 +613,8 @@ fn native_tied_continuation_reads_the_updated_window_residual_and_restores_the_f
                 identities: &ordered,
                 factors: &factors,
             },
-            &one(),
-            (one(), false, elapsed, &ordered[0]),
+            &item.one().unwrap(),
+            (item.one().unwrap(), false, elapsed, &ordered[0]),
             None,
             &mut planned,
         )

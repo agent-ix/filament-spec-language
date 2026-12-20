@@ -8,12 +8,31 @@ use filament_checked::model::temporal::UnaryTemporal;
 use filament_checked::model::temporal::BinaryTemporal;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Integer, Rational};
+use filament_exact::{Cancel, Rational};
 use filament_semantic_value::bound::TimedInterval;
 
 use ix_trace_rs::trace;
 
-use super::{residual, units, window_shape, Bounds, UndefinedRead, WindowShape};
+use super::{
+    residual, units, window_shape, Bounds, ProductRefusal, ShapeFailure, UndefinedRead,
+    WindowShape, Q,
+};
+use crate::exact_probabilistic::item::fixture::shared;
+use crate::exact_probabilistic::item::ItemExec;
+
+thread_local! {
+    static ITEM: &'static ItemExec<'static> = shared(Cancel::new());
+}
+
+/// This thread's item over the test bounds, built once per thread.
+fn item() -> &'static ItemExec<'static> {
+    ITEM.with(|item| *item)
+}
+
+/// The retained copy of an interval end, as `window_shape` copies it.
+fn copy(value: &Rational) -> Result<Q, ProductRefusal> {
+    item().copy(value).map_err(ProductRefusal::from)
+}
 
 /// The recursive [`window_shape`] body replaced, kept as its oracle: the
 /// shape of the node at the end of `chain`, or the chain of the node refused.
@@ -33,9 +52,9 @@ fn shape_recursive<'c, P>(
         };
     let bounds = |interval: &Option<CheckedInterval>| match interval {
         Some(CheckedInterval::Timed(interval)) => interval.upper().map(|upper| Bounds {
-            lower: interval.lower().clone(),
+            lower: copy(interval.lower()).expect("the oracle copies an interval end"),
             lower_closed: interval.lower_closed(),
-            upper: upper.clone(),
+            upper: copy(upper).expect("the oracle copies an interval end"),
             upper_closed: interval.upper_closed(),
         }),
         _ => None,
@@ -107,7 +126,7 @@ fn shape_recursive<'c, P>(
 }
 
 /// The recursive [`WindowShape::constants`] body replaced.
-fn constants_recursive<'s>(shape: &'s WindowShape, found: &mut Vec<&'s Rational>) {
+fn constants_recursive<'s>(shape: &'s WindowShape, found: &mut Vec<&'s Q>) {
     match shape {
         WindowShape::Constant(_) | WindowShape::Atom(_) => {}
         WindowShape::Not(operand) => constants_recursive(operand, found),
@@ -135,9 +154,9 @@ fn constants_recursive<'s>(shape: &'s WindowShape, found: &mut Vec<&'s Rational>
 fn source_recursive(shape: &WindowShape, scale: u64) -> Option<residual::Source> {
     let window = |bounds: &Bounds| {
         Some(residual::Window {
-            lower: units(&bounds.lower, scale)?,
+            lower: units(item(), &bounds.lower, scale).expect("exact units")?,
             lower_closed: bounds.lower_closed,
-            upper: units(&bounds.upper, scale)?,
+            upper: units(item(), &bounds.upper, scale).expect("exact units")?,
             upper_closed: bounds.upper_closed,
         })
     };
@@ -211,8 +230,18 @@ fn id(index: usize) -> FormulaNodeId {
     FormulaNodeId::from_arena_index(index)
 }
 
+/// `numerator / 2` as the owned rational a checked interval holds.
 fn half(numerator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(2_i64)).expect("a nonzero denominator")
+    half_q(numerator)
+        .checked_copy(item().bounds(), item().storage())
+        .expect("a half copies under the test bounds")
+}
+
+/// `numerator / 2` as the retained value a window shape holds.
+fn half_q(numerator: i64) -> Q {
+    item()
+        .small(numerator, 2)
+        .expect("a half fits the test bounds")
 }
 
 struct Rng(u64);
@@ -329,7 +358,12 @@ fn the_window_walks_match_the_recursive_bodies() {
         let mut expected_reads = Vec::new();
         let expected = shape_recursive(&nodes, &condition, &mut vec![root], &mut expected_reads);
         let mut reads = Vec::new();
-        let actual = window_shape(&nodes, condition, root, &mut reads);
+        let actual = window_shape(&nodes, condition, root, &mut reads, &copy).map_err(|failure| {
+            match failure {
+                ShapeFailure::Chain(chain) => chain,
+                ShapeFailure::Refused(_) => panic!("an interval end copies under the test bounds"),
+            }
+        });
         assert_eq!(reads, expected_reads);
         let (shape, expected) = match (actual, expected) {
             (Ok(shape), Ok(expected)) => (shape, expected),
@@ -351,7 +385,10 @@ fn the_window_walks_match_the_recursive_bodies() {
         constants_recursive(&expected, &mut oracle);
         assert_eq!(found, oracle);
         for scale in [1, 2] {
-            let source = shape.source(scale).map(|source| format!("{source:?}"));
+            let source = shape
+                .source(item(), scale)
+                .expect("exact units")
+                .map(|source| format!("{source:?}"));
             let oracle = source_recursive(&expected, scale).map(|source| format!("{source:?}"));
             assert_eq!(source, oracle);
             if oracle.is_some() {
@@ -421,8 +458,11 @@ fn a_deep_window_formula_is_shaped_on_a_small_stack() {
             let root = nodes.len() - 1;
             let predicate = ();
             let mut reads = Vec::new();
-            let shape = window_shape(&nodes, |_| Some(&predicate), root, &mut reads)
-                .unwrap_or_else(|chain| panic!("refused at depth {}", chain.len()));
+            let shape = window_shape(&nodes, |_| Some(&predicate), root, &mut reads, &copy)
+                .unwrap_or_else(|failure| match failure {
+                    ShapeFailure::Chain(chain) => panic!("refused at depth {}", chain.len()),
+                    ShapeFailure::Refused(_) => panic!("an interval end copies under the test bounds"),
+                });
             // One read per `holds` occurrence: the bottom atom and the one
             // operand of each binary level.
             let binary = (0..DEPTH)
@@ -433,9 +473,14 @@ fn a_deep_window_formula_is_shaped_on_a_small_stack() {
             shape.constants(&mut found);
             let timed = (0..DEPTH).filter(|level| level % 7 <= 3).count();
             assert_eq!(found.len(), 2 * timed);
-            assert!(found.iter().all(|end| **end == half(0) || **end == half(2)));
+            assert!(found
+                .iter()
+                .all(|end| **end == half_q(0) || **end == half_q(2)));
             // The ends 0/2 and 2/2 are whole units at scale 1.
-            let source = shape.source(1).expect("every end is a whole unit");
+            let source = shape
+                .source(item(), 1)
+                .expect("exact units")
+                .expect("every end is a whole unit");
             drop(source);
             drop(shape);
         })
@@ -454,9 +499,9 @@ fn a_deep_window_shape_drops_on_a_small_stack() {
         .stack_size(512 * 1024)
         .spawn(|| {
             let bounds = || Bounds {
-                lower: half(0),
+                lower: half_q(0),
                 lower_closed: true,
-                upper: half(2),
+                upper: half_q(2),
                 upper_closed: true,
             };
             let mut shape = WindowShape::Atom(0);
