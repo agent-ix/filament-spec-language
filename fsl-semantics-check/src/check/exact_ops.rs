@@ -9,8 +9,8 @@
 use filament_exact::{
     divide, evaluate_integer_arithmetic, evaluate_rational_arithmetic, order_numbers, Bounds,
     DivisionMember, DivisionProfile, Integer, IntegerArithmetic, IntegerDomain, IntegerInterval,
-    LimitKind, Needed, NodeKey, NumericMembershipFailure, OrderedOperands, OrderingOperator, Outcome,
-    Rational, RationalArithmetic, RationalDomain, Stop, StorageBox, StorageBudget,
+    LimitKind, Needed, NodeKey, NumericMembershipFailure, OrderedOperands, OrderingOperator,
+    Outcome, Rational, RationalArithmetic, RationalDomain, Stop, StorageBox, StorageBudget,
 };
 
 /// The value an outcome completed with, or the stop it stopped with.
@@ -91,7 +91,11 @@ impl<'a> Exact<'a> {
     }
 
     /// The reduced `numerator/denominator`.
-    pub(crate) fn ratio(&self, numerator: &Integer, denominator: &Integer) -> Result<Rational, Stop> {
+    pub(crate) fn ratio(
+        &self,
+        numerator: &Integer,
+        denominator: &Integer,
+    ) -> Result<Rational, Stop> {
         Rational::from_parts(numerator, denominator, self.bounds, self.storage)
     }
 
@@ -147,12 +151,20 @@ impl<'a> Exact<'a> {
     }
 
     /// The larger of `left` and `right`.
-    pub(crate) fn max<'v>(&self, left: &'v Integer, right: &'v Integer) -> Result<&'v Integer, Stop> {
+    pub(crate) fn max<'v>(
+        &self,
+        left: &'v Integer,
+        right: &'v Integer,
+    ) -> Result<&'v Integer, Stop> {
         Ok(if self.less(left, right)? { right } else { left })
     }
 
     /// The smaller of `left` and `right`.
-    pub(crate) fn min<'v>(&self, left: &'v Integer, right: &'v Integer) -> Result<&'v Integer, Stop> {
+    pub(crate) fn min<'v>(
+        &self,
+        left: &'v Integer,
+        right: &'v Integer,
+    ) -> Result<&'v Integer, Stop> {
         Ok(if self.less(right, left)? { right } else { left })
     }
 
@@ -275,7 +287,11 @@ impl Exact<'_> {
     }
 
     /// Whether `interval` holds `value`, under the pass's integer-size limit.
-    pub(crate) fn contains(self, interval: &IntegerInterval, value: &Integer) -> Result<bool, Stop> {
+    pub(crate) fn contains(
+        self,
+        interval: &IntegerInterval,
+        value: &Integer,
+    ) -> Result<bool, Stop> {
         let ceiling = self.bounds.limits().integer_bits;
         interval
             .try_contains_bounded(value, ceiling, self.bounds.cancel())

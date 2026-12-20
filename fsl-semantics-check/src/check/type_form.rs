@@ -604,7 +604,11 @@ fn bound_literal(form: &TypeForm, index: usize) -> Result<IntegerLiteral, TypeFo
     IntegerLiteral::parse(bound_text(form, index)?).ok_or_else(|| malformed(form))
 }
 
-fn bound_integer(form: &TypeForm, index: usize, exact: Exact<'_>) -> Result<Integer, TypeFormError> {
+fn bound_integer(
+    form: &TypeForm,
+    index: usize,
+    exact: Exact<'_>,
+) -> Result<Integer, TypeFormError> {
     bound_literal(form, index)?
         .to_integer(exact.bounds(), exact.storage())
         .map_err(|stop| stopped(form, stop))
@@ -651,7 +655,11 @@ fn only_argument(form: &TypeForm) -> Result<&TypeForm, TypeFormError> {
     }
 }
 
-fn interval(form: &TypeForm, lower: usize, exact: Exact<'_>) -> Result<IntegerInterval, TypeFormError> {
+fn interval(
+    form: &TypeForm,
+    lower: usize,
+    exact: Exact<'_>,
+) -> Result<IntegerInterval, TypeFormError> {
     IntegerInterval::construct(
         bound_integer(form, lower, exact)?,
         bound_integer(form, lower + 1, exact)?,

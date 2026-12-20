@@ -43,8 +43,7 @@ pub(super) use awaits::Selections;
 pub(super) use coverage::{content, profile_uses};
 use filament_checked::construct;
 use filament_checked::model::protocol::{
-    CheckedControlTree, CheckedJoinPolicy, CheckedOutstanding, CheckedOwner,
-    ProtocolNodeId,
+    CheckedControlTree, CheckedJoinPolicy, CheckedOutstanding, CheckedOwner, ProtocolNodeId,
 };
 pub(crate) use graph::{dominates, repeat_body};
 pub(crate) use types::BoundAttempt;

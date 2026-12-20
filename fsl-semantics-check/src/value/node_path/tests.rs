@@ -6,12 +6,12 @@
 use filament_exact::{NodeKey, PathSegment};
 use ix_trace_rs::trace;
 
-use crate::value::identity::NodeTag;
 use crate::check::{
     builtin_boolean_type_key, builtin_integer_type_key, builtin_rational_type_key,
     builtin_string_type_key, builtin_text_type_key, clock_place_node_key, derived_node_key,
     mint_union_member_key,
 };
+use crate::value::identity::NodeTag;
 use crate::value::node_path::*;
 
 fn text(value: &str) -> PathSegment {

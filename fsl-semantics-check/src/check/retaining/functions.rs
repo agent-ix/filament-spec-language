@@ -247,9 +247,10 @@ pub(in crate::check) fn check(
                         .into_iter()
                         .map(|claim| claim.owned_by(&function.name)),
                 );
-                let signature = match signatures.as_slice()[index]
-                    .checked_copy(budget.contract_exec.bounds(), budget.contract_exec.storage())
-                {
+                let signature = match signatures.as_slice()[index].checked_copy(
+                    budget.contract_exec.bounds(),
+                    budget.contract_exec.storage(),
+                ) {
                     Ok(signature) => signature,
                     Err(stop) => {
                         refusals.push(crate::check::stage_exec::stop_refusal(&location, &stop));

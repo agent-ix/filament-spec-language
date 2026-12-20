@@ -95,7 +95,6 @@ pub(crate) struct AtomCondition {
     pub(crate) components: BTreeMap<Location, usize>,
 }
 
-
 /// The checked condition of one `match` conjunct.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ConjunctCondition {

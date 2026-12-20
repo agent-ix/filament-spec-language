@@ -171,15 +171,19 @@ fn check_conditions_into(
     cx: &mut CheckContext<'_, Scope>,
     refused: &mut Vec<SemanticCheckRefusal>,
 ) -> Result<(TypedConditions, u64), SemanticCheckRefusal> {
-    if let Some(query) = input.scope.authoring.as_ref().filter(|query|
-        input.unit.is_none_or(|owner| owner == query.source().reference())
-    ) {
+    if let Some(query) = input.scope.authoring.as_ref().filter(|query| {
+        input
+            .unit
+            .is_none_or(|owner| owner == query.source().reference())
+    }) {
         let mut slot = 0;
         let mut definition = |parameter: &fsl_forms::ParameterForm, site| {
             if query.admit_source_work() {
                 let at = temporal_location(clause, site);
                 query.definition_with(parameter.name.span, || {
-                    crate::check::authoring::Target::Binder(crate::check::authoring::binding_site(&at, slot))
+                    crate::check::authoring::Target::Binder(crate::check::authoring::binding_site(
+                        &at, slot,
+                    ))
                 });
             }
             slot += 1;
@@ -230,7 +234,9 @@ fn check_conditions_into(
     // Then the captures in source order, each over the binders before it.
     let mut visible = vec![checked.over().clone()];
     visible.extend(trigger.clone());
-    for (index, ((name, declared), written)) in checked.captures().iter().zip(&form.captures).enumerate() {
+    for (index, ((name, declared), written)) in
+        checked.captures().iter().zip(&form.captures).enumerate()
+    {
         let location = temporal_location(clause, TemporalSite::CaptureValue(index));
         let typed = type_condition(
             Goal::Declared(declared),

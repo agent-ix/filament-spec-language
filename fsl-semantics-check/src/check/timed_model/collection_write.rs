@@ -18,9 +18,7 @@ use fsl_foundation::Span;
 
 use super::{self_path, Clocks, Located, RecordWrite, ResetCut};
 use crate::check::refusal::TemporalCause;
-use filament_checked::model::timed::{
-    CheckedClockCollectionWrite, CheckedClockWritten,
-};
+use filament_checked::model::timed::{CheckedClockCollectionWrite, CheckedClockWritten};
 
 /// Whether `written` is a function of the pre-state: every collection it
 /// carries from is read in the pre-state.
@@ -119,7 +117,11 @@ impl Writing<'_, '_, '_> {
     ///
     /// `clock-write` at an occurrence that is neither carried nor a record
     /// literal with constant clock components.
-    fn written(&self, id: ExprId, cut: &mut ResetCut) -> Result<CheckedClockWritten, TemporalCause> {
+    fn written(
+        &self,
+        id: ExprId,
+        cut: &mut ResetCut,
+    ) -> Result<CheckedClockWritten, TemporalCause> {
         fold(
             &mut WrittenWalk { writing: self, cut },
             (id, Rc::new(BTreeSet::new())),
@@ -188,10 +190,15 @@ impl<'f> Fold for WrittenWalk<'_, '_, 'f, '_> {
             Some(ExprNode::Name(name))
                 if name.segments.len() == 1 && bound.contains(name.name.as_str()) =>
             {
-                Ok(Entered::Done(CheckedClockWritten::Element(name.name.clone())))
+                Ok(Entered::Done(CheckedClockWritten::Element(
+                    name.name.clone(),
+                )))
             }
             Some(ExprNode::Pre(operand)) => match self.writing.collection(*operand) {
-                Some(field) => Ok(Entered::Done(CheckedClockWritten::Field { field, pre: true })),
+                Some(field) => Ok(Entered::Done(CheckedClockWritten::Field {
+                    field,
+                    pre: true,
+                })),
                 None => Err(refused()),
             },
             Some(ExprNode::Map { .. }) => Err(refused()),
@@ -249,7 +256,10 @@ impl<'f> Fold for WrittenWalk<'_, '_, 'f, '_> {
                 Ok(Entered::Open(WrittenFrame::Map(id)))
             }
             _ => match self.writing.collection(id) {
-                Some(field) => Ok(Entered::Done(CheckedClockWritten::Field { field, pre: false })),
+                Some(field) => Ok(Entered::Done(CheckedClockWritten::Field {
+                    field,
+                    pre: false,
+                })),
                 None => Err(refused()),
             },
         }
@@ -261,7 +271,9 @@ impl<'f> Fold for WrittenWalk<'_, '_, 'f, '_> {
         kids: &mut [CheckedClockWritten],
     ) -> Result<CheckedClockWritten, TemporalCause> {
         let located = self.writing.record.located;
-        let take = |kid: &mut CheckedClockWritten| std::mem::replace(kid, CheckedClockWritten::Element(String::new()));
+        let take = |kid: &mut CheckedClockWritten| {
+            std::mem::replace(kid, CheckedClockWritten::Element(String::new()))
+        };
         Ok(match frame {
             WrittenFrame::Literal(kind) => CheckedClockWritten::Literal {
                 kind,
@@ -277,7 +289,10 @@ impl<'f> Fold for WrittenWalk<'_, '_, 'f, '_> {
             }
             WrittenFrame::Map(id) => {
                 let body = take(&mut kids[1]);
-                if !matches!(body, CheckedClockWritten::Element(_) | CheckedClockWritten::Fresh(_)) {
+                if !matches!(
+                    body,
+                    CheckedClockWritten::Element(_) | CheckedClockWritten::Fresh(_)
+                ) {
                     return Err(TemporalCause::ClockWrite {
                         span: located.span(id),
                     });
@@ -335,10 +350,12 @@ mod tests {
         match written {
             CheckedClockWritten::Field { pre, .. } => *pre,
             CheckedClockWritten::Element(_) | CheckedClockWritten::Fresh(_) => true,
-            CheckedClockWritten::Literal { occurrences, .. } => occurrences.iter().all(of_pre_state_recursive),
-            CheckedClockWritten::Filter(source) | CheckedClockWritten::Flatten(source) | CheckedClockWritten::Convert(source) => {
-                of_pre_state_recursive(source)
+            CheckedClockWritten::Literal { occurrences, .. } => {
+                occurrences.iter().all(of_pre_state_recursive)
             }
+            CheckedClockWritten::Filter(source)
+            | CheckedClockWritten::Flatten(source)
+            | CheckedClockWritten::Convert(source) => of_pre_state_recursive(source),
             CheckedClockWritten::Map { source, body } => {
                 of_pre_state_recursive(source) && of_pre_state_recursive(body)
             }
@@ -515,9 +532,9 @@ mod tests {
                     .map(|element| written_recursive(writing, *element, bound, cut))
                     .collect::<Result<_, _>>()?,
             }),
-            Some(ExprNode::Flatten(operand)) => Ok(CheckedClockWritten::Flatten(Box::new(written_recursive(
-                writing, *operand, bound, cut,
-            )?))),
+            Some(ExprNode::Flatten(operand)) => Ok(CheckedClockWritten::Flatten(Box::new(
+                written_recursive(writing, *operand, bound, cut)?,
+            ))),
             Some(ExprNode::Convert { operand, .. }) => Ok(CheckedClockWritten::Convert(Box::new(
                 written_recursive(writing, *operand, bound, cut)?,
             ))),
@@ -537,7 +554,10 @@ mod tests {
                     return Ok(CheckedClockWritten::Filter(source));
                 }
                 let body = written_recursive(writing, *body, &inner, cut)?;
-                if !matches!(body, CheckedClockWritten::Element(_) | CheckedClockWritten::Fresh(_)) {
+                if !matches!(
+                    body,
+                    CheckedClockWritten::Element(_) | CheckedClockWritten::Fresh(_)
+                ) {
                     return Err(refused());
                 }
                 Ok(CheckedClockWritten::Map {

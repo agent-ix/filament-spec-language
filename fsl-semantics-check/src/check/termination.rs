@@ -6,7 +6,7 @@ use filament_checked::node::NodeKind;
 use ix_trace_rs::implements;
 use std::collections::VecDeque;
 
-use super::facts::{ArgumentShape, CallSite, CallEdgeKind};
+use super::facts::{ArgumentShape, CallEdgeKind, CallSite};
 use super::refusal::{CheckCause, MeasureObligation, SemanticCheckRefusal};
 use filament_checked::node::Slot;
 use filament_checked::CheckedNode;

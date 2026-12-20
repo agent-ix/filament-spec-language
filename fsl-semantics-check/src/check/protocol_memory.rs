@@ -18,9 +18,9 @@ use filament_semantic_value::protocol::AccessOrdering;
 use fsl_forms::{JoinPolicy, ProtocolDeclarationForm};
 use fsl_foundation::Span;
 
-use crate::model::footprint::{FootprintRefusal, SymbolicFootprint, SymbolicLocation};
 use super::protocol_clause::{BoundAttempt, ProtocolDraft};
 use super::refusal::{CheckCause, ProtocolAnchorCause, SemanticCheckRefusal};
+use crate::model::footprint::{FootprintRefusal, SymbolicFootprint, SymbolicLocation};
 use filament_checked::construct;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::model::protocol::{

@@ -109,9 +109,9 @@ pub(in crate::check) fn check_claims(
                 // A kernel stop (cancellation or a value limit) ends the
                 // check of every later claim too.
                 checked.refusals.extend(stops.into_iter().map(into_refusal));
-                checked.refusals.push(stop_refusal(
-                    &Location::root(Origin::Expression),
-                    &stop));
+                checked
+                    .refusals
+                    .push(stop_refusal(&Location::root(Origin::Expression), &stop));
                 break;
             }
         };

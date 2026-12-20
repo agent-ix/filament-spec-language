@@ -704,7 +704,8 @@ pub(crate) fn rational(
     let canonical = |text: &str| {
         fsl_forms::IntegerLiteral::parse(text).filter(|literal| literal.as_str() == text)
     };
-    let (Some(numerator), Some(denominator)) = (canonical(numerator), canonical(denominator)) else {
+    let (Some(numerator), Some(denominator)) = (canonical(numerator), canonical(denominator))
+    else {
         return Ok(None);
     };
     let denominator = denominator.to_integer(exact.bounds(), exact.storage())?;

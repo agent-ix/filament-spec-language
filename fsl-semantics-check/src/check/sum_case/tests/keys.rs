@@ -10,7 +10,7 @@ use filament_semantic_value::checking::CheckMode;
 use ix_trace_rs::trace;
 
 use super::*;
-use crate::check::{SourceCheckedGraph, SemanticNode};
+use crate::check::{SemanticNode, SourceCheckedGraph};
 
 const SHAPE_DECL: &str = "union Shape { Empty, Circle(Integer), Rect(Integer, Integer) }\n";
 

@@ -946,7 +946,10 @@ fn a_refused_protocol_leaves_later_protocols_access_records() {
                 &crate::check::test_support::ZeroRewardEvaluator,
             )
             .unwrap_or_else(|refusals| panic!("{source}: {refusals:?}"));
-        let checked = graph.checked().protocol(name).expect("the checked protocol");
+        let checked = graph
+            .checked()
+            .protocol(name)
+            .expect("the checked protocol");
         let records = checked
             .memory()
             .accesses()

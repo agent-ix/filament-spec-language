@@ -124,7 +124,12 @@ fn requirements_spanned(
         &assembled.temporal_clauses,
         &unit,
     )
-    .map(|(requirements, sites)| (requirements, sites.into_iter().map(|site| site.span).collect()))
+    .map(|(requirements, sites)| {
+        (
+            requirements,
+            sites.into_iter().map(|site| site.span).collect(),
+        )
+    })
 }
 
 /// The protocol refusals the whole check of `declarations` gives, with the

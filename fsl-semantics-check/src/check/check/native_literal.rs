@@ -152,8 +152,8 @@ impl Typer<'_> {
                         // The refusal names the profile length the declared
                         // bounds refused: the literal's retained sequence,
                         // read under the profile's unbounded type.
-                        let unbounded = TextType::new(0, u64::MAX, profile)
-                            .map_err(|_| mismatch(location))?;
+                        let unbounded =
+                            TextType::new(0, u64::MAX, profile).map_err(|_| mismatch(location))?;
                         let retained = admit_text(&payload, &unbounded, bounds, storage);
                         let retained = self.completed(retained, location)?;
                         let retained_length = profile.length(retained.retained());

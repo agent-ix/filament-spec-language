@@ -20,9 +20,7 @@ use crate::check::Edge;
 use std::collections::BTreeMap;
 
 use filament_checked::construct;
-use filament_checked::model::protocol::{
-    CheckedRelationship, ConnectionDirection,
-};
+use filament_checked::model::protocol::{CheckedRelationship, ConnectionDirection};
 use filament_exact::ValueType;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,

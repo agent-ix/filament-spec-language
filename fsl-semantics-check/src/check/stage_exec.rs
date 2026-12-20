@@ -100,10 +100,7 @@ impl StageExec {
 /// An integer-size stop is the checker's `s3.rational_bits` limit; every
 /// other stop (a cancellation, a value limit the checker does not configure,
 /// a storage bound, a semantic stop) is reported as the stop it is.
-pub(crate) fn stop_refusal(
-    location: &ExpressionLocation,
-    stop: &Stop,
-) -> SemanticCheckRefusal {
+pub(crate) fn stop_refusal(location: &ExpressionLocation, stop: &Stop) -> SemanticCheckRefusal {
     let cause = match stop {
         Stop::ValueLimit {
             limit: LimitKind::IntegerBits,
@@ -126,4 +123,3 @@ pub(crate) fn stop_refusal(
         cause: Box::new(cause),
     }
 }
-

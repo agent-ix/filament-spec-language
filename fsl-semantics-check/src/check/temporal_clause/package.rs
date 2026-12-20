@@ -314,7 +314,11 @@ fn package_clause_over(
         first_fairness_span: None,
         fairness_sources: Vec::new(),
         fairness_order,
-        protocol_fairness_spans: form.protocol_fairness.iter().map(|(_, span)| *span).collect(),
+        protocol_fairness_spans: form
+            .protocol_fairness
+            .iter()
+            .map(|(_, span)| *span)
+            .collect(),
         timed: time_binding.is_some(),
         time_binding,
         role_unit: None,

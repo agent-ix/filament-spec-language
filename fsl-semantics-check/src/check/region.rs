@@ -21,11 +21,11 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use fsl_semantics_model::model::domain_package::ParsedOperationClause;
 use fsl_forms::{DeclarationSpans, ExpressionSpans};
 use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion, SourceRegionRef};
 use fsl_foundation::source_map::SourceMap;
 use fsl_foundation::Span;
+use fsl_semantics_model::model::domain_package::ParsedOperationClause;
 use ix_trace_rs::implements;
 
 use super::{CheckCause, PackageDeclarations, SemanticCheckRefusal, SourceCheckedGraph};
@@ -254,7 +254,8 @@ fn imported_region<'a>(
         span_at(ParsedOperationClause::source_spans(clause)?, location)?,
     )?;
     let source_declaration = ParsedOperationClause::source_declaration(clause);
-    let Ok(source) = RawSourceRef::new(&source_declaration.package, &source_declaration.node) else {
+    let Ok(source) = RawSourceRef::new(&source_declaration.package, &source_declaration.node)
+    else {
         return None;
     };
     region(&source, None, span)
@@ -547,7 +548,8 @@ impl DeclarationRegions {
                     span, ..
                 } => at_span(*span),
                 super::abstraction::AbstractionRefusal::ConflictingValueMember {
-                    second_span, ..
+                    second_span,
+                    ..
                 } => at_span(*second_span),
                 super::abstraction::AbstractionRefusal::Guarantee(guarantee) => {
                     match guarantee.span() {
