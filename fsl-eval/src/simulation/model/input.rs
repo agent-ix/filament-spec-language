@@ -136,7 +136,19 @@ pub enum ProtocolNodeReadError {
     Selection(Box<fsl_package_read::BareSelectionFailure>),
     /// A projected expression has no footprint rule.
     #[error(transparent)]
-    Footprint(#[from] FootprintRefusal),
+    Footprint(#[from] FootprintDerivationError),
+}
+
+impl From<FootprintRefusal> for ProtocolNodeReadError {
+    fn from(refusal: FootprintRefusal) -> Self {
+        Self::Footprint(refusal.into())
+    }
+}
+
+impl From<Stop> for ProtocolNodeReadError {
+    fn from(stop: Stop) -> Self {
+        Self::Footprint(FootprintDerivationError::Stopped(stop))
+    }
 }
 
 impl From<fsl_package_read::BareSelectionFailure> for ProtocolNodeReadError {
@@ -1224,12 +1236,14 @@ impl PackageRewards {
         package: &BarePackage<'_>,
         world: fsl_package_read::BareWorld,
         model: &SourceProbabilisticModel,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, PendingPackageForm> {
         let projected = model
             .read_rewards()
             .iter()
             .map(|reward| {
-                crate::value::ProjectedReward::of(package, reward)
+                crate::value::ProjectedReward::of(package, reward, bounds, storage)
                     .map_err(|original| PendingPackageForm::Reward(Box::new(original)))
             })
             .collect::<Result<_, _>>()?;
@@ -1964,7 +1978,13 @@ impl<'p> PackageModelInput<'p> {
             .iter()
             .map(|source| source.checked_ref(budget.bounds(), budget.storage()))
             .collect::<Result<Vec<_>, Stop>>()?;
-        let rewards = PackageRewards::of(package, world.clone(), &source_probabilistic)?;
+        let rewards = PackageRewards::of(
+            package,
+            world.clone(),
+            &source_probabilistic,
+            budget.bounds(),
+            budget.storage(),
+        )?;
         let retain_task_input_refusals = selected_tasks.is_some();
         let all_tasks;
         let selected_tasks = if let Some(selected) = selected_tasks {
@@ -2709,7 +2729,9 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         key: &NodeKey,
         claim: Option<&filament_semantic_value::provenance::OccurrenceKey>,
         count_for: &dyn Fn(&str, &str) -> Option<u64>,
-    ) -> Result<Option<filament_exact::Refusal>, InternalFault>;
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<filament_exact::Refusal>, AdmissionFailure>;
 
     /// Read an aggregate consuming component through the existing expression evaluator.
     /// An absent optional filter is `None`.
@@ -2745,11 +2767,16 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     /// The actual admitted package form of a state-graph occurrence, when
     /// this evaluator owns package forms. Used to authenticate a certificate's
     /// claim against its root and declaration metadata before evaluating it.
+    ///
+    /// # Errors
+    /// The caller's stop while reading the form.
     fn package_state_graph_form(
         &self,
         _claim: &filament_semantic_value::provenance::OccurrenceKey,
-    ) -> Option<fsl_semantics::source::PackageStateGraphForm> {
-        None
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
+    ) -> Result<Option<fsl_semantics::source::PackageStateGraphForm>, Stop> {
+        Ok(None)
     }
     /// FR-940: evaluate one HP-1 tuple at its admitted claim occurrence.
     ///
@@ -3015,10 +3042,15 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         &self,
         clause: &CheckedTemporalClause,
         key: &NodeKey,
-    ) -> (
-        Vec<(EffectiveId, Vec<u8>)>,
-        BTreeSet<super::reference_bindings::ReferenceLiteralKey>,
-    );
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<
+        (
+            Vec<(EffectiveId, Vec<u8>)>,
+            BTreeSet<super::reference_bindings::ReferenceLiteralKey>,
+        ),
+        Stop,
+    >;
 
     /// FR-940: `invocation` against the operation frame `frame`, keyed by
     /// its node, on either route. The package route reads the frame's
@@ -3087,6 +3119,8 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         &self,
         clause: &CheckedHyperClause,
         system: &super::ModelSystem<'_>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<super::ReferenceBindings, super::LettersRefusal>;
 
     /// Literal identities whose bindings must agree across components.
@@ -3099,6 +3133,8 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         &self,
         clause: &CheckedHyperClause,
         package_components: Option<&mut BTreeMap<usize, Vec<usize>>>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Vec<(EffectiveId, Vec<u8>)>, super::LettersRefusal>;
 
     /// Evaluate a hyper atom with the component's admitted reference bindings.
@@ -3141,7 +3177,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         over: Option<ObjectReference>,
         further: Vec<Value>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Evaluation, InternalFault>;
+    ) -> Result<Evaluation, AdmissionFailure>;
 
     /// [`crate::value::evaluate_state_predicate_at_absent_key`].
     ///
@@ -3325,8 +3361,11 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
             fsl_semantics::model::object_environment::ReferenceOrigins,
         >,
         _current: &ObjectEnvironment,
-        _session: filament_eval::SessionLimits,
-        _identity: filament_semantic_value::identity_limits::IdentityLimits,
+        _invocation: (
+            &mut EvalContext<'_>,
+            filament_eval::SessionLimits,
+            filament_semantic_value::identity_limits::IdentityLimits,
+        ),
         _owner: &fsl_foundation::budget::DiagnosticBudget,
     ) -> Result<
         fsl_foundation::diagnostic::DiagnosticEvaluation<
@@ -3387,6 +3426,8 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         &self,
         _repeat: &CheckedNodeId,
         _kind: fsl_package_read::ProtocolProofKind,
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
     ) -> Result<fsl_package_read::BareProtocolProof, fsl_package_read::BareSelectionFailure> {
         Err(fsl_package_read::BareSelectionFailure::Slot(
             fsl_package_read::SlotSelectionFailure::Fault(SOURCE_FORM),
@@ -3401,24 +3442,6 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         _ctx: &mut EvalContext<'_>,
     ) -> Result<ProtocolSlotEvaluation, CallFailure> {
         Err(CallFailure::Fault(SOURCE_FORM))
-    }
-
-    /// Admit a simulated state as this package evaluator's current protocol
-    /// observation, retaining the bare package's admission authority.
-    fn package_protocol_observation(
-        &self,
-        _model: &DomainPackageRef,
-        _packages: &fsl_semantics::model::intake::ModelPackageInput,
-        _limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        _state: &fsl_semantics::model::state::ModelState,
-        _identity: fsl_semantics::model::observation::DocumentRef,
-    ) -> Result<
-        filament_semantic_value::admission::ObservationAdmission<
-            fsl_package_read::evaluation_view::AdmittedProtocolObservation<'static>,
-        >,
-        InternalFault,
-    > {
-        Err(SOURCE_FORM)
     }
 
     /// [`crate::value::evaluate_join_predicate`].
@@ -3478,7 +3501,9 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     fn state_clause_location(
         &self,
         name: &str,
-    ) -> Option<filament_semantic_value::location::ExpressionLocation>;
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<filament_semantic_value::location::ExpressionLocation>, Stop>;
 
     /// The checked protocol `name`.
     fn protocol(&self, name: &str) -> Option<&CheckedProtocol>;
@@ -3501,14 +3526,21 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         _node: &CheckedNodeId,
         _member: &str,
         _index: Option<usize>,
-    ) -> Option<ProtocolSlot> {
-        None
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
+    ) -> Result<Option<ProtocolSlot>, Stop> {
+        Ok(None)
     }
 
     /// FR-390: the exact binder identities read by an admitted package
     /// protocol slot, in its evaluator-defined order.
-    fn package_protocol_slot_binders(&self, _slot: &ProtocolSlot) -> Option<Vec<NodeKey>> {
-        None
+    fn package_protocol_slot_binders(
+        &self,
+        _slot: &ProtocolSlot,
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
+    ) -> Result<Option<Vec<NodeKey>>, Stop> {
+        Ok(None)
     }
 
     /// MA-1 reads of an admitted protocol constraint, retaining its compact
@@ -3522,6 +3554,8 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         _name: &str,
         _slot: &ProtocolSlot,
         _over: Option<&NodeKey>,
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
     ) -> Result<BodyReads, ProtocolNodeReadError> {
         Err(fsl_package_read::BareSelectionFailure::Slot(
             fsl_package_read::SlotSelectionFailure::Fault(PACKAGE_FORM),
@@ -3557,24 +3591,41 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         _model: &StateModel,
         _name: &str,
         _slot: &ProtocolSlot,
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
     ) -> Result<BodyReads, ProtocolNodeReadError> {
-        Err(ProtocolNodeReadError::Footprint(NO_SOURCE_FOOTPRINT))
+        Err(ProtocolNodeReadError::Footprint(NO_SOURCE_FOOTPRINT.into()))
     }
 
     /// FR-531: the exact identity row for one admitted package node.
-    fn package_node_key(&self, _node: &CheckedNodeId) -> Option<NodeKey> {
-        None
+    fn package_node_key(
+        &self,
+        _node: &CheckedNodeId,
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
+    ) -> Result<Option<NodeKey>, Stop> {
+        Ok(None)
     }
 
     /// FR-531: the declaring type and operation selected by a package
     /// protocol attempt's admitted operation anchor.
-    fn package_protocol_operation(&self, _anchor: &CheckedNodeId) -> Option<(EffectiveId, String)> {
-        None
+    fn package_protocol_operation(
+        &self,
+        _anchor: &CheckedNodeId,
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
+    ) -> Result<Option<(EffectiveId, String)>, Stop> {
+        Ok(None)
     }
 
     /// FR-531: the exact object type selected by a package protocol role.
-    fn package_protocol_role_model(&self, _model: &CheckedNodeId) -> Option<EffectiveId> {
-        None
+    fn package_protocol_role_model(
+        &self,
+        _model: &CheckedNodeId,
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
+    ) -> Result<Option<EffectiveId>, Stop> {
+        Ok(None)
     }
 
     /// FR-531: the admitted value type of a package protocol binder.
@@ -3585,6 +3636,8 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     fn package_protocol_parameter_type(
         &self,
         _binder: &CheckedNodeId,
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
     ) -> Result<ValueType, fsl_package_read::BareSelectionFailure> {
         Err(fsl_package_read::BareSelectionFailure::Slot(
             fsl_package_read::SlotSelectionFailure::Fault(PACKAGE_FORM),
@@ -3600,8 +3653,10 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     fn package_protocol_activation_record_type(
         &self,
         binder: &CheckedNodeId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<ValueType, fsl_package_read::BareSelectionFailure> {
-        self.package_protocol_parameter_type(binder)
+        self.package_protocol_parameter_type(binder, bounds, storage)
     }
 
     /// The admitted node keys of the protocol `name`.
@@ -3809,16 +3864,16 @@ impl ModelEvaluator for CheckedPackage {
         key: &NodeKey,
         claim: Option<&filament_semantic_value::provenance::OccurrenceKey>,
         count_for: &dyn Fn(&str, &str) -> Option<u64>,
-    ) -> Result<Option<filament_exact::Refusal>, InternalFault> {
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
+    ) -> Result<Option<filament_exact::Refusal>, AdmissionFailure> {
         let domains = claim
             .filter(|claim| claim.node() == key)
             .and_then(|claim| self.temporal_clause_populations(key, claim.origin()))
             .into_iter()
             .flatten();
-        crate::value::temporal_population_refusal(
-            domains,
-            count_for,
-        )
+        crate::value::temporal_population_refusal(domains, count_for)
+            .map_err(AdmissionFailure::Fault)
     }
 
     #[implements("FR-531-AC-76")]
@@ -4101,10 +4156,15 @@ impl ModelEvaluator for CheckedPackage {
         &self,
         clause: &CheckedTemporalClause,
         key: &NodeKey,
-    ) -> (
-        Vec<(EffectiveId, Vec<u8>)>,
-        BTreeSet<super::reference_bindings::ReferenceLiteralKey>,
-    ) {
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
+    ) -> Result<
+        (
+            Vec<(EffectiveId, Vec<u8>)>,
+            BTreeSet<super::reference_bindings::ReferenceLiteralKey>,
+        ),
+        Stop,
+    > {
         let mut literals = BTreeSet::new();
         if let Some(node) = self
             .checked()
@@ -4138,13 +4198,13 @@ impl ModelEvaluator for CheckedPackage {
                 );
             }
         }
-        (
+        Ok((
             literals
                 .into_iter()
                 .map(|literal| (literal.object_type, literal.identity))
                 .collect(),
             BTreeSet::new(),
-        )
+        ))
     }
 
     fn evaluate_frame(
@@ -4200,6 +4260,8 @@ impl ModelEvaluator for CheckedPackage {
         &self,
         clause: &CheckedHyperClause,
         system: &super::ModelSystem<'_>,
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
     ) -> Result<super::ReferenceBindings, super::LettersRefusal> {
         super::ReferenceBindings::with_hyper_clause(
             &system.reference_bindings,
@@ -4218,6 +4280,8 @@ impl ModelEvaluator for CheckedPackage {
         &self,
         clause: &CheckedHyperClause,
         _package_components: Option<&mut BTreeMap<usize, Vec<usize>>>,
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
     ) -> Result<Vec<(EffectiveId, Vec<u8>)>, super::LettersRefusal> {
         Ok(
             super::hyper_letters::reference_literals(self.checked(), clause)
@@ -4262,8 +4326,9 @@ impl ModelEvaluator for CheckedPackage {
         over: Option<ObjectReference>,
         further: Vec<Value>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Evaluation, InternalFault> {
+    ) -> Result<Evaluation, AdmissionFailure> {
         crate::value::evaluate_state_predicate_with(self, predicate, current, over, further, ctx)
+            .map_err(AdmissionFailure::Fault)
     }
 
     fn evaluate_state_predicate_at_absent_key(
@@ -4296,6 +4361,8 @@ impl ModelEvaluator for CheckedPackage {
             model,
             &(String::new(), ValueType::Boolean),
             body.body(),
+            bounds,
+            storage,
         )?;
         Ok(BodyReads {
             reads,
@@ -4427,8 +4494,11 @@ impl ModelEvaluator for CheckedPackage {
             fsl_semantics::model::object_environment::ReferenceOrigins,
         >,
         current: &ObjectEnvironment,
-        session: filament_eval::SessionLimits,
-        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        (ctx, session, identity): (
+            &mut EvalContext<'_>,
+            filament_eval::SessionLimits,
+            filament_semantic_value::identity_limits::IdentityLimits,
+        ),
         owner: &fsl_foundation::budget::DiagnosticBudget,
     ) -> Result<
         fsl_foundation::diagnostic::DiagnosticEvaluation<
@@ -4437,7 +4507,7 @@ impl ModelEvaluator for CheckedPackage {
         InternalFault,
     > {
         crate::value::evaluate_protocol_slot_diagnostic(
-            self, body, frame, current, session, identity, owner,
+            self, body, frame, current, ctx, session, identity, owner,
         )
     }
 
@@ -4515,10 +4585,13 @@ impl ModelEvaluator for CheckedPackage {
     fn state_clause_location(
         &self,
         name: &str,
-    ) -> Option<filament_semantic_value::location::ExpressionLocation> {
-        self.checked()
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<filament_semantic_value::location::ExpressionLocation>, Stop> {
+        Ok(self
+            .checked()
             .state_clause(name)
-            .map(|clause| clause.body().root().location().clone())
+            .map(|clause| clause.body().root().location().clone()))
     }
 
     fn protocol(&self, name: &str) -> Option<&CheckedProtocol> {
@@ -4691,6 +4764,30 @@ impl ModelEvaluator for CheckedPackage {
     }
 }
 
+/// A package read's refusal as a footprint refusal at `what`; a stop stays a stop.
+fn selection_footprint(
+    failure: fsl_package_read::BareSelectionFailure,
+    what: &'static str,
+) -> FootprintDerivationError {
+    match failure {
+        fsl_package_read::BareSelectionFailure::Slot(
+            fsl_package_read::SlotSelectionFailure::Stopped(stop),
+        ) => FootprintDerivationError::Stopped(stop),
+        _ => FootprintRefusal::Unresolved { what }.into(),
+    }
+}
+
+/// A projection that read, `None` for one that refused; a stop is returned.
+fn selected<T>(read: Result<T, fsl_package_read::BareSelectionFailure>) -> Result<Option<T>, Stop> {
+    match read {
+        Ok(term) => Ok(Some(term)),
+        Err(fsl_package_read::BareSelectionFailure::Slot(
+            fsl_package_read::SlotSelectionFailure::Stopped(stop),
+        )) => Err(stop),
+        Err(_) => Ok(None),
+    }
+}
+
 /// The refusal a package-route derivation raises on the source route, whose
 /// input holds checked bodies and no package nodes.
 const SOURCE_ROUTE_FOOTPRINT: FootprintRefusal = FootprintRefusal::Unresolved {
@@ -4713,6 +4810,8 @@ fn package_hyper_literal_restrictions(
     package: &BarePackage<'_>,
     clause: &CheckedHyperClause,
     mut package_components: Option<&mut BTreeMap<usize, Vec<usize>>>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<HyperLiteralRestrictions, super::LettersRefusal> {
     let claim = clause
         .occurrence()
@@ -4728,7 +4827,7 @@ fn package_hyper_literal_restrictions(
             continue;
         }
         let term = package
-            .project_hyper_holds(&claim, index)
+            .project_hyper_holds(&claim, index, bounds, storage)
             .map_err(super::LettersRefusal::PackageHyperReferenceProjection)?;
         if let Some(components) = package_components.as_deref_mut() {
             let reads: BTreeSet<_> = term.component_reads().values().copied().collect();
@@ -4785,11 +4884,19 @@ impl ModelEvaluator for BarePackage<'_> {
         key: &NodeKey,
         claim: Option<&filament_semantic_value::provenance::OccurrenceKey>,
         count_for: &dyn Fn(&str, &str) -> Option<u64>,
-    ) -> Result<Option<filament_exact::Refusal>, InternalFault> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<filament_exact::Refusal>, AdmissionFailure> {
         use filament_contract_model::{CheckedOccurrence, CheckedOccurrenceRole};
-        let declaration = self.temporal_clause_node(key).map_err(|_| {
-            InternalFault::new("temporal.population", "clause-has-an-admitted-node")
-        })?;
+        let declaration = self
+            .temporal_clause_node(key, bounds, storage)
+            .map_err(|refusal| match refusal {
+                fsl_package_read::BareClauseRefusal::Stopped(stop) => AdmissionFailure::Stopped(stop),
+                _ => AdmissionFailure::Fault(InternalFault::new(
+                    "temporal.population",
+                    "clause-has-an-admitted-node",
+                )),
+            })?;
         let Some(row) = self.package().temporal_clause_names().into_iter().flatten().find(|row| {
             &row.declaration == declaration && row.name.as_ref() == clause.name()
                 && claim.is_none_or(|claim| {
@@ -4801,13 +4908,17 @@ impl ModelEvaluator for BarePackage<'_> {
             return Ok(None);
         };
         let occurrence = CheckedOccurrence { role: CheckedOccurrenceRole::Claim, ordinal: row.occurrence };
-        let bounds = self.package().clause_population_bounds(declaration, &occurrence).ok_or_else(|| {
-            InternalFault::new("temporal.population", "clause-has-an-admitted-bound-inventory")
+        let inventory = self.package().clause_population_bounds(declaration, &occurrence).ok_or_else(|| {
+            AdmissionFailure::Fault(InternalFault::new(
+                "temporal.population",
+                "clause-has-an-admitted-bound-inventory",
+            ))
         })?;
         crate::value::temporal_population_refusal(
-            bounds.map(|bound| (bound.model, bound.population, bound.maximum)),
+            inventory.map(|bound| (bound.model, bound.population, bound.maximum)),
             count_for,
         )
+        .map_err(AdmissionFailure::Fault)
     }
 
     #[implements("FR-531-AC-76")]
@@ -4839,8 +4950,14 @@ impl ModelEvaluator for BarePackage<'_> {
     fn package_state_graph_form(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-    ) -> Option<fsl_semantics::source::PackageStateGraphForm> {
-        self.state_graph_claim_form(claim).ok()
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<fsl_semantics::source::PackageStateGraphForm>, Stop> {
+        match self.state_graph_claim_form(claim, bounds, storage) {
+            Ok(form) => Ok(Some(form)),
+            Err(fsl_package_read::BareClauseRefusal::Stopped(stop)) => Err(stop),
+            Err(_) => Ok(None),
+        }
     }
 
     fn evaluate_model_relation(
@@ -4850,22 +4967,6 @@ impl ModelEvaluator for BarePackage<'_> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<crate::value::ModelRelationEvaluation, InternalFault> {
         crate::value::evaluate_model_relation_tuple(self, relation, tuple, ctx)
-    }
-
-    fn package_protocol_observation(
-        &self,
-        model: &DomainPackageRef,
-        packages: &fsl_semantics::model::intake::ModelPackageInput,
-        limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        state: &fsl_semantics::model::state::ModelState,
-        identity: fsl_semantics::model::observation::DocumentRef,
-    ) -> Result<
-        filament_semantic_value::admission::ObservationAdmission<
-            fsl_package_read::evaluation_view::AdmittedProtocolObservation<'static>,
-        >,
-        InternalFault,
-    > {
-        Ok(self.admit_protocol_state(model, packages, limits, state, identity))
     }
 
     #[implements("FR-940-AC-39", "FR-940-AC-78")]
@@ -5108,10 +5209,15 @@ impl ModelEvaluator for BarePackage<'_> {
         &self,
         clause: &CheckedTemporalClause,
         key: &NodeKey,
-    ) -> (
-        Vec<(EffectiveId, Vec<u8>)>,
-        BTreeSet<super::reference_bindings::ReferenceLiteralKey>,
-    ) {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<
+        (
+            Vec<(EffectiveId, Vec<u8>)>,
+            BTreeSet<super::reference_bindings::ReferenceLiteralKey>,
+        ),
+        Stop,
+    > {
         let mut literals = BTreeSet::new();
         let mut collect = |term: &fsl_package_read::BareClauseTerm| {
             collect_bare_temporal_literals(term, &mut literals);
@@ -5121,22 +5227,22 @@ impl ModelEvaluator for BarePackage<'_> {
                 formula,
                 filament_checked::model::temporal::FormulaNode::Holds
             ) {
-                if let Ok(term) = self.project_holds(key, index) {
+                if let Some(term) = selected(self.project_holds(key, index, bounds, storage))? {
                     collect(&term);
                 }
             }
         }
-        if let Ok(Some(term)) = self.project_guard(key) {
+        if let Some(Some(term)) = selected(self.project_guard(key, bounds, storage))? {
             collect(&term);
         }
         for index in 0..clause.captures().len() {
-            if let Ok(term) = self.project_capture(key, index) {
+            if let Some(term) = selected(self.project_capture(key, index, bounds, storage))? {
                 collect(&term);
             }
         }
         // Temporal clause terms have no component selector; unlike hyper
         // atoms, none of these roots is barred by the package projection.
-        (literals.into_iter().collect(), BTreeSet::new())
+        Ok((literals.into_iter().collect(), BTreeSet::new()))
     }
 
     fn evaluate_frame(
@@ -5144,9 +5250,9 @@ impl ModelEvaluator for BarePackage<'_> {
         frame: &NodeKey,
         invocation: &fsl_semantics::model::observation::AdmittedInvocation<'_>,
         operations: &OperationTable,
-        _ctx: &mut EvalContext<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<crate::value::FrameEvaluation, CallFailure> {
-        crate::bare::evaluate_frame(self, operations, frame, invocation)
+        crate::bare::evaluate_frame(self, operations, frame, invocation, ctx)
     }
 
     fn evaluate_collection_write(
@@ -5192,8 +5298,10 @@ impl ModelEvaluator for BarePackage<'_> {
         &self,
         clause: &CheckedHyperClause,
         system: &super::ModelSystem<'_>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<super::ReferenceBindings, super::LettersRefusal> {
-        let (mut literals, mut barred) = package_hyper_literal_restrictions(self, clause, None)?;
+        let (mut literals, mut barred) = package_hyper_literal_restrictions(self, clause, None, bounds, storage)?;
         literals.retain(|(object_type, _)| system.model.type_key(object_type.clone()).is_some());
         barred.retain(|literal| system.model.type_key(literal.object_type.clone()).is_some());
         super::ReferenceBindings::with_literals(
@@ -5216,8 +5324,10 @@ impl ModelEvaluator for BarePackage<'_> {
         &self,
         clause: &CheckedHyperClause,
         package_components: Option<&mut BTreeMap<usize, Vec<usize>>>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Vec<(EffectiveId, Vec<u8>)>, super::LettersRefusal> {
-        package_hyper_literal_restrictions(self, clause, package_components)
+        package_hyper_literal_restrictions(self, clause, package_components, bounds, storage)
             .map(|(literals, _)| literals)
     }
 
@@ -5258,23 +5368,35 @@ impl ModelEvaluator for BarePackage<'_> {
         over: Option<ObjectReference>,
         further: Vec<Value>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Evaluation, InternalFault> {
+    ) -> Result<Evaluation, AdmissionFailure> {
+        let fault = |invariant| AdmissionFailure::Fault(InternalFault::new("FR-940", invariant));
         let expression = predicate
             .package_expression()
-            .ok_or_else(|| InternalFault::new("FR-940", "package-timed-predicate-is-present"))?;
+            .ok_or_else(|| fault("package-timed-predicate-is-present"))?;
         let projected = self
-            .project_timed_predicate(expression)
-            .map_err(|_| InternalFault::new("FR-940", "timed-predicate-projection-is-admitted"))?;
+            .project_timed_predicate(expression, ctx.bounds(), ctx.builder())
+            .map_err(|refusal| match refusal {
+                fsl_package_read::BareSelectionFailure::Slot(
+                    fsl_package_read::SlotSelectionFailure::Stopped(stop),
+                ) => AdmissionFailure::Stopped(stop),
+                _ => fault("timed-predicate-projection-is-admitted"),
+            })?;
         let world = self
-            .world()
-            .map_err(|_| InternalFault::new("FR-940", "timed-predicate-world-is-admitted"))?;
-        if projected.projection().has_unrepresented_types(types) {
-            return Err(InternalFault::new(
-                "FR-940",
-                "timed-predicate-types-have-runtime-representations",
-            ));
+            .world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| match failure {
+                fsl_package_read::BareSelectionFailure::Slot(
+                    fsl_package_read::SlotSelectionFailure::Stopped(stop),
+                ) => AdmissionFailure::Stopped(stop),
+                _ => fault("timed-predicate-world-is-admitted"),
+            })?;
+        if projected
+            .projection()
+            .has_unrepresented_types(types, ctx.bounds(), ctx.builder())?
+        {
+            return Err(fault("timed-predicate-types-have-runtime-representations"));
         }
-        let mut bindings = vec![None; projected.projection().frame_slots()];
+        let mut bindings = Vec::new();
+        bindings.resize_with(projected.projection().frame_slots(), || None);
         let values = over
             .filter(|_| projected.parameters().len() == further.len() + 1)
             .map(Value::Reference)
@@ -5282,26 +5404,18 @@ impl ModelEvaluator for BarePackage<'_> {
             .chain(further)
             .collect::<Vec<_>>();
         if values.len() != projected.parameters().len() {
-            return Err(InternalFault::new(
-                "FR-940",
-                "timed-predicate-binding-count-matches-package-slots",
-            ));
+            return Err(fault("timed-predicate-binding-count-matches-package-slots"));
         }
         for ((_, slot), value) in projected.parameters().iter().zip(values) {
             let Some(target) = bindings.get_mut(*slot) else {
-                return Err(InternalFault::new(
-                    "FR-940",
-                    "timed-predicate-binder-slot-is-in-projection",
-                ));
+                return Err(fault("timed-predicate-binder-slot-is-in-projection"));
             };
             *target = Some(value);
         }
         let bindings = bindings
             .into_iter()
             .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| {
-                InternalFault::new("FR-940", "timed-predicate-projection-has-contiguous-slots")
-            })?;
+            .ok_or_else(|| fault("timed-predicate-projection-has-contiguous-slots"))?;
         crate::value::evaluate_bare_refinement_row_with_types(
             &world,
             types,
@@ -5310,6 +5424,7 @@ impl ModelEvaluator for BarePackage<'_> {
             bindings,
             ctx,
         )
+        .map_err(AdmissionFailure::Fault)
     }
 
     fn evaluate_state_predicate_at_absent_key(
@@ -5331,20 +5446,25 @@ impl ModelEvaluator for BarePackage<'_> {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<BodyReads, FootprintDerivationError> {
-        let unresolved = || FootprintRefusal::Unresolved {
-            what: "state-graph predicate",
-        };
+        let unresolved = |failure| selection_footprint(failure, "state-graph predicate");
         let predicate = self
-            .project_state_graph_predicate(claim, role)
-            .map_err(|_| unresolved())?;
-        let world = self.world().map_err(|_| unresolved())?;
+            .project_state_graph_predicate(claim, role, bounds, storage)
+            .map_err(unresolved)?;
+        let world = self.world(bounds, storage).map_err(unresolved)?;
         let over = predicate
             .parameters()
             .first()
             .map(|(_, slot)| *slot)
             .into_iter()
             .collect::<Vec<_>>();
-        crate::value::package_term_reads(predicate.projection(), world.types(), model, &over)
+        crate::value::package_term_reads(
+            predicate.projection(),
+            world.types(),
+            model,
+            &over,
+            bounds,
+            storage,
+        )
     }
 
     #[implements("FR-940-AC-39")]
@@ -5486,13 +5606,22 @@ impl ModelEvaluator for BarePackage<'_> {
         &self,
         repeat: &CheckedNodeId,
         kind: fsl_package_read::ProtocolProofKind,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<fsl_package_read::BareProtocolProof, fsl_package_read::BareSelectionFailure> {
-        let key = self.node_key(repeat).ok_or_else(|| {
-            fsl_package_read::BareSelectionFailure::Slot(
-                fsl_package_read::SlotSelectionFailure::Fault(PACKAGE_FORM),
-            )
-        })?;
-        self.select_protocol_proof(&key, kind)
+        let key = self
+            .node_key(repeat, bounds, storage)
+            .map_err(|stop| {
+                fsl_package_read::BareSelectionFailure::Slot(
+                    fsl_package_read::SlotSelectionFailure::Stopped(stop),
+                )
+            })?
+            .ok_or_else(|| {
+                fsl_package_read::BareSelectionFailure::Slot(
+                    fsl_package_read::SlotSelectionFailure::Fault(PACKAGE_FORM),
+                )
+            })?;
+        self.select_protocol_proof(&key, kind, bounds, storage)
     }
 
     #[implements("FR-1048-AC-4")]
@@ -5531,17 +5660,28 @@ impl ModelEvaluator for BarePackage<'_> {
     fn state_clause_location(
         &self,
         name: &str,
-    ) -> Option<filament_semantic_value::location::ExpressionLocation> {
-        let declaration = self
-            .state_clause_declarations()
-            .ok()?
-            .into_iter()
-            .find(|declaration| declaration.name == name)?;
-        let clause = self
-            .project_state_clause(&declaration.identity, &declaration.name)
-            .ok()?;
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<filament_semantic_value::location::ExpressionLocation>, Stop> {
+        let Some(declarations) = selected(self.state_clause_declarations(bounds, storage))? else {
+            return Ok(None);
+        };
+        let Some(declaration) =
+            declarations.into_iter().find(|declaration| declaration.name == name)
+        else {
+            return Ok(None);
+        };
+        let Some(clause) = selected(self.project_state_clause(
+            &declaration.identity,
+            &declaration.name,
+            bounds,
+            storage,
+        ))?
+        else {
+            return Ok(None);
+        };
         let projection = clause.projection();
-        projection.location(projection.root()).cloned()
+        Ok(projection.location(projection.root()).cloned())
     }
 
     fn protocol(&self, _name: &str) -> Option<&CheckedProtocol> {
@@ -5562,29 +5702,44 @@ impl ModelEvaluator for BarePackage<'_> {
         node: &CheckedNodeId,
         member: &str,
         index: Option<usize>,
-    ) -> Option<ProtocolSlot> {
-        Some(ProtocolSlot {
-            node: self.node_key(node)?,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<ProtocolSlot>, Stop> {
+        let Some(node) = self.node_key(node, bounds, storage)? else {
+            return Ok(None);
+        };
+        Ok(Some(ProtocolSlot {
+            node,
             member: member.to_owned(),
             index,
-        })
+        }))
     }
 
-    fn package_protocol_slot_binders(&self, slot: &ProtocolSlot) -> Option<Vec<NodeKey>> {
-        let selected = self
-            .select_protocol_slot(&fsl_package_read::ProtocolSlotDescriptor::new(
+    fn package_protocol_slot_binders(
+        &self,
+        slot: &ProtocolSlot,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Vec<NodeKey>>, Stop> {
+        let Some(chosen) = selected(self.select_protocol_slot(
+            &fsl_package_read::ProtocolSlotDescriptor::new(
                 slot.node.clone(),
                 slot.member.clone(),
                 slot.index,
-            ))
-            .ok()?;
-        Some(
-            selected
+            ),
+            bounds,
+            storage,
+        ))?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(
+            chosen
                 .sources()
                 .iter()
                 .map(|source| source.binder().to_owned())
                 .collect(),
-        )
+        ))
     }
 
     #[implements("FR-1048-AC-5")]
@@ -5594,26 +5749,36 @@ impl ModelEvaluator for BarePackage<'_> {
         name: &str,
         slot: &ProtocolSlot,
         over: Option<&NodeKey>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<BodyReads, ProtocolNodeReadError> {
-        let selected =
-            self.select_protocol_slot(&fsl_package_read::ProtocolSlotDescriptor::new(
+        let selected = self.select_protocol_slot(
+            &fsl_package_read::ProtocolSlotDescriptor::new(
                 slot.node.clone(),
                 slot.member.clone(),
                 slot.index,
-            ))?;
-        let projection = self.project_protocol_slot(&selected)?;
+            ),
+            bounds,
+            storage,
+        )?;
+        let projection = self.project_protocol_slot(&selected, bounds, storage)?;
         let parameters = selected
             .sources()
             .iter()
-            .map(|source| (source.name().to_owned(), source.value_type().clone()))
-            .collect::<Vec<_>>();
+            .map(|source| {
+                Ok((
+                    source.name().to_owned(),
+                    source.value_type().checked_copy(bounds, storage)?,
+                ))
+            })
+            .collect::<Result<Vec<_>, Stop>>()?;
         let receivers = selected
             .sources()
             .iter()
             .filter(|source| Some(source.binder()) == over)
             .map(fsl_package_read::BareSource::index)
             .collect::<Vec<_>>();
-        let world = self.world()?;
+        let world = self.world(bounds, storage)?;
         crate::value::package_node_reads(
             &projection,
             world.types(),
@@ -5621,6 +5786,8 @@ impl ModelEvaluator for BarePackage<'_> {
             name,
             &parameters,
             &receivers,
+            bounds,
+            storage,
         )
         .map_err(ProtocolNodeReadError::Footprint)
     }
@@ -5696,51 +5863,87 @@ impl ModelEvaluator for BarePackage<'_> {
         model: &StateModel,
         name: &str,
         slot: &ProtocolSlot,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<BodyReads, ProtocolNodeReadError> {
-        let selected =
-            self.select_protocol_slot(&fsl_package_read::ProtocolSlotDescriptor::new(
+        let selected = self.select_protocol_slot(
+            &fsl_package_read::ProtocolSlotDescriptor::new(
                 slot.node.clone(),
                 slot.member.clone(),
                 slot.index,
-            ))?;
-        let projection = self.project_protocol_slot(&selected)?;
+            ),
+            bounds,
+            storage,
+        )?;
+        let projection = self.project_protocol_slot(&selected, bounds, storage)?;
         let parameters = selected
             .sources()
             .iter()
-            .map(|source| (source.name().to_owned(), source.value_type().clone()))
-            .collect::<Vec<_>>();
-        let world = self.world()?;
-        crate::value::package_slot_reads(&projection, world.types(), model, name, &parameters)
+            .map(|source| {
+                Ok((
+                    source.name().to_owned(),
+                    source.value_type().checked_copy(bounds, storage)?,
+                ))
+            })
+            .collect::<Result<Vec<_>, Stop>>()?;
+        let world = self.world(bounds, storage)?;
+        crate::value::package_slot_reads(
+            &projection,
+            world.types(),
+            model,
+            name,
+            &parameters,
+            bounds,
+            storage,
+        )
             .map_err(ProtocolNodeReadError::Footprint)
     }
 
-    fn package_node_key(&self, node: &CheckedNodeId) -> Option<NodeKey> {
-        self.node_key(node)
+    fn package_node_key(
+        &self,
+        node: &CheckedNodeId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<NodeKey>, Stop> {
+        self.node_key(node, bounds, storage)
     }
 
-    fn package_protocol_operation(&self, anchor: &CheckedNodeId) -> Option<(EffectiveId, String)> {
-        self.protocol_operation(anchor)
-            .ok()
-            .map(|operation| (operation.declaring, operation.operation))
+    fn package_protocol_operation(
+        &self,
+        anchor: &CheckedNodeId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<(EffectiveId, String)>, Stop> {
+        Ok(selected(self.protocol_operation(anchor, bounds, storage))?
+            .map(|operation| (operation.declaring, operation.operation)))
     }
 
-    fn package_protocol_role_model(&self, model: &CheckedNodeId) -> Option<EffectiveId> {
-        self.protocol_role_model(model).ok()
+    fn package_protocol_role_model(
+        &self,
+        model: &CheckedNodeId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<EffectiveId>, Stop> {
+        selected(self.protocol_role_model(model, bounds, storage))
     }
 
     fn package_protocol_parameter_type(
         &self,
         binder: &CheckedNodeId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<ValueType, fsl_package_read::BareSelectionFailure> {
-        self.protocol_parameter_type(binder)
+        self.protocol_parameter_type(binder, bounds, storage)
     }
 
     #[implements("FR-1048-AC-5")]
     fn package_protocol_activation_record_type(
         &self,
         binder: &CheckedNodeId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<ValueType, fsl_package_read::BareSelectionFailure> {
-        self.protocol_activation_record_type(binder)
+        self.protocol_activation_record_type(binder, bounds, storage)
     }
 
     fn protocol_node_keys(&self, _name: &str) -> Option<&CheckedProtocolNodeKeys> {
@@ -5822,6 +6025,8 @@ impl ModelEvaluator for BarePackage<'_> {
             arguments,
             &ReferenceLiterals::new(),
             &|_| true,
+            bounds,
+            storage,
         )
     }
 
@@ -5832,18 +6037,18 @@ impl ModelEvaluator for BarePackage<'_> {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Option<Result<BodyReads, FootprintDerivationError>> {
-        let declarations = match self.state_clause_declarations() {
+        let declarations = match self.state_clause_declarations(bounds, storage) {
             Ok(declarations) => declarations,
             Err(failure) => return Some(Err(selection_refusal(name, failure))),
         };
         let declaration = declarations
             .into_iter()
             .find(|declaration| declaration.name == name)?;
-        Some(projected_clause(self, declaration).and_then(|clause| {
+        Some(projected_clause(self, declaration, bounds, storage).and_then(|clause| {
             let world = self
-                .world()
-                .map_err(|_| unresolved_package("package world"))?;
-            crate::value::package_constraint_reads(world.types(), model, &clause)
+                .world(bounds, storage)
+                .map_err(|failure| selection_footprint(failure, "package world"))?;
+            crate::value::package_constraint_reads(world.types(), model, &clause, bounds, storage)
         }))
     }
 
@@ -5888,13 +6093,20 @@ impl ModelEvaluator for BarePackage<'_> {
         storage: &StorageBudget,
     ) -> Result<BodyReads, FootprintDerivationError> {
         let term = self
-            .project_capture(clause, index)
+            .project_capture(clause, index, bounds, storage)
             .map_err(|failure| selection_refusal("capture", failure))?;
         let world = self
-            .world()
-            .map_err(|_| unresolved_package("package world"))?;
+            .world(bounds, storage)
+            .map_err(|failure| selection_footprint(failure, "package world"))?;
         let receivers = receiver_slots(term.binders(), |_| true);
-        crate::value::package_guard_reads(term.projection(), world.types(), model, &receivers)
+        crate::value::package_guard_reads(
+            term.projection(),
+            world.types(),
+            model,
+            &receivers,
+            bounds,
+            storage,
+        )
     }
 
     #[implements("FR-337-AC-12")]
@@ -5911,7 +6123,7 @@ impl ModelEvaluator for BarePackage<'_> {
                 continue;
             }
             let term = self
-                .project_holds(key, position)
+                .project_holds(key, position, bounds, storage)
                 .map_err(|failure| selection_refusal("holds", failure))?;
             for (_, binder) in term.binders() {
                 if let ClauseBinder::Capture(index) = binder {
@@ -5931,13 +6143,20 @@ impl ModelEvaluator for BarePackage<'_> {
         storage: &StorageBudget,
     ) -> Result<BodyReads, FootprintDerivationError> {
         let term = self
-            .project_holds(clause, position)
+            .project_holds(clause, position, bounds, storage)
             .map_err(|failure| selection_refusal("holds", failure))?;
         let world = self
-            .world()
-            .map_err(|_| unresolved_package("package world"))?;
+            .world(bounds, storage)
+            .map_err(|failure| selection_footprint(failure, "package world"))?;
         let over = receiver_slots(term.binders(), |binder| binder == ClauseBinder::Over);
-        crate::value::package_term_reads(term.projection(), world.types(), model, &over)
+        crate::value::package_term_reads(
+            term.projection(),
+            world.types(),
+            model,
+            &over,
+            bounds,
+            storage,
+        )
     }
 
     fn activation_guard_reads(
@@ -5948,18 +6167,25 @@ impl ModelEvaluator for BarePackage<'_> {
         storage: &StorageBudget,
     ) -> Result<Option<BodyReads>, FootprintDerivationError> {
         let Some(term) = self
-            .project_guard(clause)
+            .project_guard(clause, bounds, storage)
             .map_err(|failure| selection_refusal("guard", failure))?
         else {
             return Ok(None);
         };
         let world = self
-            .world()
-            .map_err(|_| unresolved_package("package world"))?;
+            .world(bounds, storage)
+            .map_err(|failure| selection_footprint(failure, "package world"))?;
         let receivers = receiver_slots(term.binders(), |binder| {
             matches!(binder, ClauseBinder::Over | ClauseBinder::Trigger)
         });
-        crate::value::package_guard_reads(term.projection(), world.types(), model, &receivers)
+        crate::value::package_guard_reads(
+            term.projection(),
+            world.types(),
+            model,
+            &receivers,
+            bounds,
+            storage,
+        )
             .map(Some)
     }
 
@@ -6031,19 +6257,23 @@ fn unresolved_package(what: &'static str) -> FootprintRefusal {
 
 /// The refusal of a package node that does not project: a form with no
 /// footprint rule is unsupported as the source route reports it; any other
-/// selection failure leaves the node unresolved.
+/// selection failure leaves the node unresolved. A stop stays a stop.
 fn selection_refusal(
     clause: &str,
     failure: fsl_package_read::BareSelectionFailure,
-) -> FootprintRefusal {
+) -> FootprintDerivationError {
     match failure {
+        fsl_package_read::BareSelectionFailure::Slot(
+            fsl_package_read::SlotSelectionFailure::Stopped(stop),
+        ) => FootprintDerivationError::Stopped(stop),
         fsl_package_read::BareSelectionFailure::Unsupported(_) => {
             FootprintRefusal::UnsupportedForm {
                 clause: clause.to_owned(),
                 form: "package expression form",
             }
+            .into()
         }
-        _ => unresolved_package("package node"),
+        _ => unresolved_package("package node").into(),
     }
 }
 
@@ -6051,9 +6281,11 @@ fn selection_refusal(
 fn projected_clause(
     package: &BarePackage<'_>,
     declaration: fsl_package_read::BareStateClauseDeclaration,
-) -> Result<crate::value::ProjectedClause, FootprintRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<crate::value::ProjectedClause, FootprintDerivationError> {
     let clause = package
-        .project_state_clause(&declaration.identity, &declaration.name)
+        .project_state_clause(&declaration.identity, &declaration.name, bounds, storage)
         .map_err(|failure| selection_refusal(&declaration.name, failure))?;
     Ok(crate::value::ProjectedClause {
         declaration,
@@ -6077,20 +6309,22 @@ fn package_footprint(
     arguments: &[(String, EffectiveId)],
     reference_literals: &ReferenceLiterals,
     select: &dyn Fn(NodeKey) -> bool,
-) -> Result<SymbolicFootprint, FootprintRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<SymbolicFootprint, FootprintDerivationError> {
     let world = package
-        .world()
-        .map_err(|_| unresolved_package("package world"))?;
+        .world(bounds, storage)
+        .map_err(|failure| selection_footprint(failure, "package world"))?;
     let mut clauses = Vec::new();
     for declaration in package
-        .state_clause_declarations()
-        .map_err(|_| unresolved_package("state clause declarations"))?
+        .state_clause_declarations(bounds, storage)
+        .map_err(|failure| selection_footprint(failure, "state clause declarations"))?
     {
         let anchored = declaration.operation.as_ref().is_some_and(|owner| {
             owner.declaring == declaring && owner.operation == operation.name()
         });
         if anchored && select(declaration.identity.clone()) {
-            clauses.push(projected_clause(package, declaration)?);
+            clauses.push(projected_clause(package, declaration, bounds, storage)?);
         }
     }
     crate::value::package_operation_footprint(
@@ -6105,6 +6339,8 @@ fn package_footprint(
             arguments,
         },
         select,
+        bounds,
+        storage,
     )
 }
 
