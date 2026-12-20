@@ -6327,8 +6327,6 @@ impl<M: MemoryModel + 'static> ProtocolSystem<'_, M> {
     }
 }
 
-include!("protocol_tests.rs");
-
 /// Each generated model state paired with each `over` value, in order.
 struct ModelRoots<'s, 'a> {
     initial: crate::simulation::model::GeneratedInitial<'s, 'a>,
@@ -6382,3 +6380,5 @@ where
         Some((self.build)(root, ctx))
     }
 }
+
+include!("protocol_tests.rs");

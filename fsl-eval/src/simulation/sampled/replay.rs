@@ -684,8 +684,8 @@ mod tests {
                 11,
                 ctx,
             )
+            .expect("Service samples")
         })
-        .expect("Service samples")
     }
 
     fn replay(

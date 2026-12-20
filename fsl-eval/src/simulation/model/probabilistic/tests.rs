@@ -1006,7 +1006,7 @@ fn not_markov_post_evidence_requires_distinct_owner_keys() {
     draw.successors[1] = first;
     assert_eq!(
         system
-            .not_markov_post_keys(draw, &mut live_context())
+            .not_markov_post_keys(draw, &live_context())
             .expect_err("duplicate owner keys"),
         super::super::walk::stop(super::super::BROKEN)
     );

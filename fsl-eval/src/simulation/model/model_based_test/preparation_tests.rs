@@ -317,12 +317,12 @@ fn with_package_callable<T>(
     ) -> T,
 ) -> T {
     let emit = fsl_package_base::EmitLimits::fixture();
-    let emission = fsl_package::emit(&package, &fsl_package::EmitRequest::original(emit)).unwrap();
+    let emission = fsl_package::emit(package, &fsl_package::EmitRequest::original(emit)).unwrap();
     let domains =
         fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), &kernel().0, &kernel().1)
             .unwrap();
     let read = fsl_package::read_evaluation_emission(
-        &package,
+        package,
         &emission,
         fsl_semantics::library::LibraryName::new("fixture").unwrap(),
         &domains,
