@@ -214,10 +214,10 @@ name = "fsl-export"
 layer = "command-producer"
 core = false
 # QSL-4443: export lowers the checked temporal profile directly.
-normal = ["filament-checked", "filament-contract-model", "filament-exact", "filament-semantic-value", "filament-walk", "fsl-analyze", "fsl-eval", "fsl-foundation", "fsl-package", "fsl-replay", "fsl-semantics"]
+normal = ["filament-checked", "filament-contract-model", "filament-eval", "filament-exact", "filament-semantic-value", "filament-walk", "fsl-analyze", "fsl-eval", "fsl-foundation", "fsl-package", "fsl-replay", "fsl-replay-spine", "fsl-semantics"]
 dev = [
     # QSL-4845 coordinator ruling: test fixtures use source, form and model inputs.
-    "fsl-cst", "fsl-forms", "fsl-model-intake",
+    "fsl-cst", "fsl-forms", "fsl-model-intake", "fsl-replay-spine",
 ]
 build = []
 

@@ -72,28 +72,32 @@ invariant Bounded using m on Queue::Counter at current { self.value <= 2 }
         reference.clone(),
         serde_json::to_vec(&original).unwrap(),
     )]);
-    let system = ModelSystem::new(ModelSimulationRequest {
-        input: ModelCheckInput::source(&package),
-        packages: &packages,
-        snapshots: &snapshots,
-        initial: vec![reference],
-        universes: vec![PopulationUniverse {
-            population: filament_checked::key::DeclarationKey {
-                package: "test/counter".to_owned(),
-                node: "ix://test/counter/counters".to_owned(),
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let mut ctx = test_ctx(&bounds);
+    let system = ModelSystem::new(
+        ModelSimulationRequest {
+            input: ModelCheckInput::source(&package),
+            packages: &packages,
+            snapshots: &snapshots,
+            initial: vec![reference],
+            universes: vec![PopulationUniverse {
+                population: filament_checked::key::DeclarationKey {
+                    package: "test/counter".to_owned(),
+                    node: "ix://test/counter/counters".to_owned(),
+                },
+                keys: vec!["queue-east".to_owned()],
+            }],
+            limits: SubjectRunLimits {
+                normalization: ModelNormalizationLimits::default(),
+                observation: fsl_semantics::model::observation::ObservationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: 1_000_000,
+                },
+                emit: fsl_package::EmitLimits::fixture(),
             },
-            keys: vec!["queue-east".to_owned()],
-        }],
-        limits: SubjectRunLimits {
-            normalization: ModelNormalizationLimits::default(),
-            observation: fsl_semantics::model::observation::ObservationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: 1_000_000,
-            },
-            meter: fsl_semantics::check::SCALAR_LIMITS_UNLIMITED,
-            emit: fsl_package::EmitLimits::fixture(),
         },
-    })
+        &mut ctx,
+    )
     .expect("the checked counter model admits");
     let target_key = system
         .populations()
@@ -207,10 +211,13 @@ fn enum_export_name_map_binds_each_case_to_its_variant_type() {
 #[trace("FSpec-FR-814")]
 fn enum_snapshot_values_require_exact_token_and_variant_type_binding() {
     let fixture = enum_replay_fixture();
+    let bounds = fixture.assembled.replay.bounds();
+    let mut ctx = test_ctx(&bounds);
     let system = fixture
         .assembled
         .replay
-        .model_system()
+        .model_system(&mut ctx)
+        .expect("the route is not stopped")
         .expect("the typed initial model admits");
     let type_key = system
         .populations()
@@ -219,7 +226,7 @@ fn enum_snapshot_values_require_exact_token_and_variant_type_binding() {
         .expect("the counter population has one object type");
     let fields = system
         .reference_model()
-        .fields(type_key)
+        .fields(type_key, ctx.bounds(), ctx.builder())
         .expect("the counter fields read")
         .expect("the counter type exists");
     let name_map = fixture.assembled.export()["name_map"]
@@ -482,14 +489,18 @@ temporal Bounded using paths over (q: Queue::Counter) clock \"model-steps\" on o
 
     let replay = ReplayDerivation::new(
         cancel,
+        fsl_replay_spine::route::test_limits(),
         checked,
         packages,
         Some(initial),
         limits,
         "test/counter".to_owned(),
     );
+    let bounds = replay.bounds();
+    let mut ctx = test_ctx(&bounds);
     let system = replay
-        .model_system()
+        .model_system(&mut ctx)
+        .expect("the route is not stopped")
         .expect("the typed initial model admits");
     let type_key = system
         .populations()
@@ -532,4 +543,8 @@ temporal Bounded using paths over (q: Queue::Counter) clock \"model-steps\" on o
     };
 
     EnumReplayFixture { assembled, trace }
+}
+
+fn test_ctx(bounds: &filament_exact::Bounds) -> EvalContext<'_> {
+    fsl_replay_spine::route::route_ctx(bounds, filament_eval::StorageLimits::default())
 }

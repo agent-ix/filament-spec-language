@@ -1693,6 +1693,7 @@ version = "0.1.0"
 dependencies = [
  "filament-checked",
  "filament-contract-model",
+ "filament-eval",
  "filament-exact",
  "filament-semantic-value",
  "filament-walk",
@@ -1704,6 +1705,7 @@ dependencies = [
  "fsl-model-intake",
  "fsl-package",
  "fsl-replay",
+ "fsl-replay-spine",
  "fsl-semantics",
  "ix-trace-rs",
  "libproc",
