@@ -1480,7 +1480,6 @@ mod test_types {
 mod clock_reference_tests {
     use super::{binds_object, holds_reference};
     use filament_exact::ValueType;
-    use filament_semantic_value::declaration::TypeEnvironment;
     use ix_trace_rs::trace;
 
     /// FR-230-AC-71: a clock-place reference names no object, so it holds no

@@ -4046,10 +4046,10 @@ mod tests {
 
     use super::super::encode::{value_enc, Enc, Typing};
     use super::roomy::{
-        self, clock_reference_as_object, collection_type, composite, composite_values, copy,
-        copy_reference, copy_types, effective, enumerable_in, environment, finite, integer_text,
-        interval, map_size, map_type, member, object_reference, of, of_bounded, of_with_clocks,
-        option_type, sum, unenumerable_paths, Enumerated,
+        self, clock_reference_as_object, collection_type, composite_values, copy, copy_reference,
+        copy_types, effective, enumerable_in, environment, integer_text, interval, map_size,
+        map_type, member, object_reference, of, of_bounded, of_with_clocks, option_type, sum,
+        Enumerated,
     };
     use super::*;
 
@@ -4516,7 +4516,6 @@ mod tests {
     #[trace("TC-1270", "FR-120-AC-25")]
     #[test]
     fn a_union_attempt_type_enumerates_every_member() {
-        use filament_exact::UnionMember;
         use filament_semantic_value::declaration::UnionMemberDeclaration;
         let union = crate::test_ids::node_key([5]);
         let member = |name: &str, _key: u8, positions: Vec<ValueType>| {
@@ -4560,7 +4559,6 @@ mod tests {
     #[trace("TC-1270", "FR-120-AC-25")]
     #[test]
     fn a_variant_union_orders_its_cases_by_name() {
-        use filament_exact::UnionMember;
         use filament_semantic_value::declaration::UnionMemberDeclaration;
         let union = crate::test_ids::node_key([12]);
         let case = |_byte: u8, name: &str| member(&union, name);
@@ -4595,7 +4593,6 @@ mod tests {
     #[trace("TC-1270", "FR-120-AC-25")]
     #[test]
     fn a_variant_union_adds_nullary_and_payload_case_domains() {
-        use filament_exact::UnionMember;
         use filament_semantic_value::declaration::UnionMemberDeclaration;
         let union = crate::test_ids::node_key([9]);
         let empty = member(&union, "Empty");
@@ -4973,7 +4970,6 @@ mod clock_reference_tests {
     };
     use super::{enumerable, RecordOrders};
     use filament_exact::{Value, ValueType};
-    use filament_semantic_value::declaration::TypeEnvironment;
     use ix_trace_rs::trace;
 
     /// FR-230-AC-71: a clock-place reference carrier is not enumerated by the
