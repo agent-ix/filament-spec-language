@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::state_clause::CheckedStateClause;
-use filament_exact::{EffectiveId, ObjectReference, Value, ValueType};
+use filament_exact::{Bounds, EffectiveId, ObjectReference, Stop, StorageBudget, Value, ValueType};
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_package_base::CheckedPackage;
@@ -17,11 +17,14 @@ use fsl_package_base::CheckedPackage;
 use super::domain::Domain;
 use super::encode::{reference_enc, value_enc, Typing};
 use super::frames::text_limits;
+use super::key_budget::{ModelKeyError, ModelKeyExpansionError};
 use super::{ClauseInfo, ModelSystem};
+use crate::context::EvalContext;
+use crate::simulation::ExpansionStop;
 use crate::smt::{LifecycleLocus, Refusal, SmtEncodingRefusal};
 
 /// One declared field of a universe object.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct SymbolicField {
     /// The field's declaration key.
     pub key: DeclarationKey,
@@ -42,7 +45,7 @@ pub struct SymbolicField {
 }
 
 /// The values of one parameter or result, in FR-120's order.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum ParameterValues {
     /// A finite domain within the encoding's limit.
     Values(Vec<Value>),
@@ -53,7 +56,7 @@ pub enum ParameterValues {
 }
 
 /// An operation's declared result.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum ResultValues {
     /// The operation declares no result.
     None,
@@ -115,28 +118,41 @@ impl SymbolicOperation<'_> {
     /// is the identity text of `key`, as FR-120 matches an abstract
     /// application to its operation.
     pub fn is(&self, key: &DeclarationKey) -> bool {
-        super::encode::declaration_text(key, filament_canonical::Limits::new(u64::MAX))
-            .is_ok_and(|text| text == self.text)
+        super::encode::declaration_text(key, text_limits()).is_ok_and(|text| text == self.text)
     }
 
     /// The operation applied to `arguments` as a refusal names it:
     /// `receiver.name(a, b)`, without the receiver when `receiver` is `None`.
-    pub fn label(&self, receiver: Option<&str>, arguments: &[Value]) -> String {
-        let texts: Vec<String> = arguments
+    /// An integer argument is spelled under the caller's `bounds` and
+    /// `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of spelling an integer argument.
+    pub fn label(
+        &self,
+        receiver: Option<&str>,
+        arguments: &[Value],
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<String, Stop> {
+        let texts = arguments
             .iter()
             .map(|value| match value {
-                Value::Integer(integer) => integer.to_string(),
-                Value::Boolean(boolean) => boolean.to_string(),
-                Value::Enum(member) => format!("#{}", member.rank()),
-                other => value_enc(other, self.typing)
+                Value::Integer(integer) => integer
+                    .to_decimal_text(bounds, storage)
+                    .map(|text| text.as_str().to_owned()),
+                Value::Boolean(boolean) => Ok(boolean.to_string()),
+                Value::Enum(member) => Ok(format!("#{}", member.rank())),
+                other => Ok(value_enc(other, self.typing)
                     .canonical_text(text_limits())
-                    .unwrap_or_else(|_| "?".to_owned()),
+                    .unwrap_or_else(|_| "?".to_owned())),
             })
-            .collect();
-        match receiver {
+            .collect::<Result<Vec<String>, Stop>>()?;
+        Ok(match receiver {
             Some(receiver) => format!("{receiver}.{}({})", self.name, texts.join(", ")),
             None => format!("{}({})", self.name, texts.join(", ")),
-        }
+        })
     }
 }
 
@@ -179,15 +195,20 @@ const MAX_FIELD_VALUES: u128 = 1 << 16;
 
 impl<'a> ModelSystem<'a> {
     /// The subject's universe objects, their operations and the initial
-    /// states' values, for the SMT-LIB encoding (FR-315).
+    /// states' values, for the SMT-LIB encoding (FR-315), each value copied
+    /// and each domain enumerated under `ctx`.
     ///
     /// # Errors
     ///
     /// [`SmtEncodingRefusal`] when the subject has no initial state, when a
     /// universe object is not held at one type by every initial state, when
     /// two populations hold an object under one key, or when an operation
-    /// creates or deletes objects.
-    pub fn symbolic(&self) -> Result<SymbolicSubject<'a>, SmtEncodingRefusal> {
+    /// creates or deletes objects; [`SmtEncodingRefusal::Stopped`] when the
+    /// kernel stops a copy or a domain under `ctx`.
+    pub fn symbolic(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<SymbolicSubject<'a>, SmtEncodingRefusal> {
         let package: &'a CheckedPackage = self
             .source_package()
             .ok_or_else(|| SmtEncodingRefusal::fault("smt-encoding-reads-source-forms"))?;
@@ -195,6 +216,7 @@ impl<'a> ModelSystem<'a> {
         let mut rows: Vec<(DeclarationKey, String, DeclarationKey)> = Vec::new();
         for (population, objects) in &first.state().populations {
             for (key, object) in objects.iter() {
+                reserve(&mut rows, 1)?;
                 rows.push((
                     population.clone(),
                     key.to_string(),
@@ -214,10 +236,7 @@ impl<'a> ModelSystem<'a> {
                 }
             }
         }
-        for state in self
-            .initial_states()
-            .map_err(SmtEncodingRefusal::native_construction)?
-        {
+        for state in self.initial_states().map_err(construction)? {
             let mismatch = rows
                 .iter()
                 .find(|(population, key, type_key)| {
@@ -254,6 +273,8 @@ impl<'a> ModelSystem<'a> {
         rows.sort_by(|left, right| (&left.1, &left.0).cmp(&(&right.1, &right.0)));
         let mut references = Vec::new();
         let mut identified = Vec::new();
+        reserve(&mut references, rows.len())?;
+        reserve(&mut identified, rows.len())?;
         for (population, key, type_key) in &rows {
             let type_id = self
                 .model
@@ -261,46 +282,52 @@ impl<'a> ModelSystem<'a> {
                 .ok_or_else(|| SmtEncodingRefusal::fault("object-type-identity"))?;
             let reference = self
                 .model
-                .object_reference(type_key, key)
-                .map_err(|_| SmtEncodingRefusal::fault("object-reference"))?;
+                .object_reference(type_key, key, ctx.bounds(), ctx.builder())
+                .map_err(|failure| {
+                    SmtEncodingRefusal::admission(failure, |_| {
+                        SmtEncodingRefusal::fault("object-reference")
+                    })
+                })?;
             references.push(reference.clone());
             identified.push((population, key, type_key, type_id, reference));
         }
 
         let mut objects = Vec::new();
+        reserve(&mut objects, identified.len())?;
         for (population, key, type_key, type_id, reference) in identified {
-            let mut fields: Vec<SymbolicField> = self
+            let declared_fields = self
                 .fields
                 .get(type_key)
-                .ok_or_else(|| SmtEncodingRefusal::fault("type-fields"))?
-                .iter()
-                .enumerate()
-                .map(|(declared, field)| {
-                    let domain = self
-                        .domain_with_clocks(&field.value_type, &references)
-                        .map_err(SmtEncodingRefusal::native_construction)?;
-                    let domain_len = domain.as_ref().map(Domain::len);
-                    let values = domain
-                        .filter(|domain| domain.len() <= MAX_FIELD_VALUES)
-                        .map(|domain| {
-                            (0..domain.len())
-                                .map_while(|index| domain.nth(index))
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    Ok::<_, SmtEncodingRefusal>(SymbolicField {
-                        key: field.key.clone(),
-                        name: field.name.clone(),
-                        value_type: field.value_type.clone(),
-                        optional: field.optional,
-                        declared,
-                        domain_len,
-                        values,
-                    })
-                })
-                .collect::<Result<_, _>>()?;
+                .ok_or_else(|| SmtEncodingRefusal::fault("type-fields"))?;
+            let mut fields: Vec<SymbolicField> = Vec::new();
+            reserve(&mut fields, declared_fields.len())?;
+            for (declared, field) in declared_fields.iter().enumerate() {
+                let domain = self
+                    .domain_with_clocks(&field.value_type, &references, ctx)
+                    .map_err(construction)?;
+                let domain_len = domain
+                    .as_ref()
+                    .map(|domain| domain.len(ctx))
+                    .transpose()
+                    .map_err(key_expansion)?;
+                let values = match (&domain, domain_len) {
+                    (Some(domain), Some(len)) if len <= MAX_FIELD_VALUES => {
+                        enumerate(domain, len, ctx)?
+                    }
+                    _ => Vec::new(),
+                };
+                fields.push(SymbolicField {
+                    key: field.key.clone(),
+                    name: field.name.clone(),
+                    value_type: field.value_type.checked_copy(ctx.bounds(), ctx.builder())?,
+                    optional: field.optional,
+                    declared,
+                    domain_len,
+                    values,
+                });
+            }
             fields.sort_by(|left, right| left.name.cmp(&right.name));
-            let operations = self.symbolic_operations(type_id.clone(), &references)?;
+            let operations = self.symbolic_operations(type_id.clone(), &references, ctx)?;
             objects.push(SymbolicObject {
                 population: population.clone(),
                 key: key.clone(),
@@ -319,28 +346,31 @@ impl<'a> ModelSystem<'a> {
             .into());
         }
 
-        let initial = self
-            .initial_states()
-            .map_err(SmtEncodingRefusal::native_construction)?
-            .iter()
-            .map(|state| {
-                objects
-                    .iter()
-                    .map(|object| {
-                        let held = state
-                            .state()
-                            .populations
-                            .get(&object.population)
-                            .and_then(|held| held.get(object.key.as_str()));
-                        object
-                            .fields
-                            .iter()
-                            .map(|field| held.and_then(|held| held.fields.get(&field.key)).cloned())
-                            .collect()
-                    })
-                    .collect()
-            })
-            .collect();
+        let states = self.initial_states().map_err(construction)?;
+        let mut initial = Vec::new();
+        reserve(&mut initial, states.len())?;
+        for state in states {
+            let mut by_object = Vec::new();
+            reserve(&mut by_object, objects.len())?;
+            for object in &objects {
+                let held = state
+                    .state()
+                    .populations
+                    .get(&object.population)
+                    .and_then(|held| held.get(object.key.as_str()));
+                let mut values = Vec::new();
+                reserve(&mut values, object.fields.len())?;
+                for field in &object.fields {
+                    values.push(
+                        held.and_then(|held| held.fields.get(&field.key))
+                            .map(|value| value.checked_copy(ctx.bounds(), ctx.builder()))
+                            .transpose()?,
+                    );
+                }
+                by_object.push(values);
+            }
+            initial.push(by_object);
+        }
         Ok(SymbolicSubject {
             objects,
             initial,
@@ -353,6 +383,7 @@ impl<'a> ModelSystem<'a> {
         &self,
         type_id: EffectiveId,
         references: &[ObjectReference],
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<SymbolicOperation<'a>>, SmtEncodingRefusal> {
         let package: &'a CheckedPackage = self
             .source_package()
@@ -370,17 +401,25 @@ impl<'a> ModelSystem<'a> {
                 ))
                 .into());
             }
-            let parameters = application.declaration.parameters().to_vec();
+            let declared = application.declaration.parameters();
+            let mut parameters = Vec::new();
+            reserve(&mut parameters, declared.len())?;
+            for (name, value_type) in declared {
+                parameters.push((
+                    name.clone(),
+                    value_type.checked_copy(ctx.bounds(), ctx.builder())?,
+                ));
+            }
             let ordered =
                 |domain: Domain, order: bool| -> Result<ParameterValues, SmtEncodingRefusal> {
-                    if domain.len() > MAX_DOMAIN {
-                        return Ok(ParameterValues::TooMany(domain.len()));
+                    let len = domain.len(ctx).map_err(key_expansion)?;
+                    if len > MAX_DOMAIN {
+                        return Ok(ParameterValues::TooMany(len));
                     }
-                    let mut values: Vec<Value> = (0..domain.len())
-                        .map_while(|index| domain.nth(index))
-                        .collect();
+                    let mut values = enumerate(&domain, len, ctx)?;
                     if order {
-                        let mut keyed = Vec::with_capacity(values.len());
+                        let mut keyed = Vec::new();
+                        reserve(&mut keyed, values.len())?;
                         for value in values {
                             let bytes = filament_canonical::to_vec(
                                 &value_enc(&value, self.typing()),
@@ -395,6 +434,7 @@ impl<'a> ModelSystem<'a> {
                     Ok(ParameterValues::Values(values))
                 };
             let mut domains = Vec::new();
+            reserve(&mut domains, parameters.len())?;
             for (position, (_, value_type)) in parameters.iter().enumerate() {
                 domains.push(
                     match self.probabilistic.support(
@@ -402,15 +442,22 @@ impl<'a> ModelSystem<'a> {
                         &application.name,
                         position,
                     ) {
-                        Some(support) => ParameterValues::Values(support.values()),
+                        Some(support) => {
+                            let mut values = Vec::new();
+                            reserve(&mut values, support.items.len())?;
+                            for item in &support.items {
+                                values.push(item.value.checked_copy(ctx.bounds(), ctx.builder())?);
+                            }
+                            ParameterValues::Values(values)
+                        }
                         None => match self
-                            .domain_with_clocks(value_type, references)
-                            .map_err(SmtEncodingRefusal::native_construction)?
+                            .domain_with_clocks(value_type, references, ctx)
+                            .map_err(construction)?
                         {
                             Some(domain) => ordered(domain, false)?,
                             None => match self
-                                .map_size_with_clocks(value_type, references)
-                                .map_err(SmtEncodingRefusal::native_construction)?
+                                .map_size_with_clocks(value_type, references, ctx)
+                                .map_err(construction)?
                             {
                                 Some(size) if size > MAX_DOMAIN => ParameterValues::TooMany(size),
                                 _ => ParameterValues::Unbounded,
@@ -423,13 +470,13 @@ impl<'a> ModelSystem<'a> {
                 None => ResultValues::None,
                 Some(result_type) => ResultValues::Declared(
                     match self
-                        .domain_with_clocks(result_type, references)
-                        .map_err(SmtEncodingRefusal::native_construction)?
+                        .domain_with_clocks(result_type, references, ctx)
+                        .map_err(construction)?
                     {
                         Some(domain) => ordered(domain, true)?,
                         None => match self
-                            .map_size_with_clocks(result_type, references)
-                            .map_err(SmtEncodingRefusal::native_construction)?
+                            .map_size_with_clocks(result_type, references, ctx)
+                            .map_err(construction)?
                         {
                             Some(size) if size > MAX_DOMAIN => ParameterValues::TooMany(size),
                             _ => ParameterValues::Unbounded,
@@ -437,23 +484,33 @@ impl<'a> ModelSystem<'a> {
                     },
                 ),
             };
-            let applicable =
-                |group: &[ClauseInfo]| -> Result<Vec<&'a CheckedStateClause>, SmtEncodingRefusal> {
-                    group
-                        .iter()
-                        .filter(|clause| {
-                            clause.operation.as_ref().is_some_and(|(owner, name)| {
-                                *owner == application.declaring && *name == application.name
-                            }) && self.types.conforms(type_id.clone(), clause.context.clone())
-                        })
-                        .map(|clause| {
-                            package
-                                .checked()
-                                .state_clause(&clause.name)
-                                .ok_or_else(|| SmtEncodingRefusal::fault("clause-resolves"))
-                        })
-                        .collect()
-                };
+            let applicable = |group: &[ClauseInfo]| {
+                let mut clauses: Vec<&'a CheckedStateClause> = Vec::new();
+                for clause in group {
+                    let owned = clause.operation.as_ref().is_some_and(|(owner, name)| {
+                        *owner == application.declaring && *name == application.name
+                    });
+                    if !owned
+                        || !self.types.conforms(
+                            &type_id,
+                            &clause.context,
+                            ctx.bounds(),
+                            ctx.builder(),
+                        )?
+                    {
+                        continue;
+                    }
+                    reserve(&mut clauses, 1)?;
+                    clauses.push(
+                        package
+                            .checked()
+                            .state_clause(&clause.name)
+                            .ok_or_else(|| SmtEncodingRefusal::fault("clause-resolves"))?,
+                    );
+                }
+                Ok::<_, SmtEncodingRefusal>(clauses)
+            };
+            reserve(&mut operations, 1)?;
             operations.push(SymbolicOperation {
                 name: application.name.clone(),
                 text: application.text.clone(),
@@ -468,5 +525,63 @@ impl<'a> ModelSystem<'a> {
             });
         }
         Ok(operations)
+    }
+}
+
+/// The first `len` values of `domain` in its order, each built under `ctx`.
+fn enumerate(
+    domain: &Domain,
+    len: u128,
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<Value>, SmtEncodingRefusal> {
+    let mut values = Vec::new();
+    reserve(
+        &mut values,
+        usize::try_from(len).map_err(|_| SmtEncodingRefusal::fault("domain-length"))?,
+    )?;
+    for index in 0..len {
+        let value = domain
+            .nth(index, ctx)
+            .map_err(key_expansion)?
+            .ok_or_else(|| SmtEncodingRefusal::fault("domain-index-within-length"))?;
+        values.push(value);
+    }
+    Ok(values)
+}
+
+/// Room for `extra` more entries of `values`, or the allocator's stop.
+fn reserve<T>(values: &mut Vec<T>, extra: usize) -> Result<(), SmtEncodingRefusal> {
+    values.try_reserve(extra).map_err(|_| {
+        SmtEncodingRefusal::Stopped(Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: extra.saturating_mul(size_of::<T>()),
+        }))
+    })
+}
+
+/// A model construction stop met while reading the subject: a kernel stop
+/// stays the stop and a physical allocation failure keeps its bytes; any
+/// other expansion stop is a broken invariant of a well-formed request.
+fn construction(stop: ExpansionStop) -> SmtEncodingRefusal {
+    match stop.into_kernel_stop() {
+        Ok(stop) => SmtEncodingRefusal::Stopped(stop),
+        Err(stop) => match stop.allocation_requested {
+            Some(requested) => SmtEncodingRefusal::Allocation { requested },
+            None => SmtEncodingRefusal::fault("model-construction"),
+        },
+    }
+}
+
+/// A domain count or unranking failure: a kernel stop stays the stop; an
+/// identity the domain cannot build is a broken invariant.
+fn key_expansion(error: ModelKeyExpansionError) -> SmtEncodingRefusal {
+    match error {
+        ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => {
+            SmtEncodingRefusal::Stopped(stop)
+        }
+        ModelKeyExpansionError::Key(ModelKeyError::Encoding(
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+        )) => SmtEncodingRefusal::Allocation { requested },
+        ModelKeyExpansionError::Key(_) => SmtEncodingRefusal::fault("domain-identity"),
+        ModelKeyExpansionError::Expansion(stop) => construction(stop),
     }
 }

@@ -56,10 +56,10 @@ impl<'s, 'a> Bounded<'s, 'a> {
 
 impl<'s, 'm> ModelKeyEncoder<'s, 'm> {
     #[implements("FR-120-AC-42")]
-    pub(in super::super::super) fn new(
+    pub(in super::super::super) fn new<'k>(
         system: &'s ModelSystem<'m>,
         identity: IdentityLimits,
-        ctx: &impl KeyRoute<'_>,
+        ctx: &impl KeyRoute<'k>,
     ) -> Result<Self, ModelKeyError> {
         Scope::admitted(identity, ctx).poll()?;
         Ok(Self {
@@ -75,10 +75,10 @@ impl<'s, 'm> ModelKeyEncoder<'s, 'm> {
     /// The kernel stop of a storage bound or cancellation, or an identity or
     /// encoding refusal.
     #[implements("FR-120-AC-4", "FR-120-AC-42")]
-    pub fn encode(
+    pub fn encode<'k>(
         &mut self,
         state: &ModelSimState,
-        ctx: &impl KeyRoute<'_>,
+        ctx: &impl KeyRoute<'k>,
     ) -> Result<Vec<u8>, ModelKeyError> {
         let scope = Scope::admitted(self.identity, ctx);
         let mut sink = Bounded::with_fragments(&scope, &self.fragments);

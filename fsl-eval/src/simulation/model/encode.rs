@@ -512,7 +512,9 @@ impl KeyNames {
         model: &StateModel,
         type_identity: &DeclarationKey,
         key: &str,
-    ) -> Option<KeyName> {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<KeyName>, filament_exact::Stop> {
         if let Some(found) = self
             .references
             .read()
@@ -520,9 +522,15 @@ impl KeyNames {
             .get(type_identity)
             .and_then(|objects| objects.get(key))
         {
-            return Some(found.clone());
+            return Ok(Some(found.clone()));
         }
-        let reference = model.object_reference(type_identity, key).ok()?;
+        let reference = match model.object_reference(type_identity, key, bounds, storage) {
+            Ok(reference) => reference,
+            Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
+                return Err(stop)
+            }
+            Err(_) => return Ok(None),
+        };
         let named = keyed_name(reference_enc(&reference));
         self.references
             .write()
@@ -530,7 +538,7 @@ impl KeyNames {
             .entry(type_identity.clone())
             .or_default()
             .insert(key.to_owned(), named.clone());
-        Some(named)
+        Ok(Some(named))
     }
 
     /// The population `population`'s name as a map key.
@@ -568,13 +576,29 @@ impl<'t> Typing<'t> {
     }
 
     /// The declared positions of a tuple type, when `key` names one.
-    pub(crate) fn tuple_types(&self, key: &filament_exact::NodeKey) -> Option<&[ValueType]> {
-        let declaration = self.types?.composite(key.clone())?;
-        match declaration.shape() {
-            filament_semantic_value::declaration::CompositeShape::Tuple(types) => Some(types),
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the declaration lookup under `bounds`.
+    pub(crate) fn tuple_types(
+        &self,
+        key: &filament_exact::NodeKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<&'t [ValueType]>, filament_exact::Stop> {
+        let Some(types) = self.types else {
+            return Ok(None);
+        };
+        let Some(declaration) = types.composite(key, bounds, storage)? else {
+            return Ok(None);
+        };
+        Ok(match declaration.shape() {
+            filament_semantic_value::declaration::CompositeShape::Tuple(types) => {
+                Some(types.as_slice())
+            }
             filament_semantic_value::declaration::CompositeShape::Record(_)
             | filament_semantic_value::declaration::CompositeShape::Union(_) => None,
-        }
+        })
     }
 
     /// The record, tuple and union types of `types` and the variant types
@@ -674,15 +698,37 @@ impl<'t> Typing<'t> {
     /// The present value of the record field or authored tuple position `name`.
     /// `value`; `None` when `value` is no record, the field is absent or
     /// its declaration is not in these types.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the declaration lookup under `bounds`.
     #[ix_trace_rs::string_edge]
-    pub(crate) fn component<'v>(&self, value: &'v Value, name: &str) -> Option<&'v Value> {
+    pub(crate) fn component<'v>(
+        &self,
+        value: &'v Value,
+        name: &str,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<&'v Value>, filament_exact::Stop> {
         let Value::Composite(composite) = value else {
-            return None;
+            return Ok(None);
         };
-        let shape = self
-            .types?
-            .composite(composite.declaration().clone())
-            .map(CompositeDeclaration::shape)?;
+        let Some(types) = self.types else {
+            return Ok(None);
+        };
+        let Some(declaration) = types.composite(composite.declaration(), bounds, storage)? else {
+            return Ok(None);
+        };
+        Ok(self.component_in(composite, declaration.shape(), name))
+    }
+
+    /// The present slot of `composite` that `name` names under `shape`.
+    fn component_in<'v>(
+        &self,
+        composite: &'v filament_exact::CompositeValue,
+        shape: &CompositeShape,
+        name: &str,
+    ) -> Option<&'v Value> {
         let position = match shape {
             CompositeShape::Record(fields) => {
                 fields.iter().position(|field| field.name() == name)?

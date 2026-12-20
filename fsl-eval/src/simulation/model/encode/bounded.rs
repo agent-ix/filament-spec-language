@@ -933,6 +933,17 @@ impl ValueSink for Bounded<'_, '_> {
         }
         Ok(None)
     }
+    fn enum_member<'t>(
+        &mut self,
+        members: &'t filament_semantic_value::enumeration::EnumMemberIndex,
+        value: &VariantId,
+    ) -> Result<Option<&'t filament_semantic_value::enumeration::EnumValue>, Self::Error> {
+        Ok(members.resolve(
+            value,
+            self.scope.admission.bounds(),
+            self.scope.admission.storage(),
+        )?)
+    }
     fn variant(
         &mut self,
         owner: &NodeKey,

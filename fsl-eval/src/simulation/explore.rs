@@ -278,6 +278,7 @@ pub trait TransitionSystem {
     fn footprint(
         &self,
         _transition: &Self::TransitionId,
+        _ctx: &EvalContext<'_>,
     ) -> Option<Result<Footprint, ExpansionStop>> {
         None
     }
@@ -299,7 +300,12 @@ pub trait TransitionSystem {
     /// broken evaluation or the run's cancellation: each invariant it
     /// evaluates, undetermined with the stop as its typed cause. Empty for a
     /// system that offers no such evaluation.
-    fn stopped_findings(&self, _state: &Self::State, _stop: ExpansionStop) -> Vec<Self::Finding> {
+    fn stopped_findings(
+        &self,
+        _state: &Self::State,
+        _stop: ExpansionStop,
+        _ctx: &mut EvalContext<'_>,
+    ) -> Vec<Self::Finding> {
         Vec::new()
     }
 
@@ -312,7 +318,9 @@ pub trait TransitionSystem {
         ctx: &mut EvalContext<'_>,
     ) -> Vec<Self::Finding> {
         self.state_findings(state, ctx)
-            .map(|evaluated| evaluated.unwrap_or_else(|stop| self.stopped_findings(state, stop)))
+            .map(|evaluated| {
+                evaluated.unwrap_or_else(|stop| self.stopped_findings(state, stop, ctx))
+            })
             .unwrap_or_default()
     }
 }
