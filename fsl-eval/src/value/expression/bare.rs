@@ -586,8 +586,19 @@ fn evaluate_package_step_predicate(
         Vec<(&str, filament_exact::FieldValue)>,
     )> = Vec::new();
     let objects = ObjectEnvironment::new(
-        filament_semantic_value::object_closure::ObjectClosure::new(world.types(), no_objects, &[], ctx.bounds(), ctx.builder())
-            .map_err(|_| fault("empty-object-closure-admits"))?,
+        filament_semantic_value::object_closure::ObjectClosure::new(
+            world.types(),
+            no_objects,
+            &[],
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .map_err(|failure| match failure {
+            filament_semantic_value::object_closure::ObjectClosureError::Stopped(stop) => {
+                package_stop(stop)
+            }
+            _ => fault("empty-object-closure-admits"),
+        })?,
     );
     Machine::from_bare_package(&world, &objects, ctx)
         .run(
@@ -1804,6 +1815,25 @@ pub(super) fn call_stop(parameter: usize, stop: Stop) -> CallFailure {
     }
 }
 
+/// A selection failure as an evaluation: its stop ends the evaluation before
+/// any node runs, and anything else is `fault`.
+fn selection_evaluation(
+    failure: &BareSelectionFailure,
+    ctx: &EvalContext<'_>,
+    fault: InternalFault,
+) -> Result<Evaluation, InternalFault> {
+    let Some(stop) = selection_stop(failure) else {
+        return Err(fault);
+    };
+    Ok(Evaluation {
+        outcome: FamilyOutcome::Evaluated(Outcome::Stopped(stop)),
+        location: None,
+        losses: Vec::new(),
+        stop: Some(Box::new(ctx.stop_record(None))),
+        peak_live_occurrences: 0,
+    })
+}
+
 /// A stop reading the package before any argument is admitted or any
 /// evaluation runs: [`call_stop`] at parameter 0, the first position the call
 /// would have admitted. The stop is carried unchanged, never a refusal.
@@ -2125,9 +2155,14 @@ pub(crate) fn evaluate_state_graph_predicate(
     ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     let fault = |cause: &'static str| InternalFault::new("FR-940", cause);
-    let predicate = package
-        .project_state_graph_predicate(claim, role, ctx.bounds(), ctx.builder())
-        .map_err(|_| fault("state-graph-predicate-projects"))?;
+    let predicate =
+        match package.project_state_graph_predicate(claim, role, ctx.bounds(), ctx.builder()) {
+            Ok(predicate) => predicate,
+            Err(failure) => {
+                let fault = fault("state-graph-predicate-projects");
+                return selection_evaluation(&failure, ctx, fault);
+            }
+        };
     evaluate_projected_state_predicate(package, types, &predicate, objects, over, further, ctx)
 }
 
@@ -2146,9 +2181,18 @@ pub(crate) fn evaluate_probability_predicate(
         further,
         ctx,
     } = input;
-    let predicate = package
-        .project_probability_predicate_node(claim, predicate, ctx.bounds(), ctx.builder())
-        .map_err(|_| InternalFault::new("FR-940", "probability-predicate-projects"))?;
+    let predicate = match package.project_probability_predicate_node(
+        claim,
+        predicate,
+        ctx.bounds(),
+        ctx.builder(),
+    ) {
+        Ok(predicate) => predicate,
+        Err(failure) => {
+            let fault = InternalFault::new("FR-940", "probability-predicate-projects");
+            return selection_evaluation(&failure, ctx, fault);
+        }
+    };
     let over = over.map_or(StateGraphOver::None, StateGraphOver::Bound);
     evaluate_projected_state_predicate(package, types, &predicate, objects, over, further, ctx)
 }
@@ -2163,9 +2207,12 @@ fn evaluate_projected_state_predicate(
     ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     let fault = |cause: &'static str| InternalFault::new("FR-940", cause);
-    let world = package
-        .world(ctx.bounds(), ctx.builder())
-        .map_err(|_| fault("state-graph-predicate-world"))?;
+    let world = match package.world(ctx.bounds(), ctx.builder()) {
+        Ok(world) => world,
+        Err(failure) => {
+            return selection_evaluation(&failure, ctx, fault("state-graph-predicate-world"));
+        }
+    };
     if predicate
         .parameters()
         .iter()
@@ -3180,9 +3227,13 @@ pub(crate) fn evaluate_terminal_predicate(
     self_object: Option<filament_exact::ObjectReference>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
-    let world = package
-        .world(ctx.bounds(), ctx.builder())
-        .map_err(|_| InternalFault::new("FR-940", "terminal-predicate-world"))?;
+    let world = match package.world(ctx.bounds(), ctx.builder()) {
+        Ok(world) => world,
+        Err(failure) => {
+            let fault = InternalFault::new("FR-940", "terminal-predicate-world");
+            return selection_evaluation(&failure, ctx, fault);
+        }
+    };
     let bindings = if predicate.reads_self() {
         vec![Value::Reference(self_object.ok_or_else(|| {
             InternalFault::new("FR-124", "terminal-self-object")

@@ -441,6 +441,18 @@ impl From<composite::CompositeHalt> for Halt {
 
 /// FR-090-AC-8, AC-12: a population query's halt as the `StateModel`
 /// family's own evaluation-time result.
+/// The halt for a population manifest that could not be read: its stop, or
+/// the invariant `cause`.
+fn manifest_halt(
+    failure: fsl_semantics::model::observation::AdmissionFailure,
+    cause: &'static str,
+) -> Halt {
+    match failure {
+        fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => Halt::Stop(stop),
+        _ => invariant(cause),
+    }
+}
+
 /// The evaluator's halt for a model query's halt; an absent key's population
 /// is spelled as its canonical node text under `ctx`'s bounds and storage.
 fn model_query_halt(halt: ModelQueryHalt, ctx: &EvalContext<'_>) -> Halt {
@@ -6558,7 +6570,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         let types = self.world.types();
         let manifest = extents
             .manifest(types, self.ctx.bounds(), self.ctx.builder())
-            .map_err(|_| invariant("navigate-manifest-unavailable"))?;
+            .map_err(|failure| manifest_halt(failure, "navigate-manifest-unavailable"))?;
         let multi_valued = matches!(node.value_type(), ValueType::Collection(_));
         let mut elements = Vec::with_capacity(selected.len());
         for target in selected {
@@ -6715,7 +6727,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         let manifest = extents
             .map(|extents| extents.manifest(types, self.ctx.bounds(), self.ctx.builder()))
             .transpose()
-            .map_err(|_| invariant("reaches-manifest-unavailable"))?;
+            .map_err(|failure| manifest_halt(failure, "reaches-manifest-unavailable"))?;
         // A neighbour or the start decided as `navigate` decides a target.
         let decide = |reference: &ObjectReference| match &manifest {
             Some(manifest) => match objects.objects().resolve(reference, types, manifest) {
