@@ -204,3 +204,25 @@ pub fn fixture_integer(text: &str) -> filament_exact::Integer {
     filament_exact::Integer::parse_canonical(text, fixture_bounds(), fixture_storage())
         .expect("a fixture integer is admissible")
 }
+
+/// An object reference under the fixture limits.
+pub fn fixture_object_reference(
+    universe: filament_exact::UniverseId,
+    object_type: filament_exact::EffectiveId,
+    identity: &str,
+) -> filament_exact::ObjectReference {
+    let object = filament_exact::ObjectId::construct(
+        identity.to_owned(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("a fixture object identity is admissible");
+    filament_exact::ObjectReference::construct(
+        universe,
+        object_type,
+        object,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("a fixture object reference is admissible")
+}
