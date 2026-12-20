@@ -128,12 +128,14 @@ fn completed_call_preserves_actual_outcome_and_losses() {
 }
 
 /// A stopped call keeps the kernel's stop as its outcome, with the stop
-/// record of where it stopped, and reports no completed application.
+/// record of where it stopped, and reports no completed application. A
+/// handle cancelled before the call ends it at argument admission, before
+/// any dispatch, with the cancel's own cause.
 #[trace("TC-1338", "FR-090-AC-23")]
 #[test]
 fn a_stopped_call_keeps_its_stop_and_record() {
     let package = sum_package();
-    let report = observe(
+    let cancelled = observe(
         &package,
         "f",
         vec![int(3), int(5)],
@@ -142,10 +144,35 @@ fn a_stopped_call_keeps_its_stop_and_record() {
     );
     assert!(
         matches!(
+            cancelled.evaluation,
+            Err(filament_eval::CallFailure::Cancelled(
+                CancelCause::Requested
+            ))
+        ),
+        "{:?}",
+        cancelled.evaluation
+    );
+    assert!(cancelled.observed.is_empty());
+
+    // `3 + 5` needs four magnitude bits; both operands fit in three.
+    let report = observe(
+        &package,
+        "f",
+        vec![int(3), int(5)],
+        &route::bounds_of(ValueLimits {
+            integer_bits: 3,
+            ..route::LIMITS
+        }),
+        options(),
+    );
+    assert!(
+        matches!(
             report.outcome(),
             Some(FamilyOutcome::Evaluated(Outcome::Stopped(
-                Stop::Cancelled {
-                    cause: CancelCause::Requested
+                Stop::ValueLimit {
+                    limit: LimitKind::IntegerBits,
+                    bound: 3,
+                    ..
                 }
             )))
         ),

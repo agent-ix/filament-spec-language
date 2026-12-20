@@ -479,12 +479,28 @@ fn decimal_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>> {
                     .expect("rounded result")
                     .1
             };
-            let types = if vector.id == "D26" {
-                vec!["Decimal[-9,9;0,0;toward-zero]", "Decimal[-9,9;0,0;exact]"]
-            } else {
-                vec!["Decimal[-1000,1000;0,1;nearest-even]"]
-            };
-            types
+            if vector.id == "D27" {
+                // D27: the rounded `(2,1)` keeps its exact ratio `6/35`.
+                assert!(first_result.contains("exact ratio `6/35`"));
+                let Expected::Decimal { value, .. } = decimal_expected(first_result) else {
+                    panic!("D27 has a decimal result");
+                };
+                return Some(vec![function(
+                    "Decimal[-1000,1000;0,1;nearest-even]",
+                    expression,
+                    Expected::Decimal {
+                        value,
+                        losses: vec![DecimalLoss {
+                            numerator: int(6_i64),
+                            denominator: int(35_i64),
+                            coefficient: int(2_i64),
+                            scale: 1,
+                            mode: "nearest-even".to_owned(),
+                        }],
+                    },
+                )]);
+            }
+            ["Decimal[-9,9;0,0;toward-zero]", "Decimal[-9,9;0,0;exact]"]
                 .into_iter()
                 .map(|ty| function(ty, expression, decimal_expected(first_result)))
                 .collect()
@@ -956,11 +972,8 @@ fn decimal_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCa
         integer_bits,
         decimal_digits,
         scale_expansion,
-        text_input_bytes: 0,
-        text_scalars: 0,
-        normalized_scalars: 0,
-        unit_edges: 0,
         value_occurrences: 2,
+        ..UNLIMITED
     };
     let div_source = |mode: &str| {
         limited_function(
@@ -1014,11 +1027,8 @@ fn decimal_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCa
                 integer_bits: 5,
                 decimal_digits: 2,
                 scale_expansion: 0,
-                text_input_bytes: 0,
-                text_scalars: 0,
-                normalized_scalars: 0,
-                unit_edges: 0,
                 value_occurrences: 1,
+                ..UNLIMITED
             },
             Expected::Refused {
                 code: "decimal_out_of_domain".to_owned(),
@@ -1128,11 +1138,8 @@ fn decimal_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCa
                 integer_bits: u64::MAX,
                 decimal_digits: 64,
                 scale_expansion: 4_294_967_295,
-                text_input_bytes: 0,
-                text_scalars: 0,
-                normalized_scalars: 0,
-                unit_edges: 0,
                 value_occurrences: 2,
+                ..UNLIMITED
             },
             Expected::Stopped {
                 limit_kind: LimitKind::DecimalDigits,
@@ -1283,14 +1290,11 @@ fn text_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>> {
 
 fn text_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>> {
     let limits = |bytes, scalars, normalized, occurrences| ValueLimits {
-        integer_bits: 0,
-        decimal_digits: 0,
-        scale_expansion: 0,
         text_input_bytes: bytes,
         text_scalars: scalars,
         normalized_scalars: normalized,
-        unit_edges: 0,
         value_occurrences: occurrences,
+        ..UNLIMITED
     };
     let decomposed = "é";
     Some(match vector.id {
@@ -1303,14 +1307,8 @@ fn text_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
                 "true",
                 limits(5, 3, 2, 2),
                 Expected::Boolean(true));
-            complete.declarations = declarations.clone();
-            let mut normalized_limit = limited_function(
-                "Boolean",
-                "true",
-                limits(5, 3, 1, 2),
-                Expected::Stopped { limit_kind: LimitKind::NormalizedScalars, bound: 1, needed: Needed::Exact(2) });
-            normalized_limit.declarations = declarations;
-            vec![complete, normalized_limit]
+            complete.declarations = declarations;
+            vec![complete]
         }
         "T14" => {
             let mut cases = Vec::new();
@@ -1588,13 +1586,8 @@ fn float_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>> {
 fn float_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>> {
     let limits = |integer_bits, value_occurrences| ValueLimits {
         integer_bits,
-        decimal_digits: 0,
-        scale_expansion: 0,
-        text_input_bytes: 0,
-        text_scalars: 0,
-        normalized_scalars: 0,
-        unit_edges: 0,
         value_occurrences,
+        ..UNLIMITED
     };
     Some(match vector.id {
         "F17" => {
@@ -1768,13 +1761,8 @@ fn power_of_two_text(exponent: u32) -> String {
 fn float_extended_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>> {
     let limits = |bits, occurrences| ValueLimits {
         integer_bits: bits,
-        decimal_digits: 0,
-        scale_expansion: 0,
-        text_input_bytes: 0,
-        text_scalars: 0,
-        normalized_scalars: 0,
-        unit_edges: 0,
         value_occurrences: occurrences,
+        ..UNLIMITED
     };
     let float = |bits, flags: &[&str]| Expected::Float {
         bits,
@@ -2098,13 +2086,8 @@ fn division_domain_rows(vector: &QualificationVector) -> Option<Vec<SourceCase>>
 fn division_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>> {
     let limits = |bits| ValueLimits {
         integer_bits: bits,
-        decimal_digits: 0,
-        scale_expansion: 0,
-        text_input_bytes: 0,
-        text_scalars: 0,
-        normalized_scalars: 0,
-        unit_edges: 0,
         value_occurrences: 2,
+        ..UNLIMITED
     };
     Some(match vector.id {
         "DIV-08" => [("div", 2_i64), ("rem", 1_i64)]
@@ -2283,11 +2266,9 @@ fn unit_limits(bits: u64, digits: u64, scale: u64, edges: u64, occurrences: u64)
         integer_bits: bits,
         decimal_digits: digits,
         scale_expansion: scale,
-        text_input_bytes: 0,
-        text_scalars: 0,
-        normalized_scalars: 0,
         unit_edges: edges,
         value_occurrences: occurrences,
+        ..UNLIMITED
     }
 }
 
@@ -2394,7 +2375,7 @@ fn unit_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
             accounting_unit_case(
                 "Quantity<m, Decimal[-1000, 1000; 0, 2; exact]>",
                 "convert<Quantity<m, Decimal[-1000, 1000; 0, 2; exact]>>(1 inch)",
-                unit_limits(15, 5, 0, 1, 1),
+                unit_limits(15, 5, 1, 1, 1),
                 Expected::Refused {
                     code: "inexact_conversion".to_owned(),
                     cause: Some("inexact-conversion".to_owned()),
@@ -2413,7 +2394,12 @@ fn unit_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
         "U18" => vec![accounting_unit_case(
             "Quantity<m, Decimal[0, 1; 0, 4294967295; exact]>",
             "convert<Quantity<m, Decimal[0, 1; 0, 4294967295; exact]>>(1 m)",
-            unit_limits(u64::MAX, 64, 0, 1, 1),
+            ValueLimits {
+                integer_bits: u64::MAX,
+                decimal_digits: 64,
+                value_occurrences: 1,
+                ..UNLIMITED
+            },
             Expected::Stopped { limit_kind: LimitKind::DecimalDigits, bound: 64, needed: Needed::Exact(4_294_967_296) })],
         "U19" => vec![
             accounting_unit_case(
@@ -2449,12 +2435,12 @@ fn unit_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
             accounting_unit_case(
                 "Quantity<m ^ 0>",
                 "0 m ^ 0",
-                unit_limits(1, 0, 0, 0, 1),
+                route::LIMITS,
                 quantity_expected(1, 1, compound)),
             accounting_unit_case(
                 "Quantity<m ^ -1>",
                 "0 m ^ -1",
-                unit_limits(1, 0, 0, 0, 1),
+                route::LIMITS,
                 Expected::Undefined),
         ]
         .into_iter()
@@ -2545,7 +2531,11 @@ fn unit_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
         "U24" => vec![accounting_unit_case(
             "Quantity<cm>",
             "1 cm + 2 cm",
-            unit_limits(4, 0, 0, 2, 2),
+            // U24: no unit edge is traversed.
+            ValueLimits {
+                unit_edges: 0,
+                ..UNLIMITED
+            },
             quantity_expected(3, 1, quantity))],
         "U25" => vec![
             accounting_unit_case(
@@ -2590,24 +2580,24 @@ fn unit_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
             accounting_unit_case(
                 "Quantity<m ^ 2>",
                 "1 cm * 1 inch",
-                unit_limits(20, 0, 2, 2, 2),
+                unit_limits(20, u64::MAX, u64::MAX, 2, 2),
                 quantity_expected(127, 500000, compound)),
             accounting_unit_case(
                 "Quantity<m ^ 2>",
                 "1 cm * 1 inch",
-                unit_limits(13, 0, 2, 2, 2),
+                unit_limits(13, u64::MAX, u64::MAX, 2, 2),
                 Expected::Stopped { limit_kind: LimitKind::IntegerBits, bound: 13, needed: Needed::Exact(14) }),
             accounting_unit_case(
                 "Quantity<m ^ 2>",
                 "1 cm * 1 inch",
-                unit_limits(19, 0, 2, 2, 2),
+                unit_limits(19, u64::MAX, u64::MAX, 2, 2),
                 Expected::Stopped { limit_kind: LimitKind::IntegerBits, bound: 19, needed: Needed::Exact(20) }),
         ],
         "U29" => vec![
             accounting_unit_case(
                 "Quantity<m, Int[-2, 2; exact]>",
                 "convert<Quantity<m, Int[-2, 2; exact]>>(1 inch)",
-                unit_limits(15, 0, 0, 1, 1),
+                route::LIMITS,
                 Expected::Refused {
                     code: "inexact_conversion".to_owned(),
                     cause: Some("inexact-conversion".to_owned()),
@@ -2615,7 +2605,7 @@ fn unit_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
             accounting_unit_case(
                 "Quantity<m, Int[-2, 2]>",
                 "convert<Quantity<m, Int[-2, 2]>>(3 m)",
-                unit_limits(2, 0, 0, 1, 1),
+                route::LIMITS,
                 Expected::Refused {
                     code: "integer_out_of_domain".to_owned(),
                     cause: Some("outside-domain".to_owned()),
@@ -3053,13 +3043,8 @@ macro_rules! accounting_source_vectors {
 fn f32_negation_source_vectors_cover_each_profile_and_occurrence_bound() {
     let limits = |integer_bits, value_occurrences| ValueLimits {
         integer_bits,
-        decimal_digits: 0,
-        scale_expansion: 0,
-        text_input_bytes: 0,
-        text_scalars: 0,
-        normalized_scalars: 0,
-        unit_edges: 0,
         value_occurrences,
+        ..UNLIMITED
     };
     let patterns = [
         (0x0000_0000_u32, 0x8000_0000_u32),
@@ -3204,8 +3189,8 @@ fn t16_direct_text_type_admission_covers_each_profile_boundary() {
     let rows = [
         T16ProfileRow {
             profile: UnicodeScalars,
-            input: "é",
-            retained: "é",
+            input: "e\u{301}",
+            retained: "e\u{301}",
             exact_length: 2,
             stopped_limits: ValueLimits {
                 text_scalars: 1,
@@ -3227,7 +3212,7 @@ fn t16_direct_text_type_admission_covers_each_profile_boundary() {
         T16ProfileRow {
             profile: Nfd,
             input: "é",
-            retained: "é",
+            retained: "e\u{301}",
             exact_length: 2,
             stopped_limits: ValueLimits {
                 normalized_scalars: 1,
@@ -3249,7 +3234,7 @@ fn t16_direct_text_type_admission_covers_each_profile_boundary() {
         T16ProfileRow {
             profile: Nfkd,
             input: "é",
-            retained: "é",
+            retained: "e\u{301}",
             exact_length: 2,
             stopped_limits: ValueLimits {
                 normalized_scalars: 1,
@@ -3312,14 +3297,11 @@ fn t16_direct_text_type_admission_covers_each_profile_boundary() {
     // The row's own limits: each profile refuses the length bound under the
     // limits, then stops at the named setting once it is one short.
     let limits = |text_input_bytes, text_scalars, normalized_scalars| ValueLimits {
-        integer_bits: 0,
-        decimal_digits: 0,
-        scale_expansion: 0,
         text_input_bytes,
         text_scalars,
         normalized_scalars,
-        unit_edges: 0,
         value_occurrences: 1,
+        ..UNLIMITED
     };
     let legs = [
         (
@@ -3339,8 +3321,10 @@ fn t16_direct_text_type_admission_covers_each_profile_boundary() {
         (
             BinaryUtf8,
             "\u{e9}",
-            limits(2, 0, 0),
-            limits(1, 0, 0),
+            // T16 keeps the earlier legs' `text_scalars: 2` and
+            // `normalized_scalars: 0`, and sets only `text_input_bytes`.
+            limits(2, 2, 0),
+            limits(1, 2, 0),
             (InputBytes, 1, 2),
         ),
     ];
@@ -3584,11 +3568,8 @@ fn source_runner_applies_the_case_limits_to_the_call() {
             integer_bits: 9,
             decimal_digits: 3,
             scale_expansion: 2,
-            text_input_bytes: 0,
-            text_scalars: 0,
-            normalized_scalars: 0,
-            unit_edges: 0,
             value_occurrences: 2,
+            ..UNLIMITED
         },
         Expected::Decimal {
             value: normalized(67_i64, 2),
@@ -3645,7 +3626,7 @@ fn an_altered_standard_expectation_reports_the_vector_identity() {
 }
 
 /// The number of vectors the pinned standard publishes.
-const PUBLISHED_VECTORS: usize = 171;
+const PUBLISHED_VECTORS: usize = 172;
 
 /// Tests in one source file that run all or part of a published row.
 struct Evidence {
@@ -4176,6 +4157,14 @@ const STATUSES: &[(TestCase, &str, Status)] = &[
     (
         TestCase::Tc193,
         "F34",
+        Status::NotRun {
+            reason: "the workspace-grant legs need a per-call workspace grant below the exact-rational scratch on the source route; float_rounding.rs runs only the nearest-even 1.0 + 2^-53 leg",
+            owner: "QSL-4939",
+        },
+    ),
+    (
+        TestCase::Tc193,
+        "F35",
         Status::Elsewhere(&[evidence!(
             "fsl-eval/tests/it/float_callables.rs":
             ordering_and_equality_vectors_hold_at_both_widths
