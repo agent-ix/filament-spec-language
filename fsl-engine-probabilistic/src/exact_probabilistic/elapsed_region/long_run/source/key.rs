@@ -34,7 +34,6 @@ impl<'a> NativeKeys<'a> {
         activation: Option<&'a ObjectReference>,
         identity_limits: IdentityLimits,
         budget: &mut impl ProbabilityFunding<'fund>,
-        cancel: &Cancel,
     ) -> Result<Self, ProbabilityDocumentError> {
         if caps.len() != timed.places().len() || scale == 0 {
             return Err(ProbabilityDocumentError::ObjectiveMismatch);
@@ -47,12 +46,11 @@ impl<'a> NativeKeys<'a> {
             .reserve_storage(super::super::super::storage_bytes(bytes))
             .map_err(|_| budget.denied())?;
         let mut identities = Vec::with_capacity(caps.len());
+        let item = budget.item();
         for place in 0..caps.len() {
-            identities.push(
-                timed
-                    .clock_place_identity_bytes_with_budget(place, identity_limits, budget, cancel)
-                    .map_err(|error| budget.refusal(error))?,
-            );
+            let bytes =
+                timed.clock_place_identity_bytes_with_budget(place, identity_limits, &item.ctx());
+            identities.push(bytes.map_err(|error| budget.refusal(error))?);
         }
         Ok(Self {
             caps,
@@ -145,10 +143,13 @@ impl<'a> NativeKeys<'a> {
                 ticks_per_unit: 1,
             }),
         };
-        let model = timed
-            .system()
-            .state_key_bytes_with_budget(&position.model, self.identity_limits, budget, cancel)
-            .map_err(|error| budget.refusal(error))?;
+        let item = budget.item();
+        let model = timed.system().state_key_bytes_with_budget(
+            &position.model,
+            self.identity_limits,
+            &item.ctx(),
+        );
+        let model = model.map_err(|error| budget.refusal(error))?;
         let key = budget
             .general_region_key(
                 &key,

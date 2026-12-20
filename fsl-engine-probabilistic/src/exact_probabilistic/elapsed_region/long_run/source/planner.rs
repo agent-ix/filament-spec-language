@@ -58,11 +58,7 @@ where
             let mut copied = Self::retained_buffer(&mut self.admission, tie.len())?;
             Self::collection_work(&mut self.admission, Some(tie.len()))?;
             for schedule in tie {
-                copied.push(Self::copy_schedule(
-                    schedule,
-                    &mut self.admission,
-                    self.cancel,
-                )?);
+                copied.push(Self::copy_schedule(schedule, &mut self.admission)?);
             }
             Ok((key, copied))
         } else {
@@ -79,11 +75,7 @@ where
             let mut copied = Self::retained_buffer(&mut self.admission, remaining.len())?;
             Self::collection_work(&mut self.admission, Some(remaining.len()))?;
             for schedule in remaining {
-                copied.push(Self::copy_schedule(
-                    schedule,
-                    &mut self.admission,
-                    self.cancel,
-                )?);
+                copied.push(Self::copy_schedule(schedule, &mut self.admission)?);
             }
             Ok((fire, copied))
         }
@@ -116,7 +108,7 @@ where
                     let mut copied = Vec::new();
                     for schedule in remaining.iter().filter(|schedule| *schedule != skipped) {
                         let schedule =
-                            Self::copy_schedule(schedule, &mut self.admission, self.cancel)?;
+                            Self::copy_schedule(schedule, &mut self.admission)?;
                         Self::reserve_capacity(&mut self.admission, &mut copied, 1)?;
                         copied.push(schedule);
                     }
@@ -130,7 +122,8 @@ where
         if remaining.len() == 1 {
             self.finish_plan(&mut target)?;
         }
-        self.post_action(at, target, super::zero(), false, None)
+        let zero = self.zero.clone();
+        self.post_action(at, target, zero, false, None)
     }
 
     /// End only after the last original due identity was processed. The
@@ -189,7 +182,7 @@ where
         loop {
             self.poll()?;
             let physical = self.representative_of(&model, &geometry)?;
-            if self.timed.broken_invariant(&physical)?.is_some() {
+            if self.broken_invariant(&physical)? {
                 break;
             }
             for law in self.window_laws_in(&model, &geometry, self.source.positions[ready].phase)? {
@@ -417,7 +410,7 @@ where
                     for schedule in &tie {
                         self.poll()?;
                         let schedule =
-                            Self::copy_schedule(schedule, &mut self.admission, self.cancel)?;
+                            Self::copy_schedule(schedule, &mut self.admission)?;
                         Self::reserve_capacity(&mut self.admission, &mut retained, 1)?;
                         retained.push(schedule);
                     }
@@ -473,11 +466,7 @@ where
         };
         let mut due = Self::retained_buffer(&mut self.admission, tie.len())?;
         for schedule in tie {
-            due.push(Self::copy_schedule(
-                schedule,
-                &mut self.admission,
-                self.cancel,
-            )?);
+            due.push(Self::copy_schedule(schedule, &mut self.admission)?);
         }
         let mut pending = std::collections::VecDeque::new();
         Self::reserve_queue_capacity(&mut self.admission, &mut pending, 1)?;
@@ -573,7 +562,7 @@ where
                 };
                 let mut next = Vec::new();
                 for schedule in remaining.iter().filter(|schedule| *schedule != due) {
-                    let copied = Self::copy_schedule(schedule, &mut self.admission, self.cancel)?;
+                    let copied = Self::copy_schedule(schedule, &mut self.admission)?;
                     Self::reserve_capacity(&mut self.admission, &mut next, 1)?;
                     next.push(copied);
                 }
@@ -601,7 +590,7 @@ where
                         .filter(|schedule| *schedule != &law.schedule)
                     {
                         let copied =
-                            Self::copy_schedule(schedule, &mut self.admission, self.cancel)?;
+                            Self::copy_schedule(schedule, &mut self.admission)?;
                         Self::reserve_capacity(&mut self.admission, &mut next, 1)?;
                         next.push(copied);
                     }

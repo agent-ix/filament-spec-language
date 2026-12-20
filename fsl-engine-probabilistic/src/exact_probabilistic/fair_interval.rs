@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-1041/FR-1042 interval bounds for fair eventual probabilities.
 
-use crate::exact_probabilistic::Q;
-use filament_exact::{Cancel, Integer, Rational};
+use crate::exact_probabilistic::item::ItemExec;
+use filament_exact::Rational;
 use ix_trace_rs::implements;
 
-use super::fair::maximal_fair_end_components_within_meter;
+use super::fair::maximal_fair_end_components_within;
+use super::finite_horizon::round;
 use super::rows::Evaluation;
 use super::{
     decide_until_threshold, Dyadic, ExactProbLimits, ProbProduct, UnboundedError,
@@ -27,13 +28,12 @@ pub fn decide_fair_reachability_threshold(
     target: &[bool],
     threshold: &Rational,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
-    item: &crate::exact_probabilistic::item::ItemExec<'_>,
+    item: &ItemExec<'_>,
 ) -> Result<UnboundedOutcome, UnboundedError> {
     if target.len() != product.states.len() {
         return Err(UnboundedError::InvalidState);
     }
-    let evaluation = Evaluation::of(product).map_err(|_| UnboundedError::InvalidProbability)?;
+    let evaluation = Evaluation::of(product, item)?;
     let target = evaluation
         .extend(target)
         .ok_or(UnboundedError::InvalidState)?;
@@ -42,9 +42,8 @@ pub fn decide_fair_reachability_threshold(
         .map(|is_target| !is_target)
         .collect::<Vec<_>>();
     let mut fair_targets = vec![false; target.len()];
-    for component in
-        maximal_fair_end_components_within_meter(&evaluation.product, &domain, item, cancel)
-            .map_err(|error| match error {
+    for component in maximal_fair_end_components_within(&evaluation.product, &domain, item)
+        .map_err(|error| match error {
             super::FairProductError::Product(error) => error,
             _ => UnboundedError::InvalidState,
         })?
@@ -53,7 +52,8 @@ pub fn decide_fair_reachability_threshold(
             fair_targets[state.index()] = true;
         }
     }
-    let avoidance_threshold = Rational::from_integer(Integer::from(1_i64)).sub(threshold);
+    let one = item.one()?;
+    let avoidance_threshold = item.sub(&one, threshold)?;
     match decide_until_threshold(
         &evaluation.product,
         &domain,
@@ -61,12 +61,12 @@ pub fn decide_fair_reachability_threshold(
         UnboundedObjective::Max,
         &avoidance_threshold,
         limits,
-        cancel,
+        item,
     )? {
         UnboundedOutcome::Exact(mut result) => {
             for value in &mut result.values {
                 if let super::ExtRational::Finite(value) = value {
-                    *value = Rational::from_integer(Integer::from(1_i64)).sub(value);
+                    *value = item.sub(&one, value)?;
                 }
             }
             result.values = evaluation.restrict(result.values);
@@ -79,8 +79,8 @@ pub fn decide_fair_reachability_threshold(
             sweeps,
             policy,
         } => {
-            let projected_lower = evaluation.restrict(upper.iter().map(complement).collect());
-            let projected_upper = evaluation.restrict(lower.iter().map(complement).collect());
+            let projected_lower = evaluation.restrict(complements(&upper, item)?);
+            let projected_upper = evaluation.restrict(complements(&lower, item)?);
             Ok(UnboundedOutcome::Bounds {
                 lower: projected_lower,
                 upper: projected_upper,
@@ -91,22 +91,27 @@ pub fn decide_fair_reachability_threshold(
         }
         UnboundedOutcome::PrecisionBudget { lower, upper } => {
             Ok(UnboundedOutcome::PrecisionBudget {
-                lower: evaluation.restrict(upper.iter().map(complement).collect()),
-                upper: evaluation.restrict(lower.iter().map(complement).collect()),
+                lower: evaluation.restrict(complements(&upper, item)?),
+                upper: evaluation.restrict(complements(&lower, item)?),
             })
         }
         stopped @ UnboundedOutcome::Stopped(_) => Ok(stopped),
     }
 }
 
-fn complement(value: &Dyadic) -> Dyadic {
-    Dyadic {
-        mantissa: (BigInt::from(1_u8) << value.exponent) - &value.mantissa,
-        exponent: value.exponent,
-    }
+/// `1 - value` for each endpoint: the same power-of-two denominator, so the
+/// rounding at that precision is exact.
+fn complements(values: &[Dyadic], item: &ItemExec<'_>) -> Result<Vec<Dyadic>, UnboundedError> {
+    let one = item.one()?;
+    values
+        .iter()
+        .map(|value| -> Result<Dyadic, UnboundedError> {
+            let rational = value.rational(item)?;
+            let complement = item.sub(&one, &rational)?;
+            Ok(round(&complement, value.exponent, false, item)?)
+        })
+        .collect()
 }
-
-use num_bigint::BigInt;
 
 #[cfg(test)]
 mod tests {

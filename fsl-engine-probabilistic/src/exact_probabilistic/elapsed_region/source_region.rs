@@ -31,13 +31,27 @@ impl SourceGraph {
             return Ok(None);
         };
         let count = self.clock_identities.len();
+        let item = admission.item();
+        let live_clocks = timed
+            .live_clocks(model, &item.ctx())
+            .map_err(ProductRefusal::Expansion)?;
+        let mut all_live = true;
+        for place in timed.places() {
+            if !timed
+                .live(place, model, &item.ctx())
+                .map_err(ProductRefusal::Expansion)?
+            {
+                all_live = false;
+                break;
+            }
+        }
         if self.lattice
             || timed.carries_clocks()
             || timed.places().len() != count
             || live.len() != count
             || !live.iter().copied().eq(0..count)
-            || timed.live_clocks(model) != u64::try_from(count).unwrap_or(u64::MAX)
-            || timed.places().iter().any(|place| !timed.live(place, model))
+            || live_clocks != u64::try_from(count).unwrap_or(u64::MAX)
+            || !all_live
             || region.caps() != grid.caps.as_slice()
             || source_grid.scale == 0
             || grid.scale == 0
@@ -51,28 +65,27 @@ impl SourceGraph {
         };
         let cancel = admission.cancel();
         for (at, expected) in self.clock_identities.iter().enumerate() {
-            let actual = timed
-                .ordinary_clock_place_identity_bytes_with_budget(
-                    at,
-                    IdentityLimits::default(),
-                    admission,
-                    cancel,
-                )
-                .map_err(|error| {
-                    super::super::source_admission_refusal(admission.refusal(error))
-                })?;
-            admission.poll().map_err(|_| {
-                super::super::source_admission_refusal(
-                    admission.denied(),
-                )
+            let actual = timed.ordinary_clock_place_identity_bytes_with_budget(
+                at,
+                IdentityLimits::default(),
+                &item.ctx(),
+            );
+            let actual = actual.map_err(|error| {
+                super::super::source_admission_refusal(admission.refusal(error))
             })?;
+            admission
+                .poll()
+                .map_err(|_| super::super::source_admission_refusal(admission.denied()))?;
             if actual != *expected {
                 return Ok(None);
             }
         }
-        let model_bytes = timed
-            .system()
-            .state_key_bytes_with_budget(model, IdentityLimits::default(), admission, cancel)
+        let model_bytes = timed.system().state_key_bytes_with_budget(
+            model,
+            IdentityLimits::default(),
+            &item.ctx(),
+        );
+        let model_bytes = model_bytes
             .map_err(|error| super::super::source_admission_refusal(admission.refusal(error)))?;
         let key = admission
             .ordinary_region_key(

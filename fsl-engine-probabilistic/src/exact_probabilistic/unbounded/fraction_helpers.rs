@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use crate::exact_probabilistic::Q;
 use super::*;
 
 #[implements("FR-199-AC-6")]
@@ -10,29 +9,22 @@ pub(super) fn route_positive_attainer(
     proof: &[Option<usize>],
     selected: &mut [Option<usize>],
     weight: FractionWeight<'_>,
-    control: SolveControl<'_>,
-    item: &crate::exact_probabilistic::item::ItemExec<'_>,
+    item: &ItemExec<'_>,
 ) -> Result<(), UnboundedError> {
-    let classes = policy_bottom_components(graph, component, proof, item, control.cancel)?;
+    let classes = policy_bottom_components(graph, component, proof, item)?;
     for class in classes {
         let mut positive = false;
         for state in &class {
             let action = proof[*state].ok_or(UnboundedError::MissingAction)?;
             for edge in &graph.choices[*state][action].edges {
                 charge_refinement_work(item)?;
-                positive |= !weight.at(edge)?.is_zero();
+                positive |= !weight.at(edge, item)?.is_zero();
             }
         }
         if positive {
             // The proof policy need only attain in one positive class. The
             // actual scheduler must reach an attaining class from every state.
-            return route_within_component_with_work(
-                graph,
-                component,
-                &class,
-                selected,
-                &mut || charge_refinement_work(item),
-            );
+            return route_within_component(graph, component, &class, selected, item);
         }
     }
     Err(UnboundedError::InvalidState)
@@ -46,8 +38,7 @@ pub(super) fn zero_weight_graph<'a>(
     internal: &[Vec<usize>],
     weight: FractionWeight<'_>,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
-    item: &crate::exact_probabilistic::item::ItemExec<'_>,
+    item: &ItemExec<'_>,
 ) -> Result<Graph<'a>, UnboundedError> {
     let inline = graph
         .product
@@ -67,7 +58,7 @@ pub(super) fn zero_weight_graph<'a>(
             let mut all_zero = true;
             for edge in &choice.edges {
                 charge_refinement_work(item)?;
-                all_zero &= weight.at(edge)?.is_zero();
+                all_zero &= weight.at(edge, item)?.is_zero();
             }
             if all_zero {
                 let bytes = std::mem::size_of::<Choice<'_>>().saturating_add(
@@ -100,9 +91,8 @@ pub(super) fn zero_pair(
     predicate: &[bool],
     weight: FractionWeight<'_>,
     objective: UnboundedObjective,
-    control: SolveControl<'_>,
-    item: &crate::exact_probabilistic::item::ItemExec<'_>,
-    shared: Option<&Budget>,
+    limits: &ExactProbLimits,
+    item: &ItemExec<'_>,
 ) -> Result<Option<ZeroWeightResult>, UnboundedError> {
     let evidence_bytes = component
         .len()
@@ -114,7 +104,7 @@ pub(super) fn zero_pair(
         )
         .and_then(|bytes| u64::try_from(bytes).ok())
         .ok_or(UnboundedError::MaxWorkingBytes)?;
-    if evidence_bytes > control.limits.document.storage_bytes {
+    if evidence_bytes > limits.document.storage_bytes {
         return Err(UnboundedError::MaxWorkingBytes);
     }
     let members = component
@@ -136,7 +126,7 @@ pub(super) fn zero_pair(
                 retained = retained
                     .checked_add(std::mem::size_of::<usize>() as u64)
                     .ok_or(UnboundedError::MaxWorkingBytes)?;
-                if retained > control.limits.document.storage_bytes {
+                if retained > limits.document.storage_bytes {
                     return Err(UnboundedError::MaxWorkingBytes);
                 }
                 staying.push(index);
@@ -149,30 +139,20 @@ pub(super) fn zero_pair(
         for action in &internal[local] {
             for edge in &graph.choices[*state][*action].edges {
                 charge_refinement_work(item)?;
-                positive |= !weight.at(edge)?.is_zero();
+                positive |= !weight.at(edge, item)?.is_zero();
             }
         }
     }
     if !positive {
         return Ok(None);
     }
-    let zero = zero_weight_graph(
-        graph,
-        component,
-        &internal,
-        weight,
-        control.limits,
-        control.cancel,
-        item,
-    )?;
-    let parts = maximal_end_components_from_with_work(&zero, members, &mut || {
-        charge_refinement_work(item)
-    })?;
+    let zero = zero_weight_graph(graph, component, &internal, weight, limits, item)?;
+    let parts = maximal_end_components_from(&zero, members, item)?;
     let mut bias_union = Vec::new();
     let mut extremum: Option<Q> = None;
     let mut witness = Vec::new();
     for part in parts {
-        let (rho, policy, bias, _) = optimize_mec_fraction_with_budget(
+        let (rho, policy, bias, _) = optimize_mec_fraction(
             &zero,
             &part,
             predicate,
@@ -180,14 +160,16 @@ pub(super) fn zero_pair(
                 weight: FractionWeight::Positions,
                 objective,
             },
-            control,
+            limits,
             item,
-            shared,
         )?;
-        let better = extremum.as_ref().is_none_or(|current| match objective {
-            UnboundedObjective::Min => rho < *current,
-            UnboundedObjective::Max => rho > *current,
-        });
+        let better = match extremum.as_ref() {
+            None => true,
+            Some(current) => match objective {
+                UnboundedObjective::Min => item.lt(&rho, current)?,
+                UnboundedObjective::Max => item.gt(&rho, current)?,
+            },
+        };
         if better {
             witness.clear();
             for state in &part {
@@ -239,15 +221,15 @@ pub(super) fn enumerate_fraction_policies(
     predicate: &[bool],
     fraction: FractionObjective<'_>,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
-    item: &crate::exact_probabilistic::item::ItemExec<'_>,
-    shared_budget: Option<&Budget>,
+    item: &ItemExec<'_>,
     internal: &[Vec<usize>],
     unweighted_component: bool,
 ) -> Result<(Vec<FractionPolicy>, u64), UnboundedError> {
     let FractionObjective { weight, objective } = fraction;
     let limit = limits.max_policy_iterations;
     let max_rational_bits = limits.max_rational_bits;
+    let zero = item.zero()?;
+    let one = item.one()?;
     let mut indices = vec![0_usize; component.len()];
     let mut candidates = Vec::new();
     let mut candidate_bytes = 0_u64;
@@ -257,14 +239,6 @@ pub(super) fn enumerate_fraction_policies(
         examined = examined.saturating_add(1);
         if examined > limit {
             return Err(UnboundedError::MaxPolicyIterations);
-        }
-        if let Some(budget) = shared_budget {
-            budget
-                .admit_size(Setting::ExactProbMaxPolicyIterations, examined)
-                .map_err(|stop| match stop {
-                    BudgetStop::Cancelled(cause) => UnboundedError::Cancelled(cause),
-                    _ => UnboundedError::MaxPolicyIterations,
-                })?;
         }
         let policy_bytes = graph
             .product
@@ -290,14 +264,15 @@ pub(super) fn enumerate_fraction_policies(
         // values, so it is not itself a candidate scalar; the enumeration
         // also considers the policies that route all states to either
         // extremal class.
-        let bottom_components = policy_bottom_components(graph, component, &policy, item, cancel)?;
+        let bottom_components = policy_bottom_components(graph, component, &policy, item)?;
         if bottom_components.len() == 1 {
             let recurrent = &bottom_components[0];
             let stationary = stationary_distribution_with_policy(
                 graph,
                 recurrent,
                 &policy,
-                Dense::new(limits, cancel),
+                Dense::new(limits),
+                item,
             )?;
             if stationary
                 .iter()
@@ -305,33 +280,36 @@ pub(super) fn enumerate_fraction_policies(
             {
                 return Err(UnboundedError::MaxRationalBits);
             }
-            let mut numerator = zero();
-            let mut denominator = zero();
-            let mut rewards = vec![zero(); component.len()];
-            let mut weights = vec![zero(); component.len()];
+            let mut numerator = zero.clone();
+            let mut denominator = zero.clone();
+            let mut rewards = vec![zero.clone(); component.len()];
+            let mut weights = vec![zero.clone(); component.len()];
             for (component_local, state) in component.iter().copied().enumerate() {
                 charge_refinement_work(item)?;
                 let action = policy[state].ok_or(UnboundedError::MissingAction)?;
                 let choice = graph.choices[state]
                     .get(action)
                     .ok_or(UnboundedError::MissingAction)?;
-                let mut step_weight = zero();
+                let mut step_weight = zero.clone();
                 for edge in &choice.edges {
                     let edge_weight = if unweighted_component {
-                        one()
+                        one.clone()
                     } else {
-                        weight.at(edge)?
+                        weight.at(edge, item)?
                     };
-                    step_weight = step_weight.add(&edge.probability.mul(&edge_weight));
+                    let share = item.mul(&edge.probability, &edge_weight)?;
+                    step_weight = item.add(&step_weight, &share)?;
                 }
                 let step_reward = if predicate[state] {
                     step_weight.clone()
                 } else {
-                    zero()
+                    zero.clone()
                 };
                 if let Some(local) = recurrent.iter().position(|candidate| *candidate == state) {
-                    numerator = numerator.add(&stationary[local].mul(&step_reward));
-                    denominator = denominator.add(&stationary[local].mul(&step_weight));
+                    let earned = item.mul(&stationary[local], &step_reward)?;
+                    numerator = item.add(&numerator, &earned)?;
+                    let spent = item.mul(&stationary[local], &step_weight)?;
+                    denominator = item.add(&denominator, &spent)?;
                 }
                 rewards[component_local] = step_reward;
                 weights[component_local] = step_weight;
@@ -349,21 +327,25 @@ pub(super) fn enumerate_fraction_policies(
                 // its unweighted stationary occupancy. Keep the same
                 // numerator/denominator representation so policy
                 // improvement and its bias certificate use one objective.
-                numerator = zero();
-                denominator = zero();
+                numerator = zero.clone();
+                denominator = zero.clone();
                 for (component_local, state) in component.iter().copied().enumerate() {
-                    weights[component_local] = one();
-                    rewards[component_local] = if predicate[state] { one() } else { zero() };
+                    weights[component_local] = one.clone();
+                    rewards[component_local] = if predicate[state] {
+                        one.clone()
+                    } else {
+                        zero.clone()
+                    };
                     if let Some(local) = recurrent.iter().position(|candidate| *candidate == state)
                     {
-                        numerator =
-                            numerator.add(&stationary[local].mul(&rewards[component_local]));
-                        denominator = denominator.add(&stationary[local]);
+                        let earned = item.mul(&stationary[local], &rewards[component_local])?;
+                        numerator = item.add(&numerator, &earned)?;
+                        denominator = item.add(&denominator, &stationary[local])?;
                     }
                 }
             }
-            let rho = numerator
-                .div(&denominator)
+            let rho = item
+                .div(&numerator, &denominator)?
                 .ok_or(UnboundedError::ZeroWeightComponent)?;
             if numerator.max_part_bits() > max_rational_bits
                 || denominator.max_part_bits() > max_rational_bits
@@ -392,16 +374,19 @@ pub(super) fn enumerate_fraction_policies(
                 // Ratios are already exact. Keep only the extremal scalar;
                 // the sharp bias/policy is reconstructed separately below
                 // and is allowed to have several recurrent classes.
-                let replace =
-                    candidates
-                        .first()
-                        .is_none_or(|best: &FractionPolicy| match objective {
-                            UnboundedObjective::Min => candidate.rho < best.rho,
-                            UnboundedObjective::Max => candidate.rho > best.rho,
-                        });
+                let replace = match candidates.first() {
+                    None => true,
+                    Some(best) => {
+                        let best: &FractionPolicy = best;
+                        match objective {
+                            UnboundedObjective::Min => item.lt(&candidate.rho, &best.rho)?,
+                            UnboundedObjective::Max => item.gt(&candidate.rho, &best.rho)?,
+                        }
+                    }
+                };
                 let endpoint = match objective {
                     UnboundedObjective::Min => candidate.rho.is_zero(),
-                    UnboundedObjective::Max => candidate.rho == one(),
+                    UnboundedObjective::Max => is_one(&candidate.rho),
                 };
                 if replace {
                     candidates.clear();

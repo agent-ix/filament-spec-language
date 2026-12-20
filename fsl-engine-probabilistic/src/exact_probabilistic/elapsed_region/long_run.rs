@@ -119,17 +119,14 @@ impl Geometry {
             admission
                 .poll()
                 .map_err(|_| admission.denied())?;
-            let cancel = admission.cancel();
-            if !timed
-                .live_with_budget(
-                    place,
-                    step.post(),
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    admission,
-                    cancel,
-                )
-                .map_err(|error| admission.refusal(error))?
-            {
+            let item = admission.item();
+            let is_live = timed.live_with_budget(
+                place,
+                step.post(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &item.ctx(),
+            );
+            if !is_live.map_err(|error| admission.refusal(error))? {
                 continue;
             }
             let target = live.len();
@@ -143,7 +140,8 @@ impl Geometry {
                 .map_or(global, |(_, from)| *from);
             origins.push(self.live.iter().position(|source| *source == old));
             if let Some((_, value)) = step.resets().iter().rev().find(|(at, _)| *at == global) {
-                let Some(value) = super::super::units(value, scale) else {
+                let Some(value) = super::super::units(item, value, scale).map_err(document_fail)?
+                else {
                     return Err(ProbabilityDocumentError::ObjectiveMismatch);
                 };
                 resets.push((target, value));
@@ -367,6 +365,15 @@ pub(super) fn close_law_cell<'fund>(
         Ok(())
     })?;
     Ok(closed.map(|bounds| LawCell { bounds }))
+}
+
+/// A stop stays a stop in the document error.
+fn document_fail(fail: crate::exact_probabilistic::item::Fail) -> ProbabilityDocumentError {
+    use crate::exact_probabilistic::item::Fail;
+    match fail {
+        Fail::Stopped(record) => ProbabilityDocumentError::Stopped(record),
+        Fail::Kernel(stop) => ProbabilityDocumentError::Kernel(stop),
+    }
 }
 
 #[implements("FR-196-AC-29", "FR-204-AC-45")]

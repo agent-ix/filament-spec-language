@@ -5,15 +5,13 @@ use crate::exact_probabilistic::route::ProbabilityFunding;
 use filament_checked::model::probabilistic::DelayDistribution;
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::Weighting;
-use filament_exact::Rational;
+use crate::exact_probabilistic::item::{Fail, ItemExec};
+use filament_exact::{Integer, IntegerArithmetic, Rational};
 use fsl_eval::simulation::model::{ModelKeyError, TimedSystem};
 use fsl_replay_base::limits::model_check_limits::ExactProbLimits;
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use ix_trace_rs::implements;
-use num_bigint::BigInt;
-use num_integer::Integer as _;
-use num_traits::{One, ToPrimitive};
 
 pub struct Grid {
     pub scale: u64,
@@ -33,6 +31,19 @@ fn denied<'fund>(budget: &mut impl ProbabilityFunding<'fund>) -> ProbabilityDocu
     budget.denied()
 }
 
+/// The least common multiple of two positive integers, under the item's bounds.
+fn lcm(item: &ItemExec<'_>, left: &Integer, right: &Integer) -> Result<Integer, Fail> {
+    let mut divisor = item.copy_integer(left)?;
+    let mut remainder = item.copy_integer(right)?;
+    while !remainder.is_zero() {
+        let (_, next) = item.floor_div_mod(&divisor, &remainder)?;
+        divisor = remainder;
+        remainder = next;
+    }
+    let (quotient, _) = item.floor_div_mod(left, &divisor)?;
+    item.integer_arithmetic(IntegerArithmetic::Multiply(&quotient, right))
+}
+
 /// Model constraints include every authored enabledness predicate.
 /// P adds its clock atoms before carry closure. S3 admits activation guards
 /// only as data predicates, so they contribute no additional clock atoms.
@@ -43,9 +54,9 @@ pub fn derive<'fund>(
     timed: &TimedSystem<'_, '_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
     limits: &ExactProbLimits,
-    cancel: &filament_exact::Cancel,
     budget: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<Grid, Error> {
+    let item = budget.item();
     let ProbForm::LongRunFraction {
         predicate,
         weight: Some(Weighting::Delay),
@@ -60,9 +71,8 @@ pub fn derive<'fund>(
             limits.max_clocks,
         ));
     }
-    let mut constraints = timed
-        .compared_constraints_with_budget(budget, cancel)
-        .map_err(|error| budget.refusal(error))?;
+    let compared = timed.compared_constraints_with_budget(&item.ctx());
+    let mut constraints = compared.map_err(|error| budget.refusal(error))?;
     for part in predicate.clock_parts().into_iter().flatten() {
         budget.poll().map_err(|_| denied(budget))?;
         budget
@@ -83,7 +93,7 @@ pub fn derive<'fund>(
             budget.poll().map_err(|_| denied(budget))
         },
     )?;
-    let mut scale = BigInt::one();
+    let mut scale = Integer::from(1_u64);
     let mut note = |value: &Rational| -> Result<(), Error> {
         budget.poll().map_err(|_| denied(budget))?;
         if value.max_part_bits() > limits.max_rational_bits {
@@ -92,13 +102,7 @@ pub fn derive<'fund>(
                 limits.max_rational_bits,
             ));
         }
-        let bits = scale
-            .bits()
-            .saturating_add(value.denominator().magnitude_bits());
-        budget
-            .reserve_storage(bits.div_ceil(8))
-            .map_err(|_| denied(budget))?;
-        scale = scale.lcm(value.denominator().as_big());
+        scale = lcm(item, &scale, value.denominator())?;
         if scale
             .to_u64()
             .is_none_or(|factor| factor > limits.max_clock_scale)
@@ -110,7 +114,11 @@ pub fn derive<'fund>(
         }
         Ok(())
     };
-    for value in constraints.iter().map(|atom| atom.bound()).chain(resets) {
+    for value in constraints
+        .iter()
+        .map(|atom| -> &Rational { atom.bound() })
+        .chain(resets)
+    {
         note(value)?;
     }
     for delay in timed.system().input().probabilistic.delays() {
@@ -140,16 +148,15 @@ pub fn derive<'fund>(
         if atom.bound().numerator().is_negative() {
             continue;
         }
-        let value = super::super::super::units(atom.bound(), scale)
+        let value = super::super::super::units(item, atom.bound(), scale)?
             .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
         let target = largest
             .get_mut(atom.clock().index())
             .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
         *target = (*target).max(value);
     }
-    timed
-        .raise_clock_caps_with_budget(&mut largest, budget, cancel)
-        .map_err(|error| budget.refusal(error))?;
+    let raised = timed.raise_clock_caps_with_budget(&mut largest, &item.ctx());
+    raised.map_err(|error| budget.refusal(error))?;
     budget
         .reserve_storage(super::super::storage_bytes(
             timed

@@ -3,7 +3,7 @@
 //! "Behavior"): the product, its state numbering and its edge order are
 //! functions of the subject, the claim and the limits.
 
-use crate::exact_probabilistic::Q;
+use crate::exact_probabilistic::{Fail, Rewards, Sid, Values, Q};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError, UndecidedSuccessor};
 use std::collections::{BTreeMap, VecDeque};
@@ -12,9 +12,7 @@ use super::item::ItemExec;
 use super::route::ProbabilityOperations;
 use filament_checked::model::probabilistic::CheckedPredicate;
 use filament_checked::model::task::Workload;
-use filament_exact::{
-    Cancel, Identifier, Integer, ObjectReference, Rational, Value, ValueType,
-};
+use filament_exact::{Cancel, Identifier, ObjectReference, Value, ValueType};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{AutomatonError, Monitor, PropertyAutomaton};
 use fsl_eval::model_subject::ModelInstance;
@@ -23,7 +21,7 @@ use fsl_eval::simulation::model::{
     PredicateReading, ScheduledIdentity, Unsteppable,
 };
 use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
-use fsl_eval::simulation::StateKey;
+use fsl_eval::simulation::{StateKey, StateKeyError};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_semantics::model::observation::AdmissionFailure;
@@ -192,7 +190,9 @@ pub fn admit_in_scope<'a>(
     item: &ItemExec<'_>,
     cancel: &Cancel,
 ) -> Result<ModelSystem<'a>, ProductRefusal> {
-    ModelSystem::new_probability(simulation, &mut item.ctx_mut()).map_err(|failure| {
+    // The exclusive context borrow ends before a stop is recorded.
+    let admitted = ModelSystem::new_probability(simulation, &mut item.ctx_mut());
+    admitted.map_err(|failure| {
         if let Some(cause) = cancel.tripped() {
             return ProductRefusal::Stopped(ProductStop::Cancelled(cause));
         }
@@ -223,6 +223,26 @@ pub(super) fn kernel_stop_refusal(item: &ItemExec<'_>, stop: filament_exact::Sto
     )
 }
 
+/// An owned copy of a scheduled identity, for a refusal that carries it by
+/// value.
+pub(super) fn copy_identity(
+    item: &ItemExec<'_>,
+    identity: &ScheduledIdentity,
+) -> Result<ScheduledIdentity, ProductRefusal> {
+    let mut arguments = Vec::new();
+    arguments
+        .try_reserve_exact(identity.arguments.len())
+        .map_err(|_| crate::exact_probabilistic::product_fault("identity-arguments-allocate"))?;
+    for argument in &identity.arguments {
+        arguments.push(item.kernel(argument.checked_copy(item.bounds(), item.storage()))?);
+    }
+    Ok(ScheduledIdentity {
+        operation: identity.operation.clone(),
+        receiver: identity.receiver.clone(),
+        arguments,
+    })
+}
+
 mod funded_timed;
 use funded_timed::build_configured;
 
@@ -230,6 +250,7 @@ fn plan_refusal(
     fault_: PlanFault,
     claim: Option<&OccurrenceKey>,
     member: Option<fsl_semantics::check::ClaimMemberPath>,
+    item: &ItemExec<'_>,
 ) -> ProductRefusal {
     match fault_ {
         PlanFault::Automaton(error) => automaton_refusal(error),
@@ -243,8 +264,8 @@ fn plan_refusal(
                 fsl_eval::simulation::model::ClauseOutcome::KernelUndefined(*cause),
             )
         }
-        PlanFault::Measure(fsl_eval::probabilistic::MeasureError::Stopped(record)) => {
-            ProductRefusal::Stopped(ProductStop::Record(record))
+        PlanFault::Measure(fsl_eval::probabilistic::MeasureError::Stopped(stop)) => {
+            kernel_stop_refusal(item, *stop)
         }
         PlanFault::Broken(invariant)
         | PlanFault::Measure(fsl_eval::probabilistic::MeasureError::Broken(invariant)) => {
@@ -262,7 +283,6 @@ pub fn automaton_refusal(error: AutomatonError) -> ProductRefusal {
             value: limit,
         }),
         AutomatonError::Cancelled(cause) => ProductRefusal::Stopped(ProductStop::Cancelled(cause)),
-        AutomatonError::Stopped(record) => ProductRefusal::Stopped(ProductStop::Record(record)),
         other => ProductRefusal::Translation(other),
     }
 }
@@ -409,6 +429,8 @@ mod tests {
 /// Why the exploration ended before it was exhausted.
 enum Halt {
     Refusal(ProductRefusal),
+    /// The plan's fault, read as a refusal once the item is at hand.
+    Plan(PlanFault),
     Key(ModelKeyError),
     UndefinedReading(UndefinedCause),
     Undefined(Box<UndefinedPath>),
@@ -422,7 +444,7 @@ impl From<ProductRefusal> for Halt {
 
 impl From<PlanFault> for Halt {
     fn from(fault: PlanFault) -> Self {
-        Self::Refusal(plan_refusal(fault, None, None))
+        Self::Plan(fault)
     }
 }
 
@@ -432,7 +454,7 @@ type Step<T> = Result<T, Halt>;
 /// order, and the step's rewards.
 struct Resolution {
     successors: Vec<ModelSimState>,
-    rewards: Vec<(Identifier, Value)>,
+    rewards: Rewards,
 }
 
 /// One discovered product state.
@@ -454,11 +476,11 @@ struct Node {
 /// its endpoints, which the graph holds.
 struct EdgeLabel {
     choice: ProductAction,
-    action: Option<ScheduledIdentity>,
-    draw: Option<Vec<Value>>,
+    action: Option<Sid>,
+    draw: Option<Values>,
     probability: Q,
     elapsed: Q,
-    rewards: Vec<(Identifier, Value)>,
+    rewards: Rewards,
 }
 
 /// The discovered product states and edges, held in `model_check`'s retained
@@ -584,11 +606,11 @@ struct Arrival {
 /// An edge of the state being expanded, before its target is numbered.
 struct Planned {
     choice: ProductAction,
-    action: Option<ScheduledIdentity>,
-    draw: Option<Vec<Value>>,
+    action: Option<Sid>,
+    draw: Option<Values>,
     target: Target,
     probability: Q,
-    rewards: Vec<(Identifier, Value)>,
+    rewards: Rewards,
     /// The model step the edge takes.
     step: Option<TraceStep>,
 }
@@ -599,10 +621,10 @@ pub(super) struct OmittedEdge {
     /// in exploration order.
     pub(super) kept_before: usize,
     pub(super) choice: ProductAction,
-    pub(super) action: Option<ScheduledIdentity>,
-    pub(super) draw: Option<Vec<Value>>,
+    pub(super) action: Option<Sid>,
+    pub(super) draw: Option<Values>,
     pub(super) probability: Q,
-    pub(super) rewards: Vec<(Identifier, Value)>,
+    pub(super) rewards: Rewards,
     pub(super) elapsed: Q,
 }
 
@@ -610,8 +632,8 @@ pub(super) struct OmittedEdge {
 /// filled from the discovered path when an undefined read is reported.
 #[derive(Clone)]
 struct TraceStep {
-    action: Option<ScheduledIdentity>,
-    draw: Option<Vec<Value>>,
+    action: Option<Sid>,
+    draw: Option<Values>,
     probability: Q,
 }
 
@@ -622,7 +644,7 @@ enum CandidateTargetMode {
     FirstMdpTarget,
 }
 
-struct Builder<'r, 'c, 'p> {
+struct Builder<'r, 'i, 'c, 'p> {
     system: &'r ModelSystem<'r>,
     key_policy: Option<&'p KeyPolicy>,
     // Qualified reward and eventual-MDP candidates stop at their first target.
@@ -633,7 +655,7 @@ struct Builder<'r, 'c, 'p> {
     plan: Plan<'c>,
     /// The horizon of a bounded event: the last position it reads.
     event_horizon: Option<u64>,
-    item: &'r ItemExec<'r>,
+    item: &'r ItemExec<'i>,
     reads: Reads<'c>,
     /// Each `over` binding, with the reference its predicates are read for.
     bindings: Vec<(Option<ModelInstance>, Option<ObjectReference>)>,
@@ -651,6 +673,9 @@ struct Builder<'r, 'c, 'p> {
     fairness: Vec<filament_semantic_value::fairness::FairnessConstraint>,
     partial: bool,
     omitted: Vec<(usize, OmittedEdge)>,
+    /// The builder storage the keyed product retains, leased from the item
+    /// and released when the builder drops.
+    key_lease: std::cell::RefCell<Option<filament_exact::StorageLease>>,
 }
 
 /// One model state the sweep beyond decided control reached.
@@ -676,6 +701,12 @@ enum SweptStop {
     Halt(Halt),
 }
 
+impl From<Fail> for SweptStop {
+    fn from(fail: Fail) -> Self {
+        Self::Halt(fail.into())
+    }
+}
+
 /// A predicate that has no value at a model state.
 struct Hit {
     read: UndefinedRead,
@@ -694,10 +725,11 @@ pub(super) fn lower_completion(
     product: &ProbProduct,
     omitted: Vec<(usize, OmittedEdge)>,
     observed_goals: &[usize],
-) -> ProbProduct {
+    item: &ItemExec<'_>,
+) -> Result<ProbProduct, Fail> {
     let mut completed = product.clone();
     if omitted.is_empty() && observed_goals.is_empty() {
-        return completed;
+        return Ok(completed);
     }
     let sink = completed.states.len();
     let mut key = completed.states[0].clone();
@@ -761,25 +793,27 @@ pub(super) fn lower_completion(
             action: None,
             draw: None,
             to: ProbStateId(sink),
-            probability: Rational::from_integer(Integer::one()),
-            elapsed: Rational::from_integer(Integer::zero()),
-            rewards: Vec::new(),
+            probability: item.one()?,
+            elapsed: item.zero()?,
+            rewards: item.boxed(Vec::new())?,
         });
     }
-    completed
+    Ok(completed)
 }
 
-impl Builder<'_, '_, '_> {
+impl Builder<'_, '_, '_, '_> {
     fn run(
         mut self,
     ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), BudgetedProductError> {
         match self.explore() {
             Ok(initial) => {
                 let partial = self.partial;
+                let item = self.item;
                 let omitted = std::mem::take(&mut self.omitted);
                 let (product, monitor) = self.finish(initial);
                 let build = if partial {
-                    let lower_product = lower_completion(&product, omitted, &[]);
+                    let lower_product = lower_completion(&product, omitted, &[], item)
+                        .map_err(|fail| BudgetedProductError::Product(fail.into()))?;
                     ProbBuild::Partial {
                         product,
                         lower_product,
@@ -790,6 +824,9 @@ impl Builder<'_, '_, '_> {
                 Ok((build, monitor))
             }
             Err(Halt::Refusal(refusal)) => Err(BudgetedProductError::Product(refusal)),
+            Err(Halt::Plan(fault)) => Err(BudgetedProductError::Product(plan_refusal(
+                fault, None, None, self.item,
+            ))),
             Err(Halt::Key(error)) => Err(BudgetedProductError::Key(error)),
             Err(Halt::UndefinedReading(cause)) => Err(BudgetedProductError::Undefined(cause)),
             Err(Halt::Undefined(path)) => {
@@ -807,13 +844,11 @@ impl Builder<'_, '_, '_> {
     fn explore(&mut self) -> Step<Vec<(u32, Option<ModelInstance>, ProbStateId)>> {
         self.poll()?;
         let mut starts = Vec::new();
-        for (position, state) in self
+        let initial = self
             .system
-            .try_initial()
-            .map_err(ProductRefusal::Expansion)?
-            .into_iter()
-            .enumerate()
-        {
+            .try_initial(&mut self.item.ctx_mut())
+            .map_err(ProductRefusal::Expansion)?;
+        for (position, state) in initial.into_iter().enumerate() {
             let at = u32::try_from(position)
                 .map_err(|_| crate::exact_probabilistic::product_fault("initial-states-count"))?;
             for binding in 0..self.bindings.len() {
@@ -821,7 +856,7 @@ impl Builder<'_, '_, '_> {
                     Ok(truths) => truths,
                     Err(hit) => {
                         let (monitor, accumulator) =
-                            self.plan.initial_control(self.item.bounds())?;
+                            self.plan.initial_control(self.item)?;
                         let key = ProbKey {
                             binding: self.bindings[binding].0.clone(),
                             activation_binding: None,
@@ -834,7 +869,7 @@ impl Builder<'_, '_, '_> {
                         return Err(self.undefined(None, None, None, at, key, hit));
                     }
                 };
-                let (monitor, accumulator) = self.plan.start(&truths, self.item.bounds())?;
+                let (monitor, accumulator) = self.plan.start(&truths, self.item)?;
                 let key = self.key_of(&state, binding, monitor, accumulator, None)?;
                 self.admit_state(&key)?;
                 super::observe_target_construction();
@@ -924,33 +959,42 @@ impl Builder<'_, '_, '_> {
         match self.key_policy {
             Some(policy) => self
                 .system
-                .state_key_bytes_with_budget(
-                    state,
-                    policy.identity,
-                    &mut **policy.budget.borrow_mut(),
-                    self.cancel,
-                )
+                .state_key_bytes_with_budget(state, policy.identity, &self.item.ctx())
                 .map_err(Halt::Key),
             None => self
                 .system
-                .state_key(
-                    state,
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                )
+                .state_key(state, IdentityLimits::default(), &self.item.ctx())
                 .map(|(bytes, _)| bytes)
-                .map_err(|_| crate::exact_probabilistic::product_fault("state-key-encodes").into()),
+                .map_err(|error| self.state_key_halt(error)),
         }
     }
 
-    fn reserve_key(&self, bytes: usize) -> Step<()> {
-        if let Some(policy) = self.key_policy {
-            policy
-                .budget
-                .borrow_mut()
-                .reserve(bytes)
-                .map_err(|_| Halt::Key(ModelKeyError::Denied))?;
+    /// The halt of a failed state key: a stop stays a stop, and an encoding
+    /// refusal is a fault of the build.
+    fn state_key_halt(&self, error: StateKeyError) -> Halt {
+        match error {
+            StateKeyError::Stopped(stop) => self.item.fail(stop).into(),
+            StateKeyError::Encoding(_) => {
+                crate::exact_probabilistic::product_fault("state-key-encodes").into()
+            }
         }
-        Ok(())
+    }
+
+    /// Lease `bytes` more of the item's builder storage for the keyed
+    /// product, held until the builder drops.
+    fn reserve_key(&self, bytes: usize) -> Step<()> {
+        if self.key_policy.is_none() {
+            return Ok(());
+        }
+        let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
+        let mut held = self.key_lease.borrow_mut();
+        let grown = match held.as_mut() {
+            Some(lease) => lease.resize(lease.bytes().saturating_add(bytes)),
+            None => self.item.storage().reserve(bytes).map(|lease| {
+                *held = Some(lease);
+            }),
+        };
+        grown.map_err(|stop| self.item.fail(stop).into())
     }
 
     fn expansion_error(error: ModelKeyExpansionError) -> Halt {
@@ -966,13 +1010,12 @@ impl Builder<'_, '_, '_> {
         let (model, state_key) = if self.key_policy.is_some() {
             (self.key_bytes(state)?, None)
         } else {
-            let (model, key) = self
-                .system
-                .state_key(
-                    state,
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                )
-                .map_err(|_| crate::exact_probabilistic::product_fault("state-key-encodes"))?;
+            let read = self.system.state_key(
+                state,
+                IdentityLimits::default(),
+                &self.item.ctx(),
+            );
+            let (model, key) = read.map_err(|error| self.state_key_halt(error))?;
             (model, Some(key))
         };
         if let Some(known) = self
@@ -988,9 +1031,9 @@ impl Builder<'_, '_, '_> {
             .iter()
             .map(|(_, predicate)| (*predicate, over))
             .collect();
-        let readings = self
-            .system
-            .state_predicates_with_cancel(state, &predicates, self.cancel);
+        let readings =
+            self.system
+                .state_predicates(state, &predicates, &mut self.item.ctx_mut());
         self.poll()?;
         let readings = readings.map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop)))?;
         let mut truths = Vec::with_capacity(readings.len());
@@ -1190,7 +1233,6 @@ impl Builder<'_, '_, '_> {
     /// The path to the state `hit` names: the steps to node `parent`, then
     /// `step`. A resolution has no step of its own: `resolved` is the model
     /// state it chose, which the path records on the draw step before it.
-    #[implements("FR-196-AC-13")]
     fn undefined(
         &self,
         parent: Option<usize>,
@@ -1200,8 +1242,24 @@ impl Builder<'_, '_, '_> {
         key: ProbKey,
         hit: Hit,
     ) -> Halt {
-        let mut steps: Vec<PathStep> = step
-            .map(|step| PathStep {
+        self.try_undefined(parent, step, resolved, initial, key, hit)
+            .unwrap_or_else(Halt::from)
+    }
+
+    /// [`Self::undefined`], or the stop of an exact operation on the way.
+    #[implements("FR-196-AC-13")]
+    fn try_undefined(
+        &self,
+        parent: Option<usize>,
+        step: Option<&TraceStep>,
+        resolved: Option<ProbKey>,
+        initial: u32,
+        key: ProbKey,
+        hit: Hit,
+    ) -> Result<Halt, Fail> {
+        let mut steps: Vec<PathStep> = Vec::new();
+        if let Some(step) = step {
+            steps.push(PathStep {
                 choice_source: if self.workload.is_none() {
                     parent.map(|before| Box::new(self.nodes[before].key.clone()))
                 } else {
@@ -1211,12 +1269,11 @@ impl Builder<'_, '_, '_> {
                 action: step.action.clone(),
                 draw: step.draw.clone(),
                 probability: step.probability.clone(),
-                elapsed: Rational::from_integer(Integer::zero()),
+                elapsed: self.item.zero()?,
                 target: Box::new(key.clone()),
                 resolved: None,
-            })
-            .into_iter()
-            .collect();
+            });
+        }
         let mut chosen = resolved;
         let mut cursor = parent;
         let mut initial = initial;
@@ -1240,7 +1297,7 @@ impl Builder<'_, '_, '_> {
                         action: taken.action.clone(),
                         draw: taken.draw.clone(),
                         probability: taken.probability.clone(),
-                        elapsed: Rational::from_integer(Integer::zero()),
+                        elapsed: self.item.zero()?,
                         target: Box::new(
                             resolution
                                 .clone()
@@ -1257,12 +1314,11 @@ impl Builder<'_, '_, '_> {
         }
         steps.reverse();
         let initial_key = initial_key.unwrap_or_else(|| key.clone());
-        let probability = steps
-            .iter()
-            .fold(Rational::from_integer(Integer::one()), |total, step| {
-                total.mul(&step.probability)
-            });
-        Halt::Undefined(Box::new(UndefinedPath {
+        let mut probability = self.item.one()?;
+        for step in &steps {
+            probability = self.item.mul(&probability, &step.probability)?;
+        }
+        Ok(Halt::Undefined(Box::new(UndefinedPath {
             initial,
             initial_key: Box::new(initial_key),
             binding: key.binding.clone(),
@@ -1273,7 +1329,7 @@ impl Builder<'_, '_, '_> {
             key: Box::new(key),
             read: hit.read,
             cause: hit.cause,
-        }))
+        })))
     }
 
     fn binding_of(&self, at: usize) -> Step<usize> {
@@ -1329,7 +1385,7 @@ impl Builder<'_, '_, '_> {
             &source.truths,
             &truths,
             rewards,
-            self.item.bounds(),
+            self.item,
         );
         let (monitor, accumulator) = match advanced {
             Ok(next) => next,
@@ -1510,8 +1566,6 @@ impl Builder<'_, '_, '_> {
     /// The undefined path to the contract conjunction found at swept state
     /// `last`: the path to decided node `root`, then the model steps the
     /// sweep took, which carry the decided control unchanged.
-    #[implements("FR-196-AC-21")]
-    #[implements("FR-196-AC-13")]
     fn swept_path(
         &self,
         root: usize,
@@ -1520,9 +1574,24 @@ impl Builder<'_, '_, '_> {
         contract: fsl_eval::simulation::model::UndefinedContract,
         state: StateKey,
     ) -> Halt {
+        self.try_swept_path(root, swept, last, contract, state)
+            .unwrap_or_else(Halt::from)
+    }
+
+    /// [`Self::swept_path`], or the stop of an exact operation on the way.
+    #[implements("FR-196-AC-21")]
+    #[implements("FR-196-AC-13")]
+    fn try_swept_path(
+        &self,
+        root: usize,
+        swept: &[Swept],
+        last: usize,
+        contract: fsl_eval::simulation::model::UndefinedContract,
+        state: StateKey,
+    ) -> Result<Halt, Fail> {
         let node = &self.nodes[root];
         let Some(last_key) = swept[last].key.clone() else {
-            return crate::exact_probabilistic::product_fault("a-swept-path-has-keys").into();
+            return Ok(crate::exact_probabilistic::product_fault("a-swept-path-has-keys").into());
         };
         let hit = Hit {
             cause: contract.cause.clone(),
@@ -1533,21 +1602,22 @@ impl Builder<'_, '_, '_> {
         let Halt::Undefined(mut path) =
             self.undefined(Some(root), None, None, node.initial, node.key.clone(), hit)
         else {
-            return crate::exact_probabilistic::product_fault("an-undefined-path-is-undefined")
-                .into();
+            return Ok(
+                crate::exact_probabilistic::product_fault("an-undefined-path-is-undefined").into(),
+            );
         };
         let mut trail = Vec::new();
         let mut cursor = last;
         while let (Some(parent), Some(taken)) = (swept[cursor].parent, swept[cursor].step.clone()) {
             let Some(target) = swept[cursor].key.clone() else {
-                return crate::exact_probabilistic::product_fault("a-swept-path-has-keys").into();
+                return Ok(crate::exact_probabilistic::product_fault("a-swept-path-has-keys").into());
             };
             let choice_source = if self.workload.is_none() {
                 let Some(source) = swept[parent].key.clone() else {
-                    return crate::exact_probabilistic::product_fault(
+                    return Ok(crate::exact_probabilistic::product_fault(
                         "a-swept-choice-has-its-original-source-key",
                     )
-                    .into();
+                    .into());
                 };
                 Some(Box::new(source))
             } else {
@@ -1559,7 +1629,7 @@ impl Builder<'_, '_, '_> {
                 action: taken.action,
                 draw: taken.draw,
                 probability: taken.probability,
-                elapsed: Rational::from_integer(Integer::zero()),
+                elapsed: self.item.zero()?,
                 target: Box::new(target),
                 resolved: None,
             });
@@ -1567,12 +1637,12 @@ impl Builder<'_, '_, '_> {
         }
         trail.reverse();
         for step in trail {
-            path.probability = path.probability.mul(&step.probability);
+            path.probability = self.item.mul(&path.probability, &step.probability)?;
             path.steps.push(step);
         }
         path.position = u64::try_from(path.steps.len()).unwrap_or(u64::MAX);
         path.key = Box::new(last_key);
-        Halt::Undefined(path)
+        Ok(Halt::Undefined(path))
     }
 
     /// Whether the model state `bytes` is new to the sweep, counted against
@@ -1619,16 +1689,15 @@ impl Builder<'_, '_, '_> {
                     Some(policy) => self
                         .system
                         .weighted_steps_with_budget(
-                            model,
-                            workload,
-                            policy.identity,
-                            &mut **policy.budget.borrow_mut(),
-                            self.cancel,
-                        )
+                model,
+                workload,
+                policy.identity,
+                &mut self.item.ctx_mut(),
+            )
                         .map_err(Self::expansion_error),
                     None => self
                         .system
-                        .weighted_steps_with_cancel(model, workload, self.cancel)
+                        .weighted_steps(model, workload, &mut self.item.ctx_mut())
                         .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop))),
                 };
                 self.poll().map_err(SweptStop::Halt)?;
@@ -1636,14 +1705,12 @@ impl Builder<'_, '_, '_> {
                     Ok(weighted) => {
                         for step in weighted {
                             if let Some(identity) = step.identity {
-                                steps.push((
-                                    TraceStep {
-                                        action: Some(identity),
-                                        draw: Some(step.random),
-                                        probability: step.probability,
-                                    },
-                                    step.post,
-                                ));
+                                let taken = TraceStep {
+                                    action: Some(self.item.boxed(identity)?),
+                                    draw: Some(self.item.boxed(step.random)?),
+                                    probability: self.item.q(step.probability)?,
+                                };
+                                steps.push((taken, step.post));
                             }
                         }
                     }
@@ -1659,29 +1726,27 @@ impl Builder<'_, '_, '_> {
                 let result = match self.key_policy {
                     Some(policy) => self
                         .system
-                        .actions_with_budget(
-                            model,
-                            policy.identity,
-                            &mut **policy.budget.borrow_mut(),
-                            self.cancel,
-                        )
+                        .actions_with_budget(model, policy.identity, &mut self.item.ctx_mut())
                         .map_err(Self::expansion_error),
                     None => self
                         .system
-                        .actions_with_cancel(model, self.cancel)
+                        .actions(model, &mut self.item.ctx_mut())
                         .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop))),
                 };
                 self.poll().map_err(SweptStop::Halt)?;
                 match result.map_err(SweptStop::Halt)? {
                     Ok(actions) => {
                         for action in actions {
+                            let identity = self.item.boxed(action.identity)?;
                             for draw in action.draws {
+                                let random = self.item.boxed(draw.random)?;
+                                let probability = self.item.q(draw.probability)?;
                                 for (_, post) in draw.successors {
                                     steps.push((
                                         TraceStep {
-                                            action: Some(action.identity.clone()),
-                                            draw: Some(draw.random.clone()),
-                                            probability: draw.probability.clone(),
+                                            action: Some(identity.clone()),
+                                            draw: Some(random.clone()),
+                                            probability: probability.clone(),
                                         },
                                         post,
                                     ));
@@ -1714,6 +1779,7 @@ impl Builder<'_, '_, '_> {
                 }
             }
         };
+        let zero = self.item.zero()?;
         for edge in planned {
             let Some(target) = edge.target.state else {
                 self.partial = true;
@@ -1726,7 +1792,7 @@ impl Builder<'_, '_, '_> {
                         draw: edge.draw,
                         probability: edge.probability,
                         rewards: edge.rewards,
-                        elapsed: Rational::from_integer(Integer::from(0_i64)),
+                        elapsed: zero.clone(),
                     },
                 ));
                 continue;
@@ -1747,7 +1813,7 @@ impl Builder<'_, '_, '_> {
                     action: edge.action,
                     draw: edge.draw,
                     probability: edge.probability,
-                    elapsed: Rational::from_integer(Integer::from(0_i64)),
+                    elapsed: zero.clone(),
                     rewards: edge.rewards,
                 },
             );
@@ -1759,6 +1825,7 @@ impl Builder<'_, '_, '_> {
     /// with probability 1.
     fn resolve(&mut self, at: usize, resolution: &Resolution) -> Step<Vec<Planned>> {
         let mut planned = Vec::new();
+        let one = self.item.one()?;
         for post in &resolution.successors {
             self.admit_edge(planned.len())?;
             let arrival = self.advance(at, post, &resolution.rewards, None)?;
@@ -1769,8 +1836,8 @@ impl Builder<'_, '_, '_> {
                 action: None,
                 draw: None,
                 target,
-                probability: Rational::from_integer(Integer::one()),
-                rewards: self.system.zero_rewards(),
+                probability: one.clone(),
+                rewards: self.zero_rewards()?,
                 step: None,
             });
         }
@@ -1787,16 +1854,15 @@ impl Builder<'_, '_, '_> {
             Some(policy) => self
                 .system
                 .weighted_steps_with_budget(
-                    model,
-                    workload,
-                    policy.identity,
-                    &mut **policy.budget.borrow_mut(),
-                    self.cancel,
-                )
+                model,
+                workload,
+                policy.identity,
+                &mut self.item.ctx_mut(),
+            )
                 .map_err(Self::expansion_error),
             None => self
                 .system
-                .weighted_steps_with_cancel(model, workload, self.cancel)
+                .weighted_steps(model, workload, &mut self.item.ctx_mut())
                 .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop))),
         };
         self.poll()?;
@@ -1806,7 +1872,7 @@ impl Builder<'_, '_, '_> {
                 return Err(crate::exact_probabilistic::not_markov::not_markov(
                     self.system,
                     not_markov,
-                    self.cancel,
+                    self.item,
                 )
                 .into());
             }
@@ -1818,24 +1884,29 @@ impl Builder<'_, '_, '_> {
         for step in steps {
             self.admit_edge(planned.len())?;
             let Some(identity) = step.identity else {
-                planned.push(self.terminal(at, model, step.rewards, planned.len())?);
+                let rewards = self.item.boxed(step.rewards)?;
+                planned.push(self.terminal(at, model, rewards, planned.len())?);
                 continue;
             };
+            let identity = self.item.boxed(identity)?;
+            let random = self.item.boxed(step.random)?;
+            let probability = self.item.q(step.probability)?;
+            let rewards = self.item.boxed(step.rewards)?;
             let taken = TraceStep {
                 action: Some(identity.clone()),
-                draw: Some(step.random.clone()),
-                probability: step.probability.clone(),
+                draw: Some(random.clone()),
+                probability: probability.clone(),
             };
-            let arrival = self.advance(at, &step.post, &step.rewards, Some(&taken))?;
+            let arrival = self.advance(at, &step.post, &rewards, Some(&taken))?;
             let target = self.target(arrival, &step.post, planned.len())?;
             target.observe_edge();
             planned.push(Planned {
                 choice: ProductAction::Identity(identity.clone()),
                 action: Some(identity),
-                draw: Some(step.random),
+                draw: Some(random),
                 target,
-                probability: step.probability,
-                rewards: step.rewards,
+                probability,
+                rewards,
                 step: Some(taken),
             });
         }
@@ -1849,16 +1920,11 @@ impl Builder<'_, '_, '_> {
         let result = match self.key_policy {
             Some(policy) => self
                 .system
-                .actions_with_budget(
-                    model,
-                    policy.identity,
-                    &mut **policy.budget.borrow_mut(),
-                    self.cancel,
-                )
+                .actions_with_budget(model, policy.identity, &mut self.item.ctx_mut())
                 .map_err(Self::expansion_error),
             None => self
                 .system
-                .actions_with_cancel(model, self.cancel)
+                .actions(model, &mut self.item.ctx_mut())
                 .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop))),
         };
         self.poll()?;
@@ -1869,7 +1935,7 @@ impl Builder<'_, '_, '_> {
             }
         };
         if actions.is_empty() {
-            let rewards = self.system.zero_rewards();
+            let rewards = self.zero_rewards()?;
             return Ok(vec![self.terminal(at, model, rewards, 0)?]);
         }
         let mut planned = Vec::new();
@@ -1888,40 +1954,45 @@ impl Builder<'_, '_, '_> {
         planned: &mut Vec<Planned>,
     ) -> Step<()> {
         let first = planned.len();
+        let identity = self.item.boxed(action.identity)?;
         for draw in action.draws {
-            let taken = TraceStep {
-                action: Some(action.identity.clone()),
-                draw: Some(draw.random.clone()),
-                probability: draw.probability.clone(),
-            };
             let mut successors = draw.successors;
             match successors.len() {
                 0 => {
                     let state = self.key_bytes(model)?;
+                    let transition = copy_identity(self.item, &identity)?;
                     return Err(crate::exact_probabilistic::not_markov::not_markov(
                         self.system,
                         Box::new(NotMarkov {
                             state: fsl_eval::simulation::StateKey::from_canonical_bytes(state),
-                            transition: action.identity,
+                            transition,
                             drawn_transition: draw.transition,
                             random: draw.random,
                             post_states: 0,
                             post_state_examples: Vec::new(),
                         }),
-                        self.cancel,
+                        self.item,
                     )
                     .into());
                 }
                 1 => {
+                    let random = self.item.boxed(draw.random)?;
+                    let probability = self.item.q(draw.probability)?;
+                    let rewards = self.item.boxed(draw.rewards)?;
+                    let taken = TraceStep {
+                        action: Some(identity.clone()),
+                        draw: Some(random.clone()),
+                        probability: probability.clone(),
+                    };
                     let (_, post) = successors.remove(0);
-                    let arrival = self.advance(at, &post, &draw.rewards, Some(&taken))?;
+                    let arrival = self.advance(at, &post, &rewards, Some(&taken))?;
                     // Draws of one action that reach the same post-state with
                     // the same rewards are one edge with their summed
                     // probability.
                     if let Some(merged) = planned[first..].iter_mut().find(|edge| {
-                        edge.target.key == arrival.key && same_rewards(&edge.rewards, &draw.rewards)
+                        edge.target.key == arrival.key && same_rewards(&edge.rewards, &rewards)
                     }) {
-                        merged.probability = merged.probability.add(&draw.probability);
+                        merged.probability = self.item.add(&merged.probability, &probability)?;
                         merged.draw = None;
                         merged.step = Some(TraceStep {
                             action: taken.action,
@@ -1933,16 +2004,24 @@ impl Builder<'_, '_, '_> {
                     let target = self.target(arrival, &post, planned.len())?;
                     target.observe_edge();
                     planned.push(Planned {
-                        choice: ProductAction::Identity(action.identity.clone()),
-                        action: Some(action.identity.clone()),
-                        draw: Some(draw.random),
+                        choice: ProductAction::Identity(identity.clone()),
+                        action: Some(identity.clone()),
+                        draw: Some(random),
                         target,
-                        probability: draw.probability,
-                        rewards: draw.rewards,
+                        probability,
+                        rewards,
                         step: Some(taken),
                     });
                 }
                 _ => {
+                    let random = self.item.boxed(draw.random)?;
+                    let probability = self.item.q(draw.probability)?;
+                    let rewards = self.item.boxed(draw.rewards)?;
+                    let taken = TraceStep {
+                        action: Some(identity.clone()),
+                        draw: Some(random.clone()),
+                        probability: probability.clone(),
+                    };
                     let identity_bytes =
                         self.system.transition_key(&successors[0].0).map_err(|_| {
                             crate::exact_probabilistic::product_fault("transition-key-encodes")
@@ -1958,8 +2037,8 @@ impl Builder<'_, '_, '_> {
                         monitor,
                         accumulator,
                         Some(Pending {
-                            identity: action.identity.clone(),
-                            random: draw.random.clone(),
+                            identity: identity.clone(),
+                            random: random.clone(),
                             identity_bytes,
                         }),
                     )?;
@@ -1974,25 +2053,32 @@ impl Builder<'_, '_, '_> {
                             truths: self.nodes[at].truths.clone(),
                             resolution: Some(Resolution {
                                 successors: successors.into_iter().map(|(_, post)| post).collect(),
-                                rewards: draw.rewards.clone(),
+                                rewards: rewards.clone(),
                             }),
                         }
                     });
                     let target = Target { key, state };
                     target.observe_edge();
                     planned.push(Planned {
-                        choice: ProductAction::Identity(action.identity.clone()),
-                        action: Some(action.identity.clone()),
-                        draw: Some(draw.random),
+                        choice: ProductAction::Identity(identity.clone()),
+                        action: Some(identity.clone()),
+                        draw: Some(random),
                         target,
-                        probability: draw.probability,
-                        rewards: draw.rewards,
+                        probability,
+                        rewards,
                         step: Some(taken),
                     });
                 }
             }
         }
         Ok(())
+    }
+
+    /// The zero reward of each declared reward name.
+    fn zero_rewards(&self) -> Step<Rewards> {
+        let zeros = self.system.zero_rewards(&self.item.ctx());
+        let zeros = zeros.map_err(|stop| self.item.fail(stop))?;
+        Ok(self.item.boxed(zeros)?)
     }
 
     /// The edge of a terminal model state. A bounded event closes under the
@@ -2002,10 +2088,10 @@ impl Builder<'_, '_, '_> {
         &mut self,
         at: usize,
         model: &ModelSimState,
-        rewards: Vec<(Identifier, Value)>,
+        rewards: Rewards,
         pending: usize,
     ) -> Step<Planned> {
-        let probability = Rational::from_integer(Integer::one());
+        let probability = self.item.one()?;
         let taken = TraceStep {
             action: None,
             draw: None,
@@ -2077,7 +2163,7 @@ pub fn probe_deep_window_keys<N: ProbabilityOperations>(
     } = request;
 
     let system = admit_in_scope(subject.simulation, item, cancel)?;
-    let timed = TimedSystem::for_subject(&system, claim.subject())
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx())
         .map_err(|_| crate::exact_probabilistic::product_fault("a-key-probe-subject-is-timed"))?;
     super::digital::probe_window_keys(
         &system,

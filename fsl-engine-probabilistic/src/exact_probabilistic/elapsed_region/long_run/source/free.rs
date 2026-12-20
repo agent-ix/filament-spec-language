@@ -20,7 +20,7 @@ pub fn support_predecessors<'fund>(
             admission
                 .visit()
                 .map_err(|_| admission.denied())?;
-            if edge.probability > zero()
+            if is_positive(&edge.probability)
                 && keep(edge)
                 && reached[edge.to.index()]
                 && !reached[edge.from.index()]
@@ -86,7 +86,9 @@ where
                 let mut geometry = self.cloned_geometry(at)?;
                 geometry.region = geometry.region.without_timer();
                 let point = self.representative_of(&model, &geometry)?;
-                if self.timed.time_lock_attained(&point)? == Some(false) {
+                let item = self.item();
+                let locked = self.timed.time_lock_attained(&point, &mut item.ctx_mut());
+                if locked? == Some(false) {
                     return Err(
                         crate::exact_probabilistic::reset_long_run::BuildError::OutsideStage.into(),
                     );
@@ -171,7 +173,7 @@ where
                 }
                 _ => false,
             };
-            if completes && edge.probability > zero() {
+            if completes && is_positive(&edge.probability) {
                 eligible[edge.from.index()] = true;
             }
         }
@@ -211,7 +213,7 @@ where
                 let edge = &self.source.product.edges[index];
                 if reachable[edge.from.index()]
                     && eligible[edge.to.index()]
-                    && edge.probability > zero()
+                    && is_positive(&edge.probability)
                     && !reachable[edge.to.index()]
                 {
                     reachable[edge.to.index()] = true;

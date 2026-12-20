@@ -58,17 +58,17 @@ impl Source {
                     bad[at] = true;
                     continue;
                 }
-                let cancel = admission.cancel();
-                let expansion = timed
-                    .guarded_expansion_with_budget(
-                        &position.model,
-                        IdentityLimits::default(),
-                        admission,
-                        cancel,
-                    )
-                    .map_err(|error| Error::Document(admission.refusal(error)))??;
+                let item = admission.item();
+                let expansion = timed.guarded_expansion_with_budget(
+                    &position.model,
+                    IdentityLimits::default(),
+                    &mut item.ctx_mut(),
+                );
+                let expansion =
+                    expansion.map_err(|error| Error::Document(admission.refusal(error)))??;
                 if let Some(finding) = expansion.undefined {
-                    return Err(Error::Timed(timed.undefined_stop(finding)));
+                    let stop = timed.undefined_stop(finding, &item.ctx());
+                    return Err(Error::Timed(stop));
                 }
                 if let Some(finding) = expansion.refused {
                     return Err(Error::Timed(timed.refused_stop(finding)));
@@ -76,9 +76,12 @@ impl Source {
                 // With no operation to take, the tightest bound of every clock
                 // decides where time stops; a strict one is only approached, so
                 // its flow ends at no attained endpoint (FR-204-AC-44).
-                if expansion.steps.is_empty() && !TimedSystem::upper_bounds_attained(&invariants) {
-                    bad[at] = true;
-                    continue;
+                if expansion.steps.is_empty() {
+                    let attained = TimedSystem::upper_bounds_attained(&invariants, &item.ctx());
+                    if !item.kernel(attained)? {
+                        bad[at] = true;
+                        continue;
+                    }
                 }
                 for step in &expansion.steps {
                     admission

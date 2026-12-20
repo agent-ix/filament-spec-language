@@ -189,10 +189,10 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
             available.push(identities);
             states.push(reached);
         }
-        let mut free: Vec<(Vec<u8>, ScheduledIdentity, Vec<u32>)> = Vec::new();
+        let mut free: Vec<(Vec<u8>, Sid, Vec<u32>)> = Vec::new();
         for (step, enabled) in available.iter().enumerate() {
             for identity in enabled {
-                if self.given(&identity.operation).is_some() {
+                if self.given_values(&identity.operation).is_some() {
                     continue;
                 }
                 let step = u32::try_from(step).map_err(|_| fault("class-index"))?;
@@ -415,7 +415,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
                         draw: None,
                         target,
                         probability: probability.clone(),
-                        rewards: self.system.zero_rewards(),
+                        rewards: self.zero_rewards()?,
                         elapsed_ticks: ticks,
                         step: Some(delayed),
                         zero_delay: ticks == 0,
@@ -467,7 +467,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
                         draw: None,
                         target,
                         probability: probability.clone(),
-                        rewards: self.system.zero_rewards(),
+                        rewards: self.zero_rewards()?,
                         elapsed_ticks: ticks,
                         step: Some(delayed),
                         zero_delay: ticks == 0,

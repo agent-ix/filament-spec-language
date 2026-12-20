@@ -26,17 +26,17 @@
 //! Entries are keyed by product state; the canonical FR-202 scheduler keys
 //! each by its complete canonical product key, which the checker encodes.
 
-use crate::exact_probabilistic::Q;
+use crate::exact_probabilistic::{Q, Rewards, Values};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
-use std::convert::Infallible;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
-use filament_exact::{Identifier, Integer, Rational, Value};
+use filament_exact::{Rational, StorageLease};
 use fsl_eval::simulation::model::{same_rewards, same_values};
 use ix_trace_rs::implements;
 
-use super::finite_horizon::rational_fits;
+use super::finite_horizon::{is_one, rational_fits};
+use super::item::{is_positive, Fail, ItemExec};
 use super::rows::{
     free_delays_choice, free_delays_distribution, has_rows, ordinary_choices,
     scheduler_distribution, DistributionFault,
@@ -73,7 +73,7 @@ pub struct ProducedStep {
     pub action: ProductAction,
     /// The drawn random values; none on a merged `FreeDelays` step. Any other
     /// merged step carries the draw its edges share.
-    pub draw: Option<Vec<Value>>,
+    pub draw: Option<Values>,
     /// The step's exact probability: summed over the action's rows on a
     /// `FreeDelays` step, and over the tied orders of a due episode on any
     /// other merged step.
@@ -88,7 +88,7 @@ pub struct ProducedStep {
     /// run are told apart by this alone.
     pub edge: usize,
     /// The step's rewards, in ascending name order.
-    pub rewards: Vec<(Identifier, Value)>,
+    pub rewards: Rewards,
 }
 
 /// One produced path from an initial state.
@@ -153,14 +153,22 @@ pub enum WitnessError {
 /// `FreeDelays` state, otherwise the `policy[state]`-th distinct choice in
 /// edge order; the one choice of a DTMC state. `None` when the state has no
 /// edges or the policy selects none.
+///
+/// # Errors
+///
+/// [`WitnessError::Stopped`] when the item stops while copying a `FreeDelays`
+/// action.
 #[implements("FR-877-AC-21", "FR-202-AC-3")]
 pub fn policy_action(
     product: &ProbProduct,
     state: ProbStateId,
     policy: &[Option<usize>],
-) -> Option<ProductAction> {
+    item: &ItemExec<'_>,
+) -> Result<Option<ProductAction>, WitnessError> {
     let edges = product.outgoing(state);
-    let first = edges.first()?;
+    let Some(first) = edges.first() else {
+        return Ok(None);
+    };
     if has_rows(product, state) {
         if let Some(action) = policy
             .get(state.index())
@@ -168,16 +176,19 @@ pub fn policy_action(
             .flatten()
             .and_then(|index| ordinary_choices(product, state).get(index).copied())
         {
-            return Some(action.clone());
+            return Ok(Some(action.clone()));
         }
-        return free_delays_choice(product, state, policy);
+        return Ok(free_delays_choice(product, state, policy, item)?);
     }
     if product.kind == ProductKind::Dtmc {
-        return Some(first.choice.clone());
+        return Ok(Some(first.choice.clone()));
     }
-    choices_at(product, state)
-        .get((*policy.get(state.index())?)?)
-        .map(|choice| (*choice).clone())
+    let Some(selected) = policy.get(state.index()).copied().flatten() else {
+        return Ok(None);
+    };
+    Ok(choices_at(product, state)
+        .get(selected)
+        .map(|choice| (*choice).clone()))
 }
 
 /// The chain `policy` induces on `product`: each state keeps only the edges
@@ -266,11 +277,12 @@ pub fn entry_choice(
     state: ProbStateId,
     policy: &[Option<SchedulerChoice>],
     limits: &ExactProbLimits,
+    item: &ItemExec<'_>,
 ) -> Result<EntryChoice, WitnessError> {
     let index = state.index();
-    let no_choice = WitnessError::NoChoice { state: index };
+    let no_choice = || WitnessError::NoChoice { state: index };
     let max_alternatives = limits.model.limits.max_transitions;
-    let first = product.outgoing(state).first().ok_or(no_choice)?;
+    let first = product.outgoing(state).first().ok_or_else(no_choice)?;
     let alternatives: Vec<(ProductAction, Q)> = if has_rows(product, state) {
         free_delays_distribution(
             product,
@@ -278,26 +290,28 @@ pub fn entry_choice(
             policy,
             max_alternatives.min(MAX_WITNESS_ENTRY_ALTERNATIVES),
             MAX_WITNESS_ENTRY_ROW_COPIES,
+            item,
         )
         .map_err(|fault| match fault {
-            DistributionFault::NoChoice => no_choice,
+            DistributionFault::NoChoice => no_choice(),
             DistributionFault::TooMany => WitnessError::TooManyAlternatives { state: index },
+            DistributionFault::Failed(fail) => fail.into(),
         })?
     } else if product.kind == ProductKind::Dtmc {
-        vec![(first.choice.clone(), rational(1))]
+        vec![(first.choice.clone(), item.one()?)]
     } else {
         let choices = choices_at(product, state);
-        let selected = policy
-            .get(index)
-            .and_then(Option::as_ref)
-            .and_then(scheduler_distribution)
-            .ok_or(no_choice)?;
+        let selected = match policy.get(index).and_then(Option::as_ref) {
+            Some(choice) => scheduler_distribution(choice, item)?,
+            None => None,
+        }
+        .ok_or_else(no_choice)?;
         if selected.len() > max_alternatives {
             return Err(WitnessError::TooManyAlternatives { state: index });
         }
         let mut alternatives = Vec::with_capacity(selected.len());
         for (choice, probability) in selected {
-            let action = choices.get(choice).ok_or(no_choice)?;
+            let action = choices.get(choice).ok_or_else(no_choice)?;
             alternatives.push(((*action).clone(), probability));
         }
         alternatives
@@ -325,6 +339,7 @@ pub fn witness_scheduler(
     initial: ProbStateId,
     accepting: &[bool],
     limits: &ExactProbLimits,
+    item: &ItemExec<'_>,
 ) -> Result<Vec<(ProbStateId, EntryChoice)>, WitnessError> {
     if accepting.len() != product.states.len() || initial.index() >= product.states.len() {
         return Err(WitnessError::InvalidState);
@@ -340,9 +355,9 @@ pub fn witness_scheduler(
             continue;
         }
         let index = state.index();
-        let entry = entry_choice(product, state, policy, limits)?;
+        let entry = entry_choice(product, state, policy, limits, item)?;
         for action in entry.actions() {
-            let steps = action_steps(product, state, action)
+            let steps = action_steps(product, state, action, item)?
                 .ok_or(WitnessError::MalformedAction { state: index })?;
             queue.extend(steps.iter().map(|step| step.to));
         }
@@ -367,29 +382,22 @@ pub fn witness_scheduler(
 /// the same draw and choice to the same post-state, elapsed time and rewards,
 /// as the order-tied edges of a due episode do. `None` when the action is not
 /// offered at the state or its steps do not sum to 1.
+///
+/// Every edge read and every merge candidate compared is one visit of the
+/// item. Merge candidates are the steps already produced for the same
+/// post-state, so the comparisons are bounded by the edges that share a
+/// post-state.
+///
+/// # Errors
+///
+/// [`WitnessError::Stopped`] when the item stops.
 #[implements("FR-204-AC-38")]
 pub fn action_steps(
     product: &ProbProduct,
     state: ProbStateId,
     action: &ProductAction,
-) -> Option<Vec<ProducedStep>> {
-    match action_steps_charged(product, state, action, &mut || Ok::<(), Infallible>(())) {
-        Ok(steps) => steps,
-        Err(never) => match never {},
-    }
-}
-
-/// [`action_steps`] that calls `charge` once per edge it reads and once per
-/// merge candidate it compares, and stops at the first error `charge` returns.
-/// Merge candidates are the steps already produced for the same post-state, so
-/// the comparisons are bounded by the edges that share a post-state.
-#[implements("FR-204-AC-38")]
-pub(super) fn action_steps_charged<E>(
-    product: &ProbProduct,
-    state: ProbStateId,
-    action: &ProductAction,
-    charge: &mut impl FnMut() -> Result<(), E>,
-) -> Result<Option<Vec<ProducedStep>>, E> {
+    item: &ItemExec<'_>,
+) -> Result<Option<Vec<ProducedStep>>, WitnessError> {
     let edges = product.outgoing(state);
     let mut steps: Vec<ProducedStep> = Vec::new();
     // The indices into `steps` of each post-state's steps.
@@ -401,11 +409,11 @@ pub(super) fn action_steps_charged<E>(
                 matches!(&edge.choice, ProductAction::FreeDelays(body)
                     if matches!(body.as_slice(), [only] if only == row))
             }) {
-                charge()?;
+                item.visit()?;
                 offered = true;
                 let mut merged = None;
                 for &index in by_post.get(&edge.to).map_or(&[][..], Vec::as_slice) {
-                    charge()?;
+                    item.visit()?;
                     let step = &steps[index];
                     if step.elapsed == edge.elapsed && same_rewards(&step.rewards, &edge.rewards) {
                         merged = Some(index);
@@ -415,7 +423,7 @@ pub(super) fn action_steps_charged<E>(
                 match merged {
                     Some(index) => {
                         let step = &mut steps[index];
-                        step.probability = step.probability.add(&edge.probability);
+                        step.probability = item.add(&step.probability, &edge.probability)?;
                         if edges.get(step.edge).is_some_and(|own| own.action.is_none()) {
                             step.edge = position;
                         }
@@ -445,7 +453,7 @@ pub(super) fn action_steps_charged<E>(
             .enumerate()
             .filter(|(_, edge)| dtmc || same_action(&edge.choice, action))
         {
-            charge()?;
+            item.visit()?;
             // Edges that run the same operation with the same draw to the same
             // post-state, elapsed time and rewards are one observable step. A
             // due episode of tied identities keeps one edge per order of the
@@ -453,7 +461,7 @@ pub(super) fn action_steps_charged<E>(
             // apart, so they take one step carrying their summed probability.
             let mut merged = None;
             for &index in by_post.get(&edge.to).map_or(&[][..], Vec::as_slice) {
-                charge()?;
+                item.visit()?;
                 let step = &steps[index];
                 let own = &edges[step.edge];
                 if step.elapsed == edge.elapsed
@@ -474,7 +482,7 @@ pub(super) fn action_steps_charged<E>(
             match merged {
                 Some(index) => {
                     let step = &mut steps[index];
-                    step.probability = step.probability.add(&edge.probability);
+                    step.probability = item.add(&step.probability, &edge.probability)?;
                 }
                 None => {
                     by_post.entry(edge.to).or_default().push(steps.len());
@@ -491,13 +499,14 @@ pub(super) fn action_steps_charged<E>(
             }
         }
     }
-    let mass = steps
-        .iter()
-        .fold(rational(0), |sum, step| sum.add(&step.probability));
-    if mass != rational(1) {
+    let mut mass = item.zero()?;
+    for step in &steps {
+        mass = item.add(&mass, &step.probability)?;
+    }
+    if !is_one(&mass) {
         return Ok(None);
     }
-    steps.retain(|step| step.probability > rational(0));
+    steps.retain(|step| is_positive(&step.probability));
     Ok(Some(steps))
 }
 
@@ -543,26 +552,64 @@ impl Partial {
     }
 }
 
-impl PartialEq for Partial {
-    fn eq(&self, other: &Self) -> bool {
-        self.cmp(other) == Ordering::Equal
-    }
+/// The partial paths of the best-first search, a binary heap whose order is
+/// the item's exact comparison of path probabilities: the more probable
+/// partial first; among equals, the earlier found.
+struct Frontier<'i, 'a> {
+    item: &'i ItemExec<'a>,
+    heap: Vec<Partial>,
 }
 
-impl Eq for Partial {}
-
-impl PartialOrd for Partial {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
+impl Frontier<'_, '_> {
+    /// Whether `left` is taken before `right`.
+    fn precedes(&self, left: &Partial, right: &Partial) -> Result<bool, WitnessError> {
+        Ok(match self.item.cmp(&left.probability, &right.probability)? {
+            Ordering::Greater => true,
+            Ordering::Less => false,
+            Ordering::Equal => left.sequence < right.sequence,
+        })
     }
-}
 
-impl Ord for Partial {
-    /// The more probable partial first; among equals, the earlier found.
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.probability
-            .cmp(&other.probability)
-            .then_with(|| other.sequence.cmp(&self.sequence))
+    fn push(&mut self, partial: Partial) -> Result<(), WitnessError> {
+        self.heap.push(partial);
+        let mut at = self.heap.len() - 1;
+        while at > 0 {
+            let parent = (at - 1) / 2;
+            if !self.precedes(&self.heap[at], &self.heap[parent])? {
+                break;
+            }
+            self.heap.swap(at, parent);
+            at = parent;
+        }
+        Ok(())
+    }
+
+    fn pop(&mut self) -> Result<Option<Partial>, WitnessError> {
+        let Some(last) = self.heap.pop() else {
+            return Ok(None);
+        };
+        if self.heap.is_empty() {
+            return Ok(Some(last));
+        }
+        let top = std::mem::replace(&mut self.heap[0], last);
+        let mut at = 0;
+        loop {
+            let left = 2 * at + 1;
+            let right = left + 1;
+            let mut first = at;
+            if left < self.heap.len() && self.precedes(&self.heap[left], &self.heap[first])? {
+                first = left;
+            }
+            if right < self.heap.len() && self.precedes(&self.heap[right], &self.heap[first])? {
+                first = right;
+            }
+            if first == at {
+                break;
+            }
+            self.heap.swap(at, first);
+            at = first;
+        }
+        Ok(Some(top))
     }
 }
 
@@ -570,19 +617,34 @@ impl Ord for Partial {
 /// each reached state's action and steps.
 type Induced = BTreeMap<ProbStateId, (ProductAction, Vec<ProducedStep>)>;
 
-/// Retention is admitted before ownership changes; materialization charges work.
-pub enum WitnessWork<'a> {
-    Visit,
-    Slots(usize),
-    Action(&'a ProductAction),
-    Step {
-        action: &'a ProductAction,
-        draw: Option<&'a [Value]>,
-        probability: &'a Q,
-        rewards: &'a [(Identifier, Value)],
-    },
-    MaterializedStep,
-    Q(&'a Q),
+/// The builder storage one witness search retains, leased from the item and
+/// released when the search ends. Retention is admitted before ownership
+/// changes.
+struct Retained<'i, 'a> {
+    item: &'i ItemExec<'a>,
+    lease: StorageLease,
+}
+
+impl<'i, 'a> Retained<'i, 'a> {
+    fn new(item: &'i ItemExec<'a>) -> Result<Self, WitnessError> {
+        Ok(Self {
+            item,
+            lease: item.kernel(item.storage().reserve(0))?,
+        })
+    }
+
+    /// Admit `bytes` more retained storage.
+    fn retain(&mut self, bytes: usize) -> Result<(), WitnessError> {
+        let bytes = u64::try_from(bytes).map_err(|_| WitnessError::InvalidState)?;
+        let total = self.lease.bytes().saturating_add(bytes);
+        self.item.kernel(self.lease.resize(total))?;
+        Ok(())
+    }
+
+    /// Admit one state or edge visit against the item-wide count.
+    fn visit(&self) -> Result<(), WitnessError> {
+        Ok(self.item.visit()?)
+    }
 }
 
 fn slots(count: usize, size: usize) -> Result<usize, WitnessError> {
@@ -593,7 +655,7 @@ fn native_action<'p>(
     product: &'p ProbProduct,
     state: ProbStateId,
     policy: &[Option<usize>],
-    control: &mut impl FnMut(WitnessWork<'_>) -> Result<(), WitnessError>,
+    held: &mut Retained<'_, '_>,
 ) -> Result<&'p ProductAction, WitnessError> {
     let edges = product.outgoing(state);
     let selected = if product.kind == ProductKind::Dtmc {
@@ -609,10 +671,10 @@ fn native_action<'p>(
     };
     let mut distinct = 0usize;
     for (index, edge) in edges.iter().enumerate() {
-        control(WitnessWork::Visit)?;
+        held.visit()?;
         let mut seen = false;
         for previous in &edges[..index] {
-            control(WitnessWork::Visit)?;
+            held.visit()?;
             if same_action(&previous.choice, &edge.choice) {
                 seen = true;
                 break;
@@ -642,34 +704,22 @@ fn native_steps(
     product: &ProbProduct,
     state: ProbStateId,
     action: &ProductAction,
-    control: &mut impl FnMut(WitnessWork<'_>) -> Result<(), WitnessError>,
+    held: &mut Retained<'_, '_>,
 ) -> Result<Vec<ProducedStep>, WitnessError> {
     let selected = |edge: &&super::ProbEdge| {
         product.kind == ProductKind::Dtmc || same_action(&edge.choice, action)
     };
     let mut count = 0usize;
-    for edge in product.outgoing(state).iter().filter(selected) {
-        control(WitnessWork::Visit)?;
+    for _ in product.outgoing(state).iter().filter(selected) {
+        held.visit()?;
         count = count.checked_add(1).ok_or(WitnessError::InvalidState)?;
-        control(WitnessWork::Step {
-            action: &edge.choice,
-            draw: edge.draw.as_deref(),
-            probability: &edge.probability,
-            rewards: &edge.rewards,
-        })?;
     }
-    control(WitnessWork::Slots(slots(
-        count,
-        std::mem::size_of::<ProducedStep>(),
-    )?))?;
-    control(WitnessWork::Slots(slots(
-        count,
-        std::mem::size_of::<ProbStateId>(),
-    )?))?;
-    control(WitnessWork::Slots(std::mem::size_of::<(
+    held.retain(slots(count, std::mem::size_of::<ProducedStep>())?)?;
+    held.retain(slots(count, std::mem::size_of::<ProbStateId>())?)?;
+    held.retain(std::mem::size_of::<(
         ProbStateId,
         (ProductAction, Vec<ProducedStep>),
-    )>()))?;
+    )>())?;
     let mut steps = Vec::new();
     steps
         .try_reserve_exact(count)
@@ -689,17 +739,17 @@ fn native_steps(
             edge: position,
             rewards: edge.rewards.clone(),
         });
-        control(WitnessWork::MaterializedStep)?;
     }
-    let mass = steps
-        .iter()
-        .fold(rational(0), |sum, step| sum.add(&step.probability));
-    if mass != rational(1) {
+    let mut mass = held.item.zero()?;
+    for step in &steps {
+        mass = held.item.add(&mass, &step.probability)?;
+    }
+    if !is_one(&mass) {
         return Err(WitnessError::MalformedAction {
             state: state.index(),
         });
     }
-    steps.retain(|step| step.probability > rational(0));
+    steps.retain(|step| is_positive(&step.probability));
     Ok(steps)
 }
 
@@ -709,17 +759,17 @@ fn induce(
     initial: ProbStateId,
     accepting: &[bool],
     stopped: Option<&[bool]>,
-    control: &mut impl FnMut(WitnessWork<'_>) -> Result<(), WitnessError>,
+    held: &mut Retained<'_, '_>,
 ) -> Result<Induced, WitnessError> {
     let mut induced = Induced::new();
-    control(WitnessWork::Slots(std::mem::size_of::<ProbStateId>()))?;
+    held.retain(std::mem::size_of::<ProbStateId>())?;
     let mut queue = VecDeque::new();
     queue
         .try_reserve_exact(1)
         .map_err(|_| WitnessError::InvalidState)?;
     queue.push_back(initial);
     while let Some(state) = queue.pop_front() {
-        control(WitnessWork::Visit)?;
+        held.visit()?;
         let accepts = accepting
             .get(state.index())
             .copied()
@@ -733,16 +783,14 @@ fn induce(
         }
         let index = state.index();
         let (action, steps) = if stopped.is_some() {
-            let action = native_action(product, state, policy, control)?;
-            control(WitnessWork::Action(action))?;
-            let steps = native_steps(product, state, action, control)?;
+            let action = native_action(product, state, policy, held)?;
+            let steps = native_steps(product, state, action, held)?;
             (action.clone(), steps)
         } else {
-            let action = policy_action(product, state, policy)
+            let action = policy_action(product, state, policy, held.item)?
                 .ok_or(WitnessError::NoChoice { state: index })?;
-            let steps =
-                action_steps_charged(product, state, &action, &mut || control(WitnessWork::Visit))?
-                    .ok_or(WitnessError::MalformedAction { state: index })?;
+            let steps = action_steps(product, state, &action, held.item)?
+                .ok_or(WitnessError::MalformedAction { state: index })?;
             (action, steps)
         };
         queue
@@ -759,22 +807,19 @@ fn induce(
 fn reaching(
     induced: &Induced,
     accepting: &[bool],
-    control: &mut impl FnMut(WitnessWork<'_>) -> Result<(), WitnessError>,
+    held: &mut Retained<'_, '_>,
 ) -> Result<BTreeSet<ProbStateId>, WitnessError> {
     let mut predecessors: BTreeMap<ProbStateId, Vec<ProbStateId>> = BTreeMap::new();
     let mut queue = VecDeque::new();
     let mut reaching: BTreeSet<ProbStateId> = BTreeSet::new();
     for (state, (_, steps)) in induced {
-        control(WitnessWork::Visit)?;
+        held.visit()?;
         for step in steps {
-            control(WitnessWork::Visit)?;
+            held.visit()?;
             if !predecessors.contains_key(&step.to) {
-                control(WitnessWork::Slots(std::mem::size_of::<(
-                    ProbStateId,
-                    Vec<ProbStateId>,
-                )>()))?;
+                held.retain(std::mem::size_of::<(ProbStateId, Vec<ProbStateId>)>())?;
             }
-            control(WitnessWork::Slots(std::mem::size_of::<ProbStateId>()))?;
+            held.retain(std::mem::size_of::<ProbStateId>())?;
             let predecessors = predecessors.entry(step.to).or_default();
             predecessors
                 .try_reserve_exact(1)
@@ -782,9 +827,7 @@ fn reaching(
             predecessors.push(*state);
             if accepting.get(step.to.index()).copied().unwrap_or(false) && !reaching.contains(state)
             {
-                control(WitnessWork::Slots(
-                    std::mem::size_of::<ProbStateId>().saturating_mul(2),
-                ))?;
+                held.retain(std::mem::size_of::<ProbStateId>().saturating_mul(2))?;
                 queue
                     .try_reserve_exact(1)
                     .map_err(|_| WitnessError::InvalidState)?;
@@ -794,13 +837,11 @@ fn reaching(
         }
     }
     while let Some(state) = queue.pop_front() {
-        control(WitnessWork::Visit)?;
+        held.visit()?;
         for predecessor in predecessors.get(&state).into_iter().flatten() {
-            control(WitnessWork::Visit)?;
+            held.visit()?;
             if !reaching.contains(predecessor) {
-                control(WitnessWork::Slots(
-                    std::mem::size_of::<ProbStateId>().saturating_mul(2),
-                ))?;
+                held.retain(std::mem::size_of::<ProbStateId>().saturating_mul(2))?;
                 queue
                     .try_reserve_exact(1)
                     .map_err(|_| WitnessError::InvalidState)?;
@@ -835,17 +876,10 @@ pub fn produce_witness(
     accepting: &[bool],
     past: &Rational,
     limits: &ExactProbLimits,
+    item: &ItemExec<'_>,
 ) -> Result<Option<ProducedWitness>, WitnessError> {
     produce_witness_stopping(
-        product,
-        policy,
-        scope,
-        initial,
-        accepting,
-        None,
-        past,
-        limits,
-        &mut |_| Ok(()),
+        product, policy, scope, initial, accepting, None, past, limits, item,
     )
 }
 
@@ -860,7 +894,7 @@ pub fn produce_witness_stopping(
     stopped: Option<&[bool]>,
     past: &Rational,
     limits: &ExactProbLimits,
-    control: &mut impl FnMut(WitnessWork<'_>) -> Result<(), WitnessError>,
+    item: &ItemExec<'_>,
 ) -> Result<Option<ProducedWitness>, WitnessError> {
     produce_with_goal(
         product,
@@ -871,7 +905,7 @@ pub fn produce_witness_stopping(
         stopped,
         WitnessGoal::Mass(past),
         limits,
-        control,
+        item,
     )
 }
 
@@ -900,7 +934,7 @@ pub struct PartialRejectingWitnessInput<'a> {
 #[implements("FR-203-AC-40")]
 pub fn produce_partial_rejecting_witness(
     input: PartialRejectingWitnessInput<'_>,
-    control: &mut impl FnMut(WitnessWork<'_>) -> Result<(), WitnessError>,
+    item: &ItemExec<'_>,
 ) -> Result<Option<ProducedWitness>, WitnessError> {
     let PartialRejectingWitnessInput {
         product,
@@ -921,16 +955,17 @@ pub fn produce_partial_rejecting_witness(
         return Err(WitnessError::InvalidState);
     }
 
+    let mut held = Retained::new(item)?;
     let mut induced = Induced::new();
     let mut queue = VecDeque::new();
-    control(WitnessWork::Slots(std::mem::size_of::<ProbStateId>()))?;
+    held.retain(std::mem::size_of::<ProbStateId>())?;
     queue
         .try_reserve_exact(1)
         .map_err(|_| WitnessError::InvalidState)?;
     queue.push_back(initial);
 
     while let Some(state) = queue.pop_front() {
-        control(WitnessWork::Visit)?;
+        held.visit()?;
         if stopped[state.index()] || induced.contains_key(&state) {
             continue;
         }
@@ -944,12 +979,12 @@ pub fn produce_partial_rejecting_witness(
         // candidate policy chosen on the lower completion.
         let mut choices = Vec::<&ProductAction>::new();
         for edge in edges {
-            control(WitnessWork::Visit)?;
+            held.visit()?;
             if !choices
                 .iter()
                 .any(|choice| same_action(choice, &edge.choice))
             {
-                control(WitnessWork::Slots(std::mem::size_of::<&ProductAction>()))?;
+                held.retain(std::mem::size_of::<&ProductAction>())?;
                 choices
                     .try_reserve_exact(1)
                     .map_err(|_| WitnessError::InvalidState)?;
@@ -963,7 +998,7 @@ pub fn produce_partial_rejecting_witness(
             // distinct action groups into one stochastic row.
             return Ok(None);
         } else {
-            let Some(action) = policy_action(policy_product, state, policy) else {
+            let Some(action) = policy_action(policy_product, state, policy, item)? else {
                 return Ok(None);
             };
             action
@@ -979,28 +1014,18 @@ pub fn produce_partial_rejecting_witness(
             // reinterpret them.
             return Ok(None);
         }
-        control(WitnessWork::Action(&action))?;
 
         let selected = |edge: &super::ProbEdge| same_action(&edge.choice, &action);
         let count = edges.iter().filter(|edge| selected(edge)).count();
         if count == 0 {
             continue;
         }
-        control(WitnessWork::Slots(slots(
-            count,
-            std::mem::size_of::<ProducedStep>(),
-        )?))?;
+        held.retain(slots(count, std::mem::size_of::<ProducedStep>())?)?;
         let mut steps = Vec::new();
         steps
             .try_reserve_exact(count)
             .map_err(|_| WitnessError::InvalidState)?;
         for (position, edge) in edges.iter().enumerate().filter(|(_, edge)| selected(edge)) {
-            control(WitnessWork::Step {
-                action: &edge.choice,
-                draw: edge.draw.as_deref(),
-                probability: &edge.probability,
-                rewards: &edge.rewards,
-            })?;
             steps.push(ProducedStep {
                 action: edge.choice.clone(),
                 draw: edge.draw.clone(),
@@ -1010,7 +1035,6 @@ pub fn produce_partial_rejecting_witness(
                 edge: position,
                 rewards: edge.rewards.clone(),
             });
-            control(WitnessWork::MaterializedStep)?;
         }
         queue
             .try_reserve_exact(steps.len())
@@ -1026,14 +1050,14 @@ pub fn produce_partial_rejecting_witness(
         rejecting,
         WitnessGoal::Mass(past),
         limits,
-        control,
+        &mut held,
     )
 }
 
 enum WitnessGoal<'a> {
-    Mass(&'a Q),
+    Mass(&'a Rational),
     Quantile {
-        level: &'a Q,
+        level: &'a Rational,
         never: &'a [bool],
         strict: bool,
     },
@@ -1051,7 +1075,7 @@ pub fn produce_quantile_witness(
     level: &Rational,
     strict: bool,
     limits: &ExactProbLimits,
-    control: &mut impl FnMut(WitnessWork<'_>) -> Result<(), WitnessError>,
+    item: &ItemExec<'_>,
 ) -> Result<Option<ProducedWitness>, WitnessError> {
     if never.len() != product.states.len() {
         return Err(WitnessError::InvalidState);
@@ -1069,7 +1093,7 @@ pub fn produce_quantile_witness(
             strict,
         },
         limits,
-        control,
+        item,
     )
 }
 
@@ -1083,7 +1107,7 @@ fn produce_with_goal(
     stopped: Option<&[bool]>,
     goal: WitnessGoal<'_>,
     limits: &ExactProbLimits,
-    control: &mut impl FnMut(WitnessWork<'_>) -> Result<(), WitnessError>,
+    item: &ItemExec<'_>,
 ) -> Result<Option<ProducedWitness>, WitnessError> {
     super::observe_path_search();
     if accepting.len() != product.states.len() || initial.index() >= product.states.len() {
@@ -1092,8 +1116,11 @@ fn produce_with_goal(
     if stopped.is_some_and(|stopped| stopped.len() != product.states.len()) {
         return Err(WitnessError::InvalidState);
     }
-    let induced = induce(product, policy, initial, accepting, stopped, control)?;
-    search_induced(induced, scope, initial, accepting, goal, limits, control)
+    let mut held = Retained::new(item)?;
+    let induced = induce(product, policy, initial, accepting, stopped, &mut held)?;
+    search_induced(
+        induced, scope, initial, accepting, goal, limits, &mut held,
+    )
 }
 
 /// A randomized witness: the entry at each state the randomized policy's
@@ -1137,9 +1164,10 @@ pub fn produce_randomized_witness(
     accepting: &[bool],
     past: &Rational,
     limits: &ExactProbLimits,
-    control: &mut impl FnMut(WitnessWork<'_>) -> Result<(), WitnessError>,
+    item: &ItemExec<'_>,
 ) -> Result<Option<ProducedRandomizedWitness>, WitnessError> {
     super::observe_path_search();
+    let mut held = Retained::new(item)?;
     let entries = witness_scheduler(
         product,
         policy,
@@ -1147,24 +1175,25 @@ pub fn produce_randomized_witness(
         initial,
         accepting,
         limits,
+        item,
     )?;
     let mut induced = Induced::new();
     for (state, entry) in &entries {
-        control(WitnessWork::Visit)?;
+        held.visit()?;
         let alternatives = match entry {
-            EntryChoice::Action(action) => vec![(action.clone(), rational(1))],
+            EntryChoice::Action(action) => vec![(action.clone(), item.one()?)],
             EntryChoice::Randomized(alternatives) => alternatives.clone(),
         };
         let mut folded = Vec::new();
         for (action, weight) in &alternatives {
-            let steps =
-                action_steps(product, *state, action).ok_or(WitnessError::MalformedAction {
+            let steps = action_steps(product, *state, action, item)?.ok_or(
+                WitnessError::MalformedAction {
                     state: state.index(),
-                })?;
+                },
+            )?;
             for mut step in steps {
-                control(WitnessWork::Visit)?;
-                step.probability = step.probability.mul(weight);
-                control(WitnessWork::Rational(&step.probability))?;
+                held.visit()?;
+                step.probability = item.mul(&step.probability, weight)?;
                 folded.push(step);
             }
         }
@@ -1183,7 +1212,7 @@ pub fn produce_randomized_witness(
         accepting,
         WitnessGoal::Mass(past),
         limits,
-        control,
+        &mut held,
     )?;
     Ok(found.map(|witness| ProducedRandomizedWitness {
         entries,
@@ -1199,9 +1228,10 @@ fn search_induced(
     accepting: &[bool],
     goal: WitnessGoal<'_>,
     limits: &ExactProbLimits,
-    control: &mut impl FnMut(WitnessWork<'_>) -> Result<(), WitnessError>,
+    held: &mut Retained<'_, '_>,
 ) -> Result<Option<ProducedWitness>, WitnessError> {
-    let reaching = reaching(&induced, accepting, control)?;
+    let item = held.item;
+    let reaching = reaching(&induced, accepting, held)?;
     let accepts = |state: ProbStateId| accepting.get(state.index()).copied().unwrap_or(false);
     let transition_limit = || WitnessError::Limit {
         limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::ExactProbMaxTransitions,
@@ -1214,26 +1244,30 @@ fn search_induced(
     if limits.model.limits.max_transitions == 0 {
         return Err(transition_limit());
     }
-    if !rational_fits(&rational(1), limits.max_rational_bits) {
+    let one = item.one()?;
+    if !rational_fits(&one, limits.max_rational_bits) {
         return Err(rational_limit());
     }
-    control(WitnessWork::Slots(std::mem::size_of::<Partial>()))?;
-    control(WitnessWork::Rational(&rational(1)))?;
-    let mut frontier = BinaryHeap::from([Partial {
-        probability: rational(1),
+    held.retain(std::mem::size_of::<Partial>())?;
+    let mut frontier = Frontier {
+        item,
+        heap: Vec::new(),
+    };
+    frontier.push(Partial {
+        probability: one.clone(),
         sequence: 0,
         state: initial,
         last: None,
-    }]);
+    })?;
     let mut sequence = 0_u64;
     let mut expansions = 0_usize;
     let mut pushes = 1_usize;
     let mut paths: Vec<ProducedPath> = Vec::new();
-    let mut sum = rational(0);
-    let mut never_mass = rational(0);
-    let mut violating_mass = rational(0);
-    while let Some(partial) = frontier.pop() {
-        control(WitnessWork::Visit)?;
+    let mut sum = item.zero()?;
+    let mut never_mass = item.zero()?;
+    let mut violating_mass = item.zero()?;
+    while let Some(partial) = frontier.pop()? {
+        held.visit()?;
         if accepts(partial.state) {
             if u64::try_from(paths.len()).map_or(true, |count| count >= limits.max_witness_paths) {
                 return Err(WitnessError::Limit {
@@ -1241,61 +1275,55 @@ fn search_induced(
                     value: limits.max_witness_paths,
                 });
             }
-            sum = sum.add(&partial.probability);
+            sum = item.add(&sum, &partial.probability)?;
             if !rational_fits(&sum, limits.max_rational_bits) {
                 return Err(rational_limit());
             }
             let mut link = partial.last.as_deref();
             let mut length = 0usize;
             while let Some(current) = link {
-                let step = induced
+                induced
                     .get(&current.from)
                     .and_then(|(_, steps)| steps.get(current.index))
                     .ok_or(WitnessError::InvalidState)?;
-                control(WitnessWork::Step {
-                    action: &step.action,
-                    draw: step.draw.as_deref(),
-                    probability: &step.probability,
-                    rewards: &step.rewards,
-                })?;
                 length = length.checked_add(1).ok_or(WitnessError::InvalidState)?;
                 link = current.parent.as_deref();
             }
-            control(WitnessWork::Slots(
+            held.retain(
                 slots(length, std::mem::size_of::<ProducedStep>())?
                     .saturating_add(std::mem::size_of::<ProducedPath>()),
-            ))?;
+            )?;
             paths
                 .try_reserve_exact(1)
                 .map_err(|_| WitnessError::InvalidState)?;
             let sufficient = match &goal {
-                WitnessGoal::Mass(past) => sum > **past,
+                WitnessGoal::Mass(past) => item.gt(&sum, past)?,
                 WitnessGoal::Quantile {
                     level,
                     never,
                     strict,
                 } => {
                     if never.get(partial.state.index()).copied().unwrap_or(false) {
-                        never_mass = never_mass.add(&partial.probability);
+                        never_mass = item.add(&never_mass, &partial.probability)?;
                     } else {
-                        violating_mass = violating_mass.add(&partial.probability);
+                        violating_mass = item.add(&violating_mass, &partial.probability)?;
                     }
                     let coefficient = if *strict {
-                        (*level).clone()
+                        item.copy(level)?
                     } else {
-                        rational(1).sub(level)
+                        item.sub(&one, level)?
                     };
-                    let threshold = coefficient.mul(&rational(1).sub(&never_mass));
+                    let remaining = item.sub(&one, &never_mass)?;
+                    let threshold = item.mul(&coefficient, &remaining)?;
                     for value in [&never_mass, &violating_mass, &threshold] {
-                        control(WitnessWork::Rational(value))?;
                         if !rational_fits(value, limits.max_rational_bits) {
                             return Err(rational_limit());
                         }
                     }
                     if *strict {
-                        violating_mass > rational(0) && violating_mass >= threshold
+                        is_positive(&violating_mass) && item.ge(&violating_mass, &threshold)?
                     } else {
-                        violating_mass > threshold
+                        item.gt(&violating_mass, &threshold)?
                     }
                 }
             };
@@ -1304,18 +1332,13 @@ fn search_induced(
                 probability: partial.probability,
             });
             if sufficient {
-                control(WitnessWork::Slots(slots(
+                held.retain(slots(
                     induced
                         .values()
                         .filter(|(action, _)| resolves(scope, action))
                         .count(),
                     std::mem::size_of::<(ProbStateId, ProductAction)>(),
-                )?))?;
-                for (action, _) in induced.values() {
-                    if resolves(scope, action) {
-                        control(WitnessWork::Action(action))?;
-                    }
-                }
+                )?)?;
                 return Ok(Some(ProducedWitness {
                     entries: entries(&induced, scope)?,
                     paths,
@@ -1331,7 +1354,7 @@ fn search_induced(
             return Err(transition_limit());
         }
         for (index, step) in steps.iter().enumerate() {
-            control(WitnessWork::Visit)?;
+            held.visit()?;
             if !accepts(step.to) && !reaching.contains(&step.to) {
                 continue;
             }
@@ -1339,16 +1362,16 @@ fn search_induced(
             if pushes > limits.model.limits.max_transitions {
                 return Err(transition_limit());
             }
-            let probability = partial.probability.mul(&step.probability);
+            let probability = item.mul(&partial.probability, &step.probability)?;
             if !rational_fits(&probability, limits.max_rational_bits) {
                 return Err(rational_limit());
             }
             sequence += 1;
-            control(WitnessWork::Slots(
+            held.retain(
                 std::mem::size_of::<Partial>().saturating_add(std::mem::size_of::<Link>()),
-            ))?;
-            control(WitnessWork::Rational(&probability))?;
+            )?;
             frontier
+                .heap
                 .try_reserve_exact(1)
                 .map_err(|_| WitnessError::InvalidState)?;
             frontier.push(Partial {
@@ -1360,7 +1383,7 @@ fn search_induced(
                     index,
                     parent: partial.last.clone(),
                 })),
-            });
+            })?;
         }
     }
     Ok(None)
@@ -1408,10 +1431,6 @@ fn resolves(scope: WitnessScope, action: &ProductAction) -> bool {
             | ProductAction::TerminalStutter => false,
         },
     }
-}
-
-fn rational(value: i64) -> Q {
-    Rational::from_integer(Integer::from(value))
 }
 
 #[cfg(test)]
@@ -1696,11 +1715,17 @@ mod tests {
     }
 }
 
-impl From<super::item::Fail> for WitnessError {
-    fn from(fail: super::item::Fail) -> Self {
+impl From<Fail> for WitnessError {
+    fn from(fail: Fail) -> Self {
         match fail {
-            super::item::Fail::Stopped(record) => Self::Stopped(record.into()),
-            super::item::Fail::Kernel(_) => Self::InvalidState,
+            Fail::Stopped(record) => Self::Stopped(record.into()),
+            Fail::Kernel(_) => Self::InvalidState,
         }
+    }
+}
+
+impl From<Box<fsl_foundation::stop_record::StopRecord>> for WitnessError {
+    fn from(record: Box<fsl_foundation::stop_record::StopRecord>) -> Self {
+        Self::Stopped(record.into())
     }
 }

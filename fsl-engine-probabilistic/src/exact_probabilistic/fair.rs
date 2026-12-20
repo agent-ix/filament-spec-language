@@ -1,24 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Fair end components for exact probabilistic scheduler products (FR-200).
 
+use crate::exact_probabilistic::item::{is_positive, ItemExec, Sid};
 use crate::exact_probabilistic::Q;
 use std::collections::{BTreeSet, VecDeque};
 
 use filament_checked::model::probabilistic::Bound;
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Integer, Rational};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
-use fsl_foundation::budget::Budget;
 use fsl_replay_base::limits::model_check_limits::ExactProbLimits;
 use ix_trace_rs::implements;
 
 use super::rows::Evaluation;
 use super::unbounded::{
-    charge_refinement_work, decide_expected_reward, decide_reachability,
-    decide_reachability_with_budget, decide_until, decide_until_with_budget,
-    maximal_end_components, maximal_end_components_from_with_work,
-    optimize_mec_fraction_with_budget, policy_iteration, Choice, ComponentValue, ExtRational,
-    FractionObjective, GainBias, Graph, LongRunResult, SolveControl, UnboundedError,
-    UnboundedObjective,
+    charge_refinement_work, decide_expected_reward, decide_reachability, decide_until,
+    maximal_end_components, maximal_end_components_from, optimize_mec_fraction, policy_iteration,
+    Choice, ComponentValue, ExtRational, FractionObjective, GainBias, Graph, LongRunResult,
+    PolicyBudget, UnboundedError, UnboundedObjective,
 };
 use super::{
     decide_bounded_event, FhError, FhResult, ProbProduct, ProbStateId, ProductAction, ProductKind,
@@ -32,7 +30,7 @@ pub struct FairEndComponent {
     /// Product states in canonical discovery order.
     pub states: Vec<ProbStateId>,
     /// Scheduled identities available internally in the component.
-    pub actions: Vec<(ProbStateId, super::ScheduledIdentity)>,
+    pub actions: Vec<(ProbStateId, Sid)>,
 }
 
 /// Why a fair-component computation could not inspect its product.
@@ -141,10 +139,10 @@ pub fn decide_fair_bounded_event(
     product: &ProbProduct,
     bound: &Bound,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
+    item: &ItemExec<'_>,
 ) -> Result<FairBoundedResult, FhError> {
     Ok(FairBoundedResult {
-        outcome: decide_bounded_event(product, bound, limits, cancel)?,
+        outcome: decide_bounded_event(product, bound, limits, item)?,
         fairness: product.fairness.clone(),
     })
 }
@@ -152,7 +150,7 @@ pub fn decide_fair_bounded_event(
 #[derive(Clone)]
 struct FairAction<'a> {
     whole: bool,
-    identity: Option<&'a super::ScheduledIdentity>,
+    identity: Option<&'a Sid>,
     operation: &'a str,
     kind: FairnessKind,
 }
@@ -169,13 +167,12 @@ pub(super) struct SourceFairObligation {
 /// position product. Identities and inside-delay enabledness are resolved by
 /// the source owner, before any component restriction is considered.
 #[implements("FR-200-AC-2", "FR-200-AC-5", "FR-200-AC-11", "FR-924-AC-10")]
-pub(super) fn source_fair_components_with_meter(
+pub(super) fn source_fair_components(
     product: &ProbProduct,
     obligations: &[SourceFairObligation],
-    item: &crate::exact_probabilistic::item::ItemExec<'_>,
-    cancel: &Cancel,
+    item: &ItemExec<'_>,
 ) -> Result<Vec<Vec<usize>>, FairProductError> {
-    let graph = Graph::new(product)?;
+    let graph = Graph::new(product, item)?;
     for obligation in obligations {
         if obligation.enabled.len() != product.states.len()
             || obligation.fired.len() != product.states.len()
@@ -189,18 +186,16 @@ pub(super) fn source_fair_components_with_meter(
         }
     }
     Ok(
-        fair_components_by(product, &graph, &graph, &[], Some(obligations), &mut || {
-            charge_refinement_work(item)
-        })?
-        .into_iter()
-        .map(|component| {
-            component
-                .states
-                .into_iter()
-                .map(ProbStateId::index)
-                .collect()
-        })
-        .collect(),
+        fair_components_by(product, &graph, &graph, &[], Some(obligations), item)?
+            .into_iter()
+            .map(|component| {
+                component
+                    .states
+                    .into_iter()
+                    .map(ProbStateId::index)
+                    .collect()
+            })
+            .collect(),
     )
 }
 
@@ -212,44 +207,29 @@ pub(super) fn source_fair_components_with_meter(
 pub fn maximal_fair_end_components(
     product: &ProbProduct,
     fairness: &[FairnessConstraint],
+    item: &ItemExec<'_>,
 ) -> Result<Vec<FairEndComponent>, FairProductError> {
-    let graph = Graph::new(product)?;
-    fair_components(product, &graph, &graph, fairness, &mut || Ok(()))
+    let graph = Graph::new(product, item)?;
+    fair_components(product, &graph, &graph, fairness, item)
 }
 
-pub(super) fn maximal_fair_end_components_with_meter(
-    product: &ProbProduct,
-    fairness: &[FairnessConstraint],
-    item: &crate::exact_probabilistic::item::ItemExec<'_>,
-    cancel: &Cancel,
-) -> Result<Vec<FairEndComponent>, FairProductError> {
-    let graph = Graph::new(product)?;
-    fair_components(product, &graph, &graph, fairness, &mut || {
-        charge_refinement_work(item)
-    })
-}
-
-fn fair_components_within_meter(
+fn fair_components_within(
     product: &ProbProduct,
     graph: &Graph<'_>,
     allowed: &[bool],
-    item: &crate::exact_probabilistic::item::ItemExec<'_>,
-    cancel: &Cancel,
+    item: &ItemExec<'_>,
 ) -> Result<Vec<FairEndComponent>, FairProductError> {
     let restricted = graph_restricted_to(graph, allowed);
-    fair_components(product, &restricted, graph, &product.fairness, &mut || {
-        charge_refinement_work(item)
-    })
+    fair_components(product, &restricted, graph, &product.fairness, item)
 }
 
-pub(super) fn maximal_fair_end_components_within_meter(
+pub(super) fn maximal_fair_end_components_within(
     product: &ProbProduct,
     allowed: &[bool],
-    item: &crate::exact_probabilistic::item::ItemExec<'_>,
-    cancel: &Cancel,
+    item: &ItemExec<'_>,
 ) -> Result<Vec<FairEndComponent>, FairProductError> {
-    let graph = Graph::new(product)?;
-    fair_components_within_meter(product, &graph, allowed, item, cancel)
+    let graph = Graph::new(product, item)?;
+    fair_components_within(product, &graph, allowed, item)
 }
 
 #[implements("FR-200-AC-2", "FR-200-AC-5", "FR-200-AC-11", "FR-1041-AC-6")]
@@ -258,9 +238,9 @@ fn fair_components(
     graph: &Graph<'_>,
     enabled_graph: &Graph<'_>,
     fairness: &[FairnessConstraint],
-    work: &mut impl FnMut() -> Result<(), UnboundedError>,
+    item: &ItemExec<'_>,
 ) -> Result<Vec<FairEndComponent>, FairProductError> {
-    fair_components_by(product, graph, enabled_graph, fairness, None, work)
+    fair_components_by(product, graph, enabled_graph, fairness, None, item)
 }
 
 #[implements("FR-200-AC-2", "FR-200-AC-5", "FR-200-AC-11", "FR-1041-AC-6")]
@@ -271,23 +251,23 @@ fn fair_components_by(
     enabled_graph: &Graph<'_>,
     fairness: &[FairnessConstraint],
     source: Option<&[SourceFairObligation]>,
-    work: &mut impl FnMut() -> Result<(), UnboundedError>,
+    item: &ItemExec<'_>,
 ) -> Result<Vec<FairEndComponent>, FairProductError> {
     let actions = fairness_actions(product, fairness)?;
 
-    let mut pending = VecDeque::from(maximal_end_components_from_with_work(
+    let mut pending = VecDeque::from(maximal_end_components_from(
         graph,
         (0..graph.product.states.len()).collect(),
-        work,
+        item,
     )?);
     let mut components = Vec::new();
     while let Some(states) = pending.pop_front() {
-        work()?;
+        charge_refinement_work(item)?;
         let candidate = states.iter().copied().collect::<BTreeSet<_>>();
         let mut split = None;
         let mut discarded = false;
         for index in 0..source.map_or(actions.len(), <[SourceFairObligation]>::len) {
-            work()?;
+            charge_refinement_work(item)?;
             let source = source.map(|obligations| &obligations[index]);
             let fairness_action = actions.get(index);
             let kind = source.map_or_else(
@@ -298,7 +278,7 @@ fn fair_components_by(
             let mut any_enabled = false;
             let mut all_enabled = true;
             for state in candidate.iter().copied() {
-                work()?;
+                charge_refinement_work(item)?;
                 let at_state = if let Some(source) = source {
                     let Some(enabled) = source.enabled[state] else {
                         continue;
@@ -310,7 +290,7 @@ fn fair_components_by(
                     }
                     let mut enabled = false;
                     for choice in &enabled_graph.choices[state] {
-                        work()?;
+                        charge_refinement_work(item)?;
                         enabled |=
                             choice_matches(choice, fairness_action.expect("legacy obligation"));
                     }
@@ -322,9 +302,9 @@ fn fair_components_by(
             }
             let mut taken = false;
             for state in candidate.iter().copied() {
-                work()?;
+                charge_refinement_work(item)?;
                 for (choice_index, choice) in graph.choices[state].iter().enumerate() {
-                    work()?;
+                    charge_refinement_work(item)?;
                     let matches = source.map_or_else(
                         || choice_matches(choice, fairness_action.expect("legacy obligation")),
                         |source| source.fired[state][choice_index],
@@ -334,7 +314,7 @@ fn fair_components_by(
                     }
                     let mut internal = true;
                     for edge in &choice.edges {
-                        work()?;
+                        charge_refinement_work(item)?;
                         internal &= candidate.contains(&edge.to.index());
                     }
                     if internal {
@@ -366,7 +346,7 @@ fn fair_components_by(
                     if retained.is_empty() {
                         discarded = true;
                     } else {
-                        split = Some(mecs_in_with_work(graph, retained, work)?);
+                        split = Some(mecs_in(graph, retained, item)?);
                     }
                     break;
                 }
@@ -382,12 +362,12 @@ fn fair_components_by(
         }
         let mut fair_actions = Vec::new();
         for state in candidate.iter().copied() {
-            work()?;
+            charge_refinement_work(item)?;
             for choice in &graph.choices[state] {
-                work()?;
+                charge_refinement_work(item)?;
                 let mut internal = true;
                 for edge in &choice.edges {
-                    work()?;
+                    charge_refinement_work(item)?;
                     internal &= candidate.contains(&edge.to.index());
                 }
                 if internal {
@@ -396,7 +376,7 @@ fn fair_components_by(
                     {
                         let mut already_present = false;
                         for (at, seen) in &fair_actions {
-                            work()?;
+                            charge_refinement_work(item)?;
                             if *at == ProbStateId(state) && seen == identity {
                                 already_present = true;
                                 break;
@@ -447,7 +427,7 @@ fn fairness_actions<'a>(
                 kind: constraint.kind(),
             });
         } else {
-            let mut identities = Vec::<&super::ScheduledIdentity>::new();
+            let mut identities = Vec::<&Sid>::new();
             for edge in &product.edges {
                 if let Some(identity) = edge.action.as_ref() {
                     if identity.operation == mapping.text && !identities.contains(&identity) {
@@ -483,69 +463,14 @@ pub fn decide_fair_reachability(
     target: &[bool],
     objective: UnboundedObjective,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
-    item: &crate::exact_probabilistic::item::ItemExec<'_>,
-) -> Result<FairUnboundedResult, FairProductError> {
-    decide_fair_reachability_with_meter(
-        product, from, target, objective, limits, cancel, item,
-    )
-}
-
-pub(super) fn decide_fair_reachability_with_meter(
-    product: &ProbProduct,
-    from: Option<&[bool]>,
-    target: &[bool],
-    objective: UnboundedObjective,
-    limits: &ExactProbLimits,
-    cancel: &Cancel,
-    item: &crate::exact_probabilistic::item::ItemExec<'_>,
-) -> Result<FairUnboundedResult, FairProductError> {
-    decide_fair_reachability_internal(
-        product,
-        from,
-        target,
-        objective,
-        SolveControl { limits, cancel },
-        item,
-        None,
-    )
-}
-
-pub fn decide_fair_reachability_with_budget(
-    product: &ProbProduct,
-    from: Option<&[bool]>,
-    target: &[bool],
-    objective: UnboundedObjective,
-    control: SolveControl<'_>,
-    item: &crate::exact_probabilistic::item::ItemExec<'_>,
-    budget: &Budget,
-) -> Result<FairUnboundedResult, FairProductError> {
-    decide_fair_reachability_internal(
-        product,
-        from,
-        target,
-        objective,
-        control,
-        item,
-        Some(budget),
-    )
-}
-
-fn decide_fair_reachability_internal(
-    product: &ProbProduct,
-    from: Option<&[bool]>,
-    target: &[bool],
-    objective: UnboundedObjective,
-    control: SolveControl<'_>,
-    item: &crate::exact_probabilistic::item::ItemExec<'_>,
-    shared_budget: Option<&Budget>,
+    item: &ItemExec<'_>,
 ) -> Result<FairUnboundedResult, FairProductError> {
     if target.len() != product.states.len()
         || from.is_some_and(|labels| labels.len() != product.states.len())
     {
         return Err(FairProductError::InvalidForm);
     }
-    let evaluation = evaluation_of(product)?;
+    let evaluation = evaluation_of(product, item)?;
     let target = evaluation
         .extend(target)
         .ok_or(FairProductError::InvalidForm)?;
@@ -557,9 +482,8 @@ fn decide_fair_reachability_internal(
         from.as_deref(),
         &target,
         objective,
-        control,
+        limits,
         item,
-        shared_budget,
     )?;
     result.values = evaluation.restrict(result.values);
     result.components = result
@@ -571,9 +495,12 @@ fn decide_fair_reachability_internal(
 }
 
 /// The evaluation of `product` (FR-204's row-factored operator).
-fn evaluation_of(product: &ProbProduct) -> Result<Evaluation<'_>, FairProductError> {
-    Evaluation::of(product)
-        .map_err(|_| FairProductError::Product(UnboundedError::InvalidProbability))
+fn evaluation_of<'p>(
+    product: &'p ProbProduct,
+    item: &ItemExec<'_>,
+) -> Result<Evaluation<'p>, FairProductError> {
+    Evaluation::of(product, item)
+        .map_err(|error| FairProductError::Product(UnboundedError::from(error)))
 }
 
 /// A fair end component of an evaluation as the product's: its row nodes
@@ -588,7 +515,7 @@ fn restrict_component(
         .into_iter()
         .filter(|state| evaluation.is_product_state(*state))
         .collect();
-    let mut actions: Vec<(ProbStateId, super::ScheduledIdentity)> = Vec::new();
+    let mut actions: Vec<(ProbStateId, Sid)> = Vec::new();
     for (state, identity) in component.actions {
         let state = evaluation.state_of(state);
         if !actions.contains(&(state, identity.clone())) {
@@ -598,56 +525,21 @@ fn restrict_component(
     FairEndComponent { states, actions }
 }
 
-fn decide_reachability_with_optional_budget(
-    product: &ProbProduct,
-    target: &[bool],
-    objective: UnboundedObjective,
-    limits: &ExactProbLimits,
-    cancel: &Cancel,
-    shared_budget: Option<&Budget>,
-) -> Result<super::unbounded::UnboundedResult, UnboundedError> {
-    match shared_budget {
-        Some(budget) => {
-            decide_reachability_with_budget(product, target, objective, limits, cancel, budget)
-        }
-        None => decide_reachability(product, target, objective, limits, cancel),
-    }
-}
-
-fn decide_until_with_optional_budget(
-    product: &ProbProduct,
-    from: &[bool],
-    target: &[bool],
-    objective: UnboundedObjective,
-    limits: &ExactProbLimits,
-    cancel: &Cancel,
-    shared_budget: Option<&Budget>,
-) -> Result<super::unbounded::UnboundedResult, UnboundedError> {
-    match shared_budget {
-        Some(budget) => {
-            decide_until_with_budget(product, from, target, objective, limits, cancel, budget)
-        }
-        None => decide_until(product, from, target, objective, limits, cancel),
-    }
-}
-
 fn fair_reachability(
     product: &ProbProduct,
     from: Option<&[bool]>,
     target: &[bool],
     objective: UnboundedObjective,
-    control: SolveControl<'_>,
-    item: &crate::exact_probabilistic::item::ItemExec<'_>,
-    shared_budget: Option<&Budget>,
+    limits: &ExactProbLimits,
+    item: &ItemExec<'_>,
 ) -> Result<FairUnboundedResult, FairProductError> {
-    let SolveControl { limits, cancel } = control;
     if product.kind != ProductKind::Mdp
         || target.len() != product.states.len()
         || from.is_some_and(|labels| labels.len() != product.states.len())
     {
         return Err(FairProductError::InvalidForm);
     }
-    let graph = Graph::new(product)?;
+    let graph = Graph::new(product, item)?;
     let all_non_target = target.iter().map(|value| !value).collect::<Vec<_>>();
     let until_domain = from
         .map(|labels| {
@@ -660,34 +552,17 @@ fn fair_reachability(
         .unwrap_or_else(|| all_non_target.clone());
     let allowed = &until_domain;
     let components = if objective == UnboundedObjective::Min {
-        fair_components_within_meter(product, &graph, allowed, item, cancel)?
+        fair_components_within(product, &graph, allowed, item)?
     } else {
-        fair_components(product, &graph, &graph, &product.fairness, &mut || {
-            charge_refinement_work(item)
-        })?
+        fair_components(product, &graph, &graph, &product.fairness, item)?
     };
 
     let (values, policy_values, optimizing_policy) = match objective {
         UnboundedObjective::Max => {
             let result = if let Some(from) = from {
-                decide_until_with_optional_budget(
-                    product,
-                    from,
-                    target,
-                    objective,
-                    limits,
-                    cancel,
-                    shared_budget,
-                )?
+                decide_until(product, from, target, objective, limits, item)?
             } else {
-                decide_reachability_with_optional_budget(
-                    product,
-                    target,
-                    objective,
-                    limits,
-                    cancel,
-                    shared_budget,
-                )?
+                decide_reachability(product, target, objective, limits, item)?
             };
             (result.values.clone(), result.values, result.policy)
         }
@@ -699,35 +574,37 @@ fn fair_reachability(
                 }
             }
             let transformed = if let Some(from) = from {
-                decide_until_with_optional_budget(
+                decide_until(
                     product,
                     from,
                     &fair_states,
                     UnboundedObjective::Max,
                     limits,
-                    cancel,
-                    shared_budget,
+                    item,
                 )?
             } else {
-                decide_until_with_optional_budget(
+                decide_until(
                     product,
                     &all_non_target,
                     &fair_states,
                     UnboundedObjective::Max,
                     limits,
-                    cancel,
-                    shared_budget,
+                    item,
                 )?
             };
+            let one = item.one()?;
+            let zero = item.zero()?;
             let values = transformed
                 .values
                 .clone()
                 .into_iter()
-                .map(|value| match value {
-                    ExtRational::Finite(value) => ExtRational::Finite(one().sub(&value)),
-                    ExtRational::PlusInfinity => ExtRational::Finite(zero()),
+                .map(|value| {
+                    Ok(match value {
+                        ExtRational::Finite(value) => ExtRational::Finite(item.sub(&one, &value)?),
+                        ExtRational::PlusInfinity => ExtRational::Finite(zero.clone()),
+                    })
                 })
-                .collect();
+                .collect::<Result<Vec<_>, UnboundedError>>()?;
             (values, transformed.values, transformed.policy)
         }
     };
@@ -739,7 +616,8 @@ fn fair_reachability(
         &policy_values,
         optimizing_policy,
         objective,
-    );
+        item,
+    )?;
     validate_fair_witness(product, &graph, &policy, &product.fairness)?;
     Ok(FairUnboundedResult {
         values,
@@ -758,67 +636,8 @@ pub fn decide_fair_long_run_mdp(
     weight: Option<&str>,
     bound: &Bound,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
-    item: &crate::exact_probabilistic::item::ItemExec<'_>,
+    item: &ItemExec<'_>,
 ) -> Result<FairLongRunResult, FairProductError> {
-    decide_fair_long_run_mdp_with_meter(
-        product, predicate, weight, bound, limits, cancel, item,
-    )
-}
-
-/// [`decide_fair_long_run_mdp`], charging fair end-component refinement to the
-/// caller's `item`.
-#[implements("FR-200-AC-3", "FR-203-AC-29")]
-pub(super) fn decide_fair_long_run_mdp_with_meter(
-    product: &ProbProduct,
-    predicate: &[bool],
-    weight: Option<&str>,
-    bound: &Bound,
-    limits: &ExactProbLimits,
-    cancel: &Cancel,
-    item: &crate::exact_probabilistic::item::ItemExec<'_>,
-) -> Result<FairLongRunResult, FairProductError> {
-    decide_fair_long_run_mdp_internal(
-        product,
-        predicate,
-        weight,
-        bound,
-        SolveControl { limits, cancel },
-        item,
-        None,
-    )
-}
-
-pub fn decide_fair_long_run_mdp_with_budget_and_meter(
-    product: &ProbProduct,
-    predicate: &[bool],
-    weight: Option<&str>,
-    bound: &Bound,
-    control: SolveControl<'_>,
-    item: &crate::exact_probabilistic::item::ItemExec<'_>,
-    budget: &Budget,
-) -> Result<FairLongRunResult, FairProductError> {
-    decide_fair_long_run_mdp_internal(
-        product,
-        predicate,
-        weight,
-        bound,
-        control,
-        item,
-        Some(budget),
-    )
-}
-
-fn decide_fair_long_run_mdp_internal(
-    product: &ProbProduct,
-    predicate: &[bool],
-    weight: Option<&str>,
-    bound: &Bound,
-    control: SolveControl<'_>,
-    item: &crate::exact_probabilistic::item::ItemExec<'_>,
-    shared_budget: Option<&Budget>,
-) -> Result<FairLongRunResult, FairProductError> {
-    let SolveControl { limits, cancel } = control;
     if product.kind != ProductKind::Mdp || predicate.len() != product.states.len() {
         return Err(FairProductError::InvalidForm);
     }
@@ -826,14 +645,9 @@ fn decide_fair_long_run_mdp_internal(
         Bound::AtLeast(_) => UnboundedObjective::Min,
         Bound::AtMost(_) => UnboundedObjective::Max,
     };
-    let graph = Graph::new(product)?;
-    let fair_components = maximal_fair_end_components_with_meter(
-        product,
-        &product.fairness,
-        item,
-        cancel,
-    )?;
-    let normal_mecs = maximal_end_components(&graph)?;
+    let graph = Graph::new(product, item)?;
+    let fair_components = maximal_fair_end_components(product, &product.fairness, item)?;
+    let normal_mecs = maximal_end_components(&graph, item)?;
     let mut fixed = vec![None; product.states.len()];
     let mut selected_policy = vec![None; product.states.len()];
     let mut components = Vec::new();
@@ -844,14 +658,13 @@ fn decide_fair_long_run_mdp_internal(
             .iter()
             .map(|state| state.index())
             .collect::<Vec<_>>();
-        let (rho, policy, bias, _) = optimize_mec_fraction_with_budget(
+        let (rho, policy, bias, _) = optimize_mec_fraction(
             &graph,
             &states,
             predicate,
             FractionObjective::reward(weight, objective),
-            control,
+            limits,
             item,
-            shared_budget,
         )?;
         for state in &states {
             fixed[*state] = Some(rho.clone());
@@ -897,14 +710,13 @@ fn decide_fair_long_run_mdp_internal(
         }) {
             continue;
         }
-        let (rho, policy, bias, _) = optimize_mec_fraction_with_budget(
+        let (rho, policy, bias, _) = optimize_mec_fraction(
             &graph,
             component,
             predicate,
             FractionObjective::reward(weight, objective),
-            control,
+            limits,
             item,
-            shared_budget,
         )?;
         for state in component {
             fixed[*state] = Some(rho.clone());
@@ -928,16 +740,18 @@ fn decide_fair_long_run_mdp_internal(
         return Err(FairProductError::InvalidForm);
     }
     let terminal_or_fair = fixed.iter().map(Option::is_some).collect::<Vec<_>>();
-    let absorbing_product = absorbing_target_product(product, &terminal_or_fair);
-    let absorbing_graph = Graph::new(&absorbing_product)?;
-    let collapsed_mecs = maximal_end_components(&absorbing_graph)?;
+    let absorbing_product = absorbing_target_product(product, &terminal_or_fair, item)?;
+    let absorbing_graph = Graph::new(&absorbing_product, item)?;
+    let collapsed_mecs = maximal_end_components(&absorbing_graph, item)?;
     let (collapsed_product, collapsed_target, state_map, collapsed) = collapse_zero_reward_mecs(
         &absorbing_product,
         &absorbing_graph,
         &terminal_or_fair,
         &collapsed_mecs,
+        item,
     )?;
-    let collapsed_graph = Graph::new(&collapsed_product)?;
+    let collapsed_graph = Graph::new(&collapsed_product, item)?;
+    let zero = item.zero()?;
     let mut collapsed_fixed = vec![None; product.states.len()];
     for state in 0..product.states.len() {
         if let Some(value) = fixed[state].as_ref() {
@@ -946,7 +760,7 @@ fn decide_fair_long_run_mdp_internal(
     }
     for state in 0..product.states.len() {
         if collapsed_target[state] && collapsed_fixed[state].is_none() {
-            collapsed_fixed[state] = Some(zero());
+            collapsed_fixed[state] = Some(zero.clone());
         }
     }
     let mut initial_policy = vec![None; product.states.len()];
@@ -960,10 +774,8 @@ fn decide_fair_long_run_mdp_internal(
         &collapsed_fixed,
         objective,
         initial_policy,
-        shared_budget.map_or_else(
-            || super::unbounded::PolicyBudget::new(limits, cancel),
-            |budget| super::unbounded::PolicyBudget::with_shared(limits, cancel, budget),
-        ),
+        PolicyBudget::new(limits),
+        item,
     )?;
     let original_policy =
         expand_collapsed_policy(&graph, &deterministic_policy, &state_map, &collapsed)?;
@@ -987,15 +799,16 @@ fn decide_fair_long_run_mdp_internal(
     let threshold = match bound {
         Bound::AtLeast(value) | Bound::AtMost(value) => value,
     };
-    let witness = if bound_refuted(product, &values, objective, threshold) {
+    let witness = if bound_refuted(product, &values, objective, threshold, item)? {
         let mut found = None;
         for k in 1..=limits.max_policy_iterations {
-            let policy = randomized_fair_policy(&graph, &fair_components, &deterministic_policy, k);
-            let induced = induced_chain(product, &graph, &policy)?;
+            let policy =
+                randomized_fair_policy(&graph, &fair_components, &deterministic_policy, k, item)?;
+            let induced = induced_chain(product, &graph, &policy, item)?;
             let evaluated = super::unbounded::decide_long_run_workload(
-                &induced, predicate, weight, limits, cancel,
+                &induced, predicate, weight, limits, item,
             )?;
-            if bound_refuted(product, &evaluated.values, objective, threshold) {
+            if bound_refuted(product, &evaluated.values, objective, threshold, item)? {
                 found = Some(FairRandomizedWitness {
                     k,
                     policy,
@@ -1038,10 +851,9 @@ pub fn decide_fair_expected_reward(
     reward: &str,
     objective: UnboundedObjective,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
-    item: &crate::exact_probabilistic::item::ItemExec<'_>,
+    item: &ItemExec<'_>,
 ) -> Result<FairExpectedRewardResult, FairProductError> {
-    let evaluation = evaluation_of(product)?;
+    let evaluation = evaluation_of(product, item)?;
     let target = evaluation
         .extend(target)
         .ok_or(FairProductError::InvalidForm)?;
@@ -1051,7 +863,6 @@ pub fn decide_fair_expected_reward(
         reward,
         objective,
         limits,
-        cancel,
         item,
     )?;
     result.values = evaluation.restrict(result.values);
@@ -1064,15 +875,14 @@ fn fair_expected_reward(
     reward: &str,
     objective: UnboundedObjective,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
-    item: &crate::exact_probabilistic::item::ItemExec<'_>,
+    item: &ItemExec<'_>,
 ) -> Result<FairExpectedRewardResult, FairProductError> {
     if product.kind != ProductKind::Mdp || target.len() != product.states.len() {
         return Err(FairProductError::InvalidForm);
     }
     if objective == UnboundedObjective::Min {
-        let result = decide_expected_reward(product, target, reward, objective, limits, cancel)?;
-        let graph = Graph::new(product)?;
+        let result = decide_expected_reward(product, target, reward, objective, limits, item)?;
+        let graph = Graph::new(product, item)?;
         let policy = deterministic_choices(&result.policy);
         validate_fair_witness(product, &graph, &policy, &product.fairness)?;
         return Ok(FairExpectedRewardResult {
@@ -1082,20 +892,13 @@ fn fair_expected_reward(
         });
     }
 
-    let graph = Graph::new(product)?;
-    let fair_reach = decide_fair_reachability_with_meter(
-        product,
-        None,
-        target,
-        UnboundedObjective::Min,
-        limits,
-        cancel,
-        item,
-    )?;
+    let graph = Graph::new(product, item)?;
+    let fair_reach =
+        decide_fair_reachability(product, None, target, UnboundedObjective::Min, limits, item)?;
     // Reward accumulates only before the target, so the end components that
     // can hold a run in it, or collapse, are those of the non-target states.
     let non_target = target.iter().map(|value| !value).collect::<Vec<_>>();
-    let mecs = maximal_end_components(&graph_restricted_to(&graph, &non_target))?;
+    let mecs = maximal_end_components(&graph_restricted_to(&graph, &non_target), item)?;
     let mut positive_components = Vec::new();
     for component in &mecs {
         let members = component.iter().copied().collect::<BTreeSet<_>>();
@@ -1128,17 +931,18 @@ fn fair_expected_reward(
             &positive_states,
             UnboundedObjective::Max,
             limits,
-            cancel,
+            item,
         )?)
     } else {
         None
     };
+    let one = item.one()?;
     let mut infinite = vec![false; product.states.len()];
     for (state, infinite_state) in infinite.iter_mut().enumerate() {
         let fair_probability_one =
-            matches!(&fair_reach.values[state], ExtRational::Finite(value) if value == &one());
+            matches!(&fair_reach.values[state], ExtRational::Finite(value) if value == &one);
         let can_reach_positive = positive_reach.as_ref().is_some_and(
-            |result| matches!(&result.values[state], ExtRational::Finite(value) if value > &zero()),
+            |result| matches!(&result.values[state], ExtRational::Finite(value) if is_positive(value)),
         );
         *infinite_state = !fair_probability_one || can_reach_positive;
     }
@@ -1147,14 +951,14 @@ fn fair_expected_reward(
         collapsed_target[state] |= infinite[state];
     }
     let (collapsed_product, collapsed_target, collapse_map, collapsed_mecs) =
-        collapse_zero_reward_mecs(product, &graph, &collapsed_target, &mecs)?;
+        collapse_zero_reward_mecs(product, &graph, &collapsed_target, &mecs, item)?;
     let finite = decide_expected_reward(
         &collapsed_product,
         &collapsed_target,
         reward,
         UnboundedObjective::Max,
         limits,
-        cancel,
+        item,
     )?;
     let mut values = (0..product.states.len())
         .map(|state| finite.values[collapse_map[state]].clone())
@@ -1166,12 +970,7 @@ fn fair_expected_reward(
     }
     let mut base_policy =
         expand_collapsed_policy(&graph, &finite.policy, &collapse_map, &collapsed_mecs)?;
-    let fair_components = maximal_fair_end_components_with_meter(
-        product,
-        &product.fairness,
-        item,
-        cancel,
-    )?;
+    let fair_components = maximal_fair_end_components(product, &product.fairness, item)?;
     // In positive-reward fair MECs the unbounded value is realized by taking
     // a positive-reward internal action. Randomization adds every omitted
     // action with positive probability, preserving fairness.
@@ -1189,10 +988,12 @@ fn fair_expected_reward(
             }
         }
     }
-    let mut policy = randomized_fair_policy(&graph, &fair_components, &base_policy, 1);
+    let mut policy = randomized_fair_policy(&graph, &fair_components, &base_policy, 1, item)?;
     for (state, choice) in policy.iter_mut().enumerate() {
-        if matches!(&fair_reach.values[state], ExtRational::Finite(value) if value < &one()) {
-            *choice = fair_reach.policy[state].clone();
+        if let ExtRational::Finite(value) = &fair_reach.values[state] {
+            if item.lt(value, &one)? {
+                *choice = fair_reach.policy[state].clone();
+            }
         }
     }
     validate_fair_witness(product, &graph, &policy, &product.fairness)?;
@@ -1216,6 +1017,7 @@ fn collapse_zero_reward_mecs<'a>(
     graph: &Graph<'a>,
     target: &[bool],
     mecs: &[Vec<usize>],
+    item: &ItemExec<'_>,
 ) -> Result<ZeroRewardCollapse, UnboundedError> {
     let mut state_map = (0..product.states.len()).collect::<Vec<_>>();
     let mut collapsed_mecs = Vec::new();
@@ -1244,7 +1046,7 @@ fn collapse_zero_reward_mecs<'a>(
     for state in 0..product.states.len() {
         if state_map[state] != state {
             collapsed_target[state] = true;
-            edges.push(stutter_edge(ProbStateId(state)));
+            edges.push(stutter_edge(ProbStateId(state), item)?);
             continue;
         }
         if let Some(collapsed_index) = by_representative.get(&state).copied() {
@@ -1279,7 +1081,7 @@ fn collapse_zero_reward_mecs<'a>(
             }
             if collapsed_mecs[collapsed_index].exits.is_empty() {
                 collapsed_target[state] = true;
-                edges.push(stutter_edge(ProbStateId(state)));
+                edges.push(stutter_edge(ProbStateId(state), item)?);
             }
             continue;
         }
@@ -1317,29 +1119,36 @@ fn collapse_zero_reward_mecs<'a>(
     ))
 }
 
-fn stutter_edge(state: ProbStateId) -> super::ProbEdge {
-    super::ProbEdge {
+fn stutter_edge(
+    state: ProbStateId,
+    item: &ItemExec<'_>,
+) -> Result<super::ProbEdge, UnboundedError> {
+    Ok(super::ProbEdge {
         from: state,
         choice: super::ProductAction::TerminalStutter,
         action: None,
         draw: None,
         to: state,
-        probability: one(),
-        elapsed: Rational::from_integer(0_i64.into()),
-        rewards: Vec::new(),
-    }
+        probability: item.one()?,
+        elapsed: item.zero()?,
+        rewards: item.boxed(Vec::new())?,
+    })
 }
 
-fn absorbing_target_product(product: &ProbProduct, target: &[bool]) -> ProbProduct {
+fn absorbing_target_product(
+    product: &ProbProduct,
+    target: &[bool],
+    item: &ItemExec<'_>,
+) -> Result<ProbProduct, UnboundedError> {
     let mut edges = Vec::new();
     for state in product.ids() {
         if target[state.index()] {
-            edges.push(stutter_edge(state));
+            edges.push(stutter_edge(state, item)?);
         } else {
             edges.extend(product.outgoing(state).iter().cloned());
         }
     }
-    ProbProduct {
+    Ok(ProbProduct {
         states: product.states.clone(),
         kind: product.kind,
         edges,
@@ -1348,7 +1157,7 @@ fn absorbing_target_product(product: &ProbProduct, target: &[bool]) -> ProbProdu
         labels: product.labels.clone(),
         fairness_operations: product.fairness_operations.clone(),
         fairness: product.fairness.clone(),
-    }
+    })
 }
 
 fn expand_collapsed_policy(
@@ -1467,8 +1276,8 @@ fn edge_reward_positive(edge: &super::ProbEdge, reward: &str) -> bool {
         .iter()
         .find(|(name, _)| name.as_str() == reward)
         .is_some_and(|(_, value)| match value {
-            filament_exact::Value::Integer(value) => value > &Integer::from(0_i64),
-            filament_exact::Value::Quantity(value) => value.magnitude() > &zero(),
+            filament_exact::Value::Integer(value) => !value.is_zero() && !value.is_negative(),
+            filament_exact::Value::Quantity(value) => is_positive(value.magnitude()),
             _ => false,
         })
 }
@@ -1478,8 +1287,11 @@ fn randomized_fair_policy(
     components: &[FairEndComponent],
     deterministic: &[Option<usize>],
     k: u64,
-) -> Vec<Option<SchedulerChoice>> {
-    let epsilon = one().divided_by_power_of_two(k);
+    item: &ItemExec<'_>,
+) -> Result<Vec<Option<SchedulerChoice>>, UnboundedError> {
+    let one = item.one()?;
+    let epsilon = power_of_two_reciprocal(k, item)?;
+    let preferred_probability = item.sub(&one, &epsilon)?;
     let mut policy = deterministic
         .iter()
         .map(|choice| choice.map(|index| SchedulerChoice::Deterministic(ActionChoice(index))))
@@ -1505,12 +1317,12 @@ fn randomized_fair_policy(
                 .copied()
                 .filter(|choice| *choice != preferred)
                 .collect::<Vec<_>>();
-            let other_probability = epsilon
-                .clone()
-                .div(&Rational::from_integer(Integer::from(others.len() as u64)))
-                .expect("a nonempty omitted-action set");
-            let preferred_probability = one().sub(&epsilon);
-            let mut randomized = vec![(ActionChoice(preferred), preferred_probability)];
+            let count = item
+                .integer(i64::try_from(others.len()).map_err(|_| UnboundedError::InvalidState)?)?;
+            let other_probability = item
+                .div(&epsilon, &count)?
+                .ok_or(UnboundedError::InvalidState)?;
+            let mut randomized = vec![(ActionChoice(preferred), preferred_probability.clone())];
             randomized.extend(
                 others
                     .into_iter()
@@ -1519,14 +1331,25 @@ fn randomized_fair_policy(
             policy[at] = Some(SchedulerChoice::Randomized(randomized));
         }
     }
-    policy
+    Ok(policy)
+}
+
+/// `2^-k`.
+fn power_of_two_reciprocal(k: u64, item: &ItemExec<'_>) -> Result<Q, UnboundedError> {
+    let two = item.integer(2)?;
+    let power = item.kernel(two.pow(&Integer::from(k), item.bounds(), item.storage()))?;
+    let power = item.q(power)?;
+    let one = item.one()?;
+    item.div(&one, &power)?.ok_or(UnboundedError::InvalidState)
 }
 
 fn induced_chain(
     product: &ProbProduct,
     graph: &Graph<'_>,
     policy: &[Option<SchedulerChoice>],
+    item: &ItemExec<'_>,
 ) -> Result<ProbProduct, UnboundedError> {
+    let one = item.one()?;
     let mut edges = Vec::new();
     for (state, choices) in graph.choices.iter().enumerate() {
         let selected = policy
@@ -1534,7 +1357,7 @@ fn induced_chain(
             .and_then(Option::as_ref)
             .ok_or(UnboundedError::MissingAction)?;
         let distributions: Vec<(usize, Q)> = match selected {
-            SchedulerChoice::Deterministic(ActionChoice(choice)) => vec![(*choice, one())],
+            SchedulerChoice::Deterministic(ActionChoice(choice)) => vec![(*choice, one.clone())],
             SchedulerChoice::Randomized(distribution) => distribution
                 .iter()
                 .map(|(choice, probability)| (choice.0, probability.clone()))
@@ -1548,7 +1371,7 @@ fn induced_chain(
                 let mut edge = (*edge).clone();
                 edge.choice = super::ProductAction::TerminalStutter;
                 edge.action = None;
-                edge.probability = edge.probability.mul(&scheduler_probability);
+                edge.probability = item.mul(&edge.probability, &scheduler_probability)?;
                 edges.push(edge);
             }
         }
@@ -1569,9 +1392,10 @@ fn induced_chain(
 pub fn induced_fair_randomized_chain(
     product: &ProbProduct,
     policy: &[Option<SchedulerChoice>],
+    item: &ItemExec<'_>,
 ) -> Result<ProbProduct, FairProductError> {
-    let graph = Graph::new(product)?;
-    induced_chain(product, &graph, policy).map_err(FairProductError::from)
+    let graph = Graph::new(product, item)?;
+    induced_chain(product, &graph, policy, item).map_err(FairProductError::from)
 }
 
 fn bound_refuted(
@@ -1579,7 +1403,8 @@ fn bound_refuted(
     values: &[ExtRational],
     objective: UnboundedObjective,
     threshold: &Rational,
-) -> bool {
+    item: &ItemExec<'_>,
+) -> Result<bool, UnboundedError> {
     let mut initial = product
         .initial
         .iter()
@@ -1588,12 +1413,18 @@ fn bound_refuted(
     if initial.is_empty() {
         initial.extend(0..values.len());
     }
-    initial.into_iter().any(|state| {
-        matches!(values.get(state), Some(ExtRational::Finite(value)) if match objective {
-            UnboundedObjective::Min => value < threshold,
-            UnboundedObjective::Max => value > threshold,
-        })
-    })
+    for state in initial {
+        if let Some(ExtRational::Finite(value)) = values.get(state) {
+            let refuted = match objective {
+                UnboundedObjective::Min => item.lt(value, threshold)?,
+                UnboundedObjective::Max => item.gt(value, threshold)?,
+            };
+            if refuted {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 fn graph_restricted_to<'a>(graph: &Graph<'a>, allowed: &[bool]) -> Graph<'a> {
@@ -1625,7 +1456,8 @@ fn fair_witness_policy(
     values: &[ExtRational],
     optimizing_policy: Vec<Option<usize>>,
     objective: UnboundedObjective,
-) -> Vec<Option<SchedulerChoice>> {
+    item: &ItemExec<'_>,
+) -> Result<Vec<Option<SchedulerChoice>>, UnboundedError> {
     let mut result = vec![None; product.states.len()];
     let mut in_fair_component = vec![None; product.states.len()];
     for (component_index, component) in components.iter().enumerate() {
@@ -1638,7 +1470,7 @@ fn fair_witness_policy(
             continue;
         }
         if objective == UnboundedObjective::Max
-            && matches!(values.get(state), Some(ExtRational::Finite(value)) if value > &zero())
+            && matches!(values.get(state), Some(ExtRational::Finite(value)) if is_positive(value))
         {
             if let Some(choice) = optimizing_policy[state] {
                 result[state] = Some(SchedulerChoice::Deterministic(ActionChoice(choice)));
@@ -1659,19 +1491,19 @@ fn fair_witness_policy(
                 .map(|(index, _)| index)
                 .collect::<Vec<_>>();
             if !internal.is_empty() {
-                result[state] = Some(uniform(internal));
+                result[state] = Some(uniform(internal, item)?);
                 continue;
             }
         }
-        if matches!(values.get(state), Some(ExtRational::Finite(value)) if value > &zero()) {
+        if matches!(values.get(state), Some(ExtRational::Finite(value)) if is_positive(value)) {
             if let Some(choice) = optimizing_policy[state] {
                 result[state] = Some(SchedulerChoice::Deterministic(ActionChoice(choice)));
                 continue;
             }
         }
-        result[state] = Some(uniform((0..choices.len()).collect()));
+        result[state] = Some(uniform((0..choices.len()).collect(), item)?);
     }
-    result
+    Ok(result)
 }
 
 fn validate_fair_witness(
@@ -1689,8 +1521,9 @@ pub fn deterministic_policy_is_fair(
     product: &ProbProduct,
     policy: &[Option<usize>],
     initial: ProbStateId,
+    item: &ItemExec<'_>,
 ) -> Result<bool, FairProductError> {
-    let graph = Graph::new(product)?;
+    let graph = Graph::new(product, item)?;
     let mut reachable = vec![false; product.states.len()];
     let mut pending = vec![initial.index()];
     reachable[initial.index()] = true;
@@ -1803,7 +1636,7 @@ fn scheduler_indices(choice: &SchedulerChoice) -> Vec<usize> {
         SchedulerChoice::Deterministic(ActionChoice(index)) => vec![*index],
         SchedulerChoice::Randomized(choices) => choices
             .iter()
-            .filter(|(_, probability)| probability > &zero())
+            .filter(|(_, probability)| is_positive(probability))
             .map(|(ActionChoice(index), _)| *index)
             .collect(),
     }
@@ -1825,23 +1658,14 @@ pub fn bottom_components(adjacency: &[Vec<usize>]) -> Vec<Vec<usize>> {
     .collect()
 }
 
-fn uniform(choices: Vec<usize>) -> SchedulerChoice {
-    let probability = Rational::new(Integer::from(1_i64), Integer::from(choices.len() as u64))
-        .expect("a nonempty action set has a positive denominator");
-    SchedulerChoice::Randomized(
+fn uniform(choices: Vec<usize>, item: &ItemExec<'_>) -> Result<SchedulerChoice, UnboundedError> {
+    let probability = item.ratio(&Integer::from(1_i64), &Integer::from(choices.len() as u64))?;
+    Ok(SchedulerChoice::Randomized(
         choices
             .into_iter()
             .map(|choice| (ActionChoice(choice), probability.clone()))
             .collect(),
-    )
-}
-
-fn zero() -> Q {
-    Rational::from_integer(Integer::from(0_i64))
-}
-
-fn one() -> Q {
-    Rational::from_integer(Integer::from(1_i64))
+    ))
 }
 
 fn choice_matches(choice: &Choice<'_>, constraint: &FairAction<'_>) -> bool {
@@ -1855,10 +1679,10 @@ fn choice_matches(choice: &Choice<'_>, constraint: &FairAction<'_>) -> bool {
         })
 }
 
-fn mecs_in_with_work(
+fn mecs_in(
     graph: &Graph<'_>,
     states: BTreeSet<usize>,
-    work: &mut impl FnMut() -> Result<(), UnboundedError>,
+    item: &ItemExec<'_>,
 ) -> Result<Vec<Vec<usize>>, UnboundedError> {
     let count = graph.product.states.len();
     let choices = graph
@@ -1866,16 +1690,16 @@ fn mecs_in_with_work(
         .iter()
         .enumerate()
         .map(|(state, choices)| {
-            work()?;
+            charge_refinement_work(item)?;
             if !states.contains(&state) {
                 return Ok(Vec::new());
             }
             let mut internal = Vec::new();
             for choice in choices {
-                work()?;
+                charge_refinement_work(item)?;
                 let mut closed = true;
                 for edge in &choice.edges {
-                    work()?;
+                    charge_refinement_work(item)?;
                     closed &= states.contains(&edge.to.index());
                 }
                 if closed {
@@ -1890,7 +1714,7 @@ fn mecs_in_with_work(
         choices,
     };
     debug_assert_eq!(induced.choices.len(), count);
-    maximal_end_components_from_with_work(&induced, states, work)
+    maximal_end_components_from(&induced, states, item)
 }
 
 impl From<super::item::Fail> for FairProductError {

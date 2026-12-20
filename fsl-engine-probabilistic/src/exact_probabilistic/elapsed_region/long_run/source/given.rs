@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native conditioned Given vectors and their immutable committed waits.
 
+use crate::exact_probabilistic::item::is_positive;
 use crate::exact_probabilistic::Q;
 use filament_checked::model::probabilistic::DelayDistribution;
-use filament_exact::{Integer, Rational, RationalArithmetic};
+use filament_exact::{Integer, RationalArithmetic};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_replay_base::probability_certificate::document::vocabulary::GeneralLongRunControl;
 use fsl_replay_base::probability_certificate::region_key::types::ClockPlace;
@@ -11,7 +12,7 @@ use fsl_replay_base::probability_certificate::vocabulary::DigitalTail;
 use ix_trace_rs::implements;
 
 use super::super::Geometry;
-use super::{admitted_urgent, one, zero, Builder, Error, Position, SourceMap};
+use super::{admitted_urgent, Builder, Error, Position, SourceMap};
 use crate::exact_probabilistic::region::Region;
 use crate::exact_probabilistic::route::FundedProbability;
 use crate::exact_probabilistic::{ProbEdge, ProbStateId, ProductAction};
@@ -33,16 +34,7 @@ where
         operation: RationalArithmetic<'_>,
     ) -> Result<Q, Error> {
         self.poll()?;
-        let item = self.admission.item();
-        let value = match filament_exact::evaluate_rational_arithmetic(
-            operation,
-            None,
-            item.bounds(),
-            item.storage(),
-        ) {
-            filament_exact::Outcome::Completed(value) => value,
-            filament_exact::Outcome::Stopped(stop) => return Err(self.stopped(stop)),
-        };
+        let value = self.item().rational(operation)?;
         super::super::check_scalar(value.max_part_bits(), self.limits.scalar_bits)?;
         Ok(value)
     }
@@ -59,9 +51,12 @@ where
         self.poll()?;
         let model = std::rc::Rc::clone(&self.source.positions[at].model);
         let physical = self.representative_of(&model, geometry)?;
-        let duration = Rational::new(Integer::from(ticks), Integer::from(self.scale))
-            .map_err(|_| fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::ObjectiveMismatch)?;
-        if self.timed.delay(&physical, &duration)?.is_none() {
+        let item = self.item();
+        let duration = item.ratio(&Integer::from(ticks), &Integer::from(self.scale))?;
+        let delayed = self
+            .timed
+            .delay(&physical, &duration, &mut item.ctx_mut());
+        if delayed?.is_none() {
             return Ok(None);
         }
         self.reserve_region(&geometry.region)?;
@@ -158,14 +153,14 @@ where
                 return Err(fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::Unsupported.into());
             };
             let mut eligible = SourceMap::new(true);
-            let mut mass = zero();
+            let mut mass = self.zero.clone();
             for (duration, probability) in support {
                 self.poll()?;
                 super::super::check_scalar(probability.max_part_bits(), self.limits.scalar_bits)?;
-                if probability <= &zero() {
+                if !is_positive(probability) {
                     continue;
                 }
-                let ticks = crate::exact_probabilistic::digital::units(duration, self.scale)
+                let ticks = crate::exact_probabilistic::digital::units(self.item(), duration, self.scale)?
                     .ok_or(fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::ObjectiveMismatch)?;
                 let geometry = self.cloned_geometry(at)?;
                 let Some(after) = self.after_given(at, &geometry, ticks)? else {
@@ -179,17 +174,19 @@ where
                 {
                     continue;
                 }
-                let previous = eligible
-                    .remove_by_with(
-                        &ticks,
-                        &mut self.admission,
-                        Self::collection_work,
-                        |admission, left, right| {
-                            Self::collection_work(admission, Some(1))?;
-                            Ok(left.cmp(right))
-                        },
-                    )?
-                    .unwrap_or_else(zero);
+                let previous = eligible.remove_by_with(
+                    &ticks,
+                    &mut self.admission,
+                    Self::collection_work,
+                    |admission, left, right| {
+                        Self::collection_work(admission, Some(1))?;
+                        Ok(left.cmp(right))
+                    },
+                )?;
+                let previous = match previous {
+                    Some(previous) => previous,
+                    None => self.zero.clone(),
+                };
                 let merged = self.arithmetic(RationalArithmetic::Add(&previous, probability))?;
                 eligible.insert_by_with(
                     ticks,
@@ -227,19 +224,19 @@ where
         let Some((representative, _)) = racers.first() else {
             return Ok(false);
         };
-        let representative = representative.identity.clone();
+        let representative = self.identity_box(&representative.identity)?;
         let mut indices = Self::retained_buffer(&mut self.admission, racers.len())?;
         Self::collection_work(&mut self.admission, Some(racers.len()))?;
         indices.resize(racers.len(), 0);
         loop {
             self.poll()?;
             let mut given = Vec::new();
-            let mut probability = one();
+            let mut probability = self.one.clone();
             Self::collection_work(&mut self.admission, Some(racers.len()))?;
             for ((window, support), index) in racers.iter().zip(&indices) {
                 let (ticks, weight) = &support[*index];
                 let retained = (
-                    Self::copy_schedule(&window.schedule, &mut self.admission, self.cancel)?,
+                    Self::copy_schedule(&window.schedule, &mut self.admission)?,
                     *ticks,
                 );
                 Self::reserve_capacity(&mut self.admission, &mut given, 1)?;
@@ -262,6 +259,7 @@ where
                 selected: None,
                 pending: None,
             };
+            let (_, zero, rewards) = self.constants();
             self.edge(target, false, |to| ProbEdge {
                 from: ProbStateId(at),
                 to,
@@ -269,8 +267,8 @@ where
                 action: None,
                 draw: None,
                 probability,
-                elapsed: zero(),
-                rewards: Vec::new(),
+                elapsed: zero,
+                rewards,
             })?;
             let mut carry = true;
             for (index, (_, support)) in indices.iter_mut().zip(&racers).rev() {
@@ -342,7 +340,7 @@ where
                 break;
             }
             let physical = self.representative_of(&model, &geometry)?;
-            if self.timed.broken_invariant(&physical)?.is_some() {
+            if self.broken_invariant(&physical)? {
                 break;
             }
             for tie in self.complete_ties_in(ready_at, &geometry, &given)? {
@@ -363,11 +361,7 @@ where
                             Self::collection_work(&mut self.admission, Some(given.len()))?;
                             for (schedule, delay) in &given {
                                 copied.push((
-                                    Self::copy_schedule(
-                                        schedule,
-                                        &mut self.admission,
-                                        self.cancel,
-                                    )?,
+                                    Self::copy_schedule(schedule, &mut self.admission)?,
                                     *delay,
                                 ));
                             }
@@ -397,16 +391,8 @@ where
                 };
                 let action =
                     ProductAction::PostState(Box::new(self.source.product.states[fire_at].clone()));
-                self.edge(target, false, |to| ProbEdge {
-                    from: ProbStateId(at),
-                    to,
-                    choice: action,
-                    action: None,
-                    draw: None,
-                    probability: one(),
-                    elapsed: zero(),
-                    rewards: Vec::new(),
-                })?;
+                let zero = self.zero.clone();
+                self.certain_edge(at, target, false, action, zero)?;
                 complete = true;
             }
             if admitted_urgent(self.timed, &model, &mut self.admission)? {
@@ -457,7 +443,8 @@ where
                 selected: None,
                 pending: None,
             };
-            return self.post_action(at, target, zero(), false, None);
+            let zero = self.zero.clone();
+            return self.post_action(at, target, zero, false, None);
         }
         if admitted_urgent(
             self.timed,
@@ -469,11 +456,11 @@ where
         let mut geometry = self.cloned_geometry(at)?;
         let elapsed = if let Some(corner) = geometry.region.unit_corner(&geometry.corner) {
             geometry.corner = corner;
-            Rational::new(Integer::from(1_u64), Integer::from(self.scale))
-                .map_err(|_| fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::ObjectiveMismatch)?
+            self.item()
+                .ratio(&Integer::from(1_u64), &Integer::from(self.scale))?
         } else if let Some(region) = geometry.region.successor_at_corner(&geometry.corner) {
             geometry.region = region;
-            zero()
+            self.zero.clone()
         } else {
             return Err(fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::ObjectiveMismatch.into());
         };
@@ -482,7 +469,7 @@ where
         }
         let model = std::rc::Rc::clone(&self.source.positions[at].model);
         let physical = self.representative_of(&model, &geometry)?;
-        if self.timed.broken_invariant(&physical)?.is_some() {
+        if self.broken_invariant(&physical)? {
             return Err(fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::ObjectiveMismatch.into());
         }
         let target = Position {
@@ -503,16 +490,7 @@ where
         if elapsed.is_zero() {
             self.post_action(at, target, elapsed, false, None)
         } else {
-            self.edge(target, false, |to| ProbEdge {
-                from: ProbStateId(at),
-                to,
-                choice: ProductAction::UnitDelay,
-                action: None,
-                draw: None,
-                probability: one(),
-                elapsed,
-                rewards: Vec::new(),
-            })
+            self.certain_edge(at, target, false, ProductAction::UnitDelay, elapsed)
         }
     }
 }

@@ -10,7 +10,7 @@ use crate::exact_probabilistic::route::{
     FundedProbability, ProbabilityFunding, ProbabilityOperations,
 };
 use filament_canonical::{Encode, Node, NodeRef, Sink, Writer};
-use filament_exact::{Cancel, Rational};
+use filament_exact::Rational;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{DelayClass, ModelSystem, TimedSystem};
 use fsl_foundation::budget::Budget;
@@ -35,12 +35,54 @@ use serde_json::{json, Value as JsonValue};
 use fsl_engine_kernel::model_check::scc::{walk_components, Walk};
 
 use super::{
-    configured, fault, lattice_undefined, one, zero, Builder, DState, ExactProbLimits, Form, Halt,
+    configured, fault, lattice_undefined, Builder, DState, ExactProbLimits, Form, Halt,
     MonitorVerdict, Planned, ProbBuild, ProbKey, ProbProduct, ProductAction, ProductRefusal,
     SourceMap, SourceSet, TraceStep,
 };
+use crate::exact_probabilistic::item::ItemExec;
 
 type SourceKey = Vec<u8>;
+
+/// The refusal a subject's timed placement gives; a stop stays a stop.
+fn subject_refusal(error: fsl_eval::simulation::model::TimedSubjectRefusal) -> ProductRefusal {
+    use fsl_eval::simulation::model::TimedSubjectRefusal as Refused;
+    match error {
+        Refused::Construction(stop) => ProductRefusal::Expansion(stop),
+        Refused::Cancelled(cause) => {
+            ProductRefusal::Stopped(super::ProductStop::Cancelled(cause))
+        }
+        Refused::NotSimulated(refusal) => ProductRefusal::NotSimulated(refusal),
+        Refused::NoTimedModel { .. } | Refused::Unbounded { .. } => {
+            fault("elapsed-source-timed-system")
+        }
+    }
+}
+
+/// The refusal a row evaluation gives; a stop stays a stop.
+fn rows_refusal(
+    error: crate::exact_probabilistic::rows::RowsError,
+    invariant: &'static str,
+) -> ProductRefusal {
+    match error {
+        crate::exact_probabilistic::rows::RowsError::Failed(fail) => fail.into(),
+        crate::exact_probabilistic::rows::RowsError::Malformed => fault(invariant),
+    }
+}
+
+/// The refusal a witness read gives; a stop stays a stop.
+fn witness_refusal(
+    error: crate::exact_probabilistic::WitnessError,
+    invariant: &'static str,
+) -> ProductRefusal {
+    use crate::exact_probabilistic::WitnessError as Failed;
+    match error {
+        Failed::Stopped(stopped) => ProductRefusal::Stopped(super::ProductStop::Record(stopped.0)),
+        Failed::Limit { limit, value } => {
+            ProductRefusal::Stopped(super::ProductStop::Limit { limit, value })
+        }
+        _ => fault(invariant),
+    }
+}
 
 #[path = "elapsed_region/long_run.rs"]
 pub mod long_run;
@@ -87,23 +129,15 @@ pub fn build<'s, 'a, N: ProbabilityOperations>(
     timed: TimedSystem<'s, 'a>,
     claim: fsl_semantics::source::ClaimRef<'_>,
     limits: &ExactProbLimits,
-    cancel: &'s Cancel,
     region: bool,
     operations: N,
+    item: &'s ItemExec<'s>,
 ) -> Result<(ProbBuild, Option<Analysis>), ProductRefusal> {
-    match configured(
-        system,
-        timed,
-        claim,
-        limits,
-        cancel,
-        Some(region),
-        operations,
-    )?
-    .run_symbolic()
+    match configured(system, timed, claim, limits, item, Some(region), operations)?
+        .run_symbolic()
     {
         Err(shape @ ProductRefusal::TimedFormShape { .. }) => {
-            match lattice_undefined(system, claim, limits, cancel, Some(region), operations)? {
+            match lattice_undefined(system, claim, limits, item, Some(region), operations)? {
                 Some(undefined) => Ok((undefined, None)),
                 None => Err(shape),
             }
@@ -287,14 +321,12 @@ fn project_admitted<'fund>(
     )
     .map_err(|_| fault("elapsed-model-key"))?;
     let clocks = source_part(model, 4).map_err(|_| fault("elapsed-model-clocks"))?;
-    let Node::Array(clocks) = clocks.node() else {
+    let Node::Array(_) = clocks.node() else {
         return Err(fault("elapsed-model-clocks"));
     };
-    admission.poll().map_err(|_| {
-        super::source_admission_refusal(
-            admission.denied(),
-        )
-    })?;
+    admission
+        .poll()
+        .map_err(|_| super::source_admission_refusal(admission.denied()))?;
     admission
         .encode_identity(
             &SourceProjection {
@@ -324,7 +356,7 @@ fn choices_with<E>(
     product: &ProbProduct,
     same_action: &mut impl FnMut(&ProductAction, &ProductAction) -> Result<bool, E>,
     copy_action: &mut impl FnMut(&ProductAction) -> Result<ProductAction, E>,
-    copy_probability: &mut impl FnMut(&Rational) -> Result<Q, E>,
+    copy_probability: &mut impl FnMut(&Q) -> Result<Q, E>,
     mut capacity: super::SourceCapacity<'_, E>,
 ) -> Result<Vec<Vec<Choice>>, E> {
     let admitted = capacity.is_some();
@@ -719,24 +751,26 @@ impl<'r, 'a, 'c, 'fund, N: ProbabilityOperations> Builder<'r, 'a, 'c, 'fund, N> 
         let state = &packed;
         let region = self.region_of(state)?.reset(self.caps.len(), 0);
         let target = self.state_in(&region, state)?;
+        let item = self.item;
         let taken = TraceStep {
             choice_source: None,
             choice: Some(ProductAction::TerminalStutter),
             action: None,
             draw: None,
-            probability: one(),
+            probability: item.one()?,
             elapsed_ticks: 0,
             chain: Vec::new(),
         };
         let target = self.arrive(at, target, 0, &[], Some(&taken), planned, |_| false)?;
         crate::exact_probabilistic::observe_edge_construction();
+        let zero_rewards = item.kernel(self.system.zero_rewards(&item.ctx()))?;
         Ok(Planned {
             choice: ProductAction::TerminalStutter,
             action: None,
             draw: None,
             target,
-            probability: one(),
-            rewards: self.system.zero_rewards(),
+            probability: item.one()?,
+            rewards: item.boxed(zero_rewards)?,
             elapsed_ticks: 0,
             step: Some(taken),
             zero_delay: true,

@@ -34,8 +34,8 @@ use filament_checked::model::task::Workload;
 use filament_checked::model::temporal::BinaryTemporal;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_exact::{
-    Bounds as ValueBounds, Cancel, Identifier, Integer, ObjectReference, Quantity, Rational,
-    Value, ValueLimits, ValueType,
+    Bounds as ValueBounds, Cancel, Identifier, Integer, IntegerArithmetic, ObjectReference,
+    Quantity, Rational, Value, ValueLimits, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_walk::drop_children;
@@ -69,7 +69,7 @@ use num_traits::{ToPrimitive, Zero};
 use serde_json::{json, Value as JsonValue};
 
 use super::digital_grid;
-use super::item::ItemExec;
+use super::item::{Fail, ItemExec, Rewards, Sid, Values};
 use super::model_constraints::model_constraints;
 use super::region::Region;
 use super::residual::{self, Residual};
@@ -155,7 +155,7 @@ fn lattice_undefined<'s, N: ProbabilityOperations>(
     decided: Option<bool>,
     operations: N,
 ) -> Result<Option<ProbBuild>, ProductRefusal> {
-    let Ok(timed) = TimedSystem::for_subject(system, claim.subject()) else {
+    let Ok(timed) = TimedSystem::for_subject(system, claim.subject(), &item.ctx()) else {
         return Ok(None);
     };
     let Ok(mut builder) = configured(system, timed, claim, limits, item, decided, operations)
@@ -270,7 +270,7 @@ pub(super) fn probe_window_keys<'s, 'a, N: ProbabilityOperations>(
     };
     let initial = builder
         .timed
-        .initial()
+        .initial(&item.ctx())
         .map_err(ProductRefusal::Expansion)?
         .into_iter()
         .next()
@@ -368,9 +368,9 @@ fn configured_with_starts<'s, 'a, 'c, N: ProbabilityOperations>(
         ),
         ProbScheduler::Every => None,
     };
-    let form = Form::of(claim)?;
+    let form = Form::of(claim, item)?;
     admit(system, claim)?;
-    let window_reward = window_reward(system, claim, &form)?;
+    let window_reward = window_reward(item, system, claim, &form)?;
     // The route the caller read once, with its one time-lock search (a stop of
     // which is the caller's stop); a build with no such reading takes the
     // strict reading and runs no search.
@@ -384,7 +384,7 @@ fn configured_with_starts<'s, 'a, 'c, N: ProbabilityOperations>(
         });
     }
     let lattice_elapsed = symbolic_elapsed && super::route::every_delay_given(system, claim);
-    let (base_scale, subdivisions) = scale_of(system, &timed, &form, region)?;
+    let (base_scale, subdivisions) = scale_of(system, &timed, &form, region, item)?;
     // A window form is read over clock regions only (FR-204 "Form shapes").
     // Its grid holds a rank for every fraction a state can have: at most
     // `exact_prob.max_clocks` model and obligation clocks, each state checked.
@@ -395,7 +395,7 @@ fn configured_with_starts<'s, 'a, 'c, N: ProbabilityOperations>(
                 .checked_add(1)
                 .ok_or_else(|| fault("window-grid-fits-u64"))?;
             let source = shape
-                .source(base_scale)
+                .source(item, base_scale)?
                 .ok_or_else(|| fault("window-constants-scale"))?;
             (parts, Some(residual::Formula::of(&source)))
         }
@@ -404,9 +404,9 @@ fn configured_with_starts<'s, 'a, 'c, N: ProbabilityOperations>(
     let scale = base_scale
         .checked_mul(subdivisions)
         .ok_or_else(|| fault("region-scale-fits-u64"))?;
-    let caps = caps_of(&timed, &form, &scale)?;
+    let caps = caps_of(&timed, &form, &scale, item)?;
     if region || symbolic_elapsed || window.is_some() {
-        region_preflight(limits, &timed, &form, base_scale, subdivisions, &caps)?;
+        region_preflight(item, limits, &timed, &form, base_scale, subdivisions, &caps)?;
     }
     // One timed-window instance is built from a caller-supplied binding (the
     // `on each` variable names it); the activation frontier reads every
@@ -417,13 +417,18 @@ fn configured_with_starts<'s, 'a, 'c, N: ProbabilityOperations>(
                 return Err(fault("on-each-window-instance-is-an-object-type"));
             };
             system
-                .claim_bindings(value_type)
+                .claim_bindings(value_type, item.bounds(), item.storage())
                 .map_err(ProductRefusal::NotSimulated)?
                 .into_instances()
                 .into_iter()
                 .map(|instance| {
-                    let reference = system
-                        .written_reference(object.clone(), &instance)
+                    let reference = item
+                        .kernel(system.written_reference(
+                            object.clone(),
+                            &instance,
+                            item.bounds(),
+                            item.storage(),
+                        ))?
                         .map_err(ProductRefusal::Internal)?;
                     Ok((Some(instance), Some(reference)))
                 })
@@ -457,13 +462,18 @@ fn configured_with_starts<'s, 'a, 'c, N: ProbabilityOperations>(
                 return Err(fault("on-each-activation-is-an-object-type"));
             };
             system
-                .claim_bindings(value_type)
+                .claim_bindings(value_type, item.bounds(), item.storage())
                 .map_err(ProductRefusal::NotSimulated)?
                 .into_instances()
                 .into_iter()
                 .map(|instance| {
-                    let reference = system
-                        .written_reference(object.clone(), &instance)
+                    let reference = item
+                        .kernel(system.written_reference(
+                            object.clone(),
+                            &instance,
+                            item.bounds(),
+                            item.storage(),
+                        ))?
                         .map_err(ProductRefusal::Internal)?;
                     Ok(Some((instance, reference)))
                 })
@@ -547,7 +557,7 @@ fn configured_with_starts<'s, 'a, 'c, N: ProbabilityOperations>(
 
 /// A free identity resolved immediately under the existing workload rule.
 fn resolve_choice(
-    representative: Option<&ScheduledIdentity>,
+    representative: Option<&Sid>,
     taken: &Enabled<'_>,
     delay: u64,
 ) -> ProductAction {
@@ -561,25 +571,17 @@ fn fault(invariant: &'static str) -> ProductRefusal {
     ProductRefusal::Internal(InternalFault::new("exact-probabilistic-digital", invariant))
 }
 
-fn one() -> Q {
-    Rational::from_integer(Integer::one())
-}
-
-fn zero() -> Q {
-    Rational::from_integer(Integer::zero())
-}
-
 /// The race a due episode is expanded from: its node, source state and the
 /// Ready set the caller froze.
 #[derive(Clone, Copy)]
 struct DueSource<'a> {
     at: usize,
     start: &'a DState,
-    original_ready: &'a [ScheduledIdentity],
+    original_ready: &'a [Sid],
 }
 
 impl<'a> DueSource<'a> {
-    fn new(at: usize, start: &'a DState, original_ready: &'a [ScheduledIdentity]) -> Self {
+    fn new(at: usize, start: &'a DState, original_ready: &'a [Sid]) -> Self {
         Self {
             at,
             start,
@@ -591,12 +593,12 @@ impl<'a> DueSource<'a> {
 /// The identity that represents a race and the choice it is taken under.
 #[derive(Clone, Copy)]
 struct RaceChoice<'a> {
-    representative: &'a ScheduledIdentity,
+    representative: &'a Sid,
     choice: Option<&'a ProductAction>,
 }
 
 impl<'a> RaceChoice<'a> {
-    fn new(representative: &'a ScheduledIdentity, choice: Option<&'a ProductAction>) -> Self {
+    fn new(representative: &'a Sid, choice: Option<&'a ProductAction>) -> Self {
         Self {
             representative,
             choice,
@@ -627,7 +629,7 @@ struct FrontierView<C> {
 }
 
 /// One given operation's key, scheduled identity and delay law.
-type GivenSupport<'a> = (Vec<u8>, &'a ScheduledIdentity, Vec<(u64, Q)>);
+type GivenSupport<'a> = (Vec<u8>, &'a Sid, Vec<(u64, Q)>);
 
 /// A timed interval of a window formula in the model's time unit.
 #[derive(Clone)]
@@ -711,22 +713,44 @@ impl WindowShape {
     /// `scale` (FR-196 "Timed window monitor key": scaled units); `None`
     /// when an end is not a whole number of units.
     #[implements("FR-204-AC-21")]
-    fn source(&self, scale: u64) -> Option<residual::Source> {
-        fold(
+    fn source(
+        &self,
+        item: &ItemExec<'_>,
+        scale: u64,
+    ) -> Result<Option<residual::Source>, Fail> {
+        match fold(
             &mut ShapeSource {
+                item,
                 scale,
                 shapes: std::marker::PhantomData,
             },
             self,
-        )
-        .ok()
+        ) {
+            Ok(source) => Ok(Some(source)),
+            Err(SourceFault::Unscaled) => Ok(None),
+            Err(SourceFault::Fail(fail)) => Err(fail),
+        }
     }
 }
 
 /// [`WindowShape::source`] on an explicit heap stack, so a shape of any
 /// depth is written in constant native stack. An end that does not scale is
 /// the walk's error, as `None` was the recursive body's.
-struct ShapeSource<'s> {
+/// Why [`ShapeSource`] stops: an end that is no whole number of units, or a
+/// stop of the value bounds.
+enum SourceFault {
+    Unscaled,
+    Fail(Fail),
+}
+
+impl From<Fail> for SourceFault {
+    fn from(fail: Fail) -> Self {
+        Self::Fail(fail)
+    }
+}
+
+struct ShapeSource<'s, 'i, 'a> {
+    item: &'i ItemExec<'a>,
     scale: u64,
     shapes: std::marker::PhantomData<&'s WindowShape>,
 }
@@ -744,28 +768,31 @@ enum SourceOp {
     Release(residual::Window),
 }
 
-impl ShapeSource<'_> {
-    fn window(&self, bounds: &Bounds) -> Result<residual::Window, ()> {
+impl ShapeSource<'_, '_, '_> {
+    fn window(&self, bounds: &Bounds) -> Result<residual::Window, SourceFault> {
+        let end = |value: &Q| {
+            units(self.item, value, self.scale)?.ok_or(SourceFault::Unscaled)
+        };
         Ok(residual::Window {
-            lower: units(&bounds.lower, self.scale).ok_or(())?,
+            lower: end(&bounds.lower)?,
             lower_closed: bounds.lower_closed,
-            upper: units(&bounds.upper, self.scale).ok_or(())?,
+            upper: end(&bounds.upper)?,
             upper_closed: bounds.upper_closed,
         })
     }
 }
 
-impl<'s> Fold for ShapeSource<'s> {
+impl<'s> Fold for ShapeSource<'s, '_, '_> {
     type Node = &'s WindowShape;
     type Frame = SourceOp;
     type Out = residual::Source;
-    type Err = ();
+    type Err = SourceFault;
 
     fn enter(
         &mut self,
         shape: &'s WindowShape,
         kids: &mut Kids<'_, '_, &'s WindowShape>,
-    ) -> Result<Entered<SourceOp, residual::Source>, ()> {
+    ) -> Result<Entered<SourceOp, residual::Source>, SourceFault> {
         let op = match shape {
             WindowShape::Constant(value) => {
                 return Ok(Entered::Done(residual::Source::Constant(*value)))
@@ -821,11 +848,11 @@ impl<'s> Fold for ShapeSource<'s> {
         &mut self,
         op: SourceOp,
         kids: &mut [residual::Source],
-    ) -> Result<residual::Source, ()> {
+    ) -> Result<residual::Source, SourceFault> {
         let mut kids = kids
             .iter_mut()
             .map(|kid| Box::new(std::mem::replace(kid, residual::Source::Constant(false))));
-        let mut next = || kids.next().ok_or(());
+        let mut next = || kids.next().ok_or(SourceFault::Unscaled);
         Ok(match op {
             SourceOp::Not => residual::Source::Not(next()?),
             SourceOp::And => residual::Source::And(next()?, next()?),
@@ -917,10 +944,10 @@ enum WindowHorizon {
 }
 
 impl WindowHorizon {
-    fn units(&self, scale: u64) -> Option<u64> {
+    fn units(&self, item: &ItemExec<'_>, scale: u64) -> Result<Option<u64>, Fail> {
         match self {
-            Self::Elapsed(horizon) => units(horizon, scale),
-            Self::Positions(horizon) => Some(*horizon),
+            Self::Elapsed(horizon) => units(item, horizon, scale),
+            Self::Positions(horizon) => Ok(Some(*horizon)),
         }
     }
 
@@ -973,40 +1000,126 @@ impl WindowForm<'_> {
 
     /// The reward of one step for the measure; 0 for `steps` and for a
     /// reward the step does not carry.
-    fn step_reward(&self, rewards: &[(Identifier, Value)]) -> Step<Q> {
+    fn step_reward(&self, item: &ItemExec<'_>, rewards: &[(Identifier, Value)]) -> Step<Q> {
         let Some(name) = &self.reward else {
-            return Ok(zero());
+            return Ok(item.zero()?);
         };
         match rewards.iter().find(|(reward, _)| reward == name) {
-            None => Ok(zero()),
-            Some((_, Value::Integer(value))) => Ok(Rational::from_integer(value.clone())),
-            Some((_, Value::Quantity(value))) => Ok(value.magnitude().clone()),
+            None => Ok(item.zero()?),
+            Some((_, Value::Integer(value))) => Ok(item.from_integer(value)?),
+            Some((_, Value::Quantity(value))) => Ok(item.copy(value.magnitude())?),
             Some(_) => Err(fault("a-reward-is-an-integer-or-a-quantity").into()),
         }
     }
 }
 
-/// The time-window measure `claim` states, `None` for any other claim.
+/// The measure of a [`WindowParts`], still borrowing the claim's bound.
+enum MeasureRef<'c> {
+    Steps(&'c Bound),
+    Accumulate(&'c Bound),
+    /// `read` is the comparison of a fraction, `None` for `mean of`.
+    Fraction {
+        weight: FractionWeight,
+        read: Option<&'c Bound>,
+    },
+}
+
+/// The horizon of a [`WindowParts`], still borrowing the claim's constant.
+enum HorizonRef<'c> {
+    Elapsed(&'c Rational),
+    Positions(u64),
+}
+
+/// A time-window measure as the claim states it. Reading the claim's shape
+/// admits no value; [`window_form`] copies the bounds the build holds.
+struct WindowParts<'c> {
+    measure: MeasureRef<'c>,
+    horizon: HorizonRef<'c>,
+    reads: Vec<(UndefinedRead, &'c CheckedPredicate)>,
+    reward: Option<Identifier>,
+    on_each: bool,
+    mean: bool,
+    quantile: bool,
+}
+
+/// A copy of a comparison bound admitted against the item.
+fn copy_bound(item: &ItemExec<'_>, bound: &Bound) -> Result<Bound, Fail> {
+    let copy = |value: &Rational| item.kernel(value.checked_copy(item.bounds(), item.storage()));
+    Ok(match bound {
+        Bound::AtLeast(value) => Bound::AtLeast(copy(value)?),
+        Bound::AtMost(value) => Bound::AtMost(copy(value)?),
+    })
+}
+
+/// A node key as its JSON wire form, built under the item's bounds.
+pub(super) fn node_json(
+    item: &ItemExec<'_>,
+    key: &filament_exact::NodeKey,
+) -> Result<JsonValue, Fail> {
+    item.kernel(fsl_foundation::node_wire::node_key_to_json(
+        key,
+        item.bounds(),
+        item.storage(),
+    ))
+}
+
+/// A time-window measure with its bounds copied under the item's limits.
 #[implements("FR-875-AC-11")]
 #[implements("FR-204-AC-55", "FR-204-AC-56")]
 #[implements("FR-204-AC-59")]
-fn window_form<'c>(
+fn window_form<'c>(parts: WindowParts<'c>, item: &ItemExec<'_>) -> Result<WindowForm<'c>, Fail> {
+    let measure = match parts.measure {
+        MeasureRef::Steps(bound) => WindowMeasure::Steps {
+            bound: copy_bound(item, bound)?,
+        },
+        MeasureRef::Accumulate(bound) => WindowMeasure::Accumulate {
+            bound: copy_bound(item, bound)?,
+        },
+        MeasureRef::Fraction { weight, read } => WindowMeasure::Fraction {
+            weight,
+            read: match read {
+                Some(bound) => FractionRead::Compare(copy_bound(item, bound)?),
+                None => FractionRead::Mean,
+            },
+        },
+    };
+    let horizon = match parts.horizon {
+        HorizonRef::Elapsed(horizon) => WindowHorizon::Elapsed(item.copy(horizon)?),
+        HorizonRef::Positions(horizon) => WindowHorizon::Positions(horizon),
+    };
+    Ok(WindowForm {
+        measure,
+        horizon,
+        reads: parts.reads,
+        reward: parts.reward,
+        on_each: parts.on_each,
+        mean: parts.mean,
+        quantile: parts.quantile,
+    })
+}
+
+/// The shape of the time-window measure `claim` states, `None` for any other
+/// claim.
+#[implements("FR-875-AC-11")]
+#[implements("FR-204-AC-55", "FR-204-AC-56")]
+#[implements("FR-204-AC-59")]
+fn window_parts<'c>(
     claim: &'c filament_checked::model::probabilistic::CheckedProbabilisticClaim,
-) -> Option<WindowForm<'c>> {
+) -> Option<WindowParts<'c>> {
     use filament_checked::model::probabilistic::Weighting;
     let timed_profile =
         fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
             == Some(filament_checked::model::temporal::TemporalProfile::Timed);
     // Every activation is read: an `on each` window starts per instance at
     // its first activating position (FR-875-AC-11).
-    let weighted = |fraction: &'_ filament_checked::model::probabilistic::FractionMeasure| match (
+    let weighted = |fraction: &'c filament_checked::model::probabilistic::FractionMeasure| match (
         fraction.weight(),
         fraction.timed_window(),
     ) {
         (Some(Weighting::Reward(name)), Some(h)) => {
-            Some((Some(name.clone()), h.clone(), FractionWeight::Reward))
+            Some((Some(name.clone()), h, FractionWeight::Reward))
         }
-        (Some(Weighting::Delay), Some(h)) => Some((None, h.clone(), FractionWeight::Delay)),
+        (Some(Weighting::Delay), Some(h)) => Some((None, h, FractionWeight::Delay)),
         _ => None,
     };
     let interval = |from: &'c CheckedPredicate, until: &'c CheckedPredicate| {
@@ -1025,12 +1138,10 @@ fn window_form<'c>(
                 until,
                 within,
                 timed_within: None,
-            } if timed_profile => Some(WindowForm {
+            } if timed_profile => Some(WindowParts {
                 on_each: claim.activation().is_each(),
-                measure: WindowMeasure::Steps {
-                    bound: bound.clone(),
-                },
-                horizon: WindowHorizon::Positions(*within),
+                measure: MeasureRef::Steps(bound),
+                horizon: HorizonRef::Positions(*within),
                 reads: interval(from.as_ref(), until.as_ref()),
                 reward: None,
                 mean: false,
@@ -1042,12 +1153,10 @@ fn window_form<'c>(
                 until,
                 within,
                 timed_within: None,
-            } if timed_profile => Some(WindowForm {
+            } if timed_profile => Some(WindowParts {
                 on_each: claim.activation().is_each(),
-                measure: WindowMeasure::Accumulate {
-                    bound: bound.clone(),
-                },
-                horizon: WindowHorizon::Positions(*within),
+                measure: MeasureRef::Accumulate(bound),
+                horizon: HorizonRef::Positions(*within),
                 reads: interval(from.as_ref(), until.as_ref()),
                 reward: Some(reward.clone()),
                 mean: false,
@@ -1058,11 +1167,9 @@ fn window_form<'c>(
                 until,
                 timed_within: Some(h),
                 ..
-            } => Some(WindowForm {
-                measure: WindowMeasure::Steps {
-                    bound: bound.clone(),
-                },
-                horizon: WindowHorizon::Elapsed(h.clone()),
+            } => Some(WindowParts {
+                measure: MeasureRef::Steps(bound),
+                horizon: HorizonRef::Elapsed(h),
                 reads: interval(from.as_ref(), until.as_ref()),
                 reward: None,
                 on_each: claim.activation().is_each(),
@@ -1075,11 +1182,9 @@ fn window_form<'c>(
                 until,
                 timed_within: Some(h),
                 ..
-            } => Some(WindowForm {
-                measure: WindowMeasure::Accumulate {
-                    bound: bound.clone(),
-                },
-                horizon: WindowHorizon::Elapsed(h.clone()),
+            } => Some(WindowParts {
+                measure: MeasureRef::Accumulate(bound),
+                horizon: HorizonRef::Elapsed(h),
                 reads: interval(from.as_ref(), until.as_ref()),
                 reward: Some(reward.clone()),
                 on_each: claim.activation().is_each(),
@@ -1088,18 +1193,18 @@ fn window_form<'c>(
             }),
             BoundedMeasure::Fraction(fraction) => {
                 let (name, horizon, weight) = match weighted(fraction) {
-                    Some((name, h, weight)) => (name, WindowHorizon::Elapsed(h), weight),
+                    Some((name, h, weight)) => (name, HorizonRef::Elapsed(h), weight),
                     None if timed_profile && fraction.timed_window().is_none() => (
                         Some(fsl_semantics::check::weighting_reward(fraction.weight()?)?.clone()),
-                        WindowHorizon::Positions(fraction.window()),
+                        HorizonRef::Positions(fraction.window()),
                         FractionWeight::Reward,
                     ),
                     None => return None,
                 };
-                Some(WindowForm {
-                    measure: WindowMeasure::Fraction {
+                Some(WindowParts {
+                    measure: MeasureRef::Fraction {
                         weight,
-                        read: FractionRead::Compare(bound.clone()),
+                        read: Some(bound),
                     },
                     horizon,
                     reads: vec![(
@@ -1116,19 +1221,16 @@ fn window_form<'c>(
         },
         ProbForm::MeanOfFraction { fraction, .. } => {
             let (name, horizon, weight) = match weighted(fraction) {
-                Some((name, h, weight)) => (name, WindowHorizon::Elapsed(h), weight),
+                Some((name, h, weight)) => (name, HorizonRef::Elapsed(h), weight),
                 None if timed_profile && fraction.timed_window().is_none() => (
                     Some(fsl_semantics::check::weighting_reward(fraction.weight()?)?.clone()),
-                    WindowHorizon::Positions(fraction.window()),
+                    HorizonRef::Positions(fraction.window()),
                     FractionWeight::Reward,
                 ),
                 None => return None,
             };
-            Some(WindowForm {
-                measure: WindowMeasure::Fraction {
-                    weight,
-                    read: FractionRead::Mean,
-                },
+            Some(WindowParts {
+                measure: MeasureRef::Fraction { weight, read: None },
                 horizon,
                 reads: vec![(
                     UndefinedRead::Predicate(super::PredicateRole::Target),
@@ -1150,12 +1252,10 @@ fn window_form<'c>(
                 },
             threshold,
             ..
-        } if timed_profile => Some(WindowForm {
+        } if timed_profile => Some(WindowParts {
             on_each: claim.activation().is_each(),
-            measure: WindowMeasure::Steps {
-                bound: threshold.clone(),
-            },
-            horizon: WindowHorizon::Positions(*within),
+            measure: MeasureRef::Steps(threshold),
+            horizon: HorizonRef::Positions(*within),
             reads: interval(from.as_ref(), until.as_ref()),
             reward: None,
             mean: false,
@@ -1171,12 +1271,10 @@ fn window_form<'c>(
                 },
             threshold: threshold @ (Bound::AtMost(_) | Bound::AtLeast(_)),
             ..
-        } => Some(WindowForm {
+        } => Some(WindowParts {
             on_each: claim.activation().is_each(),
-            measure: WindowMeasure::Steps {
-                bound: threshold.clone(),
-            },
-            horizon: WindowHorizon::Elapsed(h.clone()),
+            measure: MeasureRef::Steps(threshold),
+            horizon: HorizonRef::Elapsed(h),
             reads: interval(from.as_ref(), until.as_ref()),
             reward: None,
             mean: false,
@@ -1193,12 +1291,10 @@ fn window_form<'c>(
                 },
             threshold,
             ..
-        } if timed_profile => Some(WindowForm {
+        } if timed_profile => Some(WindowParts {
             on_each: claim.activation().is_each(),
-            measure: WindowMeasure::Accumulate {
-                bound: threshold.clone(),
-            },
-            horizon: WindowHorizon::Positions(*within),
+            measure: MeasureRef::Accumulate(threshold),
+            horizon: HorizonRef::Positions(*within),
             reads: interval(from.as_ref(), until.as_ref()),
             reward: Some(reward.clone()),
             mean: false,
@@ -1215,12 +1311,10 @@ fn window_form<'c>(
                 },
             threshold,
             ..
-        } => Some(WindowForm {
+        } => Some(WindowParts {
             on_each: claim.activation().is_each(),
-            measure: WindowMeasure::Accumulate {
-                bound: threshold.clone(),
-            },
-            horizon: WindowHorizon::Elapsed(h.clone()),
+            measure: MeasureRef::Accumulate(threshold),
+            horizon: HorizonRef::Elapsed(h),
             reads: interval(from.as_ref(), until.as_ref()),
             reward: Some(reward.clone()),
             mean: false,
@@ -1232,17 +1326,17 @@ fn window_form<'c>(
 
 /// Whether `claim` is a time-window measure this route decides.
 pub fn is_window_claim(claim: fsl_semantics::source::ClaimRef<'_>) -> bool {
-    window_form(claim.claim()).is_some_and(|form| !form.quantile)
+    window_parts(claim.claim()).is_some_and(|form| !form.quantile)
 }
 
 /// Whether `claim` is a `mean of (fraction ...)` time-window measure.
 pub fn is_window_mean(claim: fsl_semantics::source::ClaimRef<'_>) -> bool {
-    window_form(claim.claim()).is_some_and(|form| form.mean)
+    window_parts(claim.claim()).is_some_and(|form| form.mean)
 }
 
 /// Whether `claim` is an activation-conditioned quantile over a timed window.
 pub fn is_window_quantile(claim: fsl_semantics::source::ClaimRef<'_>) -> bool {
-    window_form(claim.claim()).is_some_and(|form| form.quantile)
+    window_parts(claim.claim()).is_some_and(|form| form.quantile)
 }
 
 /// The FR-196 monitor control of a window state.
@@ -1264,18 +1358,22 @@ fn window_monitor(control: &WindowControl, remaining: u64) -> MonitorState {
     }
 }
 
-fn decimal(value: &Integer) -> String {
-    value.as_big().to_string()
+fn decimal(item: &ItemExec<'_>, value: &Integer) -> Result<String, Fail> {
+    Ok(item.integer_text(value)?.to_string())
 }
 
-fn rational_json(value: &Rational) -> JsonValue {
-    json!([decimal(value.numerator()), decimal(value.denominator())])
+fn rational_json(item: &ItemExec<'_>, value: &Rational) -> Result<JsonValue, Fail> {
+    Ok(json!([
+        decimal(item, value.numerator())?,
+        decimal(item, value.denominator())?
+    ]))
 }
 
 /// FR-920's monitor and accumulator members of a window state, `reward`
 /// being FR-196's `[model, name]` and unit of the measure's reward.
 #[implements("FR-196-AC-32", "FR-920-AC-15")]
 fn window_members(
+    item: &ItemExec<'_>,
     control: &WindowControl,
     measure: &WindowMeasure,
     reward: Option<&(JsonValue, JsonValue)>,
@@ -1314,8 +1412,8 @@ fn window_members(
                     "weighted-fraction",
                     reward,
                     unit,
-                    rational_json(weighted),
-                    rational_json(total)
+                    rational_json(item, weighted)?,
+                    rational_json(item, total)?
                 ]),
             ))
         }
@@ -1333,7 +1431,7 @@ fn window_members(
                     "steps",
                     activated,
                     match amount {
-                        super::window::Amount::Exact(value) => json!(decimal(value.numerator())),
+                        super::window::Amount::Exact(value) => json!(decimal(item, value.numerator())?),
                         super::window::Amount::AboveBound => above(),
                     }
                 ]),
@@ -1346,7 +1444,7 @@ fn window_members(
                         reward,
                         unit,
                         match amount {
-                            super::window::Amount::Exact(value) => rational_json(value),
+                            super::window::Amount::Exact(value) => rational_json(item, value)?,
                             super::window::Amount::AboveBound => above(),
                         }
                     ])
@@ -1364,6 +1462,7 @@ fn window_members(
 /// from the checked subject: `[model, name]` and its unit.
 #[implements("FR-940-AC-39")]
 fn window_reward(
+    item: &ItemExec<'_>,
     system: &ModelSystem<'_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
     form: &Form<'_>,
@@ -1398,8 +1497,7 @@ fn window_reward(
                 })?;
             json!([
                 "declared",
-                fsl_foundation::node_wire::node_key_to_json(node)
-                    .map_err(|_| fault("window-reward-unit-encodes"))?
+                node_json(item, node)?
             ])
         }
         _ => return Err(fault("a-reward-is-an-integer-or-a-quantity")),
@@ -1421,26 +1519,108 @@ fn window_reward(
             .claim()
             .occurrence()
             .ok_or_else(|| fault("window-claim-has-an-occurrence"))?;
-        let read = package
-            .package()
-            .probabilistic_claims()
-            .iter()
-            .find(|read| package.node_key(&read.node).as_ref() == Some(occurrence.node()))
-            .ok_or_else(|| fault("window-claim-is-admitted"))?;
-        package
-            .node_key(&read.subject)
-            .ok_or_else(|| fault("window-model-is-a-root"))?
+        let node_key = |node| item.kernel(package.node_key(node, item.bounds(), item.storage()));
+        let mut found = None;
+        for read in package.package().probabilistic_claims() {
+            if node_key(&read.node)?.as_ref() == Some(occurrence.node()) {
+                found = Some(read);
+                break;
+            }
+        }
+        let read = found.ok_or_else(|| fault("window-claim-is-admitted"))?;
+        node_key(&read.subject)?.ok_or_else(|| fault("window-model-is-a-root"))?
     };
-    let model = fsl_foundation::node_wire::node_key_to_json(&model)
-        .map_err(|_| fault("window-model-encodes"))?;
+    let model = node_json(item, &model)?;
     Ok(Some((json!([model, name.as_str()]), unit)))
+}
+
+/// What a form reads out of its claim and how: a time-window measure, a copy
+/// of a constant, the reads of a reachability form.
+trait FormValues<'c> {
+    fn window(&self, parts: WindowParts<'c>) -> Result<WindowForm<'c>, ProductRefusal>;
+    fn copy(&self, value: &Rational) -> Result<Q, ProductRefusal>;
+    fn reads(
+        &self,
+        claim: fsl_semantics::source::ClaimRef<'c>,
+    ) -> Result<Vec<(UndefinedRead, &'c CheckedPredicate)>, ReadsRefusal>;
+}
+
+/// Why a form's reads were refused: the claim has no such reading, or the
+/// refusal (a stop included) of reading it.
+enum ReadsRefusal {
+    Shape,
+    Refused(ProductRefusal),
+}
+
+/// The values of a form copied under the item's bounds.
+struct Copying<'i, 'a>(&'i ItemExec<'a>);
+
+impl<'c> FormValues<'c> for Copying<'_, '_> {
+    fn window(&self, parts: WindowParts<'c>) -> Result<WindowForm<'c>, ProductRefusal> {
+        Ok(window_form(parts, self.0)?)
+    }
+
+    fn copy(&self, value: &Rational) -> Result<Q, ProductRefusal> {
+        Ok(self.0.copy(value)?)
+    }
+
+    fn reads(
+        &self,
+        claim: fsl_semantics::source::ClaimRef<'c>,
+    ) -> Result<Vec<(UndefinedRead, &'c CheckedPredicate)>, ReadsRefusal> {
+        use crate::engine_kernel::formula_monitor::PlanFault;
+        use fsl_eval::probabilistic::MeasureError;
+        match super::plan::Plan::of(claim, 1, self.0) {
+            Ok((plan, reads)) => {
+                drop(plan);
+                Ok(reads)
+            }
+            Err(PlanFault::Measure(MeasureError::Stopped(stop))) => Err(ReadsRefusal::Refused(
+                ProductRefusal::from(self.0.fail(*stop)),
+            )),
+            Err(_) => Err(ReadsRefusal::Shape),
+        }
+    }
+}
+
+/// A form read for its shape alone: it copies no value and reads no plan, so
+/// a claim that needs either is no window formula.
+struct ShapeOnly;
+
+impl<'c> FormValues<'c> for ShapeOnly {
+    fn window(&self, _: WindowParts<'c>) -> Result<WindowForm<'c>, ProductRefusal> {
+        Err(fault("a-shape-read-copies-no-window"))
+    }
+
+    fn copy(&self, _: &Rational) -> Result<Q, ProductRefusal> {
+        Err(fault("a-shape-read-copies-no-constant"))
+    }
+
+    fn reads(
+        &self,
+        _: fsl_semantics::source::ClaimRef<'c>,
+    ) -> Result<Vec<(UndefinedRead, &'c CheckedPredicate)>, ReadsRefusal> {
+        Err(ReadsRefusal::Shape)
+    }
 }
 
 impl<'c> Form<'c> {
     #[implements("FR-204-AC-21")]
     #[implements("FR-498-AC-3")]
     #[implements("FR-204-AC-58")]
-    fn of(claim: fsl_semantics::source::ClaimRef<'c>) -> Result<Self, ProductRefusal> {
+    fn of(
+        claim: fsl_semantics::source::ClaimRef<'c>,
+        item: &ItemExec<'_>,
+    ) -> Result<Self, ProductRefusal> {
+        Self::read(claim, &Copying(item))
+    }
+
+    /// The form `claim` states, its values read through `values`.
+    fn read(
+        claim: fsl_semantics::source::ClaimRef<'c>,
+        values: &dyn FormValues<'c>,
+    ) -> Result<Self, ProductRefusal> {
+        let copy = |value: &Rational| values.copy(value);
         let shape = || ProductRefusal::TimedFormShape {
             span: claim.facts().span(),
             claim: claim.claim().occurrence().cloned(),
@@ -1453,14 +1633,14 @@ impl<'c> Form<'c> {
         };
         let claim_ref = claim;
         let claim = claim.claim();
-        if let Some(window) = window_form(claim) {
-            return Ok(Self::Window(Box::new(window)));
+        if let Some(parts) = window_parts(claim) {
+            return Ok(Self::Window(Box::new(values.window(parts)?)));
         }
         match &claim.form() {
             ProbForm::MeanTime { bound, until } => Ok(Self::MeanTime {
                 bound: match bound {
                     filament_checked::model::probabilistic::Bound::AtLeast(value)
-                    | filament_checked::model::probabilistic::Bound::AtMost(value) => value.clone(),
+                    | filament_checked::model::probabilistic::Bound::AtMost(value) => copy(value)?,
                 },
                 reads: vec![(UndefinedRead::Predicate(super::PredicateRole::Until), until)],
             }),
@@ -1480,7 +1660,7 @@ impl<'c> Form<'c> {
                 // A plain deadline: one closed `[0, D]` operator over `holds`
                 // operands (FR-196 "Idle tail of a plain deadline monitor").
                 let plain = |interval: &filament_semantic_value::bound::TimedInterval| {
-                    interval.lower().numerator().as_big().is_zero()
+                    interval.lower().numerator().is_zero()
                         && interval.lower_closed()
                         && interval.upper_closed()
                         && interval.upper().is_some()
@@ -1512,7 +1692,7 @@ impl<'c> Form<'c> {
                     let bound = interval.upper().ok_or_else(|| shape_at(&[root_at]))?;
                     return Ok(Self::Deadline {
                         kind,
-                        bound: bound.clone(),
+                        bound: copy(bound)?,
                         reads: atoms
                             .into_iter()
                             .map(|(id, predicate)| (UndefinedRead::Atom(id), predicate))
@@ -1544,8 +1724,12 @@ impl<'c> Form<'c> {
                 }
                 let mut reads = Vec::new();
                 let condition = |at: usize| formula.condition(at);
-                let shape = window_shape(nodes, condition, root_at, &mut reads)
-                    .map_err(|chain| shape_at(&chain))?;
+                let shape = window_shape(nodes, condition, root_at, &mut reads, &copy).map_err(
+                    |failure| match failure {
+                        ShapeFailure::Chain(chain) => shape_at(&chain),
+                        ShapeFailure::Refused(refusal) => refusal,
+                    },
+                )?;
                 Ok(Self::WindowFormula { shape, reads })
             }
             ProbForm::Quantile {
@@ -1561,14 +1745,14 @@ impl<'c> Form<'c> {
             } => Ok(Self::Elapsed {
                 threshold: match threshold {
                     filament_checked::model::probabilistic::Bound::AtLeast(value)
-                    | filament_checked::model::probabilistic::Bound::AtMost(value) => value.clone(),
+                    | filament_checked::model::probabilistic::Bound::AtMost(value) => copy(value)?,
                 },
                 strict: matches!(
                     threshold,
                     filament_checked::model::probabilistic::Bound::AtLeast(_)
                 ),
                 event_at_least: None,
-                window: within.clone(),
+                window: copy(within)?,
                 reads: vec![
                     (UndefinedRead::Predicate(super::PredicateRole::From), from),
                     (UndefinedRead::Predicate(super::PredicateRole::Until), until),
@@ -1590,39 +1774,25 @@ impl<'c> Form<'c> {
             } => Ok(Self::Elapsed {
                 threshold: match bound {
                     filament_checked::model::probabilistic::Bound::AtLeast(value)
-                    | filament_checked::model::probabilistic::Bound::AtMost(value) => value.clone(),
+                    | filament_checked::model::probabilistic::Bound::AtMost(value) => copy(value)?,
                 },
                 strict: false,
                 event_at_least: Some(matches!(
                     bound,
                     filament_checked::model::probabilistic::Bound::AtLeast(_)
                 )),
-                window: within.clone(),
+                window: copy(within)?,
                 reads: vec![
                     (UndefinedRead::Predicate(super::PredicateRole::From), from),
                     (UndefinedRead::Predicate(super::PredicateRole::Until), until),
                 ],
             }),
             ProbForm::Reach { .. } | ProbForm::ExpectedReward { .. } => {
-                // Only the claim's own reads are wanted: the translation runs
-                // over the checked claim text, whose size the checker already
-                // bounded, so its value bounds are not the item's.
-                let unbounded = ValueBounds::new(
-                    ValueLimits {
-                        integer_bits: u64::MAX,
-                        decimal_digits: u64::MAX,
-                        scale_expansion: u64::MAX,
-                        text_input_bytes: u64::MAX,
-                        text_scalars: u64::MAX,
-                        normalized_scalars: u64::MAX,
-                        unit_edges: u64::MAX,
-                        value_occurrences: u64::MAX,
-                    },
-                    Cancel::new(),
-                );
-                let (plan, reads) =
-                    super::plan::Plan::of(claim_ref, 1, &unbounded).map_err(|_| shape())?;
-                drop(plan);
+                // Only the claim's own reads are wanted.
+                let reads = values.reads(claim_ref).map_err(|refusal| match refusal {
+                    ReadsRefusal::Shape => shape(),
+                    ReadsRefusal::Refused(refusal) => refusal,
+                })?;
                 Ok(Self::Labels(reads))
             }
             ProbForm::LongRunFraction { predicate, .. } => Ok(Self::Labels(vec![(
@@ -1659,16 +1829,30 @@ fn window_shape<'c, P>(
     condition: impl Fn(usize) -> Option<&'c P>,
     root: usize,
     reads: &mut Vec<(UndefinedRead, &'c P)>,
-) -> Result<WindowShape, Vec<usize>> {
-    fold(
-        &mut ShapeOf {
-            nodes,
-            condition,
-            reads,
-            chain: Vec::new(),
-        },
-        root,
-    )
+    copy: &dyn Fn(&Rational) -> Result<Q, ProductRefusal>,
+) -> Result<WindowShape, ShapeFailure> {
+    let mut walk = ShapeOf {
+        nodes,
+        condition,
+        reads,
+        chain: Vec::new(),
+        copy,
+        refused: None,
+    };
+    match fold(&mut walk, root) {
+        Ok(shape) => Ok(shape),
+        Err(chain) => Err(match walk.refused.take() {
+            Some(refusal) => ShapeFailure::Refused(refusal),
+            None => ShapeFailure::Chain(chain),
+        }),
+    }
+}
+
+/// Why [`window_shape`] refused: the chain of node indices to the node with no
+/// window reading, or the stop of copying an interval end.
+enum ShapeFailure {
+    Chain(Vec<usize>),
+    Refused(ProductRefusal),
 }
 
 /// The walk of [`window_shape`]: `chain` holds the indices from the root to
@@ -1678,6 +1862,9 @@ struct ShapeOf<'n, 'r, 'c, P, C> {
     condition: C,
     reads: &'r mut Vec<(UndefinedRead, &'c P)>,
     chain: Vec<usize>,
+    copy: &'n dyn Fn(&Rational) -> Result<Q, ProductRefusal>,
+    /// The refusal of a copy, which [`window_shape`] returns in place of the chain.
+    refused: Option<ProductRefusal>,
 }
 
 /// The operator [`ShapeOf`] builds over its operands' shapes.
@@ -1693,15 +1880,23 @@ enum ShapeOp {
 }
 
 /// A timed interval with an upper end as [`Bounds`]; `None` for any other.
-fn window_bounds(interval: &Option<CheckedInterval>) -> Option<Bounds> {
+fn window_bounds(
+    interval: &Option<CheckedInterval>,
+    copy: &dyn Fn(&Rational) -> Result<Q, ProductRefusal>,
+) -> Result<Option<Bounds>, ProductRefusal> {
     match interval {
-        Some(CheckedInterval::Timed(interval)) => interval.upper().map(|upper| Bounds {
-            lower: interval.lower().clone(),
-            lower_closed: interval.lower_closed(),
-            upper: upper.clone(),
-            upper_closed: interval.upper_closed(),
-        }),
-        _ => None,
+        Some(CheckedInterval::Timed(interval)) => interval
+            .upper()
+            .map(|upper| {
+                Ok(Bounds {
+                    lower: copy(interval.lower())?,
+                    lower_closed: interval.lower_closed(),
+                    upper: copy(upper)?,
+                    upper_closed: interval.upper_closed(),
+                })
+            })
+            .transpose(),
+        _ => Ok(None),
     }
 }
 
@@ -1760,8 +1955,13 @@ impl<'c, P, C: Fn(usize) -> Option<&'c P>> Fold for ShapeOf<'_, '_, 'c, P, C> {
                 interval,
                 operand,
             } => {
-                let Some(bounds) = window_bounds(interval) else {
-                    return Err(self.chain.clone());
+                let bounds = match window_bounds(interval, self.copy) {
+                    Ok(Some(bounds)) => bounds,
+                    Ok(None) => return Err(self.chain.clone()),
+                    Err(refusal) => {
+                        self.refused = Some(refusal);
+                        return Err(self.chain.clone());
+                    }
                 };
                 let op = match operator {
                     UnaryTemporal::Eventually => ShapeOp::Eventually(bounds),
@@ -1779,8 +1979,13 @@ impl<'c, P, C: Fn(usize) -> Option<&'c P>> Fold for ShapeOf<'_, '_, 'c, P, C> {
                 left,
                 right,
             } => {
-                let Some(bounds) = window_bounds(interval) else {
-                    return Err(self.chain.clone());
+                let bounds = match window_bounds(interval, self.copy) {
+                    Ok(Some(bounds)) => bounds,
+                    Ok(None) => return Err(self.chain.clone()),
+                    Err(refusal) => {
+                        self.refused = Some(refusal);
+                        return Err(self.chain.clone());
+                    }
                 };
                 let op = match operator {
                     BinaryTemporal::Until => ShapeOp::Until(bounds),
@@ -1846,32 +2051,43 @@ fn admit(
 /// Two reward lists, added value by value: the rewards of consecutive steps
 /// of one chain. A reward is an integer or a quantity of one unit.
 fn add_rewards(
+    item: &ItemExec<'_>,
     left: &[(Identifier, Value)],
     right: &[(Identifier, Value)],
-) -> Step<Vec<(Identifier, Value)>> {
+) -> Step<Rewards> {
     if left.len() != right.len() {
         return Err(fault("rewards-have-one-name-each").into());
     }
-    left.iter()
+    let sums = left
+        .iter()
         .zip(right)
         .map(|((name, first), (other, second))| {
             let sum = match (first, second) {
                 (Value::Integer(first), Value::Integer(second)) if name == other => {
-                    Value::Integer(first.add(second))
+                    Value::Integer(
+                        item.integer_arithmetic(IntegerArithmetic::Add(first, second))?,
+                    )
                 }
                 (Value::Quantity(first), Value::Quantity(second))
                     if name == other && first.unit() == second.unit() =>
                 {
-                    Value::Quantity(Quantity::new(
-                        first.magnitude().add(second.magnitude()),
-                        first.unit().clone(),
-                    ))
+                    let magnitude = item.finish(filament_exact::evaluate_rational_arithmetic(
+                        filament_exact::RationalArithmetic::Add(
+                            first.magnitude(),
+                            second.magnitude(),
+                        ),
+                        None,
+                        item.bounds(),
+                        item.storage(),
+                    ))?;
+                    Value::Quantity(Quantity::new(magnitude, first.unit().clone()))
                 }
                 _ => return Err(fault("a-reward-is-an-integer-or-a-quantity").into()),
             };
             Ok((name.clone(), sum))
         })
-        .collect()
+        .collect::<Step<Vec<_>>>()?;
+    Ok(item.boxed(sums)?)
 }
 
 /// Refuse a region subject over one of the three region limits before any
@@ -1881,6 +2097,7 @@ fn add_rewards(
 #[implements("FR-922-AC-8")]
 #[implements("FR-877-AC-10")]
 fn region_preflight(
+    item: &ItemExec<'_>,
     limits: &ExactProbLimits,
     timed: &TimedSystem<'_, '_>,
     form: &Form<'_>,
@@ -1902,8 +2119,9 @@ fn region_preflight(
         .max()
         .unwrap_or(0);
     if let Form::Elapsed { window, .. } = form {
-        largest =
-            largest.max(units(window, base_scale).ok_or_else(|| fault("elapsed-window-scales"))?);
+        largest = largest.max(
+            units(item, window, base_scale)?.ok_or_else(|| fault("elapsed-window-scales"))?,
+        );
     }
     for (limit, value, bound) in [
         (
@@ -1941,8 +2159,24 @@ fn scale_of(
     timed: &TimedSystem<'_, '_>,
     form: &Form<'_>,
     region: bool,
+    item: &ItemExec<'_>,
 ) -> Result<(u64, u64), ProductRefusal> {
-    scale_of_in(system, timed, form, region, None)
+    scale_of_in(system, timed, form, region, item, None)
+}
+
+/// A key operation's own refusal on the item, with no funded view to recover
+/// it from: a stop keeps its record, anything else is the subject's fault.
+fn plain_key_refusal(item: &ItemExec<'_>, error: ModelKeyError) -> ProductRefusal {
+    match error {
+        ModelKeyError::Stopped(stop) => item.fail(stop).into(),
+        _ => fault("a-model-key-operation-reads-the-admitted-subject"),
+    }
+}
+
+/// The integer as a big integer, read from its bounded canonical text.
+fn big(item: &ItemExec<'_>, value: &Integer) -> Result<BigInt, ProductRefusal> {
+    let text = item.integer_text(value)?;
+    BigInt::parse_bytes(text.as_bytes(), 10).ok_or_else(|| fault("integer-text-is-decimal"))
 }
 
 #[implements("FR-204-AC-1", "FR-204-AC-45")]
@@ -1951,16 +2185,17 @@ fn scale_of_in(
     timed: &TimedSystem<'_, '_>,
     form: &Form<'_>,
     region: bool,
+    item: &ItemExec<'_>,
     mut admission: Option<&mut dyn ProbabilityFunding<'_>>,
 ) -> Result<(u64, u64), ProductRefusal> {
-    let constraints = match admission.as_deref_mut() {
-        Some(budget) => {
-            let cancel = budget.cancel();
-            timed
-                .compared_constraints_with_budget(budget, cancel)
-                .map_err(|error| source_admission_refusal(budget.refusal(error)))?
+    let constraints = match timed.compared_constraints_with_budget(&item.ctx()) {
+        Ok(constraints) => constraints,
+        Err(error) => {
+            return Err(match admission.as_deref_mut() {
+                Some(budget) => source_admission_refusal(budget.refusal(error)),
+                None => plain_key_refusal(item, error),
+            })
         }
-        None => model_constraints(timed),
     };
     let mut denominators: Vec<BigInt> = Vec::new();
     let mut note = |value: &Rational| -> Result<(), ProductRefusal> {
@@ -1979,7 +2214,7 @@ fn scale_of_in(
                 .map_err(|_| source_admission_refusal(budget.denied()))?;
             denominators.reserve_exact(1);
         }
-        denominators.push(value.denominator().as_big().clone());
+        denominators.push(big(item, value.denominator())?);
         Ok(())
     };
     for constraint in constraints {
@@ -2071,21 +2306,22 @@ fn scale_of_in(
 pub(super) fn timed_measure_objective(
     system: &ModelSystem<'_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
+    item: &ItemExec<'_>,
 ) -> Result<(TimedProbabilityObjective, u64), ProductRefusal> {
-    let timed = TimedSystem::for_subject(system, claim.subject())
+    let timed = TimedSystem::for_subject(system, claim.subject(), &item.ctx())
         .map_err(|_| fault("timed-subject-admitted"))?;
-    let form = Form::of(claim)?;
+    let form = Form::of(claim, item)?;
     let Form::Window(window) = &form else {
         return Err(fault("timed-measure-window-form"));
     };
     let region = region_route(&timed, claim);
-    let (base_scale, subdivisions) = scale_of(system, &timed, &form, region)?;
+    let (base_scale, subdivisions) = scale_of(system, &timed, &form, region, item)?;
     let scale = base_scale
         .checked_mul(subdivisions)
         .ok_or_else(|| fault("region-scale-fits-u64"))?;
     let horizon = window
         .horizon
-        .units(scale)
+        .units(item, scale)?
         .ok_or_else(|| fault("timed-measure-horizon-scales"))?;
     Ok((
         TimedProbabilityObjective {
@@ -2166,9 +2402,10 @@ pub(super) fn certificate_scale(
     timed: &TimedSystem<'_, '_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
     region: bool,
+    item: &ItemExec<'_>,
 ) -> Result<u64, ProductRefusal> {
-    let form = Form::of(claim)?;
-    let (base, subdivisions) = scale_of(system, timed, &form, region)?;
+    let form = Form::of(claim, item)?;
+    let (base, subdivisions) = scale_of(system, timed, &form, region, item)?;
     // A plain deadline form and a window form state the plain LCD (FR-920
     // "Keys"); the grid the walk of the other forms refines is the producer's
     // own representative.
@@ -2190,18 +2427,31 @@ pub(super) fn residual_formula(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
-) -> Option<residual::Formula> {
-    let form = Form::of(claim).ok()?;
-    let Form::WindowFormula { shape, .. } = &form else {
-        return None;
+    item: &ItemExec<'_>,
+) -> Result<Option<residual::Formula>, ProductRefusal> {
+    let Ok(form) = Form::of(claim, item) else {
+        return Ok(None);
     };
-    let (base, _) = scale_of(system, timed, &form, true).ok()?;
-    Some(residual::Formula::of(&shape.source(base)?))
+    let Form::WindowFormula { shape, .. } = &form else {
+        return Ok(None);
+    };
+    let (base, _) = match scale_of(system, timed, &form, true, item) {
+        Ok(scale) => scale,
+        Err(stop @ ProductRefusal::Stopped(_)) => return Err(stop),
+        Err(_) => return Ok(None),
+    };
+    Ok(shape
+        .source(item, base)?
+        .map(|source| residual::Formula::of(&source)))
 }
 
 /// Whether the claim is a window form, read by FR-196's window monitor.
 pub(super) fn bounded_window_form(claim: fsl_semantics::source::ClaimRef<'_>) -> bool {
-    matches!(Form::of(claim), Ok(Form::WindowFormula { .. }))
+    // A time-window measure is no window formula, so no value is copied.
+    matches!(
+        Form::read(claim, &ShapeOnly),
+        Ok(Form::WindowFormula { .. })
+    )
 }
 
 #[implements("FR-877-AC-7", "FR-877-AC-14", "FR-877-AC-15")]
@@ -2244,10 +2494,17 @@ fn plain_form(form: &Form<'_>) -> bool {
 }
 
 /// A rational time constant as a count of digital units.
-fn units(value: &Rational, scale: u64) -> Option<u64> {
-    let scaled = value.numerator().as_big() * BigInt::from(scale);
-    let (quotient, remainder) = scaled.div_rem(value.denominator().as_big());
-    remainder.is_zero().then(|| quotient.to_u64()).flatten()
+fn units(item: &ItemExec<'_>, value: &Rational, scale: u64) -> Result<Option<u64>, Fail> {
+    let scaled = item.integer_arithmetic(IntegerArithmetic::Multiply(
+        value.numerator(),
+        &Integer::from(scale),
+    ))?;
+    let (quotient, remainder) = item.floor_div_mod(&scaled, value.denominator())?;
+    Ok(if remainder.is_zero() {
+        quotient.to_u64()
+    } else {
+        None
+    })
 }
 
 /// Each clock place's cap: one plus the largest scaled constant its value is
@@ -2258,8 +2515,9 @@ fn caps_of(
     timed: &TimedSystem<'_, '_>,
     form: &Form<'_>,
     scale: &u64,
+    item: &ItemExec<'_>,
 ) -> Result<Vec<u64>, ProductRefusal> {
-    caps_of_in(timed, form, scale, None)
+    caps_of_in(timed, form, scale, item, None)
 }
 
 #[implements("FR-204-AC-1", "FR-196-AC-20", "FR-204-AC-45")]
@@ -2267,6 +2525,7 @@ fn caps_of_in(
     timed: &TimedSystem<'_, '_>,
     form: &Form<'_>,
     scale: &u64,
+    item: &ItemExec<'_>,
     mut admission: Option<&mut dyn ProbabilityFunding<'_>>,
 ) -> Result<Vec<u64>, ProductRefusal> {
     if let Some(budget) = admission.as_deref_mut() {
@@ -2279,14 +2538,14 @@ fn caps_of_in(
             .map_err(|_| source_admission_refusal(budget.denied()))?;
     }
     let mut largest = vec![0_u64; timed.model().clocks().len()];
-    let constraints = match admission.as_deref_mut() {
-        Some(budget) => {
-            let cancel = budget.cancel();
-            timed
-                .compared_constraints_with_budget(budget, cancel)
-                .map_err(|error| source_admission_refusal(budget.refusal(error)))?
+    let constraints = match timed.compared_constraints_with_budget(&item.ctx()) {
+        Ok(constraints) => constraints,
+        Err(error) => {
+            return Err(match admission.as_deref_mut() {
+                Some(budget) => source_admission_refusal(budget.refusal(error)),
+                None => plain_key_refusal(item, error),
+            })
         }
-        None => model_constraints(timed),
     };
     for constraint in constraints {
         if let Some(budget) = admission.as_deref_mut() {
@@ -2296,7 +2555,8 @@ fn caps_of_in(
                 .and_then(|()| budget.reserve_storage(bits.saturating_mul(4).div_ceil(8)))
                 .map_err(|_| source_admission_refusal(budget.denied()))?;
         }
-        let constant = units(constraint.bound(), *scale).ok_or_else(|| fault("constant-scales"))?;
+        let constant =
+            units(item, constraint.bound(), *scale)?.ok_or_else(|| fault("constant-scales"))?;
         let entry = largest
             .get_mut(constraint.clock().index())
             .ok_or_else(|| fault("clock-field-exists"))?;
@@ -2305,8 +2565,8 @@ fn caps_of_in(
     for (_, predicate) in form.reads() {
         for part in predicate.clock_parts().into_iter().flatten() {
             for constraint in part.clocks() {
-                let constant =
-                    units(constraint.bound(), *scale).ok_or_else(|| fault("constant-scales"))?;
+                let constant = units(item, constraint.bound(), *scale)?
+                    .ok_or_else(|| fault("constant-scales"))?;
                 let entry = largest
                     .get_mut(constraint.clock().index())
                     .ok_or_else(|| fault("clock-field-exists"))?;
@@ -2314,11 +2574,9 @@ fn caps_of_in(
             }
         }
     }
+    let raised = timed.raise_clock_caps_with_budget(&mut largest, &item.ctx());
     if let Some(budget) = admission {
-        let cancel = budget.cancel();
-        timed
-            .raise_clock_caps_with_budget(&mut largest, budget, cancel)
-            .map_err(|error| source_admission_refusal(budget.refusal(error)))?;
+        raised.map_err(|error| source_admission_refusal(budget.refusal(error)))?;
         budget
             .reserve_storage(
                 u64::try_from(timed.places().len())
@@ -2327,7 +2585,7 @@ fn caps_of_in(
             )
             .map_err(|_| source_admission_refusal(budget.denied()))?;
     } else {
-        timed.raise_by_carries(&mut largest);
+        raised.map_err(|error| plain_key_refusal(item, error))?;
     }
     timed
         .places()
@@ -2378,7 +2636,7 @@ struct DState {
     /// At a tie decision state (FR-204 "Ties under every scheduler"), the
     /// tied identities not yet applied that are still enabled; empty
     /// elsewhere.
-    tied: Vec<ScheduledIdentity>,
+    tied: Vec<Sid>,
     /// A window form's residual (FR-196 "Timed window monitor key"); `None`
     /// for every other form. In a product state its obligation clocks and
     /// the model clocks are packed together: an open clock's grid value is
@@ -2402,9 +2660,9 @@ struct Local {
 /// A draw of an enabled identity: its enabled post-states.
 struct EnabledDraw<'local> {
     transition: &'local filament_semantic_value::model_transition::ModelTransition,
-    random: Vec<Value>,
+    random: Values,
     probability: Q,
-    rewards: Vec<(Identifier, Value)>,
+    rewards: Rewards,
     posts: Vec<EnabledPost>,
 }
 
@@ -2418,7 +2676,7 @@ struct EnabledPost {
 
 /// A scheduled identity enabled at a digital state.
 struct Enabled<'local> {
-    identity: ScheduledIdentity,
+    identity: Sid,
     draws: Vec<EnabledDraw<'local>>,
 }
 
@@ -2450,17 +2708,17 @@ struct Target {
 type ObservedChain = (
     Result<Target, (DState, ProbKey, Hit)>,
     Vec<TraceHop>,
-    Vec<Value>,
-    Vec<(Identifier, Value)>,
-    ScheduledIdentity,
+    Values,
+    Rewards,
+    Sid,
 );
 
 #[derive(Clone)]
 struct TraceStep {
     choice_source: Option<Box<ProbKey>>,
     choice: Option<ProductAction>,
-    action: Option<ScheduledIdentity>,
-    draw: Option<Vec<Value>>,
+    action: Option<Sid>,
+    draw: Option<Values>,
     probability: Q,
     elapsed_ticks: u64,
     chain: Vec<TraceHop>,
@@ -2470,8 +2728,8 @@ struct TraceStep {
 struct TraceHop {
     choice_source: Option<Box<ProbKey>>,
     choice: Option<ProductAction>,
-    action: ScheduledIdentity,
-    draw: Vec<Value>,
+    action: Sid,
+    draw: Values,
     probability: Q,
     elapsed_ticks: u64,
     reached: DState,
@@ -2480,11 +2738,11 @@ struct TraceHop {
 
 struct Planned {
     choice: ProductAction,
-    action: Option<ScheduledIdentity>,
-    draw: Option<Vec<Value>>,
+    action: Option<Sid>,
+    draw: Option<Values>,
     target: Target,
     probability: Q,
-    rewards: Vec<(Identifier, Value)>,
+    rewards: Rewards,
     elapsed_ticks: u64,
     step: Option<TraceStep>,
     zero_delay: bool,
@@ -2528,7 +2786,7 @@ struct Hit {
 /// The window of one scheduled identity: the delays, in digital units, after
 /// which it is enabled, and whether the window continues forever.
 struct Window {
-    identity: ScheduledIdentity,
+    identity: Sid,
     delays: BTreeSet<u64>,
     forever: bool,
     given: Option<Vec<(u64, Q)>>,
@@ -2580,7 +2838,7 @@ impl Iterator for Odometer {
 
 /// One ordering of tied identities with each choice's factor.
 struct TieOrder<'o> {
-    identities: &'o [ScheduledIdentity],
+    identities: &'o [Sid],
     factors: &'o [Q],
 }
 
@@ -2654,6 +2912,20 @@ fn same_source_rewards(left: &[(Identifier, Value)], right: &[(Identifier, Value
                         _ => false,
                     }
             })
+}
+
+/// Whether two guards state the same convex parts, each constraint the same
+/// place, comparison and bound.
+fn same_parts(left: &[Vec<PlaceConstraint>], right: &[Vec<PlaceConstraint>]) -> bool {
+    left.len() == right.len()
+        && left.iter().zip(right).all(|(left, right)| {
+            left.len() == right.len()
+                && left.iter().zip(right).all(|(left, right)| {
+                    left.place() == right.place()
+                        && left.op() == right.op()
+                        && left.bound() == right.bound()
+                })
+        })
 }
 
 /// Extend the existing source buffer owner to requested-layout growth.
@@ -2795,7 +3067,7 @@ struct Builder<'r, 'a, 'c, 'fund, N: ProbabilityOperations> {
     nodes: Vec<Node>,
     index: SourceMap<ProbKey, usize>,
     pending_keys: SourceSet<ProbKey>,
-    readings: BTreeMap<(usize, Vec<u8>), Vec<fsl_eval::simulation::model::TimedReading>>,
+    readings: BTreeMap<(usize, Vec<u8>), Rc<Vec<fsl_eval::simulation::model::TimedReading>>>,
     edges: Vec<ProbEdge>,
     zero_delay: Vec<bool>,
     queue: VecDeque<usize>,
@@ -2851,9 +3123,9 @@ fn timed_refusal(stop: TimedStop) -> Halt {
 #[implements("FR-204-AC-45")]
 pub(super) fn source_admission_refusal(error: ProbabilityDocumentError) -> ProductRefusal {
     match error {
-        ProbabilityDocumentError::Accounting(error) => ProductRefusal::predicate_refused(
-            fsl_eval::simulation::model::ClauseOutcome::Incomplete(*error),
-        ),
+        ProbabilityDocumentError::Stopped(record) => {
+            ProductRefusal::Stopped(ProductStop::Record(record))
+        }
         ProbabilityDocumentError::Cancelled(cause) => {
             ProductRefusal::Stopped(ProductStop::Cancelled(cause))
         }
@@ -2888,7 +3160,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                         other => other?,
                     };
                     let lower_product =
-                        super::build::lower_completion(&product, omitted, &observed_goals);
+                        super::build::lower_completion(&product, omitted, &observed_goals, self.item)?;
                     Ok(ProbBuild::Partial {
                         product,
                         lower_product,
@@ -2983,7 +3255,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 ProductRefusal::Stopped(ProductStop::Cancelled(cause)).into()
             }
             BudgetStop::Limit(_) => stopped(limit, value),
-            BudgetStop::Kernel(stop) => self.item.exec().stop_record(stop).map_or_else(
+            BudgetStop::Kernel(stop) => self.item.stop_record(stop).map_or_else(
                 |_| Halt::Refusal(fault("engine-budget-stop-is-a-stop")),
                 stop_halt,
             ),
@@ -3043,14 +3315,13 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     .state_key_bytes_with_budget(
                         model,
                         IdentityLimits::default(),
-                        &mut *admission,
-                        self.cancel,
+                        &self.item.ctx(),
                     )
                     .map_err(|error| admission_error(admission.refusal(error)))
             }
             None => self
                 .system
-                .state_key(model, IdentityLimits::default())
+                .state_key(model, IdentityLimits::default(), &self.item.ctx())
                 .map(|(bytes, _)| bytes)
                 .map_err(|_| fault("state-key-encodes").into()),
         }
@@ -3071,8 +3342,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             .actions_with_budget_and_findings(
                 model,
                 IdentityLimits::default(),
-                &mut *admission,
-                self.cancel,
+                &mut self.item.ctx_mut(),
             )
             .map_err(|error| admission_error(admission.expansion_refusal(error)))?;
         self.source_findings(&findings)?;
@@ -3088,8 +3358,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     &left.identity,
                     &[],
                     IdentityLimits::default(),
-                    &mut *admission,
-                    self.cancel,
+                    &self.item.ctx(),
                 )
                 .map_err(|error| admission_error(admission.refusal(error)))?;
             let right_id = self
@@ -3098,8 +3367,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     &right.identity,
                     &[],
                     IdentityLimits::default(),
-                    &mut *admission,
-                    self.cancel,
+                    &self.item.ctx(),
                 )
                 .map_err(|error| admission_error(admission.refusal(error)))?;
             equal &= same_source_bytes(&left_id, &right_id, &mut *admission)?;
@@ -3136,8 +3404,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                         &left.identity,
                         &left_draw.random,
                         IdentityLimits::default(),
-                        &mut *admission,
-                        self.cancel,
+                        &self.item.ctx(),
                     )
                     .map_err(|error| admission_error(admission.refusal(error)))?;
                 let right_pending = self
@@ -3146,8 +3413,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                         &right.identity,
                         &right_draw.random,
                         IdentityLimits::default(),
-                        &mut *admission,
-                        self.cancel,
+                        &self.item.ctx(),
                     )
                     .map_err(|error| admission_error(admission.refusal(error)))?;
                 equal &= same_source_bytes(&left_pending, &right_pending, &mut *admission)?;
@@ -3174,8 +3440,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                         .state_key_bytes_with_budget(
                             left_post,
                             IdentityLimits::default(),
-                            &mut *admission,
-                            self.cancel,
+                            &self.item.ctx(),
                         )
                         .map_err(|error| admission_error(admission.refusal(error)))?;
                     let right_key = self
@@ -3183,8 +3448,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                         .state_key_bytes_with_budget(
                             right_post,
                             IdentityLimits::default(),
-                            &mut *admission,
-                            self.cancel,
+                            &self.item.ctx(),
                         )
                         .map_err(|error| admission_error(admission.refusal(error)))?;
                     equal &= same_source_bytes(&left_key, &right_key, &mut *admission)?;
@@ -3220,7 +3484,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             if let Some(outcome) = finding.retained_refused_evaluation() {
                 if matches!(
                     outcome.as_ref(),
-                    fsl_eval::simulation::model::ClauseOutcome::Incomplete(_)
+                    fsl_eval::simulation::model::ClauseOutcome::KernelStopped(_)
                 ) {
                     return Err(ProductRefusal::PredicateShared(outcome).into());
                 }
@@ -3239,10 +3503,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             TimedStop::PredicateReadingRefused(original) => {
                 ProductRefusal::PredicateShared(original).into()
             }
-            TimedStop::PredicateAccounting(original) => ProductRefusal::predicate_refused(
-                fsl_eval::simulation::model::ClauseOutcome::Incomplete(original),
-            )
-            .into(),
+            TimedStop::PredicateStopped(stop) => ProductRefusal::from(self.item.fail(stop)).into(),
             TimedStop::PredicateAllocation {
                 requested,
                 location,
@@ -3279,8 +3540,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             .guarded_expansion_with_budget(
                 model,
                 IdentityLimits::default(),
-                &mut *admission,
-                self.cancel,
+                &mut self.item.ctx_mut(),
             )
             .map_err(|error| admission_error(admission.refusal(error)))?
             .map_err(|stop| self.source_timed_refusal(stop))?;
@@ -3319,7 +3579,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     .poll()
                     .map_err(|_| admission_denied(&mut *admission))?;
                 if step.transition() == old.transition()
-                    && (step.parts() != old.parts()
+                    && (!same_parts(step.parts(), old.parts())
                         || step.resets() != old.resets()
                         || step.carries() != old.carries())
                 {
@@ -3334,8 +3594,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 .state_key_bytes_with_budget(
                     step.post(),
                     IdentityLimits::default(),
-                    &mut *admission,
-                    self.cancel,
+                    &self.item.ctx(),
                 )
                 .map_err(|error| admission_error(admission.refusal(error)))?;
             let mut present = false;
@@ -3359,8 +3618,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                             .state_key_bytes_with_budget(
                                 post,
                                 IdentityLimits::default(),
-                                &mut *admission,
-                                self.cancel,
+                                &self.item.ctx(),
                             )
                             .map_err(|error| admission_error(admission.refusal(error)))?;
                         present |= same_source_bytes(&expected, &actual, &mut *admission)?;
@@ -3420,150 +3678,109 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         Ok(values)
     }
 
+    /// A key operation's error as the build's halt: the caller admission's
+    /// reading of it, which keeps a stop's record, or without one the item's.
+    fn key_halt(&self, error: ModelKeyError) -> Halt {
+        match &self.caller_admission {
+            Some(admission) => admission_error(admission.borrow_mut().refusal(error)),
+            None => plain_key_refusal(self.item, error).into(),
+        }
+    }
+
     #[implements("FR-204-AC-45")]
     fn copy_model(&self, model: &ModelSimState) -> Step<ModelSimState> {
-        match &self.caller_admission {
-            Some(admission) => {
-                let mut admission = admission.borrow_mut();
-                self.system
-                    .clone_state_with_budget(
-                        model,
-                        IdentityLimits::default(),
-                        &mut *admission,
-                        self.cancel,
-                    )
-                    .map_err(|error| admission_error(admission.refusal(error)))
-            }
-            None => Ok(model.clone()),
-        }
+        self.system
+            .clone_state_with_budget(model, IdentityLimits::default(), &self.item.ctx())
+            .map_err(|error| self.key_halt(error))
     }
 
+    /// A copy of a scheduled identity under the item's bounds.
     #[implements("FR-204-AC-45")]
-    fn copy_schedule(&self, scheduled: &ScheduledIdentity) -> Step<ScheduledIdentity> {
-        match &self.caller_admission {
-            Some(admission) => {
-                let mut admission = admission.borrow_mut();
-                self.system
-                    .clone_scheduled_identity_with_budget(
-                        scheduled,
-                        IdentityLimits::default(),
-                        &mut *admission,
-                        self.cancel,
-                    )
-                    .map_err(|error| admission_error(admission.refusal(error)))
-            }
-            None => Ok(scheduled.clone()),
-        }
+    fn plain_schedule(&self, scheduled: &ScheduledIdentity) -> Step<ScheduledIdentity> {
+        self.system
+            .clone_scheduled_identity_with_budget(
+                scheduled,
+                IdentityLimits::default(),
+                &self.item.ctx(),
+            )
+            .map_err(|error| self.key_halt(error))
     }
 
+    /// A model identity as one shared, leased allocation.
     #[implements("FR-204-AC-45")]
-    fn copy_values(&self, values: &[Value]) -> Step<Vec<Value>> {
-        let Some(caller) = self.caller_admission.as_ref() else {
-            return Ok(values.to_vec());
-        };
+    fn copy_schedule(&self, scheduled: &ScheduledIdentity) -> Step<Sid> {
+        let copy = self.plain_schedule(scheduled)?;
+        Ok(self.item.boxed(copy)?)
+    }
+
+    /// Model values as one shared, leased allocation, each value copied under
+    /// the item's bounds.
+    /// Model values copied under the item's bounds.
+    #[implements("FR-204-AC-45")]
+    fn plain_values(&self, values: &[Value]) -> Step<Vec<Value>> {
         let mut output = self.source_buffer(values.len())?;
         for value in values {
-            let mut admission = caller.borrow_mut();
             output.push(
-                self.system
-                    .clone_value_with_budget(
-                        value,
-                        IdentityLimits::default(),
-                        &mut *admission,
-                        self.cancel,
-                    )
-                    .map_err(|error| admission_error(admission.refusal(error)))?,
+                self.item
+                    .kernel(value.checked_copy(self.item.bounds(), self.item.storage()))?,
             );
         }
         Ok(output)
     }
 
+    /// Model values as one shared, leased allocation.
     #[implements("FR-204-AC-45")]
-    fn copy_rewards(&self, rewards: &[(Identifier, Value)]) -> Step<Vec<(Identifier, Value)>> {
-        let Some(caller) = self.caller_admission.as_ref() else {
-            return Ok(rewards.to_vec());
-        };
+    fn copy_values(&self, values: &[Value]) -> Step<Values> {
+        Ok(self.item.boxed(self.plain_values(values)?)?)
+    }
+
+    /// Rewards copied under the item's bounds.
+    #[implements("FR-204-AC-45")]
+    fn plain_rewards(&self, rewards: &[(Identifier, Value)]) -> Step<Vec<(Identifier, Value)>> {
         let mut output = self.source_buffer(rewards.len())?;
         for (name, value) in rewards {
-            let mut admission = caller.borrow_mut();
-            admission
-                .poll()
-                .map_err(|_| admission_denied(&mut *admission))?;
-            admission
-                .reserve_storage(u64::try_from(name.as_str().len()).unwrap_or(u64::MAX))
-                .map_err(|_| admission_denied(&mut *admission))?;
-            let value = self
-                .system
-                .clone_value_with_budget(
-                    value,
-                    IdentityLimits::default(),
-                    &mut *admission,
-                    self.cancel,
-                )
-                .map_err(|error| admission_error(admission.refusal(error)))?;
-            output.push((name.clone(), value));
+            if self.caller_admission.is_some() {
+                self.reserve_working_bytes(u64::try_from(name.as_str().len()).unwrap_or(u64::MAX))?;
+            }
+            output.push((
+                name.clone(),
+                self.item
+                    .kernel(value.checked_copy(self.item.bounds(), self.item.storage()))?,
+            ));
         }
         Ok(output)
     }
 
+    /// Rewards as one shared, leased allocation.
     #[implements("FR-204-AC-45")]
-    fn copy_rational(&self, value: &Rational) -> Step<Q> {
-        match &self.caller_admission {
-            Some(admission) => {
-                let mut admission = admission.borrow_mut();
-                self.system
-                    .clone_rational_with_budget(
-                        value,
-                        IdentityLimits::default(),
-                        &mut *admission,
-                        self.cancel,
-                    )
-                    .map_err(|error| admission_error(admission.refusal(error)))
-            }
-            None => Ok(value.clone()),
-        }
+    fn copy_rewards(&self, rewards: &[(Identifier, Value)]) -> Step<Rewards> {
+        Ok(self.item.boxed(self.plain_rewards(rewards)?)?)
     }
 
-    /// The original scalar evaluator owns operand/intermediate/result
-    /// admission. Its bounds and storage are the item's.
+    /// Every reward at zero, as one shared, leased allocation.
     #[implements("FR-204-AC-45")]
-    fn source_arithmetic(
-        &self,
-        operation: filament_exact::RationalArithmetic<'_>,
-    ) -> Step<Q> {
-        use filament_exact::RationalArithmetic;
-        let Some(admission) = &self.caller_admission else {
-            return match operation {
-                RationalArithmetic::Add(left, right) => Ok(left.add(right)),
-                RationalArithmetic::Multiply(left, right) => Ok(left.mul(right)),
-                RationalArithmetic::Divide(left, right) => left
-                    .div(right)
-                    .ok_or_else(|| fault("source-probability-arithmetic-is-defined").into()),
-                RationalArithmetic::Subtract(_, _) | RationalArithmetic::Negate(_) => {
-                    Err(fault("source-edge-arithmetic-is-add-or-multiply").into())
-                }
-            };
-        };
-        let mut admission = admission.borrow_mut();
-        admission
-            .poll()
-            .map_err(|_| admission_denied(&mut *admission))?;
-        let item = admission.item();
-        match filament_exact::evaluate_rational_arithmetic(
-            operation,
-            None,
-            item.bounds(),
-            item.storage(),
-        ) {
-            filament_exact::Outcome::Completed(value) => Ok(value),
-            filament_exact::Outcome::Stopped(stop) => Err(self.kernel_stop(stop)),
-        }
+    fn zero_rewards(&self) -> Step<Rewards> {
+        let zeros = self
+            .item
+            .kernel(self.system.zero_rewards(&self.item.ctx()))?;
+        Ok(self.item.boxed(zeros)?)
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn copy_rational(&self, value: &Rational) -> Step<Q> {
+        Ok(self.item.copy(value)?)
+    }
+
+    /// One exact rational operation under the item's bounds and storage.
+    #[implements("FR-204-AC-45")]
+    fn source_arithmetic(&self, operation: filament_exact::RationalArithmetic<'_>) -> Step<Q> {
+        Ok(self.item.rational(operation)?)
     }
 
     /// A kernel stop as the build's halt. A semantic refusal or a physical
     /// failure is no stop, so the arithmetic that raised it was not defined.
     fn kernel_stop(&self, stop: filament_exact::Stop) -> Halt {
-        self.item.exec().stop_record(stop).map_or_else(
+        self.item.stop_record(stop).map_or_else(
             |_| Halt::Refusal(fault("source-probability-arithmetic-is-defined")),
             stop_halt,
         )
@@ -3579,17 +3796,9 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 .as_ref()
                 .map(|choice| self.copy_source_action(choice))
                 .transpose()?,
-            action: trace
-                .action
-                .as_ref()
-                .map(|action| self.copy_schedule(action))
-                .transpose()?,
-            draw: trace
-                .draw
-                .as_ref()
-                .map(|draw| self.copy_values(draw))
-                .transpose()?,
-            probability: self.copy_rational(&trace.probability)?,
+            action: trace.action.clone(),
+            draw: trace.draw.clone(),
+            probability: trace.probability.clone(),
             elapsed_ticks: trace.elapsed_ticks,
             chain: self.copy_source_hops(&trace.chain)?,
         })
@@ -3606,9 +3815,9 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     .as_ref()
                     .map(|choice| self.copy_source_action(choice))
                     .transpose()?,
-                action: self.copy_schedule(&hop.action)?,
-                draw: self.copy_values(&hop.draw)?,
-                probability: self.copy_rational(&hop.probability)?,
+                action: hop.action.clone(),
+                draw: hop.draw.clone(),
+                probability: hop.probability.clone(),
                 elapsed_ticks: hop.elapsed_ticks,
                 reached: self.copy_state(&hop.reached)?,
                 target: hop
@@ -3631,11 +3840,11 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
     #[implements("FR-196-AC-13", "FR-204-AC-45")]
     fn copy_source_schedules(
         &self,
-        identities: &[ScheduledIdentity],
-    ) -> Step<Vec<ScheduledIdentity>> {
+        identities: &[Sid],
+    ) -> Step<Vec<Sid>> {
         let mut copied = self.source_buffer(identities.len())?;
         for identity in identities {
-            copied.push(self.copy_schedule(identity)?);
+            copied.push(identity.clone());
         }
         Ok(copied)
     }
@@ -3656,7 +3865,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         use super::{Accumulator, Amount};
         let amount = |amount: &Amount| -> Step<Amount> {
             Ok(match amount {
-                Amount::Exact(value) => Amount::Exact(self.copy_rational(value)?),
+                Amount::Exact(value) => Amount::Exact(value.clone()),
                 Amount::AboveBound => Amount::AboveBound,
                 Amount::Censored => Amount::Censored,
             })
@@ -3691,8 +3900,8 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                         true_sum,
                         total_sum,
                     } => Accumulator::WeightedFraction {
-                        true_sum: self.copy_rational(true_sum)?,
-                        total_sum: self.copy_rational(total_sum)?,
+                        true_sum: true_sum.clone(),
+                        total_sum: total_sum.clone(),
                     },
                 })
             })
@@ -3716,8 +3925,8 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 .as_ref()
                 .map(|pending| -> Step<Pending> {
                     Ok(Pending {
-                        identity: self.copy_schedule(&pending.identity)?,
-                        random: self.copy_values(&pending.random)?,
+                        identity: pending.identity.clone(),
+                        random: pending.random.clone(),
                         identity_bytes: self.copy_source_bytes(&pending.identity_bytes)?,
                     })
                 })
@@ -3753,11 +3962,22 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
 
     #[implements("FR-204-AC-45")]
     #[implements("FR-196-AC-13", "FR-204-AC-45")]
+    /// One free-delay row copied under the item's bounds.
+    fn copy_free_row(&self, row: &FreeDelayRow) -> Step<FreeDelayRow> {
+        let mut given = self.source_buffer(row.given.len())?;
+        for (identity, delay) in &row.given {
+            given.push((self.plain_schedule(identity)?, *delay));
+        }
+        let mut free = self.source_buffer(row.free.len())?;
+        for (identity, delay) in &row.free {
+            free.push((self.plain_schedule(identity)?, *delay));
+        }
+        Ok(FreeDelayRow { given, free })
+    }
+
     fn copy_source_action(&self, action: &ProductAction) -> Step<ProductAction> {
         match action {
-            ProductAction::Identity(identity) => {
-                Ok(ProductAction::Identity(self.copy_schedule(identity)?))
-            }
+            ProductAction::Identity(identity) => Ok(ProductAction::Identity(identity.clone())),
             ProductAction::PostState(key) => {
                 self.admit_source_buffer::<ProbKey>(1)?;
                 Ok(ProductAction::PostState(Box::new(
@@ -3773,24 +3993,16 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             ProductAction::Reset => Ok(ProductAction::Reset),
             ProductAction::WorkloadResolve { identity, delay } => {
                 Ok(ProductAction::WorkloadResolve {
-                    identity: self.copy_schedule(identity)?,
+                    identity: identity.clone(),
                     delay: *delay,
                 })
             }
             ProductAction::FreeDelays(rows) => {
                 let mut copied = self.source_buffer(rows.len())?;
-                for row in rows {
-                    let mut given = self.source_buffer(row.given.len())?;
-                    for (identity, delay) in &row.given {
-                        given.push((self.copy_schedule(identity)?, *delay));
-                    }
-                    let mut free = self.source_buffer(row.free.len())?;
-                    for (identity, delay) in &row.free {
-                        free.push((self.copy_schedule(identity)?, *delay));
-                    }
-                    copied.push(FreeDelayRow { given, free });
+                for row in rows.iter() {
+                    copied.push(self.copy_free_row(row)?);
                 }
-                Ok(ProductAction::FreeDelays(copied))
+                Ok(ProductAction::FreeDelays(self.item.boxed(copied)?))
             }
         }
     }
@@ -3809,8 +4021,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                         left,
                         &[],
                         IdentityLimits::default(),
-                        &mut *admission,
-                        self.cancel,
+                        &self.item.ctx(),
                     )
                     .map_err(|error| admission_error(admission.refusal(error)))?;
                 let right = self
@@ -3819,8 +4030,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                         right,
                         &[],
                         IdentityLimits::default(),
-                        &mut *admission,
-                        self.cancel,
+                        &self.item.ctx(),
                     )
                     .map_err(|error| admission_error(admission.refusal(error)))?;
                 same_source_bytes(&left, &right, &mut *admission)
@@ -3853,9 +4063,8 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         }
     }
 
-    /// Admit each ordinary clock comparison before its existing concrete
-    /// `holds` call. The constraint interpretation and short-circuit order
-    /// remain owned by PlaceConstraint.
+    /// Whether every ordinary clock comparison holds, each decided under the
+    /// item's bounds in the constraint's own short-circuit order.
     #[implements("FR-204-AC-45")]
     fn constraints_hold(
         &self,
@@ -3863,52 +4072,12 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         clocks: &ClockValuation,
     ) -> Step<bool> {
         for constraint in constraints {
-            if let Some(admission) = &self.caller_admission {
-                let mut admission = admission.borrow_mut();
-                admission
-                    .visit()
-                    .map_err(|_| admission_denied(&mut *admission))?;
-                let Some(value) = clocks.get(constraint.place()) else {
-                    return Ok(false);
-                };
-                let bound = constraint.bound();
-                for integer in [
-                    value.numerator(),
-                    value.denominator(),
-                    bound.numerator(),
-                    bound.denominator(),
-                ] {
-                    admission
-                        .integer(integer)
-                        .map_err(|_| admission_denied(&mut *admission))?;
-                    admission
-                        .poll()
-                        .map_err(|_| admission_denied(&mut *admission))?;
-                }
-                if constraint.op() != filament_checked::model::task::ClockOp::Equal {
-                    let left = i128::from(value.numerator().magnitude_bits())
-                        + i128::from(bound.denominator().magnitude_bits());
-                    let right = i128::from(bound.numerator().magnitude_bits())
-                        + i128::from(value.denominator().magnitude_bits());
-                    let bits = left.max(right);
-                    let integer_bits = admission.item().bounds().limits().integer_bits;
-                    let needed = u64::try_from(bits).unwrap_or(u64::MAX);
-                    if needed > integer_bits {
-                        return Err(self.kernel_stop(filament_exact::Stop::ValueLimit {
-                            limit: filament_exact::LimitKind::IntegerBits,
-                            bound: integer_bits,
-                            needed: filament_exact::Needed::Exact(needed),
-                        }));
-                    }
-                    // Rational::cmp constructs two Integer::mul outputs. The
-                    // integer owner rounds each output to an even u32 count.
-                    let limbs = u64::try_from(bits).unwrap_or(u64::MAX).div_ceil(64);
-                    admission
-                        .reserve_storage(limbs.saturating_mul(16))
-                        .map_err(|_| admission_denied(&mut *admission))?;
-                }
-            }
-            if !constraint.holds(clocks) {
+            let holds = self.item.kernel(constraint.holds(
+                clocks,
+                self.item.bounds(),
+                self.item.storage(),
+            ))?;
+            if !holds {
                 return Ok(false);
             }
         }
@@ -3936,7 +4105,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             .transpose()?;
         let mut tied = self.source_buffer(state.tied.len())?;
         for identity in &state.tied {
-            tied.push(self.copy_schedule(identity)?);
+            tied.push(identity.clone());
         }
         Ok(DState {
             model: self.copy_model(&state.model)?,
@@ -3991,18 +4160,16 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
 
     #[implements("FR-204-AC-45")]
     fn valuation(&self, clocks: &[u64]) -> Step<ClockValuation> {
+        // u64 inputs use Integer's inline representation. A caller admission
+        // admits both operands before the kernel reduces each fraction.
+        let denominator = Integer::from(self.scale);
         if let Some(admission) = &self.caller_admission {
-            // u64 inputs use Integer's inline representation. Admit both
-            // operands before Rational::new's native gcd/division; no eager
-            // BigInt or per-clock cached denominator is constructed.
-            let denominator = Integer::from(self.scale);
             {
                 let mut admission = admission.borrow_mut();
                 admission
                     .integer(&denominator)
                     .map_err(|_| admission_denied(&mut *admission))?;
             }
-            let mut values = self.source_buffer(clocks.len())?;
             for value in clocks {
                 let numerator = Integer::from(*value);
                 let mut admission = admission.borrow_mut();
@@ -4012,30 +4179,30 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 admission
                     .poll()
                     .map_err(|_| admission_denied(&mut *admission))?;
-                values.push(
-                    Rational::new(numerator, denominator.clone())
-                        .map_err(|_| fault("scale-is-positive"))?,
-                );
             }
-            return Ok(ClockValuation::new(values));
         }
-        let denominator = Integer::from_big(BigInt::from(self.scale));
-        let values = clocks
-            .iter()
-            .map(|value| {
-                Rational::new(Integer::from_big(BigInt::from(*value)), denominator.clone())
-                    .map_err(|_| fault("scale-is-positive").into())
-            })
-            .collect::<Step<Vec<_>>>()?;
-        Ok(ClockValuation::new(values))
+        ClockValuation::from_fn(
+            clocks.len(),
+            self.item.bounds(),
+            self.item.storage(),
+            |place| {
+                Rational::from_parts(
+                    &Integer::from(clocks[place]),
+                    &denominator,
+                    self.item.bounds(),
+                    self.item.storage(),
+                )
+            },
+        )
+        .map_err(|stop| self.kernel_stop(stop))
     }
 
     #[implements("FR-204-AC-45")]
     fn digital(&self, valuation: &ClockValuation) -> Step<Vec<u64>> {
-        if let Some(admission) = &self.caller_admission {
-            let count = valuation.values().len().min(self.caps.len());
-            let mut clocks = self.source_buffer(count)?;
-            for (value, cap) in valuation.values().iter().zip(&self.caps) {
+        let count = valuation.values().len().min(self.caps.len());
+        let mut clocks = self.source_buffer(count)?;
+        for (value, cap) in valuation.values().iter().zip(&self.caps) {
+            if let Some(admission) = &self.caller_admission {
                 let mut admission = admission.borrow_mut();
                 admission
                     .integer(value.numerator())
@@ -4044,43 +4211,22 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 admission
                     .poll()
                     .map_err(|_| admission_denied(&mut *admission))?;
-                // For reduced n/d and an exact nonnegative u64 result of
-                // n*scale/d, d divides scale and n and d both fit u64.
-                // The u128 product is exact and needs no BigInt buffer.
-                if value.numerator().magnitude_bits() > 64
-                    || value.denominator().magnitude_bits() > 64
-                {
-                    return Err(fault("clock-on-grid").into());
-                }
-                let units = value
-                    .numerator()
-                    .to_u64()
-                    .zip(value.denominator().to_u64())
-                    .and_then(|(numerator, denominator)| {
-                        let scaled = u128::from(numerator) * u128::from(self.scale);
-                        let denominator = u128::from(denominator);
-                        (denominator != 0 && scaled % denominator == 0)
-                            .then(|| u64::try_from(scaled / denominator).ok())
-                            .flatten()
-                    })
-                    .ok_or_else(|| fault("clock-on-grid"))?;
-                clocks.push(units.min(*cap));
             }
-            return Ok(clocks);
+            let units = units(self.item, value, self.scale)?.ok_or_else(|| fault("clock-on-grid"))?;
+            clocks.push(units.min(*cap));
         }
-        valuation
-            .values()
-            .iter()
-            .zip(&self.caps)
-            .map(|(value, cap)| {
-                let units = units(value, self.scale).ok_or_else(|| fault("clock-on-grid"))?;
-                Ok(units.min(*cap))
-            })
-            .collect()
+        Ok(clocks)
+    }
+
+    /// `ticks` grid ticks as an elapsed time in the model's unit.
+    fn elapsed_q(&self, ticks: u64) -> Step<Q> {
+        Ok(self
+            .item
+            .ratio(&Integer::from(ticks), &Integer::from(self.scale))?)
     }
 
     fn bound_units(&self, bound: &Rational) -> Step<u64> {
-        units(bound, self.scale).ok_or_else(|| fault("constant-scales").into())
+        Ok(units(self.item, bound, self.scale)?.ok_or_else(|| fault("constant-scales"))?)
     }
 
     /// Whether a predicate the claim reads compares a clock, so that a later
@@ -4280,8 +4426,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     .actions_with_budget_and_findings(
                         model,
                         IdentityLimits::default(),
-                        &mut *admission,
-                        self.cancel,
+                        &mut self.item.ctx_mut(),
                     )
                     .map_err(|error| admission_error(admission.expansion_refusal(error)))?;
                 self.source_findings(&findings)?;
@@ -4289,7 +4434,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             }
             None => self
                 .system
-                .actions(model)
+                .actions(model, &mut self.item.ctx_mut())
                 .map_err(ProductRefusal::Expansion)?
                 .map_err(|undecided| {
                     Halt::from(ProductRefusal::UndecidedSuccessor(Box::new(undecided)))
@@ -4299,7 +4444,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         let steps = if self.caller_admission.is_some() {
             self.admitted_source_steps(model)?
         } else {
-            self.timed.guarded_steps(model).map_err(|stop| match stop {
+            self.timed.guarded_steps(model, &mut self.item.ctx_mut()).map_err(|stop| match stop {
                 // An undefined or refused guard leaves the successor relation
                 // unknown (ADR-018 UE-6 / V-6).
                 TimedStop::Undefined(_) => {
@@ -4335,14 +4480,16 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                         model,
                         &steps,
                         IdentityLimits::default(),
-                        &mut *admission,
-                        self.cancel,
+                        &mut self.item.ctx_mut(),
                     )
                     .map_err(|error| admission_error(admission.refusal(error)))?;
                 drop(admission);
                 result.map_err(|stop| self.source_timed_refusal(stop))?
             }
-            None => self.timed.is_urgent(model).map_err(timed_refusal)?,
+            None => self
+                .timed
+                .is_urgent(model, &mut self.item.ctx_mut())
+                .map_err(timed_refusal)?,
         };
         if self.caller_admission.is_some() {
             self.reserve_working_bytes(
@@ -4377,14 +4524,16 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     .invariants_with_budget(
                         model,
                         IdentityLimits::default(),
-                        &mut *admission,
-                        self.cancel,
+                        &mut self.item.ctx_mut(),
                     )
                     .map_err(|error| admission_error(admission.refusal(error)))?;
                 drop(admission);
                 result.map_err(|stop| self.source_timed_refusal(stop))
             }
-            None => self.timed.invariants(model).map_err(timed_refusal),
+            None => self
+                .timed
+                .invariants(model, &mut self.item.ctx_mut())
+                .map_err(timed_refusal),
         }
     }
 
@@ -4504,7 +4653,11 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     for (_, value) in step.resets() {
                         self.admit_source_rational_copy(value)?;
                     }
-                    let reset = step.reset(&valuation);
+                    let reset = self.item.kernel(step.reset(
+                        &valuation,
+                        self.item.bounds(),
+                        self.item.storage(),
+                    ))?;
                     let invariants = self.invariants(post)?;
                     if !self.constraints_hold(&invariants, &reset)? {
                         continue;
@@ -4580,15 +4733,16 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             .state_key(
                 model,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &self.item.ctx(),
             )
             .map_err(|_| fault("state-key-encodes"))?;
         Err(crate::exact_probabilistic::not_markov::not_markov(
             self.system,
             Box::new(NotMarkov {
                 state,
-                transition: self.copy_schedule(identity)?,
+                transition: self.plain_schedule(identity)?,
                 drawn_transition: draw.transition.clone(),
-                random: draw.random.clone(),
+                random: self.plain_values(&draw.random)?,
                 post_states: u64::try_from(draw.posts.len())
                     .expect("supported targets have at most 64-bit usize"),
                 post_state_examples: if draw.posts.is_empty() {
@@ -4597,7 +4751,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     self.not_markov_post_keys(&draw.posts)?
                 },
             }),
-            self.cancel,
+            self.item,
         )
         .into())
     }
@@ -4623,7 +4777,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
     /// FR-920's `pending` member of a tie decision state,
     /// `["tied",remaining]`: each identity of `tied` as FR-196's `schedule`,
     /// in FR-187's canonical order; `None` for any other state.
-    fn tied_pending(&self, tied: &[ScheduledIdentity]) -> Step<Option<JsonValue>> {
+    fn tied_pending(&self, tied: &[Sid]) -> Step<Option<JsonValue>> {
         if tied.is_empty() {
             return Ok(None);
         }
@@ -4631,7 +4785,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         for identity in tied {
             let schedule = self
                 .system
-                .schedule_value(identity)
+                .schedule_value(identity, &self.item.ctx())
                 .map_err(|_| fault("tied-schedule-encodes"))?;
             ordered.push((self.schedule_key(identity)?, schedule));
         }
@@ -4738,34 +4892,35 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         } else {
             None
         };
-        let arguments: Vec<Value> = each
-            .map(|instance| vec![Value::Reference(instance.clone())])
-            .unwrap_or_default();
+        let arguments = || -> Vec<Value> {
+            each.map(|instance| vec![Value::Reference(instance.clone())])
+                .unwrap_or_default()
+        };
         let predicates = self
             .form
             .reads()
             .iter()
-            .map(|(_, predicate)| (*predicate, over, arguments.clone()))
+            .map(|(_, predicate)| (*predicate, over, arguments()))
             .collect::<Vec<_>>();
         let readings = match self.readings.get(&(binding, model.clone())) {
-            Some(readings) => readings.clone(),
+            Some(readings) => Rc::clone(readings),
             None => {
                 let readings = if matches!(self.form, Form::MeanTime { .. })
                     || predicates
                         .iter()
                         .any(|(predicate, _, _)| predicate.clock_parts().is_some())
                 {
-                    self.timed.claim_readings_bound_with_cancel(
+                    self.timed.claim_readings_bound(
                         &fsl_eval::simulation::model::TimedState::new(
                             state.clone(),
                             valuation.clone(),
                         ),
                         &predicates,
-                        self.cancel,
+                        &mut self.item.ctx_mut(),
                     )
                 } else {
                     self.system
-                        .state_predicates_bound_with_cancel(state, &predicates, self.cancel)
+                        .state_predicates_bound(state, &predicates, &mut self.item.ctx_mut())
                         .map(|readings| {
                             readings
                                 .into_iter()
@@ -4774,13 +4929,18 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                         })
                 }
                 .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop)))?;
-                self.readings.insert((binding, model), readings.clone());
+                let readings = Rc::new(readings);
+                self.readings
+                    .insert((binding, model), Rc::clone(&readings));
                 readings
             }
         };
         let mut truths = Vec::with_capacity(readings.len());
-        for ((read, _), reading) in self.form.reads().iter().zip(readings) {
-            match reading.at(&valuation) {
+        for ((read, _), reading) in self.form.reads().iter().zip(readings.iter()) {
+            match self
+                .item
+                .kernel(reading.at(&valuation, &self.item.ctx()))?
+            {
                 PredicateReading::True => truths.push(true),
                 PredicateReading::False => truths.push(false),
                 PredicateReading::Undefined { cause, .. } => {
@@ -4850,10 +5010,10 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         };
         let readings = self
             .system
-            .state_predicates_bound_with_cancel(
+            .state_predicates_bound(
                 state,
                 &[(guard, over, vec![Value::Reference(instance.clone())])],
-                self.cancel,
+                &mut self.item.ctx_mut(),
             )
             .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop)))?;
         match readings.as_slice() {
@@ -4929,13 +5089,14 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 }
                 let horizon = window
                     .horizon
-                    .units(self.scale)
+                    .units(self.item, self.scale)?
                     .ok_or_else(|| fault("window-horizon-scales"))?;
                 let state_window = window.measure.start(
                     horizon,
                     window.horizon.positions(),
                     window.reading(truths),
-                );
+                    self.item,
+                )?;
                 state.deadline = Some(0);
                 let monitor =
                     window_monitor(&state_window.control, window.remaining(state_window.clock));
@@ -5040,12 +5201,14 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             let truths = &letters[activation];
             let horizon = window
                 .horizon
-                .units(self.scale)
+                .units(self.item, self.scale)?
                 .ok_or_else(|| fault("window-horizon-scales"))?;
-            let mut state =
-                window
-                    .measure
-                    .start(horizon, window.horizon.positions(), window.reading(truths));
+            let mut state = window.measure.start(
+                horizon,
+                window.horizon.positions(),
+                window.reading(truths),
+                self.item,
+            )?;
             let weights = weights.unwrap_or(&[]);
             if letters.len() != weights.len() {
                 return Err(fault("each-window-step-has-its-reward").into());
@@ -5055,9 +5218,12 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 .zip(weights)
                 .skip(activation.saturating_add(1))
             {
-                window
-                    .measure
-                    .step(&mut state, weight, window.reading(truths));
+                window.measure.step(
+                    &mut state,
+                    weight,
+                    window.reading(truths),
+                    self.item,
+                    )?;
             }
             reached.deadline = Some(state.clock);
             let monitor = window_monitor(&state.control, window.remaining(state.clock));
@@ -5067,7 +5233,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         let mut state = WindowState {
             horizon: window
                 .horizon
-                .units(self.scale)
+                .units(self.item, self.scale)?
                 .ok_or_else(|| fault("window-horizon-scales"))?,
             clock: source.deadline.unwrap_or(0),
             positions: window.horizon.positions(),
@@ -5087,16 +5253,22 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 return Err(fault("each-window-step-has-its-reward").into());
             }
             for (truths, weight) in steps.iter().zip(weights) {
-                window
-                    .measure
-                    .step(&mut state, weight, window.reading(truths));
+                window.measure.step(
+                    &mut state,
+                    weight,
+                    window.reading(truths),
+                    self.item,
+                    )?;
             }
         } else {
-            let no_reward = zero();
+            let no_reward = self.item.zero()?;
             for truths in steps {
-                window
-                    .measure
-                    .step(&mut state, &no_reward, window.reading(truths));
+                window.measure.step(
+                    &mut state,
+                    &no_reward,
+                    window.reading(truths),
+                    self.item,
+                )?;
             }
         }
         if reached.tail == Tail::IdleDelayed && source.tail == Tail::Running {
@@ -5135,12 +5307,14 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     self.timed
                         .initial_with_budget(
                             IdentityLimits::default(),
-                            &mut *admission,
-                            self.cancel,
+                            &self.item.ctx(),
                         )
                         .map_err(|error| admission_error(admission.expansion_refusal(error)))?
                 }
-                None => self.timed.initial().map_err(ProductRefusal::Expansion)?,
+                None => self
+                    .timed
+                    .initial(&self.item.ctx())
+                    .map_err(ProductRefusal::Expansion)?,
             },
         };
         for (position, initial) in initial_states.into_iter().enumerate() {
@@ -5448,7 +5622,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             Some(key) => key,
             None => self.copy_source_key(&key)?,
         };
-        let mut probability = one();
+        let mut probability = self.item.one()?;
         for step in &steps {
             probability = self.source_arithmetic(filament_exact::RationalArithmetic::Multiply(
                 &probability,
@@ -5501,11 +5675,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     .map(|draw| self.copy_values(draw))
                     .transpose()?,
                 probability: self.copy_rational(&step.probability)?,
-                elapsed: Rational::new(
-                    Integer::from(step.elapsed_ticks),
-                    Integer::from(self.scale),
-                )
-                .expect("the digital time scale is positive"),
+                elapsed: self.elapsed_q(step.elapsed_ticks)?,
                 target: self.copy_boxed_source_key(final_target)?,
                 resolved: None,
             }]);
@@ -5524,11 +5694,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     action: Some(self.copy_schedule(&hop.action)?),
                     draw: Some(self.copy_values(&hop.draw)?),
                     probability: self.copy_rational(&hop.probability)?,
-                    elapsed: Rational::new(
-                        Integer::from(hop.elapsed_ticks),
-                        Integer::from(self.scale),
-                    )
-                    .expect("the digital time scale is positive"),
+                    elapsed: self.elapsed_q(hop.elapsed_ticks)?,
                     target: self
                         .copy_boxed_source_key(hop.target.as_ref().unwrap_or(final_target))?,
                     resolved: None,
@@ -5550,7 +5716,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         mut reached: DState,
         source: Option<MonitorState>,
         elapsed: u64,
-        weight: Option<&Rational>,
+        weight: Option<&Q>,
     ) -> Step<Result<Target, (DState, ProbKey, Hit)>> {
         let binding = self.binding_of(at)?;
         reached.activation = previous.activation;
@@ -5713,11 +5879,11 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     Err((state, key, hit)) => {
                         taken.chain[hop_index].reached = state;
                         taken.chain[hop_index].target = Some(self.copy_source_key(&key)?);
-                        taken.probability = taken
-                            .chain
-                            .iter()
-                            .take(hop_index + 1)
-                            .fold(one(), |mass, hop| mass.mul(&hop.probability));
+                        let mut mass = self.item.one()?;
+                        for hop in taken.chain.iter().take(hop_index + 1) {
+                            mass = self.item.mul(&mass, &hop.probability)?;
+                        }
+                        taken.probability = mass;
                         taken.chain.truncate(hop_index + 1);
                         return Err(self.undefined(
                             Some(at),
@@ -5868,23 +6034,27 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 self.reserve_working_bytes(reserved)?;
             }
             let zero_delay = edge.zero_delay;
-            let elapsed = if self.caller_admission.is_some() {
-                self.valuation(&[edge.elapsed_ticks])?.values()[0].clone()
-            } else {
-                Rational::new(Integer::from(edge.elapsed_ticks), Integer::from(self.scale))
-                    .map_err(|_| fault("elapsed-reward-scale-is-positive"))?
-            };
-            let mut rewards = edge.rewards;
-            if matches!(self.form, Form::MeanTime { .. }) {
-                let name = Identifier::new(ELAPSED_REWARD)
-                    .map_err(|_| fault("elapsed-reward-identifier-is-valid"))?;
-                let magnitude =
-                    Rational::new(Integer::from(edge.elapsed_ticks), Integer::from(self.scale))
-                        .map_err(|_| fault("elapsed-reward-scale-is-positive"))?;
+            let elapsed = self.elapsed_q(edge.elapsed_ticks)?;
+            let rewards = if matches!(self.form, Form::MeanTime { .. }) {
+                let name = self.item.kernel(Identifier::construct(
+                    ELAPSED_REWARD.to_owned(),
+                    self.item.bounds(),
+                    self.item.storage(),
+                ))?;
+                let magnitude = self.item.kernel(Rational::from_parts(
+                    &Integer::from(edge.elapsed_ticks),
+                    &Integer::from(self.scale),
+                    self.item.bounds(),
+                    self.item.storage(),
+                ))?;
                 let unit =
-                    filament_exact::UnitId::declared(self.timed.source().unit_node().clone());
-                rewards.push((name, Value::Quantity(Quantity::new(magnitude, unit))));
-            }
+                    filament_exact::UnitId::Declared(self.timed.source().unit_node().clone());
+                let mut extended = self.plain_rewards(&edge.rewards)?;
+                extended.push((name, Value::Quantity(Quantity::new(magnitude, unit))));
+                self.item.boxed(extended)?
+            } else {
+                edge.rewards.clone()
+            };
             if ProductStateStore::state_count(&self.nodes) >= self.max_states
                 && self
                     .index
@@ -5980,8 +6150,8 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 action: None,
                 draw: None,
                 target,
-                probability: one(),
-                rewards: self.system.zero_rewards(),
+                probability: self.item.one()?,
+                rewards: self.zero_rewards()?,
                 elapsed_ticks: 0,
                 step: None,
                 zero_delay: true,
@@ -6088,7 +6258,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             choice: Some(self.copy_source_action(&choice)?),
             action: None,
             draw: None,
-            probability: one(),
+            probability: self.item.one()?,
             elapsed_ticks,
             chain: Vec::new(),
         };
@@ -6110,8 +6280,8 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             action: None,
             draw: None,
             target,
-            probability: one(),
-            rewards: self.system.zero_rewards(),
+            probability: self.item.one()?,
+            rewards: self.zero_rewards()?,
             elapsed_ticks,
             step: Some(taken),
             zero_delay: elapsed_ticks == 0,
@@ -6457,7 +6627,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             choice: Some(ProductAction::EnterIdleTail),
             action: None,
             draw: None,
-            probability: one(),
+            probability: self.item.one()?,
             elapsed_ticks: 0,
             chain: Vec::new(),
         };
@@ -6468,8 +6638,8 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             action: None,
             draw: None,
             target,
-            probability: one(),
-            rewards: self.system.zero_rewards(),
+            probability: self.item.one()?,
+            rewards: self.zero_rewards()?,
             elapsed_ticks: 0,
             step: Some(taken),
             zero_delay: true,
@@ -6752,7 +6922,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 choice: Some(ProductAction::IdleObserve),
                 action: None,
                 draw: None,
-                probability: one(),
+                probability: self.item.one()?,
                 elapsed_ticks: 0,
                 chain: Vec::new(),
             };
@@ -6765,8 +6935,8 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 action: None,
                 draw: None,
                 target,
-                probability: one(),
-                rewards: self.system.zero_rewards(),
+                probability: self.item.one()?,
+                rewards: self.zero_rewards()?,
                 elapsed_ticks: 0,
                 step: Some(taken),
                 zero_delay: false,
@@ -6823,7 +6993,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             else {
                 continue;
             };
-            let rest: Vec<ScheduledIdentity> = state
+            let rest: Vec<Sid> = state
                 .tied
                 .iter()
                 .filter(|other| *other != identity)
@@ -6865,7 +7035,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         {
             self.running_delays(at, state, local, planned)?;
             for action in enabled {
-                self.identity_edges(at, state, action, one(), planned)?;
+                self.identity_edges(at, state, action, self.item.one()?, planned)?;
             }
             return Ok(());
         }
@@ -6873,7 +7043,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         let windows = self.windows(&trajectory)?;
         let mut racers = Vec::new();
         for window in &windows {
-            let Some(support) = self.given(&window.identity.operation) else {
+            let Some(support) = self.given(&window.identity.operation)? else {
                 continue;
             };
             let support = support
@@ -6884,28 +7054,28 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 .into_iter()
                 .filter(|(delay, _)| window.contains(*delay, trajectory.states.len() as u64 - 1))
                 .collect::<Vec<_>>();
-            let total = inside
-                .iter()
-                .fold(zero(), |sum, (_, weight)| sum.add(weight));
+            let mut total = self.item.zero()?;
+            for (_, weight) in &inside {
+                total = self.item.add(&total, weight)?;
+            }
             if total.is_zero() {
                 continue;
             }
-            let conditioned = inside
-                .into_iter()
-                .map(|(delay, weight)| {
-                    let probability = weight
-                        .div(&total)
-                        .ok_or_else(|| fault("conditioned-weights-sum"))?;
-                    Ok((delay, probability))
-                })
-                .collect::<Step<Vec<_>>>()?;
+            let mut conditioned = Vec::with_capacity(inside.len());
+            for (delay, weight) in inside {
+                let probability = self
+                    .item
+                    .div(&weight, &total)?
+                    .ok_or_else(|| fault("conditioned-weights-sum"))?;
+                conditioned.push((delay, probability));
+            }
             racers.push((window.identity.clone(), conditioned));
         }
         if racers.is_empty() {
             self.running_delays(at, state, local, planned)?;
             for action in enabled {
-                if self.given(&action.identity.operation).is_none() {
-                    self.identity_edges(at, state, action, one(), planned)?;
+                if self.given_values(&action.identity.operation).is_none() {
+                    self.identity_edges(at, state, action, self.item.one()?, planned)?;
                 }
             }
             return Ok(());
@@ -6916,13 +7086,13 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             .ok_or_else(|| fault("a-race-has-a-racer"))?;
         for draw in Odometer::new(racers.iter().map(|(_, support)| support.len())) {
             self.poll()?;
-            let mut probability = one();
+            let mut probability = self.item.one()?;
             let mut delays = Vec::with_capacity(racers.len());
             for ((identity, support), index) in racers.iter().zip(&draw) {
                 let (delay, weight) = support
                     .get(*index)
                     .ok_or_else(|| fault("odometer-index-in-support"))?;
-                probability = probability.mul(weight);
+                probability = self.item.mul(&probability, weight)?;
                 delays.push((identity.clone(), *delay));
             }
             let least = delays
@@ -7015,7 +7185,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     draw: None,
                     target: terminal,
                     probability,
-                    rewards: self.system.zero_rewards(),
+                    rewards: self.zero_rewards()?,
                     elapsed_ticks: least,
                     step: Some(delayed),
                     zero_delay: least == 0,
@@ -7027,7 +7197,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             // scheduler a pick.
             if let [winner] = tied.as_slice() {
                 let winner = winner.clone();
-                let order_factors = [one()];
+                let order_factors = [self.item.one()?];
                 self.chain_edges(
                     DueSource::new(at, &start, &[]),
                     TieOrder {
@@ -7057,15 +7227,15 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 draw: None,
                 target,
                 probability,
-                rewards: self.system.zero_rewards(),
+                rewards: self.zero_rewards()?,
                 elapsed_ticks: least,
                 step: Some(delayed),
                 zero_delay: least == 0,
             });
         }
         for action in enabled {
-            if self.given(&action.identity.operation).is_none() {
-                self.identity_edges(at, state, action, one(), planned)?;
+            if self.given_values(&action.identity.operation).is_none() {
+                self.identity_edges(at, state, action, self.item.one()?, planned)?;
             }
         }
         Ok(())
@@ -7101,11 +7271,11 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         at: usize,
         state: &DState,
         action: &Enabled<'_>,
-        rest: &[ScheduledIdentity],
+        rest: &[Sid],
         planned: &mut Vec<Planned>,
     ) -> Step<()> {
         let choice = ProductAction::Identity(self.copy_schedule(&action.identity)?);
-        self.picked_edges_scaled(at, (state, action), one(), rest, (&choice, true), planned)
+        self.picked_edges_scaled(at, (state, action), self.item.one()?, rest, (&choice, true), planned)
     }
 
     /// The identities of `rest` still enabled at `state`, in order: a tie
@@ -7115,8 +7285,8 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
     fn still_enabled(
         &mut self,
         state: &DState,
-        rest: &[ScheduledIdentity],
-    ) -> Step<Vec<ScheduledIdentity>> {
+        rest: &[Sid],
+    ) -> Step<Vec<Sid>> {
         if rest.is_empty() {
             return self.source_buffer(0);
         }
@@ -7171,7 +7341,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
     #[implements("FR-204-AC-31")]
     fn window_weight(&self, rewards: &[(Identifier, Value)]) -> Step<Option<Q>> {
         match &self.form {
-            Form::Window(window) => window.step_reward(rewards).map(Some),
+            Form::Window(window) => window.step_reward(self.item, rewards).map(Some),
             _ => Ok(None),
         }
     }
@@ -7184,7 +7354,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         at: usize,
         (state, action): (&DState, &Enabled<'_>),
         share: Q,
-        rest: &[ScheduledIdentity],
+        rest: &[Sid],
         (choice, scheduler_owned): (&ProductAction, bool),
         planned: &mut Vec<Planned>,
     ) -> Step<()> {
@@ -7281,27 +7451,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             // intermediate state keyed by the draw (SCH-2). A pick inside a
             // tie has no such intermediate.
             if !rest.is_empty() {
-                let (_, source) = self
-                    .system
-                    .state_key(
-                        &state.model,
-                        filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    )
-                    .map_err(|_| fault("state-key-encodes"))?;
-                return Err(crate::exact_probabilistic::not_markov::not_markov(
-                    self.system,
-                    Box::new(NotMarkov {
-                        state: source,
-                        transition: self.copy_schedule(&action.identity)?,
-                        drawn_transition: draw.transition.clone(),
-                        random: self.copy_values(&draw.random)?,
-                        post_states: u64::try_from(draw.posts.len())
-                            .expect("supported targets have at most 64-bit usize"),
-                        post_state_examples: self.not_markov_post_keys(&draw.posts)?,
-                    }),
-                    self.cancel,
-                )
-                .into());
+                return self.refuse_enabled_draw_posts(&state.model, &action.identity, &draw);
             }
             let identity_bytes = self.with_key_budget(|_| {
                 Ok(self.system.pending_drawn_transition_key_bytes_with_budget(
@@ -7377,13 +7527,15 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
     fn current_ready_probabilities(
         &self,
         workload: &Workload,
-        original_ready: &[ScheduledIdentity],
-        remaining_due: &[ScheduledIdentity],
+        original_ready: &[Sid],
+        remaining_due: &[Sid],
         enabled: &[Enabled<'_>],
     ) -> Step<Vec<Q>> {
         self.poll()?;
         let mut probabilities = self.source_buffer(remaining_due.len())?;
-        probabilities.resize_with(remaining_due.len(), zero);
+        for _ in 0..remaining_due.len() {
+            probabilities.push(self.item.zero()?);
+        }
         let mut context = self;
         super::elapsed_region::long_run::original_ready_probabilities(
             &mut context,
@@ -7439,57 +7591,43 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 })?);
                 builder.with_key_budget(|budget| {
                     budget.integer(&count)?;
-                    Ok(Rational::from_integer(count))
-                })
+                    Ok(())
+                })?;
+                Ok(builder.item.from_integer(&count)?)
             },
             |builder, operation| builder.source_arithmetic(operation),
+            self.item,
         )?;
         Ok(probabilities)
     }
 
     #[implements("FR-204-AC-20", "FR-204-AC-45")]
     fn weight_of(&self, workload: &Workload, operation: &str) -> Step<Q> {
-        if self.caller_admission.is_some() {
-            return self
-                .with_key_budget(|budget| {
-                    for (weighted, weight) in workload.operations() {
-                        if self.system.operation_text_with_budget(
-                            weighted.declaring(),
-                            weighted.name(),
-                            IdentityLimits::default(),
-                            budget,
-                            self.cancel,
-                        )? == Some(operation)
-                        {
-                            return self
-                                .system
-                                .clone_rational_with_budget(
-                                    weight,
-                                    IdentityLimits::default(),
-                                    budget,
-                                    self.cancel,
-                                )
-                                .map(Some);
-                        }
-                    }
-                    Ok(None)
-                })?
-                .ok_or_else(|| fault("workload-weighs-an-operation").into());
-        }
-        workload
-            .operations()
-            .iter()
-            .find(|(weighted, _)| {
+        for (weighted, weight) in workload.operations() {
+            let text = if self.caller_admission.is_some() {
+                self.system
+                    .operation_text_with_budget(
+                        weighted.declaring(),
+                        weighted.name(),
+                        IdentityLimits::default(),
+                        &self.item.ctx(),
+                    )
+                    .map_err(|error| self.key_halt(error))?
+            } else {
                 self.system
                     .operation_text(weighted.declaring().clone(), weighted.name())
-                    == Some(operation)
-            })
-            .map(|(_, weight)| weight.clone())
-            .ok_or_else(|| fault("workload-weighs-an-operation").into())
+            };
+            if text == Some(operation) {
+                return self.copy_rational(weight);
+            }
+        }
+        Err(fault("workload-weighs-an-operation").into())
     }
 
     /// The delay distribution of `operation`, when it has a `discrete` one.
-    fn given(&self, operation: &str) -> Option<Vec<(Q, Q)>> {
+    /// The `discrete` delay distribution of the operation named `operation`,
+    /// as the model states it.
+    fn given_values(&self, operation: &str) -> Option<&[(Rational, Rational)]> {
         self.system
             .input()
             .probabilistic
@@ -7502,9 +7640,24 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     == Some(operation)
             })
             .and_then(|delay| match delay.distribution() {
-                DelayDistribution::Discrete(values) => Some(values.clone()),
+                DelayDistribution::Discrete(values) => Some(values.as_slice()),
                 _ => None,
             })
+    }
+
+    /// The delay law of `operation` as shared values, `None` for an operation
+    /// whose delay no distribution gives.
+    fn given(&self, operation: &str) -> Step<Option<Vec<(Q, Q)>>> {
+        self.given_values(operation)
+            .map(|values| {
+                values
+                    .iter()
+                    .map(|(delay, weight)| {
+                        Ok((self.copy_rational(delay)?, self.copy_rational(weight)?))
+                    })
+                    .collect()
+            })
+            .transpose()
     }
 
     fn trajectory(&mut self, state: &DState) -> Step<Trajectory> {
@@ -7550,7 +7703,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                         window.delays.insert(delay);
                     }
                     None => {
-                        let given = self.given(&action.identity.operation);
+                        let given = self.given(&action.identity.operation)?;
                         let given = match given {
                             Some(values) => Some(
                                 values
@@ -7612,21 +7765,21 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 .filter(|(delay, _)| window.contains(*delay, reached))
                 .cloned()
                 .collect();
-            let total = inside
-                .iter()
-                .fold(zero(), |sum, (_, weight)| sum.add(weight));
+            let mut total = self.item.zero()?;
+            for (_, weight) in &inside {
+                total = self.item.add(&total, weight)?;
+            }
             if total.is_zero() {
                 continue;
             }
-            let conditioned = inside
-                .into_iter()
-                .map(|(delay, weight)| {
-                    let share = weight
-                        .div(&total)
-                        .ok_or_else(|| Halt::from(fault("conditioned-weights-sum")))?;
-                    Ok((delay, share))
-                })
-                .collect::<Step<Vec<_>>>()?;
+            let mut conditioned = Vec::with_capacity(inside.len());
+            for (delay, weight) in inside {
+                let share = self
+                    .item
+                    .div(&weight, &total)?
+                    .ok_or_else(|| Halt::from(fault("conditioned-weights-sum")))?;
+                conditioned.push((delay, share));
+            }
             racers.push((window, conditioned));
         }
         if free && !matches!(self.form, Form::MeanTime { .. }) {
@@ -7655,11 +7808,11 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         let mut outcomes: Vec<(u64, Vec<usize>, Q)> = Vec::new();
         let mut draw = vec![0_usize; racers.len()];
         while !racers.is_empty() {
-            let mut probability = one();
+            let mut probability = self.item.one()?;
             let mut least = u64::MAX;
             for (index, (_, support)) in racers.iter().enumerate() {
                 let (delay, share) = &support[draw[index]];
-                probability = probability.mul(share);
+                probability = self.item.mul(&probability, share)?;
                 least = least.min(*delay);
             }
             let tied: Vec<usize> = racers
@@ -7687,7 +7840,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             }
         }
         let representative = racers.first().map(|(window, _)| window.identity.clone());
-        let ids: Vec<ScheduledIdentity> = racers
+        let ids: Vec<Sid> = racers
             .iter()
             .map(|(window, _)| window.identity.clone())
             .collect();
@@ -7716,7 +7869,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         reached: u64,
     ) -> Step<()> {
         let mut enabled = self.enabled(local, &state.model, &state.clocks)?;
-        enabled.retain(|action| self.given(&action.identity.operation).is_none());
+        enabled.retain(|action| self.given_values(&action.identity.operation).is_none());
         if enabled.len() >= 2 {
             let transition = enabled
                 .first()
@@ -7773,7 +7926,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         workload: &Workload,
     ) -> Step<Vec<Planned>> {
         let mut enabled = self.enabled(local, &state.model, &state.clocks)?;
-        enabled.retain(|action| self.given(&action.identity.operation).is_none());
+        enabled.retain(|action| self.given_values(&action.identity.operation).is_none());
         let mut planned = Vec::new();
         self.running_delays(at, state, local, &mut planned)?;
         // A window measure under a workload: an enabled free identity fires at
@@ -7800,22 +7953,22 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 entry.1 += 1;
             }
         }
-        let total = operations
-            .values()
-            .fold(zero(), |sum, (weight, _)| sum.add(weight));
+        let mut total = self.item.zero()?;
+        for (weight, _) in operations.values() {
+            total = self.item.add(&total, weight)?;
+        }
         let representative = enabled.first().map(|action| action.identity.clone());
         for action in &enabled {
             let (weight, identities) = operations
                 .get(action.identity.operation.as_str())
                 .ok_or_else(|| fault("operation-is-counted"))?;
-            let share = weight
-                .div(&total)
-                .and_then(|share| {
-                    share.div(&Rational::from_integer(Integer::from_big(BigInt::from(
-                        *identities,
-                    ))))
-                })
-                .ok_or_else(|| fault("workload-share"))?;
+            let count = self.item.from_integer(&Integer::from(*identities))?;
+            let Some(part) = self.item.div(weight, &total)? else {
+                return Err(fault("workload-share").into());
+            };
+            let Some(share) = self.item.div(&part, &count)? else {
+                return Err(fault("workload-share").into());
+            };
             let first = planned.len();
             let choice = resolve_choice(representative.as_ref(), action, 0);
             self.picked_edges_scaled(
@@ -7915,17 +8068,17 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         for (row_index, draw) in
             Odometer::new(given.iter().map(|(_, _, support)| support.len())).enumerate()
         {
-            let mut probability = one();
+            let mut probability = self.item.one()?;
             let mut drawn = Vec::with_capacity(given.len());
             for ((_, identity, support), index) in given.iter().zip(&draw) {
                 let (delay, share) = support
                     .get(*index)
                     .ok_or_else(|| fault("odometer-index-in-support"))?;
-                probability = probability.mul(share);
+                probability = self.item.mul(&probability, share)?;
                 drawn.push(((*identity).clone(), *delay));
             }
             for assignment in Odometer::new(free.iter().map(|(_, _, delays)| delays.len())) {
-                let chosen: Vec<(ScheduledIdentity, u64)> = free
+                let chosen: Vec<(Sid, u64)> = free
                     .iter()
                     .zip(&assignment)
                     .map(|((_, identity, delays), index)| {
@@ -7941,7 +8094,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     .map(|(_, delay)| *delay)
                     .min()
                     .ok_or_else(|| fault("a-race-has-a-racer"))?;
-                let tied: Vec<ScheduledIdentity> = drawn
+                let tied: Vec<Sid> = drawn
                     .iter()
                     .chain(&chosen)
                     .filter(|(_, delay)| *delay == least)
@@ -7963,43 +8116,30 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     )) => continue,
                     Err(stop) => return Err(stop),
                 }
-                let choice = ProductAction::FreeDelays(vec![FreeDelayRow {
-                    given: drawn
-                        .iter()
-                        .map(|(identity, ticks)| {
-                            self.copy_schedule(identity)
-                                .map(|identity| (identity, *ticks))
-                        })
-                        .collect::<Step<Vec<_>>>()?,
-                    free: chosen
-                        .iter()
-                        .map(|(identity, ticks)| {
-                            self.copy_schedule(identity).map(|identity| {
-                                (
-                                    identity,
-                                    fsl_replay_base::product_action::FreeDelay::Tick(*ticks),
-                                )
-                            })
-                        })
-                        .collect::<Step<Vec<_>>>()?,
-                }]);
-                let mut receipt = ProductAction::FreeDelays(std::mem::take(&mut default_rows));
-                let ProductAction::FreeDelays(receipt_rows) = &mut receipt else {
-                    return Err(fault("tick-policy-remains-free-delays").into());
+                let observed_row = |this: &Self| -> Step<FreeDelayRow> {
+                    let mut given = this.source_buffer(drawn.len())?;
+                    for (identity, ticks) in &drawn {
+                        given.push((this.plain_schedule(identity)?, *ticks));
+                    }
+                    let mut free = this.source_buffer(chosen.len())?;
+                    for (identity, ticks) in &chosen {
+                        free.push((
+                            this.plain_schedule(identity)?,
+                            fsl_replay_base::product_action::FreeDelay::Tick(*ticks),
+                        ));
+                    }
+                    Ok(FreeDelayRow { given, free })
                 };
-                let default = receipt_rows
-                    .get_mut(row_index)
-                    .ok_or_else(|| fault("observed-given-row-is-covered"))?;
-                let ProductAction::FreeDelays(mut observed) = self.copy_source_action(&choice)?
-                else {
-                    return Err(fault("tick-row-remains-free-delays").into());
-                };
-                let original = std::mem::replace(
-                    default,
-                    observed
-                        .pop()
-                        .ok_or_else(|| fault("observed-tick-policy-has-one-row"))?,
-                );
+                let choice = ProductAction::FreeDelays(self.item.boxed(vec![observed_row(self)?])?);
+                let mut rows = self.source_buffer(default_rows.len())?;
+                for (index, default) in default_rows.iter().enumerate() {
+                    rows.push(if index == row_index {
+                        observed_row(self)?
+                    } else {
+                        self.copy_free_row(default)?
+                    });
+                }
+                let receipt = ProductAction::FreeDelays(self.item.boxed(rows)?);
                 let first = planned.len();
                 if !self.given_censor(at, least, &probability, &representative, &mut planned)? {
                     let mut histories = self.source_buffer(0)?;
@@ -8032,11 +8172,6 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 for edge in &mut planned[first..] {
                     edge.choice = choice.clone();
                 }
-                let ProductAction::FreeDelays(mut rows) = receipt else {
-                    return Err(fault("tick-policy-remains-free-delays").into());
-                };
-                rows[row_index] = original;
-                default_rows = rows;
             }
         }
         self.decisions = true;
@@ -8052,9 +8187,9 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
     fn first_complete_tick_row(
         &mut self,
         trajectory: &Trajectory,
-        original_ready: &[ScheduledIdentity],
-        drawn: &[(ScheduledIdentity, u64)],
-        free: &[(Vec<u8>, &ScheduledIdentity, Vec<u64>)],
+        original_ready: &[Sid],
+        drawn: &[(Sid, u64)],
+        free: &[(Vec<u8>, &Sid, Vec<u64>)],
     ) -> Step<FreeDelayRow> {
         let mut first_refusal = None;
         for assignment in Odometer::new(free.iter().map(|(_, _, delays)| delays.len())) {
@@ -8090,7 +8225,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 Ok(true) => {
                     let mut given = self.source_buffer(drawn.len())?;
                     for (identity, ticks) in drawn {
-                        given.push((self.copy_schedule(identity)?, *ticks));
+                        given.push((self.plain_schedule(identity)?, *ticks));
                     }
                     let mut chosen = self.source_buffer(free.len())?;
                     for ((_, identity, delays), selected) in free.iter().zip(&assignment) {
@@ -8098,7 +8233,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                             .get(*selected)
                             .ok_or_else(|| fault("free-assignment-is-in-original-window"))?;
                         chosen.push((
-                            self.copy_schedule(identity)?,
+                            self.plain_schedule(identity)?,
                             fsl_replay_base::product_action::FreeDelay::Tick(ticks),
                         ));
                     }
@@ -8125,7 +8260,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
     }
 
     /// FR-187's canonical order key of `identity`.
-    fn schedule_key(&self, identity: &ScheduledIdentity) -> Step<Vec<u8>> {
+    fn schedule_key(&self, identity: &Sid) -> Step<Vec<u8>> {
         self.system
             .scheduled_identity_key(identity)
             .map_err(|_| fault("schedule-key-encodes").into())
@@ -8137,8 +8272,8 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         &mut self,
         at: usize,
         elapsed_ticks: u64,
-        probability: &Rational,
-        representative: &ScheduledIdentity,
+        probability: &Q,
+        representative: &Sid,
         planned: &mut Vec<Planned>,
     ) -> Step<bool> {
         if self.lattice_elapsed && !self.source_mode {
@@ -8193,9 +8328,9 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         &mut self,
         at: usize,
         trajectory: &Trajectory,
-        original_ready: &[ScheduledIdentity],
+        original_ready: &[Sid],
         outcomes: &[(u64, Vec<usize>, Q)],
-        representative: &ScheduledIdentity,
+        representative: &Sid,
         planned: &mut Vec<Planned>,
     ) -> Step<()> {
         let mut histories: Vec<(Q, ObservedChain)> = Vec::new();
@@ -8281,7 +8416,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
     #[implements("FR-204-AC-20", "FR-204-AC-21", "FR-196-AC-29", "FR-204-AC-45")]
     fn due_episode<C>(
         &mut self,
-        (start, original_ready): (&DState, &[ScheduledIdentity]),
+        (start, original_ready): (&DState, &[Sid]),
         (order, probability): (TieOrder<'_>, Q),
         view: FrontierView<C>,
         mut absorbed: impl FnMut(&Self, &C) -> Step<bool>,
@@ -8290,7 +8425,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             Option<&C>,
             &DState,
             DState,
-            &ScheduledIdentity,
+            &Sid,
             &EnabledDraw<'_>,
             &Rational,
             &[Enabled<'_>],
@@ -8337,7 +8472,9 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 self.current_ready_probabilities(workload, original_ready, &remaining, &available)?
             } else {
                 let mut shares = self.source_buffer(remaining.len())?;
-                shares.resize_with(remaining.len(), zero);
+                for _ in 0..remaining.len() {
+                    shares.push(self.item.zero()?);
+                }
                 let share = factors
                     .get(
                         identities
@@ -8349,7 +8486,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 shares[0] = self.copy_rational(share)?;
                 shares
             };
-            if !done && workload.is_some() && shares.iter().all(Rational::is_zero) {
+            if !done && workload.is_some() && shares.iter().all(|share| share.is_zero()) {
                 done = true;
             }
             if done {
@@ -8448,8 +8585,8 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
     fn complete_due_episode(
         &mut self,
         start: &DState,
-        original_ready: &[ScheduledIdentity],
-        identities: &[ScheduledIdentity],
+        original_ready: &[Sid],
+        identities: &[Sid],
     ) -> Step<bool> {
         let mut fired = true;
         let complete = self.due_episode(
@@ -8459,7 +8596,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     identities,
                     factors: &[],
                 },
-                one(),
+                self.item.one()?,
             ),
             FrontierView {
                 state_of: |state: &DState| state,
@@ -8483,8 +8620,8 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         &mut self,
         due: DueSource<'_>,
         order: TieOrder<'_>,
-        race_probability: &Rational,
-        outcome: (Q, bool, u64, &ScheduledIdentity),
+        race_probability: &Q,
+        outcome: (Q, bool, u64, &Sid),
         outer_choice: Option<&ProductAction>,
         planned: &mut Vec<Planned>,
     ) -> Step<()> {
@@ -8531,7 +8668,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
     fn retain_merged_histories(
         &mut self,
         at: usize,
-        representative: &ScheduledIdentity,
+        representative: &Sid,
         policy: Option<&ProductAction>,
         selected: usize,
         histories: Vec<(Q, ObservedChain)>,
@@ -8547,7 +8684,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 .first()
                 .ok_or_else(|| fault("an-observed-episode-has-a-native-post"))?
                 .elapsed_ticks;
-            let mut trace_mass = one();
+            let mut trace_mass = self.item.one()?;
             for (hop, probability) in outcome.1.iter_mut().zip(conditional) {
                 trace_mass = self.source_arithmetic(
                     filament_exact::RationalArithmetic::Multiply(&trace_mass, &probability),
@@ -8799,7 +8936,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     Some((Err(_), ..)) => return Err(fault("undefined-post-is-terminal").into()),
                 };
                 let weight = match &builder.form {
-                    Form::Window(window) => Some(window.step_reward(&draw.rewards)?),
+                    Form::Window(window) => Some(window.step_reward(builder.item, &draw.rewards)?),
                     _ => None,
                 };
                 let cached = if first_hop {
@@ -8862,8 +8999,8 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     None => builder.copy_values(&draw.random)?,
                 };
                 let rewards = match last {
-                    Some((_, _, _, rewards, _)) => add_rewards(rewards, &draw.rewards)?,
-                    None => add_rewards(&builder.system.zero_rewards(), &draw.rewards)?,
+                    Some((_, _, _, rewards, _)) => add_rewards(builder.item, rewards, &draw.rewards)?,
+                    None => add_rewards(builder.item, &builder.zero_rewards()?, &draw.rewards)?,
                 };
                 let first = match last {
                     Some((_, _, _, _, first)) => builder.copy_schedule(first)?,
@@ -8914,7 +9051,9 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         histories: &[(Q, ObservedChain)],
     ) -> Step<Vec<Q>> {
         let mut prefix_masses = self.source_buffer(reference.len())?;
-        prefix_masses.resize_with(reference.len(), zero);
+        for _ in 0..reference.len() {
+            prefix_masses.push(self.item.zero()?);
+        }
         for (mass, (_, hops, ..)) in histories {
             for (index, (expected, actual)) in reference.iter().zip(hops).enumerate() {
                 if !self.hop_prefix_matches(
@@ -8928,10 +9067,10 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 )?;
             }
         }
-        let mut before = one();
+        let mut before = self.item.one()?;
         for mass in &mut prefix_masses {
             self.poll()?;
-            if mass.is_zero() || *mass > before {
+            if mass.is_zero() || self.item.gt(mass, &before)? {
                 return Err(fault("visible-prefix-masses-are-positive-and-nonincreasing").into());
             }
             let after = self.copy_rational(mass)?;
@@ -8946,8 +9085,8 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
     fn collect_observed_due(
         &mut self,
         due: DueSource<'_>,
-        identities: &[ScheduledIdentity],
-        (probability, elapsed_ticks): (&Rational, u64),
+        identities: &[Sid],
+        (probability, elapsed_ticks): (&Q, u64),
         race: RaceChoice<'_>,
         prefix: Option<&[TraceHop]>,
         histories: &mut Vec<(Q, ObservedChain)>,
@@ -8986,9 +9125,9 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         &mut self,
         at: usize,
         trajectory: &Trajectory,
-        original_ready: &[ScheduledIdentity],
+        original_ready: &[Sid],
         (given, observed_row): (&[GivenSupport<'_>], usize),
-        (policy, representative): (&ProductAction, &ScheduledIdentity),
+        (policy, representative): (&ProductAction, &Sid),
         mut histories: Vec<(Q, ObservedChain)>,
     ) -> Step<Vec<(Q, ObservedChain)>> {
         let mut candidate = histories.iter().position(|(_, chain)| chain.0.is_err());
@@ -9004,7 +9143,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             let row = rows
                 .get(index)
                 .ok_or_else(|| fault("every-positive-given-row-is-covered"))?;
-            let mut probability = one();
+            let mut probability = self.item.one()?;
             for ((_, _, support), selected) in given.iter().zip(&draw) {
                 let (_, mass) = support
                     .get(*selected)
@@ -9087,7 +9226,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
     fn marginal_undefined(
         &self,
         at: usize,
-        representative: &ScheduledIdentity,
+        representative: &Sid,
         policy: Option<&ProductAction>,
         mut histories: Vec<(Q, ObservedChain)>,
         candidate: usize,
@@ -9098,7 +9237,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         let Err((_, key, hit)) = observed else {
             return Err(fault("undefined-policy-retains-the-original-read").into());
         };
-        let mut probability = one();
+        let mut probability = self.item.one()?;
         for (hop, conditional) in hops.iter_mut().zip(probabilities) {
             probability = self.source_arithmetic(filament_exact::RationalArithmetic::Multiply(
                 &probability,
@@ -9177,7 +9316,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             product: &product,
             choices,
         };
-        maximal_end_components_from(&graph, (0..count).collect()).unwrap_or_default()
+        maximal_end_components_from(&graph, (0..count).collect(), item).unwrap_or_default()
     }
 
     /// FR-196 "Idle tail of a timed window monitor", items 2 to 6: the
@@ -9302,7 +9441,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         }
         let horizon = window
             .horizon
-            .units(self.scale)
+            .units(self.item, self.scale)?
             .ok_or_else(|| fault("window-horizon-scales"))?;
         let locked: BTreeSet<usize> = self.time_locked.iter().copied().collect();
         let mut decided = Vec::new();
@@ -9319,7 +9458,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             let Some(payoff) =
                 window
                     .measure
-                    .funded_payoff(&state, locked.contains(&index), self.item)?
+                    .payoff(&state, locked.contains(&index), self.item)?
             else {
                 continue;
             };
@@ -9369,7 +9508,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     && state.clock < horizon;
                 !zero_by_lock
             } else {
-                value == one()
+                value == self.item.one()?
             };
             decided.push((
                 ProbStateId(index),
@@ -9459,7 +9598,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 event_at_least,
                 ..
             } => Some((
-                if threshold < &zero() {
+                if self.item.lt(threshold, &self.item.zero()?)? {
                     0
                 } else {
                     self.bound_units(threshold).map_err(|halt| match halt {
@@ -9469,7 +9608,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 },
                 *strict,
                 *event_at_least,
-                threshold < &zero(),
+                self.item.lt(threshold, &self.item.zero()?)?,
             )),
             _ => None,
         };
@@ -9717,8 +9856,8 @@ mod state_store_tests {
     }
 }
 
-impl From<super::item::Fail> for Halt {
-    fn from(fail: super::item::Fail) -> Self {
+impl From<Fail> for Halt {
+    fn from(fail: Fail) -> Self {
         Self::Refusal(fail.into())
     }
 }

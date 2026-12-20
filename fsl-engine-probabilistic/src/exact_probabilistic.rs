@@ -40,6 +40,7 @@ mod not_markov;
 pub fn timed_measure_objective(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
+    item: &ItemExec<'_>,
 ) -> Result<
     (
         fsl_replay_base::probability_certificate::document::vocabulary::TimedProbabilityObjective,
@@ -47,7 +48,7 @@ pub fn timed_measure_objective(
     ),
     ProductRefusal,
 > {
-    digital::timed_measure_objective(system, claim)
+    digital::timed_measure_objective(system, claim, item)
 }
 mod fair;
 pub mod fair_elapsed;
@@ -89,12 +90,13 @@ pub struct TimedRoots {
     ),
 }
 
-/// Original resource limits and cancellation token for exact probability work.
-pub struct ExactProbabilityControls<'limits, 'cancel> {
+/// Original resource limits and the item's execution for exact probability
+/// work; the item carries the cancellation token, bounds and storage.
+pub struct ExactProbabilityControls<'limits, 'item> {
     /// The caller's original resource limits.
     pub limits: &'limits ExactProbLimits,
-    /// The caller's original cancellation token.
-    pub cancel: &'cancel filament_exact::Cancel,
+    /// The item-wide bounded execution.
+    pub item: &'item ItemExec<'item>,
 }
 
 /// Build a digital timed product from activation roots already discovered by
@@ -235,10 +237,10 @@ pub fn route_conditions(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
-    cancel: &filament_exact::Cancel,
+    item: &ItemExec<'_>,
 ) -> Result<Option<fsl_eval::simulation::model::RouteConditions>, fsl_eval::simulation::ExpansionStop>
 {
-    route::conditions(system, timed, claim, cancel)
+    route::conditions(system, timed, claim, item)
 }
 
 pub use build::build_product;
@@ -276,10 +278,6 @@ pub use fair::{
     FairExpectedRewardResult, FairLongRunResult, FairProductError, FairRandomizedWitness,
     FairUnboundedResult, SchedulerChoice,
 };
-#[doc(hidden)]
-pub use fair::{
-    decide_fair_long_run_mdp_with_budget_and_meter, decide_fair_reachability_with_budget,
-};
 pub use fair_interval::decide_fair_reachability_threshold;
 #[doc(hidden)]
 pub use finite_horizon::round as round_probability;
@@ -290,7 +288,6 @@ pub use finite_horizon::{
 #[doc(hidden)]
 pub use finite_horizon::{
     build_reset_process, decide_measure_exact, decide_reset_process, decide_terminal_values,
-    QualifiedFhError,
 };
 
 /// Build FR-196's activated reset process for focused integration tests.
@@ -298,8 +295,9 @@ pub use finite_horizon::{
 pub fn build_reset_process_for_test(
     prefix: &ProbProduct,
     active: &[(ProbStateId, Q)],
+    item: &ItemExec<'_>,
 ) -> Result<Option<ResetProcess>, FhError> {
-    build_reset_process(prefix, active)
+    build_reset_process(prefix, active, item)
 }
 
 /// Optimize an FR-196 reset process for focused integration tests.
@@ -309,9 +307,9 @@ pub fn decide_reset_process_for_test(
     terminal: &[Option<Q>],
     objective: UnboundedObjective,
     limits: &ExactProbLimits,
-    cancel: &filament_exact::Cancel,
+    item: &ItemExec<'_>,
 ) -> Result<(Vec<Q>, Vec<Option<usize>>), UnboundedError> {
-    decide_reset_process(product, terminal, objective, limits, cancel)
+    decide_reset_process(product, terminal, objective, limits, item)
 }
 pub use fsl_replay_base::product_action::{ClassDelta, FreeDelay, FreeDelayRow};
 pub use reward_interval::{decide_expected_reward_threshold, ExpectedRewardOutcome};
@@ -330,12 +328,7 @@ pub use unbounded::{
     UnboundedResult, ZeroWeightResult,
 };
 #[doc(hidden)]
-pub use unbounded::{
-    charge_refinement_work, decide_always_with_budget, decide_delay_long_run_mdp,
-    decide_expected_reward_with_budget, decide_general_delay_long_run_mdp,
-    decide_long_run_mdp_with_budget_and_meter, decide_proper_terminal,
-    decide_reachability_with_budget, decide_until_with_budget, Graph, SolveControl,
-};
+pub use unbounded::{decide_delay_long_run_mdp, decide_general_delay_long_run_mdp, decide_proper_terminal, Graph};
 pub use witness::{
     action_steps, entry_choice, induced_chain, policy_action, produce_witness, witness_scheduler,
     EntryChoice, ProducedPath, ProducedStep, ProducedWitness, WitnessError, WitnessScope,
@@ -346,7 +339,7 @@ pub use witness::{choices_at, ProducedRandomizedWitness};
 pub use witness::{produce_partial_rejecting_witness, PartialRejectingWitnessInput};
 #[doc(hidden)]
 pub use witness::{
-    produce_quantile_witness, produce_randomized_witness, produce_witness_stopping, WitnessWork,
+    produce_quantile_witness, produce_randomized_witness, produce_witness_stopping,
 };
 
 #[doc(hidden)]
@@ -376,8 +369,9 @@ pub fn timed_certificate_scale(
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
     region: bool,
+    item: &ItemExec<'_>,
 ) -> Result<u64, ProductRefusal> {
-    digital::certificate_scale(system, timed, claim, region)
+    digital::certificate_scale(system, timed, claim, region, item)
 }
 
 /// Whether the claim is read by FR-196's window monitor, so that its timed
@@ -400,12 +394,12 @@ pub fn window_run(
     claim: fsl_semantics::source::ClaimRef<'_>,
     member: &serde_json::Value,
     model_classes: &[u32],
-) -> Option<WindowRun> {
-    WindowRun::start(
-        digital::residual_formula(system, timed, claim)?,
-        member,
-        model_classes,
-    )
+    item: &ItemExec<'_>,
+) -> Result<Option<WindowRun>, ProductRefusal> {
+    let Some(formula) = digital::residual_formula(system, timed, claim, item)? else {
+        return Ok(None);
+    };
+    Ok(WindowRun::start(formula, member, model_classes, item)?)
 }
 
 use filament_checked::model::temporal::FormulaNodeId;
@@ -414,7 +408,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::AutomatonError;
 use fsl_eval::model_subject::{ModelInstance, ModelSubject};
-use fsl_eval::simulation::model::{ClauseOutcome, ScheduledIdentity};
+use fsl_eval::simulation::model::ClauseOutcome;
 use fsl_eval::simulation::model::{NotMarkov, UndecidedSuccessor};
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{ExpansionStop, NotSimulated};
@@ -520,7 +514,11 @@ impl ProbKey {
     /// unbounded digital forms. The model member is the full encoded model
     /// and clock state; no Rust `Debug` representation participates.
     #[implements("FR-125-AC-9", "FR-875-AC-11")]
-    pub fn digital_cycle_identity(&self) -> String {
+    ///
+    /// # Errors
+    ///
+    /// The value, storage or cancellation stop while spelling an amount.
+    pub fn digital_cycle_identity(&self, item: &ItemExec<'_>) -> Result<String, Fail> {
         let mut identity = String::from("filament.probability-digital-cycle-state/v1;");
         match &self.binding {
             Some(binding) => {
@@ -535,7 +533,7 @@ impl ProbKey {
         }
         cycle_identity_field(&mut identity, &self.model);
         encode_cycle_monitor(&mut identity, self.monitor);
-        encode_cycle_accumulator(&mut identity, self.accumulator.as_ref());
+        encode_cycle_accumulator(&mut identity, self.accumulator.as_ref(), item)?;
         match &self.pending {
             Some(pending) => {
                 identity.push_str("pending=some;");
@@ -545,7 +543,7 @@ impl ProbKey {
             }
             None => identity.push_str("pending=none;"),
         }
-        identity
+        Ok(identity)
     }
 }
 
@@ -594,18 +592,22 @@ fn encode_cycle_monitor(identity: &mut String, monitor: Option<MonitorState>) {
     }
 }
 
-fn encode_cycle_accumulator(identity: &mut String, accumulator: Option<&Accumulator>) {
+fn encode_cycle_accumulator(
+    identity: &mut String,
+    accumulator: Option<&Accumulator>,
+    item: &ItemExec<'_>,
+) -> Result<(), Fail> {
     match accumulator {
         None => identity.push_str("accumulator=none;"),
         Some(Accumulator::Steps { activated, amount }) => {
             identity.push_str("accumulator=steps;");
             cycle_identity_bool(identity, *activated);
-            encode_cycle_amount(identity, amount);
+            encode_cycle_amount(identity, amount, item)?;
         }
         Some(Accumulator::Reward { activated, amount }) => {
             identity.push_str("accumulator=reward;");
             cycle_identity_bool(identity, *activated);
-            encode_cycle_amount(identity, amount);
+            encode_cycle_amount(identity, amount, item)?;
         }
         Some(Accumulator::CountFraction {
             true_count,
@@ -620,29 +622,39 @@ fn encode_cycle_accumulator(identity: &mut String, accumulator: Option<&Accumula
             total_sum,
         }) => {
             identity.push_str("accumulator=weighted-fraction;");
-            cycle_identity_rational(identity, true_sum);
-            cycle_identity_rational(identity, total_sum);
+            cycle_identity_rational(identity, true_sum, item)?;
+            cycle_identity_rational(identity, total_sum, item)?;
         }
     }
+    Ok(())
 }
 
-fn encode_cycle_amount(identity: &mut String, amount: &Amount) {
+fn encode_cycle_amount(
+    identity: &mut String,
+    amount: &Amount,
+    item: &ItemExec<'_>,
+) -> Result<(), Fail> {
     match amount {
         Amount::Exact(value) => {
             identity.push_str("exact;");
-            cycle_identity_rational(identity, value);
+            cycle_identity_rational(identity, value, item)?;
         }
         Amount::AboveBound => identity.push_str("above-bound;"),
         Amount::Censored => identity.push_str("censored;"),
     }
+    Ok(())
 }
 
-fn cycle_identity_rational(identity: &mut String, value: &Rational) {
-    cycle_identity_field(identity, value.numerator().as_big().to_string().as_bytes());
-    cycle_identity_field(
-        identity,
-        value.denominator().as_big().to_string().as_bytes(),
-    );
+fn cycle_identity_rational(
+    identity: &mut String,
+    value: &Rational,
+    item: &ItemExec<'_>,
+) -> Result<(), Fail> {
+    let numerator = item.integer_text(value.numerator())?;
+    cycle_identity_field(identity, numerator.as_str().as_bytes());
+    let denominator = item.integer_text(value.denominator())?;
+    cycle_identity_field(identity, denominator.as_str().as_bytes());
+    Ok(())
 }
 
 fn cycle_identity_bool(identity: &mut String, value: bool) {

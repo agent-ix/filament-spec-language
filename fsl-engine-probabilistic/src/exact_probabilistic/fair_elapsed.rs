@@ -5,8 +5,8 @@
 //! The scan decides only whether the claim has the same set of achievable
 //! values as its fairness-free twin. It computes no value.
 
+use crate::exact_probabilistic::item::{is_positive, Fail, ItemExec};
 use crate::exact_probabilistic::Q;
-use filament_exact::{Integer, Rational};
 use ix_trace_rs::implements;
 
 /// One reset root of one binding, in the source's own indices.
@@ -22,27 +22,32 @@ pub struct Root {
     pub actions: Vec<Vec<(usize, Q)>>,
 }
 
-fn one() -> Q {
-    Rational::from_integer(Integer::one())
+/// Admit `units` state or edge visits against the item-wide count.
+fn visits(item: &ItemExec<'_>, units: usize) -> Result<(), Fail> {
+    for _ in 0..units {
+        item.visit().map_err(Fail::Stopped)?;
+    }
+    Ok(())
 }
 
 /// Whether every premise of the profile holds for `roots`: a quiescent-tail
 /// goal, no pretarget lock or idle tail, and every pretarget root ranked by the
 /// all-action descent scan. `Ok(false)` is a failed semantic premise; `Err` is
-/// the caller's actual work, storage or cancellation stop.
+/// the item's work, storage or cancellation stop.
 #[implements("FR-198-AC-12", "FR-198-AC-13", "FR-198-AC-14", "FR-198-AC-15")]
-pub fn admits<E>(
-    roots: &[Root],
-    mut step: impl FnMut(usize, usize) -> Result<(), E>,
-) -> Result<bool, E> {
+pub fn admits(roots: &[Root], item: &ItemExec<'_>) -> Result<bool, Fail> {
     let count = roots.len();
-    step(
-        1,
-        count.saturating_mul(std::mem::size_of::<Option<usize>>()),
+    visits(item, 1)?;
+    let _ranks = item.kernel(
+        item.storage().reserve(
+            u64::try_from(count.saturating_mul(std::mem::size_of::<Option<usize>>()))
+                .unwrap_or(u64::MAX),
+        ),
     )?;
+    let one = item.one()?;
     let mut rank: Vec<Option<usize>> = vec![None; count];
     for (at, root) in roots.iter().enumerate() {
-        step(1 + root.actions.len(), 0)?;
+        visits(item, 1 + root.actions.len())?;
         if root.target {
             if root.terminal != Some(true) || !root.actions.is_empty() {
                 return Ok(false);
@@ -54,15 +59,15 @@ pub fn admits<E>(
             return Ok(false);
         }
         for action in &root.actions {
-            step(1 + action.len(), 0)?;
-            let mut mass = Rational::from_integer(Integer::zero());
+            visits(item, 1 + action.len())?;
+            let mut mass = item.zero()?;
             for (post, probability) in action {
-                if *post >= count || *probability <= Rational::from_integer(Integer::zero()) {
+                if *post >= count || !is_positive(probability) {
                     return Ok(false);
                 }
-                mass = mass.add(probability);
+                mass = item.add(&mass, probability)?;
             }
-            if mass != one() {
+            if mass != one {
                 return Ok(false);
             }
         }
@@ -72,13 +77,13 @@ pub fn admits<E>(
     for level in 1..=count {
         let mut changed = false;
         for at in 0..count {
-            step(1, 0)?;
+            visits(item, 1)?;
             if rank[at].is_some() {
                 continue;
             }
             let mut every = true;
             for action in &roots[at].actions {
-                step(1 + action.len(), 0)?;
+                visits(item, 1 + action.len())?;
                 every &= action
                     .iter()
                     .any(|(post, _)| rank[*post].is_some_and(|earlier| earlier < level));

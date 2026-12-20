@@ -30,7 +30,6 @@ use fsl_eval::simulation::model::{
     RouteConditions, TimedSystem,
 };
 use ix_trace_rs::implements;
-use num_traits::Zero;
 
 use super::digital;
 
@@ -239,7 +238,7 @@ pub fn conditions(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
-    cancel: &Cancel,
+    item: &super::item::ItemExec<'_>,
 ) -> Result<Option<RouteConditions>, fsl_eval::simulation::ExpansionStop> {
     let Some(delays) = delay_class(system, claim) else {
         return Ok(None);
@@ -247,7 +246,7 @@ pub fn conditions(
     let (form, takes_event_maximum) = claim_form(claim);
     let read_from = match claim.activation().is_each() {
         false => match elapsed_from(claim) {
-            Some(from) if !holds_at_every_initial(system, timed, claim, from, cancel)? => {
+            Some(from) if !holds_at_every_initial(system, timed, claim, from, item)? => {
                 ReadFrom::Later
             }
             _ => ReadFrom::Origin,
@@ -354,18 +353,17 @@ fn delay_class_in(
         }
         let text = match admission.as_deref_mut() {
             Some(admission) => {
-                let cancel = admission.cancel();
-                system
-                    .operation_text_with_budget(
-                        operation.declaring(),
-                        operation.name(),
-                        IdentityLimits::default(),
-                        admission,
-                        cancel,
-                    )
-                    .map_err(|error| {
-                        super::digital::source_admission_refusal(admission.refusal(error))
-                    })?
+                // The context borrow ends before a refusal is recovered, which
+                // may borrow it again.
+                let read = system.operation_text_with_budget(
+                    operation.declaring(),
+                    operation.name(),
+                    IdentityLimits::default(),
+                    &admission.item().ctx(),
+                );
+                read.map_err(|error| {
+                    super::digital::source_admission_refusal(admission.refusal(error))
+                })?
             }
             None => system.operation_text(operation.declaring().clone(), operation.name()),
         };
@@ -400,12 +398,11 @@ fn delay_class_in(
     }
     let operations = match admission.as_deref_mut() {
         Some(admission) => {
-            let cancel = admission.cancel();
-            system
-                .operations_with_budget(IdentityLimits::default(), admission, cancel)
-                .map_err(|error| {
-                    super::digital::source_admission_refusal(admission.refusal(error))
-                })?
+            let read = system
+                .operations_with_budget(IdentityLimits::default(), &admission.item().ctx());
+            read.map_err(|error| {
+                super::digital::source_admission_refusal(admission.refusal(error))
+            })?
         }
         None => system.operations(),
     };
@@ -502,7 +499,7 @@ pub(super) fn event_shape(formula: &CheckedTemporalFormula) -> Option<(ClaimForm
         Some(CheckedInterval::Timed(interval)) if interval.upper().is_some() => {
             // A window opening later has no plain-deadline tail (FR-196): the
             // table reads it as one window the region process builds.
-            Some(if interval.lower().numerator().as_big().is_zero() {
+            Some(if interval.lower().is_zero() {
                 ClaimForm::DeadlineEvent
             } else {
                 ClaimForm::SingleWindow
@@ -628,12 +625,14 @@ fn window_combination(formula: &CheckedTemporalFormula) -> bool {
 /// discrete steps; any other, a timed window included, does not.
 fn untimed_or_other(formula: &CheckedTemporalFormula) -> ClaimForm {
     let nodes = formula.formula().nodes();
-    let interval = |node: &FormulaNode| match node {
-        FormulaNode::Unary { interval, .. } | FormulaNode::Binary { interval, .. } => {
-            interval.clone()
+    fn interval(node: &FormulaNode) -> Option<&CheckedInterval> {
+        match node {
+            FormulaNode::Unary { interval, .. } | FormulaNode::Binary { interval, .. } => {
+                interval.as_ref()
+            }
+            _ => None,
         }
-        _ => None,
-    };
+    }
     let step_bounded = nodes
         .iter()
         .filter_map(interval)
@@ -674,7 +673,7 @@ fn holds_at_every_initial(
     timed: &TimedSystem<'_, '_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
     from: &CheckedPredicate,
-    cancel: &Cancel,
+    item: &super::item::ItemExec<'_>,
 ) -> Result<bool, fsl_eval::simulation::ExpansionStop> {
     let bindings = match &claim.over() {
         None => vec![None],
@@ -682,12 +681,18 @@ fn holds_at_every_initial(
             let ValueType::Reference(object) = over.1 else {
                 return Ok(false);
             };
-            let Ok(instances) = system.instances(over.1) else {
+            let Ok(instances) = system.instances(over.1, item.bounds(), item.storage()) else {
                 return Ok(false);
             };
             let mut bindings = Vec::with_capacity(instances.len());
             for instance in instances {
-                let Ok(reference) = system.written_reference(object.clone(), &instance) else {
+                let reference = system.written_reference(
+                    object.clone(),
+                    &instance,
+                    item.bounds(),
+                    item.storage(),
+                )?;
+                let Ok(reference) = reference else {
                     return Ok(false);
                 };
                 bindings.push(Some(reference));
@@ -695,18 +700,22 @@ fn holds_at_every_initial(
             bindings
         }
     };
-    for initial in timed.initial()? {
+    let initials = timed.initial(&item.ctx())?;
+    for initial in initials {
         for binding in &bindings {
-            match system.state_predicates_with_cancel(
+            let reading = system.state_predicates(
                 initial.discrete(),
                 &[(from, binding.as_ref())],
-                cancel,
-            ) {
+                &mut item.ctx_mut(),
+            );
+            match reading {
                 Ok(readings)
                     if !readings
                         .iter()
                         .any(|reading| matches!(reading, PredicateReading::False)) => {}
-                Err(stop) if stop.allocation_requested.is_some() => return Err(stop),
+                Err(stop) if stop.allocation_requested.is_some() || stop.kernel.is_some() => {
+                    return Err(stop)
+                }
                 _ => return Ok(false),
             }
         }

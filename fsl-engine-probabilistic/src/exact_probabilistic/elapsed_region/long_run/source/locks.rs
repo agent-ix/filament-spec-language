@@ -61,7 +61,7 @@ where
         for index in 0..self.source.product.edges.len() {
             self.visit()?;
             let edge = &self.source.product.edges[index];
-            if edge.probability > zero() && matches!(edge.choice, ProductAction::IdleObserve) {
+            if is_positive(&edge.probability) && matches!(edge.choice, ProductAction::IdleObserve) {
                 bad[edge.from.index()] = true;
             }
         }
