@@ -232,15 +232,25 @@ pub fn fixture_integer_less(left: &Integer, right: &Integer) -> bool {
 /// assert_eq!(fixture_integer_add(&two, &two).fixture_to_string(), "4");
 /// ```
 pub trait FixtureNumberExt: Sized {
-    /// A checked bounded copy of this number.
-    #[track_caller]
-    fn fixture_copy(&self) -> Self;
     /// The canonical decimal text of this number.
     #[track_caller]
     fn fixture_to_string(&self) -> String;
 }
 
-impl FixtureNumberExt for Integer {
+/// A checked copy under generous fixture bounds, for values that cannot use `Clone`.
+///
+/// ```no_run
+/// use fsl_replay_base::test_support::prelude::*;
+/// # let value: fsl_foundation::bound::ProofBound = todo!();
+/// let _copy = value.fixture_copy();
+/// ```
+pub trait FixtureCheckedCopy: Sized {
+    /// Copy the value through its bounded API; panic at the test call site if a fixture exceeds limits.
+    #[track_caller]
+    fn fixture_copy(&self) -> Self;
+}
+
+impl FixtureCheckedCopy for Integer {
     fn fixture_copy(&self) -> Self {
         let context = FixtureContext::new();
         self.checked_copy(context.bounds(), context.storage())
@@ -248,7 +258,9 @@ impl FixtureNumberExt for Integer {
                 panic!("fixture integer {self:?} copies within limits: {stop:?}")
             })
     }
+}
 
+impl FixtureNumberExt for Integer {
     fn fixture_to_string(&self) -> String {
         let context = FixtureContext::new();
         self.to_decimal_text(context.bounds(), context.storage())
@@ -258,7 +270,7 @@ impl FixtureNumberExt for Integer {
     }
 }
 
-impl FixtureNumberExt for Rational {
+impl FixtureCheckedCopy for Rational {
     fn fixture_copy(&self) -> Self {
         let context = FixtureContext::new();
         self.checked_copy(context.bounds(), context.storage())
@@ -266,7 +278,9 @@ impl FixtureNumberExt for Rational {
                 panic!("fixture rational {self:?} copies within limits: {stop:?}")
             })
     }
+}
 
+impl FixtureNumberExt for Rational {
     fn fixture_to_string(&self) -> String {
         let context = FixtureContext::new();
         let numerator = self
@@ -282,6 +296,27 @@ impl FixtureNumberExt for Rational {
                 panic!("fixture rational denominator text is admissible: {stop:?}")
             });
         format!("{}/{}", numerator.as_str(), denominator.as_str())
+    }
+}
+
+impl FixtureCheckedCopy for fsl_foundation::bound::ProofBound {
+    fn fixture_copy(&self) -> Self {
+        let context = FixtureContext::new();
+        self.checked_copy(context.bounds(), context.storage())
+            .unwrap_or_else(|stop| panic!("fixture proof bound copies within limits: {stop:?}"))
+    }
+}
+
+impl<T> FixtureCheckedCopy for crate::model_check::counterexample::TemporalCounterexample<T>
+where
+    T: fsl_eval::simulation::SubjectTransition,
+{
+    fn fixture_copy(&self) -> Self {
+        let context = FixtureContext::new();
+        self.copy_within(context.bounds(), context.storage())
+            .unwrap_or_else(|stop| {
+                panic!("fixture temporal counterexample copies within limits: {stop:?}")
+            })
     }
 }
 
@@ -353,7 +388,8 @@ pub fn fixture_less(left: &Rational, right: &Rational) -> bool {
 #[cfg(test)]
 mod fixture_helper_tests {
     use super::{
-        fixture_add, fixture_integer_value, fixture_less, fixture_rational, FixtureNumberExt,
+        fixture_add, fixture_integer_value, fixture_less, fixture_rational, FixtureCheckedCopy,
+        FixtureNumberExt,
     };
 
     #[test]
@@ -428,7 +464,7 @@ pub mod prelude {
         fixture_add, fixture_integer, fixture_integer_add, fixture_integer_less,
         fixture_integer_mul, fixture_integer_neg, fixture_integer_sub, fixture_integer_value,
         fixture_less, fixture_mul, fixture_neg, fixture_path_equal, fixture_rational, fixture_sub,
-        scalar_limits, FixtureContext, FixtureNumberExt,
+        scalar_limits, FixtureCheckedCopy, FixtureContext, FixtureNumberExt,
     };
     pub use filament_exact::{Cancel, CancelCause, ValueLimits};
 }

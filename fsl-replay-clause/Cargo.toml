@@ -9,7 +9,7 @@ description = "Clause execution over compiled replay units (ADR-039 rank 4)."
 
 [features]
 default = []
-test-support = ["fsl-replay-base/test-support", "fsl-replay-spine/test-support"]
+test-support = ["fsl-replay-base/test-support", "fsl-replay-spine/test-support", "fsl-replay-engine/test-support"]
 filament-extraction = ["fsl-replay-spine/filament-extraction", "dep:fsl-source", "fsl-source/filament-extraction"]
 
 [dependencies]
@@ -49,6 +49,7 @@ fsl-package-base = { workspace = true, features = ["std"] }
 fsl-model-intake = { path = "../fsl-model-intake" }
 fsl-replay-base = { workspace = true, features = ["test-support"] }
 fsl-replay-spine = { workspace = true, features = ["test-support"] }
+fsl-replay-engine = { workspace = true, features = ["test-support"] }
 filament-checked = { workspace = true, features = ["test-support"] }
 fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
 
