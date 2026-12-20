@@ -33,6 +33,7 @@ use crate::temporal::{
 use crate::simulation::model::{guard_stop, GuardSite, GuardStop, ModelSimState, ModelSystem};
 use crate::simulation::{ExpansionStop, StateKey, TransitionSystem};
 use fsl_foundation::diagnostic::EncodingRefusal;
+use fsl_foundation::stop_record::StopRecord;
 
 /// One step of a closed execution: the transition taken and its post-state's
 /// state key.
@@ -521,6 +522,10 @@ pub enum ClosedVerdict {
         /// The kernel stop.
         stop: Stop,
     },
+    /// The temporal evaluation of the body stopped on a bound or an
+    /// interruption; its record is carried unchanged and ranks first, as a
+    /// stop at joint position 0 does.
+    Incomplete(Box<StopRecord>),
     /// A semantic family result was incomplete independently of a kernel stop.
     FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
     /// The same original incomplete family cause retained by its request owner.
@@ -835,7 +840,7 @@ fn judge_closed_body(
                 cause: found.cause,
             }))
         }
-        Ok(TemporalOutcome::Stopped(stop)) => ClosedVerdict::Stopped { position: 0, stop },
+        Ok(TemporalOutcome::Incomplete(record)) => ClosedVerdict::Incomplete(record),
         Ok(TemporalOutcome::FamilyIncomplete(cause)) => ClosedVerdict::FamilyIncomplete(cause),
         Ok(TemporalOutcome::FamilyIncompleteShared(cause)) => {
             ClosedVerdict::FamilyIncompleteShared(cause)
@@ -997,6 +1002,7 @@ pub fn search_partner(
             }
             stopped @ (ClosedVerdict::MatchUndetermined { .. }
             | ClosedVerdict::Stopped { .. }
+            | ClosedVerdict::Incomplete(_)
             | ClosedVerdict::FamilyIncomplete(_)
             | ClosedVerdict::FamilyIncompleteShared(_)) => {
                 let at = stop_position(&stopped);
@@ -1033,7 +1039,9 @@ fn stop_position(verdict: &ClosedVerdict) -> u64 {
         ClosedVerdict::MatchUndetermined { position } | ClosedVerdict::Stopped { position, .. } => {
             *position
         }
-        ClosedVerdict::FamilyIncomplete(_) | ClosedVerdict::FamilyIncompleteShared(_) => 0,
+        ClosedVerdict::Incomplete(_)
+        | ClosedVerdict::FamilyIncomplete(_)
+        | ClosedVerdict::FamilyIncompleteShared(_) => 0,
         _ => 0,
     }
 }
