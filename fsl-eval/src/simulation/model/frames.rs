@@ -1044,6 +1044,7 @@ fn apply_argument(
             &row.reference,
             &args,
             transition.as_ref().ok_or_else(|| stop(BROKEN))?,
+            &walk.ctx(),
         )?),
         None => None,
     };
