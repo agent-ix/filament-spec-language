@@ -3291,7 +3291,7 @@ impl AdmittedEvaluationViewEvaluation
             slot.index,
         );
         let selected = self
-            .select_protocol_slot(&descriptor)
+            .select_protocol_slot(&descriptor, ctx.bounds(), ctx.builder())
             .map_err(protocol_slot::resolve::selection_failure)?;
         selected
             .root()
@@ -3720,7 +3720,7 @@ pub fn evaluate_source_operation_clause(
     ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, CallFailure> {
     let function =
-        fsl_package_read::source_operation::select_source_operation_clause(package, anchor, clause)
+        fsl_package_read::source_operation::select_source_operation_clause(package, anchor, clause, ctx.bounds(), ctx.builder())
             .map_err(protocol_slot::resolve::selection_failure)?;
     let graph = package.checked();
     admit_arguments_under(
@@ -4239,7 +4239,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             slot.index,
         );
         let selected = view
-            .select_protocol_slot(&descriptor)
+            .select_protocol_slot(&descriptor, ctx.bounds(), ctx.builder())
             .map_err(protocol_slot::resolve::selection_failure)?;
         self.evaluate_selected_protocol_slot(&view, &selected, supply, ctx)
     }
@@ -4695,6 +4695,8 @@ impl CheckedPackageEvaluation for CheckedPackage {
                 self.checked().scope().types(),
                 no_objects,
                 &[],
+                ctx.bounds(),
+                ctx.builder(),
             )
             .map_err(|_| fault("empty-object-closure-admits"))?,
         );
