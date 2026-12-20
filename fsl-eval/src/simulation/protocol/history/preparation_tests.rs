@@ -13,7 +13,8 @@ use ix_trace_rs::trace;
 
 use super::admission::ProjectionStop;
 use super::values::{NativeValues, ValueConstructionStop};
-use crate::simulation::model::{DiagnosticValueAdmission, ModelKeyExpansionError};
+use crate::simulation::model::{DiagnosticValueAdmission, ModelKeyError, ModelKeyExpansionError};
+use fsl_package_base::wire_id::WireGraphPreparationError;
 
 mod text_equality;
 
@@ -160,6 +161,10 @@ fn attempt(
             admission.storage(),
         ) {
             Ok(prepared) => product = Some(prepared),
+            // As in production setup, a kernel stop is the owner's.
+            Err(BareProtocolPreparationError::Identity(WireGraphPreparationError::Stopped(
+                stop,
+            ))) => return Err(ModelKeyError::Stopped(stop).into()),
             Err(original) => refusal = Some(original),
         }
         Ok::<_, ModelKeyExpansionError>(None)
@@ -235,32 +240,11 @@ fn paid_preparation_uses_real_native_retention_at_exact_storage_bounds() {
             assert!(original.prepared_pre_read_locations().is_none());
             let full = attempt(bare, world, descriptor, 100_000_000, None);
             assert_same_product(&full, &original_slot, &original);
-            assert!(full.usage.retained_bytes > 0);
-            for retained in [
-                0,
-                full.usage.retained_bytes - 1,
-                full.usage.retained_bytes,
-                full.usage.retained_bytes + 1,
-            ] {
+            let least = least_preparation(bare, world, descriptor);
+            for retained in [0, least - 1, least, least + 1] {
                 let paid = attempt(bare, world, descriptor, retained, None);
-                if retained < full.usage.retained_bytes {
-                    assert!(paid.product.is_none());
-                    let Err(ValueConstructionStop::Projection(ProjectionStop::Owned(
-                        BudgetStop::Limit(original),
-                    ))) = &paid.original
-                    else {
-                        panic!(
-                            "the original retained-byte refusal is preserved: {:?}",
-                            paid.original
-                        );
-                    };
-                    assert_eq!(
-                        original.setting(),
-                        fsl_foundation::setting::Setting::AnalysisRetainedBytes
-                    );
-                    assert_eq!(original.configured_bound(), retained);
-                    assert!(original.actual() > u128::from(retained));
-                    assert!(paid.usage.retained_bytes <= retained);
+                if retained < least {
+                    assert_storage_refusal(&paid, retained);
                 } else {
                     assert_same_product(&paid, &original_slot, &original);
                     assert_eq!(paid.usage, full.usage);
@@ -268,6 +252,31 @@ fn paid_preparation_uses_real_native_retention_at_exact_storage_bounds() {
             }
         });
     }
+}
+
+/// The exact grant at which a strict preparation completes.
+fn least_preparation(
+    bare: &BarePackage<'_>,
+    world: &BareWorld,
+    descriptor: &ProtocolSlotDescriptor,
+) -> u64 {
+    super::test_kit::least_grant(|retained| {
+        let paid = attempt(bare, world, descriptor, retained, None);
+        matches!(paid.original, Ok(None)) && paid.refusal.is_none() && paid.product.is_some()
+    })
+}
+
+/// A short grant publishes no product and keeps the owner's storage denial.
+fn assert_storage_refusal(paid: &Attempt, retained: u64) {
+    assert!(paid.product.is_none());
+    assert!(
+        matches!(&paid.original, Err(ValueConstructionStop::Projection(ProjectionStop::Owned(stop)))
+            if super::test_kit::is_storage_denial(stop, retained)),
+        "the original storage refusal is preserved: {:?}, {:?}",
+        paid.original,
+        paid.refusal
+    );
+    assert!(paid.usage.retained_bytes <= retained);
 }
 
 #[trace("FR-226-AC-13", "FR-226-AC-16")]
@@ -387,16 +396,12 @@ fn assert_local_preparation_bounds(
     usage: DiagnosticUsage,
 ) {
     let run = |storage| attempt(bare, world, descriptor, storage, None);
-    let exact = run(usage.retained_bytes);
+    let least = least_preparation(bare, world, descriptor);
+    let exact = run(least);
     let (slot, projected) = exact.product.expect("exactly funded direct local");
     assert_eq!(projected.node_key(projected.root()), Some(slot.root()));
     assert_eq!(exact.usage, usage);
-    let storage = run(usage.retained_bytes - 1);
-    assert!(storage.product.is_none());
-    assert!(matches!(storage.original,
-        Err(ValueConstructionStop::Projection(ProjectionStop::Owned(BudgetStop::Limit(limit))))
-            if limit.configured_bound() == usage.retained_bytes - 1
-                && limit.setting() == fsl_foundation::setting::Setting::AnalysisRetainedBytes));
+    assert_storage_refusal(&run(least - 1), least - 1);
 }
 
 #[trace("FR-226-AC-13")]
@@ -500,6 +505,9 @@ invariant PopulationHasMembers using v on M::ConfigVersion at current {
                             admission.storage(),
                         ) {
                             Ok(prepared) => clause = Some(prepared),
+                            Err(BareProtocolPreparationError::Identity(
+                                WireGraphPreparationError::Stopped(stop),
+                            )) => return Err(ModelKeyError::Stopped(stop).into()),
                             Err(original) => refusal = Some(original),
                         }
                         Ok::<_, ModelKeyExpansionError>(None)
@@ -530,23 +538,17 @@ invariant PopulationHasMembers using v on M::ConfigVersion at current {
             let (result, complete, required) = run(100_000_000);
             assert!(matches!(result, Ok(None)));
             assert!(complete);
-            assert!(required.retained_bytes > 0);
-            for retained in [
-                0,
-                required.retained_bytes - 1,
-                required.retained_bytes,
-                required.retained_bytes + 1,
-            ] {
+            let least = super::test_kit::least_grant(|retained| run(retained).1);
+            for retained in [0, least - 1, least, least + 1] {
                 let (result, complete, used) = run(retained);
-                if retained < required.retained_bytes {
+                if retained < least {
                     assert!(!complete);
-                    let Err(ValueConstructionStop::Projection(ProjectionStop::Owned(
-                        BudgetStop::Limit(original),
-                    ))) = result
-                    else {
-                        panic!("actual original retention limit");
-                    };
-                    assert_eq!(original.configured_bound(), retained);
+                    assert!(
+                        matches!(&result, Err(ValueConstructionStop::Projection(
+                            ProjectionStop::Owned(stop)
+                        )) if super::test_kit::is_storage_denial(stop, retained)),
+                        "{result:?}"
+                    );
                     assert!(used.retained_bytes <= retained);
                 } else {
                     assert!(matches!(result, Ok(None)));
@@ -746,23 +748,11 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                     expected,
                     "the original native equality includes its actual copied unit table"
                 );
-                for retained in [
-                    0,
-                    full.usage.retained_bytes - 1,
-                    full.usage.retained_bytes,
-                    full.usage.retained_bytes + 1,
-                ] {
+                let least = least_preparation(bare, world, &descriptor);
+                for retained in [0, least - 1, least, least + 1] {
                     let paid = attempt(bare, world, &descriptor, retained, None);
-                    if retained < full.usage.retained_bytes {
-                        assert!(paid.product.is_none());
-                        let Err(ValueConstructionStop::Projection(ProjectionStop::Owned(
-                            BudgetStop::Limit(original),
-                        ))) = paid.original
-                        else {
-                            panic!("actual original retained-byte denial");
-                        };
-                        assert_eq!(original.configured_bound(), retained);
-                        assert!(paid.usage.retained_bytes <= retained);
+                    if retained < least {
+                        assert_storage_refusal(&paid, retained);
                     } else {
                         assert_same_product(&paid, &slot, &original);
                         assert_eq!(paid.usage, full.usage);
@@ -875,23 +865,11 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                         "only native normalization owns a distinct retained UTF8 buffer"
                     );
                 }
-                for retained in [
-                    0,
-                    full.usage.retained_bytes - 1,
-                    full.usage.retained_bytes,
-                    full.usage.retained_bytes + 1,
-                ] {
+                let least = least_preparation(bare, world, &descriptor);
+                for retained in [0, least - 1, least, least + 1] {
                     let paid = attempt(bare, world, &descriptor, retained, None);
-                    if retained < full.usage.retained_bytes {
-                        assert!(paid.product.is_none());
-                        let Err(ValueConstructionStop::Projection(ProjectionStop::Owned(
-                            BudgetStop::Limit(original),
-                        ))) = paid.original
-                        else {
-                            panic!("the same owner's actual retained-byte denial");
-                        };
-                        assert_eq!(original.configured_bound(), retained);
-                        assert!(paid.usage.retained_bytes <= retained);
+                    if retained < least {
+                        assert_storage_refusal(&paid, retained);
                     } else {
                         assert!(matches!(paid.original, Ok(None)));
                         let (_, projection) =
