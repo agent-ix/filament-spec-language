@@ -1175,11 +1175,21 @@ mod replay_refusal_tests {
     use super::*;
     use fsl_foundation::budget::OutputAdmissionLimits;
     use fsl_replay_base::model_check::hyper_counterexample::{HyperCounterexampleKind, HyperTrace};
+    use fsl_replay_base::test_support::prelude::FixtureContext;
     use ix_trace_rs::trace;
 
     #[test]
     #[trace("FR-182-AC-1")]
     fn checker_fault_row_has_no_refuting_evidence() {
+        let fixture = FixtureContext::new();
+        let mut ctx = EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         let mut output = OutputAdmission::new(OutputAdmissionLimits {
             work_units: u64::MAX,
             output_bytes: u64::MAX,
@@ -1198,8 +1208,8 @@ mod replay_refusal_tests {
             &[],
             None,
             &mut output,
-            &Cancel::new(),
-            |_, _| {
+            &mut ctx,
+            |_, _, _| {
                 Err(ReplayRefusal::Fault(
                     filament_semantic_value::catalog::InternalFault::new("test", "replay-faults"),
                 ))
@@ -1215,6 +1225,15 @@ mod replay_refusal_tests {
     #[test]
     #[trace("FR-182-AC-1", "FSpec-FR-331-AC-87")]
     fn hyper_replay_owner_denial_returns_the_original_refusal() {
+        let fixture = FixtureContext::new();
+        let mut ctx = EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         let first = HyperTrace {
             variable: "first".to_owned(),
             alias: "model".to_owned(),
@@ -1256,8 +1275,8 @@ mod replay_refusal_tests {
             &[],
             None,
             &mut output,
-            &Cancel::new(),
-            |payload, loan| {
+            &mut ctx,
+            |payload, loan, _| {
                 assert_eq!(std::ptr::from_mut(loan), original_owner);
                 assert_eq!(payload.traces[0].variable.as_ptr(), original_variable);
                 loan.admit_output_materialization(1)
@@ -1362,11 +1381,21 @@ mod holding_source_tests {
     use fsl_replay_base::model_check::hyper_outcome::HyperReducedScope;
     use fsl_replay_base::model_check::outcome::AppliedReduction;
     use fsl_replay_base::model_check::outcome::RunStats;
+    use fsl_replay_base::test_support::prelude::FixtureContext;
     use ix_trace_rs::trace;
 
     #[test]
     #[trace("FR-182-AC-1", "FR-1051-AC-36", "FSpec-FR-331-AC-87")]
     fn committed_closed_proof_moves_its_original_reductions_into_the_record() {
+        let fixture = FixtureContext::new();
+        let mut ctx = fsl_eval::context::EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         let reductions = vec![AppliedReduction::CopySwap {
             classes: vec![vec!["left".to_owned(), "right".to_owned()]],
         }];
@@ -1394,8 +1423,8 @@ mod holding_source_tests {
             &[],
             None,
             &mut output,
-            &Cancel::new(),
-            |_, _| unreachable!("a closed proof has no counterexample"),
+            &mut ctx,
+            |_, _, _| unreachable!("a closed proof has no counterexample"),
         )
         .expect("closed execution scope settles uncertified without a product certificate");
         let record = settled.record();
@@ -1433,6 +1462,15 @@ mod holding_source_tests {
     #[test]
     #[trace("FR-182-AC-1", "FSpec-FR-331-AC-87")]
     fn closed_tuple_proof_does_not_restore_as_an_infinite_product_proof() {
+        let fixture = FixtureContext::new();
+        let mut ctx = fsl_eval::context::EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         let mut output = OutputAdmission::new(OutputAdmissionLimits {
             work_units: 0,
             output_bytes: 0,
@@ -1445,8 +1483,8 @@ mod holding_source_tests {
             &[],
             None,
             &mut output,
-            &Cancel::new(),
-            |_, _| unreachable!("a closed proof has no counterexample"),
+            &mut ctx,
+            |_, _, _| unreachable!("a closed proof has no counterexample"),
         )
         .expect("the complete closed tuple scope holds");
         let record = settled.record();
@@ -1465,6 +1503,15 @@ mod holding_source_tests {
     #[test]
     #[trace("FR-182-AC-1", "FSpec-FR-331-AC-87")]
     fn refused_holding_settlement_returns_the_original_source_untouched() {
+        let fixture = FixtureContext::new();
+        let mut ctx = fsl_eval::context::EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         let certificates = vec![
             fsl_replay_base::model_check::outcome::ProductClosureCertificate {
                 form: HyperForm::Universal,
@@ -1499,8 +1546,8 @@ mod holding_source_tests {
             &[],
             None,
             &mut output,
-            &Cancel::new(),
-            |_, _| unreachable!("a holding source has no counterexample"),
+            &mut ctx,
+            |_, _, _| unreachable!("a holding source has no counterexample"),
         )
         .expect_err("the original product request is required");
         assert!(matches!(

@@ -15,7 +15,15 @@ fn the_private_fold_checks_its_own_invariants_before_steps_rejections_and_other_
     ));
     with_request(&world, |request| {
         let selected = smt_request(request);
-        let cancel = Cancel::new();
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let mut eval = fsl_eval::context::EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         let entries = selected
             .package
             .checker_record()
@@ -61,7 +69,7 @@ fn the_private_fold_checks_its_own_invariants_before_steps_rejections_and_other_
                 &selected,
                 None,
                 &CertificateCheckLimits::default(),
-                &cancel,
+                &mut eval,
                 output_owner(),
             )
             .unwrap();
@@ -97,7 +105,8 @@ fn the_private_fold_checks_its_own_invariants_before_steps_rejections_and_other_
                 context: &context,
                 matches_original: true,
             };
-            let settled = fold_selected_records(&verdicts, checked, &[hypothesis], None).unwrap();
+            let settled =
+                fold_selected_records(&verdicts, checked, &[hypothesis], None, &mut eval).unwrap();
             let StepSafety::Settlement(safety) = settled.safety else {
                 panic!("the decisive rule owns its aggregate")
             };
@@ -121,13 +130,21 @@ fn the_private_fold_preserves_stopped_source_identity_and_fault_and_other_row_or
     let world = World::new(&cas_refines_counter());
     with_request(&world, |request| {
         let selected = smt_request(request);
-        let cancel = Cancel::new();
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let mut eval = fsl_eval::context::EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         for fault in [false, true] {
             let mut checked = certify_step_records(
                 &selected,
                 None,
                 &CertificateCheckLimits::default(),
-                &cancel,
+                &mut eval,
                 output_owner(),
             )
             .unwrap();
@@ -150,7 +167,7 @@ fn the_private_fold_preserves_stopped_source_identity_and_fault_and_other_row_or
             let parts = checked.entries.iter().map(entry_part).collect::<Vec<_>>();
             let effective = vec![EffectiveStepDecision::Holds; checked.entries.len()];
             let verdicts = decisions(checked.entries, &parts, &effective);
-            let settled = fold_selected_records(&verdicts, checked, &[], None).unwrap();
+            let settled = fold_selected_records(&verdicts, checked, &[], None, &mut eval).unwrap();
             assert!(matches!(settled.safety, StepSafety::Record(0)));
             for row in settled.records {
                 let StepRowSettlement::Generated(row) = row else {
@@ -180,7 +197,7 @@ fn the_private_fold_preserves_stopped_source_identity_and_fault_and_other_row_or
                 &selected,
                 None,
                 &CertificateCheckLimits::default(),
-                &cancel,
+                &mut eval,
                 output_owner(),
             )
             .unwrap();
@@ -199,7 +216,7 @@ fn the_private_fold_preserves_stopped_source_identity_and_fault_and_other_row_or
             }
             let parts = checked.entries.iter().map(entry_part).collect::<Vec<_>>();
             let verdicts = decisions(checked.entries, &parts, &effective);
-            let settled = fold_selected_records(&verdicts, checked, &[], None).unwrap();
+            let settled = fold_selected_records(&verdicts, checked, &[], None, &mut eval).unwrap();
             if counterexample {
                 assert!(
                     matches!(settled.safety, StepSafety::Settlement(safety) if matches!(safety.value.native_value(), TerminalValue::Inconclusive(InconclusiveCause::InductionNotClosed { depth: 1 })))

@@ -779,6 +779,15 @@ mod replay_rows {
     #[trace("TC-690", "FR-235-AC-1")]
     #[test]
     fn checker_observation_rows_preserve_parity_and_native_stop() {
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let mut eval = fsl_eval::context::EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         let violation = payload(CounterexampleKind::Formula);
         let proved = ReplayResultVerdict::from_category(Category::Violation);
         let replayed = ReplayResultVerdict::from_category(Category::Incomplete);
@@ -786,6 +795,7 @@ mod replay_rows {
             ModelTraceObservation::Inconclusive(DisagreementCause::NoValue { proved, replayed }),
             &violation,
             None,
+            &eval,
         );
         assert!(
             matches!(record.value().native_value(), TerminalValue::Inconclusive(
@@ -802,6 +812,7 @@ mod replay_rows {
             },
             &violation,
             None,
+            &eval,
         );
         assert!(matches!(
             record.value().incomplete_cause(),
@@ -825,6 +836,15 @@ mod replay_rows {
     #[trace("TC-690", "FR-235-AC-1")]
     #[test]
     fn checker_observation_rows_keep_the_native_freedom_basis() {
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let mut eval = fsl_eval::context::EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         for (kind, basis) in [
             (
                 CounterexampleKind::Deadlock,
@@ -840,6 +860,7 @@ mod replay_rows {
                 },
                 &violation,
                 None,
+                &eval,
             );
             assert!(matches!(
                 record.value().native_value(),
@@ -1353,7 +1374,6 @@ mod tests {
         use fsl_foundation::diagnostic::Code;
 
         let cases = [
-            (ModelKeyError::Denied, Code::ResourceExhausted),
             (ModelKeyError::SizeOverflow, Code::ResourceExhausted),
             (
                 ModelKeyError::Unsupported("retained-type"),
@@ -1394,7 +1414,7 @@ mod tests {
             assert_eq!(code, expected_code);
             assert_eq!(std::mem::discriminant(&original), original_kind);
             match &original {
-                ModelKeyError::Denied | ModelKeyError::SizeOverflow => {}
+                ModelKeyError::SizeOverflow => {}
                 ModelKeyError::Unsupported(name) => assert_eq!(*name, "retained-type"),
                 ModelKeyError::TransitionIdentity(IdentityRefusal::NonCanonical) => {}
                 ModelKeyError::TransitionIdentity(IdentityRefusal::InputBytes {

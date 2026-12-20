@@ -12,6 +12,7 @@ use fsl_replay_base::model_check::counterexample::{CounterexampleKind, TemporalC
 use fsl_replay_base::model_check::item::CheckItem;
 use fsl_replay_base::model_check::outcome::{ModelCheckOutcome, RunStats};
 use fsl_replay_base::target::{ReplayTargetMembers, RequestTargetWire};
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_replay_base::witness::{EnvelopeSource, NoPayload, Witness, WitnessPacket};
 use fsl_replay_settle::model_check::settle::{
     model_terminal, settle_model_check, settle_model_check_over_stutter_closure,
@@ -20,7 +21,16 @@ use fsl_replay_settle::model_check::settle::{
 use fsl_replay_settle::TerminalRecord;
 
 pub(crate) fn refuted(index: RequestIndex, closure: bool) -> TerminalRecord {
-    fsl_eval::simulation::test_route::with_ctx(|ctx| {
+    let fixture = FixtureContext::new();
+    let mut ctx = fsl_eval::context::EvalContext::route_root(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+        fsl_eval::context::StorageSettings {
+            builder: "storage.builder_bytes",
+            pending: "storage.pending_bytes",
+        },
+    );
+    {
         use crate::counter::{self, CounterStarts};
         let formula = if closure {
             "always eventually holds(c.value > 0)"
@@ -97,13 +107,13 @@ pub(crate) fn refuted(index: RequestIndex, closure: bool) -> TerminalRecord {
         };
         let closure_stutters = if closure {
             let system =
-                fsl_eval::simulation::model::ModelSystem::new(subject.simulation.clone(), ctx)
+                fsl_eval::simulation::model::ModelSystem::new(subject.simulation.clone(), &mut ctx)
                     .expect("the original model subject admits");
             let initial = system
-                .try_initial(ctx)
+                .try_initial(&mut ctx)
                 .expect("the original initial state constructs");
             let (bytes, _) = system
-                .state_key(&initial[0], system.identity_limits(), ctx)
+                .state_key(&initial[0], system.identity_limits(), &mut ctx)
                 .expect("the original initial key encodes");
             vec![
                 fsl_replay_base::model_check::counterexample::ClosureStutter {
@@ -148,9 +158,9 @@ pub(crate) fn refuted(index: RequestIndex, closure: bool) -> TerminalRecord {
             output_bytes: 16_000_000,
         });
         let record = if closure {
-            settle_model_check_over_stutter_closure(outcome, request, &mut output, ctx)
+            settle_model_check_over_stutter_closure(outcome, request, &mut output, &mut ctx)
         } else {
-            settle_model_check(outcome, request, &mut output, ctx)
+            settle_model_check(outcome, request, &mut output, &mut ctx)
         }
         .expect("original independent native replay");
         assert!(
@@ -162,5 +172,5 @@ pub(crate) fn refuted(index: RequestIndex, closure: bool) -> TerminalRecord {
         );
         model_terminal(record, index, BackendId::new("en-1"))
             .expect("native issuer retains its checked refutation")
-    })
+    }
 }
