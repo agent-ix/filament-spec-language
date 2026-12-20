@@ -48,12 +48,20 @@ pub(crate) fn from_checked_time_source(
             CheckedTimeSourceKind::Tick,
             Some(model.clone()),
             Some(checked_id(source.tick_operation_anchor.as_ref().ok_or(
-                EmitRefusal::TimedModelWriterInvariant("checked tick source has no operation anchor"),
+                EmitRefusal::TimedModelWriterInvariant(
+                    "checked tick source has no operation anchor",
+                ),
             )?)),
             Some(format!(
                 "{}/{}",
-                period.numerator().to_decimal_text(bounds, storage)?.as_str(),
-                period.denominator().to_decimal_text(bounds, storage)?.as_str()
+                period
+                    .numerator()
+                    .to_decimal_text(bounds, storage)?
+                    .as_str(),
+                period
+                    .denominator()
+                    .to_decimal_text(bounds, storage)?
+                    .as_str()
             )),
             Some(rational_type),
         ),
@@ -687,11 +695,12 @@ mod family_tests {
     #[test]
     #[trace("FSpec-FR-322-AC-570")]
     fn guard_families_legacy_keys_use_the_unchanged_flat_helper() {
+        let (bounds, storage) = crate::emit::tests::execution();
         use fsl_package_read::internal::test_support::reader_fixtures::{
             admitted_fixture_bytes, admitted_guard_family_witness,
         };
         let original = admitted_guard_family_witness().unwrap();
-        let models = TimedModelNodes::from_admitted(&original).unwrap();
+        let models = TimedModelNodes::from_admitted(&original, &bounds, &storage).unwrap();
         let emitted =
             super::super::emit_timed_models(&original, &models, EmitLimits::fixture()).unwrap();
         let admitted = admitted_fixture_bytes(
@@ -702,8 +711,15 @@ mod family_tests {
         let ids = StructuralIds::default();
         let mut nodes = admitted.resolved_graph().nodes.clone();
         let mut source_map = admitted.source_map().to_vec();
-        super::super::read_index_segments(&ids, &mut nodes, &mut source_map, &mut NoopEmitProbe)
-            .unwrap();
+        super::super::read_index_segments(
+            &ids,
+            &mut nodes,
+            &mut source_map,
+            &mut NoopEmitProbe,
+            &bounds,
+            &storage,
+        )
+        .unwrap();
         let mut keys = ids.key_reader();
         for index in [47, 86] {
             let node = &nodes[index];
@@ -725,22 +741,35 @@ mod family_tests {
                     .all(|member| member["term"] == "reference"));
             }
             let mut operands = Vec::new();
-            super::super::timed_body_operands(&mut keys, &node.body, &mut operands).unwrap();
+            super::super::timed_body_operands(
+                &mut keys,
+                &node.body,
+                &mut operands,
+                &bounds,
+                &storage,
+            )
+            .unwrap();
             let expected = fsl_semantics::check::derived_node_key(
                 &node.node_id.package,
                 NodeTag::TimedModel,
                 "clock_guard",
                 operands,
                 fsl_semantics::check::timed_node_ordinal("clock_guard", node.node_id.ordinal),
+                &bounds,
+                &storage,
             )
             .unwrap();
-            assert_eq!(keys.key(&node.node_id).unwrap(), expected);
+            assert_eq!(
+                keys.key(&node.node_id, &bounds, &storage).unwrap(),
+                expected
+            );
         }
     }
 
     #[test]
     #[trace("FSpec-FR-322-AC-570")]
     fn guard_families_mixed_outer_parts_have_one_prefix_and_ordered_atomic_suffix() {
+        let (bounds, storage) = crate::emit::tests::execution();
         use fsl_package_read::internal::test_support::reader_fixtures::admitted_guard_family_witness;
         let admitted = admitted_guard_family_witness().unwrap();
         let id = |name: &str| CheckedNodeId {
@@ -799,7 +828,9 @@ mod family_tests {
             let ids = StructuralIds::default();
             let mut keys = ids.key_reader();
             let word = |s: &str| PathSegment::Text(s.to_owned());
-            let operand = |id: &CheckedNodeId| PathSegment::Node(ids.key_reader().key(id).unwrap());
+            let operand = |id: &CheckedNodeId| {
+                PathSegment::Node(ids.key_reader().key(id, &bounds, &storage).unwrap())
+            };
             let expected = fsl_semantics::check::derived_node_key(
                 "p",
                 NodeTag::TimedModel,
@@ -839,17 +870,22 @@ mod family_tests {
                     word("end_family"),
                 ],
                 fsl_semantics::check::timed_node_ordinal("clock_guard", 0),
+                &bounds,
+                &storage,
             )
             .unwrap();
-            let actual = super::super::timed_model_node_id(&ids, &mut keys, &node).unwrap();
-            assert_eq!(keys.key(&actual).unwrap(), expected);
+            let actual =
+                super::super::timed_model_node_id(&ids, &mut keys, &node, &bounds, &storage)
+                    .unwrap();
+            assert_eq!(keys.key(&actual, &bounds, &storage).unwrap(), expected);
         }
     }
 
     #[test]
     #[trace("FR-356-AC-14", "FSpec-FR-322-AC-570")]
     fn guard_families_deep_writer_and_identity_use_heap_walks() {
-        std::thread::Builder::new().stack_size(512 * 1024).spawn(|| {
+        let (bounds, storage) = crate::emit::tests::execution();
+        std::thread::Builder::new().stack_size(512 * 1024).spawn(move || {
             let node = CheckedNodeId { package: "p".into(), path: vec![filament_contract_model::CheckedNodePathSegment::Name("n".into())], ordinal: 0 };
             let make = |families| CheckedGuardPart { predicate: node.clone(), binders: Vec::new(), quantifier: None, families, constraints: Vec::new() };
             let mut part = make(Vec::new());
@@ -862,12 +898,13 @@ mod family_tests {
             let ids = StructuralIds::default();
             let mut keys = ids.key_reader();
             let mut operands = Vec::new();
-            assert!(super::super::scoped_guard_operands(&mut keys, &body, &mut operands).unwrap());
+            assert!(super::super::scoped_guard_operands(&mut keys, &body, &mut operands, &bounds, &storage).unwrap());
             let text = |value: &str| PathSegment::Text(value.to_owned());
-            let reference = PathSegment::Node(ids.key_reader().key(&node).unwrap());
-            let mut expected = vec![text("operation"), reference.clone(), text("parts"), text("predicate"), reference.clone(), text("families"), text("part"), text("0")];
+            let node_key = ids.key_reader().key(&node, &bounds, &storage).unwrap();
+            let reference = || PathSegment::Node(node_key.clone());
+            let mut expected = vec![text("operation"), reference(), text("parts"), text("predicate"), reference(), text("families"), text("part"), text("0")];
             for depth in 0..100_000 {
-                expected.extend([text("family"), text("0"), text("domain"), reference.clone(), text("binders"), reference.clone(), text("quantifier"), text("each"), text("parts"), text("part"), text("0"), text("predicate"), reference.clone(), text("constraints")]);
+                expected.extend([text("family"), text("0"), text("domain"), reference(), text("binders"), reference(), text("quantifier"), text("each"), text("parts"), text("part"), text("0"), text("predicate"), reference(), text("constraints")]);
                 if depth != 99_999 { expected.push(text("families")); }
             }
             for _ in 0..100_000 { expected.extend([text("end_part"), text("end_family")]); }

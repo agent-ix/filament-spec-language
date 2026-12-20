@@ -10,13 +10,15 @@ use ix_trace_rs::trace;
 #[trace("FR-093-AC-78", "TC-1231", "FSpec-FR-322-AC-103", "FSpec-TC-280")]
 #[test]
 fn bytes_operations_emit_and_pass_strict_checked_package_v2_admission() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let emission = emitted(
         "function len using v(a: Bytes, b: Bytes): Integer pure { length(b) }\n\
          function cat using v(a: Bytes, b: Bytes): Bytes pure { concat(a, b) }",
     );
     let package: Value =
         serde_json::from_slice(emission.package().bytes()).expect("the package is JSON");
-    let graph = WireGraph::of_package_value(&package).expect("the emitted operand graph");
+    let graph = WireGraph::of_package_value(&package, &bounds, &storage)
+        .expect("the emitted operand graph");
     let bodies: Vec<Value> = package["semantic_graph"]["nodes"]
         .as_array()
         .expect("semantic graph nodes")
@@ -24,7 +26,13 @@ fn bytes_operations_emit_and_pass_strict_checked_package_v2_admission() {
         .enumerate()
         .map(|(holder, row)| {
             graph
-                .structural_value_in_row(holder, &row["body"])
+                .structural_value_in_row(
+                    holder,
+                    &row["body"],
+                    &filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &filament_exact::Cancel::new(),
+                )
                 .expect("a structural node body")
         })
         .collect();
@@ -56,6 +64,7 @@ fn bytes_operations_emit_and_pass_strict_checked_package_v2_admission() {
 #[trace("FR-093-AC-19", "FR-940-AC-70", "TC-1231")]
 #[test]
 fn bytes_and_json_object_literals_emit_canonical_payloads_and_read_back() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let emission = emitted(
         "function b using v(): Bytes pure { Bytes(\"00ff\") }\n\
          function j using v(): JsonObject pure { JsonObject(\"{\\\"a\\\":[true,null]}\") }\n\
@@ -63,7 +72,8 @@ fn bytes_and_json_object_literals_emit_canonical_payloads_and_read_back() {
     );
     let package: Value =
         serde_json::from_slice(emission.package().bytes()).expect("the package is JSON");
-    let graph = WireGraph::of_package_value(&package).expect("the emitted operand graph");
+    let graph = WireGraph::of_package_value(&package, &bounds, &storage)
+        .expect("the emitted operand graph");
     let bodies: Vec<Value> = package["semantic_graph"]["nodes"]
         .as_array()
         .expect("semantic graph nodes")
@@ -71,7 +81,13 @@ fn bytes_and_json_object_literals_emit_canonical_payloads_and_read_back() {
         .enumerate()
         .map(|(holder, row)| {
             graph
-                .structural_value_in_row(holder, &row["body"])
+                .structural_value_in_row(
+                    holder,
+                    &row["body"],
+                    &filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &filament_exact::Cancel::new(),
+                )
                 .expect("a structural node body")
         })
         .collect();

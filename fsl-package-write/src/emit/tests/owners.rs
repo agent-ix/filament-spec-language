@@ -6,7 +6,7 @@
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
-use filament_exact::{EffectiveId, Integer};
+use filament_exact::EffectiveId;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::declaration::ObjectTypeDeclaration;
 use fsl_semantics::check::{
@@ -95,16 +95,21 @@ pub(super) fn node_where<'w>(wire: &'w Value, tag: &str, form: &str) -> Vec<&'w 
 
 /// `record P { x: Int[0, 9]; }` and `record Tree { kids: Sequence<Tree>[0, 3]; }`.
 fn p_and_tree_types() -> TypeEnvironment {
-    let tree = NodeKey::new("pkg", vec![PathSegment::Text("Tree".to_owned())], 0).unwrap();
-    let kids = ValueType::collection(CollectionType::new(
-        CollectionKind::Sequence,
-        ValueType::Composite(tree.clone()),
-        Some(CardinalityBound::new(0, 3).unwrap()),
-    ));
-    TypeEnvironment::new(
+    let (bounds, storage) = crate::emit::tests::execution();
+    let tree = crate::emit::tests::node_key("pkg", vec![PathSegment::Text("Tree".to_owned())], 0);
+    let kids = ValueType::collection(
+        CollectionType::new(
+            CollectionKind::Sequence,
+            ValueType::Composite(tree.clone()),
+            Some(CardinalityBound::new(0, 3).unwrap()),
+        ),
+        &bounds,
+        &storage,
+    );
+    crate::emit::tests::type_environment(
         [
             CompositeDeclaration::new(
-                NodeKey::new("pkg", vec![PathSegment::Text("P".to_owned())], 0).unwrap(),
+                crate::emit::tests::node_key("pkg", vec![PathSegment::Text("P".to_owned())], 0),
                 "P",
                 CompositeShape::Record(vec![FieldDeclaration::new(
                     "x",
@@ -117,14 +122,13 @@ fn p_and_tree_types() -> TypeEnvironment {
                 "Tree",
                 CompositeShape::Record(vec![FieldDeclaration::new(
                     "kids",
-                    kids,
+                    kids.expect("a sequence type"),
                     Presence::Required,
                 )]),
             ),
         ],
         [],
     )
-    .expect("FR-143 admits P and Tree")
 }
 
 /// FR-093-AC-21 (TC-416 step 12), source-owned nodes: under owner (`a`, `u`)
@@ -186,7 +190,7 @@ fn source_declared_nodes_carry_their_source_owner() {
 /// The AC-22 source, keyed identically while its owning source changes.
 fn point_and_list_under(owner: &str) -> Emission {
     let point = CompositeDeclaration::new(
-        NodeKey::new("pkg", vec![PathSegment::Text("Point".to_owned())], 0).unwrap(),
+        crate::emit::tests::node_key("pkg", vec![PathSegment::Text("Point".to_owned())], 0),
         "Point",
         CompositeShape::Record(vec![FieldDeclaration::new(
             "x",
@@ -194,7 +198,8 @@ fn point_and_list_under(owner: &str) -> Emission {
             Presence::Required,
         )]),
     );
-    let list_key = NodeKey::new("pkg", vec![PathSegment::Text("List".to_owned())], 0).unwrap();
+    let list_key =
+        crate::emit::tests::node_key("pkg", vec![PathSegment::Text("List".to_owned())], 0);
     let list = CompositeDeclaration::new(
         list_key.clone(),
         "List",
@@ -204,7 +209,7 @@ fn point_and_list_under(owner: &str) -> Emission {
             Presence::Optional,
         )]),
     );
-    let types = TypeEnvironment::new([point, list], []).expect("Point and recursive List");
+    let types = crate::emit::tests::type_environment([point, list], []);
     let mut declarations = PackageDeclarations::new(
         RawSourceRef::new("agent-ix", owner).expect("a source owner"),
         "pkg",
@@ -371,7 +376,7 @@ fn clauses(order: EffectiveId, sub: EffectiveId) -> OperationClauses {
             .insert(operation.clone(), Expression::boolean(precondition));
         clauses
             .own_body
-            .insert(operation, Expression::integer(Integer::from(body)));
+            .insert(operation, Expression::integer(body));
     }
     clauses
 }
@@ -380,6 +385,7 @@ fn clauses(order: EffectiveId, sub: EffectiveId) -> OperationClauses {
 /// at the operation `root`, joined by a declared function over a
 /// `Reference<M::Order>` parameter, checked and linked.
 fn acme_dispatch_package(root: &str) -> CheckedPackage {
+    let (bounds, storage) = crate::emit::tests::execution();
     let package = DomainPackage::new(
         DomainPackageRef {
             identity: "acme/orders".to_owned(),
@@ -392,23 +398,26 @@ fn acme_dispatch_package(root: &str) -> CheckedPackage {
             query("Sub/size", "Sub", Some("Order/size")),
         ],
     );
-    let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::UNLIMITED)
-    else {
+    let NormalizeOutcome::Completed(view) = normalize(
+        &package,
+        ModelNormalizationLimits::UNLIMITED,
+        &bounds,
+        &storage,
+    ) else {
         panic!("acme/orders normalizes");
     };
-    let model = AdmittedModel::new(&package, &view).expect("the view is the package's own");
+    let model = AdmittedModel::new(&package, &view, &bounds, &storage)
+        .expect("the view is the package's own");
     let id = |name: &str| view.type_identities()[&model_key(name)].clone();
     let (order, sub) = (id("Order"), id("Sub"));
-    let types = TypeEnvironment::new(
+    let types = crate::emit::tests::type_environment(
         [],
         [
             ObjectTypeDeclaration::new(order.clone(), "M::Order", Vec::new()),
             ObjectTypeDeclaration::new(sub.clone(), "M::Sub", Vec::new())
                 .with_supertypes(vec![order.clone()]),
         ],
-    )
-    .expect("the acme object types admit");
+    );
     let held = FunctionDeclaration::new(
         "held",
         vec![("r".to_owned(), TypeForm::name("M::Order", SPAN))],
@@ -419,7 +428,7 @@ fn acme_dispatch_package(root: &str) -> CheckedPackage {
     let mut meter = NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED);
     let mut declarations = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view).unwrap(),
+        fsl_semantics::check::model_type_environment("fixture", &view, &bounds, &storage).unwrap(),
         &DispatchRoot {
             key: model_key(root),
             closure: GeneralizationClosure::Closed,
@@ -429,6 +438,8 @@ fn acme_dispatch_package(root: &str) -> CheckedPackage {
         "pkg".to_owned(),
         &mut meter,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &bounds,
+        &storage,
     )
     .unwrap_or_else(|refusal| panic!("{root} links and checks: {refusal:?}"));
     declarations.types = types;
@@ -574,6 +585,7 @@ fn an_aliasless_models_rows_name_emitted_declaring_nodes() {
 #[trace("FR-092-AC-8", "TC-413")]
 #[test]
 fn a_source_enum_and_member_carry_structural_ids_path_and_source_owner() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let status = status_enum(
         json!({"kind": "source", "authority": "a", "identity": "u", "package_name": "pkg"}),
         "Status",
@@ -594,10 +606,10 @@ fn a_source_enum_and_member_carry_structural_ids_path_and_source_owner() {
         .filter(|node| node["semantic_form"] == "enum_value")
         .collect();
     assert_eq!(members.len(), 2);
-    let graph = crate::wire_id::WireGraph::of_package_value(&wire).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(&wire, &bounds, &storage).unwrap();
     for node in std::iter::once(declaration).chain(members) {
         graph
-            .key_of_value(&node["node_id"])
+            .key_of_value(&node["node_id"], &bounds, &storage)
             .expect("a structural node id");
         assert!(node.get("nominal_identity_preimage").is_none());
     }

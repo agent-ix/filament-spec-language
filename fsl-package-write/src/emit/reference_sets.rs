@@ -128,6 +128,7 @@ mod tests {
     #[trace("FSpec-FR-464-AC-3")]
     #[test]
     fn operand_slots_and_graph_positions_do_not_order_reference_sets() {
+        let (bounds, storage) = crate::emit::tests::execution();
         // Both target IDs have identical outer paths, differing only in the
         // identity their operand resolves to. Reverse both graph order and
         // slot numbering; resolve in each document before comparing.
@@ -145,13 +146,17 @@ mod tests {
                     {"node_id":node(slots[0])}, {"node_id":node(slots[1])}],
                 "operand_rows":[[], [], [1, 0], [1, 0]]
             }});
-            let graph = WireGraph::of_package_value(&wire).unwrap();
+            let graph = WireGraph::of_package_value(&wire, &bounds, &storage).unwrap();
             let input: Vec<_> = [2, 3]
                 .iter()
                 .map(|&at| {
                     structural_id(
                         &graph
-                            .key_of_value(&wire["semantic_graph"]["nodes"][at]["node_id"])
+                            .key_of_value(
+                                &wire["semantic_graph"]["nodes"][at]["node_id"],
+                                &bounds,
+                                &storage,
+                            )
                             .unwrap(),
                     )
                 })
