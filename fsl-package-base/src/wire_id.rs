@@ -1377,6 +1377,120 @@ fn check_component_assumptions(
     Ok(())
 }
 
+/// One step of an RFC 6901 pointer, ordered as the document's canonical
+/// bytes order it: array positions numerically, member names bytewise.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum Step {
+    Position(usize),
+    Name(String),
+}
+
+fn pointer_of(steps: &[Step]) -> String {
+    steps
+        .iter()
+        .map(|step| match step {
+            Step::Position(at) => format!("/{at}"),
+            Step::Name(name) => format!("/{}", name.replace('~', "~0").replace('/', "~1")),
+        })
+        .collect()
+}
+
+/// The RFC 6901 pointer, relative to `value`, of the `node` member of the
+/// first index segment (`{"node": i}`, `i` not below `len`) in a node id's
+/// `path` anywhere under `value`, in the order of the document's canonical
+/// bytes, with that index.
+fn out_of_range_segment(value: &serde_json::Value, len: usize) -> Option<(String, u64)> {
+    let mut pending: Vec<(Vec<Step>, &serde_json::Value)> = vec![(Vec::new(), value)];
+    let mut found: Option<(Vec<Step>, u64)> = None;
+    while let Some((steps, current)) = pending.pop() {
+        match current {
+            serde_json::Value::Object(members) => {
+                if let Some(path) = members.get("path").and_then(serde_json::Value::as_array) {
+                    for (at, segment) in path.iter().enumerate() {
+                        let Some(index) = segment
+                            .as_object()
+                            .filter(|segment| segment.len() == 1)
+                            .and_then(|segment| segment.get("node"))
+                            .and_then(serde_json::Value::as_u64)
+                        else {
+                            continue;
+                        };
+                        if usize::try_from(index).map_or(true, |index| index >= len) {
+                            let mut here = steps.clone();
+                            here.extend([
+                                Step::Name("path".to_owned()),
+                                Step::Position(at),
+                                Step::Name("node".to_owned()),
+                            ]);
+                            if found.as_ref().is_none_or(|(best, _)| here < *best) {
+                                found = Some((here, index));
+                            }
+                        }
+                    }
+                }
+                for (name, member) in members {
+                    let mut here = steps.clone();
+                    here.push(Step::Name(name.clone()));
+                    pending.push((here, member));
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for (at, item) in items.iter().enumerate() {
+                    let mut here = steps.clone();
+                    here.push(Step::Position(at));
+                    pending.push((here, item));
+                }
+            }
+            _ => {}
+        }
+    }
+    found.map(|(steps, index)| (pointer_of(&steps), index))
+}
+
+/// FSpec FR-322 "Scope": the structural form of the `component-guarantee`
+/// slot `key` of a `composition` item, whose node ids index `graph`, the
+/// graph of the package of the slot's component (`package`, `None` when the
+/// guarantee names no `components` entry). The check of the subject identity
+/// precedes the range check. `assumptions` is the owning declaration's derived
+/// peer slot vector; those indices remain unchanged in either identity form.
+///
+/// # Errors
+///
+/// [`ComponentKeyRefusal`].
+#[implements("FR-1044-AC-15", "FR-530-AC-10")]
+#[implements("FSpec-FR-492-AC-18")]
+pub fn component_key_structural(
+    graph: &WireGraph,
+    package: Option<&str>,
+    key: &serde_json::Value,
+    assumptions: &[usize],
+    native: &NativeJoinBudget,
+    identity: IdentityLimits,
+    cancel: &Cancel,
+) -> Result<serde_json::Value, ComponentKeyRefusal> {
+    check_component_key_package(package, key)?;
+    check_component_assumptions(key, assumptions)
+        .map_err(|refusal| ComponentKeyRefusal::Unresolved(refusal.into()))?;
+    let mut provision =
+        AccountedGraph::new(native, identity, cancel).map_err(ComponentKeyRefusal::Unresolved)?;
+    // The key is admitted under the identity limits before the range check
+    // walks it.
+    provision
+        .encode(key, u64::MAX)
+        .map_err(ComponentKeyRefusal::Unresolved)?;
+    let len = graph.keys().len();
+    if let Some((pointer, index)) = out_of_range_segment(key, len) {
+        return Err(ComponentKeyRefusal::IndexOutOfRange {
+            pointer,
+            index,
+            len,
+        });
+    }
+    graph
+        .identity_value(key, None, IdentityView::Structural, &mut provision)
+        .map_err(ComponentKeyRefusal::Unresolved)
+}
+
 /// Resolve a component key under its original accounting, identity and stop
 /// authority. Package and source-assumption checks precede operand resolution.
 ///
@@ -2754,6 +2868,43 @@ mod accounted_graph_tests {
             native.visit_denial().is_none(),
             "the identity ceiling, not native exhaustion, stopped expansion"
         );
+    }
+
+    #[trace("FR-226-AC-13", "FSpec-FR-492-AC-19", "FR-620-AC-21")]
+    #[test]
+    fn accounted_graph_index_funds_map_and_bucket_reservations() {
+        let cancel = Cancel::new();
+        let identity = IdentityLimits::default();
+        let (bounds, storage) = super::test_limits::limits();
+        let key = NodeKey::construct(
+            "p".to_owned(),
+            vec![PathSegment::Text("leaf".to_owned())],
+            0,
+            &bounds,
+            &storage,
+        )
+        .expect("valid index key");
+        let hash = graph_index_hash(&key);
+        let mut index = GraphIndex::new();
+        let funded = NativeJoinBudget::new(1_000_000, 1 << 30);
+        {
+            let mut provision = AccountedGraph::new(&funded, identity, &cancel).unwrap();
+            provision
+                .index_insert(&mut index, &key, 7)
+                .expect("funded map and bucket reservations");
+            provision
+                .index_insert(&mut index, &key, 9)
+                .expect("funded duplicate updates its position");
+        }
+        assert_eq!(index[&hash].len(), 1);
+        assert_eq!(index[&hash][0].1, 9);
+
+        let empty = NativeJoinBudget::new(1_000_000, 0);
+        let mut rejected_index = GraphIndex::new();
+        let error = AccountedGraph::new(&empty, identity, &cancel)
+            .and_then(|mut provision| provision.index_insert(&mut rejected_index, &key, 11));
+        assert!(error.is_err());
+        assert!(rejected_index.is_empty(), "denial precedes index insertion");
     }
 
     #[trace("FSpec-FR-492-AC-19", "FR-621-AC-35", "FR-620-AC-21")]

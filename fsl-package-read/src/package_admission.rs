@@ -825,3 +825,48 @@ fn identity_at(bytes: &[u8], pointer: &str) -> Option<String> {
         .or_else(|| value.get("identity").and_then(serde_json::Value::as_str))
         .map(str::to_owned)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filament_exact::{Needed, PhysicalStop, Stop, StorageClass};
+    use ix_trace_rs::trace;
+
+    /// A host allocation failure during the strict read says nothing about the
+    /// package: it is an internal failure naming the requested size, with no
+    /// package locus and no setting to raise.
+    #[trace("FR-096-AC-24")]
+    #[test]
+    fn a_host_allocation_failure_is_an_internal_failure_not_a_package_refusal() {
+        let stop = Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: 128,
+        });
+        let refusal = stopped_refusal(stop.clone());
+        assert_eq!(refusal.code, Code::RuntimeInvariant);
+        assert_eq!(refusal.cause, None);
+        assert_eq!(refusal.pointer, None);
+        assert_eq!(refusal.identity, None);
+        assert_eq!(refusal.limit, None);
+        assert_eq!(
+            refusal.reader_failure,
+            Some(Box::new(PackageAdmissionReaderFailure::Stopped(stop)))
+        );
+        assert!(refusal.label().contains("requested_bytes: 128"));
+    }
+
+    /// FR-255-AC-51: the strict-read storage denial keeps its own setting.
+    #[trace("FR-255-AC-51", "TC-721")]
+    #[test]
+    fn strict_read_storage_denial_names_the_byte_setting() {
+        let refusal = stopped_refusal(Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Workspace,
+            bound: 4,
+            requested: Needed::Exact(9),
+        }));
+        let limit = refusal.limit.expect("the storage denial has a limit");
+        assert_eq!(limit.setting(), fsl_foundation::Setting::I2ReadStorageBytes);
+        assert_eq!(limit.configured_bound(), 4);
+        assert_eq!(limit.actual(), 9);
+        assert_eq!(refusal.code, Code::StageLimitExceeded);
+    }
+}
