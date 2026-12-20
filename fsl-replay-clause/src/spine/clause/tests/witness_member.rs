@@ -6,11 +6,15 @@
 
 use super::frame_replay::unit_for;
 use super::*;
+use crate::history_fixture::{
+    history_domain_document, packages, run_invocation, snapshot, unit_text,
+};
 pub(super) use crate::history_fixture::{run_current, run_pre_call};
-use crate::history_fixture::{history_domain_document, packages, unit_text, snapshot, run_invocation};
-use filament_semantic_value::value_path::{ObservationIdentity, RuntimeValuePath, ValuePathStep, ValuePathSubject};
+use filament_semantic_value::value_path::{
+    ObservationIdentity, RuntimeValuePath, ValuePathStep, ValuePathSubject,
+};
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-
 
 #[trace("FR-003-AC-9")]
 #[test]
@@ -26,7 +30,6 @@ fn private_history_and_maybe_history_source_keeps_format_identity() {
     .expect("the original history member fixture emits");
 }
 
-
 /// Count authored comparisons retained on an invariant's own level.
 pub(super) fn comparison_report_count_current(clause: &str, history: &[i64]) -> usize {
     let (label, bytes) = document_ref_and_bytes("member-current", |label| {
@@ -36,37 +39,48 @@ pub(super) fn comparison_report_count_current(clause: &str, history: &[i64]) -> 
     let snapshots = [(label, bytes)].into_iter().collect::<BTreeMap<_, _>>();
     let invocations = BTreeMap::new();
     let unit = unit_for(unit_text(), history_domain_document());
+    let fixture = FixtureContext::new();
+    let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
     let graph = unit.compiled.package.checker_record();
     let declaration = graph
         .checked()
         .state_clause(clause)
         .expect("the clause is declared");
-    let packages = fsl_model_intake::package_input([unit.domain_document.as_slice()])
-        .expect("the model package admits");
+    let packages = fsl_model_intake::package_input(
+        [unit.domain_document.as_slice()],
+        context.bounds(),
+        context.builder(),
+    )
+    .expect("the model package admits");
     let observations = admit_clause_observations(
         graph,
         declaration,
-        &packages,
-        ModelNormalizationLimits::default(),
-        &Provisions {
-            snapshots: &snapshots,
-            invocations: &invocations,
+        crate::spine::clause::ObservationSources {
+            packages: &packages,
+            model_limits: ModelNormalizationLimits::default(),
+            provisions: &Provisions {
+                snapshots: &snapshots,
+                invocations: &invocations,
+            },
+            observation_limits: ObservationLimits::default(),
         },
         &selection,
-        ObservationLimits::default(),
+        &context,
     )
     .expect("the selected observation admits");
     let evaluation = unit
         .compiled
         .package
         .evaluate_clause(
-            &QualifiedName::unqualified(clause).expect("the clause name is unqualified"),
+            &QualifiedName::unqualified(clause, context.bounds(), context.builder())
+                .expect("the clause name is unqualified"),
             &observations,
-            &mut Meter::new(default_accounting(1_000_000)),
+            &mut context,
         )
         .expect("the clause evaluates");
     graph
-        .occurrences()
+        .occurrences(context.bounds(), context.builder())
+        .expect("the fixture occurrence order fits its bounds")
         .filter_map(|(_, _, location)| {
             matches!(
                 &location.origin,
@@ -80,7 +94,6 @@ pub(super) fn comparison_report_count_current(clause: &str, history: &[i64]) -> 
         })
         .count()
 }
-
 
 /// The value path of `mid.history` in the snapshot labelled `identity`.
 fn history_path(report: &super::super::ClauseRunReport, identity: &str) -> RuntimeValuePath {
@@ -105,6 +118,7 @@ fn history_path(report: &super::super::ClauseRunReport, identity: &str) -> Runti
 #[trace("TC-740", "FR-265-AC-7")]
 #[test]
 fn tc_740_a_member_domain_records_the_stored_member() {
+    let fixture = FixtureContext::new();
     let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             work_units: 1_000_000,
@@ -117,17 +131,18 @@ fn tc_740_a_member_domain_records_the_stored_member() {
     assert_eq!(
         filament_exact::compare_keys(
             witness.deciding_element.value().expect("a kernel value"),
-            &Value::Integer(filament_exact::Integer::from(600_i64))
-        ),
+            &Value::Integer(filament_exact::Integer::from(600_i64)),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("fixture value comparison completes"),
         Some(std::cmp::Ordering::Equal)
     );
-    assert!(
-        fixture_path_equal(
-            &witness.value_path,
-            &history_path(&report, "member-current"),
-            &mut comparison_owner,
-        )
-    );
+    assert!(fixture_path_equal(
+        &witness.value_path,
+        &history_path(&report, "member-current"),
+        &mut comparison_owner,
+    ));
 }
 
 /// TC-740 step 7 (FR-265-AC-7): a set conversion of the stored member keeps
@@ -146,13 +161,11 @@ fn tc_740_a_converted_member_keeps_the_stored_position() {
     let report = run_current("ConvertedAll", &[700, 0, 600]);
     let witness = report.witness.as_ref().expect("the forall is refuted");
     assert_eq!(witness.index, Some(2));
-    assert!(
-        fixture_path_equal(
-            &witness.value_path,
-            &history_path(&report, "member-current"),
-            &mut comparison_owner,
-        )
-    );
+    assert!(fixture_path_equal(
+        &witness.value_path,
+        &history_path(&report, "member-current"),
+        &mut comparison_owner,
+    ));
 }
 
 /// TC-740 step 7 (FR-265-AC-7): a precondition reads the pre snapshot, so a
@@ -171,13 +184,11 @@ fn tc_740_a_precondition_names_the_pre_observation_in_both_forms() {
     let invocation = run_invocation(&[0, 600, 700]);
     let witness = pre_call.witness.as_ref().expect("the forall is refuted");
     assert_eq!(witness.index, Some(1));
-    assert!(
-        fixture_path_equal(
-            &witness.value_path,
-            &history_path(&pre_call, "member-pre"),
-            &mut comparison_owner,
-        )
-    );
+    assert!(fixture_path_equal(
+        &witness.value_path,
+        &history_path(&pre_call, "member-pre"),
+        &mut comparison_owner,
+    ));
     assert!(super::witness::records_equal(
         (invocation.witness).as_ref(),
         (pre_call.witness).as_ref(),
@@ -206,7 +217,9 @@ fn tc_740_an_optional_member_domain_records_the_option_value_step() {
         ValuePathStep::Member("maybeHistory".to_owned()),
         ValuePathStep::OptionValue,
     ];
-    assert!(
-        fixture_path_equal(&witness.value_path, &expected, &mut comparison_owner)
-    );
+    assert!(fixture_path_equal(
+        &witness.value_path,
+        &expected,
+        &mut comparison_owner
+    ));
 }

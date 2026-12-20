@@ -32,7 +32,7 @@ use fsl_replay_base::result::{
 };
 use fsl_replay_base::result::{DecidingElement, SeparatingWitnessRecord};
 use fsl_replay_base::result::{ReplaySource, StateClauseCounterexample};
-use fsl_replay_base::test_support::prelude::FixtureCheckedCopy;
+use fsl_replay_base::test_support::prelude::{FixtureCheckedCopy, FixtureContext};
 use fsl_replay_base::witness::WitnessEnvelope;
 use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
 use fsl_replay_engine::execute::{separate, settle_separation, stopped_reason, SeparationOutcome};
@@ -45,7 +45,14 @@ fn variant(seed: u8) -> filament_exact::VariantId {
     use crate::fixture_ids::node;
     use filament_exact::VariantId;
 
-    VariantId::new(node(0), format!("Case{seed}")).expect("a fixture case name is not empty")
+    let fixture = FixtureContext::new();
+    VariantId::construct(
+        node(0),
+        format!("Case{seed}"),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("a fixture case name fits its bounds")
 }
 
 pub(super) fn records_equal(
@@ -56,8 +63,10 @@ pub(super) fn records_equal(
     match (actual, expected) {
         (None, None) => true,
         (Some(actual), Some(expected)) => {
+            let fixture = FixtureContext::new();
+            let context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
             fsl_replay_engine::execute::separating_records_equal_with_funding(
-                actual, expected, owner,
+                actual, expected, &context, owner,
             )
             .expect("the fixture comparison stays within its supplied output owner")
         }
@@ -78,8 +87,7 @@ pub(super) fn assert_replay_witness_fields(
     assert_eq!(actual.category(), expected.category());
     assert_eq!(actual.value(), expected.value());
     assert_eq!(actual.resolved_regions(), expected.resolved_regions());
-    assert_eq!(actual.charges(), expected.charges());
-    assert_eq!(actual.limit(), expected.limit());
+    assert_eq!(actual.stop(), expected.stop());
     assert_eq!(actual.pre_call_limit(), expected.pre_call_limit());
     assert_eq!(
         actual.function_parameter_paths().len(),
@@ -300,7 +308,10 @@ fn tc_3121_run(
 ) -> crate::spine::clause::ClauseRunReport {
     let (selection, snapshots) = selection(clause, snapshot, self_key);
     let document = config_version_domain_document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let fixture = FixtureContext::new();
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()], fixture.bounds(), fixture.storage())
+            .unwrap();
     let mut request = config_version_request_for(
         tc_3121_unit_text(),
         packages,
@@ -426,7 +437,13 @@ fn version_advances_clause_report(
         serde_json::to_vec(&value).expect("the invocation fixture serializes")
     });
     let domain_document = config_version_domain_document();
-    let packages = fsl_model_intake::package_input([domain_document.as_slice()]).unwrap();
+    let fixture = FixtureContext::new();
+    let packages = fsl_model_intake::package_input(
+        [domain_document.as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .unwrap();
     let selection = config_version_invocation_selection("VersionAdvances", invocation.clone());
     let mut request = config_version_request_for(
         tc_3121_version_unit_text(),
@@ -486,7 +503,7 @@ fn private_witness_and_codec_sources_keep_format_identity() {
 fn run_with_snapshot_edit(
     edit: impl FnOnce(&mut serde_json::Value),
 ) -> crate::spine::clause::ClauseRunReport {
-    let mut request = clause_request("AllBelow", Snapshot::Low, "child", 1_000_000);
+    let mut request = clause_request("AllBelow", Snapshot::Low, "child");
     let (label, bytes) = request
         .snapshots
         .iter()
@@ -747,7 +764,7 @@ fn native_result_two_writes_decisive_closed_and_unavailable_reports() {
             false,
         ),
         (
-            run_clause(clause_request("AllBelow", Snapshot::High, "mid", 0)).unwrap(),
+            run_clause(clause_request("AllBelow", Snapshot::High, "mid")).unwrap(),
             "unavailable",
             false,
         ),
@@ -2577,9 +2594,10 @@ fn replay_case_with_observation(
     fsl_replay_certificate_check::request::decoder::ReplayRequestWire,
     Result<WitnessEnvelope<StateClauseCounterexample>, fsl_replay_base::witness::WitnessRefusal>,
 ) {
+    let fixture = FixtureContext::new();
     let target = fsl_replay_base::target::ReplayTarget::state_clause(
-        fsl_foundation::QualifiedName::new(vec![filament_exact::Identifier::new(clause).unwrap()])
-            .unwrap(),
+        fsl_foundation::QualifiedName::unqualified(clause, fixture.bounds(), fixture.storage())
+            .expect("the clause name is a bounded identifier"),
     );
     let wire = super::frame_replay::request_from_package(
         unit.compiled.emitted.bytes(),
