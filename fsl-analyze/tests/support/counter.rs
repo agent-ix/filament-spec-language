@@ -14,6 +14,7 @@ use filament_semantic_value::checking::CheckMode;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{ObjectId, ObjectReference, Value, ValueLimits};
 use fsl_eval::context::EvalContext;
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::{
@@ -229,9 +230,13 @@ const SOURCE: UnitSource<'static> = UnitSource {
 };
 
 fn declarations_from_text(document: &[u8], text: String) -> PackageDeclarations {
-    let packages = fsl_eval::simulation::test_route::with_ctx(|ctx| {
-        fsl_model_intake::package_input([document], ctx.bounds(), ctx.builder()).unwrap()
-    });
+    let context = FixtureContext::new();
+    let packages = fsl_model_intake::package_input(
+        [document],
+        context.bounds(),
+        context.storage(),
+    )
+    .unwrap();
     shared_world::declarations(
         &text,
         &SOURCE,
@@ -580,27 +585,26 @@ pub(crate) fn reference(
     documents: &ModelDocuments,
     object: &str,
 ) -> ObjectReference {
-    fsl_eval::simulation::test_route::with_ctx(|ctx| {
-        let (effective, universe) = declared_type_universe_for(
-            package.checked().model_selections(),
-            &documents.packages,
-            ModelNormalizationLimits::default(),
-            &key("Counter"),
-            ctx.bounds(),
-            ctx.builder(),
-        )
-        .expect("the universe derives")
-        .expect("Counter is declared");
-        ObjectReference::construct(
-            universe,
-            effective,
-            ObjectId::construct(object.to_owned(), ctx.bounds(), ctx.builder())
-                .expect("an id"),
-            ctx.bounds(),
-            ctx.builder(),
-        )
-        .expect("the reference fits")
-    })
+    let context = FixtureContext::new();
+    let (effective, universe) = declared_type_universe_for(
+        package.checked().model_selections(),
+        &documents.packages,
+        ModelNormalizationLimits::default(),
+        &key("Counter"),
+        context.bounds(),
+        context.storage(),
+    )
+    .expect("the universe derives")
+    .expect("Counter is declared");
+    ObjectReference::construct(
+        universe,
+        effective,
+        ObjectId::construct(object.to_owned(), context.bounds(), context.storage())
+            .expect("an id"),
+        context.bounds(),
+        context.storage(),
+    )
+    .expect("the reference fits")
 }
 
 /// The `value` of the counter `object` at `state`.
@@ -610,14 +614,15 @@ pub(crate) fn value(state: &ModelSimState, object: &str) -> i64 {
         .get(&key("Counter/value"))
         .map(|stored| &**stored)
     {
-        Some(Value::Integer(value)) => fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        Some(Value::Integer(value)) => {
+            let context = FixtureContext::new();
             value
-                .to_decimal_text(ctx.bounds(), ctx.builder())
+                .to_decimal_text(context.bounds(), context.storage())
                 .expect("the small value fits")
                 .as_str()
                 .parse()
                 .expect("a small value")
-        }),
+        }
         other => panic!("{object}.value is not an integer: {other:?}"),
     }
 }

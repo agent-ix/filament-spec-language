@@ -1924,6 +1924,7 @@ fn assemble(
 mod analyze_spill {
     use super::*;
     use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+    use fsl_replay_base::test_support::prelude::FixtureContext;
     use ix_trace_rs::trace;
     use serde_json::json;
 
@@ -1937,14 +1938,15 @@ mod analyze_spill {
         })
     }
 
+    fn read_kind(value: &Value, kind: &str) -> Result<ResultEntry, ResultEntryRefusal> {
+        let fixture = FixtureContext::new();
+        let exec = fixture.exec();
+        read_analyze_record(value, 7, kind, ProviderParty::FirstParty, false, &exec)
+            .expect("the fixture reader is not stopped")
+    }
+
     fn read(value: &Value) -> Result<ResultEntry, ResultEntryRefusal> {
-        read_analyze_record(
-            value,
-            7,
-            "temporal-satisfaction",
-            ProviderParty::FirstParty,
-            false,
-        )
+        read_kind(value, "temporal-satisfaction")
     }
 
     #[test]
@@ -1972,31 +1974,18 @@ mod analyze_spill {
     #[trace("FR-621-AC-34", "FSpec-FR-331-AC-77")]
     fn refuses_spill_for_unrelated_claim_kinds() {
         for kind in ["value-validity", "finite-replay", "refinement"] {
-            let refusal = read_analyze_record(&record(), 7, kind, ProviderParty::FirstParty, false)
-                .unwrap_err();
+            let refusal = read_kind(&record(), kind).unwrap_err();
             assert_eq!(refusal.item_index, 7);
             assert_eq!(refusal.pointer, "/cause/limit", "{kind}");
             assert_eq!(refusal.cause, EntryCause::InvalidValue, "{kind}");
         }
-        let contract = read_analyze_record(
-            &record(),
-            7,
-            "operation-contract",
-            ProviderParty::FirstParty,
-            false,
-        )
-        .expect("caller binds the operation contract to the invariant route");
+        let contract = read_kind(&record(), "operation-contract")
+            .expect("caller binds the operation contract to the invariant route");
         assert_eq!(contract.kind, ClaimKind::OperationContract);
         let mut global = record();
         global["backend"] = json!("protocol-analysis");
-        let protocol = read_analyze_record(
-            &global,
-            7,
-            "global-conformance",
-            ProviderParty::FirstParty,
-            false,
-        )
-        .expect("caller binds the global claim to the protocol search");
+        let protocol = read_kind(&global, "global-conformance")
+            .expect("caller binds the global claim to the protocol search");
         assert_eq!(protocol.kind, ClaimKind::GlobalConformance);
         assert_eq!(protocol.limit_reached.unwrap().value, 1024);
     }
@@ -2099,12 +2088,15 @@ mod analyze_spill {
 #[cfg(test)]
 mod byte_certification_tests {
     use super::*;
+    use fsl_replay_base::test_support::prelude::FixtureContext;
     use ix_trace_rs::trace;
     use std::sync::Arc;
 
     #[test]
     #[trace("FR-529-AC-12", "FSpec-FR-492-AC-8")]
     fn byte_read_caps_inline_and_shared_proofs_without_changing_their_source_or_entry() {
+        let fixture = FixtureContext::new();
+        let exec = fixture.exec();
         for shared in [false, true] {
             let mut entry = read_result_entry(
                 &serde_json::json!({
@@ -2117,7 +2109,9 @@ mod byte_certification_tests {
                 }),
                 3,
                 ProviderParty::FirstParty,
+                &exec,
             )
+            .expect("the strict first-party read is not stopped")
             .expect("the strict first-party reader accepts this proof");
             assert_eq!(entry.certification, Some(Certification::Certified));
             assert_eq!(
@@ -2210,7 +2204,10 @@ mod original_plugin_cause_tests {
             },
         )
         .unwrap_err();
-        let refusal = defect.into_refusal(3);
+        let refusal = defect
+            .into_read::<()>(3)
+            .expect("the fixture refusal is not stopped")
+            .unwrap_err();
         assert_eq!(refusal.item_index, 3);
         assert_eq!(refusal.pointer, "/cause/type");
         assert_eq!(refusal.cause, EntryCause::UnknownCause);
@@ -2235,7 +2232,10 @@ mod original_plugin_cause_tests {
         let pointer = "/counterexample/trace".to_owned();
         let original_pointer = pointer.as_ptr();
         let defect: Defect = PluginResultRefusal::MissingMember { pointer }.into();
-        let refusal = defect.into_refusal(5);
+        let refusal = defect
+            .into_read::<()>(5)
+            .expect("the fixture refusal is not stopped")
+            .unwrap_err();
         assert_eq!(refusal.item_index, 5);
         assert_eq!(refusal.pointer, "/counterexample/trace");
         assert_eq!(refusal.pointer.as_ptr(), original_pointer);

@@ -12,9 +12,9 @@ use filament_semantic_value::supplied_stop::{
 use serde::Serialize;
 use serde_json::value::RawValue;
 
-use fsl_replay_base::result::CauseCodecError;
-use fsl_replay_base::result::wire::CauseWire;
 use fsl_replay_base::result::wire::witness_record::RecordWire;
+use fsl_replay_base::result::wire::CauseWire;
+use fsl_replay_base::result::CauseCodecError;
 use fsl_replay_base::result::{InputSettlement, ReplayResult, WitnessSettlement};
 
 mod arms;
@@ -130,10 +130,12 @@ fn admit_replay_output(
 /// setting that raises the bound, the configured bound and what was needed.
 fn limit_wire(record: &fsl_foundation::stop_record::StopRecord) -> LimitWire {
     LimitWire {
-        owner: fsl_replay_base::outcome::ResultLimit::from(&fsl_replay_spine::spine::CallIncomplete {
-            stop: record.clone(),
-            location: None,
-        }),
+        owner: fsl_replay_base::outcome::ResultLimit::from(
+            &fsl_replay_spine::spine::CallIncomplete {
+                stop: record.clone(),
+                location: None,
+            },
+        ),
     }
 }
 
@@ -419,12 +421,12 @@ impl From<&InputRefusal> for InputWire {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fsl_replay_base::result::{InputArmResult, ReplayResultVerdict, WitnessCheck};
     use filament_semantic_value::catalog::Category;
     use filament_semantic_value::supplied_stop::{
         SuppliedContext, SuppliedEvent, SuppliedLimit, SuppliedLimitKind, SuppliedPhase,
         SuppliedStorage,
     };
+    use fsl_replay_base::result::{InputArmResult, ReplayResultVerdict, WitnessCheck};
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
 
@@ -492,33 +494,22 @@ mod tests {
                 None,
                 WitnessCheck::Agrees(None),
                 Vec::new(),
-                ScalarLimits {
-                    integer_bits: 0,
-                    decimal_digits: 0,
-                    scale_expansion: 0,
-                    text_input_bytes: 0,
-                    text_scalars: 0,
-                    normalized_scalars: 0,
-                    unit_edges: 0,
-                    value_occurrences: 0,
-                    work_units: 0,
-                    result_units: 0,
-                    projection_bytes: 23,
-                },
             ))
             .with_pre_call(Box::new(stop));
-            let encoded = replay_result_function_json(&result, None).unwrap();
-            assert_eq!(encoded, replay_result_function_json(&result, None).unwrap());
+            let fixture = fsl_replay_base::test_support::FixtureContext::new();
+            let wire_limits = fsl_foundation::identity_text::WireLimits::new(
+                fixture.bounds(),
+                fixture.storage(),
+            );
+            let encoded = replay_result_function_json(&result, None, &wire_limits).unwrap();
+            assert_eq!(
+                encoded,
+                replay_result_function_json(&result, None, &wire_limits).unwrap()
+            );
             let wire: Value = serde_json::from_str(&encoded).unwrap();
             assert_eq!(wire["value"], Value::Null);
             assert_eq!(wire["settlement"], "inconclusive");
-            assert_eq!(wire["charges"]["projection_bytes"], "23");
-            assert!(wire["charges"]
-                .as_object()
-                .unwrap()
-                .iter()
-                .filter(|(name, _)| name.as_str() != "projection_bytes")
-                .all(|(_, charge)| charge == "0"));
+            assert!(wire.get("charges").is_none());
             let supplied = &wire["supplied"];
             assert_eq!(supplied["phase"], "conversion");
             assert_eq!(supplied["parameter"], 3);

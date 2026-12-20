@@ -9,33 +9,33 @@
 //! and the context through the `fsl_replay` root and never names
 //! [`fsl_replay_spine::spine`] (FR-060 T12-A).
 
-use fsl_replay_spine::spine::call_requirements::CallRequirementsExt as _;
-use fsl_replay_base::identity::PackageIdExt as _;
 use filament_exact::Stop;
-use fsl_foundation::exec::Exec;
 use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_foundation::bound::ProofBound;
+use fsl_foundation::exec::Exec;
 use fsl_foundation::{BackendId, RequestIndex};
+use fsl_replay_base::identity::PackageIdExt as _;
+use fsl_replay_spine::spine::call_requirements::CallRequirementsExt as _;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use fsl_replay_base::identity::PackageId;
-use fsl_replay_base::limits::CallerLimits;
 use crate::settle::plugin_replay::{
     PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal, ReplayRunToken,
 };
+use fsl_replay_base::identity::PackageId;
+use fsl_replay_base::limits::CallerLimits;
+use fsl_replay_base::witness::CanonicalAssignment;
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
+use fsl_replay_engine::spine::run_reading;
+use fsl_replay_spine::spine::call::{Call, CallOutcome, RunRefusal, RunRequest};
 use fsl_replay_spine::spine::call_requirements::{
     associate, package_name_of, CallRequirement, CallRequirements,
 };
 use fsl_replay_spine::spine::compile::CompileUnit;
-use fsl_replay_engine::spine::run_reading;
-use fsl_replay_spine::spine::call::{Call, CallOutcome, RunRefusal, RunRequest};
 use fsl_replay_spine::spine::DependencyInput;
-use fsl_replay_base::witness::CanonicalAssignment;
 
 /// Monotonic token issuer. It never wraps or reissues a token: the token
 /// domain is the counter's own, and is exhausted at its last value.
@@ -363,7 +363,7 @@ fn requirements_stop(exec: &Exec<'_>, stop: Stop) -> Box<RunRefusal> {
 
 #[cfg(test)]
 mod tests {
-    use filament_exact::{Integer, NodeKey, Origin, Role, Value};
+    use filament_exact::{Cancel, Integer, NodeKey, Value};
     use filament_semantic_value::bound::DomainKey;
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_foundation::bound::DomainKind;
@@ -373,12 +373,12 @@ mod tests {
 
     use super::*;
     use crate::settle::plugin::record_plugin_replay;
-    use fsl_replay_spine::spine::call_site::value_identity::callable_parameter_keys;
-    use fsl_replay_spine::spine::{self, default_accounting, ParseRequest};
-    use fsl_replay_base::witness::WitnessValue;
-    use fsl_replay_base::bounds::ReplayLimits;
-    use fsl_replay_base::proof_result::{TerminalValue};
     use fsl_foundation::SettingLimits;
+    use fsl_replay_base::bounds::ReplayLimits;
+    use fsl_replay_base::proof_result::TerminalValue;
+    use fsl_replay_base::witness::WitnessValue;
+    use fsl_replay_spine::spine::call_site::value_identity::callable_parameter_keys;
+    use fsl_replay_spine::spine::{self, ParseRequest};
     use ix_trace_rs::trace;
 
     const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -401,7 +401,8 @@ mod tests {
                 parameter: "x".to_owned(),
                 value: Value::Integer(Integer::from(3_i64)),
             }],
-            accounting: default_accounting(1_000_000),
+            accounting: fsl_replay_base::test_support::scalar_limits(),
+            storage: filament_eval::StorageLimits::default(),
             supplied: filament_semantic_value::supplied_stop::SuppliedLimits::default(),
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -412,8 +413,12 @@ mod tests {
             authority: "fixture".to_owned(),
             identity: "selected-observation".to_owned(),
         };
-        let source_documents =
-            fsl_replay_base::test_support::function_source_documents(&source_invocation, &observation);
+        let source_documents = fsl_replay_base::test_support::function_source_documents(
+            &source_invocation,
+            &observation,
+        );
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let exec = fixture.exec();
         run_with_replay_context(crate::call_replay_context::ReplayContextRun {
             unit: fsl_replay_spine::spine::compile::CompileUnit {
                 source: SourceIdentity::new("a", "u"),
@@ -430,7 +435,7 @@ mod tests {
             source_documents,
             call: &call,
             objects: &ObjectEnvironment::default(),
-            cancel: &Cancel::new(),
+            exec: &exec,
         })
         .expect("the call runs")
     }
@@ -443,9 +448,10 @@ mod tests {
         use filament_semantic_value::checking::CheckMode;
 
         let identity = SourceIdentity::new("agent-ix", "test:lifecycle");
-        let packages = fsl_model_intake::package_input([]).expect("no model packages");
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let packages = fsl_model_intake::package_input([], fixture.bounds(), fixture.storage())
+            .expect("no model packages");
         let dependencies = DependencyInput::default();
-        let cancel = Cancel::new();
         let function_modes = BTreeMap::new();
         let modes = crate::composition_fixture::ComposeModes {
             check_mode: Some(CheckMode::Kernel),
@@ -464,6 +470,14 @@ mod tests {
         let checked = &composed.checked;
         let models = &composed.models;
         let emitted = &composed.emitted_unit;
+        let mut eval = fsl_eval::context::EvalContext::route_root(
+            fixture.bounds(),
+            call.storage,
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         let outcome = fsl_replay_spine::spine::call::run_compiled(
             checked,
             models,
@@ -472,9 +486,10 @@ mod tests {
             &ObjectEnvironment::default(),
             &fsl_eval::execution::SuppliedBackends::default(),
             &fsl_eval::execution::PrepareLimits::default(),
-            &cancel,
+            &mut eval,
         )
-        .expect("the call runs").outcome;
+        .expect("the call runs")
+        .outcome;
         let library_name = package_name_of("fixture").expect("library name");
         let members = fsl_replay_spine::spine::call_requirements::associate(
             checked.package().checker_record().requirements(),
@@ -488,8 +503,11 @@ mod tests {
             authority: "fixture".to_owned(),
             identity: "selected-observation".to_owned(),
         };
-        let source_documents =
-            fsl_replay_base::test_support::function_source_documents(&source_invocation, &observation);
+        let source_documents = fsl_replay_base::test_support::function_source_documents(
+            &source_invocation,
+            &observation,
+        );
+        let route_exec = fixture.exec();
         let context = PluginReplayContext::new(
             checked,
             emitted,
@@ -501,7 +519,9 @@ mod tests {
                 observation,
                 source_documents,
             ),
-        );
+            &route_exec,
+        )
+        .expect("plugin context fits its execution bounds");
         let package_id = PackageId::from_checked_package(&composed.package);
         let run_token = PROCESS_RUN_TOKEN_ALLOCATOR
             .next()
@@ -510,7 +530,8 @@ mod tests {
             package_name: library_name,
             package_id: package_id.clone(),
             outcome,
-            requirements: CallRequirements::new(call, members.clone()),
+            requirements: CallRequirements::new(call, members.clone(), &route_exec)
+                .expect("call requirements fit their execution bounds"),
             context: CallReplayContext {
                 package_id,
                 run_token,
@@ -532,7 +553,7 @@ mod tests {
         identity: SourceIdentity,
     ) -> (OccurrenceKey, Vec<NodeKey>) {
         let limits = CallerLimits::default().spine;
-        let cancel = Cancel::new();
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let parsed = spine::parse(
             &ParseRequest {
                 source: &identity,
@@ -540,7 +561,7 @@ mod tests {
                 bytes: source.as_bytes(),
             },
             limits.source,
-            &cancel,
+            fixture.bounds().cancel(),
         )
         .expect("parses")
         .into_value();
@@ -548,7 +569,8 @@ mod tests {
             &parsed,
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             limits.model,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("selects")
         .into_value();
@@ -559,7 +581,8 @@ mod tests {
                 &models,
                 &DependencyInput::default(),
                 limits,
-                &cancel,
+                fixture.bounds(),
+                fixture.storage(),
             ),
         )
         .expect("checks")
@@ -575,7 +598,7 @@ mod tests {
         (
             OccurrenceKey::new(
                 callable.identity().clone(),
-                Origin::new(Role::new("declaration"), 0),
+                fsl_replay_base::test_support::fixture_origin("declaration", 0),
             ),
             parameters,
         )
@@ -589,7 +612,9 @@ mod tests {
         use filament_semantic_value::checking::CheckMode;
 
         let limits = CallerLimits::default().spine;
-        let packages = fsl_model_intake::package_input([]).expect("no model packages");
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let packages = fsl_model_intake::package_input([], fixture.bounds(), fixture.storage())
+            .expect("no model packages");
         let dependencies = DependencyInput::default();
         let function_modes = BTreeMap::new();
         let composed = crate::composition_fixture::compose_in_mode(
@@ -617,17 +642,24 @@ mod tests {
         (
             OccurrenceKey::new(
                 callable.identity().clone(),
-                Origin::new(Role::new("declaration"), 0),
+                fsl_replay_base::test_support::fixture_origin("declaration", 0),
             ),
             parameters,
         )
     }
 
     fn bound_at(node: NodeKey) -> ProofBound {
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         ProofBound::new(
             DomainKey::Node { node, path: vec![] },
             Some(DomainKind::Integer),
-            FiniteBound::integer_range(Integer::from(0_i64), Integer::from(9_i64)).unwrap(),
+            FiniteBound::integer_range(
+                Integer::from(0_i64),
+                Integer::from(9_i64),
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .unwrap(),
         )
         .unwrap()
     }
@@ -655,7 +687,8 @@ mod tests {
             snapshot: None,
             function: "missing".to_owned(),
             arguments: Vec::new(),
-            accounting: default_accounting(1_000_000),
+            accounting: fsl_replay_base::test_support::scalar_limits(),
+            storage: filament_eval::StorageLimits::default(),
             supplied: filament_semantic_value::supplied_stop::SuppliedLimits::default(),
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -666,8 +699,10 @@ mod tests {
             authority: "fixture".to_owned(),
             identity: "selected-observation".to_owned(),
         };
-        let source_documents =
-            fsl_replay_base::test_support::function_source_documents(&source_invocation, &observation);
+        let source_documents = fsl_replay_base::test_support::function_source_documents(
+            &source_invocation,
+            &observation,
+        );
         let refusal = run_with_replay_context_using_allocator(
             &allocator,
             crate::call_replay_context::ReplayContextRun {
@@ -686,7 +721,7 @@ mod tests {
                 source_documents,
                 call: &call,
                 objects: &ObjectEnvironment::default(),
-                cancel: &Cancel::new(),
+                exec: &fsl_replay_base::test_support::FixtureContext::new().exec(),
             },
         )
         .expect_err("exhaustion refuses before parsing or selecting the missing function");
@@ -705,12 +740,8 @@ mod tests {
     #[trace("TC-1173", "FR-404-AC-6", "FR-255-AC-24")]
     #[test]
     fn a_member_request_carries_the_run_and_replays() {
-        let limits = CallerLimits::from_operands([
-            "s1.tokens=200000",
-            "library.definitions=9000",
-            "accounting.work_units=5000",
-        ])
-        .unwrap();
+        let limits =
+            CallerLimits::from_operands(["s1.tokens=200000", "library.definitions=9000"]).unwrap();
         let result = run(SOURCE, limits);
         let (_, parameters) = declaration(SOURCE, "q");
         let parameter = parameters[0].clone();
@@ -725,13 +756,13 @@ mod tests {
                 &bounds,
                 &plugin(),
                 input(parameter, 9),
+                &fsl_replay_base::test_support::FixtureContext::new().exec(),
             )
             .expect("an application item");
         assert_eq!(wire.replay_target.occurrence_key.as_ref(), Some(&key));
         assert_eq!(wire.byte_provision[0].2, SOURCE.as_bytes());
         assert_eq!(wire.stage_limits["s1.tokens"], 200_000);
         assert_eq!(wire.stage_limits["library.definitions"], 9000);
-        assert_eq!(wire.accounting_limits.work_units, 5000);
         assert!(!wire
             .stage_limits
             .contains_key("certificate_check.max_certificate_bytes"));
@@ -749,11 +780,14 @@ mod tests {
                 assert_eq!(wire.stage_limits.get(name), expected, "{name}");
             }
         }
-        let replayed = crate::replay_packages::replay_with_fixture_packages(wire, ReplayLimits::default());
+        let replayed =
+            crate::replay_packages::replay_with_fixture_packages(wire, ReplayLimits::default());
         let settled = record_plugin_replay(RequestIndex::new(0), plugin(), replayed);
         assert!(matches!(
             settled.value(),
-            TerminalValue::Inconclusive(fsl_replay_base::proof_result::InconclusiveCause::ReplayParity(_))
+            TerminalValue::Inconclusive(
+                fsl_replay_base::proof_result::InconclusiveCause::ReplayParity(_)
+            )
         ));
         assert_eq!(settled.backend(), Some(&plugin()));
     }
@@ -779,7 +813,8 @@ mod tests {
                 parameter: "x".to_owned(),
                 value: Value::Integer(Integer::from(0_i64)),
             }],
-            accounting: default_accounting(1_000_000),
+            accounting: fsl_replay_base::test_support::scalar_limits(),
+            storage: filament_eval::StorageLimits::default(),
             supplied: filament_semantic_value::supplied_stop::SuppliedLimits::default(),
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -801,16 +836,24 @@ mod tests {
                 &bounds,
                 &plugin(),
                 input(parameters[0].clone(), 0),
+                &fsl_replay_base::test_support::FixtureContext::new().exec(),
             )
             .expect("an application item");
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let expected = fsl_replay_engine::execute::process_provider_obligation(
             member.occurrence().node(),
             member.occurrence().origin(),
-            &fsl_replay_engine::execute::BoundEntries::new(bounds.to_vec()).unwrap(),
+            fsl_replay_engine::execute::BoundEntries::new(
+                bounds.to_vec(),
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .unwrap(),
         )
         .unwrap();
         assert_eq!(wire.obligation_identity, expected);
-        let replayed = crate::replay_packages::replay_with_fixture_packages(wire, ReplayLimits::default());
+        let replayed =
+            crate::replay_packages::replay_with_fixture_packages(wire, ReplayLimits::default());
         let refuted = record_plugin_replay(RequestIndex::new(0), plugin(), replayed);
         assert!(matches!(refuted.value(), TerminalValue::Refuted));
         assert_eq!(refuted.backend(), Some(&plugin()));
@@ -835,9 +878,12 @@ mod tests {
                 &bounds,
                 &plugin(),
                 input(parameter.clone(), x),
+                &fsl_replay_base::test_support::FixtureContext::new().exec(),
             )
             .expect("a member is an application item");
-        let packages = fsl_model_intake::package_input([]).unwrap();
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let packages =
+            fsl_model_intake::package_input([], fixture.bounds(), fixture.storage()).unwrap();
         let function_modes = BTreeMap::new();
         let composed = crate::composition_fixture::compose_in_mode(
             identity,
@@ -858,8 +904,11 @@ mod tests {
             authority: "fixture".to_owned(),
             identity: "selected-observation".to_owned(),
         };
-        let source_documents =
-            fsl_replay_base::test_support::function_source_documents(&source_invocation, &observation);
+        let source_documents = fsl_replay_base::test_support::function_source_documents(
+            &source_invocation,
+            &observation,
+        );
+        let oracle_exec = fixture.exec();
         let oracle = PluginReplayContext::new(
             &composed.checked,
             &composed.emitted_unit,
@@ -871,9 +920,17 @@ mod tests {
                 observation,
                 source_documents,
             ),
-        );
+            &oracle_exec,
+        )
+        .expect("oracle replay context fits its execution bounds");
         let theirs = oracle
-            .request(member.occurrence(), &bounds, &plugin(), input(parameter, x))
+            .request(
+                member.occurrence(),
+                &bounds,
+                &plugin(),
+                input(parameter, x),
+                &fsl_replay_base::test_support::FixtureContext::new().exec(),
+            )
             .expect("the oracle builds the member request");
         assert_eq!(ours.package, theirs.package);
         assert_eq!(ours.obligation_identity, theirs.obligation_identity);
@@ -881,14 +938,16 @@ mod tests {
         assert_eq!(ours.dependencies, theirs.dependencies);
         assert_eq!(ours.backend, theirs.backend);
         assert_eq!(ours.stage_limits, theirs.stage_limits);
-        assert_eq!(ours.accounting_limits, theirs.accounting_limits);
         assert_eq!(ours.byte_provision, theirs.byte_provision);
         assert_eq!(ours.declared_domains.len(), theirs.declared_domains.len());
         for (a, b) in ours.declared_domains.iter().zip(&theirs.declared_domains) {
             assert_eq!(format!("{a:?}"), format!("{b:?}"));
         }
-        match (&ours.source, &theirs.source) {
-            (fsl_replay_base::result::ReplaySource::Input(ours), fsl_replay_base::result::ReplaySource::Input(theirs)) => {
+        match (ours.source.as_ref(), theirs.source.as_ref()) {
+            (
+                fsl_replay_base::result::ReplaySource::Input(ours),
+                fsl_replay_base::result::ReplaySource::Input(theirs),
+            ) => {
                 assert_eq!(ours.len(), theirs.len());
                 for (ours, theirs) in ours.iter().zip(theirs) {
                     assert_eq!(ours.parameter, theirs.parameter);
@@ -932,7 +991,7 @@ mod tests {
     fn an_undefined_calls_member_refutes_and_an_incomplete_calls_request_is_unchanged() {
         let source =
             format!("{SOURCE}function r using v(x: Int[0, 9]): Integer pure {{ 10 mod x }}\n");
-        let call = |function: &str, x: i64, work_units: u64| Call {
+        let call = |function: &str, x: i64| Call {
             clocks: Default::default(),
             wire_arguments: Vec::new(),
             canonical_values: false,
@@ -942,16 +1001,14 @@ mod tests {
                 parameter: "x".to_owned(),
                 value: Value::Integer(Integer::from(x)),
             }],
-            accounting: default_accounting(work_units),
+            accounting: fsl_replay_base::test_support::scalar_limits(),
+            storage: filament_eval::StorageLimits::default(),
             supplied: filament_semantic_value::supplied_stop::SuppliedLimits::default(),
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
         };
-        let undefined = run_with_replay_context_kernel(
-            &source,
-            CallerLimits::default(),
-            &call("r", 0, 1_000_000),
-        );
+        let undefined =
+            run_with_replay_context_kernel(&source, CallerLimits::default(), &call("r", 0));
         assert!(matches!(undefined.outcome(), CallOutcome::Undefined { .. }));
         let settle = |wire| {
             record_plugin_replay(
@@ -966,16 +1023,15 @@ mod tests {
         let r_x = kernel_member_request(&source, &undefined, "r", 3);
         assert!(matches!(
             settle(r_x).value(),
-            TerminalValue::Inconclusive(fsl_replay_base::proof_result::InconclusiveCause::ReplayParity(_))
+            TerminalValue::Inconclusive(
+                fsl_replay_base::proof_result::InconclusiveCause::ReplayParity(_)
+            )
         ));
         let incomplete =
-            run_with_replay_context_kernel(&source, CallerLimits::default(), &call("q", 3, 0));
+            run_with_replay_context_kernel(&source, CallerLimits::default(), &call("q", 3));
         assert!(matches!(incomplete.outcome(), CallOutcome::Incomplete(_)));
-        let completed = run_with_replay_context_kernel(
-            &source,
-            CallerLimits::default(),
-            &call("q", 3, 1_000_000),
-        );
+        let completed =
+            run_with_replay_context_kernel(&source, CallerLimits::default(), &call("q", 3));
         let expected = kernel_member_request(&source, &completed, "q", 9);
         let built = kernel_member_request(&source, &incomplete, "q", 9);
         assert_eq!(built.package, expected.package);

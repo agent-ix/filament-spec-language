@@ -76,10 +76,10 @@ fn witness() -> SeparatingWitnessRecord {
             authority: "test".to_owned(),
             identity: "protocol-claim".to_owned(),
         }),
-        object: Some(filament_exact::ObjectReference::new(
+        object: Some(fsl_replay_base::test_support::fixture_object_reference(
             fsl_replay_base::test_support::fixture_universe(1),
             fsl_replay_base::test_support::fixture_effective(2),
-            filament_exact::ObjectId::new("flow-1").unwrap(),
+            "flow-1",
         )),
     }))
     .unwrap()
@@ -90,9 +90,17 @@ fn witness() -> SeparatingWitnessRecord {
 type Outcome = AnalysisOutcome<(), ()>;
 
 fn record(key: &ProtocolAnalysisKey, outcome: Outcome) -> ProtocolAnalysisRecord {
+    let context = fsl_replay_base::test_support::FixtureContext::new();
     let witness = matches!(outcome, AnalysisOutcome::Refuted(())).then(witness);
     let settlement = ProtocolAnalysisSettlement::of(&key, &outcome);
-    ProtocolAnalysisRecord::new(key.clone(), &settlement, witness.as_ref()).unwrap()
+    ProtocolAnalysisRecord::new(
+        key.clone(),
+        &settlement,
+        witness.as_ref(),
+        context.bounds(),
+        context.storage(),
+    )
+    .unwrap()
 }
 
 fn read(bytes: &[u8]) -> Result<ProtocolAnalysisRecord, NativeRunReadError> {
@@ -267,8 +275,22 @@ fn each_protocol_analysis_result_round_trips_as_its_record() {
                         output_bytes: 100_000,
                     },
                 );
-                assert!(back.witness_is(&witness(), &mut owner).unwrap());
-                assert!(written.witness_is(&witness(), &mut owner).unwrap());
+                assert!(back
+                    .witness_is(
+                        &witness(),
+                        &mut owner,
+                        fsl_replay_base::test_support::fixture_bounds(),
+                        fsl_replay_base::test_support::fixture_storage(),
+                    )
+                    .unwrap());
+                assert!(written
+                    .witness_is(
+                        &witness(),
+                        &mut owner,
+                        fsl_replay_base::test_support::fixture_bounds(),
+                        fsl_replay_base::test_support::fixture_storage(),
+                    )
+                    .unwrap());
                 assert_eq!(back.deciding_node(), Some(id("PickedUp")));
                 assert_eq!(back.trace_position(), Some(2));
             }
@@ -412,7 +434,13 @@ fn shared_protocol_settlement_rows_preserve_the_native_wire() {
             for (outcome, _, _, _) in rows(realizable) {
                 let witness = matches!(&outcome, AnalysisOutcome::Refuted(())).then(witness);
                 let native = ProtocolAnalysisSettlement::of(&key, &outcome);
-                let expected = ProtocolAnalysisRecord::new(key.clone(), &native, witness.as_ref())
+                let expected = ProtocolAnalysisRecord::new(
+                    key.clone(),
+                    &native,
+                    witness.as_ref(),
+                    fsl_replay_base::test_support::fixture_bounds(),
+                    fsl_replay_base::test_support::fixture_storage(),
+                )
                     .unwrap()
                     .to_bytes()
                     .unwrap();
@@ -432,7 +460,13 @@ fn shared_protocol_settlement_rows_preserve_the_native_wire() {
                     _ => unreachable!("the fixture has four storage forms"),
                 };
                 let shared = ProtocolAnalysisSettlement { value, ..native };
-                let actual = ProtocolAnalysisRecord::new(key.clone(), &shared, witness.as_ref())
+                let actual = ProtocolAnalysisRecord::new(
+                    key.clone(),
+                    &shared,
+                    witness.as_ref(),
+                    fsl_replay_base::test_support::fixture_bounds(),
+                    fsl_replay_base::test_support::fixture_storage(),
+                )
                     .expect("sharing retains the same protocol settlement")
                     .to_bytes()
                     .unwrap();
@@ -453,7 +487,13 @@ fn capped_protocol_settlement_preserves_effective_certification_and_source() {
 
     for key in [projection(), realizability()] {
         let expected = ProtocolAnalysisSettlement::of(&key, &AnalysisOutcome::<(), ()>::Proved(()));
-        let expected_bytes = ProtocolAnalysisRecord::new(key.clone(), &expected, None)
+        let expected_bytes = ProtocolAnalysisRecord::new(
+            key.clone(),
+            &expected,
+            None,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
             .unwrap()
             .to_bytes()
             .unwrap();
@@ -482,7 +522,13 @@ fn capped_protocol_settlement_preserves_effective_certification_and_source() {
                 value: capped,
                 ..ProtocolAnalysisSettlement::of(&key, &AnalysisOutcome::<(), ()>::Proved(()))
             };
-            let actual = ProtocolAnalysisRecord::new(key.clone(), &settlement, None)
+            let actual = ProtocolAnalysisRecord::new(
+                key.clone(),
+                &settlement,
+                None,
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
                 .expect("the existing protocol codec accepts an effective proof view")
                 .to_bytes()
                 .unwrap();
@@ -518,7 +564,9 @@ fn capped_protocol_settlement_preserves_effective_certification_and_source() {
                 truth: Truth::Satisfied,
                 basis: SettlementBasis::ClosedScope
             },
-            None
+            None,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
         ),
         Err(ProtocolRecordError::NotProtocolSettlement)
     ));

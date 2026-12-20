@@ -10,6 +10,7 @@ use fsl_replay_base::model_check::counterexample::{
     CounterexampleKind, RefinementFailure, TemporalCounterexample,
 };
 use fsl_replay_base::proof_result::TerminalValue;
+use fsl_replay_base::test_support::FixtureContext;
 use ix_trace_rs::trace;
 
 mod initial_replay;
@@ -49,7 +50,15 @@ fn the_private_fold_keeps_row_certification_and_query_rejection_mapping() {
     let world = World::new(&cas_refines_counter());
     with_request(&world, |request| {
         let selected = smt_request(request);
-        let cancel = Cancel::new();
+        let fixture = FixtureContext::new();
+        let mut eval = fsl_eval::context::EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         for standing in [
             BackendCertificate::Verified,
             BackendCertificate::Absent,
@@ -64,7 +73,7 @@ fn the_private_fold_keeps_row_certification_and_query_rejection_mapping() {
                 &selected,
                 None,
                 &CertificateCheckLimits::default(),
-                &cancel,
+                &mut eval,
                 output_owner(),
             )
             .unwrap();
@@ -75,7 +84,7 @@ fn the_private_fold_keeps_row_certification_and_query_rejection_mapping() {
                 standing,
                 ..checked
             };
-            let settled = fold_selected_records(&verdicts, checked, &[], None).unwrap();
+            let settled = fold_selected_records(&verdicts, checked, &[], None, &mut eval).unwrap();
             for row in &settled.records {
                 assert_eq!(row.certification(), Some(expected));
                 assert_eq!(
@@ -93,7 +102,7 @@ fn the_private_fold_keeps_row_certification_and_query_rejection_mapping() {
                 &selected,
                 None,
                 &CertificateCheckLimits::default(),
-                &cancel,
+                &mut eval,
                 output_owner(),
             )
             .unwrap();
@@ -118,7 +127,7 @@ fn the_private_fold_keeps_row_certification_and_query_rejection_mapping() {
             let parts = checked.entries.iter().map(entry_part).collect::<Vec<_>>();
             let effective = vec![EffectiveStepDecision::Holds; checked.entries.len()];
             let verdicts = decisions(checked.entries, &parts, &effective);
-            let settled = fold_selected_records(&verdicts, checked, &[], None).unwrap();
+            let settled = fold_selected_records(&verdicts, checked, &[], None, &mut eval).unwrap();
             for (index, row) in settled.records.iter().enumerate() {
                 if Some(index) == rejected {
                     let StepRowSettlement::Generated(row) = row else {
@@ -147,7 +156,15 @@ fn the_private_fold_selects_original_other_rows_after_counterexamples_and_reject
     let world = World::new(&cas_refines_counter());
     with_request(&world, |request| {
         let selected = smt_request(request);
-        let cancel = Cancel::new();
+        let fixture = FixtureContext::new();
+        let mut eval = fsl_eval::context::EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         for (changes, rejection, counterexample, original) in [
             (&[(2, false), (4, true)][..], false, true, None),
             (&[(0, false), (4, true)][..], false, true, None),
@@ -160,7 +177,7 @@ fn the_private_fold_selects_original_other_rows_after_counterexamples_and_reject
                 &selected,
                 None,
                 &CertificateCheckLimits::default(),
-                &cancel,
+                &mut eval,
                 output_owner(),
             )
             .unwrap();
@@ -195,7 +212,7 @@ fn the_private_fold_selects_original_other_rows_after_counterexamples_and_reject
             }
             let parts = checked.entries.iter().map(entry_part).collect::<Vec<_>>();
             let verdicts = decisions(checked.entries, &parts, &effective);
-            let settled = fold_selected_records(&verdicts, checked, &[], None).unwrap();
+            let settled = fold_selected_records(&verdicts, checked, &[], None, &mut eval).unwrap();
             match settled.safety {
                 StepSafety::Record(actual) => assert_eq!(Some(actual), original),
                 StepSafety::Settlement(safety) if counterexample => assert!(matches!(

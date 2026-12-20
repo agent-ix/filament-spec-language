@@ -296,10 +296,13 @@ mod tests {
     #[trace("FR-1051-AC-37", "FSpec-FR-483-AC-2")]
     #[test]
     fn a_vacuous_contract_is_native_inconclusive_without_certification() {
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let exec = fixture.exec();
         let (record, counterexample) = settle_contract_outcome(
             RequestIndex::new(0),
             BackendId::new("operation-contract"),
             ContractOutcome::Vacuous,
+            &exec,
         );
         assert!(
             matches!(

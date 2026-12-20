@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native graph metadata and source identity across owner-funded retention.
 
-use fsl_replay_base::proof_result::*;
-use crate::TerminalRecord;
 use super::TerminalRecordSettlement;
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
-use fsl_foundation::{BackendId, RequestIndex};
 use crate::model_check::settle::{Execution, ResultLabel, Truth, EXPLICIT_STATE};
+use crate::TerminalRecord;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
+use fsl_foundation::{BackendId, RequestIndex};
+use fsl_replay_base::proof_result::*;
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use ix_trace_rs::trace;
 
 fn owner(bytes: u64) -> OutputAdmission {
@@ -96,7 +96,7 @@ fn graph_retaining_denial_returns_original_native_value_and_all_metadata() {
     let original = report(dynamic_value());
     let buffer = source_buffer(&original.value);
     let mut output = owner(0);
-    let (original, failure) = TerminalRecord::of_state_graph(
+    let (original, failure) = *TerminalRecord::of_state_graph(
         RequestIndex::new(5),
         BackendId::new("graph"),
         original,
