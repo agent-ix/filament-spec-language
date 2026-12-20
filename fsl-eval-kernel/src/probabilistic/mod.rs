@@ -35,15 +35,32 @@ pub trait ProbabilisticKeyBudget {
         reference: &filament_exact::ObjectReference,
         writer: &mut Writer<'_, S>,
     ) -> Result<(), Error>;
+
+    /// The kernel stop that refused an [`Self::integer_text`] call, taken
+    /// once. A canonical encoder can report only a canonical error, so the
+    /// caller takes the stop here after the encoder returns that error.
+    fn take_stop(&mut self) -> Option<Stop>;
 }
 
 /// A refusal from the model-owned budget while restoring a probabilistic key.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProbabilisticRestoreBudgetError {
     /// The original caller denied work, storage or integer admission.
     Denied,
     /// A size could not be represented by the current platform.
     SizeOverflow,
+    /// The caller's bounds or storage stopped the restoration.
+    Stopped(Box<Stop>),
+}
+
+impl From<ProbabilisticRestoreBudgetError> for ProbabilisticRestoreError {
+    fn from(error: ProbabilisticRestoreBudgetError) -> Self {
+        match error {
+            ProbabilisticRestoreBudgetError::Denied => Self::Denied,
+            ProbabilisticRestoreBudgetError::SizeOverflow => Self::SizeOverflow,
+            ProbabilisticRestoreBudgetError::Stopped(stop) => Self::Stopped(stop),
+        }
+    }
 }
 
 /// The model-owned operations required to restore a fraction control.

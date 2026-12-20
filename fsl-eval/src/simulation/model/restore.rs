@@ -24,17 +24,29 @@ mod clock_size;
 /// interface: integers render under its bounds and builder storage.
 pub struct ProbabilisticKeyBudgetAdapter<'a> {
     ctx: &'a EvalContext<'a>,
+    stopped: Option<Stop>,
 }
 
 impl<'a> ProbabilisticKeyBudgetAdapter<'a> {
     /// Wrap the context the surrounding key writer runs under.
     pub fn new(ctx: &'a EvalContext<'a>) -> Self {
-        Self { ctx }
+        Self { ctx, stopped: None }
     }
 }
 
-fn denied() -> filament_canonical::Error {
-    filament_canonical::Error::ReservationDenied { requested: 0 }
+/// Render `value` under the route's bounds. A stop is kept in `stopped` for
+/// the caller to take; the canonical encoder sees only a denied reservation.
+fn integer_text(
+    ctx: &EvalContext<'_>,
+    stopped: &mut Option<Stop>,
+    value: &Integer,
+    max_bytes: u64,
+) -> Result<String, filament_canonical::Error> {
+    fsl_foundation::scalar_wire::integer_text(value, max_bytes, ctx.bounds(), ctx.builder())
+        .map_err(|stop| {
+            stopped.get_or_insert(stop);
+            filament_canonical::Error::ReservationDenied { requested: 0 }
+        })
 }
 
 impl fsl_eval_kernel::probabilistic::ProbabilisticKeyBudget for ProbabilisticKeyBudgetAdapter<'_> {
@@ -44,13 +56,7 @@ impl fsl_eval_kernel::probabilistic::ProbabilisticKeyBudget for ProbabilisticKey
         value: &Integer,
         max_bytes: u64,
     ) -> Result<String, filament_canonical::Error> {
-        fsl_foundation::scalar_wire::integer_text(
-            value,
-            max_bytes,
-            self.ctx.bounds(),
-            self.ctx.builder(),
-        )
-        .map_err(|_| denied())
+        integer_text(self.ctx, &mut self.stopped, value, max_bytes)
     }
 
     #[implements("FR-196-AC-6", "FR-196-AC-9")]
@@ -61,12 +67,17 @@ impl fsl_eval_kernel::probabilistic::ProbabilisticKeyBudget for ProbabilisticKey
     ) -> Result<(), filament_canonical::Error> {
         super::encode::encode_reference(reference, writer)
     }
+
+    fn take_stop(&mut self) -> Option<Stop> {
+        self.stopped.take()
+    }
 }
 
 /// Adapts the route's context to the source-free fraction decoder.
 pub struct ProbabilisticRestoreBudgetAdapter<'a> {
     ctx: &'a EvalContext<'a>,
     held: Vec<filament_exact::StorageLease>,
+    stopped: Option<Stop>,
 }
 
 impl<'a> ProbabilisticRestoreBudgetAdapter<'a> {
@@ -75,6 +86,7 @@ impl<'a> ProbabilisticRestoreBudgetAdapter<'a> {
         Self {
             ctx,
             held: Vec::new(),
+            stopped: None,
         }
     }
 }
@@ -88,13 +100,7 @@ impl fsl_eval_kernel::probabilistic::ProbabilisticKeyBudget
         value: &Integer,
         max_bytes: u64,
     ) -> Result<String, filament_canonical::Error> {
-        fsl_foundation::scalar_wire::integer_text(
-            value,
-            max_bytes,
-            self.ctx.bounds(),
-            self.ctx.builder(),
-        )
-        .map_err(|_| denied())
+        integer_text(self.ctx, &mut self.stopped, value, max_bytes)
     }
 
     #[implements("FR-196-AC-6", "FR-196-AC-9")]
@@ -105,6 +111,10 @@ impl fsl_eval_kernel::probabilistic::ProbabilisticKeyBudget
     ) -> Result<(), filament_canonical::Error> {
         super::encode::encode_reference(reference, writer)
     }
+
+    fn take_stop(&mut self) -> Option<Stop> {
+        self.stopped.take()
+    }
 }
 
 impl fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudget
@@ -114,10 +124,9 @@ impl fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudget
         &mut self,
         _units: u64,
     ) -> Result<(), fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudgetError> {
-        self.ctx
-            .bounds()
-            .poll()
-            .map_err(|_| fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudgetError::Denied)
+        self.ctx.bounds().poll().map_err(|stop| {
+            fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudgetError::Stopped(Box::new(stop))
+        })
     }
 
     fn reserve(
@@ -127,10 +136,9 @@ impl fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudget
         let bytes = u64::try_from(bytes).map_err(|_| {
             fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudgetError::SizeOverflow
         })?;
-        let lease =
-            self.ctx.builder().reserve(bytes).map_err(|_| {
-                fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudgetError::Denied
-            })?;
+        let lease = self.ctx.builder().reserve(bytes).map_err(|stop| {
+            fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudgetError::Stopped(Box::new(stop))
+        })?;
         self.held.push(lease);
         Ok(())
     }

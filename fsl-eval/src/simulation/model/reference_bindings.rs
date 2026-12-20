@@ -242,6 +242,8 @@ impl ReferenceBindings {
         literals: Vec<(EffectiveId, Vec<u8>)>,
         barred: BTreeSet<ReferenceLiteralKey>,
         context: ReferenceLiteralContext<'_>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, fsl_semantics::model::observation::AdmissionFailure> {
         let literals = literals
             .into_iter()
@@ -259,6 +261,8 @@ impl ReferenceBindings {
             context.populations,
             context.universes,
             context.initial,
+            bounds,
+            storage,
         )?);
         Ok(Self::of_map(extended))
     }
@@ -273,6 +277,8 @@ impl ReferenceBindings {
         populations: &[StatePopulation],
         universes: &BTreeMap<filament_checked::key::DeclarationKey, Vec<String>>,
         initial: &[ModelSimState],
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, fsl_semantics::model::observation::AdmissionFailure> {
         let mut literals = BTreeSet::new();
         let mut barred = BTreeSet::new();
@@ -427,6 +433,8 @@ impl ReferenceBindings {
             populations,
             universes,
             initial,
+            bounds,
+            storage,
         )?))
     }
 
@@ -447,6 +455,8 @@ impl ReferenceBindings {
         populations: &[StatePopulation],
         universes: &BTreeMap<filament_checked::key::DeclarationKey, Vec<String>>,
         initial: &[ModelSimState],
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, fsl_semantics::model::observation::AdmissionFailure> {
         let mut literals = BTreeSet::new();
         let mut barred = BTreeSet::new();
@@ -510,6 +520,8 @@ impl ReferenceBindings {
             populations,
             universes,
             initial,
+            bounds,
+            storage,
         )?);
         Ok(Self::of_map(extended))
     }
@@ -599,7 +611,7 @@ impl ReferenceBindings {
                 context.populations,
                 context.universes,
                 context.initial,
-                Some(budget),
+                budget,
             )?;
             budget.growth(&mut additional, 1)?;
             additional.push((literal, binding));
@@ -627,6 +639,8 @@ impl ReferenceBindings {
         populations: &[StatePopulation],
         universes: &BTreeMap<filament_checked::key::DeclarationKey, Vec<String>>,
         initial: &[ModelSimState],
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, fsl_semantics::model::observation::AdmissionFailure> {
         let mut literals = BTreeSet::new();
         let result = temporal_roots(
@@ -650,6 +664,8 @@ impl ReferenceBindings {
             populations,
             universes,
             initial,
+            bounds,
+            storage,
         )?);
         Ok(Self::of_map(extended))
     }
@@ -764,10 +780,13 @@ fn resolve_literals(
     populations: &[StatePopulation],
     universes: &BTreeMap<filament_checked::key::DeclarationKey, Vec<String>>,
     initial: &[ModelSimState],
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<
     BTreeMap<ReferenceLiteralKey, ReferenceBinding>,
     fsl_semantics::model::observation::AdmissionFailure,
 > {
+    let budget = fsl_eval_kernel::policy_budget::Budget::new(bounds, storage);
     let mut bindings = BTreeMap::new();
     for literal in literals {
         let binding = resolve_literal(
@@ -778,37 +797,58 @@ fn resolve_literals(
             populations,
             universes,
             initial,
-            None,
+            &budget,
         )
-        .map_err(|error| match error {
-            super::letters::LettersPreparationError::Admission(
-                super::letters::LettersRefusal::ReferenceBindingsAdmission(error),
-            ) => error,
-            _ => unreachable!("unmetered reference resolution only reports reference admission"),
-        })?;
+        .map_err(literal_admission_failure)?;
         bindings.insert(literal, binding);
     }
     Ok(bindings)
 }
 
+/// The admission failure of one literal resolved under the route's bounds: a
+/// kernel stop stays the stop; any other policy failure is a fault of the
+/// admitted subject.
+fn literal_admission_failure(
+    error: super::letters::LettersPreparationError,
+) -> fsl_semantics::model::observation::AdmissionFailure {
+    use crate::automaton::PolicyStateError;
+    use fsl_semantics::model::observation::AdmissionFailure;
+    match error {
+        super::letters::LettersPreparationError::Admission(
+            super::letters::LettersRefusal::ReferenceBindingsAdmission(error),
+        ) => error,
+        super::letters::LettersPreparationError::Policy(PolicyStateError::Stopped(stop))
+        | super::letters::LettersPreparationError::Policy(PolicyStateError::NativeKey(
+            super::ModelKeyError::Stopped(stop),
+        )) => AdmissionFailure::Stopped(stop),
+        super::letters::LettersPreparationError::Policy(PolicyStateError::Cancelled(cause)) => {
+            AdmissionFailure::Stopped(filament_exact::Stop::Cancelled { cause })
+        }
+        super::letters::LettersPreparationError::Admission(_)
+        | super::letters::LettersPreparationError::Policy(_) => {
+            super::fault("reference-literal-resolution")
+        }
+    }
+}
+
+/// One literal resolution under the caller's policy ledger: every query is
+/// metered and every copy is bounded.
 struct Preparation<'b, 'm>(
-    Option<&'b fsl_eval_kernel::policy_budget::Budget<'m, crate::automaton::PolicyStateError>>,
+    &'b fsl_eval_kernel::policy_budget::Budget<'m, crate::automaton::PolicyStateError>,
 );
 impl Preparation<'_, '_> {
     fn work_units(&self, units: u64) -> Result<(), crate::automaton::PolicyStateError> {
         self.work(usize::try_from(units).map_err(|_| crate::automaton::PolicyStateError::Invalid)?)
     }
     fn work(&self, units: usize) -> Result<(), crate::automaton::PolicyStateError> {
-        self.0.map_or(Ok(()), |budget| budget.work(units))
+        self.0.work(units)
     }
     fn push<T>(
         &self,
         values: &mut Vec<T>,
         value: T,
     ) -> Result<(), crate::automaton::PolicyStateError> {
-        if let Some(budget) = self.0 {
-            budget.growth(values, 1)?;
-        }
+        self.0.growth(values, 1)?;
         values.push(value);
         Ok(())
     }
@@ -817,34 +857,23 @@ impl Preparation<'_, '_> {
         left: &str,
         right: &str,
     ) -> Result<bool, crate::automaton::PolicyStateError> {
-        self.0.map_or_else(
-            || Ok(left == right),
-            |budget| {
-                Ok(budget.compare_bytes(left.as_bytes(), right.as_bytes())?
-                    == std::cmp::Ordering::Equal)
-            },
-        )
+        Ok(self.0.compare_bytes(left.as_bytes(), right.as_bytes())? == std::cmp::Ordering::Equal)
     }
     fn declaration_equal(
         &self,
         left: &filament_checked::key::DeclarationKey,
         right: &filament_checked::key::DeclarationKey,
     ) -> Result<bool, crate::automaton::PolicyStateError> {
-        self.0.map_or_else(
-            || Ok(left == right),
-            |budget| Ok(budget.compare_declarations(left, right)? == std::cmp::Ordering::Equal),
-        )
+        Ok(self.0.compare_declarations(left, right)? == std::cmp::Ordering::Equal)
     }
     fn effective(
         &self,
         value: &EffectiveId,
     ) -> Result<EffectiveId, crate::automaton::PolicyStateError> {
-        self.0
-            .map_or_else(|| Ok(value.clone()), |budget| budget.effective(value))
+        self.0.effective(value)
     }
     fn text(&self, value: &str) -> Result<String, crate::automaton::PolicyStateError> {
-        self.0
-            .map_or_else(|| Ok(value.to_owned()), |budget| budget.text(value))
+        self.0.text(value)
     }
     fn declaration(
         &self,
@@ -862,8 +891,7 @@ impl Preparation<'_, '_> {
         sub: &EffectiveId,
         sup: &EffectiveId,
     ) -> Result<bool, crate::automaton::PolicyStateError> {
-        // Internal query visits await the owner's borrowed work hook.
-        Ok(types.conforms(self.effective(sub)?, self.effective(sup)?))
+        Ok(types.conforms(sub, sup, self.0.bounds(), self.0.storage())?)
     }
     fn overlaps(
         &self,
@@ -900,7 +928,7 @@ fn resolve_literal(
     populations: &[StatePopulation],
     universes: &BTreeMap<filament_checked::key::DeclarationKey, Vec<String>>,
     initial: &[ModelSimState],
-    budget: Option<&fsl_eval_kernel::policy_budget::Budget<'_, crate::automaton::PolicyStateError>>,
+    budget: &fsl_eval_kernel::policy_budget::Budget<'_, crate::automaton::PolicyStateError>,
 ) -> Result<ReferenceBinding, super::letters::LettersPreparationError> {
     let prep = Preparation(budget);
     prep.work(literal.identity.len())?;
@@ -996,11 +1024,22 @@ fn resolve_literal(
                 // reservation/copy hooks for a separately checked fixed literal.
                 fixed = Some(
                     model
-                        .object_reference(&object.type_identity, text)
-                        .map_err(|_| {
-                            super::letters::LettersRefusal::ReferenceBindingsAdmission(
+                        .object_reference(
+                            &object.type_identity,
+                            text,
+                            prep.0.bounds(),
+                            prep.0.storage(),
+                        )
+                        .map_err(|failure| match failure {
+                            fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
+                                super::letters::LettersPreparationError::Policy(
+                                    crate::automaton::PolicyStateError::Stopped(stop),
+                                )
+                            }
+                            _ => super::letters::LettersRefusal::ReferenceBindingsAdmission(
                                 super::fault("reference-literal-fixed-reference"),
                             )
+                            .into(),
                         })?,
                 );
                 break 'states;

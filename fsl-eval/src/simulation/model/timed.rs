@@ -2193,7 +2193,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         if !self.free_delay && !self.system.nested_counts.is_empty() {
             return self.collect_nested(policy, ctx);
         }
-        let initial = self.system.initial_states()?;
+        let initial = self.system.initial_states(ctx)?;
         let mut result = Vec::new();
         let stopped = ExpansionStop::from_stop;
         if self.free_delay {
@@ -5271,10 +5271,10 @@ impl<L: crate::model_subject::ModelLetters> crate::temporal::TemporalLetters
     fn begin_position(
         &mut self,
         position: crate::temporal::TemporalPosition,
-        _ctx: &EvalContext<'_>,
+        ctx: &EvalContext<'_>,
     ) -> Result<(), crate::temporal::LetterStop> {
         self.letters
-            .begin_temporal_position(self.state_at(position), position)
+            .begin_temporal_position(self.state_at(position), position, ctx)
     }
 
     fn atom(

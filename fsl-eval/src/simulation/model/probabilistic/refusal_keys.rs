@@ -69,7 +69,7 @@ impl ModelSystem<'_> {
         for field in fields.iter() {
             policy.poll()?;
             if !matches!(
-                field.value_type,
+                &*field.value_type,
                 ValueType::Boolean | ValueType::Integer | ValueType::Int(_) | ValueType::Enum(_)
             ) {
                 return Ok(None);

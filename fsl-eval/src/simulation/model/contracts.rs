@@ -16,6 +16,7 @@ use super::{
     ClauseInfo, ClauseOutcome, ModelFinding, ModelSimState, ModelSystem, NativeCandidateError,
     BROKEN,
 };
+use crate::context::EvalContext;
 use crate::simulation::expansion::ExpansionStop;
 use crate::value::{ClauseEvaluation, ClauseHost, ClauseSetOutcome, OperationClause};
 use fsl_foundation::QualifiedName;
@@ -145,6 +146,31 @@ fn conforms(
         .map_err(ExpansionStop::from_stop)
 }
 
+/// The stop a failed clause evaluation carries: its cancellation, the kernel
+/// stop of its storage, or its refused allocation. `None` for a refusal or
+/// fault, which is a broken invariant of the expansion.
+fn call_stop(failure: filament_eval::CallFailure) -> Option<ExpansionStop> {
+    match failure {
+        filament_eval::CallFailure::Cancelled(cause) => {
+            Some(ExpansionStop::from_stop(Stop::Cancelled { cause }))
+        }
+        filament_eval::CallFailure::Storage { stop, .. } => Some(ExpansionStop::from_stop(stop)),
+        filament_eval::CallFailure::Body(body) => match *body {
+            filament_eval::BodyFailure::Allocation { requested_bytes } => {
+                Some(ExpansionStop::allocation(requested_bytes))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// A failed clause evaluation as the expansion's stop: the stop it carries,
+/// else a broken invariant.
+fn evaluation_stop(failure: filament_eval::CallFailure) -> ExpansionStop {
+    call_stop(failure).unwrap_or_else(|| stop(BROKEN))
+}
+
 /// The rows of `walk` in ascending reference order.
 fn reference_order(rows: &[Row]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..rows.len()).collect();
@@ -183,6 +209,7 @@ fn evaluate_invariants(
         walk.state,
         &walk.rows,
         &reference_order(&walk.rows),
+        &walk.ctx(),
     )?);
     Ok(findings)
 }
@@ -238,24 +265,24 @@ fn visit_invariants(
                 &mut walk.ctx(),
             ) {
                 Ok(evaluation) => evaluation,
-                Err(_) if alone => {
-                    visit(
-                        clause,
-                        reference,
-                        ClauseEvaluationVerdict::Undecided(ClauseOutcome::Stopped(BROKEN)),
-                    )?;
-                    continue;
-                }
-                Err(_) => return Err(stop(BROKEN)),
+                Err(failure) => match call_stop(failure) {
+                    Some(stopped) => return Err(stopped),
+                    None if alone => {
+                        visit(
+                            clause,
+                            reference,
+                            ClauseEvaluationVerdict::Undecided(ClauseOutcome::Stopped(BROKEN)),
+                        )?;
+                        continue;
+                    }
+                    None => return Err(stop(BROKEN)),
+                },
             };
             system.check_replay_evaluation(&evaluation.evaluation.outcome)?;
-            if let Some(cause) = walk
-                .cancel
-                .as_ref()
-                .and_then(filament_exact::Cancel::tripped)
-            {
-                return Err(ExpansionStop::from_stop(Stop::Cancelled { cause }));
-            }
+            walk.ctx()
+                .bounds()
+                .poll()
+                .map_err(ExpansionStop::from_stop)?;
             let verdict = verdict(
                 evaluation.evaluation.outcome,
                 evaluation.evaluation.location.as_ref(),
@@ -280,13 +307,15 @@ fn visit_invariants(
 /// # Errors
 ///
 /// `runtime_invariant`/`established-invariant-broken` when the state's
-/// objects cannot be referenced, so no object can be named.
+/// objects cannot be referenced, so no object can be named; the kernel stop
+/// of a conformance walk or a bound reading under `ctx`.
 pub(super) fn stopped_invariants(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
     cause: CatalogCode,
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<ModelFinding>, ExpansionStop> {
-    let rows = rows_of(system, state.state())?;
+    let rows = rows_of(system, state.state(), ctx)?;
     let order = reference_order(&rows);
     let mut findings = Vec::new();
     for clause in &system.clauses.invariants {
@@ -297,8 +326,8 @@ pub(super) fn stopped_invariants(
                 .conforms(
                     reference.object_type(),
                     &clause.context,
-                    system.bounds(),
-                    system.builder(),
+                    ctx.bounds(),
+                    ctx.builder(),
                 )
                 .map_err(ExpansionStop::from_stop)?;
             if conforms {
@@ -311,7 +340,7 @@ pub(super) fn stopped_invariants(
             }
         }
     }
-    findings.extend(bound_findings(system, state, &rows, &order)?);
+    findings.extend(bound_findings(system, state, &rows, &order, ctx)?);
     Ok(findings)
 }
 
@@ -322,19 +351,25 @@ fn bound_findings(
     state: &ModelSimState,
     rows: &[Row],
     order: &[usize],
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<ModelFinding>, ExpansionStop> {
     let mut findings = Vec::new();
     for bound in &system.member_bounds {
         for row in order {
             let row = &rows[*row];
-            let violated = state
+            let value = state
                 .state()
                 .populations
                 .get(&row.population)
                 .and_then(|objects| objects.get(row.key.as_str()))
-                .and_then(|object| object.fields.get(&bound.member))
-                .and_then(|value| bound.violation(value, system.types))
-                .is_some();
+                .and_then(|object| object.fields.get(&bound.member));
+            let violated = match value {
+                Some(value) => bound
+                    .violation(value, system.types, ctx.bounds(), ctx.builder())
+                    .map_err(ExpansionStop::from_stop)?
+                    .is_some(),
+                None => false,
+            };
             if violated {
                 findings.push(ModelFinding::InvariantViolated {
                     clause: bound.constraint.node.clone(),
@@ -562,14 +597,14 @@ pub(super) fn conjunction(
             walk.system.types,
             &mut walk.ctx(),
         )
-        .map_err(|_| stop(BROKEN))?;
+        .map_err(evaluation_stop)?;
         return conjunction_outcome(walk, clauses, evaluation.outcome, evaluation.results);
     }
     let evaluation = walk
         .system
         .evaluator()
         .evaluate_clause_set(&set, walk.system.types, &mut walk.ctx())
-        .map_err(|_| stop(BROKEN))?;
+        .map_err(evaluation_stop)?;
     conjunction_outcome(
         walk,
         clauses,
@@ -591,7 +626,7 @@ fn conjunction_outcome(
     match outcome {
         ClauseSetOutcome::Incomplete => {
             for (_, entry) in results {
-                if walk.candidate_visitor.is_none() && walk.system.replay_denial.is_some() {
+                if walk.candidate_visitor.is_none() {
                     walk.system
                         .check_replay_evaluation(&entry.evaluation.outcome)?;
                 }
@@ -667,13 +702,9 @@ fn carried_stop(walk: &Walk<'_, '_, '_>, outcome: &ClauseOutcome) -> Option<Expa
 fn contract_stop(walk: &Walk<'_, '_, '_>, original: Stop) -> ExpansionStop {
     let expansion = ExpansionStop::from_stop(original.clone());
     if walk.candidate_visitor.is_some() {
-        let cause = walk
-            .cancel
-            .as_ref()
-            .and_then(filament_exact::Cancel::tripped);
-        let failure = match cause {
-            Some(cause) => NativeCandidateError::Cancelled(cause),
-            None => NativeCandidateError::Stopped(original),
+        let failure = match original {
+            Stop::Cancelled { cause } => NativeCandidateError::Cancelled(cause),
+            other => NativeCandidateError::ContractStopped(other),
         };
         walk.plan_candidate_failure
             .borrow_mut()

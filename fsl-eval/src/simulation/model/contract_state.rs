@@ -10,8 +10,9 @@
 //! or relationship the state does not list is written empty, never left out.
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{EffectiveId, ObjectReference, Value, ValueType};
+use filament_exact::{EffectiveId, ObjectReference, Stop, StorageBox, Value, ValueType};
 use fsl_foundation::ident::PopulationName;
+use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_semantics::model::state::{ModelState, StateModelMembers, StateObject};
 use ix_trace_rs::implements;
 use serde_json::{json, Value as Json};
@@ -35,6 +36,24 @@ pub enum ContractStateError {
     /// A declaration, object or value has no canonical form, or the context
     /// is declared by no selected model.
     Unspelled,
+    /// The kernel stopped spelling the record under the route's bounds,
+    /// carried as it arose: neither a refusal nor a fault.
+    Stopped(Stop),
+}
+
+impl From<Stop> for ContractStateError {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+/// An admission failure met while spelling a record: a stop stays the stop;
+/// any other failure leaves the record unspelled.
+fn unspelled(failure: AdmissionFailure) -> ContractStateError {
+    match failure {
+        AdmissionFailure::Stopped(stop) => ContractStateError::Stopped(stop),
+        _ => ContractStateError::Unspelled,
+    }
 }
 
 /// The local name of a population: the last path segment of its declaration
@@ -169,9 +188,10 @@ impl<'a> ModelSystem<'a> {
     pub fn contract_execution(
         &self,
         source: ContractExecutionSource<'_>,
+        ctx: &EvalContext<'_>,
     ) -> Result<ContractExecutionParts, ContractStateError> {
         let record = |state: &ModelState| {
-            self.contract_state_record(state, source.context, source.receiver, source.reads)
+            self.contract_state_record(state, source.context, source.receiver, source.reads, ctx)
         };
         let mut parts = ContractExecutionParts {
             pre_state: record(source.pre_state)?,
@@ -222,7 +242,8 @@ impl<'a> ModelSystem<'a> {
     ///
     /// [`ContractStateError::OtherModel`] when `reads`, the populations the
     /// item reads, holds one of another model than the context's; [`ContractStateError::Unspelled`] when
-    /// a name, reference or value has no canonical form.
+    /// a name, reference or value has no canonical form;
+    /// [`ContractStateError::Stopped`] when the kernel stops under `ctx`.
     #[implements("FSpec-FR-485-AC-15")]
     #[implements("FSpec-FR-485-AC-16")]
     #[implements("FSpec-FR-485-AC-17")]
@@ -233,6 +254,7 @@ impl<'a> ModelSystem<'a> {
         context: &DeclarationKey,
         object: Option<&ObjectReference>,
         reads: &[DeclarationKey],
+        ctx: &EvalContext<'_>,
     ) -> Result<Json, ContractStateError> {
         let members = self
             .model
@@ -270,8 +292,13 @@ impl<'a> ModelSystem<'a> {
                 for (identity, held) in objects.iter() {
                     let reference = self
                         .model
-                        .object_reference(&held.type_identity, identity)
-                        .map_err(|_| ContractStateError::Unspelled)?;
+                        .object_reference(
+                            &held.type_identity,
+                            identity,
+                            ctx.bounds(),
+                            ctx.builder(),
+                        )
+                        .map_err(unspelled)?;
                     entries.push((
                         encode::reference_enc(&reference),
                         encode::object_enc(&self.model, held, typing, &|_| None),
@@ -345,24 +372,34 @@ impl<'a> ModelSystem<'a> {
     /// # Errors
     ///
     /// [`ContractStateError::Unspelled`] when the record references a
-    /// declaration the package does not hold.
+    /// declaration the package does not hold; [`ContractStateError::Stopped`]
+    /// when the kernel stops resolving a claim under `ctx`.
     #[implements("FSpec-FR-485-AC-20")]
     #[implements("FR-940-AC-28")]
     pub fn contract_item_reads(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<DeclarationKey>, ContractStateError> {
         let Some(package) = self.input.source else {
             let Some(owner) = self.input.package_owner() else {
                 return Err(ContractStateError::Unspelled);
             };
             let package = owner.package();
-            let row = package.package().requirement_items().iter().find(|row| {
-                row.kind == filament_contract_model::CapabilityKind::OperationContract
-                    && row.occurrence.role.as_wire() == claim.origin().role().as_str()
-                    && row.occurrence.ordinal == claim.origin().ordinal()
-                    && package.node_key(&row.claim).as_ref() == Some(claim.node())
-            });
+            let mut row = None;
+            for candidate in package.package().requirement_items() {
+                if candidate.kind == filament_contract_model::CapabilityKind::OperationContract
+                    && candidate.occurrence.role.as_wire() == claim.origin().role().as_str()
+                    && candidate.occurrence.ordinal == claim.origin().ordinal()
+                    && package
+                        .node_key(&candidate.claim, ctx.bounds(), ctx.builder())?
+                        .as_ref()
+                        == Some(claim.node())
+                {
+                    row = Some(candidate);
+                    break;
+                }
+            }
             let Some(row) = row else {
                 return Ok(self.held_populations());
             };
@@ -399,6 +436,7 @@ impl<'a> ModelSystem<'a> {
     pub fn contract_clause_reads(
         &self,
         clause: &filament_exact::NodeKey,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<DeclarationKey>, ContractStateError> {
         let claim = self
             .input
@@ -412,7 +450,7 @@ impl<'a> ModelSystem<'a> {
                 )
             });
         match claim {
-            Some(claim) => self.contract_item_reads(&claim),
+            Some(claim) => self.contract_item_reads(&claim, ctx),
             None => Ok(self.held_populations()),
         }
     }
@@ -475,6 +513,15 @@ fn stopped(stop: filament_exact::Stop) -> ModelRestoreError {
     super::ModelKeyError::Stopped(stop).into()
 }
 
+/// An admission failure met while restoring a record: a stop stays the stop;
+/// any other failure is a malformed record.
+fn restore_admission(failure: AdmissionFailure) -> ModelRestoreError {
+    match failure {
+        AdmissionFailure::Stopped(stop) => stopped(stop),
+        _ => malformed_contract_state(),
+    }
+}
+
 /// One population of a model as a reader of its state records knows it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PopulationShape {
@@ -512,10 +559,21 @@ pub struct StateRecordShape {
 
 impl<'a> ModelSystem<'a> {
     /// The shape of the state records of an execution whose context is the
-    /// type `context`.
-    pub fn contract_state_shape(&self, context: &DeclarationKey) -> Option<StateRecordShape> {
-        let members = self.model.members_declaring(context)?;
-        let types: Vec<ObjectShape> = self
+    /// type `context`, conformance decided under `ctx`; `Ok(None)` when the
+    /// context or a member has no canonical form.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of a conformance walk.
+    pub fn contract_state_shape(
+        &self,
+        context: &DeclarationKey,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<StateRecordShape>, Stop> {
+        let Some(members) = self.model.members_declaring(context) else {
+            return Ok(None);
+        };
+        let types: Option<Vec<ObjectShape>> = self
             .fields
             .iter()
             .map(|(key, fields)| {
@@ -524,47 +582,59 @@ impl<'a> ModelSystem<'a> {
                     fields: fields.iter().map(|field| field.name.clone()).collect(),
                 })
             })
-            .collect::<Option<_>>()?;
-        let populations = members
-            .populations
-            .iter()
-            .map(|population| {
-                let covers = self
-                    .fields
-                    .keys()
-                    .filter(|candidate| {
-                        population.member_types.iter().any(|member| {
-                            match (
-                                self.model.type_identity(candidate),
-                                self.model.type_identity(member),
-                            ) {
-                                (Some(object), Some(ancestor)) => self.conforms(object, ancestor),
-                                _ => false,
-                            }
-                        })
-                    })
-                    .map(encode::declaration_identity_text)
-                    .collect::<Option<Vec<_>>>()?;
-                Some(PopulationShape {
-                    name: population_name(&population.key).as_str().to_owned(),
-                    covers,
-                    maximum: self
-                        .universes
-                        .get(&population.key)
-                        .and_then(|universe| u64::try_from(universe.len()).ok()),
-                })
-            })
-            .collect::<Option<Vec<_>>>()?;
-        Some(StateRecordShape {
-            context: encode::declaration_identity_text(context)?,
-            populations,
-            relationships: members
+            .collect::<Option<_>>();
+        let Some(types) = types else {
+            return Ok(None);
+        };
+        let mut populations = Vec::new();
+        for population in &members.populations {
+            let mut covers = Vec::new();
+            for candidate in self.fields.keys() {
+                let mut covered = false;
+                for member in &population.member_types {
+                    if let (Some(object), Some(ancestor)) = (
+                        self.model.type_identity(candidate),
+                        self.model.type_identity(member),
+                    ) {
+                        if self.conforms(&object, &ancestor, ctx)? {
+                            covered = true;
+                            break;
+                        }
+                    }
+                }
+                if !covered {
+                    continue;
+                }
+                let Some(name) = encode::declaration_identity_text(candidate) else {
+                    return Ok(None);
+                };
+                covers.push(name);
+            }
+            populations.push(PopulationShape {
+                name: population_name(&population.key).as_str().to_owned(),
+                covers,
+                maximum: self
+                    .universes
+                    .get(&population.key)
+                    .and_then(|universe| u64::try_from(universe.len()).ok()),
+            });
+        }
+        let (Some(context), Some(relationships)) = (
+            encode::declaration_identity_text(context),
+            members
                 .relationships
                 .iter()
                 .map(encode::declaration_identity_text)
-                .collect::<Option<Vec<_>>>()?,
+                .collect::<Option<Vec<_>>>(),
+        ) else {
+            return Ok(None);
+        };
+        Ok(Some(StateRecordShape {
+            context,
+            populations,
+            relationships,
             types,
-        })
+        }))
     }
 }
 
@@ -646,33 +716,52 @@ impl<'a> ModelSystem<'a> {
     /// `(parameter declaration identity text, FR-181 typed value)`. `None`
     /// when the parameters are not the operation's, in declaration order,
     /// or a value is not one of its parameter's declared type.
+    ///
+    /// # Errors
+    /// The kernel stop that ended restoring a value under `ctx`.
     #[implements("FSpec-FR-485-AC-18")]
     pub fn contract_arguments_of(
         &self,
         declaring: &EffectiveId,
         name: &str,
         arguments: &[(&str, &Json)],
-    ) -> Option<Vec<filament_exact::Value>> {
-        let identities = self.operation_parameter_identities(declaring, name)?;
-        let application =
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<Vec<filament_exact::Value>>, Stop> {
+        let Some(identities) = self.operation_parameter_identities(declaring, name) else {
+            return Ok(None);
+        };
+        let Some(application) =
             self.applications.values().flatten().find(|application| {
                 &application.declaring == declaring && application.name == name
-            })?;
+            })
+        else {
+            return Ok(None);
+        };
         let parameters = application.declaration.parameters();
         if identities.len() != arguments.len() || parameters.len() != arguments.len() {
-            return None;
+            return Ok(None);
         }
-        identities
-            .iter()
-            .zip(parameters)
-            .zip(arguments)
-            .map(|((identity, (_, value_type)), (parameter, value))| {
-                if identity != parameter {
-                    return None;
-                }
-                self.contract_value_of(value, value_type).ok()
+        let mut values = Vec::new();
+        values.try_reserve(arguments.len()).map_err(|_| {
+            Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: arguments.len().saturating_mul(size_of::<Value>()),
             })
-            .collect()
+        })?;
+        for ((identity, (_, value_type)), (parameter, value)) in
+            identities.iter().zip(parameters).zip(arguments)
+        {
+            if identity != parameter {
+                return Ok(None);
+            }
+            match self.contract_value_of(value, value_type, ctx) {
+                Ok(value) => values.push(value),
+                Err(ModelRestoreError::Key(super::ModelKeyError::Stopped(stop))) => {
+                    return Err(stop)
+                }
+                Err(_) => return Ok(None),
+            }
+        }
+        Ok(Some(values))
     }
 
     /// Restore one FR-485 image value at its checked declaration type, polling
@@ -687,16 +776,10 @@ impl<'a> ModelSystem<'a> {
         expected: &ValueType,
         ctx: &EvalContext<'_>,
     ) -> Result<Value, ModelRestoreError> {
-        let cancel = ctx.bounds().cancel();
-        if let Some(cause) = cancel.cause() {
-            return Err(super::ModelKeyError::Cancelled(cause).into());
-        }
+        ctx.bounds().poll().map_err(stopped)?;
         let mut value = value.clone();
         unspell_references(&mut value).map_err(|_| malformed_contract_state())?;
-        cancel.poll();
-        if let Some(cause) = cancel.tripped() {
-            return Err(super::ModelKeyError::Cancelled(cause).into());
-        }
+        ctx.bounds().poll().map_err(stopped)?;
         self.restore_typed_value(&value, expected, ctx)
     }
 
@@ -715,7 +798,6 @@ impl<'a> ModelSystem<'a> {
         ctx: &EvalContext<'_>,
         mut refused_field: impl FnMut(&str),
     ) -> Result<ContractRootObservation, ModelRestoreError> {
-        let cancel = ctx.bounds().cancel();
         use filament_exact::FieldValue;
         use filament_semantic_value::object_closure::ObjectClosure;
         use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -741,10 +823,7 @@ impl<'a> ModelSystem<'a> {
         let mut bounds_hold = true;
         let mut slots = Vec::with_capacity(declared.len());
         for (row, field) in fields.iter().zip(declared) {
-            cancel.poll();
-            if let Some(cause) = cancel.tripped() {
-                return Err(super::ModelKeyError::Cancelled(cause).into());
-            }
+            ctx.bounds().poll().map_err(stopped)?;
             let value = row
                 .get("value")
                 .filter(|_| row.get("name").and_then(Json::as_str) == Some(&field.name))
@@ -758,24 +837,50 @@ impl<'a> ModelSystem<'a> {
                 let value = self
                     .contract_value_of(value, &field.value_type, ctx)
                     .inspect_err(|_| refused_field(&field.name))?;
-                bounds_hold &= self
+                for bound in self
                     .member_bounds
                     .iter()
                     .filter(|bound| bound.member == field.key)
-                    .all(|bound| bound.violation(&value, self.types).is_none());
+                {
+                    if bound
+                        .violation(&value, self.types, ctx.bounds(), ctx.builder())
+                        .map_err(stopped)?
+                        .is_some()
+                    {
+                        bounds_hold = false;
+                        break;
+                    }
+                }
                 FieldValue::Present(value)
             };
             slots.push((field.name.as_str(), slot));
         }
         let receiver = self
-            .object_reference(context, "$contract-replay-root")
-            .map_err(|_| malformed_contract_state())?;
-        let closure = ObjectClosure::new(self.types, [(receiver.clone(), slots)], &[])
-            .map_err(|_| malformed_contract_state())?;
+            .model
+            .object_reference(
+                context,
+                "$contract-replay-root",
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .map_err(restore_admission)?;
+        let closure = ObjectClosure::new(
+            self.types,
+            [(receiver.clone(), slots)],
+            &[],
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .map_err(|failure| match failure {
+            filament_semantic_value::object_closure::ObjectClosureError::Stopped(stop) => {
+                stopped(stop)
+            }
+            _ => malformed_contract_state(),
+        })?;
         let original = self
             .model
-            .observation(state, super::state_document())
-            .map_err(|_| malformed_contract_state())?;
+            .observation(state, super::state_document(), ctx.bounds(), ctx.builder())
+            .map_err(restore_admission)?;
         let mut environment = ObjectEnvironment::new(closure);
         if let Some(extents) = original.environment.extents() {
             environment = environment.with_extents(extents.clone());
@@ -828,16 +933,12 @@ impl<'a> ModelSystem<'a> {
         ctx: &EvalContext<'_>,
         mut refused_field: impl FnMut(&str),
     ) -> Result<ModelState, ModelRestoreError> {
-        let cancel = ctx.bounds().cancel();
         use filament_semantic_value::relationship_extent::{
             RelationshipExtent, RelationshipInstance, RelationshipPositions,
         };
         use std::collections::BTreeMap;
         use std::sync::Arc;
-        cancel.poll();
-        if let Some(cause) = cancel.tripped() {
-            return Err(super::ModelKeyError::Cancelled(cause).into());
-        }
+        ctx.bounds().poll().map_err(stopped)?;
         let members = self
             .model
             .members_declaring(context)
@@ -852,10 +953,7 @@ impl<'a> ModelSystem<'a> {
             let universe = self.universes.get(&population.key);
             let mut objects = BTreeMap::new();
             for (key, record) in entries {
-                cancel.poll();
-                if let Some(cause) = cancel.tripped() {
-                    return Err(super::ModelKeyError::Cancelled(cause).into());
-                }
+                ctx.bounds().poll().map_err(stopped)?;
                 let reference = self
                     .contract_reference_of(key, ctx.bounds(), ctx.builder())
                     .map_err(stopped)?
@@ -866,8 +964,17 @@ impl<'a> ModelSystem<'a> {
                     .ok_or_else(malformed_contract_state)?
                     .clone();
                 let identity = reference.object().as_str();
-                if self.model.object_reference(&object_type, identity).ok()
-                    != Some(reference.clone())
+                let named = match self.model.object_reference(
+                    &object_type,
+                    identity,
+                    ctx.bounds(),
+                    ctx.builder(),
+                ) {
+                    Ok(named) => Some(named),
+                    Err(AdmissionFailure::Stopped(stop)) => return Err(stopped(stop)),
+                    Err(_) => None,
+                };
+                if named.as_ref() != Some(&reference)
                     || self.model.is_abstract(&object_type)
                     || universe.is_some_and(|keys| !keys.iter().any(|key| key == identity))
                 {
@@ -894,7 +1001,11 @@ impl<'a> ModelSystem<'a> {
                     let value = self
                         .contract_value_of(value, &field.value_type, ctx)
                         .inspect_err(|_| refused_field(&field.name))?;
-                    fields.insert(field.key.clone(), value);
+                    fields.insert(
+                        field.key.clone(),
+                        StorageBox::admitted(value, ctx.bounds(), ctx.builder())
+                            .map_err(stopped)?,
+                    );
                 }
                 let held = Arc::new(StateObject {
                     type_identity: object_type,
@@ -935,13 +1046,10 @@ impl<'a> ModelSystem<'a> {
             populations,
             extents,
         };
-        cancel.poll();
-        if let Some(cause) = cancel.tripped() {
-            return Err(super::ModelKeyError::Cancelled(cause).into());
-        }
+        ctx.bounds().poll().map_err(stopped)?;
         self.model
-            .observation(&state, super::state_document())
-            .map_err(|_| malformed_contract_state())?;
+            .observation(&state, super::state_document(), ctx.bounds(), ctx.builder())
+            .map_err(restore_admission)?;
         Ok(state)
     }
 }

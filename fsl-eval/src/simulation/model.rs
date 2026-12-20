@@ -343,7 +343,7 @@ pub use probabilistic::{
     draw_weights, same_rewards, same_values, Action, Draw, NotMarkov, ScheduledIdentity,
     TransitionId, UndecidedSuccessor, Unsteppable, WeightedStep,
 };
-pub use refine::{RowReading, StateObservation};
+pub use refine::{AdmittedInitials, GeneratedInitial, RowReading, StateObservation};
 pub use state_predicate::PredicateReading;
 pub use symbolic::{ParameterValues, ResultValues, SymbolicOperation, SymbolicSubject};
 pub use task_automaton::{
@@ -1288,6 +1288,7 @@ fn trace_view<'s, 'a>(
                     step: 0,
                     choice: 0,
                 },
+                ctx,
             )
             .map_err(|stop| {
                 ModelShrinkError::NotSimulated(NotSimulated::native_construction(stop))
@@ -1684,6 +1685,9 @@ pub struct ModelSystem<'a> {
     precheck_observation: std::sync::OnceLock<Option<ModelSimState>>,
     /// Serializes the original fallible first pull; only success is published.
     precheck_generation: std::sync::Mutex<()>,
+    /// Identity of this system as the owner of the observations it builds:
+    /// only an observation this system made is lent back to a clause.
+    observation_owner: std::sync::Arc<()>,
     /// The SAME first precheck state's native O, moved at its original first
     /// walk synthesis and borrowed thereafter. Its admission failure remains
     /// original too. This is prepared-owner storage, never a runtime/key field.
@@ -1744,7 +1748,7 @@ pub struct ModelSystem<'a> {
     #[cfg(feature = "test-support")]
     canonical_encodes: std::sync::atomic::AtomicU64,
     /// FR-185's random parameters and rewards, as FR-187 reads them.
-    probabilistic: probabilistic::Tables,
+    probabilistic: probabilistic::Tables<'a>,
     /// FSpec FR-154's unit bounds on fields, each an invariant of every
     /// state, in ascending constraint order.
     member_bounds: Vec<fsl_semantics::model::state::MemberBound>,
@@ -3231,6 +3235,8 @@ impl<'a> ModelSystem<'a> {
                 &populations,
                 &universes,
                 &initial,
+                bounds,
+                storage,
             ) {
                 Ok(bindings) => bindings,
                 // A claim over the split key refuses it before it reads a
@@ -3341,7 +3347,9 @@ impl<'a> ModelSystem<'a> {
                 }
             }
         }
-        let nested_counts = nested_shape::register(&input, &model, &mut fields, &mut counts);
+        let nested_counts =
+            nested_shape::register(&input, &model, &mut fields, &mut counts, bounds, storage)
+                .map_err(AdmissionFailure::Stopped)?;
         // FR-230 "Presence bit": an `Option<Clock>` field holds no data, so
         // its presence is an eval-side Boolean member of each object's
         // state, rooted and enumerated like a field; an initial state
@@ -3433,6 +3441,8 @@ impl<'a> ModelSystem<'a> {
             input.probabilistic,
             input.source_probabilistic,
             input.read_rewards,
+            bounds,
+            storage,
         )?;
         let system = Self {
             identity: input.operation_identity_limits(),
@@ -3464,6 +3474,7 @@ impl<'a> ModelSystem<'a> {
             initial_generation: std::sync::Mutex::new(()),
             precheck_observation: std::sync::OnceLock::new(),
             precheck_generation: std::sync::Mutex::new(()),
+            observation_owner: std::sync::Arc::new(()),
             precheck_native_facts: std::sync::OnceLock::new(),
             precheck_native_observation: std::sync::OnceLock::new(),
             packed_layout: std::sync::OnceLock::new(),
@@ -4753,6 +4764,9 @@ impl<'a> ModelSystem<'a> {
     /// The finite result constants proved by one operation's checked
     /// postconditions, if an authored top-level conjunct equates `result`
     /// with one typed constant or a finite disjunction of them.
+    ///
+    /// # Errors
+    /// The stop of copying or admitting a result constant under `ctx`'s bounds.
     #[implements("FSpec-FR-804-AC-7", "FSpec-FR-806-AC-9")]
     pub fn finite_native_result_values(
         &self,
@@ -4760,7 +4774,8 @@ impl<'a> ModelSystem<'a> {
         declaring: &EffectiveId,
         operation: &str,
         result_type: &ValueType,
-    ) -> Option<Vec<Value>> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<Vec<Value>>, ExpansionStop> {
         let operation_clauses = package
             .checked()
             .operation_clauses()
@@ -4768,14 +4783,28 @@ impl<'a> ModelSystem<'a> {
             .filter(|clause| {
                 clause.declaring() == declaring && clause.operation_name() == operation
             });
-        frames::finite_result_constants(operation_clauses, result_type).or_else(|| {
-            let state_clauses = package.checked().state_clauses().iter().filter(|clause| {
-                clause.operation().is_some_and(|selected| {
-                    selected.declaring() == declaring && selected.declaration().name() == operation
-                })
-            });
-            frames::finite_state_result_constants(state_clauses, result_type)
-        })
+        if let Some(values) = frames::finite_result_constants(
+            operation_clauses,
+            result_type,
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .map_err(ExpansionStop::from_stop)?
+        {
+            return Ok(Some(values));
+        }
+        let state_clauses = package.checked().state_clauses().iter().filter(|clause| {
+            clause.operation().is_some_and(|selected| {
+                selected.declaring() == declaring && selected.declaration().name() == operation
+            })
+        });
+        frames::finite_state_result_constants(
+            state_clauses,
+            result_type,
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .map_err(ExpansionStop::from_stop)
     }
 
     /// The source locus of the first result-bearing checked postcondition
@@ -4821,7 +4850,7 @@ impl<'a> ModelSystem<'a> {
     ) -> Result<bool, ExpansionStop> {
         Ok(self.has_native_result_domain(result_type, ctx)?
             || self
-                .finite_native_result_values(package, declaring, operation, result_type)
+                .finite_native_result_values(package, declaring, operation, result_type, ctx)?
                 .is_some())
     }
 
@@ -5372,11 +5401,20 @@ impl<'a> ModelSystem<'a> {
     /// [`NotSimulated::Extent`] when that classification stops or a
     /// population's identity text does not encode.
     #[implements("FR-125-AC-19", "FR-125-AC-20")]
-    pub fn instances(&self, over: &ValueType) -> Result<Vec<ModelInstance>, NotSimulated> {
+    pub fn instances(
+        &self,
+        over: &ValueType,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<ModelInstance>, NotSimulated> {
         let ValueType::Reference(parameter) = over else {
             return Ok(Vec::new());
         };
-        footprints::universe::instances_legacy(self, parameter)
+        footprints::universe::instances_legacy(
+            self,
+            parameter,
+            &footprints::universe::Legacy { bounds, storage },
+        )
     }
 
     /// Original reference-only instance query under the SAME constructor's
@@ -5426,9 +5464,14 @@ impl<'a> ModelSystem<'a> {
     /// identity, and no instance. Identity checks are deferred here so the
     /// claim can report the earlier outcomes first.
     #[implements("FR-125-AC-13", "FR-125-AC-21", "FR-125-AC-23")]
-    pub fn claim_instances(&self, over: &ValueType) -> Result<ClaimInstances, NoClaimInstances> {
+    pub fn claim_instances(
+        &self,
+        over: &ValueType,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<ClaimInstances, NoClaimInstances> {
         let instances = self
-            .instances(over)
+            .instances(over, bounds, storage)
             .map_err(NoClaimInstances::NotSimulated)?;
         if self.initial_base.is_empty() {
             return Err(NoClaimInstances::NoInitialState);
@@ -5448,8 +5491,13 @@ impl<'a> ModelSystem<'a> {
     ///
     /// The [`NotSimulated`] of [`Self::claim_instances`].
     #[implements("FR-125-AC-13")]
-    pub fn claim_bindings(&self, over: &ValueType) -> Result<ClaimBindings, NotSimulated> {
-        match self.claim_instances(over) {
+    pub fn claim_bindings(
+        &self,
+        over: &ValueType,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<ClaimBindings, NotSimulated> {
+        match self.claim_instances(over, bounds, storage) {
             Ok(instances) => Ok(ClaimBindings::Instances(instances)),
             Err(NoClaimInstances::NotSimulated(error)) => Err(error),
             Err(NoClaimInstances::NoInitialState) => {
@@ -5547,7 +5595,7 @@ impl<'a> ModelSystem<'a> {
         storage: &StorageBudget,
     ) -> Result<Vec<ModelInstance>, NotSimulated> {
         if !self.initial_base.is_empty() {
-            return self.instances(&ValueType::Reference(object.clone()));
+            return self.instances(&ValueType::Reference(object.clone()), bounds, storage);
         }
         let mut seen = BTreeSet::new();
         Ok(self
@@ -5568,9 +5616,11 @@ impl<'a> ModelSystem<'a> {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<impl Iterator<Item = (&'s DeclarationKey, &'s str)> + 's, NotSimulated> {
-        self.universe_members_where(&|population| {
-            Ok(self.overlaps(population, parameter, bounds, storage)?)
-        })
+        self.universe_members_where(
+            &|population| Ok(self.overlaps(population, parameter, bounds, storage)?),
+            bounds,
+            storage,
+        )
     }
 
     /// Every declared key in each population `admits` selects, including keys
@@ -5581,11 +5631,13 @@ impl<'a> ModelSystem<'a> {
         admits: &dyn Fn(
             &fsl_semantics::model::state::StatePopulation,
         ) -> Result<bool, NotSimulated>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<impl Iterator<Item = (&'s DeclarationKey, &'s str)> + 's, NotSimulated> {
         let admitting = footprints::universe::admitting(
             self,
             &mut |population| admits(population),
-            &footprints::universe::Legacy,
+            &footprints::universe::Legacy { bounds, storage },
         )?;
         Ok(admitting.into_iter().flat_map(move |(_, population)| {
             self.universes
@@ -5605,11 +5657,20 @@ impl<'a> ModelSystem<'a> {
     /// # Errors
     /// Returns the same bound and identity classification errors as
     /// [`Self::instances`].
-    pub fn excluded_keys(&self, over: &ValueType) -> Result<Vec<String>, NotSimulated> {
+    pub fn excluded_keys(
+        &self,
+        over: &ValueType,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<String>, NotSimulated> {
         let ValueType::Reference(parameter) = over else {
             return Ok(Vec::new());
         };
-        footprints::universe::excluded_legacy(self, parameter)
+        footprints::universe::excluded_legacy(
+            self,
+            parameter,
+            &footprints::universe::Legacy { bounds, storage },
+        )
     }
 
     /// List policy instances in the existing deterministic order, reserving
@@ -5813,11 +5874,14 @@ impl<'a> ModelSystem<'a> {
         &self,
         over: EffectiveId,
         instance: &ModelInstance,
-    ) -> Result<ObjectReference, InternalFault> {
-        match self.bound_reference_using(over, instance, &footprints::universe::Legacy) {
-            Ok(original) => original,
-            Err(never) => match never {},
-        }
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Result<ObjectReference, InternalFault>, Stop> {
+        self.bound_reference_using(
+            over,
+            instance,
+            &footprints::universe::Legacy { bounds, storage },
+        )
     }
 
     #[implements("FR-125-AC-9", "FR-226-AC-13")]
@@ -5853,11 +5917,14 @@ impl<'a> ModelSystem<'a> {
         &self,
         declared: EffectiveId,
         instance: &ModelInstance,
-    ) -> Result<ObjectReference, InternalFault> {
-        match self.written_reference_using(declared, instance, &footprints::universe::Legacy) {
-            Ok(original) => original,
-            Err(never) => match never {},
-        }
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Result<ObjectReference, InternalFault>, Stop> {
+        self.written_reference_using(
+            declared,
+            instance,
+            &footprints::universe::Legacy { bounds, storage },
+        )
     }
 
     #[implements("FR-125-AC-9", "FR-125-AC-19", "FR-226-AC-13")]
@@ -6025,17 +6092,23 @@ impl<'a> ModelSystem<'a> {
                 return Ok(None);
             };
             let over = ValueType::Reference(identity.clone());
-            let Ok(instances) = self.instances(&over) else {
-                return Ok(None);
+            let instances = match self.instances(&over, bounds, storage) {
+                Ok(instances) => instances,
+                Err(NotSimulated::Stopped(stop)) => return Err(stop),
+                Err(_) => return Ok(None),
             };
             for instance in instances {
-                let Ok(reference) = self.bound_reference(identity.clone(), &instance) else {
+                let Ok(reference) =
+                    self.bound_reference(identity.clone(), &instance, bounds, storage)?
+                else {
                     return Ok(None);
                 };
                 objects.push(reference);
             }
-            let Ok(excluded) = self.excluded_keys(&over) else {
-                return Ok(None);
+            let excluded = match self.excluded_keys(&over, bounds, storage) {
+                Ok(excluded) => excluded,
+                Err(NotSimulated::Stopped(stop)) => return Err(stop),
+                Err(_) => return Ok(None),
             };
             for key in excluded {
                 match self.model.object_reference(type_key, &key, bounds, storage) {
@@ -6298,7 +6371,7 @@ impl TransitionSystem for ModelSystem<'_> {
     }
 
     fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
-        Plain(self.generated_initial())
+        self.generated_initial()
     }
 
     #[implements("FR-120-AC-4")]
@@ -6448,21 +6521,32 @@ impl TransitionSystem for ModelSystem<'_> {
     /// FR-634: every invariant of `state` undetermined with `stop`'s cause,
     /// and its member-bound findings; empty when its objects cannot be
     /// referenced, so no object can be named.
-    fn stopped_findings(&self, state: &Self::State, stop: ExpansionStop) -> Vec<Self::Finding> {
-        contracts::stopped_invariants(self, state, stop.cause).unwrap_or_default()
+    fn stopped_findings(
+        &self,
+        state: &Self::State,
+        stop: ExpansionStop,
+        ctx: &mut EvalContext<'_>,
+    ) -> Vec<Self::Finding> {
+        contracts::stopped_invariants(self, state, stop.cause, ctx).unwrap_or_default()
     }
 
     /// FR-162: [`ModelSystem::footprint`], which reads the transition alone.
     fn footprint(
         &self,
         transition: &Self::TransitionId,
+        ctx: &EvalContext<'_>,
     ) -> Option<Result<Footprint, ExpansionStop>> {
         Some(
-            ModelSystem::footprint(self, transition).map_err(|_| ExpansionStop {
-                allocation_requested: None,
-                cause: BROKEN,
-                limit: None,
-                kernel: None,
+            ModelSystem::footprint(self, transition, ctx).map_err(|error| match error {
+                FootprintError::Stopped(stop) => ExpansionStop::from_stop(stop),
+                FootprintError::Refused(_)
+                | FootprintError::UnknownTransition
+                | FootprintError::UnknownConstraint => ExpansionStop {
+                    allocation_requested: None,
+                    cause: BROKEN,
+                    limit: None,
+                    kernel: None,
+                },
             }),
         )
     }
@@ -6493,6 +6577,24 @@ impl<'s, 'a> ModelRunView<'s, 'a> {
     }
 }
 
+/// A run view's initial states: its prescribed root, or the system's own.
+enum ViewInitial<'s, 'a> {
+    Override(Option<ModelSimState>),
+    Generated(GeneratedInitial<'s, 'a>),
+}
+
+impl InitialStream<ModelSimState, ExpansionStop> for ViewInitial<'_, '_> {
+    fn next_with(
+        &mut self,
+        ctx: &mut EvalContext<'_>,
+    ) -> Option<Result<ModelSimState, ExpansionStop>> {
+        match self {
+            Self::Override(state) => state.take().map(Ok),
+            Self::Generated(generated) => generated.pull(ctx),
+        }
+    }
+}
+
 impl TransitionSystem for ModelRunView<'_, '_> {
     type State = ModelSimState;
     type TransitionId = ModelTransition;
@@ -6507,12 +6609,10 @@ impl TransitionSystem for ModelRunView<'_, '_> {
 
     #[implements("FR-752-AC-12")]
     fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
-        let states: Box<dyn Iterator<Item = Result<ModelSimState, ExpansionStop>> + '_> =
-            match &self.initial_override {
-                Some(state) => Box::new(std::iter::once(Ok(state.clone()))),
-                None => self.system.generated_initial(),
-            };
-        Plain(states)
+        match &self.initial_override {
+            Some(state) => ViewInitial::Override(Some(state.clone())),
+            None => ViewInitial::Generated(self.system.generated_initial()),
+        }
     }
 
     fn key(&self, state: &Self::State) -> Self::Key {
@@ -6590,11 +6690,16 @@ impl TransitionSystem for ModelRunView<'_, '_> {
     }
 
     #[implements("FR-752-AC-22")]
-    fn stopped_findings(&self, state: &Self::State, stop: ExpansionStop) -> Vec<Self::Finding> {
+    fn stopped_findings(
+        &self,
+        state: &Self::State,
+        stop: ExpansionStop,
+        ctx: &mut EvalContext<'_>,
+    ) -> Vec<Self::Finding> {
         if self.system.initial_domain {
             Vec::new()
         } else {
-            self.system.stopped_findings(state, stop)
+            self.system.stopped_findings(state, stop, ctx)
         }
     }
 }
@@ -6892,6 +6997,7 @@ pub(super) fn sample_model_with_omitted_clause(
                     step: 0,
                     choice: 0,
                 },
+                ctx,
             )
             .map_err(NotSimulated::native_construction)?
             .ok_or(NotSimulated::EmptyInitial)?,
@@ -7651,7 +7757,7 @@ pub fn sample_model_walk_keyed(
     ctx: &mut EvalContext<'_>,
 ) -> Result<Trace<ModelTransition, ModelFinding>, NotSimulated> {
     let start = system
-        .generated_initial_at(initial)
+        .generated_initial_at(initial, ctx)
         .map_err(NotSimulated::native_construction)?
         .ok_or(NotSimulated::EmptyInitial)?;
     let view = OneInitial { system, start };
@@ -7803,7 +7909,7 @@ pub fn sample_model_walk(
     ctx: &mut EvalContext<'_>,
 ) -> Result<Trace<ModelTransition, ModelFinding>, NotSimulated> {
     let start = system
-        .generated_initial_at(initial)
+        .generated_initial_at(initial, ctx)
         .map_err(NotSimulated::native_construction)?
         .ok_or(NotSimulated::EmptyInitial)?;
     let view = OneInitial { system, start };
@@ -8033,48 +8139,89 @@ fn clock_count_stages(
     Ok(stages)
 }
 
-/// `state` under each of the combinations `stage` ranges over its holders, the
-/// first holder varying slowest, produced one at a time.
+/// A copy of the initial base `state`, its retained storage admitted under
+/// the bounds of `ctx`.
 #[implements("FR-126-AC-26")]
-#[implements("FR-226-AC-9")]
-fn ranged<'s>(
-    state: ModelSimState,
-    stage: &'s InitialStage,
-) -> Box<dyn Iterator<Item = ModelSimState> + 's> {
-    Box::new(initial_domain::ranged::ordinary(state, stage))
+fn copied_base(state: &ModelSimState, ctx: &EvalContext<'_>) -> Result<ModelSimState, ExpansionStop> {
+    timed::initial_nested::funded(ctx, |policy| {
+        key_budget::admit_state_clone(state, Some(policy))?;
+        Ok(state.clone())
+    })
 }
 
 /// Every state of `base` under every combination of `stages`, in `stages`
-/// order: each stage's combinations of a state follow it in place.
+/// order: each stage's combinations of a state follow it in place. Each
+/// state is built when pulled, under the caller's context.
+pub(super) struct Generated<'s> {
+    base: std::slice::Iter<'s, ModelSimState>,
+    stages: &'s [InitialStage],
+    current: Option<Staged<'s>>,
+    #[cfg(feature = "test-support")]
+    generated_initial: &'s std::sync::atomic::AtomicU64,
+}
+
+impl Generated<'_> {
+    /// The next generated state under the bounds of `ctx`; a stop ends them.
+    #[implements("FR-126-AC-26")]
+    pub(super) fn next_with(
+        &mut self,
+        ctx: &EvalContext<'_>,
+    ) -> Option<Result<ModelSimState, ExpansionStop>> {
+        let next = self.pull(ctx);
+        if !matches!(next, Ok(Some(_))) {
+            self.current = None;
+            self.base = [].iter();
+        }
+        next.transpose()
+    }
+
+    fn pull(&mut self, ctx: &EvalContext<'_>) -> Result<Option<ModelSimState>, ExpansionStop> {
+        loop {
+            if let Some(staged) = self.current.as_mut() {
+                if let Some(state) = staged.next_with(ctx)? {
+                    #[cfg(feature = "test-support")]
+                    let _ = self.generated_initial.try_update(
+                        std::sync::atomic::Ordering::Relaxed,
+                        std::sync::atomic::Ordering::Relaxed,
+                        |count| Some(count.saturating_add(1)),
+                    );
+                    return Ok(Some(state));
+                }
+                self.current = None;
+            }
+            let Some(state) = self.base.next() else {
+                return Ok(None);
+            };
+            self.current = Some(Staged::new(copied_base(state, ctx)?, self.stages));
+        }
+    }
+}
+
 #[implements("FR-126-AC-26")]
 fn generated<'s>(
     base: &'s [ModelSimState],
     stages: &'s [InitialStage],
     #[cfg(feature = "test-support")] generated_initial: &'s std::sync::atomic::AtomicU64,
-) -> Box<dyn Iterator<Item = ModelSimState> + 's> {
-    let states = base
-        .iter()
-        .flat_map(move |state| Staged::new(state.clone(), stages));
-    #[cfg(feature = "test-support")]
-    let states = states.inspect(|_| {
-        let _ = generated_initial.try_update(
-            std::sync::atomic::Ordering::Relaxed,
-            std::sync::atomic::Ordering::Relaxed,
-            |count| Some(count.saturating_add(1)),
-        );
-    });
-    Box::new(states)
+) -> Generated<'s> {
+    Generated {
+        base: base.iter(),
+        stages,
+        current: None,
+        #[cfg(feature = "test-support")]
+        generated_initial,
+    }
 }
 
 /// One state under every combination of `stages`, depth first: the first
-/// stage's combinations vary slowest. One open [`ranged`] iterator per stage
-/// entered sits on a heap stack, so pulling or dropping it uses a fixed
-/// native stack however many stages there are.
+/// stage's combinations vary slowest. One open stage range per stage entered
+/// sits on a heap stack whose capacity is reserved before it grows, so
+/// pulling or dropping it uses a fixed native stack however many stages
+/// there are.
 struct Staged<'s> {
     stages: &'s [InitialStage],
     /// `levels[i]` yields the states after stage `i` of the state it opened
     /// from.
-    levels: Vec<Box<dyn Iterator<Item = ModelSimState> + 's>>,
+    levels: Vec<initial_domain::ranged::Ordinary<'s>>,
     /// The state itself, when there is no stage to range.
     unstaged: Option<ModelSimState>,
 }
@@ -8089,32 +8236,35 @@ impl<'s> Staged<'s> {
             },
             Some(stage) => Self {
                 stages,
-                levels: vec![ranged(state, stage)],
+                levels: vec![initial_domain::ranged::ordinary(state, stage)],
                 unstaged: None,
             },
         }
     }
-}
 
-impl Iterator for Staged<'_> {
-    type Item = ModelSimState;
-
-    fn next(&mut self) -> Option<ModelSimState> {
+    #[implements("FR-126-AC-26", "FR-226-AC-9")]
+    fn next_with(&mut self, ctx: &EvalContext<'_>) -> Result<Option<ModelSimState>, ExpansionStop> {
         if let Some(state) = self.unstaged.take() {
-            return Some(state);
+            return Ok(Some(state));
         }
         loop {
             let entered = self.levels.len();
-            let state = match self.levels.last_mut()?.next() {
-                Some(state) => state,
-                None => {
-                    self.levels.pop();
-                    continue;
-                }
+            let Some(level) = self.levels.last_mut() else {
+                return Ok(None);
+            };
+            let Some(state) = level.next_with(ctx).transpose()? else {
+                self.levels.pop();
+                continue;
             };
             match self.stages.get(entered) {
-                Some(stage) => self.levels.push(ranged(state, stage)),
-                None => return Some(state),
+                Some(stage) => {
+                    timed::initial_nested::funded(ctx, |policy| {
+                        key_budget::reserve(Some(policy), &mut self.levels, 1)
+                    })?;
+                    self.levels
+                        .push(initial_domain::ranged::ordinary(state, stage));
+                }
+                None => return Ok(Some(state)),
             }
         }
     }

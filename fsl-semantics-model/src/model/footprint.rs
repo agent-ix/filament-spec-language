@@ -996,7 +996,7 @@ pub fn derive_atom_reads(
 pub fn derive_guard_reads(
     graph: &dyn FootprintGraph,
     model: &StateModel,
-    parameters: &[(String, ValueType)],
+    parameters: &[(&str, &ValueType)],
     condition: CheckedNode<'_>,
     bounds: &Bounds,
     storage: &StorageBudget,
@@ -1006,7 +1006,7 @@ pub fn derive_guard_reads(
         name: "guard",
         receivers: &[0],
         binds_result: false,
-        parameters: Parameters::Owned(parameters),
+        parameters: Parameters::Borrowed(parameters),
         observed: Observed::None,
         observation: Observation::Current,
     };

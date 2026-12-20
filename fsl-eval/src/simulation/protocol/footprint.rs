@@ -90,7 +90,8 @@ use crate::context::EvalContext;
 
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::FormulaNodeId;
-use fsl_semantics::model::footprint::FootprintRefusal;
+use filament_exact::Stop;
+use fsl_semantics::model::footprint::FootprintDerivationError;
 
 use super::access::{InstanceAccess, StateWeakAccesses, ThreadAttempt};
 use super::identity::{PositionAnchor, ProtocolTransition, RegistrationKey, StepKind, ThreadPath};
@@ -283,21 +284,66 @@ impl ProtocolLocation {
 pub enum ProtocolFootprintError {
     /// The attempt's application has no model footprint.
     #[error(transparent)]
-    Model(#[from] FootprintError),
+    Model(FootprintError),
     /// An admitted package stage predicate has no projection or footprint rule.
     #[error(transparent)]
-    PackageExpression(#[from] crate::simulation::model::ProtocolNodeReadError),
-    /// The state's enabled weak-access classification could not be derived.
-    #[error("cannot derive the state's enabled access footprints: {0:?}")]
+    PackageExpression(crate::simulation::model::ProtocolNodeReadError),
+    /// The derivation stopped: a value limit, a storage limit, a
+    /// cancellation or the state's enabled weak-access classification. Every
+    /// stop met while deriving a footprint is this variant.
+    #[error("cannot derive the footprint: {0:?}")]
     Expansion(ExpansionStop),
     /// An invariant of the checked protocol broke.
     #[error(transparent)]
-    Refused(#[from] ProtocolRefusal),
+    Refused(ProtocolRefusal),
     /// The step names no thread resting at its node, no parallel instance
     /// or no channel of the state, or is a memory step the memory model
     /// does not take at the state.
     #[error("the step is not a step of the state")]
     UnknownStep,
+}
+
+impl From<Stop> for ProtocolFootprintError {
+    fn from(stop: Stop) -> Self {
+        Self::Expansion(ExpansionStop::from_stop(stop))
+    }
+}
+
+impl From<FootprintError> for ProtocolFootprintError {
+    fn from(error: FootprintError) -> Self {
+        match error {
+            FootprintError::Stopped(stop) => stop.into(),
+            other => Self::Model(other),
+        }
+    }
+}
+
+impl From<crate::simulation::model::ProtocolNodeReadError> for ProtocolFootprintError {
+    fn from(error: crate::simulation::model::ProtocolNodeReadError) -> Self {
+        use crate::simulation::model::ProtocolNodeReadError;
+        let stop = match &error {
+            ProtocolNodeReadError::Selection(failure) => {
+                super::package_program::selection_stop(failure)
+            }
+            ProtocolNodeReadError::Footprint(FootprintDerivationError::Stopped(stop)) => {
+                Some(stop.clone())
+            }
+            ProtocolNodeReadError::Footprint(FootprintDerivationError::Refused(_)) => None,
+        };
+        match stop {
+            Some(stop) => stop.into(),
+            None => Self::PackageExpression(error),
+        }
+    }
+}
+
+impl From<ProtocolRefusal> for ProtocolFootprintError {
+    fn from(refusal: ProtocolRefusal) -> Self {
+        match refusal {
+            ProtocolRefusal::InitialStop(stop) => Self::Expansion(stop),
+            other => Self::Refused(other),
+        }
+    }
 }
 
 /// What an atom of a claim reads its anchor for (ADR-021 POR-5, ADR-027
@@ -443,6 +489,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     pub fn por_footprint(
         &self,
         step: &ProtocolTransition,
+        ctx: &EvalContext<'_>,
     ) -> Result<Footprint, ProtocolFootprintError> {
         let Some(path) = step.thread() else {
             return Ok(global_footprint());
@@ -481,7 +528,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         }
         let model = self
             .model
-            .footprint_selecting(application, Some(&attempt.contracts))?;
+            .footprint_selecting(application, Some(&attempt.contracts), ctx)?;
         let mut built = Builder::default();
         built.footprint.reads.extend(model.reads);
         built.footprint.writes.extend(model.writes);
@@ -505,15 +552,17 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     ///
     /// # Errors
     ///
-    /// [`FootprintRefusal`] when an atom's condition reads through a form
-    /// FSpec FR-383 gives no footprint rule.
+    /// [`FootprintDerivationError::Refused`] when an atom's condition reads
+    /// through a form FSpec FR-383 gives no footprint rule, and
+    /// [`FootprintDerivationError::Stopped`] when the derivation stops.
     pub fn claim_reads(
         &self,
         clause: &CheckedTemporalClauseNode,
         atoms: &[FormulaNodeId],
         over: &ModelInstance,
         state: &ProtocolState<M>,
-    ) -> Result<ClaimReads, FootprintRefusal> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<ClaimReads, FootprintDerivationError> {
         let observed = self.memory.atom_values(&state.memory, &state.model);
         let mut locations = BTreeSet::new();
         for atom in atoms {
@@ -524,8 +573,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             else {
                 continue;
             };
-            let reads = self.model.atom_reads(clause.clause().over(), condition)?;
-            locations.extend(self.model.atom_locations(&reads, over, &observed));
+            let reads = self
+                .model
+                .atom_reads(clause.clause().over(), condition, ctx)?;
+            locations.extend(self.model.atom_locations(&reads, over, &observed, ctx)?);
         }
         Ok(ClaimReads {
             locations,
@@ -646,9 +697,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             StepKind::Attempt => {
                 let application = step.application().ok_or_else(unknown)?;
                 let attempt = self.program.attempts.get(&node).ok_or_else(unknown)?;
-                let model = self
-                    .model
-                    .footprint_selecting(application, Some(&attempt.contracts))?;
+                let model =
+                    self.model
+                        .footprint_selecting(application, Some(&attempt.contracts), ctx)?;
                 built.footprint.reads.extend(model.reads);
                 built.footprint.writes.extend(model.writes);
                 built.footprint.enabling.extend(model.enabling);
@@ -739,7 +790,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     | StepKind::Retire => None,
                 };
                 if let Some(record_type) = listed {
-                    for location in self.model.record_reads(record_type) {
+                    for location in self.model.record_reads(record_type, ctx)? {
                         built.enabling(location);
                     }
                 }
@@ -866,7 +917,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     path.instance,
                 ))));
                 self.binders_read(&mut built, path, node, Read::Enabling)?;
-                for location in self.model.record_reads(&self.program.finish.binder.1) {
+                for location in self
+                    .model
+                    .record_reads(&self.program.finish.binder.1, ctx)?
+                {
                     built.enabling(location);
                 }
                 built.write(self.binder(node, path)?);
@@ -1064,7 +1118,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             // The attempt's outcome is appended to this registration.
             built.read(registration.clone());
             built.write(registration.clone());
-            for location in self.model.record_reads(&template.attempt_type) {
+            for location in self.model.record_reads(&template.attempt_type, ctx)? {
                 built.enabling(location);
             }
         }
@@ -1072,7 +1126,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         match step.kind() {
             StepKind::CAttempt => {
                 let application = step.application().ok_or_else(unknown)?;
-                let model = self.model.footprint_selecting(application, None)?;
+                let model = self.model.footprint_selecting(application, None, ctx)?;
                 built.footprint.reads.extend(model.reads);
                 built.footprint.writes.extend(model.writes);
                 built.footprint.enabling.extend(model.enabling);
@@ -1100,7 +1154,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 for transition in dispatches {
                     let model = self.model.dispatch_footprint(|preconditions| {
                         self.model
-                            .footprint_selecting(&transition, Some(preconditions))
+                            .footprint_selecting(&transition, Some(preconditions), ctx)
                     })?;
                     built.footprint.reads.extend(model.reads);
                     built.footprint.enabling.extend(model.enabling);
@@ -1185,7 +1239,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         built.enabling(live.clone());
         built.write(live);
         built.write(control(&ThreadPath::root(ordinal)));
-        for location in self.model.record_reads(&activation.record_type) {
+        for location in self.model.record_reads(&activation.record_type, ctx)? {
             built.enabling(location);
         }
         if let Some(guard) = &activation.guard {
@@ -1194,10 +1248,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     let parameters =
                         self.slot_parameters(&[self.program.activation_slot, Some(0)], ctx)?;
                     self.model
-                        .slot_reads(&self.protocol_name, &parameters, body)?
+                        .slot_reads(&self.protocol_name, &parameters, body, ctx)?
                 }
                 ActivationGuard::Package(slot) => {
-                    self.model.package_slot_reads(&self.protocol_name, slot)?
+                    self.model
+                        .package_slot_reads(&self.protocol_name, slot, ctx)?
                 }
             };
             for location in locations {
@@ -1248,14 +1303,14 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                             role.name.clone(),
                             filament_exact::ValueType::Reference(object.ok_or_else(unknown)?),
                         ));
-                        self.model.slot_reads(&role.name, &parameters, body)?
+                        self.model.slot_reads(&role.name, &parameters, body, ctx)?
                     }
                     super::program::Expression::Package { slot, .. } => {
                         let admitted = self.model.input().admitted_package().ok_or_else(|| {
                             ProtocolRefusal::fault("a-package-footprint-has-an-admitted-package")
                         })?;
                         self.model
-                            .package_slot_reads(&role.name, slot)
+                            .package_slot_reads(&role.name, slot, ctx)
                             .map_err(|error| {
                                 super::node_read_refusal(admitted.name(), role.name.clone(), error)
                             })?

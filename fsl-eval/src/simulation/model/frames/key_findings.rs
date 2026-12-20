@@ -114,7 +114,7 @@ pub(super) fn bytes(
             .map_err(|_| super::stop(super::BROKEN));
     }
     let identity = identity(walk)?;
-    encode::bounded::transition_bytes(transition, identity, &walk.ctx()).map_err(key_stop)
+    encode::bounded::transition_bytes(transition, identity, &**walk.ctx()).map_err(key_stop)
 }
 
 /// A copy of `original` whose bytes were reserved from the builder budget
@@ -199,7 +199,7 @@ pub(super) fn candidate_key(
         candidate,
         walk.system.typing(),
         identity,
-        &ctx,
+        &**ctx,
     )
     .map_err(key_stop)?;
     // `StateKey`'s conversion copies the byte buffer into a shared payload:

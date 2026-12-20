@@ -290,10 +290,10 @@ impl super::MeasurePlan<'_> {
                         u64::try_from(text.len().saturating_mul(text.len()))
                             .map_err(|_| Stop::SizeOverflow)?,
                     )
-                    .map_err(|_| Stop::Denied)?;
+                    .map_err(Stop::from)?;
                 budget
                     .reserve(text.len().saturating_mul(4))
-                    .map_err(|_| Stop::Denied)?;
+                    .map_err(Stop::from)?;
                 let value = Integer::parse_canonical(text, budget.bounds(), budget.storage())
                     .map_err(|stop| match stop {
                         filament_exact::Stop::Semantic(_) => Stop::Malformed("accumulator"),
@@ -316,10 +316,10 @@ impl super::MeasurePlan<'_> {
         let super::MeasurePlan::Fraction { window, weight } = self else {
             return Err(malformed());
         };
-        budget.work(1).map_err(|_| Stop::Denied)?;
+        budget.work(1).map_err(Stop::from)?;
         budget
             .reserve(16 * std::mem::size_of::<NodeRef<'_>>())
-            .map_err(|_| Stop::Denied)?;
+            .map_err(Stop::from)?;
         let [tag, remaining, phase] = parts::<3>(control)?;
         if text(tag)? != "fraction" {
             return Err(malformed());

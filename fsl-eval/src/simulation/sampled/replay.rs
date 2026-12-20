@@ -96,7 +96,7 @@ pub enum SampledReplay {
 }
 
 /// Why a recorded sampled behaviour is refused before it settles (FR-193).
-#[derive(Clone, Debug, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum SampledReplayRefusal {
     /// A recorded random value lies outside its parameter's support.
     #[error("step {step} drew a value outside the support of random parameter {parameter}")]
@@ -365,7 +365,7 @@ pub(crate) fn drawn_step(
             .filter(|action| action.identity.operation == text)
             .collect();
         if !enabled.is_empty() {
-            weights.push(system.weight_of(workload, text)?);
+            weights.push(system.weight_of(workload, text, ctx)?);
             operations.push((text, enabled));
         }
     }
@@ -382,9 +382,11 @@ pub(crate) fn drawn_step(
     let action = enabled.get(draws.choose(&unit, ctx)?).ok_or_else(broken)?;
     let mut random = Vec::new();
     for support in system.random_of_text(operation) {
-        let items = sorted_by_key(support.items.iter().collect(), |item| {
-            order_key(&item.value, system.typing())
-        })?;
+        let items = sorted_by_key(
+            support.items.iter().collect(),
+            |item| order_key(item.value, system.typing(), ctx),
+            ctx,
+        )?;
         let mut weights = Vec::with_capacity(items.len());
         for item in &items {
             weights.push(numbers.copy(&item.weight)?);
@@ -426,7 +428,7 @@ pub(crate) fn drawn_step(
         post: post.clone(),
         random: super::copied_values(&draw.random, ctx)?,
         probability,
-        rewards: system.declared_rewards_of(operation, &draw.rewards),
+        rewards: system.declared_rewards_of(operation, &draw.rewards, ctx)?,
     })
 }
 

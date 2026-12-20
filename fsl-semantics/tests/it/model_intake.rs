@@ -3730,7 +3730,7 @@ fn a_value_type_bound_to_a_data_native_by_target_is_that_native() {
                 serde_json::json!({"lower": 0, "ordered": false, "unique": true}),
                 crate::kernel::collection_type(
                     CollectionKind::Set,
-                    expected.clone(),
+                    expected.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied"),
                     None,
                 ),
             ),
