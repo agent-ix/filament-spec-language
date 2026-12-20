@@ -3,8 +3,7 @@
 //! payloads, rendering identities or changing the retention ledger.
 
 use filament_exact::{
-    Charge, ChargePoint, EffectiveId, FieldValue, Integer, NodeKey, TextProvenance, Value,
-    ValueArc, ValueType,
+    EffectiveId, FieldValue, Integer, NodeKey, TextProvenance, Value, ValueArc, ValueType,
 };
 use fsl_foundation::budget::DiagnosticBudget;
 use fsl_foundation::diagnostic::DiagnosticFrameError;

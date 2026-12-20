@@ -339,7 +339,7 @@ impl crate::simulation::protocol::preparation::RoleUniverseProvision for PaidRol
     }
     #[implements("FR-226-AC-13")]
     fn order_unique(&self, objects: &mut Vec<ObjectReference>) -> Result<(), Self::Error> {
-        order_unique(objects, &mut self.producers.borrow_mut(), self.owner)
+        order_unique(objects, self.owner)
     }
 }
 
@@ -347,27 +347,15 @@ impl crate::simulation::protocol::preparation::RoleUniverseProvision for PaidRol
 fn compare(
     left: &ObjectReference,
     right: &ObjectReference,
-    producers: &mut Producers<'_>,
+    owner: &DiagnosticBudget,
 ) -> Result<Ordering, SetupStop> {
-    producers
-        .with_metadata_admission(
-            |admission| -> Result<_, fsl_semantics::model::footprint::FootprintDerivationError> {
-                crate::simulation::footprint::admit_object_comparisons(left, right, 1, admission)?;
-                Ok(left.cmp(right))
-            },
-        )
-        .map_err(SetupStop::from)?
-        .map_err(|original| {
-            SetupStop::Universe(UniverseError::Build(FootprintBuildError::Derivation(
-                original,
-            )))
-        })
+    driver::work(owner, 1)?;
+    Ok(left.cmp(right))
 }
 
 #[implements("FR-226-AC-13")]
 fn order_unique(
     objects: &mut Vec<ObjectReference>,
-    producers: &mut Producers<'_>,
     owner: &DiagnosticBudget,
 ) -> Result<(), SetupStop> {
     // Insertion sort has no scratch allocation. Strict-Greater swapping keeps
@@ -375,7 +363,7 @@ fn order_unique(
     for position in 1..objects.len() {
         let mut at = position;
         while at > 0 {
-            if compare(&objects[at - 1], &objects[at], producers)? != Ordering::Greater {
+            if compare(&objects[at - 1], &objects[at], owner)? != Ordering::Greater {
                 break;
             }
             driver::work(owner, 1)?;
@@ -385,7 +373,7 @@ fn order_unique(
     }
     let mut at = 1;
     while at < objects.len() {
-        if compare(&objects[at - 1], &objects[at], producers)? == Ordering::Equal {
+        if compare(&objects[at - 1], &objects[at], owner)? == Ordering::Equal {
             // One removed native cell and its actual suffix moves; no new
             // initialized payload or physical allocation occurs here.
             driver::work(owner, objects.len() - at)?;

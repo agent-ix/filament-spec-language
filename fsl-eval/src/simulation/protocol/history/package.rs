@@ -95,19 +95,15 @@ impl Expressions<'_> {
                 continue;
             }
             let context = self.context()?;
-            return producers
-                .with_copy_inputs(|budget| {
-                    crate::value::evaluate_prepared_package_join_with_points_diagnostic(
-                        context,
-                        projection,
-                        arguments,
-                        (self.session, self.identity),
-                        self.owner,
-                        (points, budget),
-                    )
-                })
-                .map_err(Stop::Projection)?
-                .map_err(Stop::Frame);
+            return crate::value::evaluate_prepared_package_join_with_points_diagnostic(
+                context,
+                projection,
+                arguments,
+                (self.session, self.identity),
+                self.owner,
+                points,
+            )
+            .map_err(Stop::Frame);
         }
         Err(Stop::Invariant(ProtocolRefusal::fault(
             "package-join-has-its-paid-preparation",
@@ -319,17 +315,16 @@ impl Expressions<'_> {
                 frame.unavailable.insert(index, (binder.clone(), marker()));
             }
         }
-        let original = producers.with_copy_inputs(|admission| {
-            self.model
-                .evaluate_precheck_package_frame_with_points_diagnostic(
-                    (self.observed, self.observation),
-                    (&prepared.slot, &prepared.projection),
-                    frame,
-                    (self.session, self.identity),
-                    self.owner,
-                    (points, admission),
-                )
-        })??;
+        let original = self
+            .model
+            .evaluate_precheck_package_frame_with_points_diagnostic(
+                (self.observed, self.observation),
+                (&prepared.slot, &prepared.projection),
+                frame,
+                (self.session, self.identity),
+                self.owner,
+                points,
+            )?;
         let DiagnosticEvaluation::Unavailable {
             slot,
             binder,

@@ -3,22 +3,18 @@
 
 use ix_trace_rs::implements;
 
-use filament_eval::SessionLimits;
-use filament_exact::{EffectiveId, IdentityCopyError, NodeKey, Origin, Role};
-use fsl_foundation::budget::{admit_value_funding_request, DiagnosticBudget};
-use fsl_semantics::model::observation::{copy_preparation_text, ObservationPreparationError};
+use filament_exact::{EffectiveId, NodeKey};
+use fsl_foundation::budget::DiagnosticBudget;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 use super::super::admission::ProjectionStop;
 use super::super::native;
 use super::super::package::PreparedSlot;
 use super::super::producer::Producers;
-use super::super::values::ValueConstructionStop;
 use super::{
     field_setup_slot, point_fault, visit_program_rows, visit_stage_expressions, SetupStop,
 };
-use crate::simulation::model::{
-    DiagnosticValueAdmission, ModelSimState, ModelSystem, StateClauseEntry,
-};
+use crate::simulation::model::{ModelKeyError, ModelSimState, ModelSystem, StateClauseEntry};
 use crate::simulation::protocol::package_program::{
     PackageCapture, PackageChannel, PackageControl, PackageProtocolProgram, PackageRelated,
     PackageTerminal,
@@ -49,8 +45,7 @@ pub(super) fn prepare_package<'package>(
     program: &Program<'_>,
     package_program: &PackageProtocolProgram<'_>,
     owner: &DiagnosticBudget,
-    producers: &mut Producers<'_>,
-    session: SessionLimits,
+    producers: &Producers<'_>,
 ) -> Result<PreparedPackage<'package>, SetupStop> {
     if !producers.shares_owner_with(owner) {
         return Err(SetupStop::native(point_fault(
@@ -76,149 +71,108 @@ pub(super) fn prepare_package<'package>(
                 fsl_foundation::diagnostic::DiagnosticFrameError::Fault(original),
             ))
         })?;
-    let mut product = None;
-    let mut failure = None;
-    let original = producers.construct_value(
-        &mut |ctx, _, admission| {
-            let result = (|| {
-                let mut prepared = PreparedPackage {
-                    slots: Vec::new(),
-                    clauses: Vec::new(),
-                    joins: Vec::new(),
-                    equality_inputs: Vec::new(),
-                };
-                visit_slots(package_program, program, owner, &mut |descriptor| {
-                    // The public package selector owns its native metadata. This
-                    // temporary and the retained H descriptor are distinct actual
-                    // copies; each is funded, then native preparation runs once.
-                    let selected = copy_selector(descriptor, admission).map_err(observation)?;
-                    let (slot, projection) = package
-                        .prepare_protocol_slot_with(&selected, world, ctx, admission)
-                        .map_err(SetupStop::Preparation)?;
-                    let descriptor = copy_slot(descriptor, admission).map_err(observation)?;
-                    let ready = PreparedSlot {
-                        descriptor,
-                        slot,
-                        projection,
-                    };
-                    field_setup_slot(owner, &mut prepared.slots).map_err(projection_stop)?;
-                    prepared.slots.push(ready);
-                    Ok(())
-                })?;
-                visit_program_rows::<_, _, SetupStop>(
-                    owner,
-                    || declarations.iter(),
-                    &mut |declaration: &StateClauseEntry| {
-                        if !selected_clause(program, declaration, owner, admission)? {
-                            return Ok(());
-                        }
-                        let declaration =
-                            copy_clause(declaration, admission).map_err(observation)?;
-                        let clause = package
-                            .project_state_clause_with(
-                                &declaration.identity,
-                                &declaration.name,
-                                world,
-                                ctx,
-                                admission,
-                            )
-                            .map_err(SetupStop::Preparation)?;
-                        let ready = ProjectedClause {
-                            declaration,
-                            clause,
-                        };
-                        field_setup_slot(owner, &mut prepared.clauses).map_err(projection_stop)?;
-                        prepared.clauses.push(ready);
-                        Ok(())
-                    },
-                )?;
-                visit_program_rows::<_, _, SetupStop>(
-                    owner,
-                    || program.joins.values(),
-                    &mut |join: &crate::simulation::protocol::program::Join| {
-                        let filament_checked::model::protocol::CheckedJoinPolicy::Predicate {
-                            function,
-                        } = &join.policy
-                        else {
-                            return Ok(());
-                        };
-                        let projection =
-                            fsl_package_read::BarePackage::prepare_clause_function_with(
-                                package, function, world, ctx, admission,
-                            )
-                            .map_err(SetupStop::Preparation)?;
-                        field_setup_slot(owner, &mut prepared.joins).map_err(projection_stop)?;
-                        prepared.joins.push(projection);
-                        Ok(())
-                    },
-                )?;
-                visit_program_rows::<_, _, SetupStop>(
-                    owner,
-                    || prepared.joins.iter(),
-                    &mut |projection| {
-                        collect_equality_inputs(
-                            package,
-                            projection,
-                            owner,
-                            &mut prepared.equality_inputs,
-                        )
-                    },
-                )?;
-                visit_program_rows::<_, _, SetupStop>(
-                    owner,
-                    || prepared.slots.iter(),
-                    &mut |slot: &PreparedSlot| {
-                        collect_equality_inputs(
-                            package,
-                            &slot.projection,
-                            owner,
-                            &mut prepared.equality_inputs,
-                        )
-                    },
-                )?;
-                visit_program_rows::<_, _, SetupStop>(
-                    owner,
-                    || prepared.clauses.iter(),
-                    &mut |clause: &ProjectedClause| {
-                        collect_equality_inputs(
-                            package,
-                            clause.clause.projection(),
-                            owner,
-                            &mut prepared.equality_inputs,
-                        )
-                    },
-                )?;
-                Ok::<_, SetupStop>(prepared)
-            })();
-            match result {
-                Ok(prepared) => product = Some(prepared),
-                Err(original) => failure = Some(original),
+    let bounds = owner.bounds();
+    let storage = owner.workspace();
+    let mut prepared = PreparedPackage {
+        slots: Vec::new(),
+        clauses: Vec::new(),
+        joins: Vec::new(),
+        equality_inputs: Vec::new(),
+    };
+    visit_slots(package_program, program, owner, &mut |descriptor| {
+        // The public package selector owns its native metadata. This
+        // temporary and the retained H descriptor are distinct actual
+        // copies; each is retained, then native preparation runs once.
+        let selected = copy_selector(descriptor, owner).map_err(projection_stop)?;
+        let (slot, projection) = package
+            .prepare_protocol_slot_with(&selected, world, bounds, storage)
+            .map_err(SetupStop::Preparation)?;
+        let descriptor = copy_slot(descriptor, owner).map_err(projection_stop)?;
+        let ready = PreparedSlot {
+            descriptor,
+            slot,
+            projection,
+        };
+        field_setup_slot(owner, &mut prepared.slots).map_err(projection_stop)?;
+        prepared.slots.push(ready);
+        Ok(())
+    })?;
+    visit_program_rows::<_, _, SetupStop>(
+        owner,
+        || declarations.iter(),
+        &mut |declaration: &StateClauseEntry| {
+            if !selected_clause(program, declaration, owner)? {
+                return Ok(());
             }
-            // No Value is manufactured, retained or adopted by this callback.
-            Ok(None)
+            let declaration = copy_clause(declaration, owner).map_err(projection_stop)?;
+            let clause = package
+                .project_state_clause_with(
+                    &declaration.identity,
+                    &declaration.name,
+                    world,
+                    bounds,
+                    storage,
+                )
+                .map_err(SetupStop::Preparation)?;
+            let ready = ProjectedClause {
+                declaration,
+                clause,
+            };
+            field_setup_slot(owner, &mut prepared.clauses).map_err(projection_stop)?;
+            prepared.clauses.push(ready);
+            Ok(())
         },
-        session,
-    );
-    match original {
-        Err(ValueConstructionStop::Projection(original)) => return Err(projection_stop(original)),
-        Err(ValueConstructionStop::Expansion(original)) => {
-            return Err(SetupStop::native(native::Stop::Expansion(original)));
-        }
-        Ok(None) => {}
-        Ok(Some(_)) => {
-            return Err(SetupStop::native(point_fault(
-                "the-original-preparation-callback-does-not-construct-a-value",
-            )));
-        }
-    }
-    if let Some(original) = failure {
-        return Err(original);
-    }
-    product.ok_or_else(|| {
-        SetupStop::native(point_fault(
-            "the-original-package-preparation-callback-publishes-its-product",
-        ))
-    })
+    )?;
+    visit_program_rows::<_, _, SetupStop>(
+        owner,
+        || program.joins.values(),
+        &mut |join: &crate::simulation::protocol::program::Join| {
+            let filament_checked::model::protocol::CheckedJoinPolicy::Predicate { function } =
+                &join.policy
+            else {
+                return Ok(());
+            };
+            let projection = fsl_package_read::BarePackage::prepare_clause_function_with(
+                package, function, world, bounds, storage,
+            )
+            .map_err(SetupStop::Preparation)?;
+            field_setup_slot(owner, &mut prepared.joins).map_err(projection_stop)?;
+            prepared.joins.push(projection);
+            Ok(())
+        },
+    )?;
+    visit_program_rows::<_, _, SetupStop>(
+        owner,
+        || prepared.joins.iter(),
+        &mut |projection| {
+            collect_equality_inputs(package, projection, owner, &mut prepared.equality_inputs)
+        },
+    )?;
+    visit_program_rows::<_, _, SetupStop>(
+        owner,
+        || prepared.slots.iter(),
+        &mut |slot: &PreparedSlot| {
+            collect_equality_inputs(
+                package,
+                &slot.projection,
+                owner,
+                &mut prepared.equality_inputs,
+            )
+        },
+    )?;
+    visit_program_rows::<_, _, SetupStop>(
+        owner,
+        || prepared.clauses.iter(),
+        &mut |clause: &ProjectedClause| {
+            collect_equality_inputs(
+                package,
+                clause.clause.projection(),
+                owner,
+                &mut prepared.equality_inputs,
+            )
+        },
+    )?;
+    Ok(prepared)
 }
 
 /// The original package program owns each expression descriptor. Preserve its
@@ -318,7 +272,6 @@ fn selected_clause(
     program: &Program<'_>,
     clause: &StateClauseEntry,
     owner: &DiagnosticBudget,
-    budget: &mut dyn DiagnosticValueAdmission,
 ) -> Result<bool, SetupStop> {
     let Some((declaring, operation)) = &clause.operation else {
         return Ok(false);
@@ -335,9 +288,9 @@ fn selected_clause(
             operation,
             &attempt.declaring,
             &attempt.operation,
-            budget,
+            owner,
         )
-        .map_err(observation)?
+        .map_err(projection_stop)?
             && selected_key(&attempt.contracts, &clause.identity, owner)?
         {
             return Ok(true);
@@ -355,9 +308,9 @@ fn selected_clause(
             operation,
             &recommendation.declaring,
             &recommendation.operation,
-            budget,
+            owner,
         )
-        .map_err(observation)?
+        .map_err(projection_stop)?
             && selected_key(&recommendation.contracts, &clause.identity, owner)?
         {
             return Ok(true);
@@ -375,9 +328,9 @@ fn selected_clause(
             operation,
             &template.declaring,
             &template.operation,
-            budget,
+            owner,
         )
-        .map_err(observation)?
+        .map_err(projection_stop)?
         {
             return Ok(true);
         }
@@ -412,33 +365,20 @@ fn same_anchor(
     left_name: &str,
     right: &EffectiveId,
     right_name: &str,
-    budget: &mut dyn DiagnosticValueAdmission,
-) -> Result<bool, ObservationPreparationError> {
-    let same = native_identity_result(
-        left.compare_with_funding(right, &mut |request| admit_request(request, budget)),
-    )?
-    .is_eq();
-    if !same {
-        return Ok(false);
-    }
-    let bytes = left_name
-        .len()
-        .checked_add(right_name.len())
-        .ok_or(ObservationPreparationError::SizeOverflow)?;
-    budget
-        .work(u64::try_from(bytes).map_err(|_| ObservationPreparationError::SizeOverflow)?)
-        .map_err(|_| ObservationPreparationError::Denied)?;
-    Ok(left_name == right_name)
+    owner: &DiagnosticBudget,
+) -> Result<bool, ProjectionStop> {
+    super::super::driver::work(owner, 1)?;
+    Ok(left == right && left_name == right_name)
 }
 
 #[implements("FR-226-AC-13")]
 fn copy_selector(
     descriptor: &ProtocolSlot,
-    budget: &mut dyn DiagnosticValueAdmission,
-) -> Result<fsl_package_read::ProtocolSlotDescriptor, ObservationPreparationError> {
+    owner: &DiagnosticBudget,
+) -> Result<fsl_package_read::ProtocolSlotDescriptor, ProjectionStop> {
     Ok(fsl_package_read::ProtocolSlotDescriptor::new(
-        copy_node(&descriptor.node, budget)?,
-        copy_preparation_text(&descriptor.member, budget)?,
+        copy_node(&descriptor.node, owner)?,
+        copy_text(&descriptor.member, owner)?,
         descriptor.index,
     ))
 }
@@ -446,11 +386,11 @@ fn copy_selector(
 #[implements("FR-226-AC-13")]
 fn copy_slot(
     descriptor: &ProtocolSlot,
-    budget: &mut dyn DiagnosticValueAdmission,
-) -> Result<ProtocolSlot, ObservationPreparationError> {
+    owner: &DiagnosticBudget,
+) -> Result<ProtocolSlot, ProjectionStop> {
     Ok(ProtocolSlot {
-        node: copy_node(&descriptor.node, budget)?,
-        member: copy_preparation_text(&descriptor.member, budget)?,
+        node: copy_node(&descriptor.node, owner)?,
+        member: copy_text(&descriptor.member, owner)?,
         index: descriptor.index,
     })
 }
@@ -458,17 +398,18 @@ fn copy_slot(
 #[implements("FR-226-AC-13")]
 fn copy_clause(
     original: &StateClauseEntry,
-    budget: &mut dyn DiagnosticValueAdmission,
-) -> Result<fsl_package_read::BareStateClauseDeclaration, ObservationPreparationError> {
-    let name = copy_preparation_text(&original.name, budget)?;
-    let identity = copy_node(&original.identity, budget)?;
-    let role = copy_preparation_text(original.claim.role().as_str(), budget)?;
-    let claim = Origin::new(Role::new(role), original.claim.ordinal());
-    let context = copy_effective(&original.context, budget)?;
+    owner: &DiagnosticBudget,
+) -> Result<fsl_package_read::BareStateClauseDeclaration, ProjectionStop> {
+    let name = copy_text(&original.name, owner)?;
+    let identity = copy_node(&original.identity, owner)?;
+    super::super::driver::work(owner, 1)?;
+    retain(owner, 8)?;
+    let claim = original.claim.clone();
+    let context = copy_effective(&original.context, owner)?;
     let operation = match &original.operation {
         Some((declaring, operation)) => Some(fsl_package_read::BareFrameOperation {
-            declaring: copy_effective(declaring, budget)?,
-            operation: copy_preparation_text(operation, budget)?,
+            declaring: copy_effective(declaring, owner)?,
+            operation: copy_text(operation, owner)?,
         }),
         None => None,
     };
@@ -483,70 +424,53 @@ fn copy_clause(
     })
 }
 
+/// A key shares the original's storage owner; the copy retains its handle.
 #[implements("FR-226-AC-13")]
 fn copy_node(
     original: &NodeKey,
-    budget: &mut dyn DiagnosticValueAdmission,
-) -> Result<NodeKey, ObservationPreparationError> {
-    budget
-        .retain_node_input(original)
-        .map_err(|_| ObservationPreparationError::Denied)?;
-    budget
-        .work(1)
-        .map_err(|_| ObservationPreparationError::Denied)?;
-    budget
-        .reserve(8)
-        .map_err(|_| ObservationPreparationError::Denied)?;
+    owner: &DiagnosticBudget,
+) -> Result<NodeKey, ProjectionStop> {
+    super::super::driver::work(owner, 1)?;
+    retain(owner, 8)?;
     Ok(original.clone())
 }
 
+/// An identity shares the original's storage owner; the copy retains its handle.
 #[implements("FR-226-AC-13")]
 fn copy_effective(
     original: &EffectiveId,
-    budget: &mut dyn DiagnosticValueAdmission,
-) -> Result<EffectiveId, ObservationPreparationError> {
-    // Fresh native output uses its actual Work/init/physical events. No
-    // retain_effective_input COPY prepayment is replayed over those events.
-    native_identity_result(
-        original.try_clone_with_funding(&mut |request| admit_request(request, budget)),
-    )
+    owner: &DiagnosticBudget,
+) -> Result<EffectiveId, ProjectionStop> {
+    super::super::driver::work(owner, 1)?;
+    retain(owner, 8)?;
+    Ok(original.clone())
+}
+
+/// A retained text copy, its bytes retained in the request owner first.
+#[implements("FR-226-AC-13")]
+fn copy_text(original: &str, owner: &DiagnosticBudget) -> Result<String, ProjectionStop> {
+    super::super::driver::work(owner, 1)?;
+    retain(owner, original.len())?;
+    let mut text = String::new();
+    text.try_reserve_exact(original.len()).map_err(|_| {
+        ProjectionStop::Native(ModelKeyError::Encoding(EncodingRefusal::Allocation {
+            requested: original.len(),
+        }))
+    })?;
+    text.push_str(original);
+    Ok(text)
 }
 
 #[implements("FR-226-AC-13")]
-fn admit_request(
-    request: filament_exact::ValueFundingRequest,
-    budget: &mut dyn DiagnosticValueAdmission,
-) -> Result<(), ObservationPreparationError> {
-    admit_value_funding_request(
-        request,
-        budget,
-        &mut || ObservationPreparationError::Denied,
-        &mut || ObservationPreparationError::SizeOverflow,
-    )
-}
-
-#[implements("FR-226-AC-13")]
-fn native_identity_result<T>(
-    original: Result<T, IdentityCopyError<ObservationPreparationError>>,
-) -> Result<T, ObservationPreparationError> {
-    original.map_err(|original| match original {
-        IdentityCopyError::Policy(original) => original,
-        IdentityCopyError::Allocation { requested } => {
-            ObservationPreparationError::IdentityCopy(IdentityCopyError::Allocation { requested })
-        }
-        IdentityCopyError::Capacity { requested } => {
-            ObservationPreparationError::IdentityCopy(IdentityCopyError::Capacity { requested })
-        }
-    })
+fn retain(owner: &DiagnosticBudget, bytes: usize) -> Result<(), ProjectionStop> {
+    owner
+        .retain(filament_exact::length_amount(bytes))
+        .map_err(ProjectionStop::Owned)
 }
 
 #[implements("FR-226-AC-13")]
 fn projection_stop(original: ProjectionStop) -> SetupStop {
     SetupStop::native(native::Stop::Projection(original))
-}
-#[implements("FR-226-AC-13")]
-fn observation(original: ObservationPreparationError) -> SetupStop {
-    SetupStop::native(native::Stop::Observation(original))
 }
 
 /// Keep borrowed original producer products through the real H cache lifetime.

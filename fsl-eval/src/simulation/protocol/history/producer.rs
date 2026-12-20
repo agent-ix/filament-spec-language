@@ -234,14 +234,6 @@ impl<'owner> Producers<'owner> {
             .with_metadata_admission(&mut self.origins, build)
     }
 
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    pub(super) fn with_copy_inputs<T>(
-        &mut self,
-        build: impl FnOnce(&mut dyn fsl_foundation::budget::DiagnosticPreparationBudget) -> T,
-    ) -> Result<T, ProjectionStop> {
-        self.values.with_copy_inputs(build)
-    }
-
     #[implements("FR-226-AC-9", "FR-226-AC-11", "FR-226-AC-13")]
     pub(super) fn types_equal(
         &self,

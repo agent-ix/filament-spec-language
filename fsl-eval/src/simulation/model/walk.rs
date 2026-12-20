@@ -306,9 +306,7 @@ pub(crate) type DiagnosticClauseStorage<'s> = dyn Fn(
 /// Construction authority for the actual borrowed inputs of the native
 /// chooser. These hooks retain original shared backing before a real clone;
 /// they grant no independent counters or caller-claimed paid status.
-pub(crate) trait DiagnosticValueAdmission:
-    fsl_semantics::model::footprint::FootprintBudget
-{
+pub(crate) trait DiagnosticValueAdmission {
     /// Register original shared state backing before the first native clone.
     /// Owned top metadata and actual outgoing handles belong to the copier.
     fn retain_state_inputs(
@@ -398,17 +396,9 @@ pub(crate) trait DiagnosticValueAdmission:
     /// slot before generic key unwind; no Clone/Eq public carrier is changed.
     fn preserve_clock_identity_failure(
         &mut self,
-        original: fsl_semantics::model::clock_reference::identity::IdentityError<
-            core::convert::Infallible,
-        >,
+        original: fsl_semantics::model::clock_reference::identity::IdentityError,
     ) -> super::ModelKeyExpansionError;
 
-    /// Preserve the actual native impossible-capacity/copy error distinctly
-    /// from physical allocation and caller denial.
-    fn preserve_identity_copy_failure(
-        &mut self,
-        original: filament_exact::IdentityCopyError<core::convert::Infallible>,
-    ) -> super::ModelKeyExpansionError;
     /// Move the original native parse invariant record into the SAME first
     /// stop, without a generic broken-construction replacement.
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
@@ -437,14 +427,6 @@ pub(crate) trait DiagnosticValueAdmission:
         &mut self,
         original: filament_exact::EmptyObjectIdentity,
     ) -> super::ModelKeyExpansionError;
-
-    /// The original Clock port preserves the SAME generic native copy owner.
-    fn preserve_clock_copy_failure(
-        &mut self,
-        original: filament_exact::IdentityCopyError<core::convert::Infallible>,
-    ) -> super::ModelKeyExpansionError {
-        self.preserve_identity_copy_failure(original)
-    }
 
     fn nodes_equal(
         &mut self,

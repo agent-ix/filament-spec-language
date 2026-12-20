@@ -1542,19 +1542,16 @@ impl Native<'_, '_, '_> {
                     Expressions::Package(package) => package
                         .evaluate_join_with_points(function, arguments, producers, self.points)
                         .map_err(Stop::Package)?,
-                    Expressions::Source(_) => producers
-                        .with_copy_inputs(|budget| {
-                            self.model
-                                .evaluator()
-                                .evaluate_join_predicate_with_points_diagnostic(
-                                    function,
-                                    arguments,
-                                    (self.session(), self.identity),
-                                    self.owner,
-                                    (self.points, budget),
-                                )
-                        })
-                        .map_err(Stop::Projection)?
+                    Expressions::Source(_) => self
+                        .model
+                        .evaluator()
+                        .evaluate_join_predicate_with_points_diagnostic(
+                            function,
+                            arguments,
+                            (self.session(), self.identity),
+                            self.owner,
+                            self.points,
+                        )
                         .map_err(Stop::Frame)?,
                 };
                 match evaluation {
