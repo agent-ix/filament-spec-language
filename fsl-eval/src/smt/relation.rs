@@ -20,7 +20,7 @@ use std::ops::Not;
 use std::rc::Rc;
 
 use filament_checked::model::state_clause::CheckedStateClause;
-use filament_exact::Value;
+use filament_exact::{Bounds, Stop, StorageBudget, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 use ix_trace_rs::implements;
 
@@ -124,15 +124,17 @@ pub(crate) fn count_applications(subject: &SymbolicSubject<'_>) -> u64 {
     total
 }
 
-/// Every application of the subject, in step-disjunct order.
+/// Every application of the subject, in step-disjunct order, its argument
+/// values copied under `bounds` and `storage`.
 ///
 /// # Errors
 ///
 /// [`Refusal::TooLarge`] for `applications`, before any vector is
-/// built.
+/// built; the stop of a copy.
 pub(crate) fn applications<'s, 'a>(
     subject: &'s SymbolicSubject<'a>,
     max_applications: u64,
+    (bounds, storage): (&Bounds, &StorageBudget),
 ) -> Result<Vec<Application<'s, 'a>>, SmtEncodingRefusal> {
     let total = count_applications(subject);
     if total > max_applications {
@@ -147,7 +149,7 @@ pub(crate) fn applications<'s, 'a>(
     let mut applications = Vec::new();
     for (receiver, object) in subject.objects.iter().enumerate() {
         for operation in &object.operations {
-            for arguments in argument_vectors(operation) {
+            for arguments in argument_vectors(operation, bounds, storage)? {
                 applications.push(Application {
                     receiver,
                     operation,
@@ -160,29 +162,39 @@ pub(crate) fn applications<'s, 'a>(
 }
 
 /// Every argument vector of `operation`, the first parameter most
-/// significant, each parameter's values in domain order.
-fn argument_vectors(operation: &SymbolicOperation<'_>) -> Vec<Vec<Value>> {
+/// significant, each parameter's values in domain order, each value copied
+/// under `bounds` and `storage`.
+///
+/// # Errors
+/// The stop of a copy.
+fn argument_vectors(
+    operation: &SymbolicOperation<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<Vec<Value>>, Stop> {
     let mut vectors: Vec<Vec<Value>> = vec![Vec::new()];
     for domain in &operation.domains {
         let ParameterValues::Values(values) = domain else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
-        vectors = vectors
-            .into_iter()
-            .flat_map(|prefix| {
-                values.iter().map(move |value| {
-                    let mut extended = prefix.clone();
-                    extended.push(value.clone());
-                    extended
-                })
-            })
-            .collect();
+        let mut extended = Vec::new();
+        for prefix in &vectors {
+            for value in values {
+                let mut vector = Vec::with_capacity(prefix.len() + 1);
+                for held in prefix {
+                    vector.push(held.checked_copy(bounds, storage)?);
+                }
+                vector.push(value.checked_copy(bounds, storage)?);
+                extended.push(vector);
+            }
+        }
+        vectors = extended;
     }
-    vectors
+    Ok(vectors)
 }
 
 /// The step disjuncts between two copies.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct StepRelation {
     operations: Vec<Term>,
     stutter: Option<Term>,
@@ -200,9 +212,9 @@ impl StepRelation {
         subject: &SymbolicSubject<'_>,
         layout: &StateLayout,
         applications: &[Application<'_, '_>],
-        from: &StateCopy,
-        to: &StateCopy,
+        (from, to): (&StateCopy, &StateCopy),
         stutter: bool,
+        route: (&Bounds, &StorageBudget),
     ) -> Result<Self, SmtEncodingRefusal> {
         let before = Views::of(StateRef::Copy(from.clone()));
         let across = Views {
@@ -217,6 +229,7 @@ impl StepRelation {
                 layout,
                 (from, to),
                 (&before, &across),
+                route,
             )?);
         }
         let stutter = stutter.then(|| Term::all(layout.agreements(to, from)));
@@ -231,20 +244,32 @@ impl StepRelation {
         self.operations.iter().chain(self.stutter.iter())
     }
 
-    /// Some operation disjunct holds (no stutter).
-    pub(crate) fn operation_step(&self) -> Term {
-        Term::any(self.operations.iter().cloned())
+    /// Some operation disjunct holds (no stutter), the disjuncts copied
+    /// under `bounds` and `storage`.
+    ///
+    /// # Errors
+    /// The stop of a copy.
+    pub(crate) fn operation_step(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Term, Stop> {
+        Ok(Term::any(Term::copies(&self.operations, bounds, storage)?))
     }
 
-    /// The transition assertion: some disjunct holds.
-    pub(crate) fn transition(&self) -> Term {
-        Term::any(self.disjuncts().cloned())
+    /// The transition assertion: some disjunct holds, the disjuncts copied
+    /// under `bounds` and `storage`.
+    ///
+    /// # Errors
+    /// The stop of a copy.
+    pub(crate) fn transition(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Term, Stop> {
+        Ok(Term::any(Term::copies(self.disjuncts(), bounds, storage)?))
     }
 }
 
 /// What reading one copy gives: each application's failures, and whether the
 /// copy is terminal.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct CopyFacts {
     precondition_failures: Vec<Term>,
     postcondition_failures: Vec<Term>,
@@ -268,90 +293,105 @@ impl CopyFacts {
     /// [`Refusal::TooLarge`] for `candidates`, or
     /// [`Refusal::OutOfFragment`].
     pub(crate) fn read(
-        subject: &SymbolicSubject<'_>,
-        layout: &StateLayout,
+        (subject, layout): (&SymbolicSubject<'_>, &StateLayout),
         applications: &[Application<'_, '_>],
         copy: &StateCopy,
         terminal: bool,
         max_candidates: u64,
+        route: (&Bounds, &StorageBudget),
     ) -> Result<Self, SmtEncodingRefusal> {
         let mut best = None;
         let facts = Self::read_each(
-            subject,
-            layout,
+            (subject, layout),
             applications,
             copy,
-            terminal,
-            max_candidates,
+            (terminal, max_candidates),
+            route,
             &mut best,
-        );
+        )?;
         match best {
             Some(refusal) => Err(refusal),
             None => Ok(facts),
         }
     }
 
+    /// A copy of the facts under `bounds` and `storage`.
+    ///
+    /// # Errors
+    /// The stop of a copy.
+    pub(crate) fn checked_copy(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        Ok(Self {
+            precondition_failures: Term::copies(&self.precondition_failures, bounds, storage)?,
+            postcondition_failures: Term::copies(&self.postcondition_failures, bounds, storage)?,
+            terminal: self.terminal(bounds, storage)?,
+        })
+    }
+
+    /// Read each application; a refusal is kept in `best`, and a stop ends
+    /// the reading.
     fn read_each(
-        subject: &SymbolicSubject<'_>,
-        layout: &StateLayout,
+        (subject, layout): (&SymbolicSubject<'_>, &StateLayout),
         applications: &[Application<'_, '_>],
         copy: &StateCopy,
-        terminal: bool,
-        max_candidates: u64,
+        (terminal, max_candidates): (bool, u64),
+        route: (&Bounds, &StorageBudget),
         best: &mut Option<SmtEncodingRefusal>,
-    ) -> Self {
+    ) -> Result<Self, Stop> {
         let before = Views::of(StateRef::Copy(copy.clone()));
         let mut precondition_failures = Vec::new();
         let mut postcondition_failures = Vec::new();
         let mut enabled = Vec::new();
         for application in applications {
             match Self::read_application(
-                subject,
-                layout,
+                (subject, layout),
                 application,
-                copy,
-                &before,
-                terminal,
-                max_candidates,
+                (copy, &before),
+                (terminal, max_candidates),
+                route,
             ) {
                 Ok((pre, post, enable)) => {
                     precondition_failures.push(pre);
                     postcondition_failures.push(post);
                     enabled.extend(enable);
                 }
+                Err(SmtEncodingRefusal::Stopped(stop)) => return Err(stop),
                 Err(refusal) => keep(best, refusal),
             }
         }
         let terminal = terminal.then(|| Term::any(enabled).not());
-        Self {
+        Ok(Self {
             precondition_failures,
             postcondition_failures,
             terminal,
-        }
+        })
     }
 
     /// The precondition failure, the postcondition failure and, when
     /// `terminal`, the enabledness of one application at `copy`.
     fn read_application(
-        subject: &SymbolicSubject<'_>,
-        layout: &StateLayout,
+        (subject, layout): (&SymbolicSubject<'_>, &StateLayout),
         application: &Application<'_, '_>,
-        copy: &StateCopy,
-        before: &Views,
-        terminal: bool,
-        max_candidates: u64,
+        (copy, before): (&StateCopy, &Views),
+        (terminal, max_candidates): (bool, u64),
+        route: (&Bounds, &StorageBudget),
     ) -> Result<(Term, Term, Option<Term>), SmtEncodingRefusal> {
+        let (bounds, storage) = route;
         let mut earlier: Vec<Term> = Vec::new();
         let mut failures = Vec::new();
         for clause in &application.operation.preconditions {
-            let (value, defined) = application.read(subject, layout, clause, before, None)?;
-            failures.push(Term::all(
-                earlier.iter().cloned().chain([defined.clone().not()]),
-            ));
+            let (value, defined) =
+                application.read((subject, layout), clause, before, None, route)?;
+            let mut failure = Term::copies(&earlier, bounds, storage)?;
+            failure.push(defined.checked_copy(bounds, storage)?.not());
+            failures.push(Term::all(failure));
             earlier.push(Term::all([defined, value]));
         }
         let precondition_failure = Term::any(failures);
-        let results = application.results();
+        let results = application.results(route)?;
 
         // A postcondition read on the copy itself shows whether any of its
         // clauses holds a construct with a definedness condition.
@@ -364,7 +404,7 @@ impl CopyFacts {
         for result in &results {
             for clause in &application.operation.postconditions {
                 partial |= !application
-                    .read(subject, layout, clause, &probe, result.as_ref())?
+                    .read((subject, layout), clause, &probe, result.as_ref(), route)?
                     .1
                     .is_truth(true);
             }
@@ -374,7 +414,7 @@ impl CopyFacts {
         }
         let mut ready = Vec::new();
         let mut broken = Vec::new();
-        for candidate in application.candidates(subject, layout, copy, max_candidates)? {
+        for candidate in application.candidates((subject, layout), copy, max_candidates, route)? {
             let views = Views {
                 pre: StateRef::Copy(copy.clone()),
                 post: candidate.clone(),
@@ -386,30 +426,41 @@ impl CopyFacts {
                 let mut kept = Vec::new();
                 let mut undefined = Vec::new();
                 for clause in &application.operation.postconditions {
-                    let (value, defined) =
-                        application.read(subject, layout, clause, &views, result.as_ref())?;
-                    holds_all.push(Term::all([defined.clone(), value.clone()]));
-                    kept.push(defined.clone().implies(value));
+                    let (value, defined) = application.read(
+                        (subject, layout),
+                        clause,
+                        &views,
+                        result.as_ref(),
+                        route,
+                    )?;
+                    holds_all.push(Term::all([
+                        defined.checked_copy(bounds, storage)?,
+                        value.checked_copy(bounds, storage)?,
+                    ]));
+                    kept.push(defined.checked_copy(bounds, storage)?.implies(value));
                     undefined.push(defined.not());
                 }
                 let holds_here = Term::all(holds_all);
                 // FR-120 stops at the first result the postcondition
                 // accepts, so a later result's failure needs every earlier
                 // one rejected.
-                let failure = Term::all(
-                    accepted
-                        .iter()
-                        .cloned()
-                        .map(Not::not)
-                        .chain([Term::all([Term::all(kept), Term::any(undefined)])]),
-                );
-                broken.push(failure);
-                ready.push(holds_here.clone());
+                let mut failure: Vec<Term> = Term::copies(&accepted, bounds, storage)?
+                    .into_iter()
+                    .map(Not::not)
+                    .collect();
+                failure.push(Term::all([Term::all(kept), Term::any(undefined)]));
+                broken.push(Term::all(failure));
+                ready.push(holds_here.checked_copy(bounds, storage)?);
                 accepted.push(holds_here);
             }
         }
-        let enabled =
-            terminal.then(|| Term::all(earlier.iter().cloned().chain([Term::any(ready)])));
+        let enabled = if terminal {
+            let mut enabled = Term::copies(&earlier, bounds, storage)?;
+            enabled.push(Term::any(ready));
+            Some(Term::all(enabled))
+        } else {
+            None
+        };
         let postcondition_failure = if partial {
             Term::all(earlier.into_iter().chain([Term::any(broken)]))
         } else {
@@ -430,9 +481,20 @@ impl CopyFacts {
         &self.postcondition_failures
     }
 
-    /// The copy is terminal: no application is enabled.
-    pub(crate) fn terminal(&self) -> Option<Term> {
-        self.terminal.clone()
+    /// The copy is terminal: no application is enabled; a copy under
+    /// `bounds` and `storage`.
+    ///
+    /// # Errors
+    /// The stop of a copy.
+    pub(crate) fn terminal(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Term>, Stop> {
+        self.terminal
+            .as_ref()
+            .map(|terminal| terminal.checked_copy(bounds, storage))
+            .transpose()
     }
 }
 
@@ -491,8 +553,9 @@ impl<'s, 'a> Application<'s, 'a> {
         layout: &StateLayout,
         copies: (&StateCopy, &StateCopy),
         views: (&Views, &Views),
+        route: (&Bounds, &StorageBudget),
     ) -> Result<Term, SmtEncodingRefusal> {
-        Ok(Term::all(self.conjuncts(subject, layout, copies, views)?))
+        Ok(Term::all(self.conjuncts(subject, layout, copies, views, route)?))
     }
 
     /// The conjuncts of the application's step disjunct between `from` and `to`: its
@@ -505,24 +568,25 @@ impl<'s, 'a> Application<'s, 'a> {
         layout: &StateLayout,
         (from, to): (&StateCopy, &StateCopy),
         (before, across): (&Views, &Views),
+        route: (&Bounds, &StorageBudget),
     ) -> Result<Vec<Term>, SmtEncodingRefusal> {
         let mut conjuncts = Vec::new();
         for clause in &self.operation.preconditions {
-            let (value, defined) = self.read(subject, layout, clause, before, None)?;
+            let (value, defined) = self.read((subject, layout), clause, before, None, route)?;
             conjuncts.push(Term::all([defined, value]));
         }
         if matches!(self.operation.result, ResultValues::None) {
             for clause in &self.operation.postconditions {
-                let (value, defined) = self.read(subject, layout, clause, across, None)?;
+                let (value, defined) = self.read((subject, layout), clause, across, None, route)?;
                 conjuncts.push(Term::all([defined, value]));
             }
         } else {
             let mut alternatives = Vec::new();
-            for result in &self.results() {
+            for result in &self.results(route)? {
                 let mut clauses = Vec::new();
                 for clause in &self.operation.postconditions {
                     let (value, defined) =
-                        self.read(subject, layout, clause, across, result.as_ref())?;
+                        self.read((subject, layout), clause, across, result.as_ref(), route)?;
                     clauses.push(Term::all([defined, value]));
                 }
                 alternatives.push(Term::all(clauses));
@@ -549,7 +613,9 @@ pub(crate) fn read_bound(
         &[Option<Sym>],
         Option<Sym>,
     ),
+    route: (&Bounds, &StorageBudget),
 ) -> Result<(Term, Term), SmtEncodingRefusal> {
+    let (bounds, storage) = route;
     let mut slots = vec![Some(Sym::Object(receiver))];
     let mut declared = clause.parameters().iter().skip(1);
     if clause.binds_result() {
@@ -557,13 +623,15 @@ pub(crate) fn read_bound(
         slots.push(result);
     }
     for (name, _) in declared {
-        let value = operation
+        let value = match operation
             .parameters
             .iter()
             .position(|(parameter, _)| parameter == name)
             .and_then(|position| arguments.get(position))
-            .cloned()
-            .flatten();
+        {
+            Some(Some(sym)) => Some(sym.checked_copy(bounds, storage)?),
+            _ => None,
+        };
         slots.push(value);
     }
     let reads = clause.reads().collect();
@@ -575,6 +643,7 @@ pub(crate) fn read_bound(
         reads,
         views,
         slots,
+        route,
     )
     .boolean(clause.body().root())
 }
@@ -591,51 +660,59 @@ pub(crate) fn writes(
         || (object == receiver && operation.receiver_modifies.contains(&field.key))
 }
 
-/// The values an operation's result takes, in FR-120's result order; one
-/// absent value for an operation with no result.
-pub(crate) fn result_values(operation: &SymbolicOperation<'_>) -> Vec<Option<Value>> {
+/// The values an operation's result takes, in FR-120's result order, each
+/// copied under `bounds` and `storage`; one absent value for an operation
+/// with no result.
+///
+/// # Errors
+/// The stop of a copy.
+pub(crate) fn result_values(
+    operation: &SymbolicOperation<'_>,
+    (bounds, storage): (&Bounds, &StorageBudget),
+) -> Result<Vec<Option<Value>>, Stop> {
     match &operation.result {
-        ResultValues::Declared(ParameterValues::Values(values)) => {
-            values.iter().cloned().map(Some).collect()
-        }
-        _ => vec![None],
+        ResultValues::Declared(ParameterValues::Values(values)) => values
+            .iter()
+            .map(|value| value.checked_copy(bounds, storage).map(Some))
+            .collect(),
+        _ => Ok(vec![None]),
     }
 }
 
 impl<'a> Application<'_, 'a> {
     /// The values the operation's result takes, in FR-120's result order;
     /// one absent value for an operation with no result.
-    fn results(&self) -> Vec<Option<Value>> {
-        result_values(self.operation)
+    fn results(&self, route: (&Bounds, &StorageBudget)) -> Result<Vec<Option<Value>>, Stop> {
+        result_values(self.operation, route)
     }
 
     /// The clause's body as a Boolean and its definedness, with `self`, the
     /// parameters, the arguments and `result` bound.
     fn read(
         &self,
-        subject: &SymbolicSubject<'_>,
-        layout: &StateLayout,
+        (subject, layout): (&SymbolicSubject<'_>, &StateLayout),
         clause: &CheckedStateClause,
         views: &Views,
         result: Option<&Value>,
+        route: (&Bounds, &StorageBudget),
     ) -> Result<(Term, Term), SmtEncodingRefusal> {
         // An argument of no SMT sort binds no symbol, and a read of it
         // refuses.
-        let arguments: Vec<Option<Sym>> = self
+        let arguments = self
             .arguments
             .iter()
-            .map(|value| symbol_of(subject, value))
-            .collect();
+            .map(|value| symbol_of(subject, value, route))
+            .collect::<Result<Vec<Option<Sym>>, Stop>>()?;
+        let result = match result {
+            Some(value) => symbol_of(subject, value, route)?,
+            None => None,
+        };
         read_bound(
             (subject, layout),
             clause,
             views,
-            (
-                self.receiver,
-                self.operation,
-                &arguments,
-                result.and_then(|value| symbol_of(subject, value)),
-            ),
+            (self.receiver, self.operation, &arguments, result),
+            route,
         )
     }
     /// Whether the frame lets the operation write `field` of `object`.
@@ -674,10 +751,10 @@ impl<'a> Application<'_, 'a> {
     /// [`Refusal::TooLarge`] for `candidates`.
     fn candidates(
         &self,
-        subject: &SymbolicSubject<'_>,
-        layout: &StateLayout,
+        (subject, layout): (&SymbolicSubject<'_>, &StateLayout),
         base: &StateCopy,
         max_candidates: u64,
+        (bounds, storage): (&Bounds, &StorageBudget),
     ) -> Result<Vec<StateRef>, SmtEncodingRefusal> {
         for (index, object) in subject.objects.iter().enumerate() {
             for (field, symbolic) in object.fields.iter().enumerate() {
@@ -729,7 +806,7 @@ impl<'a> Application<'_, 'a> {
                 }
                 for value in &symbolic.values {
                     options.push(FieldTerms {
-                        value: value_term(value)
+                        value: value_term(value, bounds, storage)?
                             .ok_or_else(|| SmtEncodingRefusal::fault("candidate-value-sort"))?,
                         present: symbolic.optional.then(|| Term::literal(true)),
                     });
@@ -743,11 +820,13 @@ impl<'a> Application<'_, 'a> {
             return Ok(candidates);
         }
         loop {
-            let written: Vec<((usize, usize), FieldTerms)> = dimensions
+            let written = dimensions
                 .iter()
                 .zip(&digits)
-                .map(|((at, options), digit)| (*at, options[*digit].clone()))
-                .collect();
+                .map(|((at, options), digit)| {
+                    Ok((*at, options[*digit].checked_copy(bounds, storage)?))
+                })
+                .collect::<Result<Vec<((usize, usize), FieldTerms)>, Stop>>()?;
             candidates.push(StateRef::Candidate {
                 base: base.clone(),
                 written: Rc::new(written),
@@ -768,10 +847,19 @@ impl<'a> Application<'_, 'a> {
     }
 }
 
-pub(crate) fn symbol_of(subject: &SymbolicSubject<'_>, value: &Value) -> Option<Sym> {
-    match value {
+/// The symbol `value` binds, an integer copied under the route's bounds and
+/// storage; none for a value of no SMT sort.
+///
+/// # Errors
+/// The stop of a copy.
+pub(crate) fn symbol_of(
+    subject: &SymbolicSubject<'_>,
+    value: &Value,
+    (bounds, storage): (&Bounds, &StorageBudget),
+) -> Result<Option<Sym>, Stop> {
+    Ok(match value {
         Value::Boolean(value) => Some(Sym::Bool(Term::literal(*value))),
-        Value::Integer(value) => Some(Sym::Int(Term::Int(value.clone()))),
+        Value::Integer(value) => Some(Sym::Int(Term::Int(value.checked_copy(bounds, storage)?))),
         Value::Enum(member) => Some(Sym::Int(Term::int(i64::from(member.rank())))),
         Value::Reference(reference) => subject
             .objects
@@ -779,5 +867,5 @@ pub(crate) fn symbol_of(subject: &SymbolicSubject<'_>, value: &Value) -> Option<
             .position(|object| object.reference == *reference)
             .map(Sym::Object),
         _ => None,
-    }
+    })
 }
