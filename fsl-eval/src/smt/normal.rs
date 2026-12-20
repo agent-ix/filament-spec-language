@@ -283,13 +283,13 @@ fn shifted(n: Normalizing<'_>, mut left: Term, mut right: Term) -> Result<(Term,
 /// A normal sum's non-literal part and its literal summand (0 when it has
 /// none).
 fn split_literal(n: Normalizing<'_>, mut terms: Vec<Term>) -> Result<(Term, Integer), Stop> {
-    let moved = match terms.pop() {
-        Some(Term::Int(value)) => value,
-        Some(other) => {
-            terms.push(other);
-            Integer::zero()
+    let moved = match terms.last_mut() {
+        Some(Term::Int(value)) => {
+            let moved = std::mem::replace(value, Integer::zero());
+            terms.pop();
+            moved
         }
-        None => Integer::zero(),
+        _ => Integer::zero(),
     };
     Ok((sum(n, terms)?, moved))
 }

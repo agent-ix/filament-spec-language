@@ -57,6 +57,7 @@ use filament_exact::modulo as integer_modulo;
 use filament_exact::NodeKey;
 use filament_exact::PathSegmentView;
 use filament_exact::Stop;
+use filament_exact::StorageBox;
 use filament_exact::{
     admit_quantity_result, compare_text, BoundedQuantityType, ComparisonOperator,
     QuantityResultInterval,
@@ -270,10 +271,17 @@ pub(crate) use world::World;
 /// `None` when no record exists: the outcome is no refusal, a family cause
 /// has no FR-096 key-table row, or a kernel refusal has no catalog code
 /// (FR-096-AC-8, [`kernel_refusal_record`]).
+///
+/// A kernel refusal's values are spelled under `spelling`'s bounds.
+///
+/// # Errors
+///
+/// The kernel stop of spelling a refusal's values.
 pub fn refusal_record(
     evaluation: &Evaluation,
     resolve: impl Fn(&Location) -> Option<SourceRegion>,
-) -> Option<RefusalRecord> {
+    spelling: &fsl_foundation::diagnostic::Spelling<'_>,
+) -> Result<Option<RefusalRecord>, Stop> {
     let locus = evaluation
         .location
         .as_ref()
@@ -281,12 +289,12 @@ pub fn refusal_record(
         .map(Locus::Region);
     match &evaluation.outcome {
         FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) => {
-            fsl_foundation::diagnostic::refusal_record(cause.as_ref(), locus)
+            Ok(fsl_foundation::diagnostic::refusal_record(cause.as_ref(), locus))
         }
         FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
             refusal,
-        )))) => kernel_refusal_record(refusal, locus),
-        _ => None,
+        )))) => kernel_refusal_record(refusal, locus, spelling),
+        _ => Ok(None),
     }
 }
 
@@ -1347,6 +1355,12 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         self
     }
 
+    /// The stop a preparation met, taken from the machine: a diagnostic
+    /// caller reports it with no VM point instead of at the root.
+    pub(crate) fn take_entry_stop(&mut self) -> Option<Stop> {
+        self.entry_stop.take()
+    }
+
     /// The root arguments of a preparation that may have stopped. A stop is
     /// held and reported at the root before any step; its run binds no
     /// argument.
@@ -1587,7 +1601,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 FieldValue::Present(value @ Value::Integer(integer)),
                 true,
                 ValueType::Option(payload),
-            ) if matches!(payload.as_ref(), ValueType::Integer | ValueType::Int(_)) => {
+            ) if matches!(&**payload.as_ref(), ValueType::Integer | ValueType::Int(_)) => {
                 if !witnessed {
                     use filament_semantic_value::declaration::{
                         EnvironmentError, EnvironmentFailure,
@@ -1871,7 +1885,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             self.world.types(),
             self.ctx.bounds(),
             self.ctx.builder(),
-        ) {
+        )? {
             return Err(undefined(Undefined::NoElement).into());
         }
         let text = identity
@@ -3266,7 +3280,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         let (position, _) = self
             .world
             .types()
-            .union_member(declaration.clone(), scrutinee.variant().clone())
+            .union_member(declaration, scrutinee.variant(), self.ctx.bounds())?
             .ok_or_else(|| invariant("case-scrutinee-member-unresolved"))?;
         let arm = arms
             .iter()
@@ -3720,21 +3734,25 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
     }
 
     #[implements("FR-755-AC-2")]
-    fn plan_equality_literal(&self, operand: N) -> Option<N> {
+    fn plan_equality_literal(&self, operand: N) -> Result<Option<N>, Stop> {
         if !self.plan_objective_evaluation {
-            return None;
+            return Ok(None);
         }
         let NodeKind::Coerce(inner, target) = operand.kind() else {
-            return None;
+            return Ok(None);
         };
         let literal = operand.at(*inner);
         let NodeKind::Literal(value) = literal.kind() else {
-            return None;
+            return Ok(None);
         };
-        match N::literal(value) {
-            Value::Integer(value) if !target.contains(value) => Some(literal),
+        Ok(match N::literal(value) {
+            Value::Integer(value)
+                if !crate::value::interval_contains(target, value, self.ctx.bounds())? =>
+            {
+                Some(literal)
+            }
             _ => None,
-        }
+        })
     }
 
     #[implements("FR-1040-AC-10")]
@@ -3756,7 +3774,10 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             {
                 let division = node.at(*operand);
                 self.tasks
-                    .push(Task::ApplyDivisionInDomain(division, domain.clone()));
+                    .push(Task::ApplyDivisionInDomain(
+                        division,
+                        domain.checked_copy(self.ctx.bounds(), self.ctx.builder())?,
+                    ));
                 for child in division.children().rev() {
                     self.push_task(Task::Eval(child))?;
                 }
@@ -3803,19 +3824,24 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     } => {
                         let objects = self.objects_for(node)?;
                         self.log_reference_membership_read(node, objects, populations);
-                        let reference = populations.iter().find_map(|population| {
-                            objects
-                                .population_members(&PopulationKey::from_declaration(population))
-                                .into_iter()
-                                .flatten()
-                                .find(|reference| {
-                                    reference.object().as_str() == identity
-                                        && self.world.types().conforms(
-                                            reference.object_type().clone(),
-                                            object_type.clone(),
-                                        )
-                                })
-                        });
+                        let mut reference = None;
+                        'populations: for population in populations {
+                            let members = objects
+                                .population_members(&PopulationKey::from_declaration(population));
+                            for candidate in members.into_iter().flatten() {
+                                if candidate.object().as_str() == identity
+                                    && self.world.types().conforms(
+                                        candidate.object_type(),
+                                        object_type,
+                                        self.ctx.bounds(),
+                                        self.ctx.builder(),
+                                    )?
+                                {
+                                    reference = Some(candidate);
+                                    break 'populations;
+                                }
+                            }
+                        }
                         let Some(reference) = reference else {
                             return Err(Halt::Family(FamilyResult::Undefined(Box::new(
                                 StateModelUndefined::AbsentKey {
@@ -3856,17 +3882,17 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             }
             NodeKind::Equality(_, _, left, right)
                 if self.plan_objective_evaluation
-                    && (self.plan_equality_literal(node.at(*left)).is_some()
-                        || self.plan_equality_literal(node.at(*right)).is_some()) =>
+                    && (self.plan_equality_literal(node.at(*left))?.is_some()
+                        || self.plan_equality_literal(node.at(*right))?.is_some()) =>
             {
                 self.tasks.push(Task::Apply(node));
                 let right = node.at(*right);
                 let left = node.at(*left);
                 self.tasks.push(Task::Eval(
-                    self.plan_equality_literal(right).unwrap_or(right),
+                    self.plan_equality_literal(right)?.unwrap_or(right),
                 ));
                 self.tasks
-                    .push(Task::Eval(self.plan_equality_literal(left).unwrap_or(left)));
+                    .push(Task::Eval(self.plan_equality_literal(left)?.unwrap_or(left)));
                 return Ok(());
             }
             NodeKind::Collection { elements, .. } => {
@@ -4101,7 +4127,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 let ValueType::Option(payload) = node.value_type() else {
                     return Err(invariant("step-identity-read-is-optional"));
                 };
-                let ValueType::Composite(identity_type) = payload.as_ref() else {
+                let ValueType::Composite(identity_type) = &**payload.as_ref() else {
                     return Err(invariant("step-identity-read-has-a-composite-payload"));
                 };
                 let identity = match position.identity(*field, protocol_node.index()) {
@@ -4117,7 +4143,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     None => None,
                 };
                 into_stop(OptionValue::construct(
-                    (**payload).clone(),
+                    (**payload).checked_copy(self.ctx.bounds(), self.ctx.builder())?,
                     identity,
                     self.ctx.bounds(),
                     self.ctx.builder(),
@@ -4141,7 +4167,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 let positions = match self
                     .world
                     .types()
-                    .composite(declaration.clone())
+                    .composite(declaration, self.ctx.bounds(), self.ctx.builder())?
                     .map(|declaration| declaration.shape())
                 {
                     Some(CompositeShape::Tuple(positions)) => positions,
@@ -4247,7 +4273,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 let binding = match self
                     .world
                     .types()
-                    .composite(declaration.clone())
+                    .composite(declaration, self.ctx.bounds(), self.ctx.builder())?
                     .map(|union| union.shape())
                 {
                     Some(CompositeShape::Union(members)) => members
@@ -4270,7 +4296,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 };
                 let payload = self.pop()?;
                 into_stop(OptionValue::construct(
-                    (**payload_type).clone(),
+                    (**payload_type).checked_copy(self.ctx.bounds(), self.ctx.builder())?,
                     Some(payload),
                     self.ctx.bounds(),
                     self.ctx.builder(),
@@ -4398,13 +4424,14 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
     fn apply_arithmetic(
         &mut self,
         node: N,
-        division_domain: Option<IntegerInterval>,
+        mut division_domain: Option<IntegerInterval>,
     ) -> Result<Applied, Halt> {
         let result_origins = ReferenceOrigins::default();
         let value = match node.kind() {
             NodeKind::Coerce(_, target) => {
                 let value = self.pop_integer()?;
-                if !target.contains(&value) {
+                let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
+                if !crate::value::interval_contains(target, &value, bounds)? {
                     return Err(refused(Refusal::IntegerOutOfDomain {
                         target: StorageBox::admitted(
                             target.checked_copy(bounds, storage)?,
@@ -4456,10 +4483,8 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                             &left,
                             &right,
                             &division_domain
-                                .as_ref()
-                                .map_or(IntegerDomain::Mathematical, |domain| {
-                                    IntegerDomain::Bounded(domain.clone())
-                                }),
+                                .take()
+                                .map_or(IntegerDomain::Mathematical, IntegerDomain::Bounded),
                             self.ctx.bounds(),
                             self.ctx.builder(),
                         )
@@ -4468,10 +4493,8 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                         &left,
                         &right,
                         &division_domain
-                            .as_ref()
-                            .map_or(IntegerDomain::Mathematical, |domain| {
-                                IntegerDomain::Bounded(domain.clone())
-                            }),
+                            .take()
+                            .map_or(IntegerDomain::Mathematical, IntegerDomain::Bounded),
                         self.ctx.bounds(),
                         self.ctx.builder(),
                     ),
@@ -4913,17 +4936,20 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 // compare by value whatever their declared range, so such
                 // a pair compares directly. Only a witnessed value gets
                 // this: any other operand outside its type still faults.
-                let outside_declared_range = |id, value: &Value| {
-                    matches!(value, Value::Integer(_))
-                        && !node.at(id).value_type().admits(value, self.ctx.bounds(), self.ctx.builder())
-                        && self.reads_witnessed(node.at(id))
+                let outside_declared_range = |id, value: &Value| -> Result<bool, Stop> {
+                    Ok(matches!(value, Value::Integer(_))
+                        && !node
+                            .at(id)
+                            .value_type()
+                            .admits(value, self.ctx.bounds(), self.ctx.builder())?
+                        && self.reads_witnessed(node.at(id)))
                 };
                 let result = match (&left, &right) {
                     (Value::Integer(l), Value::Integer(r))
-                        if self.plan_equality_literal(node.at(*left_node)).is_some()
-                            || self.plan_equality_literal(node.at(*right_node)).is_some()
-                            || outside_declared_range(*left_node, &left)
-                            || outside_declared_range(*right_node, &right) =>
+                        if self.plan_equality_literal(node.at(*left_node))?.is_some()
+                            || self.plan_equality_literal(node.at(*right_node))?.is_some()
+                            || outside_declared_range(*left_node, &left)?
+                            || outside_declared_range(*right_node, &right)? =>
                     {
                         direct_integer_equality(*operator, l, r)
                     }
@@ -4978,16 +5004,17 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             } => {
                 let (record, origins) = self.pop_with_origins()?;
                 let world = self.world;
+                let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
                 let read = read_field(
                     world.types(),
                     record,
                     field,
-                    |declaration, field| world.record_slot(declaration, field),
+                    |declaration, field| world.record_slot(declaration, field, bounds, storage),
                     *optional,
                     node.value_type(),
                     self.ctx,
                 )?;
-                self.note_field(&read.composite, read.index, &read.value);
+                self.note_field(&read.composite, read.index, &read.value)?;
                 self.note_read(node, *operand, ReadStep::Field(field.name()), None);
                 result_origins = origins.select(
                     &filament_semantic_value::admission::PathStep::Field(field.name().to_owned()),
@@ -6179,7 +6206,12 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         let mut selected = Vec::new();
         for reference in listed {
             self.ctx.bounds().poll()?;
-            if types.conforms(reference.object_type().clone(), target.clone()) {
+            if types.conforms(
+                reference.object_type(),
+                &target,
+                self.ctx.bounds(),
+                self.ctx.builder(),
+            )? {
                 selected.push(Value::Reference(reference.clone()));
             }
         }
@@ -6201,11 +6233,10 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         target: filament_exact::EffectiveId,
     ) -> Result<(), Halt> {
         let types = self.world.types();
-        if members
-            .iter()
-            .any(|member| types.conforms(target.clone(), member.clone()))
-        {
-            return Ok(());
+        for member in members {
+            if types.conforms(&target, member, self.ctx.bounds(), self.ctx.builder())? {
+                return Ok(());
+            }
         }
         let queried = self
             .world
@@ -6258,11 +6289,12 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             return Err(invariant("lookup-reference-result-expected"));
         };
         self.named_covers(members, target.clone())?;
-        if !self
-            .world
-            .types()
-            .conforms(reference.object_type().clone(), target.clone())
-        {
+        if !self.world.types().conforms(
+            reference.object_type(),
+            &target,
+            self.ctx.bounds(),
+            self.ctx.builder(),
+        )? {
             return Err(Halt::Family(FamilyResult::Refused(Box::new(
                 ModelQueryRefusal::from(
                     fsl_semantics::model::normalize::ModelRefusal::type_mismatch(
@@ -6281,7 +6313,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         self.log_membership_of(population, Some(reference.clone()));
         let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
         let payload = || match node.value_type() {
-            ValueType::Option(payload) => Ok((**payload).clone()),
+            ValueType::Option(payload) => Ok((**payload).checked_copy(bounds, storage)?),
             _ => Err(invariant("lookup-option-result-expected")),
         };
         let key = render_identity(reference.object().as_str().as_bytes());
@@ -6450,7 +6482,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             ValueType::Option(payload) => {
                 let target = single_target(elements, 0, 1, unique)?;
                 Ok(into_stop(OptionValue::construct(
-                    (**payload).clone(),
+                    (**payload).checked_copy(self.ctx.bounds(), self.ctx.builder())?,
                     target,
                     self.ctx.bounds(),
                     self.ctx.builder(),
@@ -6824,9 +6856,10 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 ordered_numbers(self.ctx, operator, kind, left, right)
             }
             (OrderedKind::Enums, Value::Enum(l), Value::Enum(r)) => {
+                let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
                 let (Some(l), Some(r)) = (
-                    self.enum_members.resolve(l.variant().clone()),
-                    self.enum_members.resolve(r.variant().clone()),
+                    self.enum_members.resolve(l.variant(), bounds, storage)?,
+                    self.enum_members.resolve(r.variant(), bounds, storage)?,
                 ) else {
                     return Err(invariant("ordered-enumeration-variant-unresolved"));
                 };
@@ -7480,31 +7513,37 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
     /// selection). A tuple position has no field spelling and is not
     /// located.
     #[implements("FR-107-AC-23")]
-    fn note_field(&mut self, composite: &ValueArc<CompositeValue>, index: usize, value: &Value) {
+    fn note_field(
+        &mut self,
+        composite: &ValueArc<CompositeValue>,
+        index: usize,
+        value: &Value,
+    ) -> Result<(), Stop> {
         if !locatable(value) || !self.on_claim_level() {
-            return;
+            return Ok(());
         }
         let Some(trail) = self.trail.as_mut() else {
-            return;
+            return Ok(());
         };
         let Some(record) = trail.provenance(&Value::Composite(ValueArc::clone(composite))) else {
-            return;
+            return Ok(());
         };
         let Some(CompositeShape::Record(fields)) = self
             .world
             .types()
-            .composite(composite.declaration().clone())
+            .composite(composite.declaration(), self.ctx.bounds(), self.ctx.builder())?
             .map(|declaration| declaration.shape())
         else {
-            return;
+            return Ok(());
         };
         let Some(provenance) = fields
             .get(index)
             .and_then(|field| record.field(field.name()))
         else {
-            return;
+            return Ok(());
         };
         trail.record(value, provenance);
+        Ok(())
     }
 
     /// FR-265: the payload of a present optional value with a stored

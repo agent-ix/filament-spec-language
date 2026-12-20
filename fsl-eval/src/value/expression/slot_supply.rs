@@ -196,10 +196,13 @@ fn admit_slot_supply_with(
             ));
         }
     }
-    let mut frame = vec![None; frame_len];
+    let mut frame = Vec::new();
+    frame.resize_with(frame_len, || None);
     let mut reference_origins = vec![super::evaluate::ReferenceOrigins::default(); frame_len];
     let mut unavailable = std::collections::BTreeMap::new();
+    let mut binder_slots = std::collections::BTreeMap::new();
     for (index, source, key) in sources {
+        binder_slots.insert(index, key.clone());
         let Some((_, supplied)) = supply
             .binders
             .iter()
@@ -471,10 +474,21 @@ fn admit_slot_supply_with(
                             CallAdmissionLocus::Binder(key.clone()),
                         ));
                     }
-                    if !members.iter().any(|member| {
-                        host.types()
-                            .conforms(reference.object_type().clone(), member.clone())
-                    }) {
+                    let mut conforms = false;
+                    for member in members {
+                        if host.types().conforms(
+                            reference.object_type(),
+                            member,
+                            host.bounds(),
+                            host.storage(),
+                        )
+                        .map_err(|stop| bare::call_stop(index, stop))?
+                        {
+                            conforms = true;
+                            break;
+                        }
+                    }
+                    if !conforms {
                         return Err(protocol_slot::resolve::refused(
                             "invalid_runtime_input",
                             "wrong-value-kind",
@@ -634,5 +648,6 @@ fn admit_slot_supply_with(
         frame,
         reference_origins,
         unavailable,
+        binder_slots,
     })
 }

@@ -223,7 +223,7 @@ pub fn read_field(
     types: &TypeEnvironment,
     record: Value,
     field: &RecordField,
-    slot_of: impl FnOnce(NodeKey, &RecordField) -> Option<usize>,
+    slot_of: impl FnOnce(NodeKey, &RecordField) -> Result<Option<usize>, Stop>,
     optional: bool,
     value_type: &ValueType,
     ctx: &EvalContext<'_>,
@@ -231,7 +231,7 @@ pub fn read_field(
     let Value::Composite(composite) = record else {
         return Err(CompositeFault::new(CompositeFaultKind::FieldCompositeValueExpected).into());
     };
-    let index = slot_of(composite.declaration().clone(), field)
+    let index = slot_of(composite.declaration().clone(), field)?
         .ok_or(CompositeFault::new(CompositeFaultKind::FieldSlotUnresolved))?;
     let slot = composite
         .slots()

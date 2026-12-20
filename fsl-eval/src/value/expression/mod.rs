@@ -1353,19 +1353,6 @@ pub(crate) fn evaluate_model_holds_at_claim(
         None => None,
     };
     let bindings = holds_bindings(clause, over, captures, ctx);
-    let absent = match absent_population {
-        Some(population) => {
-            let Value::Reference(key) = &over else {
-                return Err(CallFailure::Fault(InternalFault::new(
-                    "FR-125",
-                    "absent-model-over-is-reference",
-                )));
-            };
-            Some((population, key.clone()))
-        }
-        None => None,
-    };
-    let bindings = guard_bindings(over, ctx);
     let mut machine = Machine::with_pre(
         package.checked().scope(),
         package.checked(),
@@ -1481,6 +1468,19 @@ pub(crate) fn evaluate_model_guard_at_claim(
         .guard()
         .ok_or_else(|| CallFailure::Fault(InternalFault::new("S6a", "guard-resolved-by-clause")))?;
     let reads = std::collections::BTreeMap::new();
+    let absent = match absent_population {
+        Some(population) => {
+            let Value::Reference(key) = &over else {
+                return Err(CallFailure::Fault(InternalFault::new(
+                    "FR-125",
+                    "absent-model-over-is-reference",
+                )));
+            };
+            Some((population, key.clone()))
+        }
+        None => None,
+    };
+    let bindings = guard_bindings(over, ctx);
     let mut machine = Machine::with_pre(
         package.checked().scope(),
         package.checked(),
@@ -2108,19 +2108,17 @@ fn evaluate_protocol_slot_diagnostic_using(
         Some(points) => machine.with_diagnostic_points(points),
         None => machine,
     };
-    let seeded = match formed_units {
-        Some(formed) => machine
-            .with_formed_units(formed)
-            .map_err(fsl_foundation::budget::DiagnosticStop::from),
-        None => Ok(machine),
+    let mut machine = match formed_units {
+        Some(formed) => machine.with_formed_units(formed),
+        None => machine,
     };
-    match seeded {
-        Ok(machine) => machine.run_protocol_frame_diagnostic(body.root(), frame, unavailable),
+    match machine.take_entry_stop() {
+        None => machine.run_protocol_frame_diagnostic(body.root(), frame, unavailable),
         // Seeding is preparation before the native body starts. Its original
         // stop has no detected VM point; no later lookup or location clone may
         // replace it.
-        Err(cause) => Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
-            cause,
+        Some(stop) => Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
+            cause: fsl_foundation::budget::DiagnosticStop::from(stop),
             location: None,
             locus: None,
         }),
@@ -4375,6 +4373,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             mut frame,
             reference_origins,
             unavailable,
+            binder_slots: _,
         } = slot_supply::admit_slot_supply(
             &slot_supply::CheckedHost {
                 package: self,
@@ -4508,19 +4507,6 @@ impl CheckedPackageEvaluation for CheckedPackage {
             None => None,
         };
         let bindings = holds_bindings(clause, over, captures, ctx);
-        let absent = match absent_population {
-            Some(population) => {
-                let Value::Reference(key) = &over else {
-                    return Err(CallFailure::Fault(InternalFault::new(
-                        "FR-125",
-                        "absent-model-over-is-reference",
-                    )));
-                };
-                Some((population, key.clone()))
-            }
-            None => None,
-        };
-        let bindings = guard_bindings(over, ctx);
         let mut machine = Machine::with_pre(
             self.checked().scope(),
             self.checked(),
@@ -4630,6 +4616,19 @@ impl CheckedPackageEvaluation for CheckedPackage {
                 CallFailure::Fault(InternalFault::new("S6a", "guard-resolved-by-clause"))
             })?;
         let reads = std::collections::BTreeMap::new();
+        let absent = match absent_population {
+            Some(population) => {
+                let Value::Reference(key) = &over else {
+                    return Err(CallFailure::Fault(InternalFault::new(
+                        "FR-125",
+                        "absent-model-over-is-reference",
+                    )));
+                };
+                Some((population, key.clone()))
+            }
+            None => None,
+        };
+        let bindings = guard_bindings(over, ctx);
         let mut machine = Machine::with_pre(
             self.checked().scope(),
             self.checked(),
