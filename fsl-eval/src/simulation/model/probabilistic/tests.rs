@@ -2630,7 +2630,10 @@ fn assert_same_support(
 ) {
     assert_eq!(found.len(), expected.len());
     for (found, expected) in found.iter().zip(expected) {
-        assert_eq!(found.value().0, expected.value().0);
+        assert!(super::same_values(
+            std::slice::from_ref(&found.value().0),
+            std::slice::from_ref(&expected.value().0),
+        ));
         assert_eq!(found.weight(), expected.weight());
         assert_eq!(found.probability(), expected.probability());
     }
