@@ -39,6 +39,7 @@ fn through_probability_wire<T>(
             bare,
             world.packages(),
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
         )
         .unwrap_or_else(|pending| panic!("the equality-supplied package input admits: {pending}"));
         use_input(input.input())
@@ -97,7 +98,13 @@ fn diagnostic_conversion_discards_optional_verdict_key_storage_on_both_routes() 
             .expect("native key");
         let repeated = system.shared_transition_key(transition).expect("memo hit");
         assert!(std::sync::Arc::ptr_eq(&key, &repeated), "{route}");
-        assert!(system.optional_source_key(&state).is_some(), "{route}");
+        assert!(
+            system
+                .optional_source_key(&state, &live_context())
+                .expect("no stop")
+                .is_some(),
+            "{route}"
+        );
         {
             let keys = system.transition_keys.lock().expect("cache lock");
             assert!(!keys.entries.is_empty(), "{route}: warmed native cache");
@@ -112,7 +119,10 @@ fn diagnostic_conversion_discards_optional_verdict_key_storage_on_both_routes() 
             );
         }
         assert!(
-            system.optional_source_key(&state).is_none(),
+            system
+                .optional_source_key(&state, &live_context())
+                .expect("no stop")
+                .is_none(),
             "{route}: an old state memo cannot bypass diagnostic ownership"
         );
         let before = grant.usage();
@@ -626,7 +636,9 @@ fn health_variants_are_not_markov() {
     let world = World::new(&world::loose_health());
     let system = world.system();
     let start = initial(&system);
-    let state_key = system.canonical_state_key(&start).expect("a key");
+    let state_key = system
+        .canonical_state_key(&start, &live_context())
+        .expect("a key");
     let not_markov = not_markov_of(
         system
             .weighted_steps(&start, world.workload("Steady"), &mut live_context())
@@ -905,7 +917,7 @@ fn not_markov_retains_the_full_identity_with_interleaved_random_arguments() {
         assert_eq!(not_markov.post_states, count);
         assert_eq!(
             not_markov.state,
-            system.canonical_state_key(&start).unwrap()
+            system.canonical_state_key(&start, &live_context()).unwrap()
         );
         assert_eq!(
             not_markov.transition.operation,
@@ -951,7 +963,7 @@ fn not_markov_retains_the_full_identity_with_interleaved_random_arguments() {
             .take(2)
             .map(|(_, post)| {
                 system
-                    .canonical_state_key(post)
+                    .canonical_state_key(post, &live_context())
                     .expect("an actual post-state")
             })
             .collect::<Vec<_>>();
@@ -1047,6 +1059,7 @@ fn the_support_graph_is_the_state_graph() {
             .state_key(
                 &state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &live_context(),
             )
             .expect("a key");
         if !seen.insert(key) {
@@ -1085,6 +1098,7 @@ fn the_support_graph_is_the_state_graph() {
                         .state_key(
                             &step.post,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &live_context(),
                         )
                         .expect("key")
                         .0,
@@ -1113,6 +1127,7 @@ fn model_state_key_memo_tracks_clones_and_cell_mutation() {
         .state_key(
             &state,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &live_context(),
         )
         .expect("key")
         .0;
@@ -1123,7 +1138,8 @@ fn model_state_key_memo_tracks_clones_and_cell_mutation() {
         system
             .state_key(
                 &cloned,
-                filament_semantic_value::identity_limits::IdentityLimits::default()
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &live_context(),
             )
             .expect("cloned key")
             .0,
@@ -1157,6 +1173,7 @@ fn model_state_key_memo_tracks_clones_and_cell_mutation() {
         .state_key(
             &changed,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &live_context(),
         )
         .expect("changed key")
         .0;
@@ -1167,6 +1184,7 @@ fn model_state_key_memo_tracks_clones_and_cell_mutation() {
         .state_key(
             &freshly_changed,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &live_context(),
         )
         .expect("freshly computed key for the changed state")
         .0;
@@ -1175,7 +1193,8 @@ fn model_state_key_memo_tracks_clones_and_cell_mutation() {
         system
             .state_key(
                 &state,
-                filament_semantic_value::identity_limits::IdentityLimits::default()
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &live_context(),
             )
             .expect("original key")
             .0,
@@ -1311,7 +1330,9 @@ fn each_generated_successor_is_encoded_once_across_key_consumers() {
     let world = World::new(&world::link());
     let system = world.system();
     let start = initial(&system);
-    system.canonical_state_key(&start).expect("initial key");
+    system
+        .canonical_state_key(&start, &live_context())
+        .expect("initial key");
     let before = system.canonical_encode_count();
     let generated = system
         .successors(&start, &mut live_context())
@@ -1323,18 +1344,22 @@ fn each_generated_successor_is_encoded_once_across_key_consumers() {
             .state_key(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &live_context(),
             )
             .expect("state key");
         assert_eq!(
             key,
-            system.canonical_state_key(state).expect("canonical key")
+            system
+                .canonical_state_key(state, &live_context())
+                .expect("canonical key")
         );
         assert_eq!(
             bytes,
             system
                 .state_key(
                     &state.clone(),
-                    filament_semantic_value::identity_limits::IdentityLimits::default()
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &live_context(),
                 )
                 .expect("clone key")
                 .0
@@ -1406,13 +1431,16 @@ fn each_generated_successor_is_encoded_once_across_key_consumers() {
     );
     let system = world.system();
     let start = initial(&system);
-    system.canonical_state_key(&start).expect("initial key");
+    system
+        .canonical_state_key(&start, &live_context())
+        .expect("initial key");
     let before = system.canonical_encode_count();
     let crate::simulation::order::Expanded::Successors { successors, .. } =
         crate::simulation::order::expand(
             &system,
             &start,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &mut live_context(),
         )
         .expect("canonical expansion")
     else {
@@ -1424,7 +1452,7 @@ fn each_generated_successor_is_encoded_once_across_key_consumers() {
         assert_eq!(
             successor.key,
             system
-                .canonical_state_key(&successor.state)
+                .canonical_state_key(&successor.state, &live_context())
                 .expect("the generic explorer populated the model key memo")
         );
     }
@@ -1454,7 +1482,7 @@ fn service_checks_and_emits_its_records_and_rebuilds_its_random_parameters() {
     assert_eq!(model.workloads().len(), 1);
     with_bare(&world, |bare| {
         let read = bare
-            .probabilistic()
+            .probabilistic(&LIVE, &crate::test_support::context().1)
             .expect("the admitted records read back");
         assert_eq!(read.random_parameters.len(), 2);
         assert_eq!(read.rewards.len(), 1);
@@ -1499,7 +1527,9 @@ fn an_identity_with_no_post_state_for_any_draw_is_not_markov() {
     let world = World::new(&world::gate("", "self.up = x and self.up = (not x)", ""));
     let system = world.system();
     let start = initial(&system);
-    let state_key = system.canonical_state_key(&start).expect("a key");
+    let state_key = system
+        .canonical_state_key(&start, &live_context())
+        .expect("a key");
     let not_markov = not_markov_of(
         system
             .weighted_steps(&start, world.workload("Unit"), &mut live_context())
@@ -1867,7 +1897,7 @@ fn service_emits_and_reads_back_its_boolean_random_parameter() {
     let world = World::new(&service_without_reward(true));
     with_bare(&world, |bare| {
         let read = bare
-            .probabilistic()
+            .probabilistic(&LIVE, &crate::test_support::context().1)
             .expect("the admitted records read back");
         let random = read
             .random_parameters
@@ -1932,6 +1962,7 @@ fn the_package_route_rebuilds_the_probabilistic_model_of_the_emitted_package() {
         &bare,
         world.packages(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
     )
     .unwrap_or_else(|pending| panic!("the package route builds its input: {pending}"));
     let rebuilt = input.input().probabilistic;
@@ -2048,6 +2079,7 @@ fn through_the_wire<T>(
             bare,
             world.packages(),
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
         )
         .unwrap_or_else(|pending| panic!("the package route builds its input: {pending}"));
         use_input(input.input())
@@ -2184,7 +2216,7 @@ fn a_reward_whose_function_is_missing_does_not_project() {
     let world = World::with_s3_reward_signs_unchecked(&world::scored());
     with_bare(&world, |bare| {
         let package_rewards = bare
-            .probabilistic()
+            .probabilistic(&LIVE, &crate::test_support::context().1)
             .expect("the package reward nodes are readable");
         let package_reward = package_rewards
             .rewards
@@ -2201,7 +2233,13 @@ fn a_reward_whose_function_is_missing_does_not_project() {
             0,
             package_reward.name.clone(),
             source_reward.operation().clone(),
-            source_reward.parameters().to_vec(),
+            source_reward
+                .parameters()
+                .iter()
+                .map(|(name, value_type)| {
+                    (name.clone(), crate::test_support::copy_type(value_type))
+                })
+                .collect(),
             package_reward.value_type.clone(),
             package_reward.value_type.clone(),
         );
@@ -2286,6 +2324,7 @@ fn a_weight_zero_workload_keeps_every_step_inside_the_state_graph() {
             .state_key(
                 &state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &live_context(),
             )
             .expect("a key");
         if !seen.insert(key) {
@@ -2320,6 +2359,7 @@ fn a_weight_zero_workload_keeps_every_step_inside_the_state_graph() {
                         .state_key(
                             &step.post,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &live_context(),
                         )
                         .expect("key")
                         .0,
@@ -2386,7 +2426,7 @@ fn restored_model_keys_preserve_successors_and_refuse_initial_provenance() {
         &sampler_id,
     )
     .unwrap();
-    let refused = sampler.position(restored.clone());
+    let refused = sampler.position(restored.clone(), &live_context());
     assert!(
         matches!(
             refused,
@@ -2425,7 +2465,8 @@ fn restored_model_keys_preserve_successors_and_refuse_initial_provenance() {
                     system
                         .state_key(
                             restored_post,
-                            filament_semantic_value::identity_limits::IdentityLimits::default()
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &live_context(),
                         )
                         .unwrap()
                         .0

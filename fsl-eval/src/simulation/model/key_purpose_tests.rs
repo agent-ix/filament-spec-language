@@ -59,10 +59,14 @@ pub(super) fn fixture_with_source(
     run: impl FnOnce(ModelSystem<'_>, ModelSystem<'_>),
 ) {
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
-    let packages = fsl_model_intake::package_input([include_bytes!(
-        "../../../../examples/config-version/model.semantic-ir.json"
+    let kernel_bounds = Bounds::new(crate::test_support::value_limits(), Cancel::new());
+    let kernel_storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 30);
+    let packages = fsl_model_intake::package_input(
+        [include_bytes!("../../../../examples/config-version/model.semantic-ir.json").as_slice()],
+        &kernel_bounds,
+        &kernel_storage,
     )
-    .as_slice()])
     .expect("original config-version model document");
     let parser = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
@@ -75,9 +79,6 @@ pub(super) fn fixture_with_source(
     .expect("original native source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("original source forms");
-    let kernel_bounds = Bounds::new(crate::test_support::value_limits(), Cancel::new());
-    let kernel_storage =
-        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 30);
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
         &packages,
@@ -143,7 +144,8 @@ pub(super) fn fixture_with_source(
             emit: EmitLimits::fixture(),
         },
     };
-    let source = ModelSystem::new(request.clone()).expect("original checked Source model");
+    let source = with_context(|ctx| ModelSystem::new(request.clone(), ctx))
+        .expect("original checked Source model");
     let read = fsl_package::read_evaluation_package(
         &package,
         fsl_semantics::library::LibraryName::new(package.checked().package_name()).unwrap(),
@@ -177,11 +179,13 @@ pub(super) fn fixture_with_source(
         &bare,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("original Bare model intake");
     let mut bare_request = request;
     bare_request.input = input.input();
-    let bare_system = ModelSystem::new(bare_request).expect("strict Bare original model");
+    let bare_system = with_context(|ctx| ModelSystem::new(bare_request, ctx))
+        .expect("strict Bare original model");
     run(source, bare_system);
 }
 

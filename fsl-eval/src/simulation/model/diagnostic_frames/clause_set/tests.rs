@@ -42,13 +42,14 @@ fn projected(names: [&str; 2]) -> Vec<ProjectedClause> {
             &mut budget,
         )
         .expect("admitted owner");
+    let (bounds, storage) = crate::test_support::context();
     let rows: Vec<_> = bare
-        .state_clause_declarations()
+        .state_clause_declarations(&bounds, &storage)
         .expect("claim rows")
         .into_iter()
         .map(|declaration| {
             let clause = bare
-                .project_state_clause(&declaration.identity, &declaration.name)
+                .project_state_clause(&declaration.identity, &declaration.name, &bounds, &storage)
                 .expect("original projection");
             ProjectedClause {
                 declaration,

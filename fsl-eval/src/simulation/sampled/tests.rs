@@ -18,6 +18,12 @@ fn sampler() -> DefinitionRef {
     DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1").expect("a valid DefinitionRef")
 }
 
+/// The canonical key of `state` under a fresh test route.
+fn state_key(system: &ModelSystem<'_>, state: &ModelSimState) -> crate::simulation::StateKey {
+    crate::simulation::test_route::with_ctx(|ctx| system.canonical_state_key(state, ctx))
+        .expect("a state key")
+}
+
 /// Sample `world` under `workload` from its initial state, with the
 /// digests computed.
 fn sample(
@@ -131,7 +137,17 @@ fn a_total_above_the_draw_range_stops_the_sample() {
     assert_eq!(
         result,
         Err(SampleStop::TotalAboveDrawRange(TotalAboveDrawRange {
-            total: Integer::one().shifted_left(256).add(&Integer::one())
+            total: {
+                let (bounds, storage) = crate::test_support::context();
+                // 2^256 + 1.
+                let total = Integer::parse_canonical(
+                    "115792089237316195423570985008687907853269984665640564039457584007913129639937",
+                    &bounds,
+                    &storage,
+                )
+                .expect("2^256 + 1 parses");
+                filament_exact::StorageBox::admitted(total, &bounds, &storage).expect("a small box")
+            }
         }))
     );
     assert_eq!(digests, 0);
@@ -154,10 +170,10 @@ fn follow(
         .into_iter()
         .find(|candidate| {
             candidate.transition == step.transition
-                && system.canonical_state_key(&candidate.post).expect("key") == step.post_state
+                && state_key(system, &candidate.post) == step.post_state
         })
         .expect("the sampled step is one of FR-187's");
-    assert_eq!(matched.probability, step.probability);
+    assert_eq!(matched.probability, *step.probability);
     // The step lists the rewards its operation declares, each with FR-187's
     // value; every other reward is 0 on the step.
     for (name, value) in &matched.rewards {
@@ -177,7 +193,15 @@ fn follow(
 
 fn integer_of(value: &Value) -> i64 {
     match value {
-        Value::Integer(integer) => integer.to_string().parse().expect("small"),
+        Value::Integer(integer) => {
+            let (bounds, storage) = crate::test_support::context();
+            integer
+                .to_decimal_text(&bounds, &storage)
+                .expect("a small integer spells")
+                .to_string()
+                .parse()
+                .expect("small")
+        }
         other => panic!("not an integer: {other:?}"),
     }
 }
@@ -202,10 +226,7 @@ fn service_samples_reproduce_and_follow_the_step_structure() {
 
     let system = world.system();
     let mut state = initial(&system);
-    assert_eq!(
-        behaviour.start,
-        system.canonical_state_key(&state).expect("key")
-    );
+    assert_eq!(behaviour.start, state_key(&system, &state));
     let mut phases = Vec::new();
     for step in &behaviour.steps {
         let pre_phase = integer_of(&field(&state, "phase"));
@@ -274,8 +295,9 @@ fn a_terminal_state_continues_on_stutter_steps() {
     assert_eq!(last.transition, TransitionId::Stutter);
     assert!(last.draws.is_empty());
     assert_eq!(
-        last.probability,
-        filament_exact::Rational::from_integer(Integer::one())
+        *last.probability,
+        crate::simulation::test_route::with_ctx(|ctx| crate::temporal::Numbers::of(ctx).one())
+            .expect("one fits the test limits")
     );
 }
 
@@ -342,11 +364,7 @@ fn assert_drawn_identity(world: &World, not_markov: &crate::simulation::model::N
         .successors
         .iter()
         .take(2)
-        .map(|(_, post)| {
-            system
-                .canonical_state_key(post)
-                .expect("an actual post-state")
-        })
+        .map(|(_, post)| state_key(&system, post))
         .collect::<Vec<_>>();
     assert_eq!(not_markov.post_state_examples, expected);
     assert_eq!(

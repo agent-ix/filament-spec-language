@@ -445,27 +445,38 @@ mod carried_quantity_tests {
     use ix_trace_rs::trace;
 
     fn carried() -> filament_exact::ValueType {
-        let unit = filament_exact::UnitId::declared(
-            filament_exact::NodeKey::new(
-                "fixture",
+        let (bounds, storage) = crate::test_support::context();
+        let unit = filament_exact::UnitId::Declared(
+            filament_exact::NodeKey::construct(
+                "fixture".to_owned(),
                 vec![filament_exact::PathSegment::Text("unit".into())],
                 5,
+                &bounds,
+                &storage,
             )
             .expect("a key"),
         );
-        let domain = filament_exact::IntegerInterval::spanning(
+        let domain = filament_exact::IntegerInterval::construct(
             filament_exact::Integer::from(-2_i64),
             filament_exact::Integer::from(2_i64),
-        );
-        filament_exact::ValueType::CarriedQuantity(std::sync::Arc::new(
-            filament_exact::CarriedQuantityType::new(
-                unit,
-                filament_exact::QuantityCarrier::Integer {
-                    domain,
-                    rounding: filament_exact::RoundingMode::Exact,
-                },
-            ),
-        ))
+            &bounds,
+            &storage,
+        )
+        .expect("an interval");
+        filament_exact::ValueType::CarriedQuantity(
+            filament_exact::StorageBox::admitted(
+                filament_exact::CarriedQuantityType::new(
+                    unit,
+                    filament_exact::QuantityCarrier::Integer {
+                        domain,
+                        rounding: filament_exact::RoundingMode::Exact,
+                    },
+                ),
+                &bounds,
+                &storage,
+            )
+            .expect("a small box"),
+        )
     }
 
     /// FR-497: a carried quantity has no SMT sort; the layout names it.

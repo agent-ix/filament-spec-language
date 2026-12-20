@@ -323,7 +323,8 @@ mod tests {
 
     /// `numerator / 10^digits` from a decimal digit string.
     fn decimal(digits: &str, scale: u64, numbers: &Numbers<'_>) -> Rational {
-        let value = numbers.parse_integer(digits).expect("decimal digits");
+        let value = Integer::parse_canonical(digits, numbers.bounds(), numbers.storage())
+            .expect("decimal digits");
         let power = Integer::from(10_i64)
             .pow(&Integer::from(scale), numbers.bounds(), numbers.storage())
             .expect("within the test limits");

@@ -324,7 +324,9 @@ mod charged_build_tests {
             .expect("the gate declares a precondition");
 
         VECTORS_BUILT.with(|built| built.set(0));
-        let stopped = system.precondition_cases(&state, clause.identity);
+        let stopped = crate::simulation::test_route::with_ctx(|ctx| {
+            system.precondition_cases(&state, clause.identity, ctx)
+        });
         assert_eq!(
             stopped.err().map(|stop| stop.limit),
             Some(Some(ExpansionLimit::MaxCandidates))
@@ -4601,11 +4603,14 @@ pub(super) mod shapes {
 
     /// A reference to the object `key` in the fixture universe `universe`.
     pub(in crate::simulation::model) fn reference(universe: &[u8], key: &str) -> ObjectReference {
-        ObjectReference::new(
+        let (bounds, storage) = crate::test_support::context();
+        crate::test_support::built(ObjectReference::construct(
             crate::test_ids::universe_id(universe),
             crate::test_ids::effective_id(b"Thing"),
-            ObjectId::new(key).expect("an object key"),
-        )
+            crate::test_support::built(ObjectId::construct(key.to_owned(), &bounds, &storage)),
+            &bounds,
+            &storage,
+        ))
     }
 
     /// A random value at most `depth` containers deep: options, sequences,

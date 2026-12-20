@@ -8,16 +8,16 @@ mod tests {
     #[test]
     #[trace("FR-940-AC-80")]
     fn guard_families_package_pending_retains_construct_and_guard() {
+        let (bounds, storage) = crate::test_support::context();
         let admitted = fsl_package::test_support::admitted_guard_family_witness().unwrap();
         let model = fsl_semantics::model::state::StateModel::from_views(
             Vec::new(),
-            &filament_semantic_value::declaration::TypeEnvironment::default(),
+            filament_semantic_value::declaration::TypeEnvironment::default(),
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
         );
-        let cancel = filament_exact::Cancel::new();
         let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
-            None,
-            &cancel,
+            &bounds,
+            &storage,
             filament_contract_model::NativeJoinLocus {
                 source: filament_contract_model::NativeJoinLocusSource::Package,
                 form: "timed-model-input",
@@ -34,7 +34,7 @@ mod tests {
             fsl_package_read::TimedModelNodes::from_admitted_funded(&admitted, &mut preparation)
                 .unwrap();
         let operations = model
-            .operation_table(&std::collections::BTreeMap::new())
+            .operation_table(&std::collections::BTreeMap::new(), &bounds, &storage)
             .unwrap();
         let failure = fsl_package::BarePackage::new(&admitted)
             .direct_dense_tables(&model, &operations, &roots, &keys, &mut preparation)
@@ -55,10 +55,15 @@ mod tests {
         fsl_package::CheckedPackage,
         fsl_semantics::model::intake::ModelPackageInput,
     ) {
-        let packages = fsl_model_intake::package_input([include_bytes!(
-            "../../../../examples/config-version/model.semantic-ir.json"
+        let (bounds, storage) = crate::test_support::context();
+        let packages = fsl_model_intake::package_input(
+            [
+                include_bytes!("../../../../examples/config-version/model.semantic-ir.json")
+                    .as_slice(),
+            ],
+            &bounds,
+            &storage,
         )
-        .as_slice()])
         .unwrap();
         owner_fixture_with_packages(profiles, extra, packages)
     }
@@ -83,6 +88,7 @@ mod tests {
     ) -> fsl_package::CheckedPackage {
         use filament_semantic_value::checking::{CheckMode, CheckingLimits};
         use fsl_semantics::model::accounting::ModelNormalizationLimits;
+        let (bounds, storage) = crate::test_support::context();
         let parser = fsl_cst::ParserContext::new();
         let text = format!(
             "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\n{profiles}\nmodel M = \"{model}\";\n{extra}\ninvariant Valid using v on M::ConfigVersion at current {{ self.versionNumber >= 0 }}\n"
@@ -101,6 +107,8 @@ mod tests {
             &unit.selections().models,
             packages,
             ModelNormalizationLimits::default(),
+            &bounds,
+            &storage,
         )
         .unwrap();
         let graph = fsl_semantics::PackageDeclarations::assemble(
@@ -109,6 +117,8 @@ mod tests {
             unit,
             models,
             Vec::new(),
+            &bounds,
+            &storage,
         )
         .unwrap()
         .check(
@@ -153,6 +163,8 @@ mod tests {
                     "ok",
                     filament_exact::FieldValue::Present(Value::Boolean(false)),
                 )],
+                &crate::test_support::context().0,
+                &crate::test_support::context().1,
             )
             .expect("the original type owner admits the Sample fixture");
         let objects = fsl_semantics::model::object_environment::ObjectEnvironment::default();
@@ -190,7 +202,7 @@ mod tests {
                 let evaluation = checked
                     .evaluate_holds_for_use(
                         &atom,
-                        over.clone(),
+                        crate::test_support::copy(&over),
                         &[],
                         &objects,
                         &mut ctx,
@@ -214,7 +226,7 @@ mod tests {
                 let stopped = checked
                     .evaluate_holds_for_use(
                         &atom,
-                        over.clone(),
+                        crate::test_support::copy(&over),
                         &[],
                         &objects,
                         &mut stopped_ctx,
@@ -256,7 +268,7 @@ mod tests {
             matches!(
                 checked.evaluate_holds_for_use(
                     &atom,
-                    over.clone(),
+                    crate::test_support::copy(&over),
                     &[],
                     &objects,
                     &mut ctx,
@@ -357,12 +369,16 @@ mod tests {
     fn source_and_admitted_runtime_catalogs_retain_original_preparation_owners() {
         use super::super::ModelSystem;
         use super::{ModelCheckInput, PackageModelInput};
+        let (bounds, storage) = crate::test_support::context();
         let (checked, packages) = owner_fixture("", "");
         let snapshots = owner_snapshots();
         let input = ModelCheckInput::source(&checked);
         assert!(input.normalized_models().is_none());
         assert!(input.source_read.is_none());
-        let source = ModelSystem::new(owner_request(input, &packages, &snapshots)).unwrap();
+        let source = crate::simulation::test_route::with_ctx(|ctx| {
+            ModelSystem::new(owner_request(input, &packages, &snapshots), ctx)
+        })
+        .unwrap();
         assert!(source.input().reference_source_owner().is_some());
         let mut joins = fsl_package::NativeJoinBudget::new(10_000_000, 10_000_000);
         let source_catalog = fsl_package::ReferenceCatalog::from_checked_model(
@@ -391,13 +407,22 @@ mod tests {
             fsl_package::identity_rows(&emission, read.admitted(), &mut joins).unwrap();
         let equality =
             fsl_package::equality_witness(&emission, read.admitted(), &mut joins).unwrap();
-        let identity_bytes = identities.to_bytes(read.admitted()).unwrap();
-        let equality_bytes = equality.to_bytes(read.admitted()).unwrap();
+        let identity_bytes = identities
+            .to_bytes(read.admitted(), &bounds, &storage)
+            .unwrap();
+        let equality_bytes = equality
+            .to_bytes(read.admitted(), &bounds, &storage)
+            .unwrap();
         let identities =
             fsl_package::ReadIdentityRows::read(&identity_bytes, read.admitted(), &mut joins)
                 .unwrap();
-        let equality =
-            fsl_package::ReadEqualityRows::read(&equality_bytes, read.admitted()).unwrap();
+        let equality = fsl_package::ReadEqualityRows::read(
+            &equality_bytes,
+            read.admitted(),
+            &bounds,
+            &storage,
+        )
+        .unwrap();
         let bare = fsl_package::BarePackage::new(read.admitted())
             .with_canonical_bytes(read.canonical_bytes())
             .with_supply(
@@ -412,6 +437,7 @@ mod tests {
             &bare,
             &packages,
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            &mut joins,
         )
         .unwrap();
         let input = prepared.input();
@@ -424,7 +450,10 @@ mod tests {
                 .shared_normalized_models()
                 .unwrap()
         ));
-        let admitted = ModelSystem::new(owner_request(input, &packages, &snapshots)).unwrap();
+        let admitted = crate::simulation::test_route::with_ctx(|ctx| {
+            ModelSystem::new(owner_request(input, &packages, &snapshots), ctx)
+        })
+        .unwrap();
         assert!(std::sync::Arc::ptr_eq(
             &owners,
             admitted.input().normalized_models().unwrap()
@@ -441,40 +470,26 @@ mod tests {
             read.admitted()
         ));
         let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
-        assert_eq!(
-            source
-                .state_key(
-                    &source
-                        .initial_states()
-                        .expect("the fixture native initial domain constructs")[0],
-                    identity
-                )
-                .unwrap(),
-            admitted
-                .state_key(
-                    &admitted
-                        .initial_states()
-                        .expect("the fixture native initial domain constructs")[0],
-                    identity
-                )
+        crate::simulation::test_route::with_ctx(|ctx| {
+            let source_initial = &source
+                .initial_states(ctx)
+                .expect("the fixture native initial domain constructs")[0];
+            let admitted_initial = &admitted
+                .initial_states(ctx)
+                .expect("the fixture native initial domain constructs")[0];
+            assert_eq!(
+                source.state_key(source_initial, identity, ctx).unwrap(),
+                admitted.state_key(admitted_initial, identity, ctx).unwrap()
+            );
+            assert!(source
+                .invariant_findings_at(source_initial, ctx)
                 .unwrap()
-        );
-        assert!(source
-            .invariant_findings_at(
-                &source
-                    .initial_states()
-                    .expect("the fixture native initial domain constructs")[0]
-            )
-            .unwrap()
-            .is_empty());
-        assert!(admitted
-            .invariant_findings_at(
-                &admitted
-                    .initial_states()
-                    .expect("the fixture native initial domain constructs")[0]
-            )
-            .unwrap()
-            .is_empty());
+                .is_empty());
+            assert!(admitted
+                .invariant_findings_at(admitted_initial, ctx)
+                .unwrap()
+                .is_empty());
+        });
         let mut mixed = prepared.input();
         mixed.types = source.input().types;
         assert!(mixed.package_owner().is_none());
@@ -503,11 +518,16 @@ mod tests {
         assert_eq!(graph.unavailable().len(), 1);
         let original_nodes = graph.graph().keys().to_vec();
         let snapshots = owner_snapshots();
-        let system = super::super::ModelSystem::new(owner_request(
-            super::ModelCheckInput::source(&checked),
-            &packages,
-            &snapshots,
-        ))
+        let system = crate::simulation::test_route::with_ctx(|ctx| {
+            super::super::ModelSystem::new(
+                owner_request(
+                    super::ModelCheckInput::source(&checked),
+                    &packages,
+                    &snapshots,
+                ),
+                ctx,
+            )
+        })
         .unwrap();
         let mut joins = fsl_package::NativeJoinBudget::new(10_000_000, 10_000_000);
         let catalog = fsl_package::ReferenceCatalog::from_checked_model(
@@ -518,14 +538,15 @@ mod tests {
         .unwrap();
         assert_runtime_catalog_owner(&system, &catalog);
         assert!(system.input().source_read.is_none());
-        assert!(system
-            .invariant_findings_at(
-                &system
-                    .initial_states()
-                    .expect("the fixture native initial domain constructs")[0]
-            )
-            .unwrap()
-            .is_empty());
+        assert!(crate::simulation::test_route::with_ctx(|ctx| {
+            let initial = &system
+                .initial_states(ctx)
+                .expect("the fixture native initial domain constructs")[0];
+            system
+                .invariant_findings_at(initial, ctx)
+                .unwrap()
+                .is_empty()
+        }));
         assert_eq!(graph.graph().keys(), original_nodes);
         assert_eq!(graph.unavailable().values().next().unwrap(), &refusal);
     }
@@ -542,14 +563,20 @@ mod tests {
             .prepare_normalized_models(
                 &packages,
                 fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+                &crate::test_support::context().0,
+                &crate::test_support::context().1,
             )
             .unwrap();
         let owners = input.normalized_models().unwrap().clone();
         let request = owner_request(input, &packages, &snapshots);
-        let cancel = filament_exact::Cancel::new();
-        let first =
-            ModelSystem::new_probability_worker(request.clone(), &cancel).unwrap();
-        let second = ModelSystem::new_probability_worker(request, &cancel).unwrap();
+        let first = crate::simulation::test_route::with_ctx(|ctx| {
+            ModelSystem::new_probability_worker(request.clone(), ctx)
+        })
+        .unwrap();
+        let second = crate::simulation::test_route::with_ctx(|ctx| {
+            ModelSystem::new_probability_worker(request, ctx)
+        })
+        .unwrap();
         assert!(std::sync::Arc::ptr_eq(
             &owners,
             first.input().normalized_models().unwrap()
@@ -558,14 +585,13 @@ mod tests {
             &owners,
             second.input().normalized_models().unwrap()
         ));
-        let observed = first
-            .observe(
-                first
-                    .initial_states()
-                    .expect("the fixture native initial domain constructs")[0]
-                    .state(),
-            )
-            .unwrap();
+        let observed = crate::simulation::test_route::with_ctx(|ctx| {
+            let initial = &first
+                .initial_states(ctx)
+                .expect("the fixture native initial domain constructs")[0];
+            first.observe(initial.state(), ctx)
+        })
+        .unwrap();
         assert!(std::ptr::eq(
             first.observation_environment(&observed).unwrap(),
             observed.environment()
@@ -586,6 +612,8 @@ mod tests {
             .prepare_normalized_models(
                 &packages,
                 fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+                &crate::test_support::context().0,
+                &crate::test_support::context().1,
             )
             .unwrap();
         let owners = input.normalized_models().unwrap();

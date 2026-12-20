@@ -729,7 +729,7 @@ mod tests {
     #[trace("TC-668")]
     #[test]
     fn the_first_refusal_in_breadth_first_order_is_the_result() {
-        let stop = ExpansionStop {
+        let stop = || ExpansionStop {
             allocation_requested: None,
             cause: EXHAUSTED,
             limit: Some(ExpansionLimit::MaxCandidates),
@@ -738,7 +738,7 @@ mod tests {
         let refusing = |state: &u64| match *state {
             4 => {
                 std::thread::sleep(Duration::from_millis(50));
-                Err(ReachRefusal::Expansion(stop))
+                Err(ReachRefusal::Expansion(stop()))
             }
             5 => Err(EncodingRefusal::NoEncoding("state 5".to_owned()).into()),
             9 => Err(EncodingRefusal::NoEncoding("state 9".to_owned()).into()),
@@ -748,7 +748,7 @@ mod tests {
             let refusal = search(initial(), refusing, workers(limit), 15)
                 .err()
                 .expect("the search refuses");
-            assert_eq!(refusal, ReachRefusal::Expansion(stop), "{limit} workers");
+            assert_eq!(refusal, ReachRefusal::Expansion(stop()), "{limit} workers");
         }
         let encoding = |state: &u64| match *state {
             5 => Err(EncodingRefusal::NoEncoding("state 5".to_owned()).into()),

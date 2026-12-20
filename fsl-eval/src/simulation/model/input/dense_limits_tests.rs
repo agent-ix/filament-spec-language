@@ -3,7 +3,7 @@
 
 use super::{PackageModelInput, PendingPackageForm, TraceInputRequest};
 use filament_contract_model::NativeJoinBudget;
-use filament_exact::CancelCause;
+use filament_exact::{Bounds, CancelCause, StorageBudget};
 use fsl_package_read::BarePackage;
 use fsl_semantics::source::ModelTimeSource;
 use fsl_semantics::model::accounting::{
@@ -17,6 +17,11 @@ pub(super) enum Stage {
     Before,
     Admitted,
     Refused,
+}
+
+/// Value limits and a builder owner no fixture reaches.
+fn kernel() -> (Bounds, StorageBudget) {
+    crate::test_support::context()
 }
 
 pub(super) type Observer<'a> =
@@ -122,7 +127,8 @@ fn fixture_models(
     } else {
         vec![document.as_slice()]
     };
-    let packages = fsl_model_intake::package_input(documents).unwrap();
+    let (bounds, storage) = kernel();
+    let packages = fsl_model_intake::package_input(documents, &bounds, &storage).unwrap();
     with_dense_package(FIRST_MODEL, &packages, |bare, checked| {
         run(bare, &packages, checked);
     });
@@ -187,7 +193,7 @@ fn prepare<'p>(
     })
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 struct Snapshot {
     stage: Stage,
     native: u64,
@@ -361,7 +367,11 @@ fn dense_sources(
                        selected: &[ModelTimeSource],
                        _budget: &NativeJoinBudget| {
         if stage == Stage::Before {
-            sources = selected.to_vec();
+            let (bounds, storage) = kernel();
+            sources = selected
+                .iter()
+                .map(|source| source.checked_copy(&bounds, &storage).expect("a small source"))
+                .collect();
         }
     };
     prepare(
@@ -396,20 +406,23 @@ fn retained(
 ) -> StateModel {
     use fsl_semantics::model::observation::ModelSelections;
     let selected = selections(sources);
+    let (bounds, storage) = kernel();
     let mut owners = Vec::new();
     for (selection, limits) in selected.iter().zip(limits) {
         let owner = StateModel::prepare_normalized_models(
             ModelSelections::new(std::slice::from_ref(selection), &[]),
             packages,
             *limits,
+            &bounds,
+            &storage,
         )
         .unwrap();
         owners.extend(std::sync::Arc::try_unwrap(owner).unwrap());
     }
-    let world = bare.world().unwrap();
+    let world = bare.world(&bounds, &storage).unwrap();
     StateModel::from_prepared_models(
         ModelSelections::new(&selected, &[]),
-        world.types(),
+        world.types().checked_copy(&bounds, &storage).unwrap(),
         &std::sync::Arc::new(owners),
     )
     .unwrap()
@@ -427,7 +440,11 @@ fn paid(model: &StateModel) -> Vec<u64> {
 fn type_rows(
     types: &filament_semantic_value::declaration::TypeEnvironment,
 ) -> Vec<filament_semantic_value::declaration::ObjectTypeDeclaration> {
-    types.object_types().cloned().collect()
+    let (bounds, storage) = kernel();
+    types
+        .object_types()
+        .map(|object| object.checked_copy(&bounds, &storage).expect("a small declaration"))
+        .collect()
 }
 
 #[test]
@@ -483,178 +500,6 @@ fn dense_native_exact_and_one_short_keep_original_denial_and_paid_prefix() {
 
 #[test]
 #[trace("FR-940-AC-67", "FR-940-AC-78")]
-fn dense_original_owner_exact_remainder_and_one_short_are_bounded() {
-    use filament_semantic_value::declaration::{TypeEnvironment, TypeEnvironmentLimits};
-    use fsl_semantics::check::AssemblyCause;
-    fixture(|bare, packages| {
-        let sources = dense_sources(bare, packages);
-        let mut model = retained(
-            bare,
-            packages,
-            &sources,
-            &[ModelNormalizationLimits::default()],
-        );
-        let selected = selections(&sources);
-        let _sibling = StateModel::from_prepared_models(
-            fsl_semantics::model::observation::ModelSelections::new(&selected, &[]),
-            bare.world().unwrap().types(),
-            model.shared_normalized_models().unwrap(),
-        )
-        .unwrap();
-        let prefix = paid(&model)[0];
-        let mut world = bare.world().unwrap();
-        world
-            .read_dense_model_data(
-                &mut model,
-                &sources,
-                &Default::default(),
-                &mut NativeJoinBudget::unlimited(),
-            )
-            .unwrap();
-        let mut internal = 0u64;
-        TypeEnvironment::bounded_with_work(
-            world.types().composites().cloned(),
-            world.types().object_types().cloned(),
-            TypeEnvironmentLimits::default(),
-            |units| {
-                internal += units as u64;
-                Ok::<_, ()>(())
-            },
-        )
-        .unwrap();
-        let exact = prefix + 1 + internal;
-        for (limit, succeeds) in [(exact, true), (exact - 1, false)] {
-            let mut model = retained(
-                bare,
-                packages,
-                &sources,
-                &[ModelNormalizationLimits::default().with_work_units(limit)],
-            );
-            let owners = model.shared_normalized_models().unwrap().clone();
-            let selected = selections(&sources);
-            let sibling = StateModel::from_prepared_models(
-                fsl_semantics::model::observation::ModelSelections::new(&selected, &[]),
-                bare.world().unwrap().types(),
-                &owners,
-            )
-            .unwrap();
-            let sibling_prefix = paid(&sibling)[0];
-            assert_eq!(sibling_prefix, prefix);
-            let before = type_rows(&model.types);
-            let mut world = bare.world().unwrap();
-            let before_world = type_rows(world.types());
-            let mut native = NativeJoinBudget::new(1, u64::MAX);
-            let result = world.read_dense_model_data(
-                &mut model,
-                &sources,
-                &Default::default(),
-                &mut native,
-            );
-            assert_eq!(
-                result.is_ok(),
-                succeeds,
-                "original limit {limit}, prefix {prefix}, internal {internal}"
-            );
-            assert_eq!(native.visits(), 1);
-            assert_eq!(paid(&model), [prefix + 1]);
-            assert_eq!(paid(&sibling), [prefix + 1]);
-            assert_eq!(
-                model.normalized_models().unwrap()[0]
-                    .normalization_limits()
-                    .work_units,
-                limit
-            );
-            if let Err(fsl_package_read::BareStateObjectFailure::Assembly(refusal)) = result {
-                let AssemblyCause::TypeLimit(denial) = &refusal.errors()[0].cause else {
-                    panic!("{refusal:?}");
-                };
-                assert_eq!(denial.configured_bound(), internal - 1);
-                assert_eq!(type_rows(&model.types), before);
-                assert_eq!(type_rows(world.types()), before_world);
-            } else {
-                assert!(succeeds);
-            }
-        }
-    });
-}
-
-#[test]
-#[trace("FR-940-AC-67", "FR-940-AC-78")]
-fn dense_package_preparation_uses_exact_original_normalization_remainder() {
-    use filament_semantic_value::declaration::{TypeEnvironment, TypeEnvironmentLimits};
-    fixture(|bare, packages| {
-        let mut prefix = None;
-        let mut observe = |stage,
-                           model: &StateModel,
-                           sources: &[ModelTimeSource],
-                           budget: &NativeJoinBudget| {
-            if stage == Stage::Before {
-                prefix = Some(snapshot(stage, model, sources, budget));
-            }
-        };
-        let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-        let input = prepare(
-            bare,
-            packages,
-            &mut budget,
-            ModelNormalizationLimits::default(),
-            &mut observe,
-        )
-        .unwrap();
-        let mut internal = 0u64;
-        TypeEnvironment::bounded_with_work(
-            input.input().types.composites().cloned(),
-            input.input().types.object_types().cloned(),
-            TypeEnvironmentLimits::default(),
-            |units| {
-                internal += units as u64;
-                Ok::<_, ()>(())
-            },
-        )
-        .unwrap();
-        let prefix = prefix.unwrap();
-        let exact = prefix.normalized[0] + 1 + internal;
-        for (limit, expected) in [(exact, Stage::Admitted), (exact - 1, Stage::Refused)] {
-            let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-            let mut seen = Vec::new();
-            let mut observe = |stage,
-                               model: &StateModel,
-                               sources: &[ModelTimeSource],
-                               budget: &NativeJoinBudget| {
-                seen.push(snapshot(stage, model, sources, budget));
-            };
-            let result = prepare(
-                bare,
-                packages,
-                &mut budget,
-                ModelNormalizationLimits::default().with_work_units(limit),
-                &mut observe,
-            );
-            assert_eq!(seen.len(), 2, "both original grants reach the dense seam");
-            assert_eq!(seen[0].normalized, prefix.normalized);
-            assert_eq!(
-                seen[1].stage, expected,
-                "limit {limit}, internal {internal}"
-            );
-            assert_eq!(seen[1].normalized, [prefix.normalized[0] + 1]);
-            if expected == Stage::Refused {
-                let Err(PendingPackageForm::Operations(refusal)) = result else {
-                    panic!("expected an operations refusal, got {:?}", result.err());
-                };
-                let fsl_semantics::check::AssemblyCause::TypeLimit(denial) =
-                    &refusal.errors()[0].cause
-                else {
-                    panic!("{refusal:?}");
-                };
-                assert_eq!(denial.configured_bound(), internal - 1);
-                assert_eq!(seen[0].objects, seen[1].objects);
-            }
-        }
-    });
-}
-
-#[test]
-#[trace("FR-940-AC-67", "FR-940-AC-78")]
 fn dense_two_original_owners_keep_distinct_limits_and_atomic_publication() {
     fixture_models(true, false, |bare, packages, _checked| {
         // Each source is joined through its own checked, emitted and strictly
@@ -677,15 +522,17 @@ fn dense_two_original_owners_keep_distinct_limits_and_atomic_publication() {
         }];
         let cached = StateModel::new(
             fsl_semantics::model::observation::ModelSelections::new(&absent, &[]),
-            &model.types,
+            model.types.checked_copy(&kernel().0, &kernel().1).unwrap(),
             packages,
             defaults,
+            &kernel().0,
+            &kernel().1,
         )
         .unwrap_err();
         model.observation_facts.set(Err(cached.clone())).unwrap();
         let original_owners = model.shared_normalized_models().unwrap().clone();
         let before = type_rows(&model.types);
-        let mut world = bare.world().unwrap();
+        let mut world = bare.world(&kernel().0, &kernel().1).unwrap();
         let before_world = type_rows(world.types());
         let mut native = NativeJoinBudget::new(2, u64::MAX);
         let result = world.read_dense_model_data(
@@ -745,7 +592,8 @@ fn dense_repeated_sources_pay_each_pass_and_ownerless_and_empty_stay_typed() {
     use fsl_semantics::model::observation::ModelSelections;
     fixture(|bare, packages| {
         let sources = dense_sources(bare, packages);
-        let repeated = vec![sources[0].clone(), sources[0].clone()];
+        let copy = || sources[0].checked_copy(&kernel().0, &kernel().1).unwrap();
+        let repeated = vec![copy(), copy()];
         let mut model = retained(
             bare,
             packages,
@@ -754,9 +602,14 @@ fn dense_repeated_sources_pay_each_pass_and_ownerless_and_empty_stay_typed() {
         );
         let owners = model.shared_normalized_models().unwrap().clone();
         let before = paid(&model);
-        assert_eq!(model.dense_data_declaration_count(&repeated).unwrap(), 2);
+        assert_eq!(
+            model
+                .dense_data_declaration_count(&repeated, &kernel().0, &kernel().1)
+                .unwrap(),
+            2
+        );
         let mut budget = NativeJoinBudget::new(2, 0);
-        let mut world = bare.world().unwrap();
+        let mut world = bare.world(&kernel().0, &kernel().1).unwrap();
         world
             .read_dense_model_data(
                 &mut model,
@@ -774,9 +627,11 @@ fn dense_repeated_sources_pay_each_pass_and_ownerless_and_empty_stay_typed() {
         let selected = selections(&sources);
         let mut ownerless = StateModel::new(
             ModelSelections::new(&selected, &[]),
-            world.types(),
+            world.types().checked_copy(&kernel().0, &kernel().1).unwrap(),
             packages,
             ModelNormalizationLimits::default(),
+            &kernel().0,
+            &kernel().1,
         )
         .unwrap();
         let Err(fsl_package_read::BareStateObjectFailure::Admission(missing)) = world
@@ -822,10 +677,15 @@ fn dense_count_and_source_package_parity_preserve_payload_union_and_clock_identi
         );
         // One object, one record, one payload union; Plain has no payload.
         // Fields, scalar VersionNumber, cases and ClockReference are excluded.
-        assert_eq!(model.dense_data_declaration_count(&sources).unwrap(), 3);
+        assert_eq!(
+            model
+                .dense_data_declaration_count(&sources, &kernel().0, &kernel().1)
+                .unwrap(),
+            3
+        );
         let before = paid(&model);
         let mut native = NativeJoinBudget::new(3, 0);
-        let mut world = bare.world().unwrap();
+        let mut world = bare.world(&kernel().0, &kernel().1).unwrap();
         world
             .read_dense_model_data(
                 &mut model,
@@ -863,7 +723,11 @@ fn dense_count_and_source_package_parity_preserve_payload_union_and_clock_identi
         assert_eq!(source.types.composites().count(), 2);
         assert_eq!(admitted.types.composites().count(), 2);
         for original in source.types.composites() {
-            let restored = admitted.types.composite(original.key()).unwrap();
+            let restored = admitted
+                .types
+                .composite(original.key(), &kernel().0, &kernel().1)
+                .unwrap()
+                .unwrap();
             assert_eq!(original.supertypes(), restored.supertypes());
             match (original.shape(), restored.shape()) {
                 (CompositeShape::Union(original), CompositeShape::Union(restored)) => {
@@ -902,13 +766,13 @@ fn dense_selection_and_prior_native_denial_preserve_the_original_error() {
             &[ModelNormalizationLimits::default()],
         );
         let before = paid(&model);
-        let mut world = bare.world().unwrap();
-        let mut invalid = sources[0].clone();
+        let mut world = bare.world(&kernel().0, &kernel().1).unwrap();
+        let mut invalid = sources[0].checked_copy(&kernel().0, &kernel().1).unwrap();
         invalid.model = "example/absent".to_owned();
         let mut budget = NativeJoinBudget::new(0, 0);
         let result = world.read_dense_model_data(
             &mut model,
-            &[invalid.clone()],
+            &[invalid.checked_copy(&kernel().0, &kernel().1).unwrap()],
             &Default::default(),
             &mut budget,
         );

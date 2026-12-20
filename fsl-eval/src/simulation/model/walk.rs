@@ -2567,8 +2567,8 @@ mod selected_cache_tests {
                 assert_eq!(successors[0].receiver, second.reference);
             }
         }
-        let first_metadata = walk.unselected(first, touch);
-        let second_metadata = walk.unselected(second, touch);
+        let first_metadata = walk.unselected(first, touch).expect("metadata");
+        let second_metadata = walk.unselected(second, touch).expect("metadata");
         assert!(
             std::rc::Rc::ptr_eq(&first_metadata, &second_metadata),
             "receivers reuse the same metadata allocation"

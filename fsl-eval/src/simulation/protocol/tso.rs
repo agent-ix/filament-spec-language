@@ -1318,7 +1318,10 @@ mod retained_component_tests {
             location: location.clone(),
             cell: cell.clone(),
             enc: untyped_value_enc(&value),
-            value: Some(value),
+            value: Some({
+                let (bounds, storage) = crate::test_support::context();
+                filament_exact::StorageBox::admitted(value, &bounds, &storage).expect("a small box")
+            }),
             location_enc: location_enc(&location, Some(&cell)),
             race: race.clone(),
         };

@@ -957,11 +957,11 @@ mod tests {
         let checked = crate::test_native_clock::checked();
         let package = fsl_package_base::CheckedPackage::link(checked.graph);
         let snapshots = crate::test_native_clock::snapshots();
-        let system = super::super::ModelSystem::new(crate::test_native_clock_model::request(
-            &package,
-            &checked.packages,
-            &snapshots,
-        ))
+        let route_bounds = crate::simulation::test_route::bounds();
+        let system = super::super::ModelSystem::new(
+            crate::test_native_clock_model::request(&package, &checked.packages, &snapshots),
+            &mut crate::simulation::test_route::root(&route_bounds),
+        )
         .expect("the original complete snapshot admits");
         let (bounds, storage) = crate::test_support::context();
         let expected = system
@@ -1067,7 +1067,13 @@ mod tests {
         let value_only = crate::test_support::map(
             MapType::new(ValueType::Boolean, ValueType::ClockReference, None)
                 .expect("booleans and clock references are map types"),
-            vec![(Value::Boolean(false), Value::ClockReference(value.clone()))],
+            vec![(
+                Value::Boolean(false),
+                Value::ClockReference({
+                    let (bounds, storage) = crate::test_support::context();
+                    crate::test_support::built(value.checked_copy(&bounds, &storage))
+                }),
+            )],
         )
         .expect("the map value matches its declared type");
         let mut references = Vec::new();
@@ -1099,7 +1105,10 @@ mod walk_tests {
         match value {
             Value::ClockReference(reference) => {
                 charge_seed(work, limit)?;
-                references.push(reference.clone());
+                references.push({
+                    let (bounds, storage) = crate::test_support::context();
+                    crate::test_support::built(reference.checked_copy(&bounds, &storage))
+                });
             }
             Value::Reference(reference) if is_clock_type(reference.object_type()) => {
                 charge_seed(work, limit)?;
@@ -1188,8 +1197,8 @@ mod walk_tests {
         on_small_stack(|| {
             let seed = crate::test_clock_reference::clock_reference_of("deep");
             for value in [
-                shapes::option_chain(100_000, seed.clone()),
-                shapes::sequence_chain(100_000, seed.clone()),
+                shapes::option_chain(100_000, crate::test_support::copy(&seed)),
+                shapes::sequence_chain(100_000, crate::test_support::copy(&seed)),
             ] {
                 let mut references = Vec::new();
                 let mut work = 0;

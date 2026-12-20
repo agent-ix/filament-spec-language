@@ -762,7 +762,7 @@ mod walk_tests {
             }
             Term::Equal(left, right) => {
                 let left = normal_recursive(n, left.take());
-                equality(n, left, normal_recursive(n, right.take()))
+                equality(n, left, normal_recursive(n, right.take())).expect("equates")
             }
             Term::Compare(op, left, right) => {
                 let left = normal_recursive(n, left.take());
@@ -775,15 +775,20 @@ mod walk_tests {
                     std::mem::take(terms)
                         .into_iter()
                         .map(|term| normal_recursive(n, term)),
-                ),
+                )
+                .expect("adds"),
             ),
             Term::Subtract(left, right) => {
                 let left = normal_recursive(n, left.take());
-                linear_form_recursive(n, difference(n, left, normal_recursive(n, right.take())))
+                linear_form_recursive(
+                    n,
+                    difference(n, left, normal_recursive(n, right.take())).expect("subtracts"),
+                )
             }
-            Term::Negate(inner) => {
-                linear_form_recursive(n, opposite(n, normal_recursive(n, inner.take())))
-            }
+            Term::Negate(inner) => linear_form_recursive(
+                n,
+                opposite(n, normal_recursive(n, inner.take())).expect("negates"),
+            ),
             Term::Scale(factor, inner) => {
                 let factor = n.copy(factor).expect("copies");
                 linear_form_recursive(

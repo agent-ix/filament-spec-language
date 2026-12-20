@@ -42,11 +42,11 @@ fn fixture_with_provenance(
     let mut budget = limits.native_join_budget();
     let identities = fsl_package::identity_rows(&emission, &original, &mut budget)
         .unwrap()
-        .to_bytes(&original)
+        .to_bytes(&original, &kernel().0, &kernel().1)
         .unwrap();
     let equality = fsl_package::equality_witness(&emission, &original, &mut budget)
         .unwrap()
-        .to_bytes(&original)
+        .to_bytes(&original, &kernel().0, &kernel().1)
         .unwrap();
     let mut wire: serde_json::Value = serde_json::from_slice(emission.package().bytes()).unwrap();
     if missing_effect {
@@ -59,7 +59,9 @@ fn fixture_with_provenance(
     if ambiguous_imported_source {
         let original_identities =
             fsl_package::ReadIdentityRows::read(&identities, &original, &mut budget).unwrap();
-        let roots = fsl_package_read::TimedModelNodes::from_admitted(&original).unwrap();
+        let roots =
+            fsl_package_read::TimedModelNodes::from_admitted(&original, &kernel().0, &kernel().1)
+                .unwrap();
         let source_owner = &original_identities.source_objects()[0].structural_node;
         let source = roots
             .iter()
@@ -89,7 +91,9 @@ fn fixture_with_provenance(
             .unwrap();
     let identities =
         fsl_package::ReadIdentityRows::read(&identities, &admitted, &mut budget).unwrap();
-    let equality = fsl_package::ReadEqualityRows::read(&equality, &admitted).unwrap();
+    let equality =
+        fsl_package::ReadEqualityRows::read(&equality, &admitted, &kernel().0, &kernel().1)
+            .unwrap();
     let bare = BarePackage::new(&admitted)
         .with_supply(
             fsl_package::BareSupply {
@@ -152,7 +156,12 @@ fn unavailable_timed_source_keeps_full_cache_and_distinct_available_model() {
         assert_eq!(owner.unavailable_sources.timed_model_nodes().len(), 2);
         assert_eq!(
             owner.unavailable_sources.timed_model_nodes(),
-            fsl_package_read::TimedModelNodes::from_admitted(bare.package()).unwrap()
+            fsl_package_read::TimedModelNodes::from_admitted(
+                bare.package(),
+                &kernel().0,
+                &kernel().1
+            )
+            .unwrap()
         );
         assert_eq!(owner.timed_models.len(), 1);
         assert_eq!(owner.timed_models[0].model(), "example/config-version");
@@ -420,7 +429,12 @@ fn retained_timed_projection_preserves_original_storage_and_cancellation() {
 fn unavailable_timed_source_does_not_suppress_unrelated_unsupported_root() {
     fixture_with_provenance(true, true, |bare, packages| {
         let source_owner = &bare.supply().unwrap().identities.source_objects()[0].structural_node;
-        let roots = fsl_package_read::TimedModelNodes::from_admitted(bare.package()).unwrap();
+        let roots = fsl_package_read::TimedModelNodes::from_admitted(
+            bare.package(),
+            &kernel().0,
+            &kernel().1,
+        )
+        .unwrap();
         let imported = roots
             .iter()
             .find(|root| &root.model != source_owner)
@@ -482,4 +496,12 @@ fn timed_native_failure_conversion_keeps_the_original_source_input_and_stopped_p
         };
         assert_eq!(retained.stop(), Some(&stop));
     }
+}
+
+/// Value limits and a builder owner no fixture reaches.
+fn kernel() -> (Bounds, StorageBudget) {
+    (
+        Bounds::new(crate::test_support::value_limits(), Cancel::new()),
+        StorageBudget::new(StorageClass::Builder, 1 << 30),
+    )
 }

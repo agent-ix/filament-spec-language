@@ -41,11 +41,11 @@ fn fixture(
     let mut witness_budget = limits.native_join_budget();
     let identities = fsl_package::identity_rows(&emission, &original, &mut witness_budget)
         .unwrap()
-        .to_bytes(&original)
+        .to_bytes(&original, &kernel().0, &kernel().1)
         .unwrap();
     let equality = fsl_package::equality_witness(&emission, &original, &mut witness_budget)
         .unwrap()
-        .to_bytes(&original)
+        .to_bytes(&original, &kernel().0, &kernel().1)
         .unwrap();
     let mut wire: serde_json::Value = serde_json::from_slice(emission.package().bytes()).unwrap();
     assert!(wire
@@ -57,7 +57,9 @@ fn fixture(
     let admitted = fsl_package::admit_checked_package(&bytes, &packages, limits).unwrap();
     let identities =
         fsl_package::ReadIdentityRows::read(&identities, &admitted, &mut witness_budget).unwrap();
-    let equality = fsl_package::ReadEqualityRows::read(&equality, &admitted).unwrap();
+    let equality =
+        fsl_package::ReadEqualityRows::read(&equality, &admitted, &kernel().0, &kernel().1)
+            .unwrap();
     let bare = BarePackage::new(&admitted)
         .with_supply(
             fsl_package::BareSupply {
@@ -236,4 +238,12 @@ fn task_availability_observes_the_caller_cancellation_through_the_owner() {
             }
         );
     });
+}
+
+/// Value limits and a builder owner no fixture reaches.
+fn kernel() -> (Bounds, StorageBudget) {
+    (
+        Bounds::new(crate::test_support::value_limits(), Cancel::new()),
+        StorageBudget::new(StorageClass::Builder, 1 << 30),
+    )
 }

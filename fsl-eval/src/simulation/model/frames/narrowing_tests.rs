@@ -32,35 +32,48 @@ const PACKAGE: &str = "test/rover";
 #[test]
 fn a_solved_size_integer_assignment_uses_its_domain_index() {
     let domain = Domain::SizeInteger { bits: 24 };
-    let equal = Value::Integer(Integer::from(1_234_567_i64));
     let targets = FieldTargets {
-        equations: vec![Some(equal.clone())],
+        equations: vec![Some(Value::Integer(Integer::from(1_234_567_i64)))],
         bounds: Vec::new(),
         outside_domain: false,
     };
-
-    let bounds = super::test_context::bounds();
-    let ctx = super::test_context::root(&bounds);
-    let Some(Allowed::Listed(positions)) =
-        Allowed::of(&domain, &targets, &ctx).expect("narrowing is within the limits")
-    else {
-        panic!("an equation selects listed domain positions")
-    };
-    let [position] = positions.as_slice() else {
-        panic!("one in-domain integer has one position: {positions:?}")
-    };
-    let Some(Value::Integer(actual)) = domain.nth(*position) else {
-        panic!("the selected position contains an integer")
-    };
-    assert_eq!(actual, Integer::from(1_234_567_i64));
-
     let outside = FieldTargets {
         equations: vec![Some(Value::Integer(Integer::from(1_i64 << 24)))],
         bounds: Vec::new(),
         outside_domain: false,
     };
+    // Narrowing runs inside an application's walk; any rover state gives one.
+    let world = World::new(&rover(
+        3,
+        &[("brake", brake(3))],
+        false,
+        fields(1, 3, false),
+    ));
+    let system = world.system();
+    let state = initial(&system);
+    let bounds = super::test_context::bounds();
+    let mut ctx = super::test_context::root(&bounds);
+    let (selected, excluded) = {
+        let walk = super::super::walk::walk_of(&system, &state, None, &mut ctx).expect("walks");
+        let scope = super::NarrowScope(&walk);
+        (
+            Allowed::of_selected(&domain, &targets, &scope)
+                .expect("narrowing is within the limits"),
+            Allowed::of_selected(&domain, &outside, &scope),
+        )
+    };
+    let Some(Allowed::Listed(positions)) = selected else {
+        panic!("an equation selects listed domain positions")
+    };
+    let [position] = positions.as_slice() else {
+        panic!("one in-domain integer has one position: {positions:?}")
+    };
+    let Ok(Some(Value::Integer(actual))) = domain.nth(*position, &ctx) else {
+        panic!("the selected position contains an integer")
+    };
+    assert_eq!(actual, Integer::from(1_234_567_i64));
     assert!(matches!(
-        Allowed::of(&domain, &outside, &ctx),
+        excluded,
         Ok(Some(Allowed::Listed(positions))) if positions.is_empty()
     ));
 }
@@ -142,18 +155,20 @@ fn fields(mode: u32, speed: u32, lidar: bool) -> serde_json::Value {
 /// The applications of `name` from the initial state, and the candidates it counted.
 fn apply(system: &ModelSystem<'_>, name: &str) -> (Applications, u64) {
     let state = initial(system);
-    let [row] = <[_; 1]>::try_from(rows_of(system, state.state()).expect("rows"))
-        .unwrap_or_else(|_| panic!("one rover"));
-    let operation = OperationRef {
-        declaring: row.type_id().clone(),
-        name,
-        receiver: row.type_id().clone(),
-    };
-    let mut budget = CandidateCount::new(u64::MAX);
-    let applications = system
-        .apply_operation_matching(&state, &operation, &|_| true, None, &mut budget)
-        .expect("applies");
-    (applications, budget.used())
+    crate::simulation::test_route::with_ctx(|ctx| {
+        let [row] = <[_; 1]>::try_from(rows_of(system, state.state(), ctx).expect("rows"))
+            .unwrap_or_else(|_| panic!("one rover"));
+        let operation = OperationRef {
+            declaring: row.type_id().clone(),
+            name,
+            receiver: row.type_id().clone(),
+        };
+        let mut budget = CandidateCount::new(u64::MAX);
+        let applications = system
+            .apply_operation_matching(&state, &operation, &|_| true, None, &mut budget, ctx)
+            .expect("applies");
+        (applications, budget.used())
+    })
 }
 
 /// The successors' transitions, arguments and post-states, and the
@@ -238,12 +253,15 @@ fn narrowing_keeps_the_exploration() {
     let narrowed = World::new(&rover(80, &posts, false, fields(0, 60, true)));
     let enumerated = World::new(&rover(80, &posts, true, fields(0, 60, true)));
     let explore = |world: &World| {
-        explore_model(
-            &world.system(),
-            10_000,
-            ExplorationLimits::default(),
-            || false,
-        )
+        crate::simulation::test_route::with_ctx(|ctx| {
+            explore_model(
+                &world.system(),
+                10_000,
+                ExplorationLimits::default(),
+                || false,
+                ctx,
+            )
+        })
         .expect("bounded")
     };
     let solved = explore(&narrowed);
@@ -377,13 +395,15 @@ fn keyed_applications(system: &ModelSystem<'_>, applications: &Applications) -> 
                 .reached_by()
                 .expect("a completed assignment records its step effect");
             (
-                system
-                    .state_key(
+                crate::simulation::test_route::with_ctx(|ctx| {
+                    system.state_key(
                         &applied.state,
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        ctx,
                     )
-                    .expect("a canonical key")
-                    .0,
+                })
+                .expect("a canonical key")
+                .0,
                 (applied.transition.clone(), Some(effect.clone())),
             )
         })
@@ -427,7 +447,9 @@ fn direct_swap_reads_both_pre_values_and_observes_the_candidate_budget_boundary(
     assert!(full.findings.is_empty());
     for (budget, completes) in [(1, false), (2, true)] {
         let system = solved.system_within(budget);
-        let expansion = system.successors(&initial(&system));
+        let expansion = crate::simulation::test_route::with_ctx(|ctx| {
+            system.successors(&initial(&system), ctx)
+        });
         if completes {
             assert_eq!(
                 expansion.expect("the exact charge fits").successors.len(),
@@ -489,16 +511,14 @@ fn assert_partial_assignment(solved: World, general: World) {
     assert!(full.findings.is_empty());
     let system = general.system_within(300);
     assert_eq!(
-        system
-            .successors(&initial(&system))
+        crate::simulation::test_route::with_ctx(|ctx| system.successors(&initial(&system), ctx))
             .expect_err("the enumerated form cannot fit300")
             .limit,
         Some(ExpansionLimit::MaxCandidates)
     );
     let system = solved.system_within(300);
     assert_eq!(
-        system
-            .successors(&initial(&system))
+        crate::simulation::test_route::with_ctx(|ctx| system.successors(&initial(&system), ctx))
             .expect("the solved form fits300")
             .successors
             .len(),
@@ -517,12 +537,15 @@ fn guarded_assignment_and_reference_preserve_full_canonical_exploration() {
 
 fn assert_increment_exploration(solved: World, general: World) {
     let explore = |world: &World| {
-        explore_model(
-            &world.system(),
-            10_000,
-            ExplorationLimits::default(),
-            || false,
-        )
+        crate::simulation::test_route::with_ctx(|ctx| {
+            explore_model(
+                &world.system(),
+                10_000,
+                ExplorationLimits::default(),
+                || false,
+                ctx,
+            )
+        })
         .expect("the finite Cell family admits")
     };
     let fast = explore(&solved);
@@ -590,8 +613,7 @@ fn an_undefined_leading_conjunct_narrows_nothing() {
     let expand = |world: &World, max: u64| {
         let system = world.system_within(max);
         let state = initial(&system);
-        system
-            .successors(&state)
+        crate::simulation::test_route::with_ctx(|ctx| system.successors(&state, ctx))
             .map(|expansion| format!("{expansion:?}"))
     };
     let complete = expand(&narrowed, 404).expect("the expansion fits 404 candidates");

@@ -7,6 +7,11 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use ix_trace_rs::trace;
 
+/// Value limits and a builder owner no fixture reaches.
+fn kernel() -> (filament_exact::Bounds, filament_exact::StorageBudget) {
+    crate::test_support::context()
+}
+
 #[trace("FR-752-AC-26")]
 #[test]
 fn authenticated_late_callable_preparation_never_rebuilds_an_ordinary_graph() {
@@ -18,10 +23,10 @@ fn authenticated_late_callable_preparation_never_rebuilds_an_ordinary_graph() {
     }
     declarations.push_str("function Target using v(x: Int[0,2]): Boolean pure { x >= 0 }\n");
     let complete = with_callable_source(u64::MAX, &declarations, |input, request, budget| {
-        let selected = select(&input, &request).unwrap();
+        let selected = select(&input, &request, &kernel().0, &kernel().1).unwrap();
         fsl_package_read::internal::read::reset_wire_graph_build_count();
         input
-            .prepare_selected_model_based_target(&request, &selected)
+            .prepare_selected_model_based_target(&request, &selected, &kernel().0, &kernel().1)
             .unwrap();
         assert_eq!(
             fsl_package_read::internal::read::wire_graph_build_count(),
@@ -36,11 +41,11 @@ fn authenticated_late_callable_preparation_never_rebuilds_an_ordinary_graph() {
         paid
     });
     with_callable_source(complete - 1, &declarations, |input, request, budget| {
-        let selected = select(&input, &request).unwrap();
+        let selected = select(&input, &request, &kernel().0, &kernel().1).unwrap();
         fsl_package_read::internal::read::reset_wire_graph_build_count();
         native_denial(
             input
-                .prepare_selected_model_based_target(&request, &selected)
+                .prepare_selected_model_based_target(&request, &selected, &kernel().0, &kernel().1)
                 .unwrap_err(),
         );
         assert_eq!(
@@ -75,6 +80,8 @@ fn imported_late_callable() -> (fsl_package_base::CheckedPackage, NodeKey) {
             fsl_forms::build_unit(&parsed).unwrap(),
             Vec::new(),
             imports,
+            &kernel().0,
+            &kernel().1,
         )
         .unwrap()
         .check(
@@ -103,7 +110,7 @@ fn imported_late_callable() -> (fsl_package_base::CheckedPackage, NodeKey) {
     let dependency = std::sync::Arc::new(fsl_package_base::CheckedPackage::link(graph));
     let imported = fsl_semantics::check::AdmittedImport {
         identity: library.clone(),
-        view: ImportView::of(&view).unwrap(),
+        view: ImportView::of(&view, &kernel().0, &kernel().1).unwrap(),
         graph: dependency.shared_graph(),
     };
     let root = checked("fixture", "import \"lib\" as l;\nfunction Wrapper using v(x: Int[0,2]): Boolean pure { l::Target(x) }\n", vec![imported]);
@@ -128,7 +135,7 @@ fn imported_late_callable_reuses_authenticated_owner_after_validation() {
         &package,
         identity.clone(),
         |input, request, budget| {
-            let selected = select(&input, &request).unwrap();
+            let selected = select(&input, &request, &kernel().0, &kernel().1).unwrap();
             assert!(matches!(&selected, Selection::Value { owner, .. } if *owner > 0));
             let Selection::Value {
                 owner, function, ..
@@ -154,7 +161,7 @@ fn imported_late_callable_reuses_authenticated_owner_after_validation() {
             );
             fsl_package_read::internal::read::reset_wire_graph_build_count();
             input
-                .prepare_selected_model_based_target(&request, &selected)
+                .prepare_selected_model_based_target(&request, &selected, &kernel().0, &kernel().1)
                 .unwrap();
             assert_eq!(
                 fsl_package_read::internal::read::wire_graph_build_count(),
@@ -173,11 +180,16 @@ fn imported_late_callable_reuses_authenticated_owner_after_validation() {
         &package,
         identity.clone(),
         |input, request, budget| {
-            let selected = select(&input, &request).unwrap();
+            let selected = select(&input, &request, &kernel().0, &kernel().1).unwrap();
             fsl_package_read::internal::read::reset_wire_graph_build_count();
             native_denial(
                 input
-                    .prepare_selected_model_based_target(&request, &selected)
+                    .prepare_selected_model_based_target(
+                        &request,
+                        &selected,
+                        &kernel().0,
+                        &kernel().1,
+                    )
                     .unwrap_err(),
             );
             assert_eq!(
@@ -194,7 +206,7 @@ fn imported_late_callable_reuses_authenticated_owner_after_validation() {
         },
     );
     with_package_callable(u64::MAX, &package, identity, |input, request, budget| {
-        let selected = select(&input, &request).unwrap();
+        let selected = select(&input, &request, &kernel().0, &kernel().1).unwrap();
         let paid = budget.lock().unwrap().visits();
         fsl_package_read::internal::read::reset_wire_graph_build_count();
         budget
@@ -204,7 +216,7 @@ fn imported_late_callable_reuses_authenticated_owner_after_validation() {
             .cancel()
             .cancel(filament_exact::CancelCause::Deadline);
         let ModelBasedTestError::PackageValueInput { failure, .. } = input
-            .prepare_selected_model_based_target(&request, &selected)
+            .prepare_selected_model_based_target(&request, &selected, &kernel().0, &kernel().1)
             .unwrap_err()
         else {
             panic!("the late original cancellation retains its preparation owner");
@@ -274,6 +286,8 @@ fn with_callable_source<T>(
         fsl_forms::build_unit(&parsed).unwrap(),
         Vec::new(),
         Vec::new(),
+        &kernel().0,
+        &kernel().1,
     )
     .unwrap();
     let package = fsl_package_base::CheckedPackage::link(
@@ -304,7 +318,9 @@ fn with_package_callable<T>(
 ) -> T {
     let emit = fsl_package_base::EmitLimits::fixture();
     let emission = fsl_package::emit(&package, &fsl_package::EmitRequest::original(emit)).unwrap();
-    let domains = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let domains =
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), &kernel().0, &kernel().1)
+            .unwrap();
     let read = fsl_package::read_evaluation_emission(
         &package,
         &emission,
@@ -363,13 +379,13 @@ fn stopped_literal_helper_preparation_publishes_no_private_authorization() {
         "function Piece using v(x: Int[0,1]): JsonObject pure { if x = 0 then JsonObject(\"1.5\") else JsonObject(\"1e+30\") }\nfunction Consume using v(t: JsonObject, x: Int[0,1]): Boolean pure { x = 0 }\nfunction Target using v(x: Int[0,1]): Boolean pure { Consume(Piece(x), x) }\n",
     ] {
         let complete = with_callable_source(u64::MAX, declarations, |input, request, budget| {
-            input.prepare_model_based_target(&request).unwrap();
+            input.prepare_model_based_target(&request, &kernel().0, &kernel().1).unwrap();
             assert_eq!(input.model_test_preparation.lock().unwrap().entries.len(), 1);
             let paid = budget.lock().unwrap().visits();
             paid
         });
         with_callable_source(complete - 1, declarations, |input, request, budget| {
-            native_denial(input.prepare_model_based_target(&request).unwrap_err());
+            native_denial(input.prepare_model_based_target(&request, &kernel().0, &kernel().1).unwrap_err());
             assert!(
                 input.model_test_preparation.lock().unwrap().entries.is_empty(),
                 "an actual failed literal preparation must not publish its tuple"
@@ -396,7 +412,9 @@ fn native_denial(error: ModelBasedTestError) {
 #[test]
 fn stopped_preparation_and_consuming_lookup_leave_no_private_authorization() {
     let complete = with_callable(u64::MAX, |input, request, budget| {
-        input.prepare_model_based_target(&request).unwrap();
+        input
+            .prepare_model_based_target(&request, &kernel().0, &kernel().1)
+            .unwrap();
         assert_eq!(
             input.model_test_preparation.lock().unwrap().entries.len(),
             1
@@ -405,7 +423,11 @@ fn stopped_preparation_and_consuming_lookup_leave_no_private_authorization() {
         paid
     });
     with_callable(complete - 1, |input, request, _| {
-        native_denial(input.prepare_model_based_target(&request).unwrap_err());
+        native_denial(
+            input
+                .prepare_model_based_target(&request, &kernel().0, &kernel().1)
+                .unwrap_err(),
+        );
         assert!(
             input
                 .model_test_preparation
@@ -418,16 +440,20 @@ fn stopped_preparation_and_consuming_lookup_leave_no_private_authorization() {
     });
     for consume in [false, true] {
         with_callable(complete, |input, request, budget| {
-            input.prepare_model_based_target(&request).unwrap();
+            input
+                .prepare_model_based_target(&request, &kernel().0, &kernel().1)
+                .unwrap();
             assert_eq!(budget.lock().unwrap().visits(), complete);
-            let selected = select(&input, &request).unwrap();
+            let selected = select(&input, &request, &kernel().0, &kernel().1).unwrap();
             let error = if consume {
                 input
-                    .prepared_model_based_target(&request, &selected)
+                    .prepared_model_based_target(&request, &selected, &kernel().0, &kernel().1)
                     .err()
                     .unwrap()
             } else {
-                input.prepare_model_based_target(&request).unwrap_err()
+                input
+                    .prepare_model_based_target(&request, &kernel().0, &kernel().1)
+                    .unwrap_err()
             };
             native_denial(error);
             assert!(

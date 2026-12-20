@@ -921,11 +921,14 @@ mod tests {
         assert_eq!(integer_index, Integer::from(116_u64));
         assert_eq!(integer_draws, 1);
 
-        let text_count = numbers.parse_integer("1236687452161").expect("exact count");
+        let text_count =
+            Integer::parse_canonical("1236687452161", numbers.bounds(), numbers.storage())
+                .expect("exact count");
         let (text_index, text_draws) = pick(10, &text_count);
         assert_eq!(
             text_index,
-            numbers.parse_integer("968414557300").expect("exact index")
+            Integer::parse_canonical("968414557300", numbers.bounds(), numbers.storage())
+                .expect("exact index")
         );
         assert_eq!(text_draws, 1);
 

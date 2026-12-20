@@ -201,7 +201,10 @@ mod identity_tests {
                 source.as_bytes(),
                 |source, package| {
                     for system in [source, package] {
-                        let states = system.initial_states().unwrap();
+                        let route_bounds = crate::simulation::test_route::bounds();
+                        let states = system
+                            .initial_states(&crate::simulation::test_route::root(&route_bounds))
+                            .unwrap();
                         let result = super::super::key_purpose_tests::with_context(|ctx| {
                             system.constraint_value(&states[0], "Restrict", ctx)
                         });
@@ -233,11 +236,19 @@ mod identity_tests {
                     for row in &mut system.clauses.invariants {
                         row.name = "Alias".to_owned();
                     }
-                    let state = system.initial_states().unwrap().first().unwrap();
+                    let route_bounds = crate::simulation::test_route::bounds();
+                    let initial_ctx = crate::simulation::test_route::root(&route_bounds);
+                    let state = system.initial_states(&initial_ctx).unwrap().first().unwrap();
                     assert!(matches!(super::super::key_purpose_tests::with_context(|ctx| system.constraint_value(state, "Alias", ctx)), Ok(ConstraintValue::Holds)));
                     assert!(matches!(super::super::key_purpose_tests::with_context(|ctx| system.constraint_value_at(state, &allow, ctx)), Ok(ConstraintValue::Holds)));
                     assert!(matches!(super::super::key_purpose_tests::with_context(|ctx| system.constraint_value_at(state, &deny, ctx)), Ok(ConstraintValue::Boundary)));
-                    let foreign = filament_exact::NodeKey::new("foreign", vec![filament_exact::PathSegment::Text("Allow".to_owned())], 0).unwrap();
+                    let foreign = crate::test_support::built(filament_exact::NodeKey::construct(
+                        "foreign".to_owned(),
+                        vec![filament_exact::PathSegment::Text("Allow".to_owned())],
+                        0,
+                        &route_bounds,
+                        &crate::test_support::context().1,
+                    ));
                     assert!(super::super::key_purpose_tests::with_context(|ctx| system.constraint_value_at(state, &foreign, ctx)).is_err());
                 }
             },

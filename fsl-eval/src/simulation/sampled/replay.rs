@@ -650,11 +650,16 @@ mod tests {
     }
 
     fn product(steps: &[SampledStep]) -> Rational {
-        steps
-            .iter()
-            .fold(Rational::from_integer(Integer::one()), |product, step| {
-                product.mul(&step.probability)
-            })
+        crate::simulation::test_route::with_ctx(|ctx| {
+            let numbers = crate::temporal::Numbers::of(ctx);
+            let one = numbers.one().expect("one fits the test limits");
+            steps
+                .iter()
+                .try_fold(one, |product, step| {
+                    numbers.mul(&product, &step.probability)
+                })
+                .expect("the path product fits the test limits")
+        })
     }
 
     /// `Service` under `Steady` from its initial state, seed 7, trace 12, 11
@@ -770,7 +775,11 @@ mod tests {
             "{replayed:?}"
         );
 
-        let doubled = path.add(&path);
+        let (bounds, storage) = crate::test_support::context();
+        let doubled = crate::simulation::test_route::with_ctx(|ctx| {
+            crate::temporal::Numbers::of(ctx).add(&path, &path)
+        })
+        .expect("the doubled path fits the test limits");
         let Ok(SampledReplay::Disagrees(disagreement)) =
             replay(&world, 7, &behaviour.steps, &doubled)
         else {
@@ -778,7 +787,10 @@ mod tests {
         };
         assert_eq!(
             disagreement,
-            SampledDisagreement::PathProbability { recomputed: path }
+            SampledDisagreement::PathProbability {
+                recomputed: filament_exact::StorageBox::admitted(path, &bounds, &storage)
+                    .expect("a small box")
+            }
         );
     }
 
