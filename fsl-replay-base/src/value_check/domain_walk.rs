@@ -184,33 +184,33 @@ impl ParameterDomain {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::{IntegerInterval, NodeKey, PathSegment, Value};
+    use filament_exact::{IntegerInterval, PathSegment, Value};
     use ix_trace_rs::trace;
 
-    #[derive(Clone, Debug)]
+    #[derive(Debug)]
     #[expect(
         dead_code,
-        reason = "prior-derived oracle payloads are observed through Clone and Debug"
+        reason = "prior-derived oracle payloads are observed through Debug"
     )]
-    enum Derived {
+    enum Derived<'a> {
         Boolean,
-        Integers(Option<IntegerInterval>),
-        Values(Vec<Value>),
-        Union(Vec<(UnionMember, Vec<Self>)>),
+        Integers(&'a Option<IntegerInterval>),
+        Values(&'a Vec<Value>),
+        Union(Vec<(&'a UnionMember, Vec<Self>)>),
         Unbounded,
         Unsupported(super::super::UnsupportedDomain),
     }
 
-    fn mirrored(value: &ParameterDomain) -> Derived {
+    fn mirrored(value: &ParameterDomain) -> Derived<'_> {
         match value {
             ParameterDomain::Boolean => Derived::Boolean,
-            ParameterDomain::Integers(interval) => Derived::Integers(interval.clone()),
-            ParameterDomain::Values(values) => Derived::Values(values.clone()),
+            ParameterDomain::Integers(interval) => Derived::Integers(interval),
+            ParameterDomain::Values(values) => Derived::Values(values),
             ParameterDomain::Union(cases) => Derived::Union(
                 cases
                     .iter()
                     .map(|(member, children)| {
-                        (member.clone(), children.iter().map(mirrored).collect())
+                        (member, children.iter().map(mirrored).collect())
                     })
                     .collect(),
             ),
@@ -220,10 +220,15 @@ mod tests {
     }
 
     fn member() -> UnionMember {
-        UnionMember::from_admitted(
-            NodeKey::new("test/domain", vec![PathSegment::Text("choice".into())], 0)
-                .expect("valid declaration identity"),
-            "case",
+        UnionMember::construct(
+            crate::test_support::fixture_key(
+                "test/domain",
+                vec![PathSegment::Text("choice".into())],
+                0,
+            ),
+            "case".to_owned(),
+            crate::test_support::fixture_bounds(),
+            crate::test_support::fixture_storage(),
         )
         .expect("nonempty case name")
     }
@@ -238,8 +243,13 @@ mod tests {
                     ParameterDomain::Boolean,
                     ParameterDomain::Integers(None),
                     ParameterDomain::Integers(Some(
-                        IntegerInterval::new(0_i64.into(), 15_i64.into())
-                            .expect("nonempty interval"),
+                        IntegerInterval::construct(
+                            0_i64.into(),
+                            15_i64.into(),
+                            crate::test_support::fixture_bounds(),
+                            crate::test_support::fixture_storage(),
+                        )
+                        .expect("nonempty interval"),
                     )),
                     ParameterDomain::Values(vec![
                         Value::Boolean(true),
@@ -255,8 +265,14 @@ mod tests {
                     vec![ParameterDomain::Boolean, domain],
                 )]);
             }
-            let expected = mirrored(&domain).clone();
-            for actual in [&domain, &domain.clone()] {
+            let copy = domain
+                .checked_copy(
+                    crate::test_support::fixture_bounds(),
+                    crate::test_support::fixture_storage(),
+                )
+                .expect("the fixture domain copies");
+            let expected = mirrored(&domain);
+            for actual in [&domain, &copy] {
                 assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
                 assert_eq!(format!("{actual:#?}"), format!("{expected:#?}"));
                 assert_eq!(format!("{actual:x?}"), format!("{expected:x?}"));
@@ -299,7 +315,12 @@ mod tests {
                 for _ in 0..100_000 {
                     domain = ParameterDomain::Union(vec![(member.clone(), vec![domain])]);
                 }
-                let mut copied = domain.clone();
+                let mut copied = domain
+                    .checked_copy(
+                        crate::test_support::fixture_bounds(),
+                        crate::test_support::fixture_storage(),
+                    )
+                    .expect("the deep domain copies");
                 assert_eq!(leaf(&domain).0, 100_000);
                 assert_eq!(leaf(&copied).0, 100_000);
                 let mut last = &mut copied;

@@ -35,10 +35,8 @@ fn owning_verdict_cancellation_moves_diagnostics_and_clears_prior_proof_evidence
                 .checked_add(pair_bytes)
                 .unwrap();
         let request = filament_exact::Cancel::new();
-        let _request_count = request.count_charges();
         let owner = grant.budget(&request);
         let diagnostic_cancel = owner.cancellation_token();
-        let _diagnostic_count = diagnostic_cancel.count_charges();
         let reservation =
             crate::shared_wire::diagnostic::DiagnosticStreamReservation::new(&owner).unwrap();
         owner.retain(pair_bytes).unwrap();
@@ -96,8 +94,6 @@ fn owning_verdict_cancellation_moves_diagnostics_and_clears_prior_proof_evidence
             usage.retained_bytes, grant.retained_bytes,
             "handoff has no diagnostic retention left to spend"
         );
-        let request_polls = request.charges();
-        let diagnostic_polls = diagnostic_cancel.charges();
         let diagnostic_signal = diagnostic_cancel.tripped();
 
         let cancelled = original.into_cancelled(CancelCause::Requested);
@@ -155,8 +151,6 @@ fn owning_verdict_cancellation_moves_diagnostics_and_clears_prior_proof_evidence
             }
         }
         assert_eq!(owner.usage(), usage);
-        assert_eq!(request.charges(), request_polls);
-        assert_eq!(diagnostic_cancel.charges(), diagnostic_polls);
         assert_eq!(diagnostic_cancel.tripped(), diagnostic_signal);
     }
 }

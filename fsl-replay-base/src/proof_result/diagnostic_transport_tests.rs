@@ -223,6 +223,7 @@ pub fn grant() -> DiagnosticGrant {
 }
 
 #[implements("FR-289-AC-3")]
+/// A terminal record stopped by `stop`, under the fixture grant.
 pub fn with_stop(stop: DiagnosticStop) -> TerminalRecord {
     let grant = grant();
     let owner = grant.budget(&filament_exact::Cancel::new());
@@ -507,7 +508,7 @@ fn deep_original_kernel_keys_use_admitted_borrowed_measurement_at_exact_input_bo
         "model",
         vec![filament_exact::PathSegment::Text("leaf".into())],
         0,
-    .unwrap();
+    );
     for _ in 0..512 {
         key = crate::test_support::fixture_key("model", vec![filament_exact::PathSegment::Node(key)], 0);
     }
@@ -603,6 +604,7 @@ fn contextual_reader_uses_actual_settlement_order_and_never_sums_usage_snapshots
     );
 }
 
+#[cfg(test)]
 fn universe(key: filament_exact::NodeKey) -> filament_exact::UniverseId {
     filament_exact::UniverseId::construct(
         key,
