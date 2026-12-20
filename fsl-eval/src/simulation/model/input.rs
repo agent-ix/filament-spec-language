@@ -559,18 +559,23 @@ impl<'a> ModelCheckInput<'a> {
     /// workers. A source input needs no prebuilt owner or strict emission.
     ///
     /// # Errors
-    /// Preserves the ordinary normalization and original owner refusal.
+    /// Preserves the ordinary normalization and original owner refusal, and
+    /// the kernel stop of the preparation under `bounds` and `storage`.
     #[implements("FR-940-AC-61")]
     pub fn prepare_normalized_models(
         &mut self,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<(), fsl_semantics::model::observation::AdmissionFailure> {
         if self.normalized_models.is_none() {
             self.normalized_models = Some(StateModel::prepare_normalized_models(
                 self.model_inputs(),
                 packages,
                 limits,
+                bounds,
+                storage,
             )?);
         }
         Ok(())
