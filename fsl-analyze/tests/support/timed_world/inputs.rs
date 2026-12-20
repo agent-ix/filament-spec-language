@@ -371,7 +371,9 @@ pub(crate) fn try_refusals(
     profiles: &str,
     body: &str,
 ) -> Result<(), Vec<fsl_semantics::check::SemanticCheckRefusal>> {
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let packages = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        fsl_model_intake::package_input([document], ctx.bounds(), ctx.builder()).unwrap()
+    });
     let unit = unit_text(PACKAGE, profiles, body);
     unit_declarations(&packages, &unit, true, "fr-239", "package")
         .check(
@@ -638,7 +640,10 @@ fn world_built_in_with_protocol_selection_and_source(
     source_identity: &str,
     checked_package: &str,
 ) -> World {
-    let packages = fsl_model_intake::package_input(documents.iter().copied()).unwrap();
+    let packages = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        fsl_model_intake::package_input(documents.iter().copied(), ctx.bounds(), ctx.builder())
+            .unwrap()
+    });
     let unit = unit_text(package, profiles, body);
     let declarations = unit_declarations(
         &packages,
@@ -681,7 +686,9 @@ fn world_built_in_with_protocol_selection_and_source(
     };
     let initial = vec![documents.write("s0", package, vec![population])];
     World {
-        package: prepared.link().expect("the original prepared source owner"),
+        package: std::sync::Arc::new(
+            prepared.link().expect("the original prepared source owner"),
+        ),
         documents,
         initial,
         extra: TimedExtra {
@@ -739,27 +746,42 @@ impl World {
 
     /// The reference of the object `key` of the world's `Call` type.
     pub(crate) fn reference(&self, key: &str) -> filament_exact::ObjectReference {
-        let (effective, universe) = fsl_semantics::model::observation::declared_type_universe_for(
-            self.package.checked().model_selections(),
-            &self.documents.packages,
-            ModelNormalizationLimits::default(),
-            &DeclarationKey {
-                package: self.extra.identity.clone(),
-                node: format!("ix://{}/Call", self.extra.identity),
-            },
-        )
-        .expect("the universe derives")
-        .expect("Call is declared");
-        filament_exact::ObjectReference::new(
-            universe,
-            effective,
-            filament_exact::ObjectId::new(key).expect("an id"),
-        )
+        fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            let (effective, universe) =
+                fsl_semantics::model::observation::declared_type_universe_for(
+                    self.package.checked().model_selections(),
+                    &self.documents.packages,
+                    ModelNormalizationLimits::default(),
+                    &DeclarationKey {
+                        package: self.extra.identity.clone(),
+                        node: format!("ix://{}/Call", self.extra.identity),
+                    },
+                    ctx.bounds(),
+                    ctx.builder(),
+                )
+                .expect("the universe derives")
+                .expect("Call is declared");
+            filament_exact::ObjectReference::construct(
+                universe,
+                effective,
+                filament_exact::ObjectId::construct(
+                    key.to_owned(),
+                    ctx.bounds(),
+                    ctx.builder(),
+                )
+                .expect("an id"),
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .expect("the reference fits")
+        })
     }
 
     /// The model system over the world's universe.
     pub(crate) fn system(&self) -> ModelSystem<'_> {
-        ModelSystem::new(self.request()).expect("the system admits")
+        fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            ModelSystem::new(self.request(), ctx).expect("the system admits")
+        })
     }
 
     /// FR-120's request of [`Self::system`].
@@ -859,7 +881,14 @@ fn refining_from_units(
     abstract_inflight: bool,
     secondary_source: bool,
 ) -> Result<Refining, Vec<(String, String, String)>> {
-    let packages = fsl_model_intake::package_input([abstract_document, concrete_document]).unwrap();
+    let packages = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        fsl_model_intake::package_input(
+            [abstract_document, concrete_document],
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .unwrap()
+    });
     let abstract_package = serde_json::from_slice::<Json>(abstract_document).expect("JSON")
         ["package"]["identity"]
         .as_str()
@@ -911,34 +940,42 @@ fn refining_from_units(
             .iter()
             .map(|(_, unit)| unit.selections().models.as_slice())
             .collect::<Vec<_>>();
-        let models = fsl_semantics::model::intake::admit_units_with_cancel(
-            &selections,
-            &packages,
-            ModelNormalizationLimits::default(),
-            &filament_exact::Cancel::new(),
-        )
-        .expect("both units select admitted models")
-        .with_parsed_operation_clauses(|text| {
-            fsl_forms::parse_clause_form(
-                &context,
-                text,
-                fsl_cst::SyntaxLimits::default(),
-                &filament_exact::Cancel::new(),
+        let models = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            fsl_semantics::model::intake::admit_units(
+                &selections,
+                &packages,
+                ModelNormalizationLimits::default(),
+                ctx.bounds(),
+                ctx.builder(),
             )
-        })
-        .expect("the model operations parse");
-        let declarations = fsl_semantics::check::PackageDeclarations::assemble_units(
-            "package".to_owned(),
-            units
-                .into_iter()
-                .map(|(parsed, unit)| (parsed.source().reference().clone(), unit))
-                .collect(),
-            models,
-            Vec::new(),
-            fsl_semantics::check::AssemblyLimits::default(),
-            &filament_exact::Cancel::new(),
-        )
-        .expect("the source units assemble");
+            .expect("both units select admitted models")
+            .with_parsed_operation_clauses(|text| {
+                fsl_forms::parse_clause_form(
+                    &context,
+                    text,
+                    fsl_cst::SyntaxLimits::default(),
+                    &filament_exact::Cancel::new(),
+                )
+            })
+            .expect("the model operations parse")
+        });
+        drop(selections);
+        let unit_inputs = units
+            .into_iter()
+            .map(|(parsed, unit)| (parsed.source().reference().clone(), unit))
+            .collect();
+        let declarations = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            fsl_semantics::check::PackageDeclarations::assemble_units(
+                "package".to_owned(),
+                unit_inputs,
+                models,
+                Vec::new(),
+                fsl_semantics::check::AssemblyLimits::default(),
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .expect("the source units assemble")
+        });
         declarations
     } else {
         shared_world::declarations(

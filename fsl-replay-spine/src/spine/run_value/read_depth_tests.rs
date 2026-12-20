@@ -4,7 +4,6 @@
 
 use super::*;
 use ix_trace_rs::trace;
-use std::sync::Arc;
 
 struct Input(Json);
 
@@ -20,30 +19,41 @@ fn actual_native_reader_reaches_a_mixed_deep_leaf_on_a_small_stack() {
     std::thread::Builder::new()
         .stack_size(512 * 1024)
         .spawn(|| {
-            let types = TypeEnvironment::new([], []).unwrap();
             let bounds = crate::route::test_bounds();
             let exec = crate::route::route_exec(&bounds);
+            let types = TypeEnvironment::bounded(
+                [],
+                [],
+                filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+                &bounds,
+                exec.storage().budget(),
+            )
+            .unwrap();
             let forms = Forms::new(&types, &[], &exec);
             let mut ty = ValueType::Boolean;
             let mut input = Input(single("boolean", Json::Bool(true)));
             for level in 0..100_000 {
                 match level % 3 {
                     0 => {
-                        ty = ValueType::option(ty);
+                        ty = ValueType::option(ty, &bounds, exec.storage().budget()).unwrap();
                         input.0 = single("present", input.0.take());
                     }
                     1 => {
-                        ty = ValueType::Collection(Arc::new(CollectionType::new(
-                            CollectionKind::Sequence,
-                            ty,
-                            None,
-                        )));
+                        ty = ValueType::collection(
+                            CollectionType::new(CollectionKind::Sequence, ty, None),
+                            &bounds,
+                            exec.storage().budget(),
+                        )
+                        .unwrap();
                         input.0 = single("sequence", Json::Array(vec![input.0.take()]));
                     }
                     _ => {
-                        ty = ValueType::Map(Arc::new(
+                        ty = ValueType::map(
                             MapType::new(ValueType::String, ty, None).unwrap(),
-                        ));
+                            &bounds,
+                            exec.storage().budget(),
+                        )
+                        .unwrap();
                         input.0 = single(
                             "map",
                             Json::Array(vec![pair([

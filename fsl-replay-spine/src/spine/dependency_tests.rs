@@ -640,6 +640,11 @@ fn the_assembler_refuses_only_the_unadmitted_import() {
     )
     .unwrap();
     let unit = fsl_forms::build_unit(&parsed).unwrap();
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
     let refusal = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
@@ -650,6 +655,8 @@ fn the_assembler_refuses_only_the_unadmitted_import() {
             view,
             graph: alone.package.shared_graph(),
         }],
+        &bounds,
+        &storage,
     )
     .expect_err("test/other is not admitted");
     assert_eq!(refusal.errors().len(), 1, "{refusal:?}");
@@ -715,7 +722,12 @@ fn spine_model() -> Vec<u8> {
 #[test]
 fn an_imported_name_whose_signature_is_package_dependent_refuses() {
     let document = spine_model();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
+    let packages = fsl_model_intake::package_input([document.as_slice()], &bounds, &storage).unwrap();
     let body = format!(
         "model M = \"acme/orders\";\n\
          record R {{ datum: Int[0, 9]; }}\n\
@@ -815,7 +827,11 @@ fn an_imported_call_evaluates_in_the_library_and_returns_to_the_caller() {
         .unwrap_or_else(|refusal| panic!("p checks: {refusal}"));
     let bounds = crate::route::test_bounds();
     let exec = crate::route::route_exec(&bounds);
-    let p = QualifiedName::unqualified("p").unwrap();
+    let p = QualifiedName::unqualified("p", &bounds, exec.storage().budget()).unwrap();
+    let mut ctx = crate::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits::default(),
+    );
     for (y, expected) in [(3_i64, true), (1, false), (7, false)] {
         let evaluation = compiled
             .package
@@ -823,7 +839,7 @@ fn an_imported_call_evaluates_in_the_library_and_returns_to_the_caller() {
                 &p,
                 vec![Value::Integer(Integer::from(y))],
                 &ObjectEnvironment::default(),
-                &exec,
+                &mut ctx,
             )
             .expect("the call runs");
         let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {

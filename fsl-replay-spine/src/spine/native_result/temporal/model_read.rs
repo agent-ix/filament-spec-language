@@ -104,7 +104,12 @@ mod tests {
             package: "test/counters".to_owned(),
             node: "test/counters/Counter".to_owned(),
         };
-        let node = fsl_semantics::model::key::object_type_node_key(&declaration)
+        let bounds = crate::route::test_bounds();
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            crate::route::DEFAULT_BUILDER_BYTES,
+        );
+        let node = fsl_semantics::model::key::object_type_node_key(&declaration, &bounds, &storage)
             .expect("the shared model declaration constructor admits this fixture");
         let reference = crate::spine::fixture_ids::object_reference(
             crate::spine::fixture_ids::universe_of(node),
@@ -208,10 +213,16 @@ mod tests {
             step.transition,
             ModelTransitionRead::Transition(_)
         ));
+        let bounds = crate::route::test_bounds();
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            crate::route::DEFAULT_BUILDER_BYTES,
+        );
         let reference = read
             .model_over_binding()
             .expect("the typed binding")
-            .typed();
+            .typed(&bounds, &storage)
+            .expect("the binding fits the route bounds");
         let encoded = fsl_eval::simulation::model::reference_canonical_text(&reference)
             .expect("canonical reference");
         let mut expected = binding();

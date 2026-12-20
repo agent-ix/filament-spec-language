@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Structural node and universe identities for native Spine and Replay fixtures.
 
-use filament_exact::{NodeKey, PathSegment, UniverseId};
+use filament_exact::{NodeKey, PathSegment};
 
 /// A distinct fixture node under the package `fixture`.
 pub(crate) fn node(seed: u8) -> NodeKey {

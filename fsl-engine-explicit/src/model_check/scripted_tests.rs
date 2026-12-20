@@ -21,7 +21,6 @@ use fsl_replay_base::model_check::item::ModelCheckItem;
 use fsl_replay_base::model_check::outcome::ModelCheckOutcome;
 use ix_trace_rs::trace;
 
-use crate::counter::UNLIMITED;
 use crate::model_check::refusal::ModelCheckRefusal;
 use crate::model_check::{check_model, ModelCheckRequest};
 use crate::units::{clause, config_object, unit, Domain, World};
@@ -71,8 +70,11 @@ fn versions_of(world: &World) -> impl Fn(&ModelSimState) -> (i64, i64) + 'static
             .fields
             .get(&field)
         {
-            Some(Value::Integer(version)) => i64::try_from(version.to_u64().expect("nonnegative version"))
-                .expect("small version"),
+            Some(value) => match &**value {
+                Value::Integer(version) => i64::try_from(version.to_u64().expect("nonnegative version"))
+                    .expect("small version"),
+                other => panic!("{object}.versionNumber is not an integer: {other:?}"),
+            },
             other => panic!("{object}.versionNumber is not an integer: {other:?}"),
         };
         (read("a"), read("b"))
@@ -112,7 +114,11 @@ impl<'w> Letters<'w> {
 impl ModelLetters for Letters<'_> {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(
+        &self,
+        _atom: FormulaNodeId,
+        _ctx: &EvalContext<'_>,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 
@@ -167,7 +173,7 @@ fn run(
             spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
-            subject: world.subject(UNLIMITED),
+            subject: world.subject(),
             item: ModelCheckItem::Clause {
                 clause: &world.extra.clauses[0],
                 letters: &letters,
@@ -224,7 +230,7 @@ fn is_the_finding_for_b(counterexample: &TemporalCounterexample) {
 /// One transition of the world, to name in a scripted finding.
 fn some_transition(world: &World) -> filament_semantic_value::model_transition::ModelTransition {
     with_ctx(|ctx| {
-        let system = ModelSystem::new(world.subject(UNLIMITED).simulation, ctx)
+        let system = ModelSystem::new(world.subject().simulation, ctx)
             .expect("the world admits");
         let initial = system.try_initial(ctx).expect("an initial state");
         let expansion = system.successors(&initial[0], ctx).expect("expands");

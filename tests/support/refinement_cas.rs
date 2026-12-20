@@ -669,7 +669,14 @@ pub fn documents(variant: Variant) -> Vec<Vec<u8>> {
 /// The selected model documents admitted as one package input.
 pub fn packages(variant: Variant) -> fsl_semantics::model::intake::ModelPackageInput {
     let documents = documents(variant);
-    fsl_model_intake::package_input(documents.iter().map(Vec::as_slice)).unwrap()
+    fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        fsl_model_intake::package_input(
+            documents.iter().map(Vec::as_slice),
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .unwrap()
+    })
 }
 
 /// The checked graph of the unit with `refinement`, or its refusals.
@@ -705,29 +712,35 @@ pub fn check_with_internals_mode(
     .expect("S1 parses the unit");
     assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
     let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let models = admit_unit(
-        &built.selections().models,
-        &documents,
-        ModelNormalizationLimits::default(),
-    )
-    .expect("the model selections admit")
-    .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_form(
-            &fsl_cst::ParserContext::new(),
-            text,
-            fsl_cst::SyntaxLimits::default(),
-            &filament_exact::Cancel::new(),
+    let declarations = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        let models = admit_unit(
+            &built.selections().models,
+            &documents,
+            ModelNormalizationLimits::default(),
+            ctx.bounds(),
+            ctx.builder(),
         )
-    })
-    .expect("the operation clauses parse");
-    let declarations = PackageDeclarations::assemble(
-        parsed.source().reference().clone(),
-        "fixture".to_string(),
-        built,
-        models,
-        Vec::new(),
-    )
-    .expect("the unit assembles");
+        .expect("the model selections admit")
+        .with_parsed_operation_clauses(|text| {
+            fsl_forms::parse_clause_form(
+                &fsl_cst::ParserContext::new(),
+                text,
+                fsl_cst::SyntaxLimits::default(),
+                &filament_exact::Cancel::new(),
+            )
+        })
+        .expect("the operation clauses parse");
+        PackageDeclarations::assemble(
+            parsed.source().reference().clone(),
+            "fixture".to_string(),
+            built,
+            models,
+            Vec::new(),
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .expect("the unit assembles")
+    });
     let declarations = match internals {
         Some(internals) => declarations.with_refinement_internals(internals),
         None => declarations.with_unwritten_refinements(),
@@ -1055,6 +1068,13 @@ fn integer(value: i64) -> Value {
     Value::Integer(Integer::from(value))
 }
 
+fn stored(value: Value) -> filament_exact::StorageBox<Value> {
+    fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        filament_exact::StorageBox::admitted(value, ctx.bounds(), ctx.builder())
+            .expect("the fixture field fits")
+    })
+}
+
 /// The abstract state with the one counter `c` at `value`.
 pub fn spec_state(value: i64) -> ModelState {
     ModelState {
@@ -1064,7 +1084,10 @@ pub fn spec_state(value: i64) -> ModelState {
                 Arc::<str>::from("c"),
                 Arc::new(StateObject {
                     type_identity: key(SPEC, "Counter"),
-                    fields: BTreeMap::from([(key(SPEC, "Counter/value"), integer(value))]),
+                    fields: BTreeMap::from([(
+                        key(SPEC, "Counter/value"),
+                        stored(integer(value)),
+                    )]),
                 }),
             )])),
         )]),
@@ -1075,7 +1098,9 @@ pub fn spec_state(value: i64) -> ModelState {
 /// The concrete state `(value, tmpA, busyA, tmpB, busyB)` of the one counter
 /// `c`.
 pub fn cas_state(value: i64, tmp_a: i64, busy_a: bool, tmp_b: i64, busy_b: bool) -> ModelState {
-    let field = |name: &str, value: Value| (key(CAS, &format!("Counter/{name}")), value);
+    let field = |name: &str, value: filament_exact::StorageBox<Value>| {
+        (key(CAS, &format!("Counter/{name}")), value)
+    };
     ModelState {
         populations: BTreeMap::from([(
             key(CAS, "counters"),
@@ -1084,11 +1109,11 @@ pub fn cas_state(value: i64, tmp_a: i64, busy_a: bool, tmp_b: i64, busy_b: bool)
                 Arc::new(StateObject {
                     type_identity: key(CAS, "Counter"),
                     fields: BTreeMap::from([
-                        field("value", integer(value)),
-                        field("tmpA", integer(tmp_a)),
-                        field("busyA", Value::Boolean(busy_a)),
-                        field("tmpB", integer(tmp_b)),
-                        field("busyB", Value::Boolean(busy_b)),
+                        field("value", stored(integer(value))),
+                        field("tmpA", stored(integer(tmp_a))),
+                        field("busyA", stored(Value::Boolean(busy_a))),
+                        field("tmpB", stored(integer(tmp_b))),
+                        field("busyB", stored(Value::Boolean(busy_b))),
                     ]),
                 }),
             )])),

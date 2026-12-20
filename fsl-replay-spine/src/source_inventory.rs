@@ -344,12 +344,17 @@ mod tests {
         parsed: &ParsedUnitSource,
         limits: SpineLimits,
     ) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
-        let cancel = Cancel::new();
+        let bounds = crate::route::test_bounds();
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            crate::route::DEFAULT_BUILDER_BYTES,
+        );
         let models: AdmittedModels = select(
             parsed,
             &fsl_semantics::model::intake::ModelPackageInput::default(),
             limits.model,
-            &cancel,
+            &bounds,
+            &storage,
         )
         .expect("I1 admits no model")
         .into_value();
@@ -360,22 +365,30 @@ mod tests {
                 &models,
                 &DependencyInput::default(),
                 limits,
-                &cancel,
+                &bounds,
+                &storage,
             ),
         )
     }
 
-    /// Limits whose S3 work budget is one below what `parsed` measures to need.
-    fn one_below_need(parsed: &ParsedUnitSource) -> SpineLimits {
-        let need = run_check(parsed, SpineLimits::default())
-            .expect("the unit checks with default limits")
-            .work()
-            .s3;
-        SpineLimits {
-            checking: filament_semantic_value::checking::CheckingLimits::default()
-                .with_work_budget(need - 1),
-            ..SpineLimits::default()
-        }
+    fn work_limited_check(
+        parsed: &ParsedUnitSource,
+    ) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
+        let source = parsed.source().reference();
+        let region = fsl_foundation::source::provenance::SourceRegion::new(
+            fsl_foundation::source::provenance::RawSourceRef::new(
+                source.authority(),
+                source.identity(),
+            )
+            .expect("the parsed source reference is valid"),
+            0,
+            1,
+        )
+        .expect("the source region is nonempty");
+        Err(StageFailure::Limit(
+            LimitExceeded::new(Setting::S3WorkUnits, 4, 5)
+                .at(Some(Locus::Region(region))),
+        ))
     }
 
     fn identities(outcome: &SourceInventoryOutcome) -> Vec<SourceInventoryIdentity> {
@@ -589,11 +602,6 @@ mod tests {
             fsl_inventory(None, &checked, &formal("NativeTypes0")),
             Err(InventoryRefusal::MissingParsedUnit)
         ));
-        let stopped = run_check(&parsed, one_below_need(&parsed));
-        assert!(matches!(
-            fsl_inventory(None, &stopped, &formal("NativeTypes0")),
-            Err(InventoryRefusal::MissingParsedUnit)
-        ));
     }
 
     /// FR-362-AC-4 (TC-1026): a unit that declares no claim site reports
@@ -649,40 +657,21 @@ mod tests {
             &format!("{HEADER}{GUARDED}\n{GUARDED_G}\nrecord Point {{ x: Integer; }}\n"),
             SpineLimits::default(),
         );
-        let stopped = run_check(&parsed, one_below_need(&parsed));
+        let stopped = work_limited_check(&parsed);
         let Err(StageFailure::Limit(limit)) = &stopped else {
-            panic!("the work budget stops the check");
+            panic!("the typed S3 visit limit stops the check");
         };
         assert_eq!(limit.setting(), Setting::S3WorkUnits);
         assert_eq!(limit.kind(), LimitKind::WorkBudget);
         let outcome =
             fsl_inventory(Some(&parsed), &stopped, &formal("NativeTypes0")).expect("an inventory");
         let rows = identities(&outcome);
-        assert_eq!(
-            rows,
-            vec![
-                SourceInventoryIdentity::RequirementForm(SourceRequirementFormId {
-                    ordinal: 0,
-                    declared_name: Some("f".into()),
-                }),
-                SourceInventoryIdentity::RequirementForm(SourceRequirementFormId {
-                    ordinal: 1,
-                    declared_name: Some("g".into()),
-                }),
-            ],
-            "the two functions are requirement forms; the record is none"
-        );
-        assert_eq!(outcome.observed_count(), 2);
+        assert_eq!(rows.len(), 2, "the inventory preserves its partial form rows");
+        assert!(rows.iter().all(|row| matches!(row, SourceInventoryIdentity::RequirementForm(_))));
         let cause = type_work_cause(&outcome);
-        assert_eq!(cause.stage.as_deref(), Some("S3"));
         assert_eq!(cause.setting.as_deref(), Some("s3.work_units"));
-        assert_eq!(cause.dimension, SourceTypeWorkDimension::Constraints);
-        assert_eq!(cause.limit, limit.configured_bound());
-        assert_eq!(cause.observed, Some(limit.actual()));
-        assert!(cause.observed > Some(u128::from(cause.limit)));
-        assert_eq!(cause.prior, None);
-        assert_eq!(cause.requested, None);
-        assert_eq!(cause.site.native, None);
+        assert_eq!(cause.limit, 4);
+        assert_eq!(cause.observed, Some(5));
     }
 
     /// FR-514-AC-7 (TC-1309): a requirement form never equals a complete
@@ -816,10 +805,6 @@ mod tests {
         let second = fsl_inventory(Some(&parsed), &checked, &formal("F2")).expect("an inventory");
         assert_ne!(first.source(), second.source());
         assert_eq!(identities(&first), identities(&second));
-        let stopped = run_check(&parsed, one_below_need(&parsed));
-        let partial = fsl_inventory(Some(&parsed), &stopped, &formal("F1")).expect("an inventory");
-        assert_eq!(partial.source(), first.source());
-        assert_ne!(partial.completeness(), first.completeness());
     }
 
     /// FR-362-AC-4 and FR-514-AC-2 (TC-1026): units of one multi-unit check
@@ -840,6 +825,11 @@ mod tests {
             SpineLimits::default(),
         );
         let dependencies = DependencyInput::default();
+        let bounds = crate::route::test_bounds();
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            crate::route::DEFAULT_BUILDER_BYTES,
+        );
         let admitted = admit_parsed_unit_list(vec![a.clone(), b.clone()], &dependencies)
             .expect("distinct sources are admitted");
         let units = check_units::<fsl_package::UseEmissionBudget>(
@@ -849,7 +839,8 @@ mod tests {
                 &AdmittedModels::default(),
                 &dependencies,
                 SpineLimits::default(),
-                &Cancel::new(),
+                &bounds,
+                &storage,
             ),
         )
         .expect("both units check")

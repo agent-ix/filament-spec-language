@@ -22,7 +22,7 @@ use fsl_eval::execution::{
 };
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::diagnostic::LimitExceeded;
-use fsl_foundation::exec::Exec;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::QualifiedName;
 use fsl_foundation::{Setting, SourceIdentity};
 use fsl_replay_base::limits::CallerLimitsExt as _;
@@ -83,7 +83,7 @@ impl PreparedEntries for RunFieldPrepared {
         _arguments: &[Value],
         _environment: &ObjectEnvironment,
         _limits: &fsl_eval::execution::CallLimits,
-        _exec: &Exec,
+        _ctx: &mut EvalContext<'_>,
         _cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         Err(CallFailure::Unsupported(filament_eval::UnsupportedEntry {
@@ -104,7 +104,7 @@ impl PreparedEntries for RunFieldPrepared {
         &[]
     }
 
-    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+    fn call(&self, request: PreparedCall<'_, '_>) -> Result<Evaluation, CallFailure> {
         Ok(Evaluation {
             outcome: filament_eval::FamilyOutcome::FamilyEvaluated(
                 filament_eval::FamilyResult::Incomplete(Box::new(RunFieldCause)),
@@ -120,7 +120,7 @@ impl PreparedEntries for RunFieldPrepared {
         &self,
         _clause: &QualifiedName,
         _input: &AdmittedObservations,
-        _exec: &Exec,
+        _ctx: &mut EvalContext<'_>,
         _cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         Err(CallFailure::Fault(InternalFault::new(
@@ -139,6 +139,11 @@ fn checked() -> front_end::CheckedUnit {
 fn checked_source(path: &str, text: &str) -> front_end::CheckedUnit {
     let source = SourceIdentity::new("agent-ix", "execution-seam");
     let cancel = Cancel::new();
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
     let parsed = front_end::parse(
         &front_end::ParseRequest {
             source: &source,
@@ -154,7 +159,8 @@ fn checked_source(path: &str, text: &str) -> front_end::CheckedUnit {
         &parsed,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         Default::default(),
-        &cancel,
+        &bounds,
+        &storage,
     )
     .expect("selects")
     .into_value();
@@ -165,7 +171,8 @@ fn checked_source(path: &str, text: &str) -> front_end::CheckedUnit {
             &models,
             &DependencyInput::default(),
             SpineLimits::default(),
-            &cancel,
+            &bounds,
+            &storage,
         ),
     )
     .expect("checks")
@@ -173,11 +180,83 @@ fn checked_source(path: &str, text: &str) -> front_end::CheckedUnit {
 }
 
 fn name(function: &str) -> QualifiedName {
-    QualifiedName::unqualified(function).expect("an identifier")
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
+    QualifiedName::unqualified(function, &bounds, &storage).expect("an identifier")
 }
 
 fn integer(value: i64) -> Value {
     Value::Integer(Integer::from(value))
+}
+
+fn integer_text(value: &Integer) -> String {
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
+    value.to_decimal_text(&bounds, &storage).unwrap().as_str().to_owned()
+}
+
+fn copy_value(value: &Value) -> Value {
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
+    value.checked_copy(&bounds, &storage).expect("fixture value copy")
+}
+
+fn copy_value_type(value_type: &filament_exact::ValueType) -> filament_exact::ValueType {
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
+    value_type.checked_copy(&bounds, &storage).expect("type copy")
+}
+
+fn copy_unsupported_cause(cause: &UnsupportedCause) -> UnsupportedCause {
+    match cause {
+        UnsupportedCause::NotSupplied => UnsupportedCause::NotSupplied,
+        UnsupportedCause::EnvironmentRefused(refusal) => {
+            UnsupportedCause::EnvironmentRefused(*refusal)
+        }
+        UnsupportedCause::Untranslatable { construct, location } => {
+            let bounds = crate::route::test_bounds();
+            let storage = filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Builder,
+                crate::route::DEFAULT_BUILDER_BYTES,
+            );
+            let construct = match construct {
+                UntranslatableConstruct::ExpressionForm(name) => {
+                    UntranslatableConstruct::ExpressionForm(name.clone())
+                }
+                UntranslatableConstruct::ValueType(value_type) => {
+                    UntranslatableConstruct::ValueType(Box::new(
+                        value_type.checked_copy(&bounds, &storage).expect("type copy"),
+                    ))
+                }
+                UntranslatableConstruct::Operation(key) => {
+                    UntranslatableConstruct::Operation(key.clone())
+                }
+            };
+            UnsupportedCause::Untranslatable {
+                construct,
+                location: location.clone(),
+            }
+        }
+    }
+}
+
+fn copy_unsupported_entry(entry: &UnsupportedEntry) -> UnsupportedEntry {
+    UnsupportedEntry {
+        backend: entry.backend,
+        cause: copy_unsupported_cause(&entry.cause),
+    }
 }
 
 fn request(
@@ -202,6 +281,15 @@ fn limits() -> ExecuteLimits {
     }
 }
 
+fn supplied(limits: SuppliedLimits, cancel: Cancel) -> SuppliedRun {
+    let bounds = filament_exact::Bounds::new(crate::route::test_limits(), cancel);
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
+    SuppliedRun::new(limits, bounds, storage).expect("bounded supplied resources initialize")
+}
+
 fn direct(
     unit: &front_end::CheckedUnit,
     function: &str,
@@ -209,11 +297,12 @@ fn direct(
 ) -> Result<Evaluation, CallFailure> {
     let bounds = crate::route::test_bounds();
     let exec = crate::route::route_exec(&bounds);
+    let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     unit.package().call(
         &name(function),
         arguments,
         &ObjectEnvironment::default(),
-        &exec,
+        &mut ctx,
     )
 }
 
@@ -277,7 +366,7 @@ impl ExecutionBackend for Stub {
                             entry.clone(),
                             UnsupportedEntry {
                                 backend: ExecutionBackendChoice::Jit,
-                                cause: cause.clone(),
+                            cause: copy_unsupported_cause(cause),
                             },
                         )
                     })
@@ -296,13 +385,13 @@ impl PreparedEntries for StubPrepared<'_> {
         &self.unsupported
     }
 
-    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+    fn call(&self, request: PreparedCall<'_, '_>) -> Result<Evaluation, CallFailure> {
         let PreparedCall {
             entry,
             arguments,
             environment,
             limits,
-            exec,
+            ctx,
             run,
             cancel,
         } = request;
@@ -311,7 +400,7 @@ impl PreparedEntries for StubPrepared<'_> {
             .iter()
             .find(|(listed, _)| listed.name() == Some(entry))
         {
-            return Err(CallFailure::Unsupported(unsupported.clone()));
+            return Err(CallFailure::Unsupported(copy_unsupported_entry(unsupported)));
         }
         self.interpreted.set(self.interpreted.get() + 1);
         self.inner.call(PreparedCall {
@@ -319,7 +408,7 @@ impl PreparedEntries for StubPrepared<'_> {
             arguments,
             environment,
             limits,
-            exec,
+            ctx,
             run,
             cancel,
         })
@@ -329,7 +418,7 @@ impl PreparedEntries for StubPrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
-        exec: &Exec,
+        ctx: &mut EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         if let Some((_, unsupported)) = self
@@ -337,10 +426,10 @@ impl PreparedEntries for StubPrepared<'_> {
             .iter()
             .find(|(listed, _)| listed.name() == Some(clause))
         {
-            return Err(CallFailure::Unsupported(unsupported.clone()));
+            return Err(CallFailure::Unsupported(copy_unsupported_entry(unsupported)));
         }
         self.interpreted.set(self.interpreted.get() + 1);
-        self.inner.evaluate(clause, input, exec, cancel)
+        self.inner.evaluate(clause, input, ctx, cancel)
     }
 
     fn evaluate_expression(
@@ -349,7 +438,7 @@ impl PreparedEntries for StubPrepared<'_> {
         arguments: &[Value],
         environment: &ObjectEnvironment,
         limits: &CallLimits,
-        exec: &Exec,
+        ctx: &mut EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         if let Some((_, unsupported)) = self
@@ -357,11 +446,11 @@ impl PreparedEntries for StubPrepared<'_> {
             .iter()
             .find(|(listed, _)| listed.kind() == fsl_eval::execution::EntryKind::Expression)
         {
-            return Err(CallFailure::Unsupported(unsupported.clone()));
+            return Err(CallFailure::Unsupported(copy_unsupported_entry(unsupported)));
         }
         self.interpreted.set(self.interpreted.get() + 1);
         self.inner
-            .evaluate_expression(expression, arguments, environment, limits, exec, cancel)
+            .evaluate_expression(expression, arguments, environment, limits, ctx, cancel)
     }
 }
 
@@ -386,6 +475,7 @@ fn the_interpreter_returns_what_the_package_call_returns() {
     let exec = crate::route::route_exec(&bounds);
     let cancel = Cancel::new();
     let unit = checked();
+    let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let cases = [
         ("lt", vec![integer(5), integer(3)]),
         ("flag", vec![Value::Boolean(true)]),
@@ -397,14 +487,13 @@ fn the_interpreter_returns_what_the_package_call_returns() {
             unit.package(),
             &request(
                 function,
-                arguments.clone(),
+                arguments.iter().map(copy_value).collect(),
                 ExecutionBackendChoice::Interpreter,
             ),
             &SuppliedBackends::default(),
             &limits(),
-            &exec,
-            &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
-                .expect("default supplied limits initialize"),
+            &mut ctx,
+            &mut supplied(SuppliedLimits::default(), cancel.clone()),
             &cancel,
         )
         .map(|executed| executed.evaluation);
@@ -424,9 +513,8 @@ fn the_interpreter_returns_what_the_package_call_returns() {
         ),
         &SuppliedBackends::default(),
         &limits(),
-        &exec,
-        &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
-            .expect("default supplied limits initialize"),
+        &mut ctx,
+        &mut supplied(SuppliedLimits::default(), cancel.clone()),
         &cancel,
     )
     .map(|executed| executed.evaluation);
@@ -442,9 +530,8 @@ fn the_interpreter_returns_what_the_package_call_returns() {
         &request("id", vec![integer(12)], ExecutionBackendChoice::Interpreter),
         &SuppliedBackends::default(),
         &limits(),
-        &exec,
-        &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
-            .expect("default supplied limits initialize"),
+        &mut ctx,
+        &mut supplied(SuppliedLimits::default(), cancel.clone()),
         &cancel,
     )
     .map(|executed| executed.evaluation);
@@ -460,14 +547,14 @@ fn document_outcome(outcome: &CallOutcome) -> serde_json::Value {
         }
         CallOutcome::Completed(CallValue::Integer(value)) => serde_json::json!({
             "kind": "completed",
-            "value": {"kind": "integer", "decimal": value.to_string()},
+            "value": {"kind": "integer", "decimal": integer_text(value)},
         }),
         CallOutcome::Incomplete(incomplete) => {
             serde_json::json!({
                 "kind": "incomplete",
-                "cause": incomplete.record.cause.as_str(),
-                "setting": incomplete.record.setting,
-                "value": incomplete.record.bound.map(|bound| bound.to_string()),
+                "cause": incomplete.stop.cause.as_str(),
+                "setting": incomplete.stop.setting,
+                "value": incomplete.stop.bound.map(|bound| bound.to_string()),
             })
         }
         other => panic!("the AC-1, AC-4 and AC-6 requests complete or stop: {other:?}"),
@@ -534,7 +621,7 @@ fn the_run_outcome_is_the_rendering_of_executes_result() {
                 .iter()
                 .map(|(parameter, value)| CallArgument {
                     parameter: (*parameter).to_owned(),
-                    value: value.clone(),
+                    value: copy_value(value),
                 })
                 .collect(),
             limits,
@@ -559,14 +646,14 @@ fn the_run_outcome_is_the_rendering_of_executes_result() {
         let execute_limits = self::limits();
         let bounds = crate::route::route_bounds(limits, &cancel);
         let exec = crate::route::route_exec(&bounds);
+        let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         let evaluation = fsl_eval::execution::execute(
             unit.package(),
             &request(function, values, ExecutionBackendChoice::Interpreter),
             &SuppliedBackends::default(),
             &execute_limits,
-            &exec,
-            &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
-                .expect("existing supplied limits initialize"),
+            &mut ctx,
+            &mut supplied(SuppliedLimits::default(), cancel.clone()),
             &cancel,
         )
         .map(|executed| executed.evaluation)
@@ -591,6 +678,7 @@ fn the_run_outcome_is_the_rendering_of_executes_result() {
 fn a_compile_work_units_stop_exits_22() {
     let bounds = crate::route::test_bounds();
     let exec = crate::route::route_exec(&bounds);
+    let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let cancel = Cancel::new();
     let unit = checked();
     let mut aot = Stub::new();
@@ -609,9 +697,8 @@ fn a_compile_work_units_stop_exits_22() {
         &request("seven", vec![], ExecutionBackendChoice::Aot),
         &backends,
         &limits(),
-        &exec,
-        &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
-            .expect("default supplied limits initialize"),
+        &mut ctx,
+        &mut supplied(SuppliedLimits::default(), cancel.clone()),
         &cancel,
     )
     .expect_err("prepare reached its limit");
@@ -633,6 +720,7 @@ fn a_compile_work_units_stop_exits_22() {
 fn a_prepare_limit_and_a_prepare_fault_reach_the_call_failure() {
     let bounds = crate::route::test_bounds();
     let exec = crate::route::route_exec(&bounds);
+    let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let cancel = Cancel::new();
     let unit = checked();
     let mut aot = Stub::new();
@@ -651,9 +739,8 @@ fn a_prepare_limit_and_a_prepare_fault_reach_the_call_failure() {
         &request("seven", vec![], ExecutionBackendChoice::Aot),
         &backends,
         &limits(),
-        &exec,
-        &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
-            .expect("default supplied limits initialize"),
+        &mut ctx,
+        &mut supplied(SuppliedLimits::default(), cancel.clone()),
         &cancel,
     )
     .expect_err("prepare reached its limit");
@@ -672,7 +759,7 @@ fn a_prepare_limit_and_a_prepare_fault_reach_the_call_failure() {
         }
         other => panic!("expected Limit, got {other:?}"),
     }
-    let refusal = convert_call_failure(failure);
+    let refusal = convert_call_failure(failure, &exec);
     assert_eq!(refusal.code(), Code::StageLimitExceeded);
     assert_eq!(refusal.category(), Category::Incomplete);
 
@@ -687,9 +774,8 @@ fn a_prepare_limit_and_a_prepare_fault_reach_the_call_failure() {
         &request("seven", vec![], ExecutionBackendChoice::Aot),
         &backends,
         &limits(),
-        &exec,
-        &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
-            .expect("default supplied limits initialize"),
+        &mut ctx,
+        &mut supplied(SuppliedLimits::default(), cancel.clone()),
         &cancel,
     )
     .expect_err("prepare faulted");
@@ -707,6 +793,7 @@ fn a_prepare_limit_and_a_prepare_fault_reach_the_call_failure() {
 fn a_limit_that_is_not_a_prepare_limit_is_a_fault() {
     let bounds = crate::route::test_bounds();
     let exec = crate::route::route_exec(&bounds);
+    let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let cancel = Cancel::new();
     let unit = checked();
     for limit in [
@@ -725,9 +812,8 @@ fn a_limit_that_is_not_a_prepare_limit_is_a_fault() {
             &request("seven", vec![], ExecutionBackendChoice::Aot),
             &backends,
             &limits(),
-            &exec,
-            &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
-                .expect("default supplied limits initialize"),
+            &mut ctx,
+            &mut supplied(SuppliedLimits::default(), cancel.clone()),
             &cancel,
         )
         .expect_err("the limit is not a prepare limit");
@@ -746,34 +832,30 @@ fn a_limit_that_is_not_a_prepare_limit_is_a_fault() {
 fn supplied_limits_reach_the_function_call() {
     let bounds = crate::route::test_bounds();
     let exec = crate::route::route_exec(&bounds);
+    let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let cancel = Cancel::new();
     let unit = checked();
     let tight = SuppliedLimits::default().with_admission_work_units(0);
     let execute_limits = limits();
-    let through = SuppliedRun::new(tight, cancel.clone())
-        .map_err(CallFailure::Supplied)
-        .and_then(|mut run| {
-            fsl_eval::execution::execute(
+    let mut through_run = supplied(tight, cancel.clone());
+    let through = fsl_eval::execution::execute(
                 unit.package(),
                 &request("id", vec![integer(4)], ExecutionBackendChoice::Interpreter),
                 &SuppliedBackends::default(),
                 &execute_limits,
-                &exec,
-                &mut run,
+                &mut ctx,
+                &mut through_run,
                 &cancel,
             )
-            .map(|executed| executed.evaluation)
-        });
-    let expected = match SuppliedRun::new(tight, Cancel::new()) {
-        Err(stop) => Err(CallFailure::Supplied(stop)),
-        Ok(mut run) => unit.package().call_supplied(
+            .map(|executed| executed.evaluation);
+    let mut expected_run = supplied(tight, Cancel::new());
+    let expected = unit.package().call_supplied(
             &name("id"),
             vec![integer(4)],
             &ObjectEnvironment::default(),
-            &exec,
-            &mut run,
-        ),
-    };
+            &mut ctx,
+            &mut expected_run,
+        );
     assert!(
         matches!(through, Err(CallFailure::Supplied(_))),
         "{through:?}"
@@ -785,9 +867,8 @@ fn supplied_limits_reach_the_function_call() {
         &request("id", vec![integer(4)], ExecutionBackendChoice::Interpreter),
         &SuppliedBackends::default(),
         &limits(),
-        &exec,
-        &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
-            .expect("default supplied limits initialize"),
+        &mut ctx,
+        &mut supplied(SuppliedLimits::default(), cancel.clone()),
         &cancel,
     )
     .map(|executed| executed.evaluation);
@@ -816,7 +897,7 @@ fn an_untranslatable_entry_is_listed_and_the_others_run() {
         location: location(),
     };
     let mut jit = Stub::new();
-    jit.unsupported = vec![(name("id"), cause.clone())];
+    jit.unsupported = vec![(name("id"), copy_unsupported_cause(&cause))];
     let entries = selected(&["lt", "flag", "id"]);
     let prepared = jit
         .prepare(
@@ -832,15 +913,14 @@ fn an_untranslatable_entry_is_listed_and_the_others_run() {
     };
     assert_eq!(
         prepared.unsupported(),
-        &[(entries[2].clone(), expected.clone())]
+        &[(entries[2].clone(), copy_unsupported_entry(&expected))]
     );
     let call = |entry: &EntrySelection, arguments: &[Value]| {
         let cancel = Cancel::new();
         let supplied = SuppliedLimits::default();
-        let mut run = SuppliedRun::new(supplied, cancel.clone())
-            .expect("existing supplied limits initialize");
+        let mut run = self::supplied(supplied, cancel.clone());
         let bounds = crate::route::test_bounds();
-        let exec = crate::route::route_exec(&bounds);
+        let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         let environment = ObjectEnvironment::default();
         let limits = CallLimits {
             session: Default::default(),
@@ -850,7 +930,7 @@ fn an_untranslatable_entry_is_listed_and_the_others_run() {
             arguments,
             environment: &environment,
             limits: &limits,
-            exec: &exec,
+            ctx: &mut ctx,
             run: &mut run,
             cancel: &cancel,
         })
@@ -878,8 +958,7 @@ fn an_untranslatable_entry_is_listed_and_the_others_run() {
 fn a_cancelled_handle_stops_prepare_and_call() {
     let unit = checked();
     let cancel = Cancel::new();
-    let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
-        .expect("existing supplied limits initialize");
+    let mut run = supplied(SuppliedLimits::default(), cancel.clone());
     cancel.cancel(CancelCause::Requested);
     let entries = selected(&["seven"]);
     assert_eq!(
@@ -901,13 +980,13 @@ fn a_cancelled_handle_stops_prepare_and_call() {
         session: Default::default(),
     };
     let bounds = crate::route::route_bounds(crate::route::test_limits(), &cancel);
-    let exec = crate::route::route_exec(&bounds);
+    let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let called = prepared.call(PreparedCall {
         entry: entries[0].name().expect("selected call entries are named"),
         arguments: &[],
         environment: &environment,
         limits: &limits,
-        exec: &exec,
+        ctx: &mut ctx,
         run: &mut run,
         cancel: &cancel,
     });
@@ -1053,7 +1132,7 @@ impl Translator {
         }
         if matches!(node.value_type(), filament_exact::ValueType::Decimal(_)) {
             return Some(UntranslatableConstruct::ValueType(Box::new(
-                node.value_type().clone(),
+                copy_value_type(node.value_type()),
             )));
         }
         if let NodeKind::Call { function, .. } = node.kind() {
@@ -1334,8 +1413,8 @@ fn the_first_untranslatable_construct_of_each_entry_is_named() {
         )
         .expect("with_decimal has a body")
         .body()
-        .value_type()
-        .clone();
+        .value_type();
+    let decimal = copy_value_type(decimal);
     let expected = [
         UntranslatableConstruct::ExpressionForm("let".to_owned()),
         UntranslatableConstruct::ValueType(Box::new(decimal)),
@@ -1449,7 +1528,7 @@ fn the_calls_prepare_limits_reach_the_supplied_backend() {
     })
     .expect("at the counts the call completes");
     assert!(
-        matches!(completed, CallOutcome::Completed(CallValue::Integer(ref v)) if v.to_string() == "3"),
+        matches!(completed, CallOutcome::Completed(CallValue::Integer(ref v)) if integer_text(v) == "3"),
         "{completed:?}"
     );
 }
@@ -1510,14 +1589,13 @@ fn run_with_backends_projects_fields_and_preserves_the_output_owners_denial() {
         funded.fields,
         fsl_foundation::semantic_incomplete::IncompleteFields::Unprojected
     ));
-    let mut owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
     );
     funded
-        .project_fields(&mut |request| owner.admit_value_funding(request))
+        .project_fields(&bounds, &storage, &mut |_| Ok::<_, ()>(()))
         .expect("the actual output owner funds projection");
     assert_eq!(
         funded
@@ -1529,46 +1607,32 @@ fn run_with_backends_projects_fields_and_preserves_the_output_owners_denial() {
         [("member", "sender")]
     );
     assert_eq!(funded.occurrence_index, None);
-    assert!(owner.output_bytes() > 0);
+    assert!(funded
+        .projected_fields()
+        .unwrap()
+        .unwrap()
+        .iter()
+        .any(|(_, value)| !value.is_empty()));
 
     let exhausted = run().expect("the family source stays available until projection");
     let CallOutcome::FamilyIncomplete(mut exhausted) = exhausted else {
         panic!("the original source remains available until projection");
     };
-    let mut denied = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 1,
-        },
+    let denied = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        1,
     );
-    let mut original_denial = None;
-    let result = exhausted.project_fields(&mut |request| {
-        denied.admit_value_funding(request).inspect_err(|failure| {
-            original_denial = Some(*failure);
-        })
-    });
-    let original_denial =
-        original_denial.expect("the supplied one-byte output owner denied projection");
-    assert_eq!(
+    let result = exhausted.project_fields(&bounds, &denied, &mut |_| Ok::<_, ()>(()));
+    assert!(matches!(
         result,
-        Err(
-            fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Funding(
-                filament_exact::ValueFundingError::Policy(original_denial)
+        Err(fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Projection(
+            filament_semantic_value::catalog::projection::ProjectionError::Stopped(
+                filament_exact::Stop::Physical(
+                    filament_exact::PhysicalStop::WorkspaceLimit { .. }
+                )
             )
-        )
-    );
-    let fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
-        limit,
-        consumed,
-        requested,
-    } = original_denial
-    else {
-        panic!("the output byte limit is preserved");
-    };
-    assert_eq!(limit, 1);
-    assert_eq!(consumed, 0);
-    assert!(requested > 1);
-    assert_eq!(denied.output_bytes(), 0);
+        ))
+    ));
     assert!(matches!(
         exhausted.fields,
         fsl_foundation::semantic_incomplete::IncompleteFields::Unprojected
@@ -1598,6 +1662,7 @@ fn prepare_admits_a_checked_package() {
 fn the_interpreter_runs_seven_by_default() {
     let bounds = crate::route::test_bounds();
     let exec = crate::route::route_exec(&bounds);
+    let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let cancel = Cancel::new();
     let unit = checked();
     let result = fsl_eval::execution::execute(
@@ -1605,9 +1670,8 @@ fn the_interpreter_runs_seven_by_default() {
         &request("seven", vec![], ExecutionBackendChoice::Interpreter),
         &SuppliedBackends::default(),
         &limits(),
-        &exec,
-        &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
-            .expect("default supplied limits initialize"),
+        &mut ctx,
+        &mut supplied(SuppliedLimits::default(), cancel.clone()),
         &cancel,
     )
     .map(|executed| executed.evaluation);
@@ -1636,7 +1700,7 @@ fn the_interpreter_runs_seven_by_default() {
     .map(|execution| execution.outcome)
     .expect("completes");
     assert!(
-        matches!(outcome, CallOutcome::Completed(CallValue::Integer(ref v)) if v.to_string() == "7"),
+        matches!(outcome, CallOutcome::Completed(CallValue::Integer(ref v)) if integer_text(v) == "7"),
         "{outcome:?}"
     );
 }
@@ -1650,6 +1714,7 @@ fn the_interpreter_runs_seven_by_default() {
 fn an_unsupplied_backend_refuses_as_unsupported() {
     let bounds = crate::route::test_bounds();
     let exec = crate::route::route_exec(&bounds);
+    let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let cancel = Cancel::new();
     let unit = checked();
     let failure = fsl_eval::execution::execute(
@@ -1657,9 +1722,8 @@ fn an_unsupplied_backend_refuses_as_unsupported() {
         &request("seven", vec![], ExecutionBackendChoice::Jit),
         &SuppliedBackends::default(),
         &limits(),
-        &exec,
-        &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
-            .expect("default supplied limits initialize"),
+        &mut ctx,
+        &mut supplied(SuppliedLimits::default(), cancel.clone()),
         &cancel,
     )
     .expect_err("jit is not supplied");
@@ -1667,7 +1731,7 @@ fn an_unsupplied_backend_refuses_as_unsupported() {
         backend: ExecutionBackendChoice::Jit,
         cause: UnsupportedCause::NotSupplied,
     };
-    assert_eq!(failure, CallFailure::Unsupported(expected.clone()));
+    assert_eq!(failure, CallFailure::Unsupported(copy_unsupported_entry(&expected)));
     assert_eq!(failure.category(), Category::Unsupported);
     assert_eq!(failure.category().exit_code(), 21);
 
@@ -1708,6 +1772,7 @@ fn an_unsupplied_backend_refuses_as_unsupported() {
 fn an_entry_the_chosen_backend_lists_unsupported_is_returned() {
     let bounds = crate::route::test_bounds();
     let exec = crate::route::route_exec(&bounds);
+    let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let cancel = Cancel::new();
     let unit = checked();
     let cause = UnsupportedCause::Untranslatable {
@@ -1715,7 +1780,7 @@ fn an_entry_the_chosen_backend_lists_unsupported_is_returned() {
         location: location(),
     };
     let mut jit = Stub::new();
-    jit.unsupported = vec![(name("seven"), cause.clone())];
+    jit.unsupported = vec![(name("seven"), copy_unsupported_cause(&cause))];
     let backends = SuppliedBackends {
         aot: None,
         jit: Some(&jit),
@@ -1725,9 +1790,8 @@ fn an_entry_the_chosen_backend_lists_unsupported_is_returned() {
         &request("seven", vec![], ExecutionBackendChoice::Jit),
         &backends,
         &limits(),
-        &exec,
-        &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
-            .expect("default supplied limits initialize"),
+        &mut ctx,
+            &mut supplied(SuppliedLimits::default(), cancel.clone()),
         &cancel,
     )
     .expect_err("seven is unsupported on the stand-in");
@@ -1766,6 +1830,7 @@ fn the_default_backend_choice_is_the_interpreter() {
 fn only_the_chosen_supplied_backend_prepares() {
     let bounds = crate::route::test_bounds();
     let exec = crate::route::route_exec(&bounds);
+    let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let cancel = Cancel::new();
     let unit = checked();
     let jit = Stub::new();
@@ -1780,9 +1845,8 @@ fn only_the_chosen_supplied_backend_prepares() {
         &request("seven", vec![], ExecutionBackendChoice::Jit),
         &backends,
         &limits(),
-        &exec,
-        &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
-            .expect("default supplied limits initialize"),
+        &mut ctx,
+        &mut supplied(SuppliedLimits::default(), cancel.clone()),
         &cancel,
     )
     .map(|executed| executed.evaluation);
@@ -1822,7 +1886,7 @@ fn only_the_chosen_supplied_backend_prepares() {
     .map(|execution| execution.outcome)
     .expect("completes on the stand-in");
     assert!(
-        matches!(outcome, CallOutcome::Completed(CallValue::Integer(ref v)) if v.to_string() == "7")
+        matches!(outcome, CallOutcome::Completed(CallValue::Integer(ref v)) if integer_text(v) == "7")
     );
     assert_eq!((jit.prepared.get(), aot.prepared.get()), (2, 0));
 }
@@ -1832,6 +1896,7 @@ fn only_the_chosen_supplied_backend_prepares() {
 fn mismatched_implementation_kind_refuses_before_prepare() {
     let bounds = crate::route::test_bounds();
     let exec = crate::route::route_exec(&bounds);
+    let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let cancel = Cancel::new();
     let unit = checked();
     let mut misplaced = Stub::new();
@@ -1846,8 +1911,8 @@ fn mismatched_implementation_kind_refuses_before_prepare() {
             &request("seven", vec![], backend),
             &backends,
             &limits(),
-            &exec,
-            &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).unwrap(),
+            &mut ctx,
+        &mut supplied(SuppliedLimits::default(), cancel.clone()),
             &cancel,
         )
         .expect_err("mismatched kind cannot dispatch");

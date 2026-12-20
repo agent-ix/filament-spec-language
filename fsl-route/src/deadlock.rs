@@ -58,11 +58,11 @@ use crate::reductions::{ObligationReductions, Reductions};
 /// claim's occurrence, its subject, and the checked package the subject is
 /// over.
 #[derive(Clone, Copy, Debug)]
-pub struct ModelTemporalItem<'g, S> {
+pub struct ModelTemporalItem<'s, 'g, S> {
     /// The authored claim's occurrence.
     pub occurrence: &'g OccurrenceKey,
     /// The model subject (ADR-018 SM-2).
-    pub subject: &'g S,
+    pub subject: &'s S,
     /// The subject's checked package.
     pub package: &'g SourceCheckedGraph,
 }
@@ -73,17 +73,17 @@ pub struct ModelTemporalItem<'g, S> {
 /// obligation with temporal claims (FR-165). The claim occurrence is not
 /// part of that derived obligation.
 #[derive(Clone, Copy, Debug)]
-pub struct ModelStateGraphItem<'g, S> {
+pub struct ModelStateGraphItem<'s, 'g, S> {
     /// The model subject (ADR-018 SM-2).
-    pub subject: &'g S,
+    pub subject: &'s S,
     /// The subject's checked package.
     pub package: &'g SourceCheckedGraph,
 }
 
-impl<'g, S> ModelTemporalItem<'g, S> {
+impl<'s, 'g, S> ModelTemporalItem<'s, 'g, S> {
     /// The item's obligation identity: its subject, borrowed, and its
     /// occurrence.
-    pub fn obligation(&self) -> ItemObligation<&'g S> {
+    pub fn obligation(&self) -> ItemObligation<&'s S> {
         ItemObligation {
             subject: self.subject,
             kind: ObligationKind::Authored(self.occurrence.clone()),
@@ -96,20 +96,20 @@ impl<'g, S> ModelTemporalItem<'g, S> {
 /// refinement, its concrete subject, the abstract subject's initial
 /// snapshots and the checked package the refinement is declared in.
 #[derive(Clone, Copy, Debug)]
-pub struct ModelRefinementItem<'g, S> {
+pub struct ModelRefinementItem<'s, 'g, S> {
     /// The checked refinement.
     pub refinement: &'g CheckedRefinement,
     /// The refinement's FSL-only facts, at the refinement's index.
     pub facts: &'g RefinementFacts,
     /// The concrete subject (ADR-018 SM-2), which the item is over.
-    pub subject: &'g S,
+    pub subject: &'s S,
     /// The abstract subject's FR-106 initial snapshots.
     pub abstract_initial: &'g [DocumentRef],
     /// The declaring package.
     pub package: &'g SourceCheckedGraph,
 }
 
-impl<'g, S> ModelRefinementItem<'g, S> {
+impl<'s, 'g, S> ModelRefinementItem<'s, 'g, S> {
     /// The occurrence keying the refinement's requirement record; `None`
     /// for a refinement the package wrote no record for.
     pub fn occurrence(&self) -> Option<&OccurrenceKey> {
@@ -121,7 +121,7 @@ impl<'g, S> ModelRefinementItem<'g, S> {
     /// abstract subject's initial snapshots, so a verdict holds for exactly
     /// that concrete subject against that abstract subject. The subject is
     /// borrowed. `None` for a refinement with no record.
-    pub fn obligation(&self) -> Option<ItemObligation<&'g S>> {
+    pub fn obligation(&self) -> Option<ItemObligation<&'s S>> {
         Some(ItemObligation {
             subject: self.subject,
             kind: ObligationKind::Refinement {
@@ -517,7 +517,7 @@ pub(crate) fn by_subject<S: Eq>(
     subjects
 }
 
-impl<S> ModelRefinementItem<'_, S> {
+impl<S> ModelRefinementItem<'_, '_, S> {
     /// The reading of the refinement's concrete subject: the concrete
     /// model's selection alone, so the abstract model brings no item and
     /// opts nothing out (ADR-020 RS-9).
@@ -532,11 +532,11 @@ impl<S> ModelRefinementItem<'_, S> {
 /// the resolved model of each of its outermost `parallel`s, and whether it
 /// has a non-atomic shared access (ADR-025 MA-2).
 #[derive(Debug)]
-pub struct ProtocolTemporalItem<'g, S> {
+pub struct ProtocolTemporalItem<'s, 'g, S> {
     /// The authored claim's occurrence.
     pub occurrence: &'g OccurrenceKey,
     /// The protocol subject (ADR-027 PS-1).
-    pub subject: &'g S,
+    pub subject: &'s S,
     /// The subject's checked protocol clause.
     pub protocol: &'g CheckedProtocol,
     /// The protocol's FSL-only facts, at the protocol's index.
@@ -549,20 +549,20 @@ pub struct ProtocolTemporalItem<'g, S> {
     pub non_atomic_access: bool,
 }
 
-impl<S> Clone for ProtocolTemporalItem<'_, S> {
+impl<S> Clone for ProtocolTemporalItem<'_, '_, S> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<S> Copy for ProtocolTemporalItem<'_, S> {}
+impl<S> Copy for ProtocolTemporalItem<'_, '_, S> {}
 
-impl<'g, S> ProtocolTemporalItem<'g, S> {
+impl<'s, 'g, S> ProtocolTemporalItem<'s, 'g, S> {
     /// The item's obligation identity: its subject, borrowed, its resolved
     /// models, which are part of the protocol subject (FSpec FR-425), and
     /// its occurrence.
     #[implements("FR-205-AC-1")]
-    pub fn obligation(&self) -> ItemObligation<&'g S> {
+    pub fn obligation(&self) -> ItemObligation<&'s S> {
         ItemObligation {
             subject: self.subject,
             kind: ObligationKind::ProtocolAuthored {

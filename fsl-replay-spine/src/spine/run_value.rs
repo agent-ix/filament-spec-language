@@ -2581,12 +2581,25 @@ mod tests {
     fn forms() -> Forms<'static> {
         // An empty environment: the types below name no declaration.
         static TYPES: std::sync::OnceLock<TypeEnvironment> = std::sync::OnceLock::new();
-        let types = TYPES.get_or_init(|| {
-            TypeEnvironment::new(Vec::new(), Vec::new()).expect("the empty environment is valid")
-        });
-        // A test-only context that lives as long as the forms built over it.
         let bounds: &'static filament_exact::Bounds =
             Box::leak(Box::new(crate::route::test_bounds()));
+        let storage: &'static filament_exact::StorageBudget = Box::leak(Box::new(
+            filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Builder,
+                crate::route::DEFAULT_BUILDER_BYTES,
+            ),
+        ));
+        let types = TYPES.get_or_init(|| {
+            TypeEnvironment::bounded(
+                Vec::new(),
+                Vec::new(),
+                filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+                bounds,
+                storage,
+            )
+            .expect("the empty environment is valid")
+        });
+        // A test-only context that lives as long as the forms built over it.
         let exec: &'static Exec<'static> = Box::leak(Box::new(crate::route::route_exec(bounds)));
         Forms::new(types, &[], exec)
     }
@@ -2596,19 +2609,28 @@ mod tests {
     #[test]
     fn types_with_no_run_value_form_are_not_encodable() {
         let forms = forms();
+        let bounds = crate::route::test_bounds();
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            crate::route::DEFAULT_BUILDER_BYTES,
+        );
         // A population is a form only at the top: a collection or option
         // over one has none (a checked package can carry such a type though
         // source cannot).
         assert!(forms.has_form(&ValueType::Population(Some(1))).unwrap());
-        let over_population = ValueType::option(ValueType::Population(Some(1)));
+        let over_population = ValueType::option(ValueType::Population(Some(1)), &bounds, &storage)
+            .expect("option descriptor is admitted");
         assert!(!forms.has_form(&over_population).unwrap());
-        let sequence = ValueType::Collection(std::sync::Arc::new(CollectionType::new(
-            CollectionKind::Sequence,
-            ValueType::Population(Some(1)),
-            None,
-        )));
+        let sequence = ValueType::collection(
+            CollectionType::new(CollectionKind::Sequence, ValueType::Population(Some(1)), None),
+            &bounds,
+            &storage,
+        )
+        .expect("collection descriptor is admitted");
         assert!(!forms.has_form(&sequence).unwrap());
-        assert!(forms.has_form(&ValueType::option(ValueType::Boolean)).unwrap());
+        let boolean_option = ValueType::option(ValueType::Boolean, &bounds, &storage)
+            .expect("option descriptor is admitted");
+        assert!(forms.has_form(&boolean_option).unwrap());
     }
 
     /// FR-650: run forms write Map entries in normalized run-key form order;
@@ -2617,10 +2639,18 @@ mod tests {
     #[test]
     fn maps_write_entries_in_run_form_order() {
         let forms = forms();
-        let map = ValueType::Map(std::sync::Arc::new(
+        let bounds = crate::route::test_bounds();
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            crate::route::DEFAULT_BUILDER_BYTES,
+        );
+        let map = ValueType::map(
             filament_exact::MapType::new(ValueType::Integer, ValueType::Boolean, None)
                 .expect("a leaf key"),
-        ));
+            &bounds,
+            &storage,
+        )
+        .expect("map descriptor is admitted");
         assert!(forms.has_form(&map).unwrap());
         let form = serde_json::json!({
             "map": [
@@ -2646,19 +2676,37 @@ mod tests {
     #[test]
     fn a_set_of_decimals_orders_by_the_normalized_form() {
         let forms = forms();
-        let decimal = filament_exact::DecimalType::new(
+        let bounds = crate::route::test_bounds();
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            crate::route::DEFAULT_BUILDER_BYTES,
+        );
+        let decimal = filament_exact::DecimalType::from_bounds(
             Integer::from(0_i64),
             Integer::from(1000_i64),
             0,
             2,
             filament_exact::RoundingMode::Exact,
+            &bounds,
+            &storage,
         )
+        .expect("decimal admission stops")
         .expect("a decimal type");
         let collection =
             CollectionType::new(CollectionKind::Set, ValueType::Decimal(decimal), None);
-        let ten = Value::Decimal(Decimal::new(Integer::from(10_i64), 0));
-        let one = Value::Decimal(Decimal::new(Integer::from(100_i64), 2));
-        let set = filament_exact::from_admitted(collection, vec![ten, one]);
+        let ten = Value::Decimal(
+            Decimal::from_coefficient(Integer::from(10_i64), 0, &bounds, &storage)
+                .expect("ten fits"),
+        );
+        let one = Value::Decimal(
+            Decimal::from_coefficient(Integer::from(100_i64), 2, &bounds, &storage)
+                .expect("one fits"),
+        );
+        let set = match filament_exact::form_collection(&collection, vec![ten, one], &bounds, &storage)
+        {
+            filament_exact::Outcome::Completed(set) => set,
+            filament_exact::Outcome::Stopped(stop) => panic!("set admission stopped: {stop:?}"),
+        };
         assert_eq!(
             forms.write(&set).expect("a set of decimals writes"),
             json!({"set": [
@@ -2677,14 +2725,20 @@ mod tests {
             .stack_size(512 * 1024)
             .spawn(|| {
                 let forms = forms();
+                let bounds = crate::route::test_bounds();
+                let storage = filament_exact::StorageBudget::new(
+                    filament_exact::StorageClass::Builder,
+                    crate::route::DEFAULT_BUILDER_BYTES,
+                );
                 let mut value_type = ValueType::Boolean;
-                let mut value = Value::Boolean(true);
+                let mut form = serde_json::json!({"boolean": true});
                 for _ in 0..100_000 {
-                    value =
-                        filament_exact::OptionValue::from_admitted(value_type.clone(), Some(value));
-                    value_type = ValueType::option(value_type);
+                    value_type = ValueType::option(value_type, &bounds, &storage)
+                        .expect("option descriptor is admitted");
+                    form = serde_json::json!({"present": form});
                 }
                 assert!(forms.has_form(&value_type).unwrap());
+                let value = forms.read(&form, &value_type).expect("deep form reads");
                 let mut form = forms.write(&value).expect("the deep value is writable");
                 normalize_decimals(&mut form);
                 assert!(order_key(&form).len() > 100_000);

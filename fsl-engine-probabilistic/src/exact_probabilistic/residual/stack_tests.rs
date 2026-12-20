@@ -9,6 +9,8 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 #[cfg(test)]
 use std::cell::RefCell;
+#[cfg(feature = "test-support")]
+use super::read_key;
 
 #[cfg(test)]
 use super::{

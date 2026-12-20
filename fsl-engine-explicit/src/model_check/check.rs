@@ -3282,7 +3282,7 @@ pub fn observe_discoveries_for_test(observer: Option<DiscoveryObserver>) {
 }
 
 #[cfg(test)]
-fn cancel_at_test_merge(cancel: &Cancel, merged: usize) {
+fn cancel_at_test_merge(cancel: &filament_exact::Cancel, merged: usize) {
     WORKER_TEST_HOOK.with(|slot| {
         if let Some(hook) = slot.borrow().as_ref() {
             if hook.cancel_after_merged == Some(merged)

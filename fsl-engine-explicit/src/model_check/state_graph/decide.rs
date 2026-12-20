@@ -820,6 +820,7 @@ mod tests {
     /// `UndecidedSuccessor`; item 1 over the same graph is `Witnessed`.
     #[test]
     fn a_refused_reading_opens_its_node_for_its_own_instance_only() {
+        fsl_eval::simulation::test_route::with_ctx(|ctx| {
         let graph = ExploredStateGraph {
             nodes: vec![GraphNode {
                 key: Some(StateKey::from_canonical_bytes(b"0".to_vec())),
@@ -858,7 +859,7 @@ mod tests {
             paths: unchecked,
             end,
             open,
-        } = decide_with_replay(&graph, form, &view(0), &[], None, None).expect("decides")
+        } = decide_with_replay(&graph, form, &view(0), Vec::new(), None, None, ctx).expect("decides")
         else {
             panic!("the refused reading must remain an unchecked witness");
         };
@@ -867,11 +868,12 @@ mod tests {
         assert_eq!(open, BTreeSet::from([OpenCause::UndecidedSuccessor]));
         let StateGraphOutcome::Witnessed {
             paths: witnessed, ..
-        } = decide_with_replay(&graph, form, &view(1), &[], None, None).expect("decides")
+        } = decide_with_replay(&graph, form, &view(1), Vec::new(), None, None, ctx).expect("decides")
         else {
             panic!("item 1 is witnessed");
         };
         assert_eq!(witnessed, paths);
+        });
     }
 
     /// A closed, completed graph over `count` nodes with `edges`, each
@@ -1077,6 +1079,7 @@ mod tests {
     /// certificate's `counts` fix that order.
     #[test]
     fn a_holding_certificate_orders_a_cycle_by_its_member_order() {
+        fsl_eval::simulation::test_route::with_ctx(|ctx| {
         let mut graph = graph_of(5, &[(0, 4), (1, 2), (1, 4), (2, 3), (3, 1)]);
         for (index, node) in graph.nodes.iter_mut().enumerate() {
             let reading = |holds| {
@@ -1128,7 +1131,7 @@ mod tests {
         };
         let form = StateGraphFormKind::UniquePath;
         let StateGraphOutcome::Holds { certificate } =
-            decide_with_replay(&graph, form, &view, &[], None, None).expect("decides")
+            decide_with_replay(&graph, form, &view, Vec::new(), None, None, ctx).expect("decides")
         else {
             panic!("one path leaves the only `from` node");
         };
@@ -1136,5 +1139,6 @@ mod tests {
             certificate.counts,
             vec![(0, 1, 1), (1, 2, 2), (2, 2, 4), (3, 2, 3), (4, 1, 0)]
         );
+        });
     }
 }

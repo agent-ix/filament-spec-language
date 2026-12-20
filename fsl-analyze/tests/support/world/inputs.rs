@@ -13,6 +13,7 @@
 //! it holds no certificate, key, expected verdict or checker entry.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use super::CheckedPackage;
 use fsl_semantics::check::{AdmittedImport, PackageDeclarations};
@@ -23,7 +24,7 @@ use serde_json::{json, Value as Json};
 /// A checked package, the documents it is read with and its initial states. A
 /// test file with more to hold names its own `extra`.
 pub(crate) struct World<E> {
-    pub(crate) package: CheckedPackage,
+    pub(crate) package: Arc<CheckedPackage>,
     pub(crate) documents: ModelDocuments,
     pub(crate) initial: Vec<DocumentRef>,
     pub(crate) extra: E,
@@ -42,7 +43,14 @@ impl ModelDocuments {
     /// The domain package `document`, with no snapshot yet.
     pub(crate) fn new(document: Vec<u8>) -> Self {
         Self {
-            packages: fsl_model_intake::package_input([document.as_slice()]).unwrap(),
+            packages: fsl_eval::simulation::test_route::with_ctx(|ctx| {
+                fsl_model_intake::package_input(
+                    [document.as_slice()],
+                    ctx.bounds(),
+                    ctx.builder(),
+                )
+                .unwrap()
+            }),
             document,
             snapshots: BTreeMap::new(),
         }
@@ -52,8 +60,14 @@ impl ModelDocuments {
     pub(crate) fn without_models() -> Self {
         Self {
             document: Vec::new(),
-            packages: fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-                .expect("no model documents"),
+            packages: fsl_eval::simulation::test_route::with_ctx(|ctx| {
+                fsl_model_intake::package_input(
+                    std::iter::empty::<&[u8]>(),
+                    ctx.bounds(),
+                    ctx.builder(),
+                )
+                .expect("no model documents")
+            }),
             snapshots: BTreeMap::new(),
         }
     }
@@ -160,31 +174,37 @@ pub(crate) fn declarations(
 ) -> Result<PackageDeclarations, UnitFailure> {
     let context = fsl_cst::ParserContext::new();
     let (parsed, built) = parse_unit(&context, text, source)?;
-    let models = fsl_semantics::model::intake::admit_unit(
-        &built.selections().models,
-        packages,
-        fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-    )
-    .map_err(|refusal| UnitFailure::Admission(format!("{refusal:?}")))?;
-    let models = match clauses {
-        OperationClauses::Parsed => models
-            .with_parsed_operation_clauses(|text| {
-                fsl_forms::parse_clause_form(
-                    &context,
-                    text,
-                    fsl_cst::SyntaxLimits::default(),
-                    &filament_exact::Cancel::new(),
-                )
-            })
-            .map_err(|refusal| UnitFailure::OperationClauses(format!("{refusal:?}")))?,
-        OperationClauses::Unparsed => models,
-    };
-    PackageDeclarations::assemble(
-        parsed.source().reference().clone(),
-        package_name.to_owned(),
-        built,
-        models,
-        imports,
-    )
-    .map_err(|refusal| UnitFailure::Assembly(format!("{refusal:?}")))
+    fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        let models = fsl_semantics::model::intake::admit_unit(
+            &built.selections().models,
+            packages,
+            fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .map_err(|refusal| UnitFailure::Admission(format!("{refusal:?}")))?;
+        let models = match clauses {
+            OperationClauses::Parsed => models
+                .with_parsed_operation_clauses(|text| {
+                    fsl_forms::parse_clause_form(
+                        &context,
+                        text,
+                        fsl_cst::SyntaxLimits::default(),
+                        &filament_exact::Cancel::new(),
+                    )
+                })
+                .map_err(|refusal| UnitFailure::OperationClauses(format!("{refusal:?}")))?,
+            OperationClauses::Unparsed => models,
+        };
+        PackageDeclarations::assemble(
+            parsed.source().reference().clone(),
+            package_name.to_owned(),
+            built,
+            models,
+            imports,
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .map_err(|refusal| UnitFailure::Assembly(format!("{refusal:?}")))
+    })
 }

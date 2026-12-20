@@ -320,7 +320,14 @@ mod deep_node_tests {
                     .expect("the nested id is valid");
                 }
                 let form = node_key_form(&key);
-                let read = read_node(&form, &mut Path::new()).expect("the form reads back");
+                let read = read_node(
+                    &form,
+                    &mut Path::new(),
+                    exec.bounds(),
+                    exec.storage().budget(),
+                )
+                .expect("the form reads back")
+                .expect("the form has no defect");
                 assert!(read == key);
                 fsl_foundation::node_wire::discard_node_json(form);
             })
@@ -340,6 +347,8 @@ mod effective_defect_tests {
     fn effective_id_defects_name_their_position() {
         let original = json!({"package": "p", "node": "n"});
         let leaf = json!({"owner_effective_type": null, "original": original});
+        let bounds = crate::route::test_bounds();
+        let exec = crate::route::route_exec(&bounds);
         for (form, cause, pointer) in [
             (json!([]), "wrong-value-kind", "/type"),
             (json!({"original": original}), "missing-member", "/type"),
@@ -384,7 +393,9 @@ mod effective_defect_tests {
         ] {
             let mut path = Path::new();
             path.push("type");
-            let Err(ReadStop::Defect(found)) = read_effective(&form, &path) else {
+            let Ok(Err(ReadStop::Defect(found))) =
+                read_effective(&form, &path, exec.bounds(), exec.storage().budget())
+            else {
                 panic!("{form} is read");
             };
             assert_eq!(found.code, Code::InvalidRuntimeInput, "{form}");
@@ -398,7 +409,9 @@ mod effective_defect_tests {
         assert!(crate::test_support::is_effective_form(&leaf));
         assert!(!crate::test_support::is_effective_form(&Json::Null));
         let nested = json!({"owner_effective_type": leaf, "original": original});
-        let read = read_effective(&nested, &Path::new()).expect("a nested id reads");
+        let read = read_effective(&nested, &Path::new(), exec.bounds(), exec.storage().budget())
+            .expect("the nested id is within bounds")
+            .expect("a nested id reads");
         assert_eq!(effective_form(&read), nested);
     }
 }

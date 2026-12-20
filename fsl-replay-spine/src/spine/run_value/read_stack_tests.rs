@@ -3,25 +3,31 @@
 
 use super::*;
 use ix_trace_rs::trace;
-use std::sync::Arc;
 
 pub(super) fn fixtures() -> (TypeEnvironment, Vec<(ValueType, Json, Json)>) {
     use filament_semantic_value::declaration::{
         CompositeDeclaration, FieldDeclaration, UnionMemberDeclaration,
     };
     let [record, tuple, union] = [201, 202, 203].map(crate::fixture_node);
-    let sequence = ValueType::Collection(Arc::new(CollectionType::new(
-        CollectionKind::Sequence,
-        ValueType::Integer,
-        None,
-    )));
-    let types = TypeEnvironment::new(
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
+    let sequence = ValueType::collection(
+        CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None),
+        &bounds,
+        &storage,
+    )
+    .expect("sequence descriptor is admitted");
+    let sequence_copy = || sequence.checked_copy(&bounds, &storage).expect("sequence copy");
+    let types = TypeEnvironment::bounded(
         [
             CompositeDeclaration::new(
                 record.clone(),
                 "ReadRecord",
                 CompositeShape::Record(vec![
-                    FieldDeclaration::new("first", sequence.clone(), Presence::Required),
+                    FieldDeclaration::new("first", sequence_copy(), Presence::Required),
                     FieldDeclaration::new("optional", ValueType::Boolean, Presence::Optional),
                 ]),
             ),
@@ -30,7 +36,8 @@ pub(super) fn fixtures() -> (TypeEnvironment, Vec<(ValueType, Json, Json)>) {
                 "ReadTuple",
                 CompositeShape::Tuple(vec![
                     ValueType::Boolean,
-                    ValueType::option(sequence.clone()),
+                    ValueType::option(sequence_copy(), &bounds, &storage)
+                        .expect("option descriptor is admitted"),
                 ]),
             ),
             CompositeDeclaration::new(
@@ -38,18 +45,32 @@ pub(super) fn fixtures() -> (TypeEnvironment, Vec<(ValueType, Json, Json)>) {
                 "ReadUnion",
                 CompositeShape::Union(vec![
                     UnionMemberDeclaration::from_verified(
-                        filament_exact::UnionMember::from_admitted(union.clone(), "Payload")
-                            .unwrap(),
-                        vec![ValueType::Boolean, sequence.clone()],
+                        filament_exact::UnionMember::construct(
+                            union.clone(),
+                            "Payload".to_owned(),
+                            &bounds,
+                            &storage,
+                        )
+                        .unwrap(),
+                        vec![ValueType::Boolean, sequence_copy()],
                     ),
                     UnionMemberDeclaration::from_verified(
-                        filament_exact::UnionMember::from_admitted(union.clone(), "Empty").unwrap(),
+                        filament_exact::UnionMember::construct(
+                            union.clone(),
+                            "Empty".to_owned(),
+                            &bounds,
+                            &storage,
+                        )
+                        .unwrap(),
                         vec![],
                     ),
                 ]),
             ),
         ],
         [],
+        filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+        &bounds,
+        &storage,
     )
     .expect("the bounded native declarations admit");
     let name = |key: &NodeKey| {
@@ -90,16 +111,20 @@ pub(super) fn fixtures() -> (TypeEnvironment, Vec<(ValueType, Json, Json)>) {
         CollectionKind::OrderedSet,
     ] {
         let tag = collection_tag(kind);
-        cases.push((ValueType::Collection(Arc::new(CollectionType::new(kind, ValueType::Integer, None))), single(tag, json!([{"integer":"2"},{"integer":"1"}])), json!({"type":tag,"elements":[{"type":"integer","value":"2"},{"type":"integer","value":"1"}]})));
+        cases.push((ValueType::collection(CollectionType::new(kind, ValueType::Integer, None), &bounds, &storage).expect("collection descriptor is admitted"), single(tag, json!([{"integer":"2"},{"integer":"1"}])), json!({"type":tag,"elements":[{"type":"integer","value":"2"},{"type":"integer","value":"1"}]})));
     }
-    let map = ValueType::Map(Arc::new(
+    let map = ValueType::map(
         MapType::new(
             ValueType::String,
-            ValueType::option(ValueType::Integer),
+            ValueType::option(ValueType::Integer, &bounds, &storage)
+                .expect("option descriptor is admitted"),
             None,
         )
         .unwrap(),
-    ));
+        &bounds,
+        &storage,
+    )
+    .expect("map descriptor is admitted");
     cases.push((map, json!({"map":[{"key":{"kind":"string","text":"b"},"value":{"present":{"integer":"7"}}},{"key":{"kind":"string","text":"a"},"value":{"absent":{}}}]}), json!({"type":"map","entries":[{"key":{"type":"string","value":"b"},"value":{"type":"option","value":integer()}},{"key":{"type":"string","value":"a"},"value":{"type":"option","value":null}}]})));
     (types, cases)
 }

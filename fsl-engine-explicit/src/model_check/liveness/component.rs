@@ -611,7 +611,7 @@ mod tests {
                 })
                 .collect();
             let all: BTreeSet<Vertex> = vertices.iter().copied().collect();
-            let analyses = analyze(&graph, &all, &constraints, &Cancel::new())
+            let analyses = analyze(&graph, &all, &constraints, &filament_exact::Cancel::new())
                 .expect("a known vertex set is analysed");
             let refs = refs(if rng.below(8) == 0 {
                 rng.below(count)
@@ -680,7 +680,7 @@ mod tests {
             .spawn(|| {
                 let (graph, constraints) = refining_chain(LEVELS);
                 let all: BTreeSet<Vertex> = graph.vertices().collect();
-                let analyses = analyze(&graph, &all, &constraints, &Cancel::new())
+                let analyses = analyze(&graph, &all, &constraints, &filament_exact::Cancel::new())
                     .expect("the chain is analysed");
                 let refs = refs(LEVELS + 1);
                 let tree = listed(&graph, &analyses, &refs).expect("the tree is listed");

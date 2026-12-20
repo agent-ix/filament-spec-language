@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use fsl_replay_spine::spine::{DependencyInput, SpineLimits};
 use fsl_foundation::SourceIdentity;
-use filament_exact::{Cancel, Integer, Value};
+use filament_exact::{Cancel, Integer, StorageBudget, StorageClass, Value};
 
 pub(crate) fn source() -> SourceIdentity {
     SourceIdentity::new("agent-ix", "spine-run-fixture")
@@ -55,7 +55,9 @@ pub(crate) fn lookup_driver_fixture(functions: &str) -> LookupDriverFixture {
          profile v = \"filament.model.complete/v1\";\n\
          model M = \"acme/orders\";\n{functions}\n"
     );
-    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let storage = StorageBudget::new(StorageClass::Builder, 1_000_000);
+    let packages = fsl_model_intake::package_input([bytes.as_slice()], &bounds, &storage).unwrap();
     LookupDriverFixture {
         source,
         packages,
@@ -79,6 +81,8 @@ pub(crate) fn lookup_driver_context(
     };
 
     let cancel = Cancel::new();
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let storage = StorageBudget::new(StorageClass::Builder, 1_000_000);
     let source_identity = source();
     let parsed = fsl_replay_spine::spine::parse(
         &fsl_replay_spine::spine::ParseRequest {
@@ -95,7 +99,8 @@ pub(crate) fn lookup_driver_context(
         &parsed,
         &fixture.packages,
         SpineLimits::default().model,
-        &cancel,
+        &bounds,
+        &storage,
     )
     .expect("the lookup driver model selects")
     .into_value();
@@ -106,7 +111,8 @@ pub(crate) fn lookup_driver_context(
             &models,
             &DependencyInput::default(),
             SpineLimits::default(),
-            &cancel,
+            &bounds,
+            &storage,
         ),
     )
     .expect("the lookup driver source checks")
@@ -147,15 +153,16 @@ pub(crate) fn lookup_driver_context(
         GeneralizationClosure::Closed,
         Some(1),
         &mut meter,
+        &bounds,
+        &storage,
     ) else {
         panic!("the lookup driver population admits");
     };
     let universe = view
         .object_universe_of(&type_key)
         .expect("Gadget has a universe")
-        .identity()
+        .identity(&bounds, &storage)
         .expect("a universe identity");
-    let bounds = fsl_replay_spine::route::test_bounds();
     let exec = fsl_replay_spine::route::route_exec(&bounds);
     let reference = |object: &str| {
         let object = filament_exact::ObjectId::construct(
@@ -194,6 +201,8 @@ pub(crate) fn lookup_driver_context(
             ),
         ],
         &[],
+        &bounds,
+        &storage,
     )
     .expect("the lookup driver object closure admits");
     let population_id = binding.population_id();
