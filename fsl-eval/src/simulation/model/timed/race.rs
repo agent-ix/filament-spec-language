@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-253/FR-254: one exact timed race and the ordered tie steps it takes.
 
+use std::cmp::Ordering;
+
 use filament_checked::model::probabilistic::DelayDistribution;
 use filament_checked::model::task::Workload;
-use filament_exact::{Identifier, Integer, Rational, Value};
+use filament_exact::{Identifier, Rational, Stop, StorageBox, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 use ix_trace_rs::implements;
@@ -19,8 +21,9 @@ use crate::simulation::sampled::{
 use crate::simulation::sampled::{
     Draw, DrawValue, SampleEnd, SampleStop, SampledBehaviour, SampledStep, StepAt,
 };
+use crate::simulation::model::ModelKeyError;
 use crate::simulation::StateKey;
-use crate::temporal::{TemporalRefusal, TimedTrace};
+use crate::temporal::{Numbers, TemporalRefusal, TimedTrace};
 
 /// One transition taken by a timed race. The first transition has the
 /// minimum sampled delay; later transitions in the same tie have delay 0.
@@ -29,11 +32,11 @@ pub struct TimedRaceStep {
     /// The operation transition.
     pub transition: ModelTransition,
     /// The exact delay before this transition.
-    pub delay: Rational,
+    pub delay: StorageBox<Rational>,
     /// The reached timed state.
     pub state: TimedState,
     /// This ordered race outcome's probability factor.
-    pub probability: Rational,
+    pub probability: StorageBox<Rational>,
     /// The draws the step consumed, in consumption order. Every draw of a
     /// race is a choice of its one step (FSpec FR-420 "The race"): the first
     /// step the race takes carries every racing identity's delay draw, the
@@ -51,7 +54,7 @@ pub struct TimedRace {
     /// The timed state after the tie sequence.
     pub state: TimedState,
     /// The joint probability of the delay draws and ordered tie outcome.
-    pub probability: Rational,
+    pub probability: StorageBox<Rational>,
     /// Whether the state had no racing identity and therefore takes the idle
     /// tail.
     pub idle: bool,
@@ -71,7 +74,7 @@ pub struct TimedSchedulerChoice {
     /// Enabled free-delay identities and their admissible windows.
     pub free_delays: Vec<super::ScheduledWindow>,
     /// The joint probability of the draws in `draws`.
-    pub probability: Rational,
+    pub probability: StorageBox<Rational>,
 }
 
 /// One stochastic delay draw made before a scheduler-owned free delay.
@@ -80,9 +83,9 @@ pub struct TimedRaceDraw {
     /// The operation whose delay was sampled.
     pub transition: ModelTransition,
     /// The exact sampled delay.
-    pub delay: Rational,
+    pub delay: StorageBox<Rational>,
     /// The probability of that delay draw.
-    pub probability: Rational,
+    pub probability: StorageBox<Rational>,
     /// The choice index used to make the draw, if it consumed one.
     pub choices: Vec<u32>,
 }
@@ -123,6 +126,12 @@ pub enum TimedRaceStop {
     Internal(InternalFault),
 }
 
+impl From<Stop> for TimedRaceStop {
+    fn from(stop: Stop) -> Self {
+        Self::Timed(TimedStop::from(stop))
+    }
+}
+
 /// A sampled timed run: its positions up to the end of its window, with the
 /// delay carried on each transition step.
 #[derive(Clone, Debug)]
@@ -140,7 +149,7 @@ pub struct TimedSample {
     pub steps: Vec<SampledStep>,
     /// The last time stamp the window admits, or `None` where no position
     /// started it.
-    pub window_end: Option<Rational>,
+    pub window_end: Option<StorageBox<Rational>>,
     /// How the run ends after its last position.
     pub end: SampleEnd,
 }
@@ -164,6 +173,30 @@ pub enum TimedSampleStop {
         /// The key of the time-locked state.
         state: StateKey,
     },
+}
+
+impl From<Stop> for TimedSampleStop {
+    fn from(stop: Stop) -> Self {
+        Self::Race(TimedRaceStop::from(stop))
+    }
+}
+
+/// `value` held under the bounds of `ctx`.
+fn boxed(value: Rational, ctx: &EvalContext<'_>) -> Result<StorageBox<Rational>, Stop> {
+    StorageBox::admitted(value, ctx.bounds(), ctx.builder())
+}
+
+/// The canonical key of `state`: a stop is kept, any other refusal is the
+/// race's missing state key.
+fn key_of(
+    system: &TimedSystem<'_, '_>,
+    state: &TimedState,
+    ctx: &EvalContext<'_>,
+) -> Result<StateKey, TimedRaceStop> {
+    system.state_key(state, ctx).map_err(|error| match error {
+        ModelKeyError::Stopped(stop) => TimedRaceStop::from(stop),
+        _ => TimedRaceStop::StateKey,
+    })
 }
 
 /// Sample one timed run whose window `[0, horizon]` starts at its first
@@ -230,14 +263,15 @@ pub fn sample_timed_from(
     max_sample_steps: u64,
     ctx: &mut EvalContext<'_>,
 ) -> Result<TimedSample, TimedSampleStop> {
-    let start = system
-        .state_key(initial)
-        .map_err(|_| TimedRaceStop::StateKey)?;
+    let start = key_of(system, initial, ctx)?;
     let mut state = initial.clone();
-    let mut stamp = zero();
+    let mut stamp = boxed(Numbers::of(ctx).zero()?, ctx)?;
     let mut steps = Vec::new();
-    let mut run = TimedBehaviour::new(state.clone());
-    let mut window_end = opens.starts(&state).then(|| within.clone());
+    let mut run = TimedBehaviour::new(state.clone(), ctx)?;
+    let mut window_end = None;
+    if opens.starts(&state) {
+        window_end = Some(boxed(Numbers::of(ctx).copy(within)?, ctx)?);
+    }
     let ticking = system.tick_period();
     let positions = |steps: &Vec<SampledStep>| u64::try_from(steps.len()).unwrap_or(u64::MAX);
     let end = 'run: loop {
@@ -253,23 +287,25 @@ pub fn sample_timed_from(
                 tick_step(system, &state, workload, step_at, ctx)?
             else {
                 if let (Some(period), Some(end)) = (ticking, &window_end) {
-                    let mut stutter = stamp.add(period);
-                    while stutter <= *end {
+                    let mut stutter = Numbers::of(ctx).add(&stamp, period)?;
+                    while Numbers::of(ctx).order(&stutter, end)? != Ordering::Greater {
                         if u64::try_from(run.positions().len()).unwrap_or(u64::MAX)
                             > max_sample_steps
                         {
                             return Err(TimedSampleStop::MaxSampleSteps);
                         }
-                        let next = stutter.add(period);
-                        run.push(state.clone(), stutter, None);
+                        let next = Numbers::of(ctx).add(&stutter, period)?;
+                        run.push(state.clone(), boxed(stutter, ctx)?, None);
                         stutter = next;
                     }
                 }
                 break SampleEnd::Complete;
             };
-            let next_stamp = stamp.add(&advance);
-            if window_end.as_ref().is_some_and(|end| next_stamp > *end) {
-                break SampleEnd::Crossing(Box::new(step));
+            let next_stamp = boxed(Numbers::of(ctx).add(&stamp, &advance)?, ctx)?;
+            if let Some(end) = &window_end {
+                if Numbers::of(ctx).order(&next_stamp, end)? == Ordering::Greater {
+                    break SampleEnd::Crossing(Box::new(step));
+                }
             }
             if positions(&steps) >= max_sample_steps {
                 return Err(TimedSampleStop::MaxSampleSteps);
@@ -279,7 +315,7 @@ pub fn sample_timed_from(
             stamp = next_stamp;
             run.push(state.clone(), stamp.clone(), Some(guarded));
             if window_end.is_none() && opens.starts(&state) {
-                window_end = Some(stamp.add(within));
+                window_end = Some(boxed(Numbers::of(ctx).add(&stamp, within)?, ctx)?);
             }
             continue;
         }
@@ -294,22 +330,23 @@ pub fn sample_timed_from(
         }
         let mut advanced = false;
         for race_step in race.steps {
-            let next_stamp = stamp.add(&race_step.delay);
+            let next_stamp = boxed(Numbers::of(ctx).add(&stamp, &race_step.delay)?, ctx)?;
             let rewards = step_rewards(system, &state, &race_step.transition, ctx)?;
-            let passes = window_end.as_ref().is_some_and(|end| next_stamp > *end);
+            let passes = match &window_end {
+                Some(end) => Numbers::of(ctx).order(&next_stamp, end)? == Ordering::Greater,
+                None => false,
+            };
             if !passes && positions(&steps) >= max_sample_steps {
                 return Err(TimedSampleStop::MaxSampleSteps);
             }
-            let post_state = system
-                .state_key(&race_step.state)
-                .map_err(|_| TimedRaceStop::StateKey)?;
+            let post_state = key_of(system, &race_step.state, ctx)?;
             let step = SampledStep {
                 transition: TransitionId::Operation(race_step.transition),
-                delay: Some(race_step.delay.clone()),
+                delay: Some(Numbers::of(ctx).copy(&race_step.delay)?),
                 post_state,
                 draws: race_step.draws,
                 random: Vec::new(),
-                probability: race_step.probability,
+                probability: Numbers::of(ctx).copy(&race_step.probability)?,
                 rewards,
             };
             if passes {
@@ -320,14 +357,14 @@ pub fn sample_timed_from(
             stamp = next_stamp;
             run.push(state.clone(), stamp.clone(), Some(race_step.guarded));
             if window_end.is_none() && opens.starts(&state) {
-                window_end = Some(stamp.add(within));
+                window_end = Some(boxed(Numbers::of(ctx).add(&stamp, within)?, ctx)?);
             }
             advanced = true;
         }
         if !advanced {
             // `quiescent_end` admits its own reads: `opens` admits its
             // readings itself, and a turn does not nest.
-            break quiescent_end(system, &state, &stamp, window_end.as_ref(), opens, ctx)?;
+            break quiescent_end(system, &state, &stamp, window_end.as_deref(), opens, ctx)?;
         }
     };
     Ok(TimedSample {
@@ -362,17 +399,18 @@ pub(crate) fn quiescent_end(
     opens: &mut dyn WindowStart,
     ctx: &mut EvalContext<'_>,
 ) -> Result<SampleEnd, TimedRaceStop> {
-    let remaining = window_end.map(|end| end.sub(stamp));
+    let remaining = match window_end {
+        Some(end) => Some(Numbers::of(ctx).sub(end, stamp)?),
+        None => None,
+    };
     if let Some((locked, delay)) = time_locked(system, state, remaining.as_ref(), ctx)? {
         return Ok(SampleEnd::TimeLock {
-            state: system
-                .state_key(&locked)
-                .map_err(|_| TimedRaceStop::StateKey)?,
-            stamp: stamp.add(&delay),
+            state: key_of(system, &locked, ctx)?,
+            stamp: Numbers::of(ctx).add(stamp, &delay)?,
         });
     }
     let tail = match window_end {
-        Some(end) => stamp < end,
+        Some(end) => Numbers::of(ctx).order(stamp, end)? == Ordering::Less,
         None => opens.can_start_on_idle_tail(state),
     };
     if tail
@@ -421,17 +459,24 @@ pub(crate) fn time_locked(
     let Some((upper, closed)) = delays.upper() else {
         return Ok(None);
     };
-    if remaining.is_some_and(|remaining| upper > remaining || (closed && upper == remaining)) {
-        return Ok(None);
+    if let Some(remaining) = remaining {
+        let beyond = match Numbers::of(ctx).order(upper, remaining)? {
+            Ordering::Greater => true,
+            Ordering::Equal => closed,
+            Ordering::Less => false,
+        };
+        if beyond {
+            return Ok(None);
+        }
     }
     if !closed {
-        return Ok(Some((state.clone(), zero())));
+        return Ok(Some((state.clone(), Numbers::of(ctx).zero()?)));
     }
-    system
+    let locked = system
         .delay(state, upper, ctx)
         .map_err(TimedRaceStop::Timed)?
-        .ok_or(TimedRaceStop::StateKey)
-        .map(|locked| Some((locked, upper.clone())))
+        .ok_or(TimedRaceStop::StateKey)?;
+    Ok(Some((locked, Numbers::of(ctx).copy(upper)?)))
 }
 
 /// What one more race of an unbounded timed walk yields (FR-420 "Delay-weighted
@@ -471,9 +516,7 @@ pub fn advance_timed(
     }
     match time_locked(system, state, None, ctx)? {
         Some((locked, _)) => Err(TimedSampleStop::TimeLockedSample {
-            state: system
-                .state_key(&locked)
-                .map_err(|_| TimedRaceStop::StateKey)?,
+            state: key_of(system, &locked, ctx)?,
         }),
         None => Ok(TimedAdvance::Terminal),
     }
@@ -487,8 +530,8 @@ impl TimedSample {
     /// # Errors
     ///
     /// As [`TimedTrace::through`], for a run whose stamps are not a trace.
-    pub fn timed_trace(&self) -> Result<TimedTrace, TemporalRefusal> {
-        self.completion(&[])
+    pub fn timed_trace(&self, ctx: &EvalContext<'_>) -> Result<TimedTrace, TemporalRefusal> {
+        self.completion(&[], ctx)
     }
 
     /// The run's positions followed by stutter positions of its last state at
@@ -499,17 +542,31 @@ impl TimedSample {
     /// # Errors
     ///
     /// As [`TimedTrace::through`], for stamps that are not a trace.
-    pub fn completion(&self, stutters: &[&Rational]) -> Result<TimedTrace, TemporalRefusal> {
-        let stamps: Vec<Rational> = self
-            .run
-            .positions()
-            .iter()
-            .map(|position| position.stamp().clone())
-            .chain(stutters.iter().map(|stamp| (*stamp).clone()))
-            .collect();
+    pub fn completion(
+        &self,
+        stutters: &[&Rational],
+        ctx: &EvalContext<'_>,
+    ) -> Result<TimedTrace, TemporalRefusal> {
+        let numbers = Numbers::of(ctx);
+        let refused = |stop| crate::temporal::stop_refusal(ctx, stop);
+        let positions = self.run.positions();
+        let count = positions.len().saturating_add(stutters.len());
+        let mut stamps = Vec::new();
+        stamps.try_reserve_exact(count).map_err(|_| {
+            TemporalRefusal::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                requested: count.saturating_mul(std::mem::size_of::<Rational>()),
+            })
+        })?;
+        let stamped = positions.iter().map(super::TimedPosition::stamp);
+        for stamp in stamped.chain(stutters.iter().copied()) {
+            stamps.push(numbers.copy(stamp).map_err(refused)?);
+        }
         match &self.window_end {
-            Some(end) => TimedTrace::through(stamps, end.clone()),
-            None => TimedTrace::new(stamps),
+            Some(end) => {
+                let end = numbers.copy(end).map_err(refused)?;
+                TimedTrace::through(stamps, end, ctx)
+            }
+            None => TimedTrace::new(stamps, ctx),
         }
     }
 
@@ -598,9 +655,7 @@ fn tick_step(
         return Ok(None);
     };
     let model = system.model_system();
-    let key = system
-        .state_key(state)
-        .map_err(|_| TimedRaceStop::StateKey)?;
+    let key = key_of(system, state, ctx)?;
     let taken = take_enabled_step(model, workload, &actions, &key, at)
         .map_err(|stop| TimedSampleStop::Step(Box::new(stop)))?;
     let TransitionId::Operation(transition) = &taken.transition else {
@@ -610,13 +665,14 @@ fn tick_step(
         .into_iter()
         .find(|(step, _)| step.transition() == transition)
         .ok_or(TimedRaceStop::TieDisabled)?;
-    let advance = system.tick_of(step.operation());
-    let post_state = system
-        .state_key(&next)
-        .map_err(|_| TimedRaceStop::StateKey)?;
+    let advance = match system.tick_of(step.operation()) {
+        Some(period) => Numbers::of(ctx).copy(period)?,
+        None => Numbers::of(ctx).zero()?,
+    };
+    let post_state = key_of(system, &next, ctx)?;
     let sampled = SampledStep {
         transition: taken.transition,
-        delay: Some(zero()),
+        delay: Some(Numbers::of(ctx).zero()?),
         post_state,
         draws: taken.draws,
         random: taken.random,
@@ -628,8 +684,8 @@ fn tick_step(
 
 struct Candidate {
     step: GuardedStep,
-    delay: Rational,
-    delay_probability: Rational,
+    delay: StorageBox<Rational>,
+    delay_probability: StorageBox<Rational>,
     /// The delay draw's choice index, or `None` where it drew nothing.
     choice: Option<u32>,
     /// The tie-break draws that placed it, filled in tie order.
@@ -657,20 +713,18 @@ pub fn sample_timed_race(
         return Ok(TimedRace {
             steps: Vec::new(),
             state: state.clone(),
-            probability: one(),
+            probability: boxed(Numbers::of(ctx).one()?, ctx)?,
             idle: true,
             scheduler_choice: None,
         });
     }
-    let key = system
-        .state_key(state)
-        .map_err(|_| TimedRaceStop::StateKey)?;
+    let key = key_of(system, state, ctx)?;
     let mut choice = at.choice;
     let mut candidates = Vec::new();
     let mut stochastic_draws = Vec::new();
     let mut free_delays = Vec::new();
     for window in windows {
-        let Some(distribution) = &window.distribution else {
+        let Some(distribution) = system.delay_law(&window) else {
             free_delays.push(window);
             continue;
         };
@@ -711,23 +765,25 @@ pub fn sample_timed_race(
         } = drawn;
         let candidate = Candidate {
             step: window.transition,
-            delay: delay.clone(),
-            delay_probability: probability.clone(),
+            delay: boxed(delay, ctx)?,
+            delay_probability: boxed(probability, ctx)?,
             choice: drew,
             ties: Vec::new(),
         };
         stochastic_draws.push(TimedRaceDraw {
             transition: candidate.step.transition().clone(),
-            delay,
-            probability,
+            delay: candidate.delay.clone(),
+            probability: candidate.delay_probability.clone(),
             choices,
         });
         candidates.push(candidate);
     }
     if !free_delays.is_empty() {
-        let probability = stochastic_draws
-            .iter()
-            .fold(one(), |product, draw| product.mul(&draw.probability));
+        let mut probability = Numbers::of(ctx).one()?;
+        for draw in &stochastic_draws {
+            probability = Numbers::of(ctx).mul(&probability, &draw.probability)?;
+        }
+        let probability = boxed(probability, ctx)?;
         return Ok(TimedRace {
             steps: Vec::new(),
             state: state.clone(),
@@ -745,64 +801,75 @@ pub fn sample_timed_race(
         return Ok(TimedRace {
             steps: Vec::new(),
             state: state.clone(),
-            probability: one(),
+            probability: boxed(Numbers::of(ctx).one()?, ctx)?,
             idle: true,
             scheduler_choice: None,
         });
     }
-    let delay_mass = candidates_probability(&candidates);
+    let delay_mass = candidates_probability(&candidates, ctx)?;
     // Every racer's delay draw, in the order the draws were made: the race's
     // first step consumed them all, the losers' included (FSpec FR-410).
-    let mut pending: Vec<Draw> = candidates
-        .iter()
-        .map(|candidate| Draw {
+    let mut pending: Vec<Draw> = Vec::with_capacity(candidates.len());
+    for candidate in &candidates {
+        pending.push(Draw {
             choice: candidate.choice,
             value: DrawValue::Delay {
                 identity: candidate.step.transition().clone(),
-                delay: candidate.delay.clone(),
+                delay: Numbers::of(ctx).copy(&candidate.delay)?,
             },
-        })
-        .collect();
-    let least = candidates
-        .iter()
-        .map(|candidate| &candidate.delay)
-        .min()
-        .expect("a non-empty candidate list")
-        .clone();
+        });
+    }
+    // The least delay, the first of the least when several tie.
+    let mut least: Option<&StorageBox<Rational>> = None;
+    for candidate in &candidates {
+        least = Some(match least {
+            Some(held)
+                if Numbers::of(ctx).order(held, &candidate.delay)? != Ordering::Greater =>
+            {
+                held
+            }
+            _ => &candidate.delay,
+        });
+    }
+    let delay = least.ok_or(TimedRaceStop::TieDisabled)?.clone();
     let mut tied: Vec<Candidate> = candidates
         .into_iter()
-        .filter(|candidate| candidate.delay == least)
+        .filter(|candidate| candidate.delay == delay)
         .collect();
-    let delay = least;
     let mut ordered = Vec::new();
     let mut tie_factors = Vec::new();
     while !tied.is_empty() {
-        let mut operations: Vec<(String, Rational, Vec<usize>)> = Vec::new();
+        let mut operations: Vec<(String, Vec<usize>)> = Vec::new();
+        let mut weights: Vec<Rational> = Vec::new();
         for (index, candidate) in tied.iter().enumerate() {
             let operation = candidate.step.operation().to_owned();
-            if let Some((_, _, identities)) = operations
-                .iter_mut()
-                .find(|(text, _, _)| text == &operation)
-            {
+            let known = operations.iter_mut().find(|(text, _)| text == &operation);
+            if let Some((_, identities)) = known {
                 identities.push(index);
                 continue;
             }
-            let weight = workload_weight(system, workload, &operation)?;
-            operations.push((operation, weight, vec![index]));
+            weights.push(workload_weight(system, workload, &operation, ctx)?);
+            operations.push((operation, vec![index]));
         }
-        let weights: Vec<_> = operations
-            .iter()
-            .map(|(_, weight, _)| weight.clone())
-            .collect();
         let point = ChoicePoint { choice, ..at };
         let selected = choose(&weights, point)?;
-        let (operation, operation_weight, identities) = &operations[selected.index];
-        let operation_total = weights.iter().fold(zero(), |sum, weight| sum.add(weight));
-        let op_probability = quotient(operation_weight, &operation_total);
+        let (Some((_, identities)), Some(operation_weight)) =
+            (operations.get(selected.index), weights.get(selected.index))
+        else {
+            return Err(TimedRaceStop::DrawRange);
+        };
+        let mut operation_total = Numbers::of(ctx).zero()?;
+        for weight in &weights {
+            operation_total = Numbers::of(ctx).add(&operation_total, weight)?;
+        }
+        let op_probability = quotient(operation_weight, &operation_total, ctx)?;
         let identity_index = if identities.len() == 1 {
             0
         } else {
-            let identity_weights = vec![one(); identities.len()];
+            let mut identity_weights = Vec::with_capacity(identities.len());
+            for _ in identities {
+                identity_weights.push(Numbers::of(ctx).one()?);
+            }
             let point = ChoicePoint {
                 choice: choice
                     .checked_add(u32::from(selected.consumed))
@@ -814,13 +881,10 @@ pub fn sample_timed_race(
         let index = *identities
             .get(identity_index)
             .ok_or(TimedRaceStop::DrawRange)?;
-        tie_factors.push(
-            op_probability
-                .div(&Rational::from_integer(Integer::from(
-                    identities.len() as u64
-                )))
-                .expect("positive tie count"),
-        );
+        let count = u64::try_from(identities.len()).map_err(|_| TimedRaceStop::DrawRange)?;
+        let count = Numbers::of(ctx).from_count(count)?;
+        tie_factors.push(quotient(&op_probability, &count, ctx)?);
+        let identities = identities.len();
         let mut candidate = tied.remove(index);
         if selected.consumed {
             candidate.ties.push(Draw {
@@ -832,7 +896,7 @@ pub fn sample_timed_race(
             });
             choice = choice.checked_add(1).ok_or(TimedRaceStop::DrawRange)?;
         }
-        if identities.len() > 1 {
+        if identities > 1 {
             candidate.ties.push(Draw {
                 choice: Some(choice),
                 value: DrawValue::Item {
@@ -842,7 +906,6 @@ pub fn sample_timed_race(
             });
             choice = choice.checked_add(1).ok_or(TimedRaceStop::DrawRange)?;
         }
-        let _ = operation;
         ordered.push(candidate);
     }
     for candidate in &mut ordered {
@@ -850,9 +913,9 @@ pub fn sample_timed_race(
     }
     let mut current = state.clone();
     let mut steps = Vec::new();
-    let mut remaining_probability = delay_mass;
-    for (index, candidate) in ordered.into_iter().enumerate() {
-        let after_delay = if index == 0 {
+    for (index, (candidate, tie_factor)) in ordered.into_iter().zip(&tie_factors).enumerate() {
+        let first = index == 0;
+        let after_delay = if first {
             system
                 .delay(&current, &delay, ctx)
                 .map_err(TimedRaceStop::Timed)?
@@ -869,32 +932,35 @@ pub fn sample_timed_race(
         let Some(reached) = reached else {
             continue;
         };
-        let factor = if index == 0 {
-            remaining_probability.mul(&tie_factors[index])
+        let factor = if first {
+            Numbers::of(ctx).mul(&delay_mass, tie_factor)?
         } else {
-            tie_factors[index].clone()
+            Numbers::of(ctx).copy(tie_factor)?
         };
-        if index == 0 {
-            remaining_probability = one();
-        }
+        let step_delay = if first {
+            delay.clone()
+        } else {
+            boxed(Numbers::of(ctx).zero()?, ctx)?
+        };
         steps.push(TimedRaceStep {
             transition: candidate.step.transition().clone(),
-            delay: if index == 0 { delay.clone() } else { zero() },
+            delay: step_delay,
             state: reached.clone(),
-            probability: factor,
+            probability: boxed(factor, ctx)?,
             // The race's draws go on the first step it takes.
             draws: std::mem::take(&mut pending),
             guarded: candidate.step,
         });
         current = reached;
     }
-    let probability = steps.iter().fold(one(), |product, step: &TimedRaceStep| {
-        product.mul(&step.probability)
-    });
+    let mut probability = Numbers::of(ctx).one()?;
+    for step in &steps {
+        probability = Numbers::of(ctx).mul(&probability, &step.probability)?;
+    }
     Ok(TimedRace {
         steps,
         state: current,
-        probability,
+        probability: boxed(probability, ctx)?,
         idle: false,
         scheduler_choice: None,
     })
@@ -919,12 +985,14 @@ fn choose(weights: &[Rational], at: ChoicePoint) -> Result<Chosen, TimedRaceStop
     })
 }
 
+/// The workload weight of `operation`, copied under the bounds of `ctx`.
 pub(crate) fn workload_weight(
     system: &TimedSystem<'_, '_>,
     workload: &Workload,
     operation: &str,
+    ctx: &EvalContext<'_>,
 ) -> Result<Rational, TimedRaceStop> {
-    workload
+    let (_, weight) = workload
         .operations()
         .iter()
         .find(|(candidate, _)| {
@@ -933,24 +1001,30 @@ pub(crate) fn workload_weight(
                 .operation_text(candidate.declaring().clone(), candidate.name())
                 == Some(operation)
         })
-        .map(|(_, weight)| weight.clone())
+        .ok_or(TimedRaceStop::MissingWeight)?;
+    Ok(Numbers::of(ctx).copy(weight)?)
+}
+
+fn candidates_probability(
+    candidates: &[Candidate],
+    ctx: &EvalContext<'_>,
+) -> Result<Rational, Stop> {
+    let numbers = Numbers::of(ctx);
+    let mut product = numbers.one()?;
+    for candidate in candidates {
+        product = numbers.mul(&product, &candidate.delay_probability)?;
+    }
+    Ok(product)
+}
+
+/// `numerator / denominator`; a zero denominator is a workload that gives
+/// the tied operations no positive weight.
+fn quotient(
+    numerator: &Rational,
+    denominator: &Rational,
+    ctx: &EvalContext<'_>,
+) -> Result<Rational, TimedRaceStop> {
+    Numbers::of(ctx)
+        .div(numerator, denominator)?
         .ok_or(TimedRaceStop::MissingWeight)
-}
-
-fn candidates_probability(candidates: &[Candidate]) -> Rational {
-    candidates.iter().fold(one(), |product, candidate| {
-        product.mul(&candidate.delay_probability)
-    })
-}
-
-fn quotient(numerator: &Rational, denominator: &Rational) -> Rational {
-    numerator.div(denominator).expect("positive workload total")
-}
-
-fn one() -> Rational {
-    Rational::from_integer(Integer::one())
-}
-
-fn zero() -> Rational {
-    Rational::from_integer(Integer::zero())
 }

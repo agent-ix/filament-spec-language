@@ -67,6 +67,8 @@ mod tuple;
 mod visit;
 mod window;
 
+pub(crate) use visit::refusal as stop_refusal;
+
 pub use fsl_eval_kernel::temporal_subject::samples_subject_admitted;
 
 pub use covered::CoveredList;

@@ -1141,7 +1141,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             };
             // A population with no universe refuses `RequiresBound`, naming
             // it (FR-239, FR-230).
-            let members = system.universe_members(&owner)?;
+            let members = system.universe_members(&owner, ctx.bounds(), ctx.builder())?;
             // Overlapping populations can list the same object key. Keep
             // one placement and allow its object to be held in any of them.
             let mut by_key = std::collections::BTreeMap::new();
@@ -1176,6 +1176,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             system,
             crate::simulation::BOUND_POSITIONS,
             Some(&clock_selectors),
+            ctx,
         )?;
         let mut places = Vec::new();
         let mut holders = Vec::new();
@@ -1300,8 +1301,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     pub fn free_delay(
         system: &'s ModelSystem<'a>,
         max_clocks: std::num::NonZeroU64,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self, TimedSubjectRefusal> {
-        super::check_model_bounds(system, crate::simulation::BOUND_POSITIONS)?;
+        super::check_model_bounds(system, crate::simulation::BOUND_POSITIONS, ctx)?;
         Ok(Self {
             system,
             model: None,
