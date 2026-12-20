@@ -420,6 +420,25 @@ pub fn output_admission_catalog(
     (code, catalog.cause())
 }
 
+/// The catalog code and cause of a stop record. A cancel or deadline keeps
+/// its own code; every other stop names the bound kind. No stop is a verdict
+/// or an invalid input.
+#[must_use]
+pub fn stop_record_catalog(
+    record: &fsl_foundation::stop_record::StopRecord,
+) -> (Code, &'static str) {
+    use fsl_foundation::stop_record::StopCause;
+    match record.cause {
+        StopCause::Cancelled => (Code::Cancelled, "requested"),
+        StopCause::Deadline => (Code::Cancelled, "deadline"),
+        StopCause::StorageLimit => (Code::ResourceExhausted, record.cause.as_str()),
+        StopCause::ValueLimit
+        | StopCause::SearchLimit
+        | StopCause::LiveFrames
+        | StopCause::InputLimit => (Code::StageLimitExceeded, record.cause.as_str()),
+    }
+}
+
 /// Classify a kernel stop: a cancellation or deadline is `cancelled`, a value
 /// limit or storage bound is an exhausted resource, an allocator or layout
 /// failure keeps its physical cause, and a semantic stop is a broken invariant.
