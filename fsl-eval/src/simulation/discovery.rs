@@ -364,10 +364,20 @@ pub fn enumerate_request<S: TransitionSystem, R: Root>(
                     return Err(NotSimulated::native_construction(stop));
                 }
                 // FR-634 "Stopped expansion": the state's invariants are
-                // still read, as a sampled trace's final state's are.
-                if let Some(entry) = store.states.get_mut(position) {
-                    entry.findings = system.findings_at_stop(&state, ctx);
-                }
+                // still read, as a sampled trace's final state's are. When that
+                // reading stops too, its stop is the one the walk reports.
+                let stop = match system.findings_at_stop(&state, ctx) {
+                    Ok(findings) => {
+                        if let Some(entry) = store.states.get_mut(position) {
+                            entry.findings = findings;
+                        }
+                        stop
+                    }
+                    Err(later) if later.allocation_requested.is_some() => {
+                        return Err(NotSimulated::native_construction(later));
+                    }
+                    Err(later) => later,
+                };
                 frontier.push(position);
                 end = Some(EnumerationEnd::Stopped(stop.cause, stop.limit));
                 break;
@@ -430,15 +440,30 @@ pub fn enumerate_request<S: TransitionSystem, R: Root>(
             // bounds: no successor is computed or keyed, and nothing
             // here changes how the walk ended. An evaluation that stops, or
             // that the run's cancellation forestalls, reports each invariant
-            // undetermined with that stop as its cause.
-            let findings = if poll() {
+            // undetermined with that stop as its cause. Naming those findings
+            // can stop in turn; that stop ends the walk, and the states not
+            // yet evaluated keep no findings.
+            let named = if poll() {
                 Some(system.stopped_findings(state, CANCELLED_STOP, ctx))
             } else {
-                system.state_findings(state, ctx).map(|evaluated| {
-                    evaluated.unwrap_or_else(|stop| system.stopped_findings(state, stop, ctx))
-                })
+                match system.state_findings(state, ctx) {
+                    None => None,
+                    Some(Ok(findings)) => Some(Ok(findings)),
+                    Some(Err(stop)) => Some(system.stopped_findings(state, stop, ctx)),
+                }
             };
-            if let (Some(findings), Some(entry)) = (findings, store.states.get_mut(*at)) {
+            let findings = match named {
+                None => continue,
+                Some(Ok(findings)) => findings,
+                Some(Err(stop)) if stop.allocation_requested.is_some() => {
+                    return Err(NotSimulated::native_construction(stop));
+                }
+                Some(Err(stop)) => {
+                    end = Some(EnumerationEnd::Stopped(stop.cause, stop.limit));
+                    break;
+                }
+            };
+            if let Some(entry) = store.states.get_mut(*at) {
                 entry.findings = findings;
             }
         }

@@ -7270,7 +7270,20 @@ fn rebuild_model_trace(
                 if index < requested.len() {
                     return Ok(None);
                 }
-                let state_findings = view.findings_at_stop(&current, &mut *ctx);
+                // When reading the state's findings stops too, that stop is
+                // the one the shrunk trace reports.
+                let state_findings = match view.findings_at_stop(&current, &mut *ctx) {
+                    Ok(state_findings) => state_findings,
+                    Err(later) if later.allocation_requested.is_some() => {
+                        return Err(ModelShrinkError::NotSimulated(
+                            NotSimulated::native_construction(later),
+                        ));
+                    }
+                    Err(later) => {
+                        stopped = Some(StopReason::Stopped(later.cause));
+                        break;
+                    }
+                };
                 if let Ok(state_findings) =
                     fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
                 {

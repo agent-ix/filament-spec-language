@@ -324,15 +324,26 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
                 if stop.allocation_requested.is_some() {
                     return Err(NotSimulated::native_construction(stop.clone()));
                 }
-                let state_findings = system.findings_at_stop(&current, ctx);
-                if let Ok(state_findings) = fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
-                {
-                    findings.push(StateFindings {
-                        state: current_key.clone(),
-                        depth: steps.len(),
-                        findings: state_findings,
-                    });
-                }
+                // When reading the state's findings stops too, that stop is
+                // the one the trace reports.
+                let stop = match system.findings_at_stop(&current, ctx) {
+                    Ok(state_findings) => {
+                        if let Ok(state_findings) =
+                            fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
+                        {
+                            findings.push(StateFindings {
+                                state: current_key.clone(),
+                                depth: steps.len(),
+                                findings: state_findings,
+                            });
+                        }
+                        stop.clone()
+                    }
+                    Err(later) if later.allocation_requested.is_some() => {
+                        return Err(NotSimulated::native_construction(later));
+                    }
+                    Err(later) => later,
+                };
                 let observation = SampleObservation {
                     step: steps.len(),
                     state: &current,

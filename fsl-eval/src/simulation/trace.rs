@@ -255,7 +255,28 @@ where
                 );
             }
             Expanded::Stopped(stop) if recorded == Some(stop.cause) => {
-                check.expanded(index, system.findings_at_stop(&current, ctx))?;
+                let findings = match system.findings_at_stop(&current, ctx) {
+                    Ok(findings) => findings,
+                    Err(ExpansionStop {
+                        allocation_requested: Some(requested),
+                        ..
+                    }) => {
+                        return Err(ReplayError::KeyEncoding(EncodingRefusal::Allocation {
+                            requested,
+                        })
+                        .into());
+                    }
+                    // Reading the recorded stop's findings stopped in turn.
+                    Err(later) => {
+                        return Err(ReplayError::Stopped {
+                            step: index,
+                            recorded,
+                            replayed: Some(later.cause),
+                        }
+                        .into());
+                    }
+                };
+                check.expanded(index, findings)?;
                 break;
             }
             Expanded::Stopped(stop) => {
