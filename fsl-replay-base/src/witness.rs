@@ -541,7 +541,7 @@ pub use frame::{ClaimedChange, FrameCounterexample};
 /// arm), and [`EnvelopeSource`] implements its own redacted `Debug` covering
 /// both arms -- the derive here delegates to that impl for the nested field
 /// rather than dumping raw content itself.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct WitnessEnvelope<P: FamilyPayload> {
     obligation_identity: ObligationIdentity,
     occurrence_key: OccurrenceKey,
@@ -899,7 +899,7 @@ mod witness_tests {
 /// (FR-070-AC-4/TC-183). `trace_position` is `Option<Option<TracePosition>>`
 /// because ADR-013 O-25 distinguishes "the packet did not say" (outer
 /// `None`, refuses) from "this family has none" (`Some(None)`, admitted).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct WitnessPacket<P: FamilyPayload> {
     /// The CG-computed obligation identity.
     pub obligation_identity: Option<ObligationIdentity>,

@@ -11,7 +11,7 @@ use super::real::ExactReal;
 use super::trace::{self, ExactInterval, HybridTrace, HybridWireRefusal, TraceState};
 
 /// A reproduced hybrid trace (FSpec FR-331 `hybrid-counterexample`).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct HybridCounterexample {
     /// What the trace reproduces.
     pub kind: HybridCounterexampleKind,
@@ -165,7 +165,7 @@ impl HybridCounterexample {
 }
 
 /// What a reproduced trace shows.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum HybridCounterexampleKind {
     /// The claim is false on the replayed behaviour.
     Formula,
@@ -180,7 +180,7 @@ pub enum HybridCounterexampleKind {
 }
 
 /// The instant of a behaviour at which an expression has no value.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct UndefinedInstant {
     /// The trace state whose dwell, or whose own point, holds the instant:
     /// 0 for `start`, `k` for the state of `jumps[k - 1]`.

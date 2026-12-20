@@ -190,7 +190,7 @@ impl From<ExactProbabilityGraphError> for ProbabilityWitnessError {
 }
 
 /// A semantic operation, draw and resulting state in a finite witness.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ProbabilityWitnessStep {
     /// The complete FR-202 choice, including digital delay and idle-tail
     /// actions. Identity choices carry the semantic operation below.
@@ -218,14 +218,14 @@ pub struct ProbabilityWitnessStep {
 }
 
 /// One finite path from the witness's initial state.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ProbabilityWitnessPath {
     /// The semantic steps in execution order.
     pub steps: Vec<ProbabilityWitnessStep>,
 }
 
 /// Typed path-set evidence for one exact checked claim and binding.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ProbabilisticCounterexample<C> {
     /// The checked claim occurrence, including its owning package identity.
     pub item: ObligationIdentity,
@@ -247,7 +247,7 @@ pub struct ProbabilisticCounterexample<C> {
 }
 
 /// Untrusted path and the exact pre-read location it claims is undefined.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ProbabilityUndefinedWitness<C> {
     /// Exactly one positive-probability path, with its scheduler and binding.
     pub path: ProbabilisticCounterexample<C>,

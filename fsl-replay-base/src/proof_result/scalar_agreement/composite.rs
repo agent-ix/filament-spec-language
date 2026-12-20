@@ -71,7 +71,7 @@ pub enum Refinement {
 
 /// A composite equality-parity claim (FR-358): what CG FR-033 builds for a
 /// `bounded_shadow` item, field for field.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct CompositeParityClaim {
     /// The claimed equality node, by its node identity in the original
     /// package.
@@ -141,7 +141,7 @@ impl CompositeEvidence {
 /// so every outcome of the replay carries it in full, a refusal included. A
 /// consumer checks `report.claim()` equals [`CompositeIdentity::new`] over
 /// what it sent.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct CompositeIdentity {
     /// The obligation the claim replays, as the request carried it.
     pub obligation: ObligationIdentity,

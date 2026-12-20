@@ -18,7 +18,7 @@ use crate::witness_payload::FamilyPayload;
 
 /// One step of a hyper trace: a model step, or the stutter marker of a
 /// terminal component (FSpec FR-400 `HyperStep`).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 #[allow(
     clippy::large_enum_variant,
     reason = "almost every step of a hyper trace is a model step; boxing it would allocate per step"
@@ -42,7 +42,7 @@ pub enum StepMark {
 
 /// One trace of a tuple: the behaviour of one trace variable (FSpec FR-400
 /// `HyperTrace`).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct HyperTrace {
     /// The trace variable.
     pub variable: String,
@@ -189,7 +189,7 @@ pub enum HyperCounterexampleKind {
 }
 
 /// FR-183's `HyperCounterexample`.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct HyperCounterexample {
     /// What it refutes.
     pub kind: HyperCounterexampleKind,
@@ -205,7 +205,7 @@ pub struct HyperCounterexample {
 
 /// A candidate non-vacuity witness for FR-182's HP-2 induction settlement
 /// (FR-183). It contains only the universal traces, in quantifier order.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct MatchWitness {
     /// The clause instance, in object-parameter order.
     pub instance: Vec<(String, String)>,

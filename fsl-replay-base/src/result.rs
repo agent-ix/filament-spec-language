@@ -67,7 +67,7 @@ use ix_trace_rs::implements;
 /// An empty `Input` remains a counterexample.
 // Protocol analysis evidence retains native witness identity. The source
 // keeps a shared handle so requests can retain it without cloning the evidence.
-#[derive(Clone)]
+
 pub enum ReplaySource {
     /// Replay derives its input from a backend transcript.
     Witness(Witness),
@@ -461,7 +461,7 @@ impl ReplayResultVerdict {
 }
 
 /// One failure and its matching evaluation in a refinement replay disagreement.
-#[derive(Clone, Debug, Eq)]
+#[derive(Debug, Eq)]
 pub struct FailureEvidence {
     /// The recorded or independently recomputed failure.
     pub failure: RefinementFailure,
@@ -534,7 +534,7 @@ pub enum DisagreementCause {
 }
 
 /// Why exact replay did not reproduce a provider's hybrid counterexample.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum HybridTraceDisagreement {
     /// The trace is not a counterexample to the checked claim.
     NotReproduced {
@@ -818,7 +818,7 @@ pub enum EvaluatedValue {
 /// The deciding element of a [`SeparatingWitnessRecord`] (ADR-031 SW-5 as
 /// amended by ADR-036 PA-24): the kernel value a quantifier bound, or the
 /// canonical string of a protocol node's checked node id.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum DecidingElement {
     /// The kernel value bound to the quantifier's binder at the stop.
     Value(Value),
@@ -852,7 +852,7 @@ impl Eq for DecidingElement {}
 /// ADR-036 PA-24): the deciding quantifier, the deciding element, its index,
 /// its value path and its trace position. Compared componentwise, a kernel
 /// deciding element under ADR-013 O-13 semantic equality.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct SeparatingWitnessRecord {
     /// The decisive quantifier's occurrence key (ADR-013 O-07); absent for a
     /// family with no quantifier occurrence (a protocol analysis).
@@ -893,7 +893,7 @@ pub fn same_element(left: &Value, right: &Value) -> bool {
 /// decisive information of a temporal violation, which FR-107's clause
 /// evaluator retains for the deciding `holds` atom. It sits beside the
 /// counterexample, never inside it.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct TemporalDecisive {
     /// The deciding collection quantifier's occurrence key; absent when no
     /// quantifier decides the atom.
@@ -1655,7 +1655,7 @@ pub enum ReplayResult {
 }
 
 /// The settled FR-323 `hybrid` replay row.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct HybridReplayResult {
     /// The hybrid replay's settlement and its typed evidence.
     pub settlement: HybridReplaySettlement,
@@ -1719,7 +1719,7 @@ fn exact_replay_bytes(replay: &ExactRecord) -> usize {
 }
 
 /// A hybrid replay's possible settlements.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum HybridReplaySettlement {
     /// The trace exactly reproduced the claim violation.
     Reproduced {

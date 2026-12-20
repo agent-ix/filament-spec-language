@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 pub use crate::proof_result::bound_dimension::BoundDimension;
 
 /// A non-negative time horizon, an exact rational number of seconds.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Debug, Eq, Hash, PartialEq)]
 pub struct SolverHorizon(Rational);
 
 /// A negative horizon was offered.
@@ -94,7 +94,7 @@ pub enum SolverStop {
 
 /// A provider's outcome (FR-250 Inputs). The outcomes that report a possible
 /// violation carry the path the solver reports to it, if any.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum SolverOutcome {
     /// The unsafe set is unreachable.
     Unsat,
@@ -126,7 +126,7 @@ impl SolverOutcome {
 
 /// The clock and horizon of the checked hybrid claim whose proof is being
 /// settled. A missing horizon names an unbounded claim.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum ClaimHorizon {
     /// A duration in exact seconds under `model-time`.
     ModelTime(Option<SolverHorizon>),
@@ -154,7 +154,7 @@ impl ClaimHorizon {
 }
 
 /// The part of a hybrid behavior a solver result established (FR-250).
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Debug, Eq, Hash, PartialEq)]
 pub enum SolverCoverage {
     /// A finite time and jump bound, with the dimensions established complete.
     Bounded {

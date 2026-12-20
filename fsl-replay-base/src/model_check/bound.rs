@@ -51,7 +51,7 @@ impl BoundForm {
 
 /// `{type, comparison, threshold}` and, exactly for a quantile, `level`: the
 /// claim's own comparison and threshold, never a reduction of them.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ProbabilisticBound {
     form: BoundForm,
     comparison: BoundComparison,

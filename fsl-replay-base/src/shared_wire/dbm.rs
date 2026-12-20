@@ -12,7 +12,7 @@ pub(crate) const INFINITY: &str = "infinity";
 
 /// One DBM entry: `"infinity"`, or `{bound, strict}` with a canonical integer
 /// string.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct DbmBound(pub Option<(Integer, bool)>);
 
 impl DbmBound {

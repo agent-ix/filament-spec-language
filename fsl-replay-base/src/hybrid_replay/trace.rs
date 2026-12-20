@@ -531,7 +531,7 @@ impl HybridTrace {
 
 /// An FR-331 `Interval` of exact rationals, `lower <= upper` once the trace
 /// is admitted.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ExactInterval {
     /// The lower end, inclusive.
     pub lower: Rational,
@@ -561,7 +561,7 @@ impl ExactInterval {
 
 /// One state of a trace: its mode, the time at which it is reached and its
 /// enclosure.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct TraceState {
     /// The mode.
     pub mode: ModeIndex,
@@ -572,7 +572,7 @@ pub struct TraceState {
 }
 
 /// The state just before a jump; its mode is the previous state's.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct TraceBefore {
     /// Encloses the time of the jump.
     pub time: ExactInterval,
@@ -581,7 +581,7 @@ pub struct TraceBefore {
 }
 
 /// One jump of a trace.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct TraceJump {
     /// The position of the transition taken among the previous state's
     /// mode's transitions.
@@ -594,7 +594,7 @@ pub struct TraceJump {
 
 /// A path to a possible violation (FR-250 `HybridTrace`, FSpec FR-193
 /// "Hybrid trace").
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct HybridTrace {
     /// The first state.
     pub start: TraceState,

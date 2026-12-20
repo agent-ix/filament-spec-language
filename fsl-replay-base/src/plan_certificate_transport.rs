@@ -38,7 +38,7 @@ pub enum CertificateObjective {
 }
 
 /// A certificate node's canonical search identity.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct CertificateNodeKey {
     /// Canonical encoding of the model or probability-distribution state.
     pub state: Vec<u8>,
@@ -53,7 +53,7 @@ pub struct CertificateNodeKey {
 }
 
 /// A model transition and the native values needed to check it independently.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct CertificateStep {
     /// The model transition.
     pub invocation: ModelTransition,
@@ -70,7 +70,7 @@ pub struct CertificateStep {
 }
 
 /// A weighted model state in one stochastic scenario.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct CertificateOutcomeState {
     /// The resulting model state.
     pub state: ModelSimState,
@@ -81,7 +81,7 @@ pub struct CertificateOutcomeState {
 }
 
 /// One adversarial stochastic successor scenario.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct CertificateScenario {
     /// Weighted outcomes in canonical order.
     pub outcomes: Vec<CertificateOutcomeState>,
@@ -93,7 +93,7 @@ pub struct CertificateScenario {
 pub type TimedCertificateCell = (Vec<Option<(Integer, bool)>>, bool);
 
 /// One certificate entry written by the producer and read by the checker.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct PlanCertificateEntry {
     /// Canonical node identity.
     pub key: CertificateNodeKey,
@@ -129,7 +129,7 @@ pub struct PlanCertificateCheckConfig {
 }
 
 /// The complete data-only certificate handed to the independent checker.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct PlanCertificateTransport {
     /// Certificate form.
     pub kind: CertificateKind,

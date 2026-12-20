@@ -182,7 +182,7 @@ impl WorkloadFreeDelayRefusal {
 }
 
 /// FR-920's checker-compared timed objective metadata.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct TimedProbabilityObjective {
     /// The required digital or region semantics.
     pub route: TimedProbabilityRoute,

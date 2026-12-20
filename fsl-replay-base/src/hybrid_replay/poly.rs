@@ -159,7 +159,7 @@ fn count_rational<O: ExactOps + ?Sized>(n: usize, ops: &O) -> Res<Rational, O> {
 
 /// A polynomial in one variable with exact rational coefficients, lowest
 /// degree first, with no trailing zero coefficient.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 #[doc(hidden)]
 pub struct Poly(Vec<Rational>);
 

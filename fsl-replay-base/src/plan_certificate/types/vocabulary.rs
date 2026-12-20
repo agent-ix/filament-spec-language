@@ -62,7 +62,7 @@ pub enum ObjectiveKind {
 }
 
 /// The result of evaluating a general objective on a completed plan.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum ObjectiveEvaluation {
     /// A comparable exact projection of the typed objective value.
     Value(Rational),
@@ -82,7 +82,7 @@ pub enum MonitorStep {
 }
 
 /// One model state and its exact weight in a probabilistic plan prefix.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct PlanOutcome {
     /// The model state reached on this outcome.
     pub state: ModelSimState,
@@ -93,7 +93,7 @@ pub struct PlanOutcome {
 }
 
 /// One adversarial choice of the model's stochastic transition relation.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct PlanScenario {
     /// The exact weighted support in this adversarial scenario.
     pub outcomes: Vec<PlanOutcome>,
@@ -102,7 +102,7 @@ pub struct PlanScenario {
 /// A running exact objective value, including its family's admitted payload.
 /// The payload preserves Decimal scale and rounding state across extensions;
 /// ordering and certificate values use the exact Rational projection.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct StepTotal {
     /// Exact rational projection used for comparisons and certificate values.
     pub value: Rational,

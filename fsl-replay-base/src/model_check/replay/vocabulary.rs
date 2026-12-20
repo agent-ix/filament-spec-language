@@ -52,7 +52,7 @@ pub struct ProtocolTraceSubject {
 /// The value a reproduced model counterexample evaluated to (FR-128
 /// Outputs): the item's truth for a deadlock, or the reproduced undefined
 /// evaluation.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum ModelTraceValue {
     /// The item's value on the replayed prefix.
     Truth(bool),

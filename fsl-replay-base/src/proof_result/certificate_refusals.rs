@@ -68,12 +68,12 @@ pub enum TaskProductKeyRefusal {
 }
 
 /// Why the exact Bellman-check core could not check a graph.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum ExactProbabilityGraphError {
     /// The original native construction failed physically.
     NativeConstruction(fsl_eval::simulation::ExpansionStop),
     /// The caller cancelled the check, retaining its original cause.
-    Cancelled(CancelCause),
+    Cancelled(filament_exact::CancelCause),
     /// A listed successor has no state in the checker graph.
     MissingSuccessor,
     /// The graph's edge count exceeds the representable in-memory state count.

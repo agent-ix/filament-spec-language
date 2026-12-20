@@ -19,7 +19,7 @@ use fsl_eval::automaton::AutomatonError;
 use fsl_route::deadlock::ItemObligation;
 
 /// FR-239's outcome.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum ZoneCheckOutcome<S> {
     /// No admitted violation is reachable, and an initial state has a time-divergent behaviour.
     Holds {

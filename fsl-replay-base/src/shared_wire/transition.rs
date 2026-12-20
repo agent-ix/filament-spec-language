@@ -1403,13 +1403,12 @@ fn respelled_collection(kind: Option<&str>) -> Option<(&'static str, Option<&'st
 pub fn protocol_transition_wire_with_budget(
     transition: &fsl_eval::simulation::protocol::ProtocolTransition,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
-    budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-    cancel: &filament_exact::Cancel,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<Vec<u8>, fsl_eval::simulation::model::ModelKeyError> {
     let native = fsl_eval::simulation::protocol::transition_bytes_with_budget(
-        transition, identity, budget, cancel,
+        transition, identity, ctx,
     )?;
-    protocol_wire_from_native(&native, identity, budget, cancel)
+    protocol_wire_from_native(&native, identity, ctx)
 }
 
 /// Fund the original native send projection and its existing wire spelling.
@@ -1417,13 +1416,12 @@ pub fn protocol_transition_wire_with_budget(
 pub fn protocol_send_record_wire_with_budget(
     record: &fsl_eval::simulation::protocol::SendRecord,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
-    budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-    cancel: &filament_exact::Cancel,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<Vec<u8>, fsl_eval::simulation::model::ModelKeyError> {
     let native = fsl_eval::simulation::protocol::send_record_bytes_with_budget(
-        record, identity, budget, cancel,
+        record, identity, ctx,
     )?;
-    protocol_wire_from_native(&native, identity, budget, cancel)
+    protocol_wire_from_native(&native, identity, ctx)
 }
 
 /// Re-encode native protocol bytes through the shared canonical protocol wire.
@@ -1434,12 +1432,12 @@ pub fn protocol_send_record_wire_with_budget(
 pub fn protocol_wire_from_native(
     native: &[u8],
     identity: filament_semantic_value::identity_limits::IdentityLimits,
-    budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-    cancel: &filament_exact::Cancel,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<Vec<u8>, fsl_eval::simulation::model::ModelKeyError> {
     let scope = ProtocolWireScope {
-        budget: std::cell::RefCell::new(budget),
-        cancel,
+        bounds: ctx.bounds(),
+        storage: ctx.builder(),
+        held: std::cell::RefCell::new(None),
         identity,
         refused: std::cell::RefCell::new(None),
     };
@@ -1458,8 +1456,9 @@ pub fn protocol_wire_from_native(
 }
 
 struct ProtocolWireScope<'a> {
-    budget: std::cell::RefCell<&'a mut dyn fsl_eval::simulation::model::ModelKeyBudget>,
-    cancel: &'a filament_exact::Cancel,
+    bounds: &'a filament_exact::Bounds,
+    storage: &'a filament_exact::StorageBudget,
+    held: std::cell::RefCell<Option<filament_exact::StorageLease>>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     refused: std::cell::RefCell<Option<fsl_eval::simulation::model::ModelKeyError>>,
 }
@@ -1469,23 +1468,32 @@ impl ProtocolWireScope<'_> {
         if let Some(error) = self.refused.borrow().as_ref() {
             return Err(error.clone());
         }
-        self.cancel.poll();
-        self.cancel.tripped().map_or(Ok(()), |cause| {
-            Err(fsl_eval::simulation::model::ModelKeyError::Cancelled(cause))
-        })
+        self.bounds
+            .poll()
+            .map_err(fsl_eval::simulation::model::ModelKeyError::Stopped)
     }
     fn work(&self, units: usize) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
         self.poll()?;
-        let units = u64::try_from(units)
+        u64::try_from(units)
             .map_err(|_| fsl_eval::simulation::model::ModelKeyError::SizeOverflow)?;
-        filament_exact::IntegerDecimalBudget::work(&mut **self.budget.borrow_mut(), units)
-            .map_err(|_| fsl_eval::simulation::model::ModelKeyError::Denied)?;
         self.poll()
     }
     fn admit(&self, bytes: usize) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
         self.poll()?;
-        filament_exact::Reservation::reserve(&mut **self.budget.borrow_mut(), bytes)
-            .map_err(|_| fsl_eval::simulation::model::ModelKeyError::Denied)?;
+        let bytes = u64::try_from(bytes)
+            .map_err(|_| fsl_eval::simulation::model::ModelKeyError::SizeOverflow)?;
+        let mut held = self.held.borrow_mut();
+        match held.as_mut() {
+            Some(lease) => {
+                let total = lease
+                    .bytes()
+                    .checked_add(bytes)
+                    .ok_or(fsl_eval::simulation::model::ModelKeyError::SizeOverflow)?;
+                lease.resize(total)?;
+            }
+            None => *held = Some(self.storage.reserve(bytes)?),
+        }
+        drop(held);
         self.poll()
     }
     fn reserve<T>(
@@ -1551,7 +1559,7 @@ impl ProtocolWireScope<'_> {
                 )
             }
             filament_canonical::Error::ReservationDenied { .. } => {
-                fsl_eval::simulation::model::ModelKeyError::Denied
+                fsl_eval::simulation::model::ModelKeyError::Unsupported("protocol wire reservation")
             }
             _ => {
                 fsl_eval::simulation::model::ModelKeyError::Unsupported("protocol wire projection")
@@ -1589,7 +1597,7 @@ impl ProtocolWireScope<'_> {
             }
             filament_canonical::ReadError::ReservationDenied { .. }
             | filament_canonical::ReadError::AdmissionDenied { .. } => {
-                fsl_eval::simulation::model::ModelKeyError::Denied
+                fsl_eval::simulation::model::ModelKeyError::Unsupported("protocol wire reservation")
             }
             _ => fsl_eval::simulation::model::ModelKeyError::Unsupported(
                 "native canonical protocol document",

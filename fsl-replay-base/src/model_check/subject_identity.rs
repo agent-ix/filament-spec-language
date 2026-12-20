@@ -29,7 +29,7 @@ type InitialState = (String, String);
 /// the observation and normalization limits and the snapshot provision decide
 /// whether a run finishes or reads, not what a finished run holds, so they
 /// are no part of it.
-#[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
+#[derive(Debug, Default, Eq, Hash, PartialEq)]
 pub struct SubjectIdentity {
     initial: BTreeSet<InitialState>,
     universes: BTreeMap<DeclarationKey, Vec<String>>,
@@ -39,7 +39,7 @@ pub struct SubjectIdentity {
 
 /// A finite bound in an orderable form, so the identity's set of proof
 /// bounds is ordered and hashes without depending on listing order.
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 enum Bound {
     Cardinality(u64),
     IntegerRange(Integer, Integer),

@@ -31,7 +31,7 @@ pub enum ScalarOperator {
 /// The outcome of one scalar evaluation, FSL's exact one or the generated
 /// code's: a value, a result outside the declared result range, or an
 /// undefined or otherwise refused evaluation.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum ScalarOutcome {
     /// The evaluation completed this value. An operator claim's is a
     /// `Value::Integer`.
@@ -116,7 +116,7 @@ pub enum OperandIdentity {
 }
 
 /// One recorded operand and the range the harness drew it from.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ScalarOperand {
     /// The operand's recorded value, decoded from the witness.
     pub value: i64,
@@ -170,7 +170,7 @@ impl ScalarOperand {
 /// One filament-exact integer operator and its operands, in position order.
 /// Only the operators FSL lowers to a checked application node are here;
 /// integer division, remainder and modulo are added when FSL lowers them.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum ScalarOperation {
     /// `left + right`.
     Add {
@@ -229,7 +229,7 @@ impl ScalarOperation {
 
 /// The native outcome of the proved generated artifact at the recorded
 /// operands, as the driver observed it.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum NativeOutcome {
     /// The artifact completed this value.
     Completed(Integer),
@@ -261,7 +261,7 @@ impl NativeOutcome {
 /// result is in range and equals `v`, `RefusedOutOfRange` iff the exact result is
 /// outside the result range, `Undefined` iff the exact operator is undefined
 /// there. Refusal causes and charge totals are not compared.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct OperatorClaim {
     /// The scalar node the operator is tied to.
     pub node: NodeKey,
@@ -302,7 +302,7 @@ impl OperatorClaim {
 
 /// The identity of an operator-level claim, comprising the retained request
 /// and observation fields.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct OperatorIdentity {
     /// The obligation the claim replays, as the request carried it.
     pub obligation: ObligationIdentity,
@@ -324,7 +324,7 @@ pub struct OperatorIdentity {
 
 /// FR-484: what the generated-code driver observed for a function-value
 /// parity claim, handed to `replay_value_parity` beside the request.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ValueClaim {
     /// The generated outcome at the request's bindings.
     pub generated: ScalarOutcome,
@@ -336,7 +336,7 @@ pub struct ValueClaim {
 /// same package, function, occurrence, bindings, limits and generated
 /// observation. It is built from the request before anything is decoded, so
 /// every outcome of the replay carries it, a refusal included.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ValueIdentity {
     /// The obligation the claim replays, as the request carried it.
     pub obligation: ObligationIdentity,
@@ -394,7 +394,7 @@ pub trait ValueClaimSource {
 
 /// The identity of the claim a [`ScalarAgreement`] settles: the same value
 /// the replay's report carries as its `claim()`.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum ScalarClaim {
     /// An operator-level claim: its operator, operands with their ranges,
     /// result range and limits.
@@ -406,7 +406,7 @@ pub enum ScalarClaim {
 }
 
 /// The claim and the agreed outcome that a [`ScalarAgreement`] retains.
-#[derive(Clone)]
+
 struct Agreed {
     claim: ScalarClaim,
     outcome: ScalarOutcome,
@@ -424,7 +424,7 @@ impl std::fmt::Debug for Agreed {
 
 /// An inconclusive agreement retains the exact claim and its equal outcome.
 /// The same closed data determines its encoded size.
-#[derive(Clone)]
+
 pub struct ScalarAgreement(Box<Agreed>);
 
 impl std::fmt::Debug for ScalarAgreement {

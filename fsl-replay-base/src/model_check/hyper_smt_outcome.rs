@@ -72,7 +72,7 @@ impl std::fmt::Display for ProductMember {
 /// own and no wire form, and only [`HyperProductIdentity::of`] and
 /// `encode_hyper_query` make one: a caller cannot write one as a struct
 /// literal, serialize one or deserialize one (FR-315-AC-14).
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Debug, Eq, Hash, PartialEq)]
 pub struct HyperProductIdentity {
     clause: OccurrenceKey,
     subjects: Vec<SubjectIdentity>,
@@ -253,7 +253,7 @@ fn check_instance(
 }
 
 /// The result of one EN-2 or EN-3 SMT run over an HP-2 item.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum HyperSmtResult {
     /// The base and the step query were both unsatisfiable at `depth`.
     Inductive {
@@ -337,7 +337,7 @@ impl SmtMethod {
 
 /// An SMT run's result with the identity of the product and instance its
 /// queries encoded.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct HyperSmtOutcome {
     /// What the run found.
     pub result: HyperSmtResult,

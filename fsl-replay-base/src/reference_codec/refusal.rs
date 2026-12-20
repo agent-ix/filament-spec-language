@@ -15,7 +15,7 @@ pub fn catalog_error_code(
         ReferenceCatalogError::Normalization(_) | ReferenceCatalogError::Allocation => {
             Code::ResourceExhausted
         }
-        ReferenceCatalogError::Denied(_) => Code::StageLimitExceeded,
+        ReferenceCatalogError::Denied(stop) => crate::shared_wire::diagnostic::stop_catalog(stop).0,
         ReferenceCatalogError::Projection(error) => match error.code {
             filament_contract_model::ExactTypeProjectionErrorCode::ExhaustedWork
             | filament_contract_model::ExactTypeProjectionErrorCode::ExhaustedStorage => {
@@ -48,11 +48,8 @@ pub fn catalog_error_cause(
                 .catalog
                 .cause(),
         ),
-        fsl_package_read::reference_catalog::ReferenceCatalogError::Denied(denied) => {
-            Some(match denied.kind {
-                filament_contract_model::NativeJoinChargeKind::Work => "exhausted_work",
-                filament_contract_model::NativeJoinChargeKind::Storage => "exhausted_storage",
-            })
+        fsl_package_read::reference_catalog::ReferenceCatalogError::Denied(stop) => {
+            Some(crate::shared_wire::diagnostic::stop_catalog(stop).1)
         }
         fsl_package_read::reference_catalog::ReferenceCatalogError::Projection(error) => {
             Some(error.code.as_str())
@@ -75,11 +72,9 @@ pub fn reference_error_code(error: &ReferenceCodecError) -> Code {
     use fsl_semantics::model::observation::AdmissionFailure;
     match error {
         ReferenceCodecError::HelperUnavailable { .. } => Code::UnknownRequiredFeature,
-        ReferenceCodecError::IdentityCopy { cause, .. } => match cause {
-            filament_exact::IdentityCopyError::Policy(source) => key_code(source),
-            filament_exact::IdentityCopyError::Allocation { .. }
-            | filament_exact::IdentityCopyError::Capacity { .. } => Code::ResourceExhausted,
-        },
+        ReferenceCodecError::IdentityCopy { cause, .. } => {
+            crate::shared_wire::diagnostic::stop_catalog(cause).0
+        }
         ReferenceCodecError::Universe { .. } => Code::RuntimeInvariant,
         ReferenceCodecError::Normalization { cause, .. } => Code::from_code(
             fsl_semantics::model::observation::normalization_limit_record(cause)

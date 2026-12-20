@@ -15,7 +15,7 @@ use crate::shared_wire::encoded_bytes;
 
 /// A claim's confidence parameters (ADR-024 PF-10): the error bounds `α`
 /// and `β` and the indifference half-width `ι`, each in `(0, 1)`.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct StatisticalConfidence {
     alpha: Rational,
     beta: Rational,
@@ -66,7 +66,7 @@ impl StatisticalConfidence {
 }
 
 /// One statistical test's result (FR-189 `TestResult`).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct TestResult {
     /// The test's index `j`, in subject order.
     pub index: u32,
@@ -101,7 +101,7 @@ pub struct TestResult {
 
 /// What a statistical result rests on (FR-192 `StatisticalBasis`; ADR-024
 /// SV-2).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct StatisticalBasis {
     /// The request's method.
     pub method: StatisticalMethod,
@@ -155,7 +155,7 @@ pub struct TestProvenance {
 }
 
 /// What a statistical run reproduces from (FR-191; ADR-024 RP-1).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct StatisticalProvenance {
     /// The run's seed.
     pub seed: u64,
@@ -174,7 +174,7 @@ pub struct StatisticalProvenance {
 /// What a sampled witness's claim evaluated to (FR-193): the sampled value
 /// on the violating side of the claim's bound, or the undefined evaluation
 /// that rejected its test.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum WitnessValue {
     /// The event's value (a quantile claim's reduced event among them):
     /// `false` against a `>= θ` bound, `true` against a `<= θ` bound.
@@ -192,7 +192,7 @@ pub enum WitnessValue {
 /// One sampled witness (FR-193; ADR-024 SV-6): a sample on the violating
 /// side of the claim's bound, or one on which the claim evaluated
 /// undefined, with the steps it took and their exact path probability.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct SampledWitness {
     /// The test's index.
     pub test: u32,
@@ -215,7 +215,7 @@ pub struct SampledWitness {
 }
 
 /// A completed run's verdict (FR-192 `StatisticalVerdict`).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct StatisticalVerdict {
     /// Accepted when every test accepts, Rejected when any rejects,
     /// Undecided otherwise.

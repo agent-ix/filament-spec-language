@@ -17,7 +17,7 @@ use filament_exact::Integer;
 mod owned_operation_tests;
 
 /// A quantity's magnitude: its rational or decimal form (FR-070).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum QuantityMagnitude {
     /// A reduced rational magnitude.
     Rational {

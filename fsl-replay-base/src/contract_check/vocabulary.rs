@@ -371,7 +371,7 @@ pub struct ContractCounterexampleDocument {
 
 /// One execution of a `contract-counterexample` (FSpec FR-485
 /// "Counterexample").
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ContractExecution {
     /// The operation's `state`/`operation_anchor` node; `None` for an
     /// initial-state violation, or an operation no clause names.
@@ -397,7 +397,7 @@ pub struct ContractExecution {
 }
 
 /// A `contract-counterexample` (FSpec FR-485 "Counterexample").
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ContractCounterexample {
     /// The violated obligation.
     pub obligation: ContractObligation,
@@ -414,7 +414,7 @@ pub struct ContractCounterexample {
 }
 
 /// What evaluating one case showed.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum CaseVerdict {
     /// The premises held and the goal held at every check of the case.
     Holds,

@@ -149,7 +149,7 @@ pub enum TemporalCounterexampleReadRefusal {
 
 /// A losslessly read task-product FR-364 model trace and its optional
 /// inductive queue-growth continuation.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct TaskProductCounterexampleDocument {
     /// The typed source-plus-scheduler trace.
     pub counterexample: TemporalCounterexample<TaskProductTransition>,
@@ -950,7 +950,7 @@ fn read_reference_shape(
 /// `over_binding` names, is left to the native subject; replay writes the
 /// trace it re-establishes and refuses at the first member that differs from
 /// this document.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ModelCounterexampleWire {
     document: Json,
     counterexample: TemporalCounterexample<ModelTransition>,
@@ -1339,14 +1339,12 @@ pub fn read_protocol_step_owned(
     })
 }
 
-/// Original identity, allowance and cancellation owners for an owned protocol read.
-pub struct ProtocolStepReadContext<'budget, 'cancel> {
+/// Original identity allowance and route context for an owned protocol read.
+pub struct ProtocolStepReadContext<'ctx, 'route> {
     /// The caller's canonical identity allowance.
     pub identity: filament_semantic_value::identity_limits::IdentityLimits,
-    /// The original model-key budget, borrowed without replacement.
-    pub budget: &'budget mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-    /// The original request cancellation token.
-    pub cancel: &'cancel filament_exact::Cancel,
+    /// The route's evaluation context: its bounds, cancellation and storage.
+    pub ctx: &'ctx fsl_eval::context::EvalContext<'route>,
 }
 
 /// Read and move an owned protocol step under an original model-key budget.
@@ -1365,17 +1363,12 @@ pub fn read_protocol_step_owned_with_budget<
     join: &mut impl FnMut(&[&str], Option<&str>) -> Result<String, E>,
     poll: &mut impl FnMut() -> Result<(), E>,
 ) -> Result<ProtocolWireStep, E> {
-    let ProtocolStepReadContext {
-        identity,
-        budget,
-        cancel,
-    } = context;
+    let ProtocolStepReadContext { identity, ctx } = context;
     let post_state = protocol_step_members_with(&value, &pointer, work, join)?;
     let post_state = crate::shared_wire::StateLocus::read_with_budget(
         post_state,
         identity,
-        budget,
-        cancel,
+        ctx,
         work,
         &mut |name, kind| {
             let at = match name {
@@ -2312,7 +2305,7 @@ pub enum TraceAlphabet {
 }
 
 /// A counterexample document read with its item's alphabet.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum ReadCounterexample {
     /// A model-alphabet counterexample.
     Model(TemporalCounterexample<ModelTransition>),

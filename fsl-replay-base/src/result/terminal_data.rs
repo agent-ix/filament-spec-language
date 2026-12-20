@@ -187,7 +187,7 @@ pub struct IdleTailUndecided {
 }
 
 /// A reduced exact rational with FR-331's decimal-string JSON form.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Debug, Eq, Hash, PartialEq)]
 pub struct ExactRational(pub(crate) Rational);
 
 /// A semantic-incomplete cause retained in its original predicate outcome.

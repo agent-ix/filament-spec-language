@@ -52,7 +52,7 @@ impl ProbabilityProductKey {
 /// the scheduler's delay for every free racing identity after that draw.
 /// Given delays count the route's LCD units; free entries name ticks on the
 /// digital route and classes on the region route.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct FreeDelayRow {
     /// Each racing identity whose delay a `discrete` distribution gives, with
     /// its drawn delay.
@@ -133,11 +133,11 @@ impl Schedule {
     pub fn read_pending_with_budget(
         bytes: &[u8],
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
         use fsl_eval::simulation::model::ModelKeyError;
-        let scope = key_scope::ModelKeyScope::new(identity, budget, cancel);
+        let scope = key_scope::ModelKeyScope::new(identity, bounds, storage);
         let document = scope.read(bytes)?;
         let Node::Array(mut parts) = document.root().node() else {
             return Err(ModelKeyError::Unsupported("drawn pending Schedule"));
@@ -166,10 +166,10 @@ impl Schedule {
     pub fn read_canonical_with_budget(
         bytes: &[u8],
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
-        let scope = key_scope::ModelKeyScope::new(identity, budget, cancel);
+        let scope = key_scope::ModelKeyScope::new(identity, bounds, storage);
         let document = scope.read(bytes)?;
         Self::from_node_with_scope(document.root(), &scope)
     }
@@ -759,7 +759,7 @@ fn write_pairs<S: Sink + ?Sized>(
 }
 
 /// Why a body could not be written.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ProductActionError {
     /// A scheduled identity has no canonical schedule in the system.
     #[error("a scheduled identity has no canonical schedule")]
@@ -842,7 +842,7 @@ impl ProductActionRefusal {
 }
 
 /// A racing identity whose delay a `discrete` distribution gives.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct GivenRacer {
     /// The identity.
     pub identity: ScheduledIdentity,
@@ -853,7 +853,7 @@ pub struct GivenRacer {
 }
 
 /// A racing identity whose delay no distribution gives.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct FreeRacer {
     /// The identity.
     pub identity: ScheduledIdentity,
@@ -866,7 +866,7 @@ pub struct FreeRacer {
 /// A mixed given/free workload race state as the checker rederived it
 /// (FR-204): its given racers with their conditioned supports and its free
 /// racers with their windows.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct FreeDelaysRace {
     given: Vec<GivenRacer>,
     free: Vec<FreeRacer>,

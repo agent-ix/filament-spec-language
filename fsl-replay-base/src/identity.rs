@@ -119,7 +119,7 @@ impl ProfileSelection {
 /// field and a population, stay distinct. It is a
 /// typed `FiniteBound`, so an empty or inverted domain cannot be carried, and
 /// no accounting limit, stage limit or profile ceiling can stand in for it.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct DeclaredDomain(ProofBound);
 
 impl DeclaredDomain {

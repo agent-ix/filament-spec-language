@@ -21,7 +21,7 @@ use crate::proof_result::certificate_locus::CertificateLocus;
 use crate::proof_result::certificate_rule::CertificateRule;
 use crate::proof_result::claim_forms::ClosedFormAnalysis;
 use crate::proof_result::native_prefix_refusal::{
-    admit_recording_read_charge, NativeProtocolPrefixRefusal,
+    admit_recording_read_work, reserve_recording_read, NativeProtocolPrefixRefusal,
 };
 use crate::proof_result::refinement_values::RetainedRefinementReplayParity;
 use crate::proof_result::scalar_agreement::ScalarAgreement;
@@ -142,7 +142,7 @@ impl ValueCheckUnsupported {
 }
 
 /// FR-127: how a proof established its claim, independently of certification.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum ProofBasis {
     /// Kani's completed SUCCESS checks; zero denotes a vacuous proof.
     Checks {
@@ -257,7 +257,7 @@ fn written_binding<S: serde::Serializer>(
 }
 
 /// One value for an initial state and optional `over` binding.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Debug, Eq, PartialEq, Serialize)]
 pub struct ExactEntry {
     /// The initial state's index in subject order.
     pub initial: u32,
@@ -276,7 +276,7 @@ pub struct ExactEntry {
 }
 
 /// An exact value or the outward interval accepted by the checker.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum ExactOrBounds {
     /// An exact rational value.
@@ -294,7 +294,7 @@ pub enum ExactOrBounds {
 }
 
 /// A finite exact endpoint or positive infinity (FR-331 ExtRational).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum ExactBound {
     /// A finite rational endpoint.
     Finite(ExactRational),
@@ -692,7 +692,7 @@ impl ProofRefusalCause {
 /// FR-331's `unsupported` cause: the solver or backend is absent after
 /// negotiation (ADR-013 O-16), or the premise a clause needs is not there
 /// (FR-132).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum UnavailabilityCause {
     /// No solver satisfying the request's capability negotiation is present.
     SolverAbsent,
@@ -2276,6 +2276,8 @@ pub struct RecordingObservationStorage {
     backend: Option<BackendId>,
     // The recording method's fixed exhaustive basis, never a proof terminal.
     uncertified_basis: Box<ProofBasis>,
+    // The original owner's storage for the two retained members.
+    _storage: filament_exact::StorageLease,
 }
 impl RecordingObservationStorage {
     /// Reserve storage for the public observation copy of a native recording terminal.
@@ -2286,27 +2288,17 @@ impl RecordingObservationStorage {
         backend: Option<&str>,
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<Self, NativeProtocolPrefixRefusal> {
-        use filament_contract_model::NativeJoinChargeKind as K;
         use NativeProtocolPrefixRefusal as P;
-        // Fixed record copying and Arc-handle increments are funded before the
-        // computation can deny; no late policy check is needed for a partial.
-        admit_recording_read_charge(
-            original,
-            cancel,
-            K::Work,
-            std::mem::size_of::<TerminalRecord>() as u128,
-            locus,
-        )?;
+        // The fixed record copy and both retained members are reserved before
+        // the computation can stop; no late policy check is needed.
+        admit_recording_read_work(original, cancel, locus)?;
+        let retained = std::mem::size_of::<ProofBasis>()
+            .checked_add(backend.map_or(0, str::len))
+            .ok_or(P::Fault("recording observation size"))?;
+        let storage = reserve_recording_read(original, cancel, retained, locus)?;
         let backend = backend
             .map(|text| {
-                admit_recording_read_charge(original, cancel, K::Work, text.len() as u128, locus)?;
-                admit_recording_read_charge(
-                    original,
-                    cancel,
-                    K::Storage,
-                    text.len() as u128,
-                    locus,
-                )?;
+                admit_recording_read_work(original, cancel, locus)?;
                 let mut owned = String::new();
                 owned.try_reserve_exact(text.len()).map_err(|_| {
                     P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
@@ -2319,17 +2311,11 @@ impl RecordingObservationStorage {
                 Ok::<_, P>(BackendId::new(owned))
             })
             .transpose()?;
-        admit_recording_read_charge(
-            original,
-            cancel,
-            K::Storage,
-            std::mem::size_of::<ProofBasis>() as u128,
-            locus,
-        )?;
         let uncertified_basis = Box::new(ProofBasis::Exhaustive);
         Ok(Self {
             backend,
             uncertified_basis,
+            _storage: storage,
         })
     }
 }

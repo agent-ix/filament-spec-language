@@ -22,7 +22,7 @@ type Res<T, O> = Result<T, <O as ExactOps>::Error>;
 /// same polynomial and isolating interval. It is a diagnostic of the
 /// representation; whether two numbers are the same real is
 /// [`ExactReal::compare`].
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum ExactReal {
     /// A rational number.
     Rational(Rational),
@@ -32,7 +32,7 @@ pub enum ExactReal {
 
 /// The one root of a square-free polynomial in the open interval
 /// `(lower, upper)`, where the polynomial changes sign.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct Root {
     poly: Poly,
     lower: Rational,

@@ -69,7 +69,7 @@ impl UndecidedCauseExt for UndecidedCause {
 /// The sample on which a claim evaluated undefined (ADR-024 SV-11): the
 /// test index, the trace index and, in `evaluation`, the position, the
 /// state key there, the expression and the cause.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct SampledUndefined {
     /// The test's index.
     pub test: u32,
