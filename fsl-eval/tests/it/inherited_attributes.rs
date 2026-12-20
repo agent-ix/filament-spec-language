@@ -10,14 +10,12 @@
 //! supertype view of a subtype object, `deref(lookup<M::A>(p, rb)).f`, is
 //! in `model_reference_queries.rs`, where `lookup` produces it.
 
+use crate::support::route;
 use filament_checked::model::expression::ExpressionRecord;
 use filament_eval::CallFailure;
 use filament_eval::Evaluation;
 use filament_eval::FamilyOutcome;
-use filament_exact::{
-    EffectiveId, FieldValue, Integer, Meter, ObjectId, ObjectReference, Outcome, Presence,
-    ScalarLimits, Value, ValueType,
-};
+use filament_exact::{EffectiveId, FieldValue, Integer, ObjectId, ObjectReference, Outcome, Presence, Value, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::declaration::{
     FieldDeclaration, FieldRef, ObjectTypeDeclaration, TypeEnvironment,
@@ -142,7 +140,7 @@ fn read(
             &checked,
             vec![Value::Reference(object.clone())],
             objects,
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .unwrap();
     match evaluation.outcome {
@@ -247,7 +245,7 @@ fn an_attribute_read_of_an_object_absent_from_the_current_state_is_a_fault() {
         &checked,
         vec![Value::Reference(root)],
         &current_state,
-        &mut Meter::new(UNLIMITED),
+        &mut route::root(&route::bounds()),
     );
     let Err(CallFailure::Fault(fault)) = failure else {
         panic!("an absent-state attribute read faults, got {failure:?}");

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! State, terminal and claim entries over the same admitted counter states.
 
+use crate::support::route;
 use super::*;
 use filament_checked::model::terminal::TerminalDeclaration;
 use filament_eval::FamilyOutcome;
-use filament_exact::{ChargePoint, Meter, Outcome as ValueOutcome};
+use filament_exact::Outcome as ValueOutcome;
 use fsl_eval::value::{
     evaluate_state_predicate, evaluate_terminal_predicate, CheckedPackageEvaluation,
 };
@@ -62,7 +63,8 @@ fn clause_terminal_and_claim_entries_read_the_actual_current_state() {
         let predicate = target
             .predicate_body()
             .expect("the target has a checked body");
-        let mut terminal_meter = Meter::new(UNLIMITED);
+        let terminal_meter_bounds = route::bounds();
+        let mut terminal_meter = route::root(&terminal_meter_bounds);
         let terminal = evaluate_terminal_predicate(
             &world.package,
             terminal,
@@ -71,7 +73,8 @@ fn clause_terminal_and_claim_entries_read_the_actual_current_state() {
             &mut terminal_meter,
         )
         .expect("the real terminal entry runs");
-        let mut claim_meter = Meter::new(UNLIMITED);
+        let claim_meter_bounds = route::bounds();
+        let mut claim_meter = route::root(&claim_meter_bounds);
         let claim = evaluate_state_predicate(
             &world.package,
             predicate,
@@ -104,7 +107,8 @@ fn clause_terminal_and_claim_entries_read_the_actual_current_state() {
             created: Vec::new(),
             deleted: Vec::new(),
         };
-        let mut clause_meter = Meter::new(UNLIMITED);
+        let clause_meter_bounds = route::bounds();
+        let mut clause_meter = route::root(&clause_meter_bounds);
         let clause = world
             .package
             .evaluate_clause(
@@ -170,7 +174,8 @@ fn rewards_run_the_checked_arithmetic_and_charge_the_kernel_operations() {
     let [reward] = world.package.checked().probabilistic_model().rewards() else {
         panic!("one actual checked reward");
     };
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation =
         fsl_eval::value::evaluate_reward(&world.package, reward, Vec::new(), &mut meter)
             .expect("the real checked reward runs");
@@ -180,7 +185,8 @@ fn rewards_run_the_checked_arithmetic_and_charge_the_kernel_operations() {
         panic!("the reward must complete: {:?}", evaluation.outcome);
     };
     assert_eq!(actual, filament_exact::Integer::from(5_i64));
-    let mut kernel_meter = Meter::new(UNLIMITED);
+    let kernel_meter_bounds = route::bounds();
+    let mut kernel_meter = route::root(&kernel_meter_bounds);
     let two = filament_exact::Integer::from(2_i64);
     let three = filament_exact::Integer::from(3_i64);
     let expected = filament_exact::evaluate_integer_arithmetic(

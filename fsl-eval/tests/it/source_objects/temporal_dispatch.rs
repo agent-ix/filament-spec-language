@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! A temporal holds atom can read a selected foreign guard and body.
 
+use crate::support::route;
 use super::*;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::temporal::{
@@ -49,7 +50,7 @@ fn temporal_holds_runs_the_selected_foreign_guard() {
             &environments,
             trace,
             &observations.self_object,
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         );
         let run = evaluate_package_positions_decisive(
             bare,
@@ -57,7 +58,7 @@ fn temporal_holds_runs_the_selected_foreign_guard() {
             key,
             positions,
             trace,
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         );
         assert!(
             matches!(source.result, Ok(TemporalOutcome::Holds)),
@@ -143,7 +144,7 @@ fn temporal_context_bound_checks_each_live_position_before_the_letter() {
         lasso,
         over,
         TemporalPosition::new(0),
-        &mut Meter::new(UNLIMITED),
+        &mut route::root(&route::bounds()),
     );
     for result in [
         valuation.map(|_| ()).map_err(|stop| match stop {
@@ -184,7 +185,7 @@ fn temporal_context_bound_checks_each_live_position_before_the_letter() {
                 environments,
                 trace,
                 over,
-                &mut Meter::new(UNLIMITED),
+                &mut route::root(&route::bounds()),
             );
             let packed = evaluate_package_positions_decisive(
                 bare,
@@ -192,7 +193,7 @@ fn temporal_context_bound_checks_each_live_position_before_the_letter() {
                 key,
                 PackagePositions::Objects { environments, over },
                 trace,
-                &mut Meter::new(UNLIMITED),
+                &mut route::root(&route::bounds()),
             );
             for run in [sourced, packed] {
                 if len == 1 {
@@ -239,7 +240,7 @@ fn temporal_context_bound_checks_each_live_position_before_the_letter() {
             &environments,
             trace,
             over,
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         );
         let packed = evaluate_package_positions_decisive(
             bare,
@@ -250,7 +251,7 @@ fn temporal_context_bound_checks_each_live_position_before_the_letter() {
                 over,
             },
             trace,
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         );
         for run in [sourced, packed] {
             assert!(
@@ -265,7 +266,8 @@ fn temporal_context_bound_checks_each_live_position_before_the_letter() {
         }
     });
 
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let mut stream = ClauseStream::open(source.clause(), &mut meter)
         .unwrap()
         .unwrap();
@@ -434,7 +436,7 @@ fn temporal_population_excess_uses_carried_order_on_both_routes() {
             &environments,
             trace,
             &over,
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         );
         let package_result = evaluate_package_positions_decisive(
             bare,
@@ -445,7 +447,7 @@ fn temporal_population_excess_uses_carried_order_on_both_routes() {
                 over: &over,
             },
             trace,
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         );
         for run in [source_result, package_result] {
             assert!(

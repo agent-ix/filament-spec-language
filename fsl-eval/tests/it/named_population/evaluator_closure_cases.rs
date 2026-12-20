@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Temporal holds executes the checked body with its actual population.
 
+use crate::support::route;
 use super::*;
-use filament_exact::ChargePoint;
 
 #[test]
 fn holds_atoms_read_actual_population_members_and_meter_each_visit() {
@@ -29,7 +29,8 @@ fn holds_atoms_read_actual_population_members_and_meter_each_visit() {
             .as_ref()
             .expect("current observation")
             .environment;
-        let mut meter = Meter::new(UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         let result = holds_atom_metered(&unit, current, &mut meter);
         let FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(actual))) = result else {
             panic!("the admitted holds atom completes: {result:?}");
@@ -63,7 +64,8 @@ fn separation_replays_the_actual_deciding_element_and_rejects_a_changed_index() 
         .current("Below", &snapshot, "a")
         .expect("the snapshot admits");
     let clause = QualifiedName::unqualified("Below").expect("a declared name");
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = unit
         .package
         .evaluate_clause(&clause, &observations, &mut meter)
@@ -87,7 +89,8 @@ fn separation_replays_the_actual_deciding_element_and_rejects_a_changed_index() 
         index: stop.index,
         value_path: &stop.value_path,
     };
-    let mut replay_meter = Meter::new(UNLIMITED);
+    let replay_meter_bounds = route::bounds();
+    let mut replay_meter = route::root(&replay_meter_bounds);
     assert!(matches!(
         unit.package
             .check_separation(&clause, &observations, actual_claim, &mut replay_meter)
@@ -112,7 +115,7 @@ fn separation_replays_the_actual_deciding_element_and_rejects_a_changed_index() 
                 &clause,
                 &observations,
                 changed_index,
-                &mut Meter::new(UNLIMITED)
+                &mut route::root(&route::bounds())
             )
             .expect("the changed claim gets a typed separation verdict"),
         Separation::Unmet(SeparationStep::Element)
@@ -159,7 +162,8 @@ fn holds_distinguishes_complete_empty_from_missing_or_incomplete_populations() {
             )
             .expect("the actual Widget observation needs no counter population");
         let current = &observations.current.as_ref().expect("current").environment;
-        let mut meter = Meter::new(UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         let outcome = holds_atom_metered(&unit, current, &mut meter);
         if completeness == Some(true) {
             assert!(

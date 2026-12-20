@@ -11,15 +11,14 @@
 //! each child, then visit each child), never read back from the code under
 //! test.
 
+use crate::support::route;
 use filament_semantic_value::checking::CheckMode;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use filament_eval::CallFailure;
 use filament_eval::FamilyOutcome;
-use filament_exact::{
-    form, Cancel, CancelCause, Decimal, Integer, Meter, Outcome, ScalarLimits, Value, ValueType,
-};
+use filament_exact::{form, Cancel, CancelCause, Decimal, Integer, Outcome, Value, ValueType};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::StorageRequest;
@@ -111,7 +110,8 @@ fn booleans(package: &CheckedPackage, function: &str, index: usize, count: usize
     let ValueType::Collection(declared) = &callable.parameters()[index].1 else {
         panic!("a collection parameter");
     };
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     match form(declared, vec![Value::Boolean(true); count], &mut meter) {
         Outcome::Completed(value) => value,
         other => panic!("the sequence forms: {other:?}"),
@@ -149,7 +149,8 @@ fn call(
     Meter,
     SuppliedRun,
 ) {
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let mut run = SuppliedRun::new(limits, cancel).expect("the run");
     let result = package.call_supplied(
         &name(function),
@@ -509,7 +510,8 @@ fn invalid_input_keeps_its_refusal_and_gains_the_phase_context() {
 #[test]
 fn the_plain_call_runs_at_the_default_ceilings() {
     let package = package();
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .call(
             &name("seq"),
@@ -531,7 +533,8 @@ fn the_plain_call_runs_at_the_default_ceilings() {
 fn a_decimal_argument_is_admitted_through_the_bounded_caller() {
     let package = package();
     let call = |limits: SuppliedLimits, coefficient: i64| {
-        let mut meter = Meter::new(UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         let mut run = SuppliedRun::new(limits, Cancel::new()).expect("the run");
         let result = package.call_supplied(
             &name("money"),
@@ -587,7 +590,8 @@ fn a_numeric_collection_is_admitted_under_a_and_bounded_by_b() {
     let ValueType::Collection(declared) = &callable.parameters()[0].1 else {
         panic!("a collection parameter");
     };
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let Outcome::Completed(argument) = form(
         declared,
         vec![Value::Integer(Integer::from(3_i64)); 8],
@@ -596,7 +600,8 @@ fn a_numeric_collection_is_admitted_under_a_and_bounded_by_b() {
         panic!("the sequence forms");
     };
     let call = |limits: SuppliedLimits| {
-        let mut meter = Meter::new(UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         let mut run = SuppliedRun::new(limits, Cancel::new()).expect("the run");
         package.call_supplied(
             &name("digits"),
@@ -660,7 +665,8 @@ fn a_decimal_type_link_over_b_names_the_endpoint_operand() {
         let ValueType::Collection(declared) = &callable.parameters()[0].1 else {
             panic!("a collection parameter");
         };
-        let mut meter = Meter::new(UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         match form(declared, Vec::new(), &mut meter) {
             Outcome::Completed(value) => value,
             other => panic!("the sequence forms: {other:?}"),
@@ -742,7 +748,8 @@ fn seq_with_permit(
     package: &CheckedPackage,
     permit: impl Fn(StorageRequest) -> bool + 'static,
 ) -> (Result<filament_eval::Evaluation, CallFailure>, Meter) {
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let mut run = SuppliedRun::new(SuppliedLimits::default(), Cancel::new())
         .expect("the run")
         .with_reservation_permit(permit);

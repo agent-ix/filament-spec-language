@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::Cancel;
-use filament_exact::{Charge, ChargePoint, Integer, LimitKind};
-use filament_exact::{IntegerInterval, ObjectId, ObjectReference, ScalarLimits, Value};
+use filament_exact::{Integer, LimitKind};
+use filament_exact::{IntegerInterval, ObjectId, ObjectReference, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::selection::DefinitionRef;

@@ -9,6 +9,7 @@
 //! here from `crate::model::checked_dispatch`) linking a real model family
 //! and evaluating a dispatched call through it.
 
+use crate::support::route;
 use crate::cause_assertions;
 
 use std::collections::BTreeMap;
@@ -23,7 +24,7 @@ use filament_eval::{CallFailure, Evaluation};
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::EffectiveId;
 use filament_exact::IllTypedCause;
-use filament_exact::{Integer, IntegerInterval, LimitKind, Meter, Outcome, ScalarLimits};
+use filament_exact::{Integer, IntegerInterval, LimitKind, Outcome};
 use filament_exact::{ObjectId, ObjectReference, UniverseId};
 use filament_exact::{Value, ValueType};
 use filament_semantic_value::call::InputRefusal;
@@ -731,7 +732,7 @@ fn a_dispatched_call_with_a_child_argument_runs_through_guard_and_body() {
                     argument,
                 ],
                 &objects(receiver_type.clone(), "r1"),
-                &mut Meter::new(SCALAR_UNLIMITED),
+                &mut route::root(&route::bounds()),
             )
             .unwrap();
         match (expected, evaluation.outcome) {
@@ -949,7 +950,8 @@ fn checked_package_call_refuses_a_non_callable_by_name_function_found_by_lookup(
     .expect("a single clause-kind function with no dispatch table checks cleanly");
     let package = CheckedPackage::link(graph);
     let objects = ObjectEnvironment::default();
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let refusal = package
         .call(
             &QualifiedName::unqualified("internal_guard").unwrap(),
@@ -1342,7 +1344,8 @@ fn d06_bridge_absent_precondition_selects_most_specific_never_the_less_specific(
         )
         .unwrap();
 
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .evaluate(
             &checked,
@@ -1397,7 +1400,8 @@ fn d06_bridge_false_precondition_is_undefined_and_never_charges_function_call() 
         )
         .unwrap();
 
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .evaluate(
             &checked,
@@ -1467,7 +1471,8 @@ fn d06_bridge_false_precondition_reports_the_dispatched_calls_own_locus_not_the_
         )
         .unwrap();
 
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .evaluate(
             &checked,
@@ -1591,7 +1596,8 @@ fn d06_two_operations_sharing_one_table_report_the_operation_actually_dispatched
         .unwrap();
     let package = CheckedPackage::link(package);
 
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .evaluate(
             &checked,
@@ -1690,7 +1696,8 @@ fn d06_bridge_own_and_ancestor_precondition_both_false_selects_b_never_a() {
         )
         .unwrap();
 
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .evaluate(
             &checked,
@@ -1745,7 +1752,8 @@ fn d06_bridge_own_false_ancestor_true_completes_through_combinator() {
         )
         .unwrap();
 
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .evaluate(
             &checked,
@@ -1954,7 +1962,8 @@ fn d06_bridge_ancestor_let_binder_colliding_with_descendant_parameter_does_not_c
         .unwrap();
     let package = CheckedPackage::link(package);
 
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .evaluate(
             &checked,
@@ -2229,7 +2238,8 @@ fn bridge_links_a_real_family_and_evaluates_through_the_built_table() {
         .unwrap();
     let package = CheckedPackage::link(package);
 
-    let mut meter_a = Meter::new(SCALAR_UNLIMITED);
+    let meter_a_bounds = route::bounds();
+    let mut meter_a = route::root(&meter_a_bounds);
     let evaluation_a = package
         .evaluate(
             &checked,
@@ -3325,7 +3335,7 @@ fn run_money_call(
             &checked,
             vec![Value::Reference(receiver), value],
             &objects,
-            &mut Meter::new(SCALAR_UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .unwrap())
 }

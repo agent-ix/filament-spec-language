@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Protocol expression calls retain Boolean meaning, frozen inputs and admission order.
 
+use crate::support::route;
 use super::*;
 use filament_exact::{LimitKind, Outcome};
 
@@ -90,7 +91,8 @@ fn activation_helper_calls_match_the_complete_boolean_truth_table() {
     for bits in 0_u8..8 {
         let [a, b, c] = [bits & 1 != 0, bits & 2 != 0, bits & 4 != 0];
         let expected = ((!a || b) && (!b || c)) || (a && c);
-        let mut meter = Meter::new(UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         let output = package
             .evaluate_protocol_slot(&slot, &booleans(&package, [a, b, c]), &mut meter)
             .expect("all three required Boolean sources are supplied");
@@ -113,7 +115,8 @@ fn activation_helper_calls_match_the_complete_boolean_truth_table() {
 fn a_structured_activation_source_refuses_wrong_shape_before_helper_execution() {
     let package = boolean_package();
     let slot = activation(&package);
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     // Admission checks the source record before any helper body executes.
     let mut supply = booleans(&package, [false, false, false]);
     let (bad_binder, bad_value) = supply.binders.last_mut().expect("opened is supplied");
@@ -171,7 +174,8 @@ fn recovery_uses_each_supplied_frozen_capture_and_activation_flag() {
                     ],
                     observation: None,
                 };
-                let mut meter = Meter::new(UNLIMITED);
+                let meter_bounds = route::bounds();
+                let mut meter = route::root(&meter_bounds);
                 let result = package
                     .evaluate_protocol_slot(&slot, &supply, &mut meter)
                     .expect("only frozen inputs needed by recovery are supplied");
@@ -190,7 +194,8 @@ fn a_helper_call_resumes_only_with_a_sufficient_fresh_work_budget() {
     let package = boolean_package();
     let slot = activation(&package);
     let supply = booleans(&package, [true, true, false]);
-    let mut measured = Meter::new(UNLIMITED);
+    let measured_bounds = route::bounds();
+    let mut measured = route::root(&measured_bounds);
     let output = package
         .evaluate_protocol_slot(&slot, &supply, &mut measured)
         .expect("the helper call admits");

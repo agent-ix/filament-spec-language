@@ -17,11 +17,7 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_eval::Evaluation;
 use filament_eval::{FamilyOutcome, FamilyResult};
-use filament_exact::{
-    from_admitted, BoundViolation, ChargePoint, CollectionKind, CollectionType, EffectiveId,
-    LimitKind, Meter, ObjectId, ObjectReference, OptionValue, Outcome, Refusal, ScalarLimits,
-    Value, ValueType,
-};
+use filament_exact::{BoundViolation, CollectionKind, CollectionType, EffectiveId, LimitKind, ObjectId, ObjectReference, OptionValue, Outcome, Refusal, Value, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::object_closure::ObjectClosure;
 use filament_semantic_value::relationship_extent::{

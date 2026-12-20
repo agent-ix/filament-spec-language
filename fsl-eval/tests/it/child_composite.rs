@@ -8,14 +8,13 @@
 //! slot (item 1), a field is read by identity (item 2), and equality over a
 //! child at a parent-typed slot is a Boolean (item 4).
 
+use crate::support::route;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::FormulaNode;
 use filament_eval::FamilyOutcome;
-use filament_exact::{
-    FieldValue, Integer, Meter, NodeKey, ObjectId, ObjectReference, Outcome, ScalarLimits, Value,
-};
+use filament_exact::{FieldValue, Integer, NodeKey, ObjectId, ObjectReference, Outcome, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::hyper::HyperSlot;
@@ -183,7 +182,8 @@ fn an_indexed_reference_chain_evaluates_in_its_selected_component() {
             let atom =
                 filament_checked::model::temporal::FormulaNodeId::from_arena_index(atom_index);
             let evaluator_clause = clause;
-            let mut meter = Meter::new(UNLIMITED);
+            let meter_bounds = route::bounds();
+            let mut meter = route::root(&meter_bounds);
             let result = package
                 .evaluate_hyper_holds(
                     evaluator_clause,
@@ -340,7 +340,8 @@ fn gift(package: &CheckedPackage, amount: i64, tax: i64, wrap: i64) -> Value {
 }
 
 fn run(package: &CheckedPackage, function: &str, arguments: Vec<Value>) -> Outcome<Value> {
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .call(
             &QualifiedName::unqualified(function).expect("an identifier"),
@@ -609,7 +610,7 @@ fn lines(package: &CheckedPackage, members: Vec<Value>) -> Value {
         filament_exact::form(
             &collection(kind, (0, 8)),
             members.clone(),
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
     };
     let formed = |kind| match form(kind) {
@@ -1176,7 +1177,7 @@ fn holds(package: &CheckedPackage, clause: &str, observations: &AdmittedObservat
         .evaluate_clause(
             &QualifiedName::unqualified(clause).unwrap(),
             observations,
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .expect("admitted observations evaluate");
     match evaluated.evaluation.outcome {

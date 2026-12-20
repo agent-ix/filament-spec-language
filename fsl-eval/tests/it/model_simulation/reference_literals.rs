@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-1000 hyper-evaluator coverage for subject-bound reference literals.
 
+use crate::support::route;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::Meter;
 use fsl_eval::hyper::{HyperLetters, ParameterBinding};
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::CheckedHyperLetters;
@@ -112,7 +112,8 @@ fn a_fixed_reference_literal_is_constant_in_hyper_evaluation() {
             key: "a".to_owned(),
         },
     }];
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let reading = letters
         .atom(
             first_holds_atom(&evaluator_clause),
@@ -161,7 +162,8 @@ fn a_created_reference_literal_uses_its_indexed_hyper_component() {
                 key: "a".to_owned(),
             },
         }];
-        let mut meter = Meter::new(UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         let reading = letters
             .atom(
                 first_holds_atom(&evaluator_clause),

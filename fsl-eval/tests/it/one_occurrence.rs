@@ -3,11 +3,9 @@
 //! checker and the evaluator, with the values and the charges FSpec FR-145
 //! states (FR-145-AC-10 and AC-11, TC-190).
 
+use crate::support::route;
 use filament_eval::FamilyOutcome;
-use filament_exact::{
-    admit_text, CardinalityBound, ChargePoint, CollectionKind, CollectionType, IllTypedCause,
-    Integer, Meter, Outcome, ScalarLimits, TextPayload, TextProfile, TextType, Value, ValueType,
-};
+use filament_exact::{admit_text, CardinalityBound, CollectionKind, CollectionType, IllTypedCause, Integer, Outcome, TextPayload, TextProfile, TextType, Value, ValueType};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::value::CheckedPackageEvaluation;
@@ -98,7 +96,7 @@ fn collection(
         element,
         Some(CardinalityBound::new(bound.0, bound.1).unwrap()),
     );
-    filament_exact::form_collection(&collection_type, items, &mut Meter::new(UNLIMITED))
+    filament_exact::form_collection(&collection_type, items, &mut route::root(&route::bounds()))
         .unwrap()
         .completed()
         .unwrap()
@@ -120,7 +118,8 @@ struct Called {
 }
 
 fn call(package: &CheckedPackage, function: &str, arguments: Vec<Value>) -> Called {
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .call(
             &QualifiedName::unqualified(function).expect("an identifier"),
@@ -286,7 +285,7 @@ fn remove_one_compares_text_members_under_their_profile() {
             admit_text(
                 &TextPayload::from_utf8(payload.as_bytes()).unwrap(),
                 &text_type,
-                &mut Meter::new(UNLIMITED),
+                &mut route::root(&route::bounds()),
             )
             .completed()
             .unwrap(),

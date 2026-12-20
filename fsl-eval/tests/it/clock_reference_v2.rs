@@ -2,12 +2,11 @@
 //! QSL-2178 retains the end-to-end acceptance oracles as explicit debt.
 //! Executed controls assert the supported foundation and typed RAW refusals.
 
+use crate::support::route;
 use std::collections::BTreeMap;
 
 use filament_eval::{Evaluation, FamilyOutcome, FamilyResult};
-use filament_exact::{
-    ClockPlaceReference, Integer, Meter, ObjectReference, Outcome, ScalarLimits, Value, ValueType,
-};
+use filament_exact::{ClockPlaceReference, Integer, ObjectReference, Outcome, Value, ValueType};
 use filament_semantic_value::admission::{AdmissionRecord, ObservationAdmission, PathStep};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::value::{
@@ -28,20 +27,6 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
 use crate::ring_queue::{self, clock_refinement, key, node, Checked, CLOCKS, QUEUE};
-
-const LIMITS: ScalarLimits = ScalarLimits {
-    integer_bits: 1 << 20,
-    decimal_digits: 1 << 20,
-    scale_expansion: 1 << 20,
-    text_input_bytes: 1 << 20,
-    text_scalars: 1 << 20,
-    normalized_scalars: 1 << 20,
-    unit_edges: 1 << 20,
-    value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
-};
 
 /// FR-829-AC-9: Rust hash identity for a foreign clock reference is its place
 /// text, matching equality and collection-key identity.
@@ -394,63 +379,13 @@ fn replace_encoded_field(node: &mut Json, name: &str, replacement: Json) -> bool
     }
 }
 
-struct RestoreBudget {
-    meter: Meter,
-    used: usize,
-}
-
 /// Prepare one raw fixture input on the existing finite restoration policy,
 /// before the separately measured VM or arena receives it.
 fn clock_input_reference(
     universe: filament_exact::UniverseId,
     text: &str,
-) -> Result<ClockPlaceReference, filament_exact::ClockPlaceReferenceError> {
-    let mut input = RestoreBudget {
-        meter: Meter::new(LIMITS),
-        used: 0,
-    };
-    ClockPlaceReference::new(universe, text, &mut input)
-}
-
-impl filament_exact::Reservation for RestoreBudget {
-    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
-        self.used = self
-            .used
-            .checked_add(bytes)
-            .filter(|used| *used <= 4_000_000)
-            .ok_or(filament_exact::ReservationDenied)?;
-        Ok(())
-    }
-}
-
-impl filament_exact::IntegerDecimalBudget for RestoreBudget {
-    fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
-        self.meter
-            .charge(
-                filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                    .work(Integer::from(units)),
-            )
-            .map_err(|_| filament_exact::ReservationDenied)
-    }
-}
-
-impl fsl_eval::simulation::model::ModelKeyBudget for RestoreBudget {
-    fn integer(&mut self, value: &Integer) -> Result<(), filament_exact::ReservationDenied> {
-        self.meter
-            .charge(
-                filament_exact::Charge::new(filament_exact::ChargePoint::GraphResultRetain).size(
-                    filament_exact::LimitKind::IntegerBits,
-                    value.magnitude_bits(),
-                ),
-            )
-            .map_err(|_| filament_exact::ReservationDenied)
-    }
-}
-
-impl fsl_eval::simulation::model::ModelRestoreBudget for RestoreBudget {
-    fn meter(&mut self) -> &mut Meter {
-        &mut self.meter
-    }
+) -> Result<ClockPlaceReference, filament_exact::Stop> {
+    ClockPlaceReference::new(universe, text, &route::bounds(), &route::builder(4_000_000))
 }
 
 #[trace("TC-3084", "FR-1040-AC-11", "FR-1040-AC-12")]
@@ -465,6 +400,8 @@ fn clock_reference_values_restore_from_state_key_with_equality() {
     let package = CheckedPackage::link(checked.graph);
     let snapshots = clock_set_snapshot();
     let population = key(CLOCKS, "calls");
+    let bounds = route::bounds();
+    let mut ctx = route::root(&bounds);
     let system = ModelSystem::new(ModelSimulationRequest {
         input: ModelCheckInput::source(&package),
         packages: &checked.packages,
@@ -480,18 +417,20 @@ fn clock_reference_values_restore_from_state_key_with_equality() {
             expansion: ExpansionLimits {
                 max_candidates: 1_000,
             },
-            meter: LIMITS,
             emit: EmitLimits::fixture(),
         },
-    })
+        },
+        &mut ctx,
+    )
     .expect("the Source ModelSystem admits ordinary owners");
     let original = &system
-        .initial_states()
+        .initial_states(&ctx)
         .expect("the fixture native initial domain constructs")[0];
     let (initial_bytes, _) = system
         .state_key(
             original,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &ctx,
         )
         .expect("state key encodes");
     let mut encoded: Json = serde_json::from_slice(&initial_bytes).expect("canonical state key");
@@ -504,22 +443,18 @@ fn clock_reference_values_restore_from_state_key_with_equality() {
     });
     assert!(replace_encoded_field(&mut encoded, "clock_set", clock_set));
     let bytes = serde_json::to_vec(&encoded).expect("canonical seeded state key");
-    let mut budget = RestoreBudget {
-        meter: Meter::new(LIMITS),
-        used: 0,
-    };
     let restored = system
-        .restore_state_key_with_budget(
+        .restore_state_key(
             &bytes,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &mut budget,
-            &filament_exact::Cancel::new(),
+            &ctx,
         )
         .expect("clock-reference state key restores");
     let (restored_bytes, _) = system
         .state_key(
             &restored,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &ctx,
         )
         .expect("restored key encodes");
     assert_eq!(restored_bytes, bytes);
@@ -700,7 +635,7 @@ fn capture(
         index: Some(index),
     };
     let ProtocolSlotEvaluation::Evaluated(evaluation, _) = package
-        .evaluate_protocol_slot(&slot, &supply, &mut Meter::new(LIMITS))
+        .evaluate_protocol_slot(&slot, &supply, &mut route::root(&route::bounds()))
         .expect("actual seeded protocol capture")
     else {
         panic!("protocol capture must be available")
@@ -774,7 +709,7 @@ fn assert_producer_clause(
             .evaluate_clause(
                 &QualifiedName::unqualified("Stored").expect("name"),
                 &observations,
-                &mut Meter::new(LIMITS),
+                &mut route::root(&route::bounds()),
             )
             .expect("actual route evaluates its Clock producer");
         assert_value(
@@ -823,7 +758,7 @@ fn assert_supplied_clock_data(
     .expect("canonical undeclared clock place");
     if complete {
         let ProtocolSlotEvaluation::Evaluated(evaluation, _) = evaluator
-            .evaluate_protocol_slot(slot, &supply(reference.clone()), &mut Meter::new(LIMITS))
+            .evaluate_protocol_slot(slot, &supply(reference.clone()), &mut route::root(&route::bounds()))
             .expect("Clock DATA supply")
         else {
             panic!("supplied Clock DATA is available");
@@ -834,7 +769,7 @@ fn assert_supplied_clock_data(
         );
     }
     let failure = evaluator
-        .evaluate_protocol_slot(slot, &supply(forged), &mut Meter::new(LIMITS))
+        .evaluate_protocol_slot(slot, &supply(forged), &mut route::root(&route::bounds()))
         .expect_err("an undeclared Clock target is never accepted");
     let CallFailure::Admission(failure) = failure else {
         panic!("typed admission refusal");
@@ -1072,7 +1007,7 @@ fn external_clock_reference_supply_without_declared_membership_is_typed_dangling
             observation: Some(observation),
         };
         let failure = evaluator
-            .evaluate_protocol_slot(&slot, &supply, &mut Meter::new(LIMITS))
+            .evaluate_protocol_slot(&slot, &supply, &mut route::root(&route::bounds()))
             .expect_err("an undeclared ClockReference target remains refused");
         let CallFailure::Admission(failure) = failure else {
             panic!("typed dangling-reference refusal")
@@ -1188,7 +1123,7 @@ fn actual_clock_references_roundtrip_as_data_through_source_and_bare() {
                             &function,
                             vec![Value::Reference(owner(&source.environment, name))],
                             &source.environment,
-                            &mut Meter::new(LIMITS),
+                            &mut route::root(&route::bounds()),
                         )
                         .expect("source stored-data call"),
                 );
@@ -1197,7 +1132,7 @@ fn actual_clock_references_roundtrip_as_data_through_source_and_bare() {
                         &function,
                         vec![Value::Reference(owner(&bytes, name))],
                         &bytes,
-                        &mut Meter::new(LIMITS),
+                        &mut route::root(&route::bounds()),
                     )
                     .expect("actual Bare stored-data call"),
                 );
@@ -1680,7 +1615,7 @@ fn clock_reference_scope_disagreement_is_invalid_input_on_source_and_bare() {
             observation: Some(observation),
         };
         let failure = evaluator
-            .evaluate_protocol_slot(&slot, &supply, &mut Meter::new(LIMITS))
+            .evaluate_protocol_slot(&slot, &supply, &mut route::root(&route::bounds()))
             .expect_err("outer Clock universe disagreement is invalid input");
         let CallFailure::Admission(failure) = failure else {
             panic!("typed call admission refusal")
@@ -2034,7 +1969,7 @@ fn source_uses_place_text_clock_reference_equality() {
                     &same_clock,
                     vec![left, right],
                     &observation.environment,
-                    &mut Meter::new(LIMITS),
+                    &mut route::root(&route::bounds()),
                 )
                 .expect("typed ClockReference comparison completes"),
         )
@@ -2094,7 +2029,7 @@ fn source_uses_place_text_clock_reference_equality() {
             None,
         ),
         values,
-        &mut Meter::new(LIMITS),
+        &mut route::root(&route::bounds()),
     )
     .expect("clock-reference set admission")
     {
@@ -2109,7 +2044,7 @@ fn source_uses_place_text_clock_reference_equality() {
                     &function,
                     vec![left, right],
                     &observation.environment,
-                    &mut Meter::new(LIMITS),
+                    &mut route::root(&route::bounds()),
                 )
                 .expect("composite ClockReference comparison completes"),
         )
@@ -2176,7 +2111,7 @@ fn source_uses_place_text_clock_reference_equality() {
                     &differ,
                     vec![left, right],
                     &observation.environment,
-                    &mut Meter::new(LIMITS),
+                    &mut route::root(&route::bounds()),
                 )
                 .expect("typed ClockReference inequality completes"),
         )
@@ -2296,7 +2231,7 @@ fn source_compares_clock_reference_map_keys_by_place_text() {
                     &function,
                     vec![left, right],
                     &observation.environment,
-                    &mut Meter::new(LIMITS),
+                    &mut route::root(&route::bounds()),
                 )
                 .expect("Source Map<Reference<Clock>> comparison completes"),
         )
@@ -2343,7 +2278,6 @@ fn clock_reference_set_aggregators_use_the_canonical_member_order() {
             expansion: ExpansionLimits {
                 max_candidates: 1_000,
             },
-            meter: LIMITS,
             emit: EmitLimits::fixture(),
         },
     })
@@ -2423,7 +2357,7 @@ fn clock_reference_set_aggregators_use_the_canonical_member_order() {
             expression,
             &environment,
             vec![Value::Reference(receiver.clone())],
-            &mut Meter::new(LIMITS),
+            &mut route::root(&route::bounds()),
         )
         .expect("Set aggregate row evaluates")
         .outcome
@@ -2542,7 +2476,7 @@ fn clock_reference_seed_ref_outside_timed_selector_range_remains_admitted() {
                 &function,
                 vec![Value::Reference(owner(&observation.environment, "c1"))],
                 &observation.environment,
-                &mut Meter::new(LIMITS),
+                &mut route::root(&route::bounds()),
             )
             .expect("stored-data call"),
     );
@@ -2592,7 +2526,7 @@ fn clock_reference_seed_ref_outside_timed_selector_range_remains_admitted() {
             &function,
             vec![Value::Reference(owner(&bytes, "c1"))],
             &bytes,
-            &mut Meter::new(LIMITS),
+            &mut route::root(&route::bounds()),
         )
         .expect("Bare stored-data call"),
     );

@@ -5,6 +5,7 @@
 //! registered host bodies through one scheduler with the results
 //! `CheckedPackage::call` gives.
 
+use crate::support::route;
 use filament_checked::model::expression::ExpressionRecord;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -13,10 +14,7 @@ use filament_eval::{
     Admission, Body, BodyFactory, BodyFailure, CallFailure, Evaluation, FamilyOutcome, Progress,
     Registry, Resume, SessionLimits, Signature, Transition,
 };
-use filament_exact::{
-    Cancel, CancelCause, ChargePoint, Integer, IntegerInterval, LimitKind, Meter, NodeKey, Outcome,
-    ScalarLimits, Value, ValueType,
-};
+use filament_exact::{Cancel, CancelCause, Integer, IntegerInterval, LimitKind, NodeKey, Outcome, Value, ValueType};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
@@ -373,7 +371,8 @@ fn a_session_over_the_adapter_charges_one_call_for_a_chargeless_body() {
     let objects = ObjectEnvironment::default();
     let key = identity(&package, "keep");
 
-    let mut called = Meter::new(UNLIMITED);
+    let called_bounds = route::bounds();
+    let mut called = route::root(&called_bounds);
     let by_call = package
         .call(
             &QualifiedName::unqualified("keep").unwrap(),
@@ -382,7 +381,8 @@ fn a_session_over_the_adapter_charges_one_call_for_a_chargeless_body() {
             &mut called,
         )
         .unwrap();
-    let mut driven = Meter::new(UNLIMITED);
+    let driven_bounds = route::bounds();
+    let mut driven = route::root(&driven_bounds);
     let mut registry = Registry::new(Closure::new(&package));
     let by_session = registry
         .begin_call(
@@ -416,7 +416,8 @@ fn a_registered_host_body_runs_for_its_root_callable() {
         registry.register(identity(&package, "keep"), &admitted, Constant(42)),
         Admission::Accepted
     );
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let result = registry
         .begin_call(
             identity(&package, "keep"),
@@ -440,7 +441,8 @@ fn begin_refuses_a_wrong_argument_count_before_any_charge() {
     let package = package(vec![keep()]);
     let objects = ObjectEnvironment::default();
     let mut registry = Registry::new(Closure::new(&package));
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let refused = registry.begin_call(
         identity(&package, "keep"),
         vec![],
@@ -511,7 +513,8 @@ pub(super) fn invalid_child_requests_fault_and_a_valid_one_is_applied() {
     for (what, callee, arguments) in cases {
         let mut registry = Registry::new(Closure::new(&package));
         let transitions = register_request(&mut registry, host.clone(), callee, arguments);
-        let mut meter = Meter::new(UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         let result = registry
             .begin_call(
                 host.clone(),
@@ -535,7 +538,8 @@ pub(super) fn invalid_child_requests_fault_and_a_valid_one_is_applied() {
     }
     let mut registry = Registry::new(Closure::new(&package));
     let transitions = register_request(&mut registry, host.clone(), f_key, vec![int(9)]);
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let result = registry
         .begin_call(
             host,
@@ -716,7 +720,8 @@ fn call_supplied_polls_the_callers_handle_and_the_meters_at_the_first_charge() {
     let name = QualifiedName::unqualified("g").unwrap();
     let run_over = |handle: Cancel, meter_handle: Option<Cancel>| {
         let mut run = SuppliedRun::new(SuppliedLimits::default(), handle).unwrap();
-        let mut meter = Meter::new(UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         if let Some(handle) = meter_handle {
             meter = meter.with_cancel(handle);
         }
@@ -890,7 +895,8 @@ fn a_registered_body_for_f_runs_for_the_root_and_the_requesting_body() {
     };
 
     let (mut registry, begun) = fresh();
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let result = registry
         .begin_call(
             f_key.clone(),
@@ -912,7 +918,8 @@ fn a_registered_body_for_f_runs_for_the_root_and_the_requesting_body() {
 
     let (mut registry, begun) = fresh();
     register_request(&mut registry, requester.clone(), f_key, vec![int(3)]);
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let result = registry
         .begin_call(
             requester,

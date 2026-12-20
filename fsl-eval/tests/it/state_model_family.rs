@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-300/301: source-compiled model forms and enclosing-family outcomes.
 
+use crate::support::route;
 use filament_checked::node::NodeKind;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
@@ -8,7 +9,7 @@ use std::collections::BTreeMap;
 use filament_eval::{
     CallFailure, ExecutionBackendChoice, FamilyOutcome, FamilyResult, SessionLimits,
 };
-use filament_exact::{CollectionKind, IllTypedCause, Meter, Outcome, Value, ValueType};
+use filament_exact::{CollectionKind, IllTypedCause, Outcome, Value, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::FieldRef;
@@ -430,7 +431,8 @@ pub(super) fn no_std_absent_state_model_lookup() -> Result<(), CallFailure> {
         },
         backend: ExecutionBackendChoice::Interpreter,
     };
-    let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let limits = ExecuteLimits {
         prepare: fsl_eval::execution::PrepareLimits::default(),
         session: SessionLimits::default(),
@@ -505,7 +507,7 @@ fn source_lookup_function_carries_model_refusal_and_present_control_completes() 
             &name,
             vec![population.clone(), Value::Reference(absent)],
             &objects,
-            &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .unwrap();
     let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) = evaluation.outcome else {
@@ -532,7 +534,7 @@ fn source_lookup_function_carries_model_refusal_and_present_control_completes() 
             &name,
             vec![population, Value::Reference(present.clone())],
             &objects,
-            &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .unwrap();
     assert!(
@@ -551,7 +553,7 @@ fn source_state_clause_retains_false_selected_precondition_as_model_undefined() 
             .evaluate_clause(
                 &QualifiedName::unqualified("F").unwrap(),
                 &observations,
-                &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+                &mut route::root(&route::bounds()),
             )
             .unwrap();
         let rendered = format!("{:?}", report.evaluation.outcome);

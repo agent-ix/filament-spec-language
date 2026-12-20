@@ -2,9 +2,7 @@
 //! Funded native key owners over the original compensation fixture.
 
 use super::*;
-use filament_exact::{
-    Cancel, CancelCause, Integer, IntegerDecimalBudget, Reservation, ReservationDenied,
-};
+use filament_exact::{Cancel, CancelCause, Integer, IntegerDecimalBudget, Reservation, ReservationDenied};
 use filament_semantic_value::memory::MemoryModelName;
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError};
 use fsl_eval::simulation::protocol::{MemoryModel, RestKind, Status};

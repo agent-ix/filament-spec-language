@@ -4,8 +4,9 @@
 //! `CheckedPackageEvaluation::evaluate_protocol_slot` over TC-1070's
 //! `Refund` and `Partial` templates.
 
+use crate::support::route;
 use super::*;
-use filament_exact::{Charge, ChargePoint};
+
 use fsl_eval::value::{BinderCharges, ChargeAmounts, BINDER_ACCOUNTING_VERSION};
 use ix_trace_rs::implements;
 
@@ -81,7 +82,7 @@ fn recovery(package: &CheckedPackage, total: i64, target: i64, activated: bool) 
                 ("target", int(target)),
                 ("activated", Value::Boolean(activated)),
             ],
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .expect("the recovery slot admits its supply"),
     )
@@ -100,7 +101,8 @@ fn retry(package: &CheckedPackage, first: i64, second: i64) -> Vec<(&'static str
 #[trace("FR-520-AC-1", "FR-390-AC-9", "FR-390-AC-10", "TC-1315")]
 fn every_outcome_row_has_its_successor_outcome() {
     let package = fixture();
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     for (ready, expected) in [(false, true), (true, false)] {
         let guard = run(
             &package,
@@ -180,9 +182,10 @@ fn every_outcome_row_has_its_successor_outcome() {
         "trigger.guard",
         None,
         vec![("trigger", int(1)), ("target", int(5))],
-        &mut Meter::new(UNLIMITED),
+        &mut route::root(&route::bounds()),
     );
-    let mut fresh = Meter::new(UNLIMITED);
+    let fresh_bounds = route::bounds();
+    let mut fresh = route::root(&fresh_bounds);
     let before = fresh.clone();
     let again = run(
         &package,
@@ -199,7 +202,8 @@ fn every_outcome_row_has_its_successor_outcome() {
     assert!(matches!(again, Err(CallFailure::Admission(_))), "{again:?}");
     assert_eq!(fresh, before, "a wrong-typed supply charges nothing");
 
-    let mut measured = Meter::new(UNLIMITED);
+    let measured_bounds = route::bounds();
+    let mut measured = route::root(&measured_bounds);
     let _ = run(
         &package,
         "Refund",
@@ -237,7 +241,8 @@ fn every_outcome_row_has_its_successor_outcome() {
 fn registration_capture_is_a_pure_function_of_its_supply() {
     let package = fixture();
     let capture = |total: i64| {
-        let mut meter = Meter::new(UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         let value = completed(
             run(
                 &package,
@@ -263,7 +268,8 @@ fn registration_capture_is_a_pure_function_of_its_supply() {
     // The later calls read the captured 10 even though the record says 12.
     let (recorded, _) = capture(12);
     assert_value_eq!(recorded, int(12));
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let retried = run(
         &package,
         "Refund",
@@ -315,7 +321,7 @@ fn recovery_requires_the_exact_relation_target_and_achieved_state() {
                 ("partialTarget", int(11)),
                 ("partialActivated", Value::Boolean(false)),
             ],
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .expect("the Partial slot admits its supply"),
     );
@@ -327,7 +333,7 @@ fn recovery_requires_the_exact_relation_target_and_achieved_state() {
         "recovery.predicate",
         None,
         vec![("target", int(10))],
-        &mut Meter::new(UNLIMITED),
+        &mut route::root(&route::bounds()),
     );
     assert!(
         matches!(refused, Err(CallFailure::Admission(_))),
@@ -354,7 +360,7 @@ fn missing_or_unavailable_recovery_evidence_is_never_true() {
             "recovery.predicate",
             None,
             values,
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         );
         assert!(
             matches!(result, Err(CallFailure::Admission(_))),
@@ -385,7 +391,7 @@ fn missing_or_unavailable_recovery_evidence_is_never_true() {
                 ],
                 observation: None,
             },
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .expect("an unavailable binder is a slot outcome");
     assert!(
@@ -431,7 +437,8 @@ fn three_slot_calls_on_one_meter_equal_three_on_fresh_meters() {
         )
         .expect("recovery");
     };
-    let mut shared = Meter::new(UNLIMITED);
+    let shared_bounds = route::bounds();
+    let mut shared = route::root(&shared_bounds);
     calls(&mut shared);
     let mut sum = [0_u64; 10];
     let mut highest = [0_u64; 10];
@@ -472,7 +479,8 @@ fn three_slot_calls_on_one_meter_equal_three_on_fresh_meters() {
         },
     ];
     for single in singles {
-        let mut fresh = Meter::new(UNLIMITED);
+        let fresh_bounds = route::bounds();
+        let mut fresh = route::root(&fresh_bounds);
         single(&package, &mut fresh);
         for ((total, top), used) in sum.iter_mut().zip(highest.iter_mut()).zip(usage(&fresh)) {
             *total += used;
@@ -775,7 +783,8 @@ fn charge_log(
     package: &CheckedPackage,
     supply: &ProtocolSupply<'_>,
 ) -> (ProtocolSlotEvaluation, [u64; 10]) {
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let result = package
         .evaluate_protocol_slot(
             &slot(package, "Refunds", "Refund", "recovery.predicate", None),
@@ -1038,7 +1047,8 @@ fn a_call_made_before_any_read_registers_no_binder_in_the_callee_frame() {
 #[trace("FR-520-AC-11", "TC-1315")]
 fn a_high_water_counter_is_the_largest_binder_entry_not_the_sum() {
     let package = fixture();
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let result = run(
         &package,
         "Refund",
@@ -1081,7 +1091,8 @@ fn a_call_restores_the_meters_capture_state_and_drains_a_caller_interval_it_foun
     let package = fixture();
     let supply = recovery_supply(&package, None);
     let slot = slot(&package, "Refunds", "Refund", "recovery.predicate", None);
-    let mut off = Meter::new(UNLIMITED);
+    let off_bounds = route::bounds();
+    let mut off = route::root(&off_bounds);
     package
         .evaluate_protocol_slot(&slot, &supply, &mut off)
         .expect("evaluates");
@@ -1089,7 +1100,8 @@ fn a_call_restores_the_meters_capture_state_and_drains_a_caller_interval_it_foun
         off.take_charge_accounting().is_none(),
         "capture stays disabled for a caller that never enabled it"
     );
-    let mut on = Meter::new(UNLIMITED);
+    let on_bounds = route::bounds();
+    let mut on = route::root(&on_bounds);
     on.enable_charge_accounting();
     on.charge(Charge::new(ChargePoint::CollectionVisit))
         .expect("the caller's own charge");
@@ -1125,7 +1137,8 @@ fn recovery_log_of(body: &str) -> (CheckedPackage, ProtocolSlotEvaluation, [u64;
     .into_iter()
     .filter(|(name, _)| body.contains(name))
     .collect();
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let result = run(
         &package,
         "Refund",
@@ -1275,7 +1288,7 @@ fn each_compensation_node_selects_its_own_template_slots() {
                         index: None,
                     },
                     &supply(&package, "Refunds", values, None),
-                    &mut Meter::new(UNLIMITED),
+                    &mut route::root(&route::bounds()),
                 )
                 .expect("a template's own slot admits its own binders"),
         )

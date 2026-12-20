@@ -3,9 +3,10 @@
 //! clause it names, and no stage evaluates a protocol clause, so evaluating a
 //! function whose body is a reference refuses, typed, with a catalog cause.
 
+use crate::support::route;
 use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice, SessionLimits};
 use filament_eval::{FamilyOutcome, FamilyResult};
-use filament_exact::{Cancel, Meter, ScalarLimits};
+use filament_exact::Cancel;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
@@ -78,7 +79,8 @@ pub(super) fn no_std_protocol_reference_call() -> Result<Evaluation, CallFailure
         },
         backend: ExecutionBackendChoice::Interpreter,
     };
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let limits = ExecuteLimits {
         prepare: fsl_eval::execution::PrepareLimits::default(),
         session: SessionLimits::default(),
@@ -147,7 +149,8 @@ fn evaluating_a_protocol_reference_refuses_unsupported_feature() {
         )
         .expect("the package checks"),
     );
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .call(
             &QualifiedName::unqualified("refers").expect("refers is an identifier"),

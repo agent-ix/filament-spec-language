@@ -3,6 +3,7 @@
 //! evaluated through the one clause evaluator over a concrete state of
 //! ADR-020 §8's ring buffer (`tests/support/ring_queue.rs`).
 
+use crate::support::route;
 use std::sync::Arc;
 
 use std::collections::BTreeMap;
@@ -10,10 +11,7 @@ use std::collections::BTreeMap;
 use filament_checked::model::refinement::{CheckedRefinement, PopulationValue};
 use filament_eval::Evaluation;
 use filament_eval::{FamilyOutcome, FamilyResult};
-use filament_exact::{
-    ChargePoint, Integer, IntegerInterval, Meter, ObjectId, ObjectReference, Outcome, ScalarLimits,
-    Value, ValueType,
-};
+use filament_exact::{Integer, IntegerInterval, ObjectId, ObjectReference, Outcome, Value, ValueType};
 use filament_semantic_value::catalog::UndefinedReason;
 use fsl_eval::value::evaluate_refinement_row;
 use fsl_foundation::Code;
@@ -191,7 +189,8 @@ impl World {
     }
 
     fn value(&self, state: &ModelState, index: usize) -> Value {
-        let mut meter = Meter::new(UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         match self.evaluate(state, index, &mut meter).outcome {
             FamilyOutcome::Evaluated(Outcome::Completed(value)) => value,
             other => panic!("row {index} completes: {other:?}"),
@@ -293,7 +292,8 @@ fn a_population_name_evaluates_to_its_objects_in_ascending_key_order() {
 fn a_form_charges_one_work_unit_per_object_visited() {
     let world = World::new();
     let state = world.state(1, 2, [0, 1]);
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     world.evaluate(&state, USED, &mut meter);
     let visits = meter
         .admitted_charges()
@@ -312,7 +312,7 @@ fn a_form_charges_one_work_unit_per_object_visited() {
         queue.fields()[USED].expression(),
         &environment,
         vec![Value::Reference(world.reference("Ring", "r"))],
-        &mut Meter::new(UNLIMITED),
+        &mut route::root(&route::bounds()),
     )
     .expect("the row evaluates");
     assert!(
@@ -332,7 +332,8 @@ fn undefined(
     state: &ModelState,
     row: usize,
 ) -> (UndefinedReason, BTreeMap<&'static str, String>) {
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     match world.evaluate(state, row, &mut meter).outcome {
         FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) => {
             let record = cause.undefined_record();
@@ -405,7 +406,8 @@ fn a_sum_adds_the_matching_objects_and_each_form_visits_an_object_once() {
     let state = world.state(1, 2, [0, 1]);
     assert_eq!(render(&world.value(&state, TOTAL)), render(&integer(1)));
     let visits = |row| {
-        let mut meter = Meter::new(UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         world.evaluate(&state, row, &mut meter);
         meter
             .admitted_charges()

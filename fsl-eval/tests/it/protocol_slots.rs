@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-390: evaluate a checked expression selected from an emitted protocol node.
 
+use crate::support::route;
 use filament_checked::key::DeclarationKey;
 use filament_eval::{CallAdmissionFailure, CallAdmissionLocus, CallFailure, FamilyOutcome};
-use filament_exact::{Meter, Outcome, ScalarLimits, Value, ValueType};
+use filament_exact::{Outcome, Value, ValueType};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
@@ -639,7 +640,7 @@ fn evaluator_checked_ownership_preserves_package_facts_and_refusal() {
             &QualifiedName::unqualified("narrow").expect("function name"),
             vec![Value::Integer(10_i64.into())],
             &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .expect("the refusal is a completed function call");
     let FamilyOutcome::Evaluated(Outcome::Refused(_cause)) = &evaluation.outcome else {
@@ -805,7 +806,8 @@ fn evaluates_a_protocol_slot_and_refuses_an_unread_binder_before_charging() {
         index: None,
     };
 
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluated = package
         .evaluate_protocol_slot(
             &slot,
@@ -971,7 +973,8 @@ fn evaluates_a_protocol_slot_and_refuses_an_unread_binder_before_charging() {
         .node()
         .clone();
     let unavailable_cause = CatalogCode::new("incomplete_population", "incomplete-scope");
-    let mut unavailable_meter = Meter::new(UNLIMITED);
+    let unavailable_meter_bounds = route::bounds();
+    let mut unavailable_meter = route::root(&unavailable_meter_bounds);
     let unavailable = package
         .evaluate_protocol_slot(
             &activation,
@@ -994,7 +997,8 @@ fn evaluates_a_protocol_slot_and_refuses_an_unread_binder_before_charging() {
         !unavailable_meter.admitted_charges().is_empty(),
         "the arithmetic prefix was charged before the unavailable read"
     );
-    let mut activation_meter = Meter::new(UNLIMITED);
+    let activation_meter_bounds = route::bounds();
+    let mut activation_meter = route::root(&activation_meter_bounds);
     let missing = package.evaluate_protocol_slot(
         &activation,
         &ProtocolSupply {
@@ -1099,7 +1103,8 @@ fn an_unavailable_protocol_binder_is_not_observed_after_a_false_short_circuit() 
         .expect("activation binder identity")
         .node()
         .clone();
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let result = package
         .evaluate_protocol_slot(
             &slot,
@@ -1149,7 +1154,8 @@ fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes(
             .node()
             .clone()
     };
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let saved = match package
         .evaluate_protocol_slot(
             &ProtocolSlot {
@@ -1362,7 +1368,8 @@ fn protocol_slot_calls_share_meter_usage_and_obey_work_boundaries() {
         observation: None,
     };
 
-    let mut measured = Meter::new(UNLIMITED);
+    let measured_bounds = route::bounds();
+    let mut measured = route::root(&measured_bounds);
     let measured_result = package
         .evaluate_protocol_slot(&slot, &supply, &mut measured)
         .expect("the measured call completes");
@@ -1435,7 +1442,8 @@ fn protocol_slot_calls_share_meter_usage_and_obey_work_boundaries() {
     ));
     assert_eq!(zero.consumed(filament_exact::LimitKind::WorkUnits), 0);
 
-    let mut retry = Meter::new(UNLIMITED);
+    let retry_bounds = route::bounds();
+    let mut retry = route::root(&retry_bounds);
     let retried = package
         .evaluate_protocol_slot(&slot, &supply, &mut retry)
         .expect("a fresh sufficient meter completes the same immutable call");
@@ -1457,7 +1465,8 @@ fn protocol_slot_calls_share_meter_usage_and_obey_work_boundaries() {
         "fresh-meter retry reproduces the measured usage"
     );
 
-    let mut shared = Meter::new(UNLIMITED);
+    let shared_bounds = route::bounds();
+    let mut shared = route::root(&shared_bounds);
     package
         .evaluate_protocol_slot(&slot, &supply, &mut shared)
         .expect("first shared-metre call completes");
@@ -1527,7 +1536,8 @@ fn h4_a_foreign_slot_or_a_supply_for_another_slot_is_refused_before_any_charge()
         binders: Vec::new(),
         observation: None,
     };
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let Err(CallFailure::Admission(payload)) =
         package.evaluate_protocol_slot(&foreign_slot, &empty, &mut meter)
     else {
@@ -1648,7 +1658,8 @@ fn evaluate_gate(precondition: bool) -> ProtocolSlotEvaluation {
         member: "captures".to_owned(),
         index: Some(1),
     };
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     package
         .evaluate_protocol_slot(
             &slot,

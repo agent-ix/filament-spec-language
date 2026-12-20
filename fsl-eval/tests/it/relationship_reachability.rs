@@ -6,6 +6,7 @@
 //! outcome, the charged points in order, and the work units. Every expected
 //! value is the row's.
 
+use crate::support::route;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
@@ -14,10 +15,7 @@ use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
 use filament_eval::Evaluation;
 use filament_eval::{FamilyOutcome, FamilyResult};
-use filament_exact::{
-    ChargePoint, EffectiveId, FieldValue, LimitKind, Meter, ObjectId, ObjectReference, Outcome,
-    Presence, ScalarLimits, Value,
-};
+use filament_exact::{EffectiveId, FieldValue, LimitKind, ObjectId, ObjectReference, Outcome, Presence, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::object_closure::ObjectClosure;
 use filament_semantic_value::relationship_extent::{
@@ -1204,7 +1202,8 @@ fn row_18_each_clause_reads_its_own_observations_extent() {
     );
     for (clause, expected) in [("PreNext", true), ("PostNext", false)] {
         let observations = orders.observations(clause, &o1, &o2, Some(&pre), Some(&post));
-        let mut meter = Meter::new(UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         let report = orders
             .package
             .evaluate_clause(

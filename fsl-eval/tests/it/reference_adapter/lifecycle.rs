@@ -9,9 +9,10 @@
 //! This module is a child of `reference_adapter` so it reuses that file's
 //! harness.
 
+use crate::support::route;
 use super::*;
 use filament_eval::{CheckedClosure, ExecutionBackendChoice, LiveContext, RequestRefusal};
-use filament_exact::{Charge, IeeeFlag};
+use filament_exact::IeeeFlag;
 use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
 use fsl_eval::execution::{
     CallLimits, ExecuteLimits, ExecuteRequest, ExecuteSelection, ExecutionBackend, Interpreter,
@@ -182,7 +183,8 @@ pub(crate) fn registration_is_first_wins_and_a_successful_begin_seals_it() {
     );
 
     // A failed Begin (an arity refusal) leaves registration open.
-    let mut refused_meter = Meter::new(UNLIMITED);
+    let refused_meter_bounds = route::bounds();
+    let mut refused_meter = route::root(&refused_meter_bounds);
     let refused = registry.begin_call(
         host.clone(),
         Vec::new(),
@@ -200,7 +202,8 @@ pub(crate) fn registration_is_first_wins_and_a_successful_begin_seals_it() {
     );
 
     // A successful Begin seals before any factory runs or charge is made.
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let session = registry
         .begin_call(
             host.clone(),
@@ -231,7 +234,8 @@ pub(crate) fn registration_is_first_wins_and_a_successful_begin_seals_it() {
         Admission::RegistrySealed
     );
 
-    let mut again = Meter::new(UNLIMITED);
+    let again_bounds = route::bounds();
+    let mut again = route::root(&again_bounds);
     let later = registry
         .begin_call(
             host,
@@ -425,7 +429,8 @@ pub(crate) fn argument_applications_charge_left_to_right_before_the_call_and_its
     );
     let objects = ObjectEnvironment::default();
     for arguments in [vec![], vec![int(1), int(2)], vec![Value::Boolean(true)]] {
-        let mut meter = Meter::new(UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         let refused = registry.begin_call(
             host.clone(),
             arguments,
@@ -642,7 +647,8 @@ pub(crate) fn a_charging_body_runs_each_transition_once_and_keeps_the_childs_los
         ),
         Admission::Accepted
     );
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let result = drive(
         registry
             .begin_call(
@@ -749,7 +755,7 @@ pub(crate) fn no_std_kernel_loss_vector() -> Result<Evaluation, CallFailure> {
         &request,
         &SuppliedBackends::default(),
         &limits,
-        &mut Meter::new(UNLIMITED).with_cancel(cancel.clone()),
+        &mut route::root(&route::bounds()).with_cancel(cancel.clone()),
         &mut run,
         &cancel,
     )
@@ -761,7 +767,7 @@ pub(crate) fn no_std_kernel_loss_vector() -> Result<Evaluation, CallFailure> {
             &QualifiedName::unqualified("f").expect("function name"),
             Vec::new(),
             &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
             &mut reference_run,
         )
         .expect("the synchronous reference runs");
@@ -794,7 +800,7 @@ fn a_prepared_entry_matches_the_synchronous_reference_and_an_unsupported_one_sto
             &name,
             Vec::new(),
             &objects,
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
             &mut run(),
         )
         .expect("the synchronous reference runs");
@@ -844,7 +850,7 @@ fn a_prepared_entry_matches_the_synchronous_reference_and_an_unsupported_one_sto
         &request(ExecutionBackendChoice::Interpreter),
         &SuppliedBackends::default(),
         &limits,
-        &mut Meter::new(UNLIMITED).with_cancel(cancel.clone()),
+        &mut route::root(&route::bounds()).with_cancel(cancel.clone()),
         &mut run(),
         &cancel,
     )
@@ -856,7 +862,7 @@ fn a_prepared_entry_matches_the_synchronous_reference_and_an_unsupported_one_sto
         &request(ExecutionBackendChoice::Jit),
         &SuppliedBackends::default(),
         &limits,
-        &mut Meter::new(UNLIMITED).with_cancel(cancel.clone()),
+        &mut route::root(&route::bounds()).with_cancel(cancel.clone()),
         &mut run(),
         &cancel,
     )
@@ -1179,7 +1185,8 @@ fn an_admitted_root_without_a_call_site_is_a_fault_before_work() {
     let package = package(vec![identity_function("root")]);
     let callable = identity(&package, "root");
     let mut registry = Registry::new(MissingRoot(Closure::new(&package)));
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let failure = match registry.begin_call(
         callable,
         vec![int(3)],

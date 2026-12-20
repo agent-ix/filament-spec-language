@@ -3,6 +3,7 @@
 //! binds before it, so a query, `let` or aggregate binder of the initializer
 //! never takes the frame position of a binder that is not in scope.
 
+use crate::support::route;
 use super::*;
 use filament_exact::Outcome;
 
@@ -160,7 +161,8 @@ fn a_let_protocol_capture_evaluates_and_a_later_capture_reads_the_supplied_value
         member: "captures".to_owned(),
         index: Some(index),
     };
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let three = completed(
         package
             .evaluate_protocol_slot(
@@ -249,7 +251,8 @@ fn let_compensation_captures_evaluate_over_their_supplied_binders() {
             .clone()
     };
     let run = |member: &str, index: usize, name: &str, amount: i64| {
-        let mut meter = Meter::new(UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         completed(
             package
                 .evaluate_protocol_slot(

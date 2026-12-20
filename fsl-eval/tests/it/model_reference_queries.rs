@@ -17,6 +17,7 @@
 //! the object type's `EffectiveId` exactly as `fsl_semantics::model::model_query`
 //! does (ADR-013 §8 OQ-C ruling).
 
+use crate::support::route;
 use filament_checked::model::expression::ExpressionRecord;
 use std::sync::Arc;
 
@@ -26,9 +27,7 @@ use filament_checked::model::domain_package::OperationEffect;
 use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice, SessionLimits};
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::NodeKey;
-use filament_exact::{
-    CardinalityBound, ChargePoint, CollectionKind, Integer, LimitKind, Meter, Outcome, ScalarLimits,
-};
+use filament_exact::{CardinalityBound, CollectionKind, Integer, LimitKind, Outcome};
 use filament_exact::{CollectionType, Value, ValueType};
 use filament_exact::{IllTypedCause, ObjectId, ObjectReference, Presence, UniverseId};
 use filament_semantic_value::absence::AbsenceMode;
@@ -147,7 +146,7 @@ pub(super) fn no_std_all_instances_over_recorded_population() -> Result<Evaluati
                 &QualifiedName::unqualified("F").expect("function name"),
                 vec![Value::Population(scenario.binding.population_id())],
                 &population_environment(&scenario).with_read_log(expected_log.clone()),
-                &mut Meter::new(SCALAR_UNLIMITED),
+                &mut route::root(&route::bounds()),
             )
             .expect("the reference allInstances call runs");
         assert_eq!(
@@ -220,7 +219,7 @@ pub(super) fn no_std_unrecorded_population_is_wrong_value_kind() -> Result<(), C
         &request,
         &SuppliedBackends::default(),
         &limits,
-        &mut Meter::new(SCALAR_UNLIMITED),
+        &mut route::root(&route::bounds()),
         &mut run,
         &filament_exact::Cancel::new(),
     )
@@ -871,14 +870,15 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
             &request,
             &SuppliedBackends::default(),
             &limits,
-            &mut Meter::new(SCALAR_UNLIMITED),
+            &mut route::root(&route::bounds()),
             &mut supplied_run,
             &filament_exact::Cancel::new(),
         )
         .map(|executed| executed.evaluation)
         .expect("checked expression enters through execute");
 
-        let mut meter = Meter::new(SCALAR_UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         let through_package = package
             .evaluate_with_session_limits(
                 &checked,
@@ -940,7 +940,7 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
         &request,
         &SuppliedBackends::default(),
         &limits,
-        &mut Meter::new(SCALAR_UNLIMITED).with_cancel(cancel.clone()),
+        &mut route::root(&route::bounds()).with_cancel(cancel.clone()),
         &mut supplied_run,
         &cancel,
     )
@@ -979,7 +979,7 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
         &request,
         &SuppliedBackends::default(),
         &limits,
-        &mut Meter::new(SCALAR_UNLIMITED),
+        &mut route::root(&route::bounds()),
         &mut supplied_run,
         &filament_exact::Cancel::new(),
     )
@@ -1289,7 +1289,8 @@ fn tc_227_incomplete_subtype_closure_is_undefined_through_checked_evaluate() {
     let parameters = [("p", ValueType::Population(Some(3)))];
     let expression = all_instances(ValueType::Reference(scenario.a.clone()));
     let checked = check(&package, &parameters, &expression);
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .evaluate(
             &checked,
@@ -1374,7 +1375,8 @@ fn tc_227_checked_evaluate_uses_reflexive_coverage_without_query_walk() {
     let parameters = [("p", ValueType::Population(Some(3)))];
     let expression = all_instances(ValueType::Reference(scenario.b.clone()));
     let checked = check(&package, &parameters, &expression);
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .evaluate(
             &checked,
@@ -2707,7 +2709,8 @@ fn lookup_expression_inside_a_set_literal_keeps_the_most_specific_element_type()
             CheckingLimits::default(),
         )
         .unwrap();
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .evaluate(
             &checked,
@@ -3689,7 +3692,8 @@ fn tc_294_unresolved_population_id_refuses_typed() {
     let unresolved_id = scenario.binding.population_id();
 
     let checked = check(&package, &parameters, &expression);
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let result = package.evaluate(
         &checked,
         vec![Value::Population(unresolved_id)],
@@ -3725,7 +3729,8 @@ fn tc_294_unresolved_population_id_refuses_even_when_unconsumed() {
     let unresolved_id = scenario.binding.population_id();
 
     let checked = check(&package, &parameters, &expression);
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let result = package.evaluate(
         &checked,
         vec![Value::Population(unresolved_id)],
@@ -3809,7 +3814,8 @@ fn tc_295_population_type_pairing_checks_the_resolved_maximum() {
 
     let parameters_6 = [("p", ValueType::Population(Some(6)))];
     let checked_6 = check(&package, &parameters_6, &expression);
-    let mut meter_6 = Meter::new(SCALAR_UNLIMITED);
+    let meter_6_bounds = route::bounds();
+    let mut meter_6 = route::root(&meter_6_bounds);
     let result_6 = package.evaluate(
         &checked_6,
         vec![Value::Population(id)],
@@ -3872,7 +3878,8 @@ fn tc_295_population_maximum_mismatch_refuses_even_when_unconsumed() {
 
     let parameters_6 = [("p", ValueType::Population(Some(6)))];
     let checked = check(&package, &parameters_6, &expression);
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let result = package.evaluate(
         &checked,
         vec![Value::Population(id)],
@@ -3919,7 +3926,8 @@ fn tc_294_lookup_refuses_an_unresolved_population_id() {
     );
 
     let checked = check(&package, &parameters, &expression);
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let result = package.evaluate(
         &checked,
         vec![
@@ -3950,7 +3958,8 @@ fn tc_391_call_refuses_an_unresolved_population_id_at_admission() {
     let scenario = scenario();
     let package = package_with_function(&scenario);
     let unresolved_id = scenario.binding.population_id();
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
 
     let result = package.call(
         &QualifiedName::unqualified("F").unwrap(),
@@ -4011,7 +4020,8 @@ fn tc_391_call_refuses_a_population_maximum_mismatch_at_admission() {
         .with_population(binding)
         .unwrap();
     let package = package_with_function(&scenario);
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
 
     let result = package.call(
         &QualifiedName::unqualified("F").unwrap(),
@@ -4074,7 +4084,8 @@ fn model_query_refusal_reaches_the_caller_with_its_own_code() {
     };
     let package = package(&scenario);
 
-    let mut direct_meter = Meter::new(SCALAR_UNLIMITED);
+    let direct_meter_bounds = route::bounds();
+    let mut direct_meter = route::root(&direct_meter_bounds);
     let direct = match fsl_semantics::model::population::all_instances(
         &scenario.binding,
         &DeclarationKey::fixture("model.A"),
@@ -4147,7 +4158,8 @@ fn both_family_outcome_arms_reach_a_caller_through_the_s6a_seam() {
             model: AdmittedModel::new(&domain_package, &view).unwrap(),
         };
         let package = package_with_size_function(&scenario, 1);
-        let mut meter = Meter::new(SCALAR_UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         package
             .call(
                 &QualifiedName::unqualified("F").unwrap(),
@@ -4257,7 +4269,8 @@ fn tc_441_population_maximum_absence_must_match_at_admission() {
         let objects = ObjectEnvironment::default()
             .with_population(binding.clone())
             .unwrap();
-        let mut meter = Meter::new(SCALAR_UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         let result = package.evaluate(
             &checked,
             vec![Value::Population(binding.population_id())],
@@ -4352,7 +4365,8 @@ fn a_refused_lookup_builds_a_record_at_the_lookup_expression() {
     let world = objects(&scenario)
         .with_population(scenario.binding.clone())
         .unwrap();
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .call(
             &QualifiedName::unqualified("G").unwrap(),
@@ -4654,7 +4668,8 @@ fn empty_admitted_member_faults_through_public_call_and_evaluate_with_exact_pref
                 ChargePoint::CollectionBound,
                 ChargePoint::CollectionResultRetain,
             ]);
-            let mut input_meter = Meter::new(SCALAR_UNLIMITED);
+            let input_meter_bounds = route::bounds();
+            let mut input_meter = route::root(&input_meter_bounds);
             let input = if call {
                 package.call(
                     &QualifiedName::unqualified("F").unwrap(),
@@ -4756,7 +4771,8 @@ fn empty_admitted_member_faults_through_public_call_and_evaluate_with_exact_pref
             }
             // Every earlier denied charge wins over a producer not reached.
             for denied in 0..=prefix.len() {
-                let mut meter = Meter::new(SCALAR_UNLIMITED);
+                let meter_bounds = route::bounds();
+                let mut meter = route::root(&meter_bounds);
                 if denied < prefix.len() {
                     meter = meter.with_injected_denial(filament_exact::InjectedDenial {
                         point: prefix[denied],
@@ -4821,7 +4837,8 @@ fn model_query_shapes_fault_at_the_real_producers_without_added_query_charges() 
         evaluate_all_instances, evaluate_lookup, ModelQueryHalt,
     };
     let scenario = scenario();
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let wrong = CollectionType::new(
         CollectionKind::Set,
         ValueType::Boolean,
@@ -4855,7 +4872,8 @@ fn model_query_shapes_fault_at_the_real_producers_without_added_query_charges() 
             } else {
                 ValueType::Reference(scenario.a.clone())
             };
-            let mut meter = Meter::new(SCALAR_UNLIMITED);
+            let meter_bounds = route::bounds();
+            let mut meter = route::root(&meter_bounds);
             let result = evaluate_lookup(
                 &scenario.binding,
                 scenario.a.clone(),

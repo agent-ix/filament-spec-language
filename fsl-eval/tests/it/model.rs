@@ -10,6 +10,7 @@ pub(crate) mod ring_queue;
     reason = "this binary uses part of the shared support"
 )]
 pub(crate) mod support;
+pub(crate) use support::kernel;
 
 /// The package name test fixtures assemble under.
 const TEST_PACKAGE_NAME: &str = "fsl-eval-integration-tests";

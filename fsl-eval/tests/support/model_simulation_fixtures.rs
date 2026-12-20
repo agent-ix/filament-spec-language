@@ -4,7 +4,6 @@
 //! `crate::model_simulation`; the binary that holds them
 //! (`it/model_simulation.rs`) re-exports it.
 
-use filament_exact::Cancel;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_semantics::model::intake::meaning;
 use serde_json::{json, Value as Json};
@@ -183,98 +182,23 @@ pub(crate) fn counters_document_with(
     .into_bytes()
 }
 
-#[derive(Clone)]
-pub(crate) struct RawKeyBudget {
-    pub(crate) storage: usize,
-    pub(crate) largest_request: usize,
-    pub(crate) work: u64,
-    pub(crate) storage_limit: usize,
-    pub(crate) work_limit: u64,
-    pub(crate) cause: Option<&'static str>,
-    pub(crate) cancel_on_integer: Option<filament_exact::Cancel>,
-}
-impl RawKeyBudget {
-    pub(crate) fn unlimited() -> Self {
-        Self {
-            storage: 0,
-            largest_request: 0,
-            work: 0,
-            storage_limit: usize::MAX,
-            work_limit: u64::MAX,
-            cause: None,
-            cancel_on_integer: None,
-        }
-    }
-}
-impl filament_exact::Reservation for RawKeyBudget {
-    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
-        self.largest_request = self.largest_request.max(bytes);
-        match self
-            .storage
-            .checked_add(bytes)
-            .filter(|next| *next <= self.storage_limit)
-        {
-            Some(next) => {
-                self.storage = next;
-                Ok(())
-            }
-            None => {
-                self.cause = Some("storage");
-                Err(filament_exact::ReservationDenied)
-            }
-        }
-    }
-}
-impl filament_exact::IntegerDecimalBudget for RawKeyBudget {
-    fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
-        match self
-            .work
-            .checked_add(units)
-            .filter(|next| *next <= self.work_limit)
-        {
-            Some(next) => {
-                self.work = next;
-                Ok(())
-            }
-            None => {
-                self.cause = Some("work");
-                Err(filament_exact::ReservationDenied)
-            }
-        }
-    }
-}
-impl fsl_eval::simulation::model::ModelKeyBudget for RawKeyBudget {
-    fn integer(
-        &mut self,
-        _: &filament_exact::Integer,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        if let Some(cancel) = &self.cancel_on_integer {
-            cancel.cancel(filament_exact::CancelCause::Deadline);
-        }
-        Ok(())
-    }
-}
-
+/// The raw state key of `state` under the test route's bounds, checked
+/// equal to the canonical key the system reports.
 pub(crate) fn admitted_raw_key(
     system: &ModelSystem<'_>,
     state: &fsl_eval::simulation::model::ModelSimState,
 ) -> Vec<u8> {
+    let bounds = crate::support::route::bounds();
+    let ctx = crate::support::route::root(&bounds);
+    let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
     let bytes = system
-        .state_key_bytes_with_budget(
-            state,
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &mut RawKeyBudget::unlimited(),
-            &Cancel::new(),
-        )
+        .state_key_bytes_with_budget(state, identity, &ctx)
         .expect("admitted raw identity");
     assert_eq!(
         bytes,
         system
-            .state_key(
-                state,
-                filament_semantic_value::identity_limits::IdentityLimits::default()
-            )
-            .expect("legacy raw identity")
+            .state_key(state, identity, &ctx)
+            .expect("canonical raw identity")
             .0
     );
     bytes

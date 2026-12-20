@@ -2,12 +2,10 @@
 //! FR-091-AC-13 (TC-399): a function compiled from complete-V1 source text
 //! through S1, S2 and the assembler is checked, linked and called by name.
 
+use crate::support::route;
 use filament_eval::FamilyOutcome;
 use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice, SessionLimits};
-use filament_exact::{
-    Cancel, CancelCause, DivisionProfile, Integer, Meter, Outcome, ScalarLimits, Undefined, Value,
-    ValueType,
-};
+use filament_exact::{Cancel, CancelCause, DivisionProfile, Integer, Outcome, Undefined, Value, ValueType};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
@@ -83,7 +81,8 @@ fn a_function_compiled_from_source_is_called_by_name() {
             )
             .expect("the package checks"),
     );
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .call(
             &QualifiedName::unqualified("two").expect("two is an identifier"),
@@ -379,7 +378,7 @@ fn sum_out_of_domain_same_cause_call_and_clause() {
             &QualifiedName::unqualified("total").expect("total is an identifier"),
             Vec::new(),
             &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .expect("the function runs under Kernel checking");
     assert!(
@@ -394,7 +393,8 @@ fn sum_out_of_domain_same_cause_call_and_clause() {
 
 /// Whether calling `name` with no arguments completes with `true`.
 fn completes_true(package: &CheckedPackage, name: &str) -> bool {
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .call(
             &QualifiedName::unqualified(name).expect("an identifier"),
@@ -488,7 +488,7 @@ fn call_integer(package: &CheckedPackage, a: i128, b: i128) -> Outcome<Value> {
                 Value::Integer(Integer::from(b)),
             ],
             &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .expect("the call runs");
     match evaluation.outcome {
@@ -694,7 +694,7 @@ fn complete_value_slash_promotes_integers_only_with_a_rational_context() {
             &QualifiedName::unqualified("op").expect("op is an identifier"),
             Vec::new(),
             &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .expect("the slash function evaluates");
     assert!(matches!(
@@ -821,7 +821,7 @@ fn integer_modulo_equalities_with_different_ranges_evaluate_literally() {
                 &QualifiedName::unqualified("op").expect("op is an identifier"),
                 vec![Value::Integer(Integer::from(4_i64))],
                 &ObjectEnvironment::default(),
-                &mut Meter::new(UNLIMITED),
+                &mut route::root(&route::bounds()),
             )
             .expect("the modulo comparison evaluates");
         assert!(
@@ -932,7 +932,8 @@ fn a_source_predicate_is_called_through_the_checked_package() {
 #[test]
 fn modulo_through_the_evaluator_matches_the_filament_eval_operation() {
     let package = integer_operator("mod", None);
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .call(
             &QualifiedName::unqualified("op").unwrap(),
@@ -945,7 +946,8 @@ fn modulo_through_the_evaluator_matches_the_filament_eval_operation() {
         )
         .expect("the call runs");
 
-    let mut direct = Meter::new(UNLIMITED);
+    let direct_bounds = route::bounds();
+    let mut direct = route::root(&direct_bounds);
     let expected = filament_eval::modulo(
         &Integer::from(-7_i64),
         &Integer::from(2_i64),

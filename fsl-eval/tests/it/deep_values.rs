@@ -9,9 +9,7 @@
 use filament_eval::{
     CallFailure, Evaluation, ExecutionBackendChoice, FamilyOutcome, SessionLimits,
 };
-use filament_exact::{
-    FieldValue, Integer, LimitKind, Meter, Outcome, ScalarLimits, Value, ValueType,
-};
+use filament_exact::{FieldValue, Integer, LimitKind, Outcome, Value, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::execution::{ExecuteLimits, ExecuteRequest, ExecuteSelection, SuppliedBackends};
 use fsl_eval::value::CheckedPackageEvaluation;

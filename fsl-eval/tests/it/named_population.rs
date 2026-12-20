@@ -5,12 +5,13 @@
 //! its population reference (FR-322). The S3 half is `fsl-semantics`'s
 //! `named_population`.
 
+use crate::support::route;
 use std::collections::BTreeMap;
 
 use filament_checked::model::operation::OperationLookup;
 use filament_checked::model::temporal::FormulaNode;
 use filament_eval::{FamilyOutcome, FamilyResult};
-use filament_exact::{Meter, Outcome, ScalarLimits, Value};
+use filament_exact::{Outcome, Value};
 use fsl_eval::value::{undefined_contract_code, CheckedPackageEvaluation};
 use fsl_foundation::QualifiedName;
 use fsl_package::emit;
@@ -300,7 +301,7 @@ impl Unit {
             .evaluate_clause(
                 &QualifiedName::unqualified(name).expect("a name"),
                 observations,
-                &mut Meter::new(UNLIMITED),
+                &mut route::root(&route::bounds()),
             )
             .expect("the observations evaluate")
             .evaluation
@@ -652,7 +653,7 @@ fn holds_atom(
     unit: &Unit,
     objects: &fsl_semantics::model::object_environment::ObjectEnvironment,
 ) -> FamilyOutcome<Value> {
-    holds_atom_metered(unit, objects, &mut Meter::new(UNLIMITED))
+    holds_atom_metered(unit, objects, &mut route::root(&route::bounds()))
 }
 
 fn holds_atom_metered(
@@ -1052,7 +1053,8 @@ fn invalid_holds_handles_fault_without_spending_the_meter() {
     };
     assert!(beyond.position >= formula.nodes().len());
     for atom in [non_holds, beyond] {
-        let mut meter = Meter::new(UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         let result = unit
             .package
             .evaluate_holds(&atom, over.clone(), &[], &objects, &mut meter);
@@ -1066,7 +1068,8 @@ fn invalid_holds_handles_fault_without_spending_the_meter() {
         assert_eq!(fault.named(), &[("position", atom.position.to_string())]);
         assert_eq!(meter, Meter::new(UNLIMITED), "invalid atom charges nothing");
     }
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let result = unit
         .package
         .evaluate_holds(

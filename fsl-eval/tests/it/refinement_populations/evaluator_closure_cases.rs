@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Concrete refinement outcomes and population traversal charges.
 
+use crate::support::route;
 use super::*;
 
 #[test]
@@ -8,7 +9,8 @@ fn refinement_population_rows_use_current_values_and_charge_each_visit() {
     let world = World::new();
     for (values, expected) in [([0, 0], false), ([0, 1], true)] {
         let state = world.state(0, 2, values);
-        let mut meter = Meter::new(UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         let evaluation = world.evaluate(&state, BUSY, &mut meter);
         let FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(actual))) =
             evaluation.outcome
@@ -50,7 +52,8 @@ fn history_updates_select_their_own_pre_and_post_observations() {
             let [update] = history.updates() else {
                 panic!("one real update per history field");
             };
-            let mut meter = Meter::new(UNLIMITED);
+            let meter_bounds = route::bounds();
+            let mut meter = route::root(&meter_bounds);
             let evaluation = fsl_eval::value::evaluate_history_update(
                 &world.package,
                 update.expression(),
@@ -101,7 +104,8 @@ fn history_reads_use_the_observed_history_value_and_refuse_a_missing_field() {
             (receiver.clone(), "last".to_owned()),
             integer(value),
         )]));
-        let mut meter = Meter::new(UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         let evaluation = evaluate_refinement_row(
             &world.package,
             field.expression(),
@@ -124,7 +128,8 @@ fn history_reads_use_the_observed_history_value_and_refuse_a_missing_field() {
             "reading the stored scalar adds no kernel operation"
         );
     }
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let missing = evaluate_refinement_row(
         &world.package,
         field.expression(),
@@ -163,7 +168,8 @@ fn population_objects_are_reference_ordered_with_stable_charge_records() {
     // FR-406 AC6 explicitly requires ten equal result/charge runs. This is
     // one runtime stability oracle, not an independent evaluator claim.
     for run in 0..10 {
-        let mut meter = Meter::new(UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         let evaluation = world.evaluate(&state, CELLS, &mut meter);
         let FamilyOutcome::Evaluated(Outcome::Completed(value)) = evaluation.outcome else {
             panic!(

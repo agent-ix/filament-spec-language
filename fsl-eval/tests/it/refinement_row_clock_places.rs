@@ -2,12 +2,13 @@
 //! RAW Clock DATA admission and unseeded refinement-row clock reads retain
 //! their distinct typed outcomes; declaration and codec controls remain independent.
 
+use crate::support::route;
 use std::sync::Arc;
 
 use std::collections::BTreeMap;
 
 use filament_eval::{Evaluation, FamilyOutcome, FamilyResult};
-use filament_exact::{Integer, Meter, ObjectId, ObjectReference, ScalarLimits, Value};
+use filament_exact::{Integer, ObjectId, ObjectReference, Value};
 use fsl_eval::value::evaluate_refinement_row;
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -120,7 +121,8 @@ fn evaluate_row_outcome(
     let [queue, _cell] = refinement.objects() else {
         panic!("the queue and the cell rows");
     };
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     evaluate_refinement_row(
         package,
         queue.fields()[row].expression(),
@@ -388,7 +390,8 @@ fn raw_clock_data_outcomes_on_the_refinement_route() {
                     .iter()
                     .find(|owner| owner.object().as_str() == "c1")
                     .expect("c1 owner");
-                let mut meter = Meter::new(UNLIMITED);
+                let meter_bounds = route::bounds();
+                let mut meter = route::root(&meter_bounds);
                 assert!(declared, "only a declared place should admit");
                 let evaluation = evaluate_refinement_row(
                     &package,

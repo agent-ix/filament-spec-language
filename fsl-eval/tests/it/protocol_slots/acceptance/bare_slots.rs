@@ -2,6 +2,7 @@
 //! FR-533, TC-1333: the protocol-slot call of a package read from its bytes
 //! alone returns the in-process route's value and charge log.
 
+use crate::support::route;
 use super::tc1070::model;
 use super::*;
 use filament_eval::{CallAdmissionLocus, CallFailure};
@@ -137,9 +138,11 @@ fn the_bare_route_returns_the_source_value_and_charge_log_for_every_unobserved_s
             })
             .collect();
         let bytes_given = supply(&package, spec.protocol, bytes_values, None);
-        let mut source_meter = Meter::new(UNLIMITED);
+        let source_meter_bounds = route::bounds();
+        let mut source_meter = route::root(&source_meter_bounds);
         let source = package.evaluate_protocol_slot(&wanted, &given, &mut source_meter);
-        let mut bare_meter = Meter::new(UNLIMITED);
+        let bare_meter_bounds = route::bounds();
+        let mut bare_meter = route::root(&bare_meter_bounds);
         let bytes = bare.evaluate_protocol_slot(&on_bytes, &bytes_given, &mut bare_meter);
         let descriptor = fsl_package::ProtocolSlotDescriptor::new(
             wanted.node.clone(),
@@ -149,7 +152,8 @@ fn the_bare_route_returns_the_source_value_and_charge_log_for_every_unobserved_s
         let reader_selected = reader_view
             .select_protocol_slot(&descriptor)
             .expect("the reader selects the same slot");
-        let mut reader_meter = Meter::new(UNLIMITED);
+        let reader_meter_bounds = route::bounds();
+        let mut reader_meter = route::root(&reader_meter_bounds);
         let reader = package.evaluate_selected_protocol_slot(
             &reader_view,
             &reader_selected,
@@ -186,11 +190,14 @@ fn the_bare_route_returns_the_source_value_and_charge_log_for_every_unobserved_s
                 Value::Boolean(false)
             };
             let wrong = supply(&package, spec.protocol, wrong_values, None);
-            let mut source_meter = Meter::new(UNLIMITED);
+            let source_meter_bounds = route::bounds();
+            let mut source_meter = route::root(&source_meter_bounds);
             let source = package.evaluate_protocol_slot(&wanted, &wrong, &mut source_meter);
-            let mut bare_meter = Meter::new(UNLIMITED);
+            let bare_meter_bounds = route::bounds();
+            let mut bare_meter = route::root(&bare_meter_bounds);
             let bytes = bare.evaluate_protocol_slot(&on_bytes, &wrong, &mut bare_meter);
-            let mut reader_meter = Meter::new(UNLIMITED);
+            let reader_meter_bounds = route::bounds();
+            let mut reader_meter = route::root(&reader_meter_bounds);
             let reader = package.evaluate_selected_protocol_slot(
                 &reader_view,
                 &reader_selected,
@@ -261,12 +268,15 @@ fn the_bare_route_returns_the_source_value_and_charge_log_for_every_unobserved_s
                     .collect(),
                 observation: None,
             };
-            let mut source_meter = Meter::new(UNLIMITED);
-            let mut bare_meter = Meter::new(UNLIMITED);
+            let source_meter_bounds = route::bounds();
+            let mut source_meter = route::root(&source_meter_bounds);
+            let bare_meter_bounds = route::bounds();
+            let mut bare_meter = route::root(&bare_meter_bounds);
             let on_source =
                 package.evaluate_protocol_slot(&wanted, &unavailable, &mut source_meter);
             let on_bare = bare.evaluate_protocol_slot(&on_bytes, &unavailable, &mut bare_meter);
-            let mut reader_meter = Meter::new(UNLIMITED);
+            let reader_meter_bounds = route::bounds();
+            let mut reader_meter = route::root(&reader_meter_bounds);
             let on_reader = package.evaluate_selected_protocol_slot(
                 &reader_view,
                 &reader_selected,
@@ -531,7 +541,8 @@ fn records_with_option_and_collection_members_project_on_the_bytes_route() {
         bytes_bag,
         "the identical nested bag works in both environments"
     );
-    let mut source_meter = Meter::new(UNLIMITED);
+    let source_meter_bounds = route::bounds();
+    let mut source_meter = route::root(&source_meter_bounds);
     let on_source = package.evaluate_protocol_slot(
         &wanted,
         &supply(
@@ -542,7 +553,8 @@ fn records_with_option_and_collection_members_project_on_the_bytes_route() {
         ),
         &mut source_meter,
     );
-    let mut bytes_meter = Meter::new(UNLIMITED);
+    let bytes_meter_bounds = route::bounds();
+    let mut bytes_meter = route::root(&bytes_meter_bounds);
     let on_bare = bare.evaluate_protocol_slot(
         &on_bytes,
         &supply(&package, "Refunds", vec![("forward", source_receipt)], None),
@@ -643,9 +655,11 @@ fn original_model_field_keys_define_one_value_across_both_environments() {
     );
     let on_bytes = bytes_slot(v2, "Refunds", "Refund", &wanted);
     let given = supply(&package, "Refunds", vec![("forward", value.clone())], None);
-    let mut source_meter = Meter::new(UNLIMITED);
+    let source_meter_bounds = route::bounds();
+    let mut source_meter = route::root(&source_meter_bounds);
     let source = package.evaluate_protocol_slot(&wanted, &given, &mut source_meter);
-    let mut bytes_meter = Meter::new(UNLIMITED);
+    let bytes_meter_bounds = route::bounds();
+    let mut bytes_meter = route::root(&bytes_meter_bounds);
     let bytes = bare.evaluate_protocol_slot(&on_bytes, &given, &mut bytes_meter);
     assert_eq!(without_location(&source), without_location(&bytes));
     assert_value_eq!(
@@ -761,7 +775,8 @@ fn every_witness_refusal_of_the_call_is_at_the_package_locus() {
         None,
     );
     let call = |bare: &BarePackage<'_>, descriptor: &ProtocolSlot| {
-        let mut meter = Meter::new(UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         let result = bare.evaluate_protocol_slot(descriptor, &given, &mut meter);
         assert_pristine(&meter);
         refusal_of(result)
@@ -911,7 +926,8 @@ fn the_call_reports_identity_then_equality_then_node_refusals() {
     let on_bytes = bytes_slot(v2, "Refunds", "Refund", &wanted);
     let given = supply(&package, "Refunds", Vec::new(), None);
     let call = |bare: &BarePackage<'_>| {
-        let mut meter = Meter::new(UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         let result = bare.evaluate_protocol_slot(&on_bytes, &given, &mut meter);
         assert_pristine(&meter);
         let (_, _, reason, locus) = refusal_of(result);
@@ -1081,9 +1097,11 @@ fn a_repeat_guard_takes_the_decision_origin_of_the_source_route() {
                 .collect(),
             None,
         );
-        let mut source_meter = Meter::new(UNLIMITED);
+        let source_meter_bounds = route::bounds();
+        let mut source_meter = route::root(&source_meter_bounds);
         let on_source = package.evaluate_protocol_slot(&wanted, &given, &mut source_meter);
-        let mut bytes_meter = Meter::new(UNLIMITED);
+        let bytes_meter_bounds = route::bounds();
+        let mut bytes_meter = route::root(&bytes_meter_bounds);
         let on_bare = bare.evaluate_protocol_slot(&on_bytes, &bytes_given, &mut bytes_meter);
         assert_eq!(
             without_location(&on_source),
@@ -1187,15 +1205,18 @@ fn replacing_a_checked_source_changes_its_result_but_not_the_bytes_slot() {
         call.wanted.node, changed_slot.node,
         "the declared protocol identity is unchanged"
     );
-    let mut before_meter = Meter::new(UNLIMITED);
+    let before_meter_bounds = route::bounds();
+    let mut before_meter = route::root(&before_meter_bounds);
     let before = call
         .bare
         .evaluate_protocol_slot(&call.on_bytes, &call.given, &mut before_meter);
     assert_value_eq!(completed(before.unwrap()), Value::Boolean(true));
-    let mut source_meter = Meter::new(UNLIMITED);
+    let source_meter_bounds = route::bounds();
+    let mut source_meter = route::root(&source_meter_bounds);
     let changed = replacement.evaluate_protocol_slot(&changed_slot, &call.given, &mut source_meter);
     assert_value_eq!(completed(changed.unwrap()), Value::Boolean(false));
-    let mut after_meter = Meter::new(UNLIMITED);
+    let after_meter_bounds = route::bounds();
+    let mut after_meter = route::root(&after_meter_bounds);
     let after = call
         .bare
         .evaluate_protocol_slot(&call.on_bytes, &call.given, &mut after_meter);
@@ -1257,7 +1278,8 @@ fn a_called_equality_body_requires_its_witness_at_the_actual_evaluation_entry() 
             &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("the fixture budget admits the supply");
-    let mut denied_meter = Meter::new(UNLIMITED);
+    let denied_meter_bounds = route::bounds();
+    let mut denied_meter = route::root(&denied_meter_bounds);
     let missing = no_equality.evaluate_protocol_slot(&on_bytes, &given, &mut denied_meter);
     assert_pristine(&denied_meter);
     let (_, _, reason, locus) = refusal_of(missing);
@@ -1272,9 +1294,11 @@ fn a_called_equality_body_requires_its_witness_at_the_actual_evaluation_entry() 
             &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("the fixture budget admits the supply");
-    let mut source_meter = Meter::new(UNLIMITED);
+    let source_meter_bounds = route::bounds();
+    let mut source_meter = route::root(&source_meter_bounds);
     let expected = package.evaluate_protocol_slot(&wanted, &given, &mut source_meter);
-    let mut bytes_meter = Meter::new(UNLIMITED);
+    let bytes_meter_bounds = route::bounds();
+    let mut bytes_meter = route::root(&bytes_meter_bounds);
     let actual = with_equality.evaluate_protocol_slot(&on_bytes, &given, &mut bytes_meter);
     assert_eq!(without_location(&actual), without_location(&expected));
     assert_value_eq!(completed(actual.unwrap()), Value::Boolean(true));
@@ -1294,7 +1318,8 @@ fn a_called_equality_body_requires_its_witness_at_the_actual_evaluation_entry() 
         vec![("trigger", flag(&package, false))],
         None,
     );
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let result = no_equality.evaluate_protocol_slot(&on_bytes, &control_supply, &mut meter);
     assert_value_eq!(completed(result.unwrap()), Value::Boolean(false));
 }
@@ -1320,7 +1345,8 @@ fn a_bare_call_leaves_the_callers_charge_capture_as_it_found_it() {
     .expect("fixture allowance materializes equality witness");
     let call = retry_call(&package, v2, &rows, &equality);
     for enabled in [false, true] {
-        let mut meter = Meter::new(UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         if enabled {
             meter.enable_charge_accounting();
         }
@@ -1335,7 +1361,8 @@ fn a_bare_call_leaves_the_callers_charge_capture_as_it_found_it() {
         );
     }
     // The source route leaves it the same way.
-    let mut source = Meter::new(UNLIMITED);
+    let source_bounds = route::bounds();
+    let mut source = route::root(&source_bounds);
     let _ = package.evaluate_protocol_slot(&call.wanted, &call.given, &mut source);
     assert!(source.take_charge_accounting().is_none());
 }
@@ -1398,7 +1425,8 @@ fn a_bare_supply_is_examined_in_binder_level_order() {
         given
     };
     let given = duplicated(&[&high, &low]);
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let (code, cause, _, locus) = refusal_of(call.bare.evaluate_protocol_slot(
         &call.on_bytes,
         &given,
@@ -1409,7 +1437,8 @@ fn a_bare_supply_is_examined_in_binder_level_order() {
         ("invalid_runtime_input", "duplicate-member")
     );
     assert_eq!(locus, CallAdmissionLocus::Binder(low.clone()));
-    let mut source = Meter::new(UNLIMITED);
+    let source_bounds = route::bounds();
+    let mut source = route::root(&source_bounds);
     let (_, _, _, source_locus) = refusal_of(package.evaluate_protocol_slot(
         &call.wanted,
         &duplicated(&[&high, &low]),
@@ -1478,7 +1507,8 @@ fn three_bare_calls_over_one_meter_sum_and_maximise_as_the_source_route_does() {
                 .collect(),
             None,
         );
-        let mut alone = Meter::new(UNLIMITED);
+        let alone_bounds = route::bounds();
+        let mut alone = route::root(&alone_bounds);
         let one = bare.evaluate_protocol_slot(&on_bytes, &bytes_given, &mut alone);
         assert!(matches!(one, Ok(ProtocolSlotEvaluation::Evaluated(..))));
         calls.push((spec.name, wanted, on_bytes, given, bytes_given, alone));
@@ -1494,8 +1524,10 @@ fn three_bare_calls_over_one_meter_sum_and_maximise_as_the_source_route_does() {
     });
     calls.truncate(3);
     assert_eq!(calls.len(), 3);
-    let mut shared_source = Meter::new(UNLIMITED);
-    let mut shared_bare = Meter::new(UNLIMITED);
+    let shared_source_bounds = route::bounds();
+    let mut shared_source = route::root(&shared_source_bounds);
+    let shared_bare_bounds = route::bounds();
+    let mut shared_bare = route::root(&shared_bare_bounds);
     for (name, wanted, on_bytes, given, bytes_given, _) in &calls {
         let on_source = package.evaluate_protocol_slot(wanted, given, &mut shared_source);
         let on_bare = bare.evaluate_protocol_slot(on_bytes, bytes_given, &mut shared_bare);
@@ -1544,7 +1576,8 @@ fn nothing_before_the_run_charges_and_a_refusal_leaves_the_meter_unchanged() {
     )
     .expect("fixture allowance materializes equality witness");
     let call = retry_call(&package, v2, &rows, &equality);
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let first = call
         .bare
         .evaluate_protocol_slot(&call.on_bytes, &call.given, &mut meter);
@@ -1767,10 +1800,12 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
         }
         let given =
             |observation| ep_supply(&package, receipt.clone(), references.clone(), observation);
-        let mut source_meter = Meter::new(UNLIMITED);
+        let source_meter_bounds = route::bounds();
+        let mut source_meter = route::root(&source_meter_bounds);
         let source =
             package.evaluate_protocol_slot(&wanted, &given(Some(&on_source)), &mut source_meter);
-        let mut bare_meter = Meter::new(UNLIMITED);
+        let bare_meter_bounds = route::bounds();
+        let mut bare_meter = route::root(&bare_meter_bounds);
         let bytes = bare.evaluate_protocol_slot(&on_bytes, &given(Some(&on_bare)), &mut bare_meter);
         assert_eq!(without_location(&source), without_location(&bytes));
         charges_and_usage_match("E-P registration capture", &source_meter, &bare_meter);
@@ -1818,10 +1853,12 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
         supplied[0].population = population;
         let given =
             |observation| ep_supply(&package, receipt.clone(), supplied.clone(), observation);
-        let mut source_meter = Meter::new(UNLIMITED);
+        let source_meter_bounds = route::bounds();
+        let mut source_meter = route::root(&source_meter_bounds);
         let source =
             package.evaluate_protocol_slot(&wanted, &given(Some(&on_source)), &mut source_meter);
-        let mut bare_meter = Meter::new(UNLIMITED);
+        let bare_meter_bounds = route::bounds();
+        let mut bare_meter = route::root(&bare_meter_bounds);
         let bytes = bare.evaluate_protocol_slot(&on_bytes, &given(Some(&on_bare)), &mut bare_meter);
         assert_eq!(without_location(&source), without_location(&bytes));
         let (_, found, _, _) = refusal_of(bytes);
@@ -1958,7 +1995,8 @@ fn an_observation_belongs_to_the_bare_package_value_that_admitted_it() {
     let other = routes.bare();
     let observation = admit(&own);
     let given = |observation| ep_supply(&package, receipt.clone(), references.clone(), observation);
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     assert_value_eq!(
         completed(
             own.evaluate_protocol_slot(&on_bytes, &given(Some(&observation)), &mut meter)
@@ -1967,7 +2005,8 @@ fn an_observation_belongs_to_the_bare_package_value_that_admitted_it() {
         int(5)
     );
     let forward = binder(&package, "Refunds", "forward");
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let refused = other.evaluate_protocol_slot(&on_bytes, &given(Some(&observation)), &mut meter);
     let (code, cause, _, locus) = refusal_of(refused);
     assert_eq!(
@@ -2036,13 +2075,15 @@ fn an_observation_belongs_to_the_bare_package_value_that_admitted_it() {
             observation,
         )
     };
-    let mut source_meter = Meter::new(UNLIMITED);
+    let source_meter_bounds = route::bounds();
+    let mut source_meter = route::root(&source_meter_bounds);
     let on_source = copy.evaluate_protocol_slot(
         &copy_wanted,
         &supplied(&copy, Some(&source_observation)),
         &mut source_meter,
     );
-    let mut bare_meter = Meter::new(UNLIMITED);
+    let bare_meter_bounds = route::bounds();
+    let mut bare_meter = route::root(&bare_meter_bounds);
     let on_bare = copy_bare.evaluate_protocol_slot(
         &copy_on_bytes,
         &supplied(&copy, Some(&observation)),
@@ -2165,9 +2206,11 @@ fn an_unread_payload_free_variant_type_is_admitted_and_the_slots_that_ignore_it_
     let on_bytes = bytes_slot(routes.read.admitted(), "Refunds", "Refund", &wanted);
     let values = vec![("trigger", flag(&package, false)), ("target", int(5))];
     let given = supply(&package, "Refunds", values, None);
-    let mut source_meter = Meter::new(UNLIMITED);
+    let source_meter_bounds = route::bounds();
+    let mut source_meter = route::root(&source_meter_bounds);
     let source = package.evaluate_protocol_slot(&wanted, &given, &mut source_meter);
-    let mut bare_meter = Meter::new(UNLIMITED);
+    let bare_meter_bounds = route::bounds();
+    let mut bare_meter = route::root(&bare_meter_bounds);
     let bytes_result = bare.evaluate_protocol_slot(&on_bytes, &given, &mut bare_meter);
     assert!(matches!(source, Ok(ProtocolSlotEvaluation::Evaluated(..))));
     assert_eq!(without_location(&source), without_location(&bytes_result));

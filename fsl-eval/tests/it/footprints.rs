@@ -10,7 +10,7 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::observation::Observation;
 use filament_checked::model::operation::OperationLookup;
 use filament_checked::model::temporal::FormulaNode;
-use filament_exact::{ObjectId, ObjectReference, ScalarLimits, Value, ValueType};
+use filament_exact::{ObjectId, ObjectReference, Value, ValueType};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
@@ -378,7 +378,6 @@ impl Subject {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                meter: UNLIMITED,
                 emit: fsl_package::EmitLimits::fixture(),
             },
         })
@@ -446,19 +445,6 @@ impl Subject {
     }
 }
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: 1 << 20,
-    decimal_digits: 1 << 20,
-    scale_expansion: 1 << 20,
-    text_input_bytes: 1 << 20,
-    text_scalars: 1 << 20,
-    normalized_scalars: 1 << 20,
-    unit_edges: 1 << 20,
-    value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
-};
 
 // ---------------------------------------------------------------------------
 // Transitions and their canonical texts

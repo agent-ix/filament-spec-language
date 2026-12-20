@@ -9,11 +9,12 @@ mod imported_dispatch_locations;
 mod reader_dispatch;
 mod temporal_dispatch;
 
+use crate::support::route;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_eval::FamilyOutcome;
-use filament_exact::{Meter, Outcome, ScalarLimits, Value};
+use filament_exact::{Outcome, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
@@ -573,7 +574,8 @@ impl Unit {
         name: &str,
         observations: &AdmittedObservations,
     ) -> (FamilyOutcome<Value>, Vec<String>) {
-        let mut meter = Meter::new(UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         let outcome = self
             .package
             .evaluate_clause(
@@ -769,7 +771,8 @@ fn frame_check(unit: &Unit, invocation: &DocumentRef) -> (String, Option<String>
         ObservationLimits::default(),
     )
     .expect("the invocation admits");
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let FrameEvaluation {
         evaluation,
         witness,

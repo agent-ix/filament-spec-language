@@ -2,10 +2,11 @@
 //! TC-3040 step 3: FR-106-AC-71 admits present, absent and omitted optional
 //! operation parameters against the TC-2054 `test/refunds` fixture.
 
+use crate::support::route;
 use std::collections::BTreeMap;
 
 use filament_eval::FamilyOutcome;
-use filament_exact::{Meter, Outcome, ScalarLimits, Value};
+use filament_exact::{Outcome, Value};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
@@ -204,7 +205,7 @@ fn holds_note_by(package: &CheckedPackage, observations: &AdmittedObservations) 
         .evaluate_clause(
             &QualifiedName::unqualified("NoteBy").expect("clause name"),
             observations,
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .expect("admitted observations evaluate");
     match evaluated.evaluation.outcome {

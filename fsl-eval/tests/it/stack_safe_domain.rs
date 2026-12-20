@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use filament_exact::{CardinalityBound, CollectionKind, CollectionType, ScalarLimits, ValueType};
+use filament_exact::{CardinalityBound, CollectionKind, CollectionType, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PopulationUniverse,

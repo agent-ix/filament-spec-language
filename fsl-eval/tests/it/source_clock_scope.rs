@@ -5,9 +5,10 @@
 //! `population orders`; no domain package is selected, so the clock places
 //! carry a `SourceOwner` scope rather than a model scope.
 
+use crate::support::route;
 use std::collections::BTreeMap;
 
-use filament_exact::{Meter, Outcome, ScalarLimits, Value};
+use filament_exact::{Outcome, Value};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
@@ -189,7 +190,7 @@ fn source_route_admits_transported_clock_data_of_a_source_declared_population() 
                 &QualifiedName::unqualified("stored").expect("function"),
                 vec![Value::Reference(owner)],
                 &observation.environment,
-                &mut Meter::new(LIMITS),
+                &mut route::root(&route::bounds()),
             )
             .expect("the stored-data call evaluates"),
     );

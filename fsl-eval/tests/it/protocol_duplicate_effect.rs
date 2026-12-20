@@ -25,19 +25,6 @@ use serde_json::json;
 #[allow(dead_code, clippy::duplicate_mod)]
 mod tc1070;
 
-const METER: filament_exact::ScalarLimits = filament_exact::ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
 
 const SOURCE: &str = r#"
 language "ix:native" edition "1-draft";
@@ -249,7 +236,6 @@ fn reachable_for_protocol(
             expansion: ExpansionLimits {
                 max_candidates: 100_000,
             },
-            meter: METER,
             emit: fsl_package::EmitLimits::fixture(),
         },
     };

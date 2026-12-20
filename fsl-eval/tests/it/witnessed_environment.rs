@@ -10,10 +10,11 @@
 //! The witnesses are produced by FR-106 admission of real snapshot and
 //! invocation documents, never built by hand.
 
+use crate::support::route;
 use std::collections::BTreeMap;
 
 use filament_eval::{CallFailure, FamilyOutcome};
-use filament_exact::{Meter, Outcome, ScalarLimits, Value, ValueType};
+use filament_exact::{Outcome, Value, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_forms::Expression;
@@ -360,7 +361,7 @@ fn reads(
                 &checked,
                 vec![Value::Reference(reference.clone())],
                 &post.environment,
-                &mut Meter::new(UNLIMITED),
+                &mut route::root(&route::bounds()),
             );
             ((*name).to_owned(), completed(result))
         })

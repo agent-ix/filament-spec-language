@@ -2,11 +2,12 @@
 //! FR-883 (TC-2507): evaluate population reads in protocol slots that may
 //! read model state, while keeping the protocol guard boundary at S3.
 
+use crate::support::route;
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
 use filament_eval::{FamilyOutcome, FamilyResult};
-use filament_exact::{EffectiveId, OriginalDeclarationKey, ScalarLimits, Value};
+use filament_exact::{EffectiveId, OriginalDeclarationKey, Value};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::model_subject::{ModelInstance, ModelSubject, ProtocolSubject, RoleBinding};
 use fsl_eval::simulation::model::{
@@ -29,19 +30,6 @@ use serde_json::{json, Value as Json};
 )]
 mod tc1070;
 
-const METER: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
 
 const SOURCE: &str = r#"
 language "ix:native" edition "1-draft";
@@ -262,7 +250,6 @@ fn run_protocol(
             expansion: ExpansionLimits {
                 max_candidates: 100_000,
             },
-            meter: METER,
             emit: fsl_package::EmitLimits::fixture(),
         },
     };
@@ -435,7 +422,6 @@ fn an_undefined_missing_lookup_in_a_protocol_capture_keeps_absent_key() {
             expansion: ExpansionLimits {
                 max_candidates: 100_000,
             },
-            meter: METER,
             emit: fsl_package::EmitLimits::fixture(),
         },
     };
@@ -479,7 +465,7 @@ fn an_undefined_missing_lookup_in_a_protocol_capture_keeps_absent_key() {
         capture.initializer(),
         vec![Some(Value::Reference(reference))],
         observation.environment(),
-        &mut filament_exact::Meter::new(METER),
+        &mut crate::support::route::root(&crate::support::route::bounds()),
     )
     .expect("protocol capture evaluation completes with its semantic outcome");
     match evaluation.outcome {

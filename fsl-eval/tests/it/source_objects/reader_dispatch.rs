@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The same call site dispatches on the concrete receiver in either arena.
 
+use crate::support::route;
 use super::*;
 use filament_eval::{Evaluation, FamilyResult};
 use filament_exact::Cancel;
@@ -27,7 +28,8 @@ fn both(
     observations: &AdmittedObservations,
     inspect: impl Fn(&fsl_package::BareStateClause, Evaluation, &mut Meter),
 ) {
-    let mut ordinary = Meter::new(UNLIMITED);
+    let ordinary_bounds = route::bounds();
+    let mut ordinary = route::root(&ordinary_bounds);
     ordinary.enable_charge_capture(256, 256);
     let result = bare
         .evaluate_clause(
@@ -40,7 +42,8 @@ fn both(
         .project_state_clause(&observations.clause, name)
         .unwrap();
     inspect(&clause, result.evaluation, &mut ordinary);
-    let mut paid = Meter::new(UNLIMITED);
+    let paid_bounds = route::bounds();
+    let mut paid = route::root(&paid_bounds);
     paid.enable_charge_capture(256, 256);
     let owner = preparation(1 << 30, u64::MAX);
     let (clause, result) =
@@ -125,7 +128,7 @@ fn a_foreign_model_guard_runs_with_its_body_locations() {
                 "V5",
                 &observations,
                 owner,
-                &mut Meter::new(UNLIMITED),
+                &mut route::root(&route::bounds()),
             )
         };
         run(&owner).unwrap();

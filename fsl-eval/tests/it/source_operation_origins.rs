@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original invocation origins reach imported operation-contract Clock reads.
 
+use crate::support::route;
 use std::collections::BTreeMap;
 
 use filament_eval::{FamilyOutcome, FamilyResult};
-use filament_exact::{Identifier, LimitKind, Meter, Outcome, ScalarLimits, Value};
+use filament_exact::{Identifier, LimitKind, Outcome, Value};
 use filament_semantic_value::location::OperationClauseKind;
 use fsl_model_intake::package_input;
 use fsl_package::CheckedPackage;
@@ -247,7 +248,7 @@ fn actual_invocation_origins_align_self_parameter_and_result_clock_contracts() {
                 &package,
                 clause,
                 observations,
-                &mut Meter::new(LIMITS),
+                &mut route::root(&route::bounds()),
             )
             .expect("native operation body evaluation")
         };
@@ -293,8 +294,10 @@ fn actual_invocation_origins_align_self_parameter_and_result_clock_contracts() {
         assert!(std::ptr::eq(borrowed.pre, &observations.pre));
         assert!(std::ptr::eq(borrowed.post, &observations.post));
         let evaluator_clause = clause;
-        let mut owned_meter = Meter::new(LIMITS);
-        let mut borrowed_meter = Meter::new(LIMITS);
+        let owned_meter_bounds = route::bounds();
+        let mut owned_meter = route::root(&owned_meter_bounds);
+        let borrowed_meter_bounds = route::bounds();
+        let mut borrowed_meter = route::root(&borrowed_meter_bounds);
         let owned_result = fsl_eval::value::evaluate_operation_contract(
             &package,
             evaluator_clause,

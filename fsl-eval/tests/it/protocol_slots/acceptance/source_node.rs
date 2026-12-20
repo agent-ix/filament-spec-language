@@ -4,6 +4,7 @@
 //! protocol's slots from the checked package and gives the value and the
 //! charge log fixture E gives.
 
+use crate::support::route;
 use super::*;
 use filament_semantic_value::checking::CheckMode;
 
@@ -57,7 +58,8 @@ fn evaluated(
     member: &str,
     values: Vec<(&str, Value)>,
 ) -> (String, Vec<String>, Vec<u64>) {
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let output = package
         .evaluate_protocol_slot(
             &slot(package, "Refunds", owner, member, None),
@@ -181,7 +183,8 @@ fn an_unavailable_target_halts_the_slot_over_a_source_node_as_it_does_over_a_mod
             (binder(package, "Refunds", name), supplied.into())
         })
         .collect();
-        let mut meter = Meter::new(UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         let result = package
             .evaluate_protocol_slot(
                 &slot(package, "Refunds", "Refund", "recovery.predicate", None),
