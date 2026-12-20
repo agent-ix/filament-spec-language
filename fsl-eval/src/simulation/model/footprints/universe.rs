@@ -18,7 +18,6 @@ use crate::model_subject::ModelInstance;
 use crate::simulation::model::domain::values::Values;
 use crate::simulation::model::{ModelKeyError, ModelKeyExpansionError, SelectedKeys};
 use crate::simulation::NotSimulated;
-use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// Native metadata inability is the original conservative widening case;
 /// construction resources remain the distinct original diagnostic failure.
@@ -170,6 +169,12 @@ impl<'value, 'owner> Paid<'value, 'owner> {
             values: RefCell::new(values),
             identity,
         }
+    }
+    /// Observe cancellation and the deadline before more work.
+    fn poll(&self) -> Result<(), UniverseError> {
+        let mut values = self.values.borrow_mut();
+        let polled = values.poll();
+        Ok(values.required(polled)?)
     }
     fn reference(
         &self,
@@ -396,6 +401,9 @@ struct LegacyKeys<'key> {
 }
 impl<'key> SelectedKeys<'key> for LegacyKeys<'key> {
     type Stop = NotSimulated;
+    fn inspect_state(&mut self) -> Result<(), Self::Stop> {
+        Ok(())
+    }
     fn select(&mut self, key: &'key str) -> Result<bool, Self::Stop> {
         Ok(self.keys.insert(key))
     }
@@ -406,6 +414,9 @@ struct PaidKeys<'key, 'budget, 'value, 'owner> {
 }
 impl<'key> SelectedKeys<'key> for PaidKeys<'key, '_, '_, '_> {
     type Stop = UniverseError;
+    fn inspect_state(&mut self) -> Result<(), Self::Stop> {
+        self.budget.poll()
+    }
     #[implements("FR-226-AC-13")]
     fn select(&mut self, key: &'key str) -> Result<bool, Self::Stop> {
         self.budget.insert_key(&mut self.keys, key)

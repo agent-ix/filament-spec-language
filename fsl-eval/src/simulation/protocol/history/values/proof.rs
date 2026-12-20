@@ -1,65 +1,71 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Strong equality of the original retained native evidence, without cloning
 //! payloads, rendering identities or changing the retention ledger.
+//!
+//! Every comparison step polls the owner's cancellation; the comparison's own
+//! pending stack is reserved from the owner's workspace while it runs.
 
 use filament_exact::{
-    EffectiveId, FieldValue, Integer, NodeKey, TextProvenance, Value, ValueArc, ValueType,
+    EffectiveId, FieldValue, Integer, NodeKey, StorageLease, TextProvenance, Value, ValueArc,
+    ValueType,
 };
-use fsl_foundation::budget::DiagnosticBudget;
+use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
 use fsl_foundation::diagnostic::DiagnosticFrameError;
 use ix_trace_rs::implements;
 
 use super::super::admission::ProjectionStop;
-use crate::simulation::model::{ModelKeyError, NativeMetadataAdmission};
+use crate::simulation::model::ModelKeyError;
 use fsl_foundation::diagnostic::EncodingRefusal;
 
 pub(super) struct Comparison<'owner> {
     owner: &'owner DiagnosticBudget,
-    stopped: Option<ProjectionStop>,
+    held: Option<StorageLease>,
 }
 
 impl<'owner> Comparison<'owner> {
     pub(super) fn new(owner: &'owner DiagnosticBudget) -> Self {
-        Self {
-            owner,
-            stopped: None,
-        }
+        Self { owner, held: None }
     }
 
-    fn result<T>(&mut self, value: Option<T>) -> Result<T, ProjectionStop> {
-        match self.stopped.take() {
-            Some(original) => Err(original),
-            None => value.ok_or_else(broken),
-        }
+    /// Observe the owner's cancellation and deadline before the next step.
+    fn poll(&mut self) -> Result<(), ProjectionStop> {
+        self.owner
+            .bounds()
+            .poll()
+            .map_err(|stop| ProjectionStop::Owned(BudgetStop::from(stop)))
     }
 
-    fn step(&mut self, units: u64) -> Result<(), ProjectionStop> {
-        let ready = self.work(units);
-        self.result(ready)
-    }
-
+    /// Reserve room for `additional` more entries of `values` from the
+    /// owner's workspace, held until the comparison ends.
     #[implements("FR-226-AC-13")]
-    fn capacity_room<T>(&mut self, values: &mut Vec<T>, additional: usize) -> Option<()> {
-        if self.stopped.is_some() {
-            return None;
-        }
-        let Some(required) = values.len().checked_add(additional) else {
-            return self.fail(ModelKeyError::SizeOverflow);
-        };
+    fn room<T>(&mut self, values: &mut Vec<T>, additional: usize) -> Result<(), ProjectionStop> {
+        self.poll()?;
+        let required = values.len().checked_add(additional).ok_or_else(overflow)?;
         if required <= values.capacity() {
-            return Some(());
+            return Ok(());
         }
-        let Some(requested) = required.checked_mul(std::mem::size_of::<T>()) else {
-            return self.fail(ModelKeyError::SizeOverflow);
-        };
-        // SAME diagnostic owner's physical permission, with no byte debit.
-        self.work(0)?;
+        let requested = required
+            .checked_mul(std::mem::size_of::<T>())
+            .ok_or_else(overflow)?;
+        let grown = (required - values.capacity())
+            .checked_mul(std::mem::size_of::<T>())
+            .and_then(|bytes| u64::try_from(bytes).ok())
+            .ok_or_else(overflow)?;
+        let lease = self
+            .owner
+            .workspace()
+            .reserve(grown)
+            .map_err(|stop| ProjectionStop::Owned(BudgetStop::from(stop)))?;
+        match self.held.as_mut() {
+            Some(held) => held.merge(lease).map_err(|_| overflow())?,
+            None => self.held = Some(lease),
+        }
         if values.try_reserve_exact(additional).is_err() {
-            return self.fail(ModelKeyError::Encoding(EncodingRefusal::Allocation {
-                requested,
-            }));
+            return Err(ProjectionStop::Native(ModelKeyError::Encoding(
+                EncodingRefusal::Allocation { requested },
+            )));
         }
-        Some(())
+        Ok(())
     }
 
     #[implements("FR-226-AC-13")]
@@ -69,21 +75,13 @@ impl<'owner> Comparison<'owner> {
         left: &'a Value,
         right: &'a Value,
     ) -> Result<(), ProjectionStop> {
-        self.step(1)?;
-        // Existing reference-holding policy is separate from sequence slots.
-        // This real tuple exists before either fee; a later slot refusal may
-        // discard it, never charge a future unwritten slot as a held reference.
-        let ready = (left, right);
-        self.owner.retain(16).map_err(ProjectionStop::Owned)?;
-        let initialized = self.room(pending, 1);
-        self.result(initialized)?;
-        pending.push(ready);
+        self.room(pending, 1)?;
+        pending.push((left, right));
         Ok(())
     }
 
     pub(super) fn text(&mut self, left: &str, right: &str) -> Result<bool, ProjectionStop> {
-        let ready = self.text_comparison_work(left, right);
-        self.result(ready)?;
+        self.poll()?;
         Ok(left == right)
     }
 
@@ -96,14 +94,12 @@ impl<'owner> Comparison<'owner> {
         left: &EffectiveId,
         right: &EffectiveId,
     ) -> Result<bool, ProjectionStop> {
-        let ready = self.effective_comparison_work(left, right);
-        self.result(ready)?;
+        self.poll()?;
         Ok(left == right)
     }
 
     fn integer(&mut self, left: &Integer, right: &Integer) -> Result<bool, ProjectionStop> {
-        let ready = self.integer_comparison_work(left, right);
-        self.result(ready)?;
+        self.poll()?;
         Ok(left == right)
     }
 
@@ -112,8 +108,7 @@ impl<'owner> Comparison<'owner> {
         left: &ValueType,
         right: &ValueType,
     ) -> Result<bool, ProjectionStop> {
-        let ready = self.type_comparison_work(left, right);
-        self.result(ready)?;
+        self.poll()?;
         // The native equality is its original allocation-free chain walk.
         Ok(left == right)
     }
@@ -124,13 +119,13 @@ impl<'owner> Comparison<'owner> {
         left: &'a [Value],
         right: &'a [Value],
     ) -> Result<bool, ProjectionStop> {
-        self.step(1)?;
+        self.poll()?;
         if left.len() != right.len() {
             return Ok(false);
         }
         let mut pairs = left.iter().zip(right).rev();
         loop {
-            self.step(1)?;
+            self.poll()?;
             let Some((left, right)) = pairs.next() else {
                 break;
             };
@@ -143,11 +138,11 @@ impl<'owner> Comparison<'owner> {
         let mut pending = Vec::new();
         self.push(&mut pending, left, right)?;
         loop {
-            self.step(1)?;
+            self.poll()?;
             let Some((left, right)) = pending.pop() else {
                 return Ok(true);
             };
-            self.step(1)?;
+            self.poll()?;
             let equal = match (left, right) {
                 (Value::UnavailableSequenceOccurrence, Value::UnavailableSequenceOccurrence) => {
                     true
@@ -155,12 +150,11 @@ impl<'owner> Comparison<'owner> {
                 (Value::Boolean(left), Value::Boolean(right)) => left == right,
                 (Value::Integer(left), Value::Integer(right)) => self.integer(left, right)?,
                 (Value::Rational(left), Value::Rational(right)) => {
-                    let ready = self.rational_comparison_work(left, right);
-                    self.result(ready)?;
+                    self.poll()?;
                     left == right
                 }
                 (Value::Decimal(left), Value::Decimal(right)) => {
-                    self.step(2)?;
+                    self.poll()?;
                     left.representation().scale() == right.representation().scale()
                         && left.normalized().scale() == right.normalized().scale()
                         && self.integer(
@@ -174,12 +168,11 @@ impl<'owner> Comparison<'owner> {
                 }
                 (Value::Float(left), Value::Float(right)) => left == right,
                 (Value::Quantity(left), Value::Quantity(right)) => {
-                    let ready = self.quantity_comparison_work(left, right);
-                    self.result(ready)?;
+                    self.poll()?;
                     left == right
                 }
                 (Value::Text(left), Value::Text(right)) => {
-                    self.step(3)?;
+                    self.poll()?;
                     if left.text_type() != right.text_type()
                         || !self.text(left.payload().as_str(), right.payload().as_str())?
                         || !self.text(left.retained(), right.retained())?
@@ -197,11 +190,11 @@ impl<'owner> Comparison<'owner> {
                 }
                 (Value::String(left), Value::String(right)) => self.text(left, right)?,
                 (Value::Bytes(left), Value::Bytes(right)) => {
-                    self.step(1)?;
+                    self.poll()?;
                     if left.len() != right.len() {
                         false
                     } else {
-                        self.step(u64::try_from(left.len()).map_err(|_| overflow())?)?;
+                        self.poll()?;
                         left == right
                     }
                 }
@@ -215,15 +208,14 @@ impl<'owner> Comparison<'owner> {
                 (Value::Uuid(left), Value::Uuid(right)) => left == right,
                 (Value::Timestamp(left), Value::Timestamp(right)) => left == right,
                 (Value::Enum(left), Value::Enum(right)) => {
-                    let ready = self.enum_member_comparison_work(left, right);
-                    self.result(ready)?;
+                    self.poll()?;
                     left == right
                 }
                 (Value::Population(left), Value::Population(right)) => {
                     self.node(left.node(), right.node())?
                 }
                 (Value::Option(left), Value::Option(right)) => {
-                    self.step(1)?;
+                    self.poll()?;
                     if ValueArc::ptr_eq(left, right) {
                         continue;
                     }
@@ -240,7 +232,7 @@ impl<'owner> Comparison<'owner> {
                     }
                 }
                 (Value::Composite(left), Value::Composite(right)) => {
-                    self.step(1)?;
+                    self.poll()?;
                     if ValueArc::ptr_eq(left, right) {
                         continue;
                     }
@@ -251,7 +243,7 @@ impl<'owner> Comparison<'owner> {
                     }
                     let mut pairs = left.slots().iter().zip(right.slots()).rev();
                     loop {
-                        self.step(1)?;
+                        self.poll()?;
                         let Some((left, right)) = pairs.next() else {
                             break;
                         };
@@ -269,7 +261,7 @@ impl<'owner> Comparison<'owner> {
                     true
                 }
                 (Value::Union(left), Value::Union(right)) => {
-                    self.step(1)?;
+                    self.poll()?;
                     if ValueArc::ptr_eq(left, right) {
                         continue;
                     }
@@ -280,24 +272,20 @@ impl<'owner> Comparison<'owner> {
                         && self.children(&mut pending, left.payload(), right.payload())?
                 }
                 (Value::Collection(left), Value::Collection(right)) => {
-                    self.step(1)?;
+                    self.poll()?;
                     if ValueArc::ptr_eq(left, right) {
                         continue;
                     }
-                    let ready = self.collection_type_comparison_work(
-                        left.collection_type(),
-                        right.collection_type(),
-                    );
-                    self.result(ready)?;
+                    self.poll()?;
                     left.collection_type() == right.collection_type()
                         && self.children(&mut pending, left.elements(), right.elements())?
                 }
                 (Value::Map(left), Value::Map(right)) => {
-                    self.step(1)?;
+                    self.poll()?;
                     if ValueArc::ptr_eq(left, right) {
                         continue;
                     }
-                    self.step(3)?;
+                    self.poll()?;
                     if left.map_type().bound() != right.map_type().bound()
                         || !self.types(left.map_type().key(), right.map_type().key())?
                         || !self.types(left.map_type().values(), right.map_type().values())?
@@ -307,7 +295,7 @@ impl<'owner> Comparison<'owner> {
                     }
                     let mut pairs = left.entries().iter().zip(right.entries()).rev();
                     loop {
-                        self.step(1)?;
+                        self.poll()?;
                         let Some(((lk, lv), (rk, rv))) = pairs.next() else {
                             break;
                         };
@@ -354,89 +342,6 @@ impl<'owner> Comparison<'owner> {
     }
 }
 
-impl NativeMetadataAdmission for Comparison<'_> {
-    fn work(&mut self, units: u64) -> Option<()> {
-        if self.stopped.is_some() {
-            return None;
-        }
-        match self
-            .owner
-            .bounds()
-            .poll()
-            .map_err(fsl_foundation::budget::BudgetStop::from)
-        {
-            Ok(()) => Some(()),
-            Err(original) => {
-                self.stopped = Some(ProjectionStop::Owned(original));
-                None
-            }
-        }
-    }
-    fn fail(&mut self, error: ModelKeyError) -> Option<()> {
-        if self.stopped.is_none() {
-            self.stopped = Some(ProjectionStop::Native(error));
-        }
-        None
-    }
-    #[implements("FR-226-AC-13")]
-    fn room<T>(&mut self, values: &mut Vec<T>, additional: usize) -> Option<()> {
-        if self.stopped.is_some() {
-            return None;
-        }
-        let Some(_) = values
-            .len()
-            .checked_add(additional)
-            .and_then(|n| n.checked_mul(std::mem::size_of::<T>()))
-        else {
-            return self.fail(ModelKeyError::SizeOverflow);
-        };
-        let Some(initialized) = additional.checked_mul(std::mem::size_of::<T>()) else {
-            return self.fail(ModelKeyError::SizeOverflow);
-        };
-        let Ok(bytes) = u64::try_from(initialized) else {
-            return self.fail(ModelKeyError::SizeOverflow);
-        };
-        if additional != 0 {
-            if let Err(original) = self.owner.retain(bytes) {
-                self.stopped = Some(ProjectionStop::Owned(original));
-                return None;
-            }
-        }
-        self.capacity_room(values, additional)
-    }
-    #[implements("FR-226-AC-13")]
-    fn capacity<T>(&mut self, len: usize) -> Option<Vec<T>> {
-        let mut values = Vec::new();
-        self.capacity_room(&mut values, len)?;
-        Some(values)
-    }
-    fn node_comparison_work(&mut self, left: &NodeKey, right: &NodeKey) -> Option<()> {
-        if self.stopped.is_some() {
-            return None;
-        }
-        let result = (|| {
-            let left = crate::value::native_frame_key_work(left, self.owner)?;
-            let right = crate::value::native_frame_key_work(right, self.owner)?;
-            let work = left
-                .checked_add(right)
-                .and_then(|n| u64::try_from(n).ok())
-                .ok_or(DiagnosticFrameError::SizeOverflow)?;
-            self.owner
-                .bounds()
-                .poll()
-                .map_err(fsl_foundation::budget::BudgetStop::from)
-                .map_err(DiagnosticFrameError::Budget)
-        })();
-        match result {
-            Ok(()) => Some(()),
-            Err(original) => {
-                self.stopped = Some(frame_stop(original));
-                None
-            }
-        }
-    }
-}
-
 fn frame_stop(original: DiagnosticFrameError) -> ProjectionStop {
     match original {
         DiagnosticFrameError::Budget(original) => ProjectionStop::Owned(original),
@@ -462,7 +367,7 @@ pub(super) fn broken() -> ProjectionStop {
 impl fsl_semantics::model::object_environment::ReferenceOriginComparison for Comparison<'_> {
     type Error = ProjectionStop;
     fn visit(&mut self) -> Result<(), Self::Error> {
-        self.step(1)
+        self.poll()
     }
     fn text_equal(&mut self, left: &str, right: &str) -> Result<bool, Self::Error> {
         self.text(left, right)
