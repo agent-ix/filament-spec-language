@@ -11,9 +11,8 @@
 
 use filament_eval::{CallFailure, Evaluation, FamilyOutcome};
 use filament_exact::{
-    admit_text, CancelCause, CardinalityBound, CollectionKind, CollectionType, Integer, LimitKind,
-    Needed, Outcome, PhysicalStop, Stop, Text, TextPayload, TextProfile, TextType, Value,
-    ValueLimits, ValueType,
+    admit_text, CancelCause, Integer, LimitKind, Needed, Outcome, PhysicalStop, Stop, Text,
+    TextPayload, TextProfile, TextType, Value, ValueLimits,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::value::CheckedPackageEvaluation;
@@ -132,27 +131,6 @@ fn text(payload: &str) -> Value {
     .completed()
     .expect("the text admits");
     Value::Text(text)
-}
-
-/// A `Sequence<Int[0, 9]>[0, 2000000]` of `count` ones.
-fn ones(count: usize) -> Value {
-    let element = ValueType::Int(kernel::built(kernel::interval(
-        Integer::from(0_i64),
-        Integer::from(9_i64),
-    )));
-    let collection_type = CollectionType::new(
-        CollectionKind::Sequence,
-        element,
-        Some(CardinalityBound::new(0, 2_000_000).expect("a bound")),
-    );
-    filament_exact::form_collection(
-        &collection_type,
-        (0..count).map(|_| int(1)).collect(),
-        &kernel::bounds(),
-        &kernel::storage(),
-    )
-    .completed()
-    .expect("the sequence forms")
 }
 
 /// The route limits with `kind` set to `bound` and the others sufficient.
