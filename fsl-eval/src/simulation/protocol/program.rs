@@ -730,7 +730,10 @@ pub(super) fn package_templates<'a>(
         let recover = expression("recovery.predicate", None, recovery_frame)?;
         let reads = |expression: &Expression<'_>, binder| match expression {
             Expression::Package { slot, .. } => {
-                let Some(key) = package.evaluator.package_node_key(binder, bounds, storage)? else {
+                let Some(key) = package
+                    .evaluator
+                    .package_node_key(binder, bounds, storage)?
+                else {
                     return Ok(false);
                 };
                 match package.slot_binders(slot, ctx) {
@@ -1167,7 +1170,11 @@ impl<'a> Program<'a> {
                 .scopes()
                 .binders()
                 .get(slot)
-                .map(|binder| binder.value_type().checked_copy(ctx.bounds(), ctx.builder()))
+                .map(|binder| {
+                    binder
+                        .value_type()
+                        .checked_copy(ctx.bounds(), ctx.builder())
+                })
                 .transpose()?
                 .ok_or_else(|| ProtocolRefusal::fault("an-event-binder-has-a-type"))?;
             Ok(Record {
@@ -1264,7 +1271,11 @@ impl<'a> Program<'a> {
             .scopes()
             .binders()
             .get(finish_slot)
-            .map(|binder| binder.value_type().checked_copy(ctx.bounds(), ctx.builder()))
+            .map(|binder| {
+                binder
+                    .value_type()
+                    .checked_copy(ctx.bounds(), ctx.builder())
+            })
             .transpose()?
             .ok_or_else(|| ProtocolRefusal::fault("a-finish-binder-has-a-type"))?;
         let finish = Finish {
@@ -1342,7 +1353,11 @@ impl<'a> Program<'a> {
                 .scopes()
                 .binders()
                 .iter()
-                .map(|binder| binder.value_type().checked_copy(ctx.bounds(), ctx.builder()))
+                .map(|binder| {
+                    binder
+                        .value_type()
+                        .checked_copy(ctx.bounds(), ctx.builder())
+                })
                 .collect::<Result<_, _>>()?,
             terminal: match &protocol.terminal() {
                 CheckedTerminalMember::None => Terminal::None,
@@ -1838,10 +1853,12 @@ impl<'a> Program<'a> {
                     .flat_map(move |clause| clause.ends.iter().map(move |slot| (*node, slot)))
             }))
         {
-            for binder in package.slot_binders(slot, ctx).map_err(|refusal| match refusal {
-                super::PackageProgramRefusal::Stopped(stop) => ProtocolRefusal::from(stop),
-                _ => ProtocolRefusal::fault("a-package-slot-has-admitted-binder-reads"),
-            })?
+            for binder in package
+                .slot_binders(slot, ctx)
+                .map_err(|refusal| match refusal {
+                    super::PackageProgramRefusal::Stopped(stop) => ProtocolRefusal::from(stop),
+                    _ => ProtocolRefusal::fault("a-package-slot-has-admitted-binder-reads"),
+                })?
             {
                 let mut found = false;
                 for (position, key) in binder_keys.iter().enumerate() {

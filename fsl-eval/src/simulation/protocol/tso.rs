@@ -28,7 +28,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_checked::model::protocol::AccessClass;
-use filament_exact::{Bounds, StorageBox, StorageBudget, Stop, Value};
+use filament_exact::{Bounds, Stop, StorageBox, StorageBudget, Value};
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::protocol::AccessOrdering;
 use ix_trace_rs::implements;
@@ -178,7 +178,9 @@ impl Tso {
                     owned.push(Buffered {
                         location: shared.location.clone(),
                         cell: shared.cell.clone(),
-                        enc: value.as_ref().map_or(Enc::Null, |value| untyped_value_enc(value)),
+                        enc: value
+                            .as_ref()
+                            .map_or(Enc::Null, |value| untyped_value_enc(value)),
                         value,
                         location_enc: location_enc(shared.location, Some(shared.cell)),
                         race: RaceMap::new(),

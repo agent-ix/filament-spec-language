@@ -1257,11 +1257,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         self.model
                             .package_slot_reads(&role.name, slot)
                             .map_err(|error| {
-                                super::node_read_refusal(
-                                    admitted.name(),
-                                    role.name.clone(),
-                                    error,
-                                )
+                                super::node_read_refusal(admitted.name(), role.name.clone(), error)
                             })?
                     }
                 };
@@ -1294,7 +1290,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     .get(*slot)
                     .ok_or_else(|| ProtocolRefusal::fault("a-root-binder-has-a-slot"))
                     .and_then(|binder| {
-                        let value_type = binder.value_type().checked_copy(ctx.bounds(), ctx.builder())?;
+                        let value_type = binder
+                            .value_type()
+                            .checked_copy(ctx.bounds(), ctx.builder())?;
                         Ok((binder.name().to_owned(), value_type))
                     })
             })

@@ -58,7 +58,7 @@ use std::sync::Arc;
 
 use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_checked::model::protocol::AccessClass;
-use filament_exact::{Bounds, StorageBox, StorageBudget, Stop, Value};
+use filament_exact::{Bounds, Stop, StorageBox, StorageBudget, Value};
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::protocol::AccessOrdering;
 use ix_trace_rs::implements;
@@ -1046,7 +1046,11 @@ impl RaComponent {
                     cell: cell.cell.clone(),
                     messages: vec![Message {
                         id,
-                        enc: Enc::shared(value.as_ref().map_or(Enc::Null, |value| untyped_value_enc(value))),
+                        enc: Enc::shared(
+                            value
+                                .as_ref()
+                                .map_or(Enc::Null, |value| untyped_value_enc(value)),
+                        ),
                         value,
                         view: View::default(),
                         attached: false,
@@ -1167,7 +1171,11 @@ impl RaComponent {
                 slot,
                 Message {
                     id,
-                    enc: Enc::shared(value.as_ref().map_or(Enc::Null, |value| untyped_value_enc(value))),
+                    enc: Enc::shared(
+                        value
+                            .as_ref()
+                            .map_or(Enc::Null, |value| untyped_value_enc(value)),
+                    ),
                     value,
                     view: View::default(),
                     attached,
@@ -2038,7 +2046,12 @@ impl Ra {
             .unwrap_or_default();
         next.read_from(thread, location, id, acquires(*ordering));
         let slot = at + 1;
-        let written = next.insert(location, slot, post.retained_cell(shared.cell).cloned(), true);
+        let written = next.insert(
+            location,
+            slot,
+            post.retained_cell(shared.cell).cloned(),
+            true,
+        );
         if *ordering == Some(AccessOrdering::SeqCst)
             && !next.sc_event(
                 thread,
@@ -2191,7 +2204,11 @@ impl MemoryModel for Ra {
             for message in &shared.messages {
                 bytes = bytes
                     .saturating_add(std::mem::size_of::<Message>())
-                    .saturating_add(retained_value_bytes(message.value.as_ref(), bounds, storage)?)
+                    .saturating_add(retained_value_bytes(
+                        message.value.as_ref(),
+                        bounds,
+                        storage,
+                    )?)
                     .saturating_add(retained_view_bytes(&message.view));
             }
         }

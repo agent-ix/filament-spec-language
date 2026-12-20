@@ -2840,8 +2840,9 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 })?;
             let capacities =
                 Capacities::admit_input(input, &subject.protocol, &subject.capacities)?;
-            let package = PackageProtocolProgram::with_memory(input, *form, subject.memory.clone(), ctx)
-                .map_err(PackageProgramRefusal::into_protocol)?;
+            let package =
+                PackageProtocolProgram::with_memory(input, *form, subject.memory.clone(), ctx)
+                    .map_err(PackageProgramRefusal::into_protocol)?;
             let mut roles = Vec::new();
             let mut whole_model_roles = Vec::new();
             for role in package.roles.iter().filter(|role| !role.replicated) {

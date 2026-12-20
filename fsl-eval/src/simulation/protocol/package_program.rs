@@ -1064,9 +1064,12 @@ impl<'a> PackageProtocolProgram<'a> {
                     contracts,
                     ..
                 } => {
-                    let anchor = input.evaluator.package_node_key(operation, bounds, storage)?.ok_or_else(|| {
-                        PackageProgramRefusal::MissingIdentity((*operation).clone())
-                    })?;
+                    let anchor = input
+                        .evaluator
+                        .package_node_key(operation, bounds, storage)?
+                        .ok_or_else(|| {
+                            PackageProgramRefusal::MissingIdentity((*operation).clone())
+                        })?;
                     let (operation_declaring, operation_name) = input
                         .evaluator
                         .package_protocol_operation(operation, bounds, storage)?
@@ -1374,7 +1377,9 @@ impl<'a> PackageProtocolProgram<'a> {
                         let model_key = input
                             .evaluator
                             .package_node_key(model, bounds, storage)?
-                            .ok_or_else(|| PackageProgramRefusal::MissingIdentity(model.clone()))?;
+                            .ok_or_else(|| {
+                            PackageProgramRefusal::MissingIdentity(model.clone())
+                        })?;
                         let model_identity = input
                             .evaluator
                             .package_protocol_role_model(model, bounds, storage)?
@@ -1439,7 +1444,13 @@ impl<'a> PackageProtocolProgram<'a> {
                     let binder_type = input
                         .evaluator
                         .package_protocol_parameter_type(role_binder, bounds, storage)
-                        .map_err(|failure| PackageProgramRefusal::parameter_type(admitted.name(), role_binder, failure))?;
+                        .map_err(|failure| {
+                            PackageProgramRefusal::parameter_type(
+                                admitted.name(),
+                                role_binder,
+                                failure,
+                            )
+                        })?;
                     if binder_type != filament_exact::ValueType::Reference(model_identity.clone()) {
                         return Err(absent());
                     }
@@ -1463,7 +1474,13 @@ impl<'a> PackageProtocolProgram<'a> {
         let finish = form.finish.constraint.map(|_| {
             input
                 .evaluator
-                .package_protocol_slot(&form.finish.node.node_id, "constraint", None, bounds, storage)?
+                .package_protocol_slot(
+                    &form.finish.node.node_id,
+                    "constraint",
+                    None,
+                    bounds,
+                    storage,
+                )?
                 .ok_or_else(|| {
                     PackageProgramRefusal::MissingIdentity(form.finish.node.node_id.clone())
                 })
@@ -1475,13 +1492,21 @@ impl<'a> PackageProtocolProgram<'a> {
                 let value_type = input
                     .evaluator
                     .package_protocol_activation_record_type(&binder, bounds, storage)
-                    .map_err(|failure| PackageProgramRefusal::parameter_type(admitted.name(), &binder, failure))?;
+                    .map_err(|failure| {
+                        PackageProgramRefusal::parameter_type(admitted.name(), &binder, failure)
+                    })?;
                 let guard = member(&clause.body, "activation")
                     .and_then(|activation| member(activation, "guard"))
                     .map(|_| {
                         input
                             .evaluator
-                            .package_protocol_slot(&clause.node_id, "activation.guard", None, bounds, storage)?
+                            .package_protocol_slot(
+                                &clause.node_id,
+                                "activation.guard",
+                                None,
+                                bounds,
+                                storage,
+                            )?
                             .ok_or_else(|| {
                                 PackageProgramRefusal::MissingIdentity(clause.node_id.clone())
                             })
@@ -1507,7 +1532,9 @@ impl<'a> PackageProtocolProgram<'a> {
         let over_type = input
             .evaluator
             .package_protocol_parameter_type(&over, bounds, storage)
-            .map_err(|failure| PackageProgramRefusal::parameter_type(admitted.name(), &over, failure))?;
+            .map_err(|failure| {
+                PackageProgramRefusal::parameter_type(admitted.name(), &over, failure)
+            })?;
         let finish_binder = form.finish.binder.clone();
         let finish_binder_key = input
             .evaluator
@@ -1516,7 +1543,9 @@ impl<'a> PackageProtocolProgram<'a> {
         let finish_binder_type = input
             .evaluator
             .package_protocol_parameter_type(&finish_binder, bounds, storage)
-            .map_err(|failure| PackageProgramRefusal::parameter_type(admitted.name(), &finish_binder, failure))?;
+            .map_err(|failure| {
+                PackageProgramRefusal::parameter_type(admitted.name(), &finish_binder, failure)
+            })?;
         let mut program = Self {
             related,
             terminal,
