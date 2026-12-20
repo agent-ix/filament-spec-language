@@ -10,12 +10,14 @@ use serde_json::{json, Value};
 #[cfg(test)]
 use std::cell::RefCell;
 
-use super::{encode, encode_bytes, jcs, monitor_key, pending_chain, read_key, Formula, Source, Window};
 #[cfg(test)]
 use super::{
     advance, chain_sum, decimal, has_clock_atom, has_operator, nnf, normalize, read as read_at,
     read_member, read_obligation, retag, shape, start, tail_truth, time_lock_value, EncodedBytes,
     KeyRefusal, Kind, Nnf, Obligation, Operands, Operator, Place, Residual,
+};
+use super::{
+    encode, encode_bytes, jcs, monitor_key, pending_chain, Formula, Source, Window,
 };
 
 const DEPTH: usize = 100_000;
@@ -1107,7 +1109,8 @@ fn a_deep_residual_runs_on_a_small_stack() {
             let held = time_lock_value(&residual);
             let bytes = encode_bytes(&residual);
             let member = encode(&residual);
-            let retagged = retag_infallible(residual.clone(), &mut |obligation| obligation.occurrence);
+            let retagged =
+                retag_infallible(residual.clone(), &mut |obligation| obligation.occurrence);
             let mut tagged = Vec::new();
             retagged.obligations(&mut tagged);
             assert_eq!(tagged.len(), intervals);

@@ -5,9 +5,9 @@ use crate::exact_probabilistic::item::fixture;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
 use filament_checked::model::probabilistic::ProbForm;
-use filament_exact::Cancel;
+use filament_exact::{Cancel, Rational};
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_eval::simulation::model::{ModelSystem, TimedSystem};
+use fsl_eval::simulation::model::TimedSystem;
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits;
 use ix_trace_rs::{implements, trace};
 
@@ -72,13 +72,9 @@ fn exercise<'model, S: Scenario<'model>>(
         .unwrap();
     let limits = ProbabilityDocumentLimits::for_exact(&scenario.exact_limits());
     let mut admission = scenario.operations().admission(item);
-    let grid = super::super::super::grid::derive(
-        &timed,
-        claim,
-        &scenario.exact_limits(),
-        &mut admission,
-    )
-    .unwrap();
+    let grid =
+        super::super::super::grid::derive(&timed, claim, &scenario.exact_limits(), &mut admission)
+            .unwrap();
     let keys = key::NativeKeys::new(
         &timed,
         (&grid.caps, grid.scale),

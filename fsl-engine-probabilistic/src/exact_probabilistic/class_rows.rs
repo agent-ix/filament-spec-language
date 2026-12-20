@@ -351,10 +351,8 @@ mod tests {
 
         let (chain, _) = race();
         let sets = vec![vec![1]; 64];
-        let item = crate::exact_probabilistic::item::fixture::item_with(
-            filament_exact::Cancel::new(),
-            32,
-        );
+        let item =
+            crate::exact_probabilistic::item::fixture::item_with(filament_exact::Cancel::new(), 32);
         let mut admitted = 0;
         let stopped = chain.joint_bounded(
             &sets,

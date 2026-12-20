@@ -112,11 +112,7 @@ impl SourceGraph {
             .map_err(|error| super::super::source_admission_refusal(admission.refusal(error)))?;
         admission
             .reserve_storage(u64::try_from(key.as_bytes().len()).unwrap_or(u64::MAX))
-            .map_err(|_| {
-                super::super::source_admission_refusal(
-                    admission.denied(),
-                )
-            })?;
+            .map_err(|_| super::super::source_admission_refusal(admission.denied()))?;
         let key = ProbKey {
             binding: None,
             activation_binding: None,
@@ -144,11 +140,9 @@ fn coarsen<'fund>(
     if divisor == 0 || region.caps().len() != caps.len() {
         return Ok(None);
     }
-    admission.poll().map_err(|_| {
-        super::super::source_admission_refusal(
-            admission.denied(),
-        )
-    })?;
+    admission
+        .poll()
+        .map_err(|_| super::super::source_admission_refusal(admission.denied()))?;
     for (old, cap) in region.caps().iter().zip(caps) {
         let Some(last) = cap
             .checked_sub(1)
@@ -167,16 +161,10 @@ fn coarsen<'fund>(
         + std::mem::size_of::<(u64, u32)>();
     admission
         .reserve_storage(u64::try_from(count.saturating_mul(width)).unwrap_or(u64::MAX))
-        .map_err(|_| {
-            super::super::source_admission_refusal(
-                admission.denied(),
-            )
-        })?;
-    admission.poll().map_err(|_| {
-        super::super::source_admission_refusal(
-            admission.denied(),
-        )
-    })?;
+        .map_err(|_| super::super::source_admission_refusal(admission.denied()))?;
+    admission
+        .poll()
+        .map_err(|_| super::super::source_admission_refusal(admission.denied()))?;
     let old = region.places();
     let mut fractions = Vec::with_capacity(count);
     let mut order = Vec::with_capacity(count);

@@ -326,16 +326,16 @@ fn delay_class_in(
     mut admission: Option<&mut dyn ProbabilityFunding<'_>>,
 ) -> Result<Option<DelayClass>, super::ProductRefusal> {
     if let Some(admission) = admission.as_deref_mut() {
-        admission.poll().map_err(|_| {
-            super::digital::source_admission_refusal(admission.denied())
-        })?;
+        admission
+            .poll()
+            .map_err(|_| super::digital::source_admission_refusal(admission.denied()))?;
     }
     let mut given = BTreeSet::new();
     for delay in system.input().probabilistic.delays() {
         if let Some(admission) = admission.as_deref_mut() {
-            admission.poll().map_err(|_| {
-                super::digital::source_admission_refusal(admission.denied())
-            })?;
+            admission
+                .poll()
+                .map_err(|_| super::digital::source_admission_refusal(admission.denied()))?;
         }
         let operation = delay.operation();
         if !claim
@@ -365,11 +365,9 @@ fn delay_class_in(
         };
         if let Some(text) = text {
             if let Some(admission) = admission.as_deref_mut() {
-                admission.poll().map_err(|_| {
-                    super::digital::source_admission_refusal(
-                        admission.denied(),
-                    )
-                })?;
+                admission
+                    .poll()
+                    .map_err(|_| super::digital::source_admission_refusal(admission.denied()))?;
                 if given.contains(text) {
                     continue;
                 }
@@ -380,11 +378,7 @@ fn delay_class_in(
                     .saturating_add(256);
                 admission
                     .reserve_storage(u64::try_from(node).unwrap_or(u64::MAX))
-                    .map_err(|_| {
-                        super::digital::source_admission_refusal(
-                            admission.denied(),
-                        )
-                    })?;
+                    .map_err(|_| super::digital::source_admission_refusal(admission.denied()))?;
             }
             given.insert(text);
         }
@@ -394,8 +388,8 @@ fn delay_class_in(
     }
     let operations = match admission.as_deref_mut() {
         Some(admission) => {
-            let read = system
-                .operations_with_budget(IdentityLimits::default(), &admission.item().ctx());
+            let read =
+                system.operations_with_budget(IdentityLimits::default(), &admission.item().ctx());
             read.map_err(|error| {
                 super::digital::source_admission_refusal(admission.refusal(error))
             })?
@@ -404,9 +398,9 @@ fn delay_class_in(
     };
     for (_, _, text) in operations {
         if let Some(admission) = admission.as_deref_mut() {
-            admission.poll().map_err(|_| {
-                super::digital::source_admission_refusal(admission.denied())
-            })?;
+            admission
+                .poll()
+                .map_err(|_| super::digital::source_admission_refusal(admission.denied()))?;
         }
         if !given.contains(text) {
             return Ok(Some(DelayClass::Mixed));

@@ -90,9 +90,7 @@ pub(super) fn has_distinct_proposals<'fund>(
             if joint.is_empty() {
                 continue;
             }
-            admission
-                .poll()
-                .map_err(|_| admission.denied())?;
+            admission.poll().map_err(|_| admission.denied())?;
             let equal = [(first, second), (second, first)]
                 .into_iter()
                 .all(|(from, to)| {
@@ -120,9 +118,7 @@ fn reserve_relation<'fund>(
                 .checked_add(matrix)
         })
         .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
-    admission
-        .poll()
-        .map_err(|_| admission.denied())?;
+    admission.poll().map_err(|_| admission.denied())?;
     admission
         .reserve_storage(super::super::super::storage_bytes(bytes))
         .map_err(|_| admission.denied())
@@ -172,9 +168,7 @@ pub(super) fn strict<'fund, 's>(
     let mut expected_given = given.iter();
     let mut expected_tie = tie.iter().copied();
     for (racer, proposal) in racers.zip(proposals) {
-        admission
-            .poll()
-            .map_err(|_| admission.denied())?;
+        admission.poll().map_err(|_| admission.denied())?;
         if racer != proposal.schedule {
             return Err(ProbabilityDocumentError::MalformedMember("schedule"));
         }
@@ -378,9 +372,7 @@ fn intersect_corner<'fund>(
     if corner.len() != origins.len() || corner.len() != region.caps().len() {
         return Err(ProbabilityDocumentError::MalformedMember("clocks"));
     }
-    admission
-        .poll()
-        .map_err(|_| admission.denied())?;
+    admission.poll().map_err(|_| admission.denied())?;
     let corner_bytes = corner
         .len()
         .checked_add(1)

@@ -58,15 +58,7 @@ fn with_source<'model, S: Scenario<'model>>(
         admission,
     )
     .unwrap();
-    check(
-        &timed,
-        claim,
-        &grid,
-        &mut source,
-        item,
-        &limits,
-        operations,
-    );
+    check(&timed, claim, &grid, &mut source, item, &limits, operations);
 }
 
 #[trace("FR-204-AC-44", "FR-204-AC-45", "FR-877-AC-17")]
@@ -99,15 +91,7 @@ fn general_actual_ready_bounded_positive_zeno_source_gets_only_original_ready_lo
             let states = source.product.states.len();
             let needed = vec![true; states];
             assert!(source
-                .mark_ready_source_locks(
-                    timed,
-                    claim,
-                    grid,
-                    &needed,
-                    limits,
-                    item,
-                    operations
-                )
+                .mark_ready_source_locks(timed, claim, grid, &needed, limits, item, operations)
                 .unwrap());
             assert!(source
                 .product
@@ -209,15 +193,7 @@ fn general_actual_ready_source_with_positive_reset_divergence_is_not_a_lock<
             let root = source.product.initial[0].2;
             let needed = vec![true; source.product.states.len()];
             source
-                .mark_ready_source_locks(
-                    timed,
-                    claim,
-                    grid,
-                    &needed,
-                    limits,
-                    item,
-                    operations,
-                )
+                .mark_ready_source_locks(timed, claim, grid, &needed, limits, item, operations)
                 .unwrap();
             assert!(
                 !source
@@ -250,15 +226,7 @@ fn general_ready_retry_keeps_its_probability_zero_divergent_continuation<
                 .any(|(state, _)| *state == root));
             let needed = vec![true; source.product.states.len()];
             source
-                .mark_ready_source_locks(
-                    timed,
-                    claim,
-                    grid,
-                    &needed,
-                    limits,
-                    item,
-                    operations,
-                )
+                .mark_ready_source_locks(timed, claim, grid, &needed, limits, item, operations)
                 .unwrap();
             assert!(
                 source.continuation.is_some(),

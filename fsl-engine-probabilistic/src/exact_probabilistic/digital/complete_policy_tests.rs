@@ -193,9 +193,8 @@ fn native_ready_with_bound<'model, S: Scenario<'model>>(
             cancel.cancel(CancelCause::Deadline);
             cancel.cancel(CancelCause::Requested);
         }
-        builder.caller_admission = Some(Rc::new(RefCell::new(
-            scenario.operations().admission(item),
-        )));
+        builder.caller_admission =
+            Some(Rc::new(RefCell::new(scenario.operations().admission(item))));
         builder.working_bytes = None;
     }
     consume(&mut builder, at, &ready, &trajectory, &windows);
@@ -243,7 +242,10 @@ fn complete_tick_policy_searches_every_positive_given_row_beyond_candidate_zero<
         }
         let racers = vec![(
             c,
-            vec![(0, item.small(1, 2).unwrap()), (1, item.small(1, 2).unwrap())],
+            vec![
+                (0, item.small(1, 2).unwrap()),
+                (1, item.small(1, 2).unwrap()),
+            ],
         )];
         let planned = builder
             .free_delays_moves(at, trajectory, racers, windows)
@@ -491,10 +493,7 @@ fn complete_tick_policy_conditions_each_visible_prefix_before_later_histories_di
         ratio(1, 3),
         "both later second-operation histories contribute to the shared first prefix"
     );
-    assert_eq!(
-        path.steps[1].probability,
-        ratio(1, 2)
-    );
+    assert_eq!(path.steps[1].probability, ratio(1, 2));
     assert_eq!(
         path.probability,
         ratio(1, 6),
@@ -714,11 +713,7 @@ fn automatic_given_distribution_keeps_distinct_complete_physical_chains<
     masses.sort_by(|left, right| item.cmp(left, right).unwrap());
     assert_eq!(
         masses,
-        vec![
-            ratio(1, 4),
-            ratio(1, 4),
-            ratio(1, 2),
-        ],
+        vec![ratio(1, 4), ratio(1, 4), ratio(1, 2),],
         "the two C/A/B chains cannot merge merely because their first action and final state agree"
     );
 }

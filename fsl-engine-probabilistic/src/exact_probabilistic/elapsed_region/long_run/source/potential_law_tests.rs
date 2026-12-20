@@ -5,7 +5,7 @@ use super::*;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
 type Admission<'a, O> = <O as ProbabilityOperations>::Admission<'a>;
-use super::tests::{constants, funded, interrupted, one, storage_stop, storage_stop_at, zero};
+use super::tests::{constants, funded, interrupted, storage_stop, storage_stop_at};
 use crate::exact_probabilistic::item::fixture;
 use filament_exact::CancelCause;
 use fsl_foundation::stop_record::StopCause;
@@ -24,7 +24,12 @@ fn not_markov(error: Error) -> Box<fsl_eval::simulation::model::NotMarkov> {
 fn exercise<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
     let (request, claim, _) = scenario.fixture(usize::from(case));
     let limits = ProbabilityDocumentLimits::for_exact(&scenario.exact_limits());
-    let setup = funded(&scenario.exact_limits(), Cancel::new(), limits.storage_bytes, 23);
+    let setup = funded(
+        &scenario.exact_limits(),
+        Cancel::new(),
+        limits.storage_bytes,
+        23,
+    );
     let item = setup.item;
     let cancel = item.cancel();
     let system = ModelSystem::new_probability_worker(request, &mut item.ctx_mut()).unwrap();
@@ -112,7 +117,11 @@ fn exercise<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
         cancel.cancel(CancelCause::Requested);
     }
     let admission = scenario.operations().admission(view);
-    let opened = if case == 5 { tight.live() } else { setup.live() };
+    let opened = if case == 5 {
+        tight.live()
+    } else {
+        setup.live()
+    };
     let (one, zero, no_rewards) = constants(item);
     let mut builder = Builder {
         system: &system,
@@ -166,7 +175,11 @@ fn exercise<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
                 (_, error) => panic!("original first stop changed: {error:?}"),
             }
         }
-        let live = if case == 5 { tight.live() } else { setup.live() };
+        let live = if case == 5 {
+            tight.live()
+        } else {
+            setup.live()
+        };
         drop(builder);
         assert_eq!(live, opened);
         return;
@@ -319,7 +332,7 @@ fn exercise<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
                     assert!(b.draws.iter().any(|draw| draw.posts.is_empty()));
                     assert!(b.draws.iter().any(|draw| !draw.posts.is_empty()));
                     let workload = system.input().probabilistic.workload("Quiet").unwrap();
-                    let mut probabilities = vec![zero(); laws.len()];
+                    let mut probabilities = vec![builder.zero.clone(); laws.len()];
                     let item = builder.item();
                     original_ready_probabilities(
                         builder,
@@ -368,7 +381,14 @@ fn exercise<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
                         .position(|law| law.identity.operation.contains("Call/c"))
                         .unwrap();
                     for (index, mass) in probabilities.iter().enumerate() {
-                        assert_eq!(mass, &if index == c { one() } else { zero() });
+                        assert_eq!(
+                            mass,
+                            &if index == c {
+                                builder.one.clone()
+                            } else {
+                                builder.zero.clone()
+                            }
+                        );
                     }
                     builder.validate_current_law(physical, &after_a.geometry, &mut laws[c])?;
                     Ok(laws[c].draws[0].posts.remove(0))
@@ -556,7 +576,12 @@ fn native_copy_history<'model, S: Scenario<'model>>(scenario: &mut S) -> Source 
     let (request, claim, reference) = scenario.fixture(0);
     let reference = reference.expect("the original source binding is supplied");
     let limits = ProbabilityDocumentLimits::for_exact(&scenario.exact_limits());
-    let setup = funded(&scenario.exact_limits(), Cancel::new(), limits.storage_bytes, 23);
+    let setup = funded(
+        &scenario.exact_limits(),
+        Cancel::new(),
+        limits.storage_bytes,
+        23,
+    );
     let item = setup.item;
     let cancel = item.cancel();
     let system = ModelSystem::new_probability_worker(request, &mut item.ctx_mut()).unwrap();

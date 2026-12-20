@@ -47,9 +47,7 @@ fn subject_refusal(error: fsl_eval::simulation::model::TimedSubjectRefusal) -> P
     use fsl_eval::simulation::model::TimedSubjectRefusal as Refused;
     match error {
         Refused::Construction(stop) => ProductRefusal::Expansion(stop),
-        Refused::Cancelled(cause) => {
-            ProductRefusal::Stopped(super::ProductStop::Cancelled(cause))
-        }
+        Refused::Cancelled(cause) => ProductRefusal::Stopped(super::ProductStop::Cancelled(cause)),
         Refused::NotSimulated(refusal) => ProductRefusal::NotSimulated(refusal),
         Refused::NoTimedModel { .. } | Refused::Unbounded { .. } => {
             fault("elapsed-source-timed-system")
@@ -132,9 +130,7 @@ pub fn build<'s, 'a, 'i, N: ProbabilityOperations>(
     operations: N,
     item: &'i ItemExec<'i>,
 ) -> Result<(ProbBuild, Option<Analysis>), ProductRefusal> {
-    match configured(system, timed, claim, limits, item, Some(region), operations)?
-        .run_symbolic()
-    {
+    match configured(system, timed, claim, limits, item, Some(region), operations)?.run_symbolic() {
         Err(shape @ ProductRefusal::TimedFormShape { .. }) => {
             match lattice_undefined(system, claim, limits, item, Some(region), operations)? {
                 Some(undefined) => Ok((undefined, None)),
@@ -932,7 +928,8 @@ mod scenario_support {
                 record.bound
             }
             ProductRefusal::Stopped(ProductStop::Limit {
-                limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::CertificateMaxWorkingBytes,
+                limit:
+                    fsl_replay_base::result::terminal_data::ModelCheckLimit::CertificateMaxWorkingBytes,
                 value,
             }) => Some(*value),
             _ => None,

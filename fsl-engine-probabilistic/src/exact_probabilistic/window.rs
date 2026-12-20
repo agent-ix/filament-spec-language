@@ -15,12 +15,12 @@
 //! state. The checker has its own monitor (FR-921 item 6); the two share no
 //! code, so a defect here is not certified.
 
-use crate::exact_probabilistic::Q;
-use super::ProductRefusal;
 use super::item::ItemExec;
+use super::ProductRefusal;
+use crate::exact_probabilistic::Q;
+use filament_checked::model::probabilistic::Bound;
 use filament_exact::{Integer, Rational};
 use fsl_eval::simulation::model::{WindowLock, WindowLockValue, LOCKED_WINDOW_MEASURE};
-use filament_checked::model::probabilistic::Bound;
 use ix_trace_rs::implements;
 
 /// What a time-window measure reads and how its terminal payoff is read.
@@ -208,9 +208,7 @@ impl WindowMeasure {
             },
             Self::Fraction { weight, .. } => {
                 let (weighted, total) = match weight {
-                    FractionWeight::Reward | FractionWeight::Delay => {
-                        (item.zero()?, item.zero()?)
-                    }
+                    FractionWeight::Reward | FractionWeight::Delay => (item.zero()?, item.zero()?),
                     FractionWeight::Positions => (indicator(at.holds, item)?, item.one()?),
                 };
                 WindowControl::Fraction {
@@ -594,7 +592,10 @@ mod tests {
         );
         assert_eq!(direct, split);
         assert_eq!(direct.clock, 5);
-        assert_eq!(measure.read_payoff(&direct), Some(WindowPayoff::Value(q(3, 5))));
+        assert_eq!(
+            measure.read_payoff(&direct),
+            Some(WindowPayoff::Value(q(3, 5)))
+        );
         assert!(
             matches!(direct.control, WindowControl::Fraction { weighted, total, phase: FractionPhase::Complete, .. }
             if weighted == n(3) && total == n(5))
@@ -605,7 +606,10 @@ mod tests {
             p(false),
             &[Move::Delay(5), Move::Step(1, p(true)), Move::Tail],
         );
-        assert_eq!(measure.read_payoff(&endpoint), Some(WindowPayoff::Value(n(0))));
+        assert_eq!(
+            measure.read_payoff(&endpoint),
+            Some(WindowPayoff::Value(n(0)))
+        );
     }
 
     #[trace("FR-196-AC-32", "FR-204-AC-59", "FSpec-FR-407-AC-27")]
@@ -624,7 +628,10 @@ mod tests {
                 Move::Tail,
             ],
         );
-        assert_eq!(measure.read_payoff(&idle), Some(WindowPayoff::Value(q(3, 5))));
+        assert_eq!(
+            measure.read_payoff(&idle),
+            Some(WindowPayoff::Value(q(3, 5)))
+        );
         let locked = walk(&measure, 5, p(true), &[Move::Delay(2)]);
         assert_eq!(measure.read_payoff(&locked), None);
         assert_eq!(measure.read_locked(&locked), WindowPayoff::Value(n(0)));
@@ -708,7 +715,8 @@ mod tests {
         }
 
         fn read_payoff(&self, state: &WindowState) -> Option<WindowPayoff> {
-            self.payoff(state, false, item()).expect("an admitted payoff")
+            self.payoff(state, false, item())
+                .expect("an admitted payoff")
         }
 
         fn read_locked(&self, state: &WindowState) -> WindowPayoff {
@@ -1112,10 +1120,7 @@ mod tests {
         assert_eq!(fraction.read_locked(&early), WindowPayoff::Value(n(0)));
         let completed = retry(&fraction, 1, read(0), 3);
         assert_eq!(value(fraction.read_payoff(&completed)), n(1));
-        assert_eq!(
-            fraction.read_locked(&completed),
-            WindowPayoff::Value(n(1))
-        );
+        assert_eq!(fraction.read_locked(&completed), WindowPayoff::Value(n(1)));
 
         let steps = steps_at_most(2);
         let read = |phase: u8| ab(phase == 0, phase == 2);
@@ -1163,9 +1168,15 @@ mod tests {
         }
         let steps = steps_at_most(2);
         let interval = |phase: u8| ab(phase == 0, phase == 2);
-        assert_eq!(value(steps.read_payoff(&run(&steps, &interval, 0, 0))), n(1));
+        assert_eq!(
+            value(steps.read_payoff(&run(&steps, &interval, 0, 0))),
+            n(1)
+        );
         for k in 1..2 {
-            assert_eq!(value(steps.read_payoff(&run(&steps, &interval, 0, k))), n(0));
+            assert_eq!(
+                value(steps.read_payoff(&run(&steps, &interval, 0, k))),
+                n(0)
+            );
         }
     }
 
@@ -1234,7 +1245,11 @@ mod tests {
         let weighted = mean(FractionWeight::Reward);
         let mut state = walk(&weighted, 5, p(true), &[Move::Delay(6)]);
         assert_eq!(state.clock, 6);
-        assert_eq!(weighted.read_payoff(&state), None, "awaits its leaving step");
+        assert_eq!(
+            weighted.read_payoff(&state),
+            None,
+            "awaits its leaving step"
+        );
         weighted.advance(&mut state, &n(2), p(false));
         assert_eq!(value(weighted.read_payoff(&state)), n(1));
     }
@@ -1286,10 +1301,7 @@ mod tests {
             p(true),
             &[Move::Delay(2), Move::Step(1, p(true))],
         );
-        assert_eq!(
-            fraction.read_locked(&collecting),
-            WindowPayoff::Value(n(0))
-        );
+        assert_eq!(fraction.read_locked(&collecting), WindowPayoff::Value(n(0)));
     }
 
     /// The window clock is capped at `H + 1` and frozen once decided.

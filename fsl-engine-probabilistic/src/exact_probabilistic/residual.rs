@@ -2595,8 +2595,7 @@ impl ConcreteRun {
     ) -> Result<Option<Q>, Fail> {
         let mut found = Vec::new();
         self.residual.obligations(&mut found);
-        let mut clocks: Vec<(Q, u64)> =
-            model.iter().cloned().zip(caps.iter().copied()).collect();
+        let mut clocks: Vec<(Q, u64)> = model.iter().cloned().zip(caps.iter().copied()).collect();
         for obligation in &found {
             let Some(cap) = self.cap_of(obligation) else {
                 return Ok(None);

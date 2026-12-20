@@ -41,7 +41,7 @@ fn step(from: usize, to: usize, action: u8, weight: i64) -> ProbEdge {
         elapsed: zero(),
         rewards: item()
             .boxed(vec![(
-                filament_exact::Identifier::new("R").expect("identifier"),
+                crate::exact_probabilistic::item::fixture::identifier(&item(), "R"),
                 Value::Integer(Integer::from(weight)),
             )])
             .expect("rewards"),
@@ -124,12 +124,8 @@ fn assert_primary(
     for state in 0..count {
         reachable[state][state] = true;
         let selected = policy[state].expect("every parent state has a proof action");
-        let rate = evaluator
-            .sub(
-                &(if predicate[state] { one() } else { zero() }),
-                &positive_ratio,
-            )
-            .expect("rate");
+        let indicator = if predicate[state] { one() } else { zero() };
+        let rate = evaluator.sub(&indicator, &positive_ratio).expect("rate");
         for (action, choice) in graph.choices[state].iter().enumerate() {
             let mut right = zero();
             for edge in &choice.edges {
@@ -175,7 +171,11 @@ fn assert_primary(
             && graph.choices[state][policy[state].expect("selected action")]
                 .edges
                 .iter()
-                .any(|edge| !reward_value(edge, "R", &evaluator).expect("weight").is_zero())
+                .any(|edge| {
+                    !reward_value(edge, "R", &evaluator)
+                        .expect("weight")
+                        .is_zero()
+                })
     });
     assert!(
         positive_recurrent,

@@ -44,7 +44,8 @@ pub(in crate::exact_probabilistic) fn original_ready_probabilities<C, E: From<Fa
             *probability = match lookup(context, index)? {
                 Some((_, identities)) => {
                     let denominator = count(context, identities)?;
-                    let share = arithmetic(context, RationalArithmetic::Divide(&one, &denominator))?;
+                    let share =
+                        arithmetic(context, RationalArithmetic::Divide(&one, &denominator))?;
                     total = arithmetic(context, RationalArithmetic::Add(&total, &share))?;
                     share
                 }

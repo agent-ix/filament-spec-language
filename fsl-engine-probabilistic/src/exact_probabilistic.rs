@@ -27,7 +27,7 @@
 
 #[doc(hidden)]
 pub mod item;
-pub use item::{Fail, ItemBounds, ItemExec, Q, Rewards, Sid, Values};
+pub use item::{Fail, ItemBounds, ItemExec, Rewards, Sid, Values, Q};
 mod build;
 mod class_rows;
 pub use class_rows::target as race_class_target;
@@ -256,8 +256,7 @@ pub use build::{
 };
 #[cfg(feature = "test-support")]
 pub use build::{
-    build_product_with_key_budget, build_product_with_region_route,
-    BudgetedProductError,
+    build_product_with_key_budget, build_product_with_region_route, BudgetedProductError,
 };
 #[doc(hidden)]
 pub use digital::elapsed_region;
@@ -322,13 +321,14 @@ pub use unbounded::polling_dense_elimination;
 pub use unbounded::same_action;
 pub use unbounded::{
     avoiding_policy, decide_always, decide_expected_reward, decide_long_run_mdp,
-    decide_long_run_workload, decide_reachability,
-    decide_reachability_threshold, decide_until, decide_until_threshold, ComponentValue,
-    ExtRational, GainBias, LongRunResult, UnboundedError, UnboundedObjective, UnboundedOutcome,
-    UnboundedResult, ZeroWeightResult,
+    decide_long_run_workload, decide_reachability, decide_reachability_threshold, decide_until,
+    decide_until_threshold, ComponentValue, ExtRational, GainBias, LongRunResult, UnboundedError,
+    UnboundedObjective, UnboundedOutcome, UnboundedResult, ZeroWeightResult,
 };
 #[doc(hidden)]
-pub use unbounded::{decide_delay_long_run_mdp, decide_general_delay_long_run_mdp, decide_proper_terminal, Graph};
+pub use unbounded::{
+    decide_delay_long_run_mdp, decide_general_delay_long_run_mdp, decide_proper_terminal, Graph,
+};
 pub use witness::{
     action_steps, entry_choice, induced_chain, policy_action, produce_witness, witness_scheduler,
     EntryChoice, ProducedPath, ProducedStep, ProducedWitness, WitnessError, WitnessScope,
@@ -338,9 +338,7 @@ pub use witness::{choices_at, ProducedRandomizedWitness};
 #[doc(hidden)]
 pub use witness::{produce_partial_rejecting_witness, PartialRejectingWitnessInput};
 #[doc(hidden)]
-pub use witness::{
-    produce_quantile_witness, produce_randomized_witness, produce_witness_stopping,
-};
+pub use witness::{produce_quantile_witness, produce_randomized_witness, produce_witness_stopping};
 
 #[doc(hidden)]
 pub fn timed_region_route(
@@ -710,56 +708,58 @@ fn accumulator_order(left: Option<&Accumulator>, right: Option<&Accumulator>) ->
         (None, None) => Ordering::Equal,
         (None, Some(_)) => Ordering::Less,
         (Some(_), None) => Ordering::Greater,
-        (Some(left), Some(right)) => rank(left).cmp(&rank(right)).then_with(|| {
-            match (left, right) {
-                (
-                    Accumulator::Steps {
-                        activated: left_activated,
-                        amount: left_amount,
-                    },
-                    Accumulator::Steps {
-                        activated: right_activated,
-                        amount: right_amount,
-                    },
-                )
-                | (
-                    Accumulator::Reward {
-                        activated: left_activated,
-                        amount: left_amount,
-                    },
-                    Accumulator::Reward {
-                        activated: right_activated,
-                        amount: right_amount,
-                    },
-                ) => left_activated
-                    .cmp(right_activated)
-                    .then_with(|| amount_order(left_amount, right_amount)),
-                (
-                    Accumulator::CountFraction {
-                        true_count: left_true,
-                        position_count: left_position,
-                    },
-                    Accumulator::CountFraction {
-                        true_count: right_true,
-                        position_count: right_position,
-                    },
-                ) => left_true
-                    .cmp(right_true)
-                    .then_with(|| left_position.cmp(right_position)),
-                (
-                    Accumulator::WeightedFraction {
-                        true_sum: left_true,
-                        total_sum: left_total,
-                    },
-                    Accumulator::WeightedFraction {
-                        true_sum: right_true,
-                        total_sum: right_total,
-                    },
-                ) => rational_order(left_true, right_true)
-                    .then_with(|| rational_order(left_total, right_total)),
-                _ => Ordering::Equal,
-            }
-        }),
+        (Some(left), Some(right)) => {
+            rank(left)
+                .cmp(&rank(right))
+                .then_with(|| match (left, right) {
+                    (
+                        Accumulator::Steps {
+                            activated: left_activated,
+                            amount: left_amount,
+                        },
+                        Accumulator::Steps {
+                            activated: right_activated,
+                            amount: right_amount,
+                        },
+                    )
+                    | (
+                        Accumulator::Reward {
+                            activated: left_activated,
+                            amount: left_amount,
+                        },
+                        Accumulator::Reward {
+                            activated: right_activated,
+                            amount: right_amount,
+                        },
+                    ) => left_activated
+                        .cmp(right_activated)
+                        .then_with(|| amount_order(left_amount, right_amount)),
+                    (
+                        Accumulator::CountFraction {
+                            true_count: left_true,
+                            position_count: left_position,
+                        },
+                        Accumulator::CountFraction {
+                            true_count: right_true,
+                            position_count: right_position,
+                        },
+                    ) => left_true
+                        .cmp(right_true)
+                        .then_with(|| left_position.cmp(right_position)),
+                    (
+                        Accumulator::WeightedFraction {
+                            true_sum: left_true,
+                            total_sum: left_total,
+                        },
+                        Accumulator::WeightedFraction {
+                            true_sum: right_true,
+                            total_sum: right_total,
+                        },
+                    ) => rational_order(left_true, right_true)
+                        .then_with(|| rational_order(left_total, right_total)),
+                    _ => Ordering::Equal,
+                })
+        }
     }
 }
 

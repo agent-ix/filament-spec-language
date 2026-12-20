@@ -88,9 +88,7 @@ impl Geometry {
         if count != caps.len() || scale == 0 || self.corner.len() > dimensions {
             return Err(ProbabilityDocumentError::MalformedMember("clocks"));
         }
-        admission
-            .poll()
-            .map_err(|_| admission.denied())?;
+        admission.poll().map_err(|_| admission.denied())?;
         // Both old and new closure vertex families are materialized by the
         // region owner, as are its target partition and temporary slot maps.
         let bytes = dimensions
@@ -116,9 +114,7 @@ impl Geometry {
         let mut origins = Vec::new();
         let mut resets = Vec::new();
         for (global, place) in timed.places().iter().enumerate() {
-            admission
-                .poll()
-                .map_err(|_| admission.denied())?;
+            admission.poll().map_err(|_| admission.denied())?;
             let item = admission.item();
             let is_live = timed.live_with_budget(
                 place,
@@ -307,9 +303,7 @@ pub(super) fn intersect_bound<'fund>(
 ) -> Result<(), ProbabilityDocumentError> {
     // Incremental DBM closure inspects a quadratic number of entries. Its
     // canonical output is scanned before another scalar is admitted.
-    admission
-        .poll()
-        .map_err(|_| admission.denied())?;
+    admission.poll().map_err(|_| admission.denied())?;
     if let Bound::Finite { value, .. } = &bound {
         check_scalar(value.bits(), scalar_bits)?;
     }
@@ -337,9 +331,7 @@ pub(super) fn close_law_cell<'fund>(
     scalar_bits: u64,
     admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<Option<LawCell>, ProbabilityDocumentError> {
-    admission
-        .poll()
-        .map_err(|_| admission.denied())?;
+    admission.poll().map_err(|_| admission.denied())?;
     if original.is_empty() {
         return Ok(None);
     }
@@ -350,9 +342,7 @@ pub(super) fn close_law_cell<'fund>(
         .reserve_storage(super::storage_bytes(bytes))
         .map_err(|_| admission.denied())?;
     let closed = original.closed_nonempty(|bound| -> Result<(), ProbabilityDocumentError> {
-        admission
-            .poll()
-            .map_err(|_| admission.denied())?;
+        admission.poll().map_err(|_| admission.denied())?;
         if let Bound::Finite { value, .. } = bound {
             check_scalar(value.bits(), scalar_bits)?;
         }

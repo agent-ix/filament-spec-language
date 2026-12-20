@@ -37,11 +37,7 @@ impl SourceGraph {
                 )
                 .unwrap_or(u64::MAX),
             )
-            .map_err(|_| {
-                super::super::source_admission_refusal(
-                    admission.denied(),
-                )
-            })?;
+            .map_err(|_| super::super::source_admission_refusal(admission.denied()))?;
         let delay_class =
             super::super::super::route::delay_class_with_admission(system, claim, &mut admission)?;
         if !matches!(
@@ -97,7 +93,15 @@ impl SourceGraph {
             .checked_mul(subdivisions)
             .ok_or_else(|| fault("elapsed-source-scale-fits"))?;
         let caps = super::super::caps_of_in(&timed, &form, &scale, item, Some(&mut admission))?;
-        super::super::region_preflight(item, limits, &timed, &form, base_scale, subdivisions, &caps)?;
+        super::super::region_preflight(
+            item,
+            limits,
+            &timed,
+            &form,
+            base_scale,
+            subdivisions,
+            &caps,
+        )?;
         if u64::try_from(timed.places().len())
             .unwrap_or(u64::MAX)
             .saturating_add(1)
@@ -187,12 +191,9 @@ impl SourceGraph {
     pub(super) fn build<N: ProbabilityOperations>(
         builder: &Builder<'_, '_, '_, '_, N>,
     ) -> super::super::Step<Self> {
-        let timed = TimedSystem::for_subject(
-            builder.system,
-            builder.claim.subject(),
-            &builder.item.ctx(),
-        )
-        .map_err(|error| Halt::from(super::subject_refusal(error)))?;
+        let timed =
+            TimedSystem::for_subject(builder.system, builder.claim.subject(), &builder.item.ctx())
+                .map_err(|error| Halt::from(super::subject_refusal(error)))?;
         // Continuation is genuinely dense even for a digitally admitted
         // objective. Its private progress clock needs the joint rank cells,
         // not the objective's integer representative lattice.
@@ -270,10 +271,10 @@ impl SourceGraph {
                     IdentityLimits::default(),
                     &item.ctx(),
                 );
-                source_clock_identities.push(
-                    identity
-                        .map_err(|error| super::super::admission_error(admission.refusal(error)))?,
-                );
+                source_clock_identities
+                    .push(identity.map_err(|error| {
+                        super::super::admission_error(admission.refusal(error))
+                    })?);
             }
             // The ordinary source identity has no collection-slot component.
             // Keep its original distinct-identity premise; do not silently use

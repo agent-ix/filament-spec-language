@@ -23,7 +23,7 @@ fn zero() -> Q {
 fn rewards_of(name: &str, value: Value) -> crate::exact_probabilistic::Rewards {
     item()
         .boxed(vec![(
-            filament_exact::Identifier::new(name).expect("identifier"),
+            crate::exact_probabilistic::item::fixture::identifier(&item(), name),
             value,
         )])
         .expect("retain the rewards")
@@ -43,7 +43,7 @@ fn push_reward(edge: &mut ProbEdge, name: &str, value: Value) {
         ));
     }
     rewards.push((
-        filament_exact::Identifier::new(name).expect("identifier"),
+        crate::exact_probabilistic::item::fixture::identifier(&item(), name),
         value,
     ));
     edge.rewards = evaluator.boxed(rewards).expect("retain the rewards");
@@ -403,14 +403,9 @@ fn elapsed_long_run_routes_zero_mecs_only_through_exits() {
             max_policy_iterations: iterations,
             ..ExactProbLimits::default()
         };
-        let result = decide_delay_long_run_mdp(
-            &product,
-            &[false, false, true],
-            objective,
-            &limits,
-            &item(),
-        )
-        .expect("the stochastic exit is the only elapsed-admissible choice");
+        let result =
+            decide_delay_long_run_mdp(&product, &[false, false, true], objective, &limits, &item())
+                .expect("the stochastic exit is the only elapsed-admissible choice");
         assert_eq!(result.values[0], ExtRational::Finite(ratio(1, 2)));
         assert!(result.components.is_empty());
         assert_eq!(result.policy.as_ref().unwrap()[0], Some(1));
@@ -468,9 +463,8 @@ fn elapsed_long_run_uses_total_waits_and_not_the_expansion_stage_count() {
         (UnboundedObjective::Min, ratio(1, 2)),
         (UnboundedObjective::Max, ratio(3, 4)),
     ] {
-        let result =
-            decide_delay_long_run_mdp(&product, &labels, objective, &limits, &meter)
-                .expect("each physical cycle has positive elapsed weight");
+        let result = decide_delay_long_run_mdp(&product, &labels, objective, &limits, &meter)
+            .expect("each physical cycle has positive elapsed weight");
         assert_eq!(result.values[0], ExtRational::Finite(expected.clone()));
         assert_eq!(result.gain_bias[0].gain, expected);
         let positions = decide_long_run_mdp(&product, &labels, None, objective, &limits, &item())
@@ -610,7 +604,10 @@ fn fraction_bias_checks_unselected_routes_with_equal_recurrent_ratios() {
                 ratio(-1, 2)
             };
             assert!(
-                ge(&bias[&edge.from.index()], &add(&centered, bias[&edge.to.index()])),
+                ge(
+                    bias[&edge.from.index()],
+                    &add(&centered, bias[&edge.to.index()])
+                ),
                 "mode {mode}: unselected action {} -> {} violates the known-rho bound",
                 edge.from.index(),
                 edge.to.index()
@@ -655,9 +652,7 @@ fn fair_end_component_refinement_stops_at_its_visit_bound() {
         Err(UnboundedError::Stopped(stop)) if stop.0.cause == StopCause::SearchLimit
     ));
     let ample = item();
-    assert!(
-        maximal_end_components_from(&graph, [0].into_iter().collect(), &ample).is_ok()
-    );
+    assert!(maximal_end_components_from(&graph, [0].into_iter().collect(), &ample).is_ok());
 }
 
 /// Trace: FR-1041-AC-6. A cancelled handle stops the walk; the stop is
@@ -871,13 +866,7 @@ fn policy_evaluation_stops_at_the_working_storage_limit() {
     let mut limits = ExactProbLimits::default();
     limits.document.storage_bytes = one_row;
     assert!(matches!(
-        decide_reachability(
-            &product,
-            &target,
-            UnboundedObjective::Max,
-            &limits,
-            &item(),
-        ),
+        decide_reachability(&product, &target, UnboundedObjective::Max, &limits, &item(),),
         Err(UnboundedError::MaxWorkingBytes)
     ));
     let decided = decide_reachability(
@@ -1719,7 +1708,11 @@ fn workload_long_run_fraction_uses_an_exact_stationary_distribution() {
     let mut up_down = edge(0, 1, ratio(1, 4));
     push_reward(&mut up_down, "duration", Value::Integer(Integer::one()));
     let mut down_up = edge(1, 0, one());
-    push_reward(&mut down_up, "duration", Value::Integer(Integer::from(3_i64)));
+    push_reward(
+        &mut down_up,
+        "duration",
+        Value::Integer(Integer::from(3_i64)),
+    );
     let weighted = graph(ProductKind::Dtmc, vec![up_self, up_down, down_up]);
     let weighted_result = decide_long_run_workload(
         &weighted,
@@ -1739,7 +1732,11 @@ fn workload_long_run_fraction_uses_an_exact_stationary_distribution() {
 #[test]
 fn a_zero_weight_component_takes_its_unweighted_fraction() {
     let mut zero_weight = edge(0, 0, one());
-    push_reward(&mut zero_weight, "duration", Value::Integer(Integer::zero()));
+    push_reward(
+        &mut zero_weight,
+        "duration",
+        Value::Integer(Integer::zero()),
+    );
     let zero_component = graph(ProductKind::Dtmc, vec![zero_weight]);
     let result = decide_long_run_workload(
         &zero_component,
@@ -1800,9 +1797,8 @@ fn mdp_long_run_optimizes_exact_fractions_per_mec() {
             edge(1, 1, ratio(3, 10)),
         ],
     );
-    let expected =
-        decide_long_run_workload(&workload, &[true, false], None, &limits, &item())
-            .expect("the workload chooses the two repairs equally");
+    let expected = decide_long_run_workload(&workload, &[true, false], None, &limits, &item())
+        .expect("the workload chooses the two repairs equally");
     assert_eq!(expected.components[0].rho, ratio(1400, 1401));
 }
 
@@ -2023,8 +2019,7 @@ fn long_run_refuses_rationals_above_the_bit_budget() {
         ..ExactProbLimits::default()
     };
     assert_eq!(
-        decide_long_run_workload(&product, &[true, false], None, &limits, &item())
-            .map(|_| ()),
+        decide_long_run_workload(&product, &[true, false], None, &limits, &item()).map(|_| ()),
         Err(UnboundedError::MaxRationalBits)
     );
 }
@@ -2053,13 +2048,8 @@ fn long_run_cancellation_reports_the_first_cause() {
     cancel.cancel(CancelCause::Requested);
     cancel.cancel(CancelCause::Deadline);
     let item = crate::exact_probabilistic::item::fixture::item_with(cancel, u64::MAX);
-    let result = decide_long_run_workload(
-        &product,
-        &[true],
-        None,
-        &ExactProbLimits::default(),
-        &item,
-    );
+    let result =
+        decide_long_run_workload(&product, &[true], None, &ExactProbLimits::default(), &item);
     assert!(
         matches!(&result, Err(UnboundedError::Stopped(stop))
             if stop.0.cause == fsl_foundation::stop_record::StopCause::Cancelled),
