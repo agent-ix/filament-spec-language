@@ -249,6 +249,12 @@ pub use expression::{
     ConsequentObservationLimits, ConsequentObservationRefusal, ConsequentState, ObservedConsequent,
 };
 
+pub use expression::{plan_is_step_sum, plan_reads_field};
+
+pub use expression::plan_nodes;
+
+pub use expression::PlanTerms;
+
 #[cfg(test)]
 mod map_order_tests {
     use super::{map_entry, ordered_map_entries};
@@ -304,9 +310,3 @@ mod map_order_tests {
         assert!(built(map_entry(&held, &integer(11), &bounds, &storage)).is_none());
     }
 }
-
-pub use expression::{plan_is_step_sum, plan_reads_field};
-
-pub use expression::plan_nodes;
-
-pub use expression::PlanTerms;

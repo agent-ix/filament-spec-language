@@ -4271,8 +4271,7 @@ mod tests {
                 )
                 .expect("the source package emits again"),
             )
-            .ok()
-            .expect("an emission under explicit selections is not remembered")
+            .unwrap_or_else(|_| panic!("an emission under explicit selections is not remembered"))
             .with_package_bytes(nested_population_bytes),
         );
         let admitted = fsl_package::read_evaluation_emission(
@@ -4353,8 +4352,7 @@ mod tests {
                 )
                 .expect("the source package emits again"),
             )
-            .ok()
-            .expect("an emission under explicit selections is not remembered")
+            .unwrap_or_else(|_| panic!("an emission under explicit selections is not remembered"))
             .with_package_bytes(package.to_vec()),
         );
         let admitted = fsl_package::read_evaluation_emission(

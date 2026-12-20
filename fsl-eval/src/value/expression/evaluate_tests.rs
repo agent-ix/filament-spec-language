@@ -1151,7 +1151,9 @@ mod tests {
             Provenance::member(observation.clone(), object.clone(), "maybe".to_owned()),
         );
         let payload = fixture_copy(maybe.payload().unwrap());
-        machine.note_unwrapped(maybe, &payload);
+        machine
+            .note_unwrapped(maybe, &payload)
+            .unwrap_or_else(|_| panic!("the unwrapped payload provenance is recorded"));
         let trail = machine.trail.as_ref().unwrap();
         let actual = trail
             .provenance(&payload)
