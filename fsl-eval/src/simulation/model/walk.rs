@@ -2096,7 +2096,7 @@ fn expand<'s>(
         let policy: &dyn super::key_budget::KeyPolicy = match key_policy {
             Some(policy) => policy,
             None => {
-                fallback = super::key_budget::KeyScope::new(Default::default(), &walk.ctx());
+                fallback = super::key_budget::KeyScope::new(Default::default(), &**walk.ctx());
                 &fallback
             }
         };
