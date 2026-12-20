@@ -24,7 +24,7 @@ use super::{
 use filament_exact::{Bounds, Stop, StorageBudget};
 
 /// The first checked construct outside a coverage set and its source location.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct OutsideCoverage {
     /// FR-294's typed unsupported cause.
     pub construct: UntranslatableConstruct,
@@ -328,7 +328,7 @@ fn outside_node(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Option<UntranslatableConstruct>, PrepareFailure> {
-    if let Some(form) = form_name(graph, node) {
+    if let Some(form) = form_name(graph, node, bounds, storage)? {
         if !coverage.contains_form(&form) {
             return Ok(Some(UntranslatableConstruct::ExpressionForm(form)));
         }
@@ -352,7 +352,7 @@ fn outside_node(
             return Ok(Some(UntranslatableConstruct::ValueType(Box::new(value_type))));
         }
     }
-    let Some(operation) = operation_of(graph, node) else {
+    let Some(operation) = operation_of(graph, node, bounds, storage)? else {
         return Ok(None);
     };
     if coverage.lists_operation(&operation) {
@@ -372,7 +372,12 @@ fn outside_node(
     }
 }
 
-fn form_name(graph: &CheckedGraph, node: CheckedNode<'_>) -> Option<String> {
+fn form_name(
+    graph: &CheckedGraph,
+    node: CheckedNode<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<String>, Stop> {
     let name = match node.kind() {
         NodeKind::Local(_) => "name",
         NodeKind::Literal(_) => "literal",
@@ -418,12 +423,13 @@ fn form_name(graph: &CheckedGraph, node: CheckedNode<'_>) -> Option<String> {
         }
         NodeKind::Attribute { .. } | NodeKind::Navigate { .. } => "deref",
         NodeKind::Field { .. } => {
-            let record = node.children().first().is_some_and(|operand| {
-                matches!(
-                    coverage_type(graph, operand.value_type()),
+            let record = match node.children().first() {
+                Some(operand) => matches!(
+                    coverage_type(graph, operand.value_type(), bounds, storage)?,
                     CoverageValueType::Record
-                )
-            });
+                ),
+                None => false,
+            };
             if record {
                 "record"
             } else {
@@ -432,9 +438,9 @@ fn form_name(graph: &CheckedGraph, node: CheckedNode<'_>) -> Option<String> {
         }
         NodeKind::Reaches { .. } | NodeKind::ReachesEnd { .. } => "reaches",
         NodeKind::Case { .. } => "case",
-        other => return Some(variant_name(other)),
+        other => return Ok(Some(variant_name(other))),
     };
-    Some(name.to_owned())
+    Ok(Some(name.to_owned()))
 }
 
 /// Name a future checked form conservatively so it cannot pass a coverage
@@ -447,39 +453,52 @@ fn variant_name<C: std::fmt::Debug>(kind: &NodeKind<C>) -> String {
         .to_ascii_lowercase()
 }
 
-fn operation_of(graph: &CheckedGraph, node: CheckedNode<'_>) -> Option<CoverageOperation> {
+fn operation_of(
+    graph: &CheckedGraph,
+    node: CheckedNode<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<CoverageOperation>, Stop> {
+    let coverage_type =
+        |value_type: &ValueType| coverage_type(graph, value_type, bounds, storage);
     if let NodeKind::Query { visit, source, .. } = node.kind() {
         let source = node.at(*source);
-        return Some(CoverageOperation {
+        return Ok(Some(CoverageOperation {
             operator: CoverageOperator::Other(format!("query-{visit:?}").to_ascii_lowercase()),
             operand_types: vec![
                 if matches!(source.kind(), NodeKind::NamedPopulation { .. }) {
                     CoverageValueType::Collection
                 } else {
-                    coverage_type(graph, source.value_type())
+                    coverage_type(source.value_type())?
                 },
             ],
-            result_type: coverage_type(graph, node.value_type()),
-        });
+            result_type: coverage_type(node.value_type())?,
+        }));
     }
     if let NodeKind::Fold { source, .. } = node.kind() {
         let source = node.at(*source);
-        return Some(CoverageOperation {
+        return Ok(Some(CoverageOperation {
             operator: CoverageOperator::Other("fold".to_owned()),
-            operand_types: vec![coverage_type(graph, source.value_type())],
-            result_type: coverage_type(graph, node.value_type()),
-        });
+            operand_types: vec![coverage_type(source.value_type())?],
+            result_type: coverage_type(node.value_type())?,
+        }));
     }
     if matches!(node.kind(), NodeKind::AllInstances { .. }) {
-        return Some(CoverageOperation {
+        return Ok(Some(CoverageOperation {
             operator: CoverageOperator::Other("all-instances".to_owned()),
             operand_types: Vec::new(),
-            result_type: coverage_type(graph, node.value_type()),
-        });
+            result_type: coverage_type(node.value_type())?,
+        }));
     }
     if matches!(node.kind(), NodeKind::NamedPopulation { .. }) {
-        return None;
+        return Ok(None);
     }
+    let record_field = match (node.kind(), node.children_iter().next()) {
+        (NodeKind::Field { .. }, Some(child)) => {
+            coverage_type(child.value_type())? == CoverageValueType::Record
+        }
+        _ => false,
+    };
     let operator = match node.kind() {
         NodeKind::Arithmetic(Arithmetic::Add, ..) => CoverageOperator::Add,
         NodeKind::Arithmetic(Arithmetic::Subtract, ..) => CoverageOperator::Subtract,
@@ -514,11 +533,7 @@ fn operation_of(graph: &CheckedGraph, node: CheckedNode<'_>) -> Option<CoverageO
         }
         NodeKind::RationalNegate(..) | NodeKind::DecimalNegate(..) => CoverageOperator::Negate,
         NodeKind::ConvertDecimal(..) => CoverageOperator::Other("convert-decimal".to_owned()),
-        NodeKind::Field { .. }
-            if node.children_iter().next().is_some_and(|child| {
-                coverage_type(graph, child.value_type()) == CoverageValueType::Record
-            }) =>
-        {
+        NodeKind::Field { .. } if record_field => {
             CoverageOperator::Other("record-field-read".to_owned())
         }
         NodeKind::Contains(..) => CoverageOperator::Other("contains".to_owned()),
@@ -539,7 +554,7 @@ fn operation_of(graph: &CheckedGraph, node: CheckedNode<'_>) -> Option<CoverageO
         NodeKind::ConvertText(..) => CoverageOperator::Other("convert-text".to_owned()),
         // `ConvertScalar` is an internal equality-plan adapter. The parent
         // Equality node publishes and checks the user-visible operation.
-        NodeKind::ConvertScalar(..) => return None,
+        NodeKind::ConvertScalar(..) => return Ok(None),
         NodeKind::Local(_)
         | NodeKind::Literal(_)
         | NodeKind::Let { .. }
@@ -559,18 +574,18 @@ fn operation_of(graph: &CheckedGraph, node: CheckedNode<'_>) -> Option<CoverageO
         | NodeKind::Field { .. }
         | NodeKind::Reaches { .. }
         | NodeKind::ReachesEnd { .. }
-        | NodeKind::Case { .. } => return None,
+        | NodeKind::Case { .. } => return Ok(None),
         other => CoverageOperator::Other(variant_name(other)),
     };
     let operand_types = node
         .children_iter()
-        .map(|child| coverage_type(graph, child.value_type()))
-        .collect();
-    Some(CoverageOperation {
+        .map(|child| coverage_type(child.value_type()))
+        .collect::<Result<_, _>>()?;
+    Ok(Some(CoverageOperation {
         operator,
         operand_types,
-        result_type: coverage_type(graph, node.value_type()),
-    })
+        result_type: coverage_type(node.value_type())?,
+    }))
 }
 
 fn order_operator(operator: &OrderingOperator) -> CoverageOperator {

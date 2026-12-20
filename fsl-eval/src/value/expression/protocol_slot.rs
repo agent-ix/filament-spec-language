@@ -253,7 +253,12 @@ pub(crate) fn clock_reference_occurrences(
     let mut pending = vec![(value, Vec::new())];
     while let Some((value, path)) = pending.pop() {
         match value {
-            Value::ClockReference(reference) => references.push((path, reference.clone())),
+            Value::ClockReference(reference) => references.push((
+                path,
+                reference
+                    .checked_copy(bounds, storage)
+                    .map_err(OccurrenceWalkFailure::Stopped)?,
+            )),
             Value::Option(option) => {
                 if let Some(value) = option.payload() {
                     let mut nested = path;
