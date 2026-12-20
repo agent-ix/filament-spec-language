@@ -690,9 +690,23 @@ fn admitted(reference: &NodeRef) -> Result<NodeKey, EmitRefusal> {
 /// index segment, read through the task's key memo. An id read from a
 /// package resolves against that package's graph instead
 /// ([`crate::wire_id::WireGraph::key`]).
-fn admitted_key(keys: &mut StructuralKeys, id: &CheckedNodeId) -> Result<NodeKey, EmitRefusal> {
-    keys.key(id)
-        .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)
+fn admitted_key(
+    keys: &mut StructuralKeys,
+    id: &CheckedNodeId,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<NodeKey, EmitRefusal> {
+    keys.key(id, bounds, storage)
+        .map_err(|error| wire_id_refusal(error, fsl_package_base::EmitRefusal::SourceMapInvariant))
+}
+
+/// A key conversion's refusal: a stop stays the caller's stop, and any other
+/// failure is `otherwise`.
+fn wire_id_refusal(error: crate::wire_id::WireIdError, otherwise: EmitRefusal) -> EmitRefusal {
+    match error {
+        crate::wire_id::WireIdError::Stopped(stop) => stop.into(),
+        _ => otherwise,
+    }
 }
 
 /// The Contract IR occurrence `origin` names, as [`emit`] writes it
@@ -1075,6 +1089,8 @@ impl<'g> Candidate<'g> {
             Option<usize>,
             &NodeKey,
         ) -> Option<filament_semantic_value::checking::CheckMode>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<CheckedSemanticNodeV2, EmitRefusal> {
         let node = self.node;
         let dependencies = match node.nominal_payload() {
@@ -1101,8 +1117,11 @@ impl<'g> Candidate<'g> {
             recursion_group: node
                 .recursion()
                 .map(|group| {
-                    let value = fsl_foundation::node_wire::node_key_to_json(group.anchor())
-                        .map_err(encoding)?;
+                    let value = fsl_foundation::node_wire::node_key_to_json(
+                        group.anchor(),
+                        bounds,
+                        storage,
+                    )?;
                     let label = serde_json::to_string(&value);
                     fsl_foundation::node_wire::discard_node_json(value);
                     Ok::<std::sync::Arc<str>, EmitRefusal>(label.map_err(encoding)?.into())
@@ -1117,7 +1136,7 @@ impl<'g> Candidate<'g> {
             owner: node.owner().map(wire_owner),
             owner_model: node.owner_model().map(|key| node_id(ids, key)),
             check_mode: self.function_check_mode(function_modes)?,
-            body: checked_body(ids, node, self.tag, selected_models)?,
+            body: checked_body(ids, node, self.tag, selected_models, bounds, storage)?,
         })
     }
 }
@@ -1129,6 +1148,8 @@ fn checked_body(
     node: &SemanticNode,
     tag: CheckedNodeTag,
     selected_models: &BTreeSet<&str>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<CheckedTerm, EmitRefusal> {
     // A model-owned nominal node's values are read from the selected
     // document: its body is the empty aggregate (FR-322 "Model-owned
@@ -1137,10 +1158,10 @@ fn checked_body(
         node.nominal_payload(),
         matches!(node.owner(), Some(Owner::Model(_))),
     ) {
-        return nominal_term(ids, &node.key(), nominal, selected_models);
+        return nominal_term(ids, &node.key(), nominal, selected_models, bounds, storage);
     }
     let BodyTerm::Aggregate(aggregate) = node.body() else {
-        return checked_term(ids, node.body());
+        return checked_term(ids, node.body(), bounds, storage);
     };
     if CheckedNodeKind::decode(tag, node.semantic_form())
         == Some(CheckedNodeKind::State(StateForm::OperationAnchor))
@@ -1165,22 +1186,26 @@ fn checked_body(
         return Ok(CheckedTerm::OperationAnchorBody(Box::new(
             CheckedOperationAnchorBody {
                 members: [
-                    member_term(ids, context)?,
-                    member_term(ids, operation)?,
-                    member_term(ids, frame)?,
+                    member_term(ids, context, bounds, storage)?,
+                    member_term(ids, operation, bounds, storage)?,
+                    member_term(ids, frame, bounds, storage)?,
                 ],
                 execution_point: Some(point.point().clone()),
             },
         )));
     }
-    checked_term(ids, node.body())
+    checked_term(ids, node.body(), bounds, storage)
 }
 
-fn checked_rational(value: &filament_exact::Rational) -> CheckedRational {
-    CheckedRational {
-        numerator: value.numerator().to_string().into(),
-        denominator: value.denominator().to_string().into(),
-    }
+fn checked_rational(
+    value: &filament_exact::Rational,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<CheckedRational, Stop> {
+    Ok(CheckedRational {
+        numerator: value.numerator().to_decimal_text(bounds, storage)?.as_str().into(),
+        denominator: value.denominator().to_decimal_text(bounds, storage)?.as_str().into(),
+    })
 }
 
 /// Convert admitted nominal facts without reading an identity back out of a
@@ -1190,6 +1215,8 @@ fn nominal_term(
     node: &NodeKey,
     payload: &NominalPayload,
     selected_models: &BTreeSet<&str>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<CheckedTerm, EmitRefusal> {
     let body = match payload {
         NominalPayload::Enum(enumeration) => NominalBody::try_enum(
@@ -1204,18 +1231,20 @@ fn nominal_term(
             let terms: Vec<DimensionTerm> = dimension
                 .terms()
                 .iter()
-                .map(|(base, exponent)| DimensionTerm {
-                    dimension_node_id: node_id(ids, base),
-                    exponent: exponent.to_string().into(),
+                .map(|(base, exponent)| {
+                    Ok(DimensionTerm {
+                        dimension_node_id: node_id(ids, base),
+                        exponent: exponent.to_decimal_text(bounds, storage)?.as_str().into(),
+                    })
                 })
-                .collect();
+                .collect::<Result<_, Stop>>()?;
             NominalBody::try_dimension(dimension.is_base(), terms)
         }
         NominalPayload::Unit(unit) => NominalBody::try_unit(
             node_id(ids, unit.dimension()),
             unit.target().map(|key| node_id(ids, key)),
-            checked_rational(unit.factor()),
-            checked_rational(unit.offset()),
+            checked_rational(unit.factor(), bounds, storage)?,
+            checked_rational(unit.offset(), bounds, storage)?,
         ),
         NominalPayload::DimensionEquivalence(equivalence) => {
             // Foreign package operands are legal only when their package was
@@ -1246,7 +1275,7 @@ fn nominal_term(
             });
             NominalBody::try_dimension_equivalence(
                 [first?, second?],
-                checked_rational(equivalence.scale()),
+                checked_rational(equivalence.scale(), bounds, storage)?,
             )
         }
     };
@@ -1254,14 +1283,19 @@ fn nominal_term(
 }
 
 #[implements("FR-383-AC-70")]
-fn checked_term(ids: &StructuralIds, term: &BodyTerm) -> Result<CheckedTerm, EmitRefusal> {
+fn checked_term(
+    ids: &StructuralIds,
+    term: &BodyTerm,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<CheckedTerm, EmitRefusal> {
     match term {
-        BodyTerm::Leaf(leaf) => leaf_term(ids, leaf),
+        BodyTerm::Leaf(leaf) => leaf_term(ids, leaf, bounds, storage),
         BodyTerm::Aggregate(aggregate) => Ok(CheckedTerm::Aggregate {
             members: aggregate
                 .members
                 .iter()
-                .map(|value| member_term(ids, value))
+                .map(|value| member_term(ids, value, bounds, storage))
                 .collect::<Result<_, _>>()?,
             temporal_profile: aggregate.temporal_profile.map(profile_definition),
         }),
@@ -1269,7 +1303,7 @@ fn checked_term(ids: &StructuralIds, term: &BodyTerm) -> Result<CheckedTerm, Emi
             let mut arguments = application
                 .arguments
                 .iter()
-                .map(|value| member_term(ids, value))
+                .map(|value| member_term(ids, value, bounds, storage))
                 .collect::<Result<Vec<_>, _>>()?;
             if application.operator == Operator::ProtocolControl {
                 if let Some(Member::ProfileOperator { operator }) = application.operation.member() {
@@ -1517,9 +1551,16 @@ fn extension_term(
 }
 
 #[implements("FR-093-AC-19")]
-fn leaf_term(ids: &StructuralIds, leaf: &LeafTerm) -> Result<CheckedTerm, EmitRefusal> {
+fn leaf_term(
+    ids: &StructuralIds,
+    leaf: &LeafTerm,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<CheckedTerm, EmitRefusal> {
     Ok(match leaf {
-        LeafTerm::Literal { ty, value } => literal_value(admitted_id(ids, ty)?, value)?,
+        LeafTerm::Literal { ty, value } => {
+            literal_value(admitted_id(ids, ty)?, value, bounds, storage)?
+        }
         LeafTerm::Reference { target } => CheckedTerm::Reference {
             target: admitted_id(ids, target)?,
         },
@@ -1535,17 +1576,22 @@ fn leaf_term(ids: &StructuralIds, leaf: &LeafTerm) -> Result<CheckedTerm, EmitRe
     })
 }
 
-fn group_term(ids: &StructuralIds, group: &GroupTerm) -> Result<CheckedTerm, EmitRefusal> {
+fn group_term(
+    ids: &StructuralIds,
+    group: &GroupTerm,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<CheckedTerm, EmitRefusal> {
     Ok(CheckedTerm::Aggregate {
         members: group
             .members
             .iter()
             .map(|member| match member {
-                GroupMember::Leaf(leaf) => leaf_term(ids, leaf),
+                GroupMember::Leaf(leaf) => leaf_term(ids, leaf, bounds, storage),
                 GroupMember::Binding(binding) => Ok(CheckedTerm::Binding {
                     name: binding.name.as_str().into(),
                     binder: None,
-                    value: Box::new(leaf_term(ids, &binding.value)?),
+                    value: Box::new(leaf_term(ids, &binding.value, bounds, storage)?),
                 }),
             })
             .collect::<Result<_, _>>()?,
@@ -1553,14 +1599,19 @@ fn group_term(ids: &StructuralIds, group: &GroupTerm) -> Result<CheckedTerm, Emi
     })
 }
 
-fn tuple_term(ids: &StructuralIds, tuple: &TupleTerm) -> Result<CheckedTerm, EmitRefusal> {
+fn tuple_term(
+    ids: &StructuralIds,
+    tuple: &TupleTerm,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<CheckedTerm, EmitRefusal> {
     Ok(CheckedTerm::Aggregate {
         members: tuple
             .members
             .iter()
             .map(|member| match member {
-                TupleMember::Leaf(leaf) => leaf_term(ids, leaf),
-                TupleMember::Group(group) => group_term(ids, group),
+                TupleMember::Leaf(leaf) => leaf_term(ids, leaf, bounds, storage),
+                TupleMember::Group(group) => group_term(ids, group, bounds, storage),
             })
             .collect::<Result<_, _>>()?,
         temporal_profile: None,
@@ -1572,6 +1623,8 @@ fn tuple_term(ids: &StructuralIds, tuple: &TupleTerm) -> Result<CheckedTerm, Emi
 /// the walk.
 struct MemberFold<'i, 't> {
     ids: &'i StructuralIds,
+    bounds: &'i Bounds,
+    storage: &'i StorageBudget,
     members: PhantomData<&'t MemberTerm>,
 }
 
@@ -1588,15 +1641,15 @@ impl<'t> fsl_foundation::walk::Fold for MemberFold<'_, 't> {
         kids: &mut fsl_foundation::walk::Kids<'_, '_, &'t MemberTerm>,
     ) -> Result<fsl_foundation::walk::Entered<Self::Frame, CheckedTerm>, EmitRefusal> {
         use fsl_foundation::walk::Entered;
-        let ids = self.ids;
+        let (ids, bounds, storage) = (self.ids, self.bounds, self.storage);
         Ok(match member {
-            MemberTerm::Leaf(leaf) => Entered::Done(leaf_term(ids, leaf)?),
-            MemberTerm::Group(group) => Entered::Done(group_term(ids, group)?),
+            MemberTerm::Leaf(leaf) => Entered::Done(leaf_term(ids, leaf, bounds, storage)?),
+            MemberTerm::Group(group) => Entered::Done(group_term(ids, group, bounds, storage)?),
             MemberTerm::Binding(binding) => {
                 let value = match &binding.value {
-                    BindingValue::Leaf(leaf) => leaf_term(ids, leaf)?,
-                    BindingValue::Group(group) => group_term(ids, group)?,
-                    BindingValue::Tuple(tuple) => tuple_term(ids, tuple)?,
+                    BindingValue::Leaf(leaf) => leaf_term(ids, leaf, bounds, storage)?,
+                    BindingValue::Group(group) => group_term(ids, group, bounds, storage)?,
+                    BindingValue::Tuple(tuple) => tuple_term(ids, tuple, bounds, storage)?,
                     BindingValue::Aggregate(aggregate) => {
                         kids.extend(aggregate.members.iter());
                         return Ok(Entered::Open(binding));
@@ -1645,10 +1698,17 @@ fn checked_binding(
     })
 }
 
-fn member_term(ids: &StructuralIds, member: &MemberTerm) -> Result<CheckedTerm, EmitRefusal> {
+fn member_term(
+    ids: &StructuralIds,
+    member: &MemberTerm,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<CheckedTerm, EmitRefusal> {
     fsl_foundation::walk::fold(
         &mut MemberFold {
             ids,
+            bounds,
+            storage,
             members: PhantomData,
         },
         member,
@@ -1656,20 +1716,36 @@ fn member_term(ids: &StructuralIds, member: &MemberTerm) -> Result<CheckedTerm, 
 }
 
 #[implements("FR-093-AC-19")]
-fn literal_value(type_id: CheckedNodeId, value: &LiteralValue) -> Result<CheckedTerm, EmitRefusal> {
+fn literal_value(
+    type_id: CheckedNodeId,
+    value: &LiteralValue,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<CheckedTerm, EmitRefusal> {
     use serde_json::json;
-    fn rational(value: &filament_exact::Rational) -> String {
+    fn rational(
+        value: &filament_exact::Rational,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<String, Stop> {
+        let numerator = value.numerator().to_decimal_text(bounds, storage)?;
         if value.is_integer() {
-            value.numerator().to_string()
-        } else {
-            format!("{}/{}", value.numerator(), value.denominator())
+            return Ok(numerator.as_str().into());
         }
+        let denominator = value.denominator().to_decimal_text(bounds, storage)?;
+        Ok(format!("{numerator}/{denominator}"))
     }
     let (value_kind, value) = match value {
         LiteralValue::Boolean(value) => (LiteralKind::Boolean, json!(value)),
-        LiteralValue::Integer(value) => (LiteralKind::Integer, json!(value.to_string())),
+        LiteralValue::Integer(value) => (
+            LiteralKind::Integer,
+            json!(value.to_decimal_text(bounds, storage)?.as_str()),
+        ),
         LiteralValue::Count(value) => (LiteralKind::Integer, json!(value)),
-        LiteralValue::Rational(value) => (LiteralKind::Rational, json!(rational(value))),
+        LiteralValue::Rational(value) => (
+            LiteralKind::Rational,
+            json!(rational(value, bounds, storage)?),
+        ),
         LiteralValue::Decimal(value) => (LiteralKind::Decimal, json!(value)),
         LiteralValue::Float32Bits(value) => {
             (LiteralKind::Float32Bits, json!(format!("{value:08x}")))
@@ -1677,8 +1753,14 @@ fn literal_value(type_id: CheckedNodeId, value: &LiteralValue) -> Result<Checked
         LiteralValue::Float64Bits(value) => {
             (LiteralKind::Float64Bits, json!(format!("{value:016x}")))
         }
-        LiteralValue::Quantity(value) => (LiteralKind::Quantity, json!(rational(value))),
-        LiteralValue::ClockBound(value) => (LiteralKind::Quantity, json!(quantity_spelling(value))),
+        LiteralValue::Quantity(value) => (
+            LiteralKind::Quantity,
+            json!(rational(value, bounds, storage)?),
+        ),
+        LiteralValue::ClockBound(value) => (
+            LiteralKind::Quantity,
+            json!(quantity_spelling(value, bounds, storage)?),
+        ),
         LiteralValue::Text(value) => (LiteralKind::Text, json!(value)),
         LiteralValue::String(value) => (LiteralKind::String, json!(value)),
         LiteralValue::Reference(value) => (LiteralKind::Reference, json!(value)),
@@ -5931,7 +6013,9 @@ fn append_schedulability_claims(
         });
         let body = nominal
             .nominal_payload()
-            .map(|payload| nominal_term(ids, &nominal.key, payload, &BTreeSet::new()))
+            .map(|payload| {
+                nominal_term(ids, &nominal.key, payload, &BTreeSet::new(), bounds, storage)
+            })
             .transpose()?
             .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         let node = CheckedSemanticNodeV2 {
@@ -6470,7 +6554,7 @@ fn push_scalar_type_indexed(
     form: &str,
     region: &CheckedSourceRegion,
 ) -> Result<(), EmitRefusal> {
-    if !existing_node_ids.insert(admitted_key(keys, id)?) {
+    if !existing_node_ids.insert(admitted_key(keys, id, bounds, storage)?) {
         return Ok(());
     }
     push_scalar_type_unchecked(nodes, source_map, id, form, region);
@@ -6895,7 +6979,7 @@ fn settle_clock_predicates(
         for part in &parts {
             let members = part
                 .iter()
-                .map(|reference| admitted_key(&mut keys, reference))
+                .map(|reference| admitted_key(&mut keys, reference, bounds, storage))
                 .collect::<Result<Vec<_>, _>>()?;
             keyed.push(members);
         }
@@ -7174,7 +7258,7 @@ fn scoped_guard_operands(
         let CheckedTerm::Reference { target } = term else {
             return Err(BAD);
         };
-        Ok(PathSegment::Node(admitted_key(keys, target)?))
+        Ok(PathSegment::Node(admitted_key(keys, target, bounds, storage)?))
     }
     #[implements("FSpec-FR-322-AC-570")]
     fn text(term: &CheckedTerm) -> Result<&str, EmitRefusal> {
@@ -7322,10 +7406,13 @@ fn timed_body_operands(
                 pending.push(value);
             }
             CheckedTerm::Reference { target } => {
-                fsl_semantics::check::push_timed_reference(operands, &admitted_key(keys, target)?);
+                fsl_semantics::check::push_timed_reference(
+                    operands,
+                    &admitted_key(keys, target, bounds, storage)?,
+                );
             }
             CheckedTerm::Literal { type_id, value, .. } => {
-                let type_node = admitted_key(keys, type_id)?;
+                let type_node = admitted_key(keys, type_id, bounds, storage)?;
                 let text = value
                     .as_str()
                     .map(str::to_owned)
@@ -8507,15 +8594,19 @@ fn emit_package_nodes_with(
                 |candidate| match denied().or_else(|| fault(&candidate.id)) {
                     Some(refusal) => Err(refusal),
                     None => {
-                        candidate.wire_node(ids, &selected_dimension_packages, &|index, key| {
-                            match index {
+                        candidate.wire_node(
+                            ids,
+                            &selected_dimension_packages,
+                            &|index, key| match index {
                                 Some(index) => graph.function_check_mode(index),
                                 None => reward_function_check_mode(
                                     graph.checked().probabilistic_model(),
                                     key,
                                 ),
-                            }
-                        })
+                            },
+                            bounds,
+                            storage,
+                        )
                     }
                 },
             )
@@ -9703,7 +9794,7 @@ fn write_time_source(
     })? {
         // The first timed pass already wrote and checked the declared roots.
         // A clock place is S3's node, emitted with the graph.
-        let key = admitted_key(keys, &node.node_id)?;
+        let key = admitted_key(keys, &node.node_id, bounds, storage)?;
         if existing_node_ids.contains(&key) {
             continue;
         }
@@ -11408,7 +11499,7 @@ fn write_time_nominal(
         match (nominal.form, nominal.nominal_payload()) {
             (TimeNominalForm::Dimension, Some(payload @ NominalPayload::Dimension(_)))
             | (TimeNominalForm::Unit, Some(payload @ NominalPayload::Unit(_))) => {
-                nominal_term(ids, &nominal.key, payload, &BTreeSet::new())?
+                nominal_term(ids, &nominal.key, payload, &BTreeSet::new(), bounds, storage)?
             }
             _ => {
                 return Err(fsl_package_base::EmitRefusal::TimedModelWriterInvariant(
