@@ -209,10 +209,7 @@ fn visit_preimage<E>(
         for input in &fact.inputs {
             visit_declaration(input, visit)?;
         }
-        match fact.parent_chain() {
-            Some(chain) => visit_chain(chain, visit)?,
-            None => visit(LiteralKind::Text, "none")?,
-        }
+        visit_optional_effective_id(fact.parent.as_ref(), visit)?;
     }
     Ok(())
 }
