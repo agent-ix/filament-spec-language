@@ -21,7 +21,7 @@ use filament_contract_model::{
     CheckedNodeId, CheckedOccurrence, CheckedOccurrenceRole, CheckedSemanticNodeV2,
     CheckedSourceMapEntry,
 };
-use filament_exact::NodeKey;
+use filament_exact::{Bounds, NodeKey, Stop, StorageBudget};
 use filament_semantic_value::location::ExpressionOwner;
 use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
@@ -111,13 +111,17 @@ impl Renumbering {
         producers: &mut Vec<crate::emit::EqualityProducerEmissionRow>,
         facts: &mut Vec<crate::emit::EqualityFactWitnessRow>,
         source_map: &[CheckedSourceMapEntry],
-    ) {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<(), Stop> {
         relabel_equality_rows(
             producers,
             facts,
             &self.by_id(ids),
             &self.synthetics(ids),
             source_map,
+            bounds,
+            storage,
         );
     }
 
@@ -145,10 +149,14 @@ impl Renumbering {
 /// The first and later uses of a node, to find the nodes the numbering can
 /// change: a node used from one place keeps the checker's numbering, since its
 /// uses are met in the order the walk visits them.
-fn multiply_used(graph: &SourceCheckedGraph) -> HashSet<NodeKey> {
+fn multiply_used(
+    graph: &SourceCheckedGraph,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<HashSet<NodeKey>, Stop> {
     let mut first = HashMap::<NodeKey, Use>::new();
     let mut multiple = HashSet::new();
-    for (key, origin, location) in graph.occurrences() {
+    for (key, origin, location) in graph.occurrences(bounds, storage)? {
         if !occurrence_has_role(
             &origin,
             filament_contract_model::CheckedOccurrenceRole::Expression,
@@ -167,7 +175,7 @@ fn multiply_used(graph: &SourceCheckedGraph) -> HashSet<NodeKey> {
             }
         }
     }
-    multiple
+    Ok(multiple)
 }
 
 fn use_of(owner: &ExpressionOwner) -> Use {
@@ -187,12 +195,13 @@ pub(in crate::emit) fn renumber(
     nodes: &mut [CheckedSemanticNodeV2],
     source_map: &mut Vec<CheckedSourceMapEntry>,
     omitted: &Omitted,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Renumbering, EmitRefusal> {
     // Static multi-use is not the only source of extra reads: a package-root
     // walk may enter a nested function body transitively. Walk every expression
     // node so those uses can be identified as well.
-    let mut needed = multiply_used(graph);
-    let invariant = |_| fsl_package_base::EmitRefusal::SourceMapInvariant;
+    let mut needed = multiply_used(graph, bounds, storage)?;
     let mut function_index = HashMap::<NodeKey, usize>::new();
     let mut omitted_functions = HashSet::<usize>::new();
     let mut at = 0;
@@ -207,7 +216,9 @@ pub(in crate::emit) fn renumber(
     let mut node_keys = Vec::with_capacity(nodes.len());
     let mut keep = Vec::with_capacity(nodes.len());
     for node in nodes.iter() {
-        let key = keys.key(&node.node_id).map_err(invariant)?;
+        let key = keys.key(&node.node_id, bounds, storage).map_err(|error| {
+            crate::emit::wire_id_refusal(error, fsl_package_base::EmitRefusal::SourceMapInvariant)
+        })?;
         keep.push(
             node.occurrences
                 .iter()
@@ -246,7 +257,7 @@ pub(in crate::emit) fn renumber(
     // its position and its checker ordinal.
     let mut paths = Paths::default();
     let mut located = HashMap::<&NodeKey, HashMap<Use, Vec<(usize, u64)>>>::new();
-    for (key, origin, location) in graph.occurrences() {
+    for (key, origin, location) in graph.occurrences(bounds, storage)? {
         if !occurrence_has_role(
             &origin,
             filament_contract_model::CheckedOccurrenceRole::Expression,
