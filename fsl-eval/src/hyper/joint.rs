@@ -169,13 +169,23 @@ impl<'r, 's, 'b> Joint<'r, 's, 'b> {
             .iter()
             .zip(components)
             .map(|(system, state)| {
-                system
-                    .state_key(
-                        state,
-                        filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    )
+                let keyed = system.state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &self.ctx(),
+                );
+                keyed
                     .map(|(bytes, _)| crate::simulation::StateKey::from_canonical_bytes(bytes))
-                    .map_err(|refusal| self.record(HyperProductHalt::Encoding(refusal)))
+                    .map_err(|error| {
+                        self.record(match error {
+                            crate::simulation::StateKeyError::Encoding(refusal) => {
+                                HyperProductHalt::Encoding(refusal)
+                            }
+                            crate::simulation::StateKeyError::Stopped(stop) => {
+                                HyperProductHalt::from(stop)
+                            }
+                        })
+                    })
             })
             .collect()
     }

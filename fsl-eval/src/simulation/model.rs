@@ -1268,6 +1268,7 @@ fn trace_view<'s, 'a>(
     trace: &Trace<ModelTransition, ModelFinding>,
     context: &TraceInitial,
     omitted: Option<NodeKey>,
+    ctx: &EvalContext<'_>,
 ) -> Result<ModelRunView<'s, 'a>, ModelShrinkError> {
     let mut view = ModelRunView::new(system, omitted);
     if let Some(root) = &context.root {
@@ -1276,8 +1277,8 @@ fn trace_view<'s, 'a>(
             .as_ref()
             .map(|p| (p.sampler.clone(), p.seed, p.trace));
         let (_, key) = system
-            .state_key(root, identity_limits())
-            .map_err(|e| ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(e)))?;
+            .state_key(root, identity_limits(), ctx)
+            .map_err(|e| ModelShrinkError::NotSimulated(e.into()))?;
         let prescribed = match &context.draw {
             Some((_, seed, trace_index)) if system.initial_domain => initial_domain::draw(
                 system,
@@ -1291,9 +1292,9 @@ fn trace_view<'s, 'a>(
             .map_err(|stop| {
                 ModelShrinkError::NotSimulated(NotSimulated::native_construction(stop))
             })?
-            .map(|state| system.state_key(&state, identity_limits()))
+            .map(|state| system.state_key(&state, identity_limits(), ctx))
             .transpose()
-            .map_err(|e| ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(e)))?
+            .map_err(|e| ModelShrinkError::NotSimulated(e.into()))?
             .is_some_and(|(_, prescribed)| prescribed == key),
             Some(_) => false,
             None => true,
@@ -3512,8 +3513,9 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     ///
-    /// [`fsl_foundation::diagnostic::EncodingRefusal`] when the key has no RFC 8785
-    /// encoding under the supplied bound.
+    /// [`crate::simulation::StateKeyError`] when the key has no RFC 8785
+    /// encoding under the supplied bound, or the kernel stops its encoding
+    /// under `ctx`.
     #[implements("FR-262-AC-2")]
     #[implements("FR-259-AC-3")]
     #[implements("FR-101-AC-2")]
@@ -3522,9 +3524,9 @@ impl<'a> ModelSystem<'a> {
         &self,
         state: &ModelSimState,
         identity: IdentityLimits,
-    ) -> Result<(Vec<u8>, crate::simulation::StateKey), fsl_foundation::diagnostic::EncodingRefusal>
-    {
-        let key = self.canonical_state_key_ref_with_identity(state, identity)?;
+        ctx: &EvalContext<'_>,
+    ) -> Result<(Vec<u8>, crate::simulation::StateKey), crate::simulation::StateKeyError> {
+        let key = self.canonical_state_key_ref_with_identity(state, identity, ctx)?;
         Ok((key.as_bytes().to_vec(), key.clone()))
     }
 
@@ -3598,60 +3600,34 @@ impl<'a> ModelSystem<'a> {
         &self,
         packed: &PackedModelState,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<crate::simulation::StateKey>, Stop> {
+    ) -> Result<Option<crate::simulation::StateKey>, crate::simulation::StateKeyError> {
         let Some(layout) = self.packed_layout(ctx)? else {
             return Ok(None);
         };
-        Ok(layout
-            .unpack(packed)
-            .and_then(|state| self.encode_state_key(&state, identity_limits()).ok()))
+        let Some(state) = layout.unpack(packed) else {
+            return Ok(None);
+        };
+        self.encode_state_key(&state, identity_limits(), ctx)
+            .map(Some)
     }
 
+    /// The canonical key of a raw model state, its projection bounded by
+    /// `ctx` and its bytes by `identity`.
     #[implements("FR-101-AC-2")]
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn encode_state_key(
         &self,
         state: &fsl_semantics::model::state::ModelState,
         identity: IdentityLimits,
-    ) -> Result<crate::simulation::StateKey, fsl_foundation::diagnostic::EncodingRefusal> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<crate::simulation::StateKey, crate::simulation::StateKeyError> {
         #[cfg(feature = "test-support")]
         self.canonical_encodes
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         #[cfg(feature = "engine-probe")]
         self.record_work(probe::ModelWorkEvent::RawStateEncode, 1);
-        let encoded =
-            encode::bounded::unmetered_model_bytes(&self.model, state, self.typing(), identity);
-        let bytes = encoded.map_err(|error| match error {
-            ModelKeyError::Encoding(refusal) => refusal,
-            ModelKeyError::Unsupported(reason) => {
-                fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(reason.to_owned())
-            }
-            ModelKeyError::SizeOverflow => fsl_foundation::diagnostic::EncodingRefusal::Limit(
-                fsl_foundation::diagnostic::LimitExceeded::new(
-                    fsl_foundation::setting::Setting::IdentityInputBytes,
-                    identity.input_bytes,
-                    u128::MAX,
-                ),
-            ),
-            ModelKeyError::Origins(_)
-            | ModelKeyError::Transition(_)
-            | ModelKeyError::TransitionIdentity(_) => {
-                unreachable!("raw state encoding does not construct origins or model transitions")
-            }
-            ModelKeyError::Stopped(Stop::Physical(PhysicalStop::Allocation { requested_bytes })) => {
-                fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                    requested: requested_bytes,
-                }
-            }
-            ModelKeyError::Stopped(Stop::Physical(PhysicalStop::Capacity { .. })) => {
-                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: usize::MAX }
-            }
-            ModelKeyError::Stopped(_) | ModelKeyError::Fault(_) => {
-                unreachable!(
-                    "an unmetered state key has no caller limit, storage bound or cancellation"
-                )
-            }
-        })?;
+        let bytes = encode::bounded::model_bytes(&self.model, state, self.typing(), identity, ctx)
+            .map_err(|error| encode::state_key_error(error, identity))?;
         Ok(crate::simulation::StateKey::from_canonical_bytes(bytes))
     }
 
@@ -4030,32 +4006,38 @@ impl<'a> ModelSystem<'a> {
     pub(crate) fn canonical_state_key(
         &self,
         state: &ModelSimState,
-    ) -> Result<crate::simulation::StateKey, fsl_foundation::diagnostic::EncodingRefusal> {
-        self.canonical_state_key_ref(state).cloned()
+        ctx: &EvalContext<'_>,
+    ) -> Result<crate::simulation::StateKey, crate::simulation::StateKeyError> {
+        self.canonical_state_key_ref(state, ctx).cloned()
     }
 
     #[implements("FR-101-AC-2")]
     pub(crate) fn canonical_state_key_ref<'s>(
         &self,
         state: &'s ModelSimState,
-    ) -> Result<&'s crate::simulation::StateKey, fsl_foundation::diagnostic::EncodingRefusal> {
-        self.canonical_state_key_ref_with_identity(state, self.identity_limits())
+        ctx: &EvalContext<'_>,
+    ) -> Result<&'s crate::simulation::StateKey, crate::simulation::StateKeyError> {
+        self.canonical_state_key_ref_with_identity(state, self.identity_limits(), ctx)
     }
 
     /// Borrow the state's one complete canonical key under this caller allowance.
     /// Failed cold encodes never publish a memo, and warm reads recheck the bound.
+    /// A kernel stop of the encoding under `ctx` is returned as it arose.
     #[implements("FR-259-AC-6", "FR-259-AC-7", "FR-101-AC-2")]
     pub(crate) fn canonical_state_key_ref_with_identity<'s>(
         &self,
         state: &'s ModelSimState,
         identity: IdentityLimits,
-    ) -> Result<&'s crate::simulation::StateKey, fsl_foundation::diagnostic::EncodingRefusal> {
-        let key = state.memoized_key(|state| self.encode_state_key(state, identity))?;
+        ctx: &EvalContext<'_>,
+    ) -> Result<&'s crate::simulation::StateKey, crate::simulation::StateKeyError> {
+        let key = state.memoized_key(|state| self.encode_state_key(state, identity, ctx))?;
         let actual = u128::try_from(key.as_bytes().len()).unwrap_or(u128::MAX);
         if actual > u128::from(identity.input_bytes) {
             // Re-admit through the writer so a warm refusal reports the same
             // first denied write as a cold encode under this allowance.
-            return self.encode_state_key(state.state(), identity).map(|_| key);
+            return self
+                .encode_state_key(state.state(), identity, ctx)
+                .map(|_| key);
         }
         Ok(key)
     }
@@ -4198,44 +4180,59 @@ impl<'a> ModelSystem<'a> {
     }
 
     /// Publish an optional source key only after the owning retention ledger
-    /// admits its new shared storage. Encoding/refusal never escapes the memo.
+    /// admits its new shared storage. An encoding refusal or a declined
+    /// retention leaves the memo empty (`None`); a kernel stop of the encoding
+    /// under `ctx` is returned.
     #[implements("FR-277-AC-1")]
     #[implements("FR-226-AC-13")]
     fn optional_source_key<'s>(
         &self,
         state: &'s ModelSimState,
-    ) -> Option<(&'s crate::simulation::StateKey, u64)> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<(&'s crate::simulation::StateKey, u64)>, Stop> {
+        enum Declined {
+            Refused,
+            Stopped(Stop),
+        }
         if self.diagnostic_budget.is_some() {
-            return None;
+            return Ok(None);
         }
         let admitted = std::cell::Cell::new(0_u64);
-        let key = state
-            .memoized_key(|state| {
-                let overhead = u64::try_from(
-                    size_of::<crate::simulation::StateKey>()
-                        + 4 * size_of::<usize>()
-                        // Arc<[u8]>'s allocation layout pads its tail to the
-                        // atomic reference counts' alignment.
-                        + std::mem::align_of::<std::sync::atomic::AtomicUsize>()
-                        - 1,
-                )
-                .map_err(|_| ())?;
-                let room = self.model_result_room().checked_sub(overhead).ok_or(())?;
-                let key = self
-                    .encode_state_key(state, identity_limits().with_input_bytes(room))
-                    .map_err(|_| ())?;
-                let units = u64::try_from(key.as_bytes().len())
-                    .map_err(|_| ())?
-                    .checked_add(overhead)
-                    .ok_or(())?;
-                if !self.try_retain_model_result(units) {
-                    return Err(());
-                }
-                admitted.set(units);
-                Ok(key)
-            })
-            .ok()?;
-        Some((key, admitted.get()))
+        let key = state.memoized_key(|state| {
+            let overhead = u64::try_from(
+                size_of::<crate::simulation::StateKey>()
+                    + 4 * size_of::<usize>()
+                    // Arc<[u8]>'s allocation layout pads its tail to the
+                    // atomic reference counts' alignment.
+                    + std::mem::align_of::<std::sync::atomic::AtomicUsize>()
+                    - 1,
+            )
+            .map_err(|_| Declined::Refused)?;
+            let room = self
+                .model_result_room()
+                .checked_sub(overhead)
+                .ok_or(Declined::Refused)?;
+            let key = self
+                .encode_state_key(state, identity_limits().with_input_bytes(room), ctx)
+                .map_err(|error| match error {
+                    crate::simulation::StateKeyError::Stopped(stop) => Declined::Stopped(stop),
+                    crate::simulation::StateKeyError::Encoding(_) => Declined::Refused,
+                })?;
+            let units = u64::try_from(key.as_bytes().len())
+                .map_err(|_| Declined::Refused)?
+                .checked_add(overhead)
+                .ok_or(Declined::Refused)?;
+            if !self.try_retain_model_result(units) {
+                return Err(Declined::Refused);
+            }
+            admitted.set(units);
+            Ok(key)
+        });
+        match key {
+            Ok(key) => Ok(Some((key, admitted.get()))),
+            Err(Declined::Refused) => Ok(None),
+            Err(Declined::Stopped(stop)) => Err(stop),
+        }
     }
 
     /// Expand an HP-1 subject with every satisfying operation result retained.
@@ -6103,6 +6100,16 @@ impl From<ModelKeyExpansionError> for NotSimulated {
     }
 }
 
+/// A state key error of a state this system built, as the explorer's stop:
+/// a kernel stop stays the stop; a state of this system with no canonical
+/// key is a broken invariant.
+pub(crate) fn state_key_stop(error: crate::simulation::StateKeyError) -> ExpansionStop {
+    match error {
+        crate::simulation::StateKeyError::Stopped(stop) => stop.into(),
+        crate::simulation::StateKeyError::Encoding(_) => walk::stop(BROKEN),
+    }
+}
+
 /// A restore failure as the explorer's stop: a kernel stop stays the stop;
 /// a payload this system packed that does not restore is a broken invariant.
 fn restore_stop(error: ModelRestoreError) -> ExpansionStop {
@@ -6301,9 +6308,12 @@ impl TransitionSystem for ModelSystem<'_> {
                 return Ok(Some(crate::simulation::PackedPayload::new(snapshot)));
             }
         }
-        // A state with no canonical key keeps its ordinary representation.
-        let Ok((key, _)) = self.state_key(state, identity_limits()) else {
-            return Ok(None);
+        // A state with no canonical key keeps its ordinary representation;
+        // a stop of its encoding ends the packing.
+        let key = match self.state_key(state, identity_limits(), ctx) {
+            Ok((key, _)) => key,
+            Err(crate::simulation::StateKeyError::Encoding(_)) => return Ok(None),
+            Err(crate::simulation::StateKeyError::Stopped(stop)) => return Err(stop.into()),
         };
         Ok(Some(crate::simulation::PackedPayload::new(
             CanonicalModelSnapshot::new(key, state.provenance().clone()),
@@ -6333,8 +6343,9 @@ impl TransitionSystem for ModelSystem<'_> {
         &self,
         state: &Self::State,
         identity: IdentityLimits,
-    ) -> Result<crate::simulation::StateKey, fsl_foundation::diagnostic::EncodingRefusal> {
-        self.canonical_state_key_ref_with_identity(state, identity)
+        ctx: &EvalContext<'_>,
+    ) -> Result<crate::simulation::StateKey, crate::simulation::StateKeyError> {
+        self.canonical_state_key_ref_with_identity(state, identity, ctx)
             .cloned()
     }
 
@@ -6510,8 +6521,9 @@ impl TransitionSystem for ModelRunView<'_, '_> {
         &self,
         state: &Self::State,
         identity: IdentityLimits,
-    ) -> Result<crate::simulation::StateKey, fsl_foundation::diagnostic::EncodingRefusal> {
-        self.system.encoded_state_key(state, identity)
+        ctx: &EvalContext<'_>,
+    ) -> Result<crate::simulation::StateKey, crate::simulation::StateKeyError> {
+        self.system.encoded_state_key(state, identity, ctx)
     }
 
     #[implements("FR-101-AC-1")]
@@ -6969,6 +6981,7 @@ pub(super) fn shrink_model_trace_with_omitted_clause(
         &trace.trace,
         &trace.initial_context,
         omitted_clause.clone(),
+        &*ctx,
     )?;
     replay_model_trace(&view, &trace.trace, &mut *ctx).map_err(|error| match error {
         crate::simulation::trace::ReplayWithError::Replay(ReplayError::Initial(refusal)) => {
@@ -7115,7 +7128,7 @@ fn rebuild_model_trace(
         findings: Vec::new(),
         provenance: provenance.cloned(),
     };
-    let mut view = trace_view(system, &header, context, omitted_clause.cloned())?;
+    let mut view = trace_view(system, &header, context, omitted_clause.cloned(), &*ctx)?;
     let mut current = if let Some(root) = view.initial_override.clone() {
         Some(root)
     } else {
@@ -7158,10 +7171,9 @@ fn rebuild_model_trace(
                         .state_key(
                             &current,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            ctx,
                         )
-                        .map_err(|refusal| {
-                            ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
-                        })?;
+                        .map_err(|error| ModelShrinkError::NotSimulated(error.into()))?;
                     findings.push(StateFindings {
                         state: state_key,
                         depth: index,
@@ -7177,10 +7189,9 @@ fn rebuild_model_trace(
                 .state_key(
                     &current,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    ctx,
                 )
-                .map_err(|refusal| {
-                    ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
-                })?;
+                .map_err(|error| ModelShrinkError::NotSimulated(error.into()))?;
             findings.push(StateFindings {
                 state: state_key,
                 depth: index,
@@ -7471,8 +7482,12 @@ impl WalkMemo {
         std::sync::Arc<Expansion<ModelTransition, ModelSimState, ModelFinding>>,
         ExpansionStop,
     > {
-        let Ok(key) = system.canonical_state_key_ref(state) else {
-            return system.successors(state, ctx).map(std::sync::Arc::new);
+        let key = match system.canonical_state_key_ref(state, ctx) {
+            Ok(key) => key,
+            Err(crate::simulation::StateKeyError::Encoding(_)) => {
+                return system.successors(state, ctx).map(std::sync::Arc::new);
+            }
+            Err(crate::simulation::StateKeyError::Stopped(stop)) => return Err(stop.into()),
         };
         if let Some(anchors) = self.expansions.borrow().get(key) {
             if let Some((_, found)) = anchors
@@ -7715,8 +7730,9 @@ impl TransitionSystem for OneInitial<'_, '_> {
         &self,
         state: &Self::State,
         identity: IdentityLimits,
-    ) -> Result<crate::simulation::StateKey, fsl_foundation::diagnostic::EncodingRefusal> {
-        self.system.encoded_state_key(state, identity)
+        ctx: &EvalContext<'_>,
+    ) -> Result<crate::simulation::StateKey, crate::simulation::StateKeyError> {
+        self.system.encoded_state_key(state, identity, ctx)
     }
 
     #[implements("FR-101-AC-1")]

@@ -1172,8 +1172,8 @@ impl ClauseLetters<'_, '_> {
         let key = self
             .preparation
             .system
-            .canonical_state_key_ref_with_identity(state, self.preparation.identity)
-            .map_err(AtomStop::Encoding)?;
+            .canonical_state_key_ref_with_identity(state, self.preparation.identity, ctx)
+            .map_err(AtomStop::from)?;
         let step = self.step.borrow().clone();
         let known = self
             .observed

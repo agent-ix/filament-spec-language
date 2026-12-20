@@ -207,8 +207,15 @@ where
         .map_err(|refusal| NotSimulated::initial(refusal.into()))?;
     // An initial key with no RFC 8785 encoding is replay's own key refusal
     // (FR-101-AC-11), not a failure of initial construction.
-    let mut current = sort_initial(system, identity, initial)
-        .map_err(ReplayError::KeyEncoding)?
+    let mut current = sort_initial(system, identity, initial, ctx)
+        .map_err(|error| match error {
+            crate::simulation::StateKeyError::Encoding(refusal) => {
+                ReplayError::KeyEncoding(refusal)
+            }
+            crate::simulation::StateKeyError::Stopped(stop) => {
+                ReplayError::Initial(NotSimulated::Stopped(stop))
+            }
+        })?
         .into_iter()
         .find(|item| item.key == trace.initial)
         .map(|item| item.state)

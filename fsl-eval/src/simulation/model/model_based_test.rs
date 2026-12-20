@@ -3754,6 +3754,7 @@ fn contract_result(
                     .state_key(
                         &states[index + 1],
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        &*ctx,
                     )?
                     .1;
                 let mut undefined_here = false;
@@ -3762,7 +3763,7 @@ fn contract_result(
                         continue;
                     }
                     undefined_here |= match &undecided.post {
-                        Some((post, _)) => system.state_key_of(post)?.1 == post_key,
+                        Some((post, _)) => system.state_key_of(post, &*ctx)?.1 == post_key,
                         None => true,
                     };
                 }
@@ -4480,6 +4481,7 @@ fn shortest_partition_path(
                             .state_key(
                                 &current.state,
                                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                                &*ctx,
                             )?
                             .1,
                         depth: current.depth,
@@ -4671,8 +4673,8 @@ fn ordered_initial_states(
             }
             other => ModelBasedTestError::InitialStates(other),
         })?;
-    crate::simulation::order::sort_initial(system, super::identity_limits(), states)
-        .map_err(ModelBasedTestError::Key)
+    crate::simulation::order::sort_initial(system, super::identity_limits(), states, ctx)
+        .map_err(ModelBasedTestError::from)
 }
 
 #[implements("FR-752-AC-22")]
@@ -4735,6 +4737,7 @@ fn build_partition_trace(
                 .state_key(
                     &final_state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &*ctx,
                 )?
                 .1,
             depth: steps.len(),
@@ -5549,6 +5552,7 @@ fn sampled_truncation(
         &trace.trace,
         &trace.initial_context,
         omitted_clause.cloned(),
+        &*ctx,
     )?;
     let Some(mut state) =
         crate::simulation::order::sorted_initial(&view, super::identity_limits(), ctx)?
@@ -5640,6 +5644,7 @@ fn operation_reachability(
         let (key, _) = system.state_key(
             &initial.state,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &*ctx,
         )?;
         if visited.contains_key(&key) {
             continue;
@@ -5726,6 +5731,7 @@ fn operation_reachability(
             let (key, _) = system.state_key(
                 &successor.state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &*ctx,
             )?;
             let depth = current.steps.len().saturating_add(1);
             if visited.contains_key(&key) {
@@ -5832,6 +5838,7 @@ fn first_value_bound_cut(
         let (key, _) = system.state_key(
             &initial.state,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &*ctx,
         )?;
         if visited.len() >= limits.max_states || !visited.insert(key) {
             continue;
@@ -5896,6 +5903,7 @@ fn first_value_bound_cut(
             let (key, _) = system.state_key(
                 &successor.state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &*ctx,
             )?;
             if visited.len() >= limits.max_states || !visited.insert(key) {
                 continue;
