@@ -511,7 +511,10 @@ impl purpose::Run for Linked<'_> {
         let selected = checked_data::selections(package).get(identity)?;
         let graph = checked_data::selected_package(selected).checker_record();
         let emission = dependency_emission(package, identity)?;
-        let (bounds, storage) = execution(&UseEmissionBudget::new(request.limits, &Cancel::new()));
+        // The caller's cancel, when it gave one, stops the locus search too.
+        let own = Cancel::new();
+        let cancel = request.cancel.unwrap_or(&own);
+        let (bounds, storage) = execution(&UseEmissionBudget::new(request.limits, cancel));
         Some(remembered_within(
             emission,
             request.limits,
