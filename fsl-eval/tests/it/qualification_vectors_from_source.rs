@@ -2547,7 +2547,8 @@ fn unit_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
             accounting_unit_case(
                 "Quantity<kg*m^2*s^-2>",
                 "convert<Quantity<kg*m^2*s^-2>>(1 N_m)",
-                unit_limits(1, 0, 0, 1, 1),
+                // FSpec U25 names no limits.
+                UNLIMITED,
                 quantity_expected(1, 1, compound)),
             accounting_unit_case_with_quantity_parameter(
                 "Quantity<J>",
