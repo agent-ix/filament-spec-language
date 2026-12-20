@@ -847,8 +847,9 @@ fn run_selected_package_clause(
     admission: &dyn RootAdmission,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
-    let selected = preparation::select(package, request)?;
-    let prepared = package.prepared_model_based_target(request, &selected)?;
+    let selected = preparation::select(package, request, ctx.bounds(), ctx.builder())?;
+    let prepared =
+        package.prepared_model_based_target(request, &selected, ctx.bounds(), ctx.builder())?;
     let identity = request_identity(request).map_err(request_error)?;
     if let preparation::PreparedTarget::Value(target) = prepared {
         if request.subject.is_some() {
@@ -953,7 +954,7 @@ fn run_selected_clause(
         if let Some(cause) = ctx.bounds().cancel().cause() {
             return Err(request_error(cancelled(cause)));
         }
-        let target = ValueTarget::source(declaring, identity)
+        let target = ValueTarget::source(declaring, identity, ctx.bounds(), ctx.builder())?
             .ok_or_else(|| request_error(refuse("clause", "unknown-member")))?;
         return run_model_based_value_function_entry(
             &target,
@@ -1327,6 +1328,23 @@ impl From<super::ModelKeyExpansionError> for ModelBasedTestError {
             crate::simulation::NotSimulated::Stopped(stop) => Self::Stopped(Box::new(stop)),
             other => Self::NotSimulated(other),
         }
+    }
+}
+
+/// The package input failure of `node`; a preparation stop stays the run's stop.
+fn package_input(node: &NodeKey, failure: super::PendingPackageForm) -> ModelBasedTestError {
+    match failure {
+        super::PendingPackageForm::Preparation(original) => match *original {
+            fsl_package_read::input_preparation::InputPreparationFailure::Stop(stop) => stop.into(),
+            original => ModelBasedTestError::PackageValueInput {
+                node: node.clone(),
+                failure: Box::new(super::PendingPackageForm::Preparation(Box::new(original))),
+            },
+        },
+        failure => ModelBasedTestError::PackageValueInput {
+            node: node.clone(),
+            failure: Box::new(failure),
+        },
     }
 }
 
@@ -1769,7 +1787,7 @@ fn dispatch_model_based_test(
         );
     }
     let temporal = if let Some(package) = system.input().package_owner() {
-        package.prepared_temporal_target(identity, position_limit)?
+        package.prepared_temporal_target(identity, position_limit, ctx.bounds(), ctx.builder())?
     } else {
         system
             .source_package()
@@ -1804,7 +1822,7 @@ fn dispatch_model_based_test(
         .ok_or_else(|| ModelBasedTestError::InvalidClause {
             clause: format!("{identity:?}"),
         })?;
-    if let Some(function) = ValueTarget::source(package, identity) {
+    if let Some(function) = ValueTarget::source(package, identity, ctx.bounds(), ctx.builder())? {
         validate_case_limit(max_cases)?;
         let parameter_types = function
             .parameters()
@@ -2287,7 +2305,8 @@ fn run_model_based_value_function(
         let path = vec![u32::try_from(index).map_err(|_| value_domain())?];
         let boundaries: Vec<_> = if let ValueType::Int(interval) = value_type {
             let one = Integer::one();
-            let bound = StorageBox::admitted(interval.checked_copy(bounds, storage)?, bounds, storage)?;
+            let bound =
+                StorageBox::admitted(interval.checked_copy(bounds, storage)?, bounds, storage)?;
             let (lower, upper) = (interval.lower(), interval.upper());
             let values = [
                 (
@@ -2481,7 +2500,12 @@ fn run_model_based_value_function(
                 let outcome = value_function_result(function, &qualified_name, &assignment, ctx)?;
                 checks.evaluated += 1;
                 if matches!(outcome, CaseResult::Pass | CaseResult::Fail(_)) {
-                    cover_value_partitions(ctx, &assignment, &mut generated_partitions, case_index)?;
+                    cover_value_partitions(
+                        ctx,
+                        &assignment,
+                        &mut generated_partitions,
+                        case_index,
+                    )?;
                 }
                 match outcome {
                     CaseResult::Pass => counts.passing = counts.passing.saturating_add(1),
@@ -4066,7 +4090,9 @@ fn contract_partition_cases(
                 }
             }
             Some(1) => {
-                let Some((operation, parameter)) = partition_operation(system, &partition, ctx)? else {
+                let Some((operation, parameter)) =
+                    partition_operation(system, &partition, ctx)?
+                else {
                     partition.status = Some(ModelPartitionStatus::Uncovered {
                         reason: ModelPartitionUncoveredReason::NotGenerated,
                         bounds: Vec::new(),
@@ -4341,7 +4367,7 @@ fn first_partition_attempt(
     attempt: impl Fn(
         &ModelSimState,
         &mut EvalContext<'_>,
-    ) -> Result<Option<filament_semantic_value::model_transition::ModelTransition>, ModelBasedTestError>,
+    ) -> Result<Option<ModelTransition>, ModelBasedTestError>,
     stops: &RunStops,
     ctx: &mut EvalContext<'_>,
 ) -> Result<PathSearch, ModelBasedTestError> {
@@ -4382,7 +4408,7 @@ type PartitionAttempt<'a> =
     &'a dyn Fn(
         &ModelSimState,
         &mut EvalContext<'_>,
-    ) -> Result<Option<filament_semantic_value::model_transition::ModelTransition>, ModelBasedTestError>;
+    ) -> Result<Option<ModelTransition>, ModelBasedTestError>;
 
 #[allow(
     clippy::too_many_arguments,
@@ -4634,7 +4660,7 @@ fn ordered_initial_states(
     ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<crate::simulation::order::InitialState<ModelSimState>>, ModelBasedTestError> {
     let states = system
-        .generated_initial_for_check(max_states, None, ctx)
+        .generated_initial_for_check(max_states, None)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| match error {
             crate::simulation::InitialStateRefusal::Encoding(error) => {
@@ -4851,7 +4877,7 @@ fn partition_attempt(
     partition: &ModelBoundaryPartition,
     stops: &RunStops,
     ctx: &mut EvalContext<'_>,
-) -> Result<Option<filament_semantic_value::model_transition::ModelTransition>, ModelBasedTestError> {
+) -> Result<Option<ModelTransition>, ModelBasedTestError> {
     let Some(expected) =
         value_partition_native(partition, ctx)?.and_then(|value| super::value_json(&value))
     else {
