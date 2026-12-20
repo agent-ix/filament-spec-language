@@ -514,6 +514,16 @@ impl ModelSystem<'_> {
                             // state it renames already exists, so its copies are
                             // bounded by that state.
                             let ordinary = super::key_budget::OrdinaryBounds::new();
+                            let raw_key = |state: &ModelSimState| {
+                                super::encode::bounded::model_bytes(
+                                    &self.model,
+                                    state.state(),
+                                    self.typing(),
+                                    identity,
+                                    &ordinary.kernel(),
+                                )
+                                .ok()
+                            };
                             let comparison = match symmetry.filter(|group| !group.is_trivial()) {
                                 Some(group) => self
                                     .canonicalise_with_identity(
@@ -524,13 +534,11 @@ impl ModelSystem<'_> {
                                         ordinary.storage(),
                                     )
                                     .ok()
-                                    .and_then(|(canonical, _)| {
-                                        self.state_key(&canonical, identity).ok()
-                                    }),
-                                _ => self.state_key(&generated, identity).ok(),
+                                    .and_then(|(canonical, _)| raw_key(&canonical)),
+                                _ => raw_key(&generated),
                             };
                             debug_assert_eq!(
-                                comparison.as_ref().map(|(bytes, _)| bytes),
+                                comparison.as_ref(),
                                 Some(&key),
                                 "recipe projection key agrees"
                             );
@@ -890,7 +898,6 @@ impl ModelSystem<'_> {
         state: &ModelState,
         history: BTreeMap<(ObjectReference, String), Value>,
     ) -> Result<StateObservation, ExpansionStop> {
-        let _key = self.state_key_of(state).map_err(|_| stop(BROKEN))?;
         let mut observation = self
             .model
             .observation(state, state_document())
@@ -1037,15 +1044,15 @@ impl ModelSystem<'_> {
     ///
     /// # Errors
     ///
-    /// [`fsl_foundation::diagnostic::EncodingRefusal`] when the key has no RFC 8785
-    /// encoding.
+    /// [`crate::simulation::StateKeyError`] when the key has no RFC 8785
+    /// encoding, or the kernel stops its encoding under `ctx`.
     #[implements("FR-140-AC-1", "FR-101-AC-2")]
     pub fn state_key_of(
         &self,
         state: &ModelState,
-    ) -> Result<(Vec<u8>, crate::simulation::StateKey), fsl_foundation::diagnostic::EncodingRefusal>
-    {
-        self.encode_state_key(state, identity_limits())
+        ctx: &EvalContext<'_>,
+    ) -> Result<(Vec<u8>, crate::simulation::StateKey), crate::simulation::StateKeyError> {
+        self.encode_state_key(state, identity_limits(), ctx)
             .map(|key| (key.as_bytes().to_vec(), key))
     }
 

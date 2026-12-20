@@ -112,13 +112,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 }
                 CaptureInitializer::Package(slot) => {
                     let package = self.package_program.as_ref().ok_or_else(super::broken)?;
-                    let observation = self.package_observation(model)?;
+                    let observation = self.package_observation(model, ctx)?;
                     // Bind by admitted identity; later captures have no value yet.
                     frame.resize_with(self.program.slots.len(), || None);
-                    let binders = self.package_binder_values(frame, &observation, slot)?;
+                    let binders = self.package_binder_values(frame, &observation, slot, ctx)?;
                     let supply = package
-                        .supply_for_slot(slot, binders, Some(&observation))
-                        .map_err(|_| super::broken())?;
+                        .supply_for_slot(slot, binders, Some(&observation), ctx)
+                        .map_err(super::program_stop)?;
                     let result = self
                         .evaluator
                         .evaluate_package_protocol_slot(slot, &supply, &mut *ctx)
@@ -459,7 +459,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             }
             super::program::ActivationGuard::Package(slot) => {
                 let package = self.package_program.as_ref().ok_or_else(super::broken)?;
-                let observation = self.package_observation(&state.model)?;
+                let observation = self.package_observation(&state.model, ctx)?;
                 let mut frame: Vec<Option<Value>> = std::iter::repeat_with(|| None)
                     .take(self.program.slots.len())
                     .collect();
@@ -471,10 +471,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     .and_then(|index| frame.get_mut(index))
                     .ok_or_else(super::broken)?;
                 *trigger = Some(record.checked_copy(ctx.bounds(), ctx.builder())?);
-                let binders = self.package_binder_values(frame, &observation, slot)?;
+                let binders = self.package_binder_values(frame, &observation, slot, ctx)?;
                 let supply = package
-                    .supply_for_slot(slot, binders, Some(&observation))
-                    .map_err(|_| super::broken())?;
+                    .supply_for_slot(slot, binders, Some(&observation), ctx)
+                    .map_err(super::program_stop)?;
                 match self
                     .evaluator
                     .evaluate_package_protocol_slot(slot, &supply, &mut *ctx)
@@ -509,7 +509,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let ordinal = Self::free_instance_ordinal(state)?;
         let records = self
             .model
-            .values_of(&activation.record_type, &state.model, &mut gathered.budget)?
+            .values_of(&activation.record_type, &state.model, &mut gathered.budget, ctx)?
             .ok_or_else(|| ProtocolRefusal::fault("an-activation-type-is-bounded"))?;
         let mut enabled = false;
         for record in records {

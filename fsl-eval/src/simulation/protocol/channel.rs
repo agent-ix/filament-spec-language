@@ -30,8 +30,8 @@ use super::memory::MemoryModel;
 use super::program::{Channel, ChannelKey, Cursor, Message};
 use super::steps::{jcs_with_identity, Gathered, Reader};
 use super::{
-    broken, undetermined, Bound, Entry, FifoKey, Instance, ProtocolRefusal, ProtocolState,
-    ProtocolSystem, QueueKey,
+    broken, program_stop, undetermined, Bound, Entry, FifoKey, Instance, ProtocolRefusal,
+    ProtocolState, ProtocolSystem, QueueKey,
 };
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::model::encode::value_enc;
@@ -129,6 +129,7 @@ fn package_evaluation_failure(failure: filament_eval::CallFailure) -> ModelKeyEx
             ),
             limit: None,
             allocation_requested: None,
+            kernel: None,
         }
         .into(),
         failure if failure.category() == filament_semantic_value::catalog::Category::Incomplete => {
@@ -136,6 +137,7 @@ fn package_evaluation_failure(failure: filament_eval::CallFailure) -> ModelKeyEx
                 cause: crate::simulation::model::EXHAUSTED,
                 limit: None,
                 allocation_requested: None,
+                kernel: None,
             }
             .into()
         }
@@ -217,11 +219,14 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         };
         let outcome = match key {
             ChannelKey::Source(body) => {
-                let observation = self.model.observation_of(observed)?;
+                let observation = self.model.observation_of(observed, ctx)?;
+                let payload = payload
+                    .checked_copy(ctx.bounds(), ctx.builder())
+                    .map_err(ModelKeyError::Stopped)?;
                 self.evaluator
                     .evaluate_protocol_slot(
                         body,
-                        vec![Some(payload.clone())],
+                        vec![Some(payload)],
                         &observation.environment,
                         &mut *ctx,
                     )
@@ -229,15 +234,19 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             }
             ChannelKey::Package { binder, slot } => {
                 let package = self.package_program.as_ref().ok_or_else(broken)?;
-                let observation = self.package_observation(observed)?;
+                let observation = self.package_observation(observed, ctx)?;
+                let payload = payload
+                    .checked_copy(ctx.bounds(), ctx.builder())
+                    .map_err(ModelKeyError::Stopped)?;
                 let binders = self.package_supplied_binders(
-                    [(binder, Some(payload.clone()))],
+                    [(binder, Some(payload))],
                     &observation,
                     slot,
+                    ctx,
                 )?;
                 let supply = package
-                    .supply_for_slot(slot, binders, Some(&observation))
-                    .map_err(|_| broken())?;
+                    .supply_for_slot(slot, binders, Some(&observation), &*ctx)
+                    .map_err(program_stop)?;
                 match self
                     .evaluator
                     .evaluate_package_protocol_slot(slot, &supply, &mut *ctx)
@@ -367,6 +376,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 &message.record.record_type,
                 &state.model,
                 &mut gathered.budget,
+                ctx,
             )?
             .ok_or_else(|| ProtocolRefusal::fault("a-channel-type-is-bounded"))?;
         for payload in payloads {
@@ -570,7 +580,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             message,
             next_delivery,
         } = send;
-        gathered.budget.charge()?;
+        gathered.budget.charge(ctx)?;
         let instance = Self::instance(state, ordinal)?;
         let append = key.fifo.is_some() || channel.send_ordered;
         let fifo_key = key.fifo.as_ref().map(|fifo| fifo.bytes.clone());
@@ -582,7 +592,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let mut removals = Vec::new();
         let mut pending = 0;
         for index in 0..count {
-            gathered.budget.charge()?;
+            gathered.budget.charge(ctx)?;
             let delivery = next_delivery.checked_add(index).ok_or_else(broken)?;
             let enc = super::identity::shape::queue_entry(
                 &message,
@@ -969,7 +979,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let mut findings = Vec::new();
         let payloads = self
             .model
-            .values_of(&message.record.record_type, &state.model, &mut budget)?
+            .values_of(&message.record.record_type, &state.model, &mut budget, ctx)?
             .ok_or_else(|| ProtocolRefusal::fault("a-channel-type-is-bounded"))?;
         for payload in payloads {
             if self.admits(

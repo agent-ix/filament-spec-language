@@ -96,11 +96,6 @@ impl<'a> ValueTarget<'a> {
                     super::package_input(
                         identity,
                         match failure {
-                            fsl_package_read::CallableReadFailure::Selection(
-                                fsl_package_read::BareSelectionFailure::Slot(
-                                    fsl_package_read::SlotSelectionFailure::Stopped(stop),
-                                ),
-                            ) => return stop.into(),
                             fsl_package_read::CallableReadFailure::InvalidBinding => {
                                 super::super::PendingPackageForm::InvalidBinding
                             }
@@ -108,6 +103,9 @@ impl<'a> ValueTarget<'a> {
                                 super::super::PendingPackageForm::from(original)
                             }
                             fsl_package_read::CallableReadFailure::Selection(original) => {
+                                if let Some(stop) = crate::value::selection_stop(&original) {
+                                    return stop.into();
+                                }
                                 super::super::PendingPackageForm::World(Box::new(original))
                             }
                         },

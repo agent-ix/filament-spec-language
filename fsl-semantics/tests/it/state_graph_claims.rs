@@ -30,7 +30,7 @@ use crate::model_operations::{
 
 /// A structural node key for a fixture, distinct per `tag`.
 fn fixture_key(tag: u8) -> filament_exact::NodeKey {
-    filament_exact::NodeKey::new(
+    crate::kernel::node_key(
         "fixture",
         vec![filament_exact::PathSegment::Text(format!("node{tag}"))],
         0,

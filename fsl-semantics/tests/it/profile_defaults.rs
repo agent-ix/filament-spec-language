@@ -32,7 +32,7 @@ fn detail(profiles: &str, body: &str) -> Result<(), (Vec<fsl_foundation::Code>, 
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{text}: {:?}", parsed.diagnostics());
     let unit = build_unit(&parsed).map_err(|refusal| (Vec::new(), format!("{refusal:?}")))?;
-    PackageDeclarations::assemble(
+    crate::kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         unit,

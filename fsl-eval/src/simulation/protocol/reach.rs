@@ -68,6 +68,7 @@ impl<M: MemoryModel> Reachable<M> {
         &self,
         system: &ProtocolSystem<'_, M>,
         index: usize,
+        ctx: &EvalContext<'_>,
     ) -> Result<ProtocolState<M>, ReachRefusal> {
         let Some(node) = self.states.get(index) else {
             return Err(ReachRefusal::Replay("state index is outside the graph"));
@@ -76,8 +77,8 @@ impl<M: MemoryModel> Reachable<M> {
             return Ok(state.clone());
         }
         system
-            .restore_reconstruction(&node.reconstruction)
-            .map_err(|error| ReachRefusal::Reconstruction(error.to_string()))
+            .restore_reconstruction(&node.reconstruction, ctx)
+            .map_err(restore_refusal)
     }
 }
 
@@ -107,6 +108,18 @@ pub enum ReachRefusal {
 impl From<ExpansionStop> for ReachRefusal {
     fn from(stop: ExpansionStop) -> Self {
         Self::Expansion(stop)
+    }
+}
+
+/// The refusal of a state whose retained metadata did not restore: a stop
+/// stays the expansion stop it is, any other failure names its cause.
+fn restore_refusal(error: crate::simulation::model::ModelRestoreError) -> ReachRefusal {
+    use crate::simulation::model::{ModelKeyError, ModelRestoreError};
+    match error {
+        ModelRestoreError::Key(ModelKeyError::Stopped(stop)) => {
+            ReachRefusal::Expansion(ExpansionStop::from_stop(stop))
+        }
+        error => ReachRefusal::Reconstruction(error.to_string()),
     }
 }
 
@@ -175,7 +188,7 @@ fn expand<M: MemoryModel>(
     successors
         .into_iter()
         .map(|(_, transition, next)| {
-            let key = system.canonical_state_key(&next)?;
+            let key = system.canonical_state_key(&next, ctx)?;
             Ok((transition, next, key))
         })
         .collect()
@@ -200,7 +213,7 @@ where
             InitialStateRefusal::Expansion(stop) => ReachRefusal::Expansion(stop),
             InitialStateRefusal::Construction(refusal) => ReachRefusal::Initial(refusal),
         });
-        Some(state.and_then(|state| Ok((system.canonical_state_key(&state)?, state))))
+        Some(state.and_then(|state| Ok((system.canonical_state_key(&state, ctx)?, state))))
     };
     let (nodes, workers) = search_with_reconstruction(
         initial,
@@ -720,6 +733,7 @@ mod tests {
             allocation_requested: None,
             cause: EXHAUSTED,
             limit: Some(ExpansionLimit::MaxCandidates),
+            kernel: None,
         };
         let refusing = |state: &u64| match *state {
             4 => {

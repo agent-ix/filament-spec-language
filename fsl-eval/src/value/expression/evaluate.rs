@@ -7280,7 +7280,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
     #[implements("FR-107-AC-23")]
     fn observation_task(&mut self) -> bool {
         self.consequent_observer()
-            .is_some_and(|observation| observation.admit(std::mem::size_of::<Task<'a, N>>(), 1))
+            .is_some_and(|observation| observation.admit(std::mem::size_of::<Task<'a, N>>()))
     }
 
     #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
@@ -7333,7 +7333,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         let Some(observation) = self.consequent_observer() else {
             return;
         };
-        if !observation.admit(0, 1) {
+        if !observation.active() {
             return;
         }
         let mut pending = Vec::new();
@@ -7344,7 +7344,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         while let Some(node) = pending.pop() {
             if !self
                 .consequent_observer()
-                .is_some_and(|observation| observation.admit(0, 1))
+                .is_some_and(|observation| observation.active())
             {
                 return;
             }
@@ -7355,7 +7355,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             };
             if node
                 .try_for_each_child(&mut |child| {
-                    if !observation.admit(0, 1) {
+                    if !observation.active() {
                         return Err(());
                     }
                     observation.reserve_output(&mut pending).map_err(|_| ())?;

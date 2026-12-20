@@ -5,7 +5,7 @@ use super::super::domain::values::Values;
 use super::super::{ModelKeyError, ModelKeyExpansionError};
 use super::{ModelSimState, ModelStateProvenance};
 use filament_checked::key::DeclarationKey;
-use filament_exact::{ObjectReference, Value};
+use filament_exact::{ObjectReference, StorageBox, Value};
 use fsl_semantics::model::state::{
     visit_state_objects_storage, ModelState, StateMutationAdmission, StateObject, StateObjects,
     StateStorageSink,
@@ -418,7 +418,7 @@ impl ModelSimState {
         object: &str,
         field: &DeclarationKey,
         choose: impl FnOnce() -> Result<
-            Option<Option<Value>>,
+            Option<Option<StorageBox<Value>>>,
             crate::simulation::expansion::ExpansionStop,
         >,
     ) -> Result<Option<()>, crate::simulation::expansion::ExpansionStop> {

@@ -355,5 +355,6 @@ fn unwind() -> ExpansionStop {
         cause: crate::simulation::model::EXHAUSTED,
         limit: None,
         allocation_requested: None,
+        kernel: None,
     }
 }

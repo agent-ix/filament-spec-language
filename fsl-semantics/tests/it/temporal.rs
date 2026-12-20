@@ -9,6 +9,8 @@
 //! feature; `cargo test --all-features` turns it on. Gating the `mod` line
 //! keeps a default-feature build from compiling them at all.
 
+#[path = "../support/kernel.rs"]
+mod kernel;
 #[path = "../support/reward_evaluator.rs"]
 mod reward_evaluator;
 #[cfg(feature = "test-support")]

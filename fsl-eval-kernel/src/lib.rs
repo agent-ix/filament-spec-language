@@ -17,7 +17,7 @@ pub use encoding::{
 };
 pub use key::{
     canonical_bytes, canonical_state_key, plain_digest, state_key, IdentityMap, IdentitySet,
-    StateKey, StateKeyMap, StateKeySet,
+    StateKey, StateKeyError, StateKeyMap, StateKeySet,
 };
 pub use order::{rational_compare, try_sort_by};
 pub use timed::{ClockValues, PlaceConstraint};

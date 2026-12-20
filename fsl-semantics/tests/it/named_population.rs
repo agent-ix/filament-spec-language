@@ -77,11 +77,11 @@ fn counter(graph: &SourceCheckedGraph, name: &str) -> ValueType {
 }
 
 fn set_of(element: ValueType, maximum: Option<u64>) -> ValueType {
-    ValueType::collection(CollectionType::new(
+    crate::kernel::collection_type(
         CollectionKind::Set,
         element,
         maximum.map(|maximum| CardinalityBound::new(0, maximum).expect("a bound")),
-    ))
+    )
 }
 
 /// Every observation the clause `name`'s reads take.
@@ -131,8 +131,8 @@ fn clause_domains(graph: &SourceCheckedGraph, name: &str) -> Vec<DomainKey> {
 fn population(graph: &SourceCheckedGraph, name: &str) -> DomainKey {
     graph
         .population_domain(
-            &Identifier::new("M").expect("an identifier"),
-            &Identifier::new(name).expect("an identifier"),
+            &crate::kernel::identifier("M").expect("an identifier"),
+            &crate::kernel::identifier(name).expect("an identifier"),
         )
         .expect("keyed")
         .expect("the population resolves")
@@ -400,7 +400,7 @@ fn a_population_is_the_domain_of_a_quantifier_a_count_and_a_holds_atom() {
     }
     assert_eq!(
         count_type(&graph, "Cap"),
-        ValueType::Int(IntegerInterval::new(0_i64.into(), 3_i64.into()).expect("an interval"))
+        ValueType::Int(crate::kernel::interval(0_i64.into(), 3_i64.into()).expect("an interval"))
     );
     let unbounded = checked(false, COUNT).graph;
     assert_eq!(count_type(&unbounded, "Cap"), ValueType::Integer);

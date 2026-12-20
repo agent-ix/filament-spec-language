@@ -130,12 +130,12 @@ fn read_authored(document: &Value) -> DomainPackage {
         IntakeLimits::default(),
     )
     .expect("the selected authored package passes byte admission");
-    read_domain_package(selection, &admitted)
+    crate::kernel::read_domain_package(selection, &admitted)
         .expect("business declarations must be admitted through the public reader")
 }
 
 fn normalized(package: &DomainPackage, declarations: usize) -> EffectiveView {
-    let (outcome, meter) = normalize_with_meter(package, ModelNormalizationLimits::UNLIMITED);
+    let (outcome, meter) = crate::kernel::normalize_with_meter(package, ModelNormalizationLimits::UNLIMITED);
     let NormalizeOutcome::Completed(view) = outcome else {
         panic!("business declarations must normalize: {outcome:?}");
     };
@@ -680,7 +680,7 @@ fn operation_signature_type_meaning_matrix() {
             },
         ));
         let package = DomainPackage::new(base.model_selection.clone(), records);
-        let (outcome, _) = normalize_with_meter(&package, ModelNormalizationLimits::UNLIMITED);
+        let (outcome, _) = crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::UNLIMITED);
         if allowed {
             let NormalizeOutcome::Completed(view) = outcome else {
                 panic!("declared signature type {name} must admit: {outcome:?}");
@@ -987,11 +987,11 @@ fn authored_refusals(document: &Value) -> Vec<fsl_semantics::model::normalize::M
         IntakeLimits::default(),
     )
     .expect("byte admission precedes business restriction checks");
-    let package = match read_domain_package(selection, &admitted) {
+    let package = match crate::kernel::read_domain_package(selection, &admitted) {
         Ok(package) => package,
         Err(refusals) => return refusals,
     };
-    let (outcome, _) = normalize_with_meter(&package, ModelNormalizationLimits::default());
+    let (outcome, _) = crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
     match outcome {
         NormalizeOutcome::Refused(refusals) => refusals.iter().cloned().collect(),
         NormalizeOutcome::Completed(_) => panic!("invalid business form must refuse"),
@@ -1268,7 +1268,7 @@ fn inherited_business_members_derive_the_inherit_fact_only() {
         text: "true".to_owned(),
     }));
     let package = DomainPackage::new(base.model_selection, records);
-    let (outcome, _meter) = normalize_with_meter(&package, ModelNormalizationLimits::UNLIMITED);
+    let (outcome, _meter) = crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::UNLIMITED);
     let NormalizeOutcome::Completed(view) = outcome else {
         panic!("inheriting business members must normalize: {outcome:?}");
     };

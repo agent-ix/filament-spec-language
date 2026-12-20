@@ -16,7 +16,7 @@ use fsl_foundation::Setting;
 use fsl_semantics::model::state::{ModelState, StateField, StateModel, StateObject};
 use ix_trace_rs::implements;
 
-use super::super::key_budget::{KeyAdmission, KeyRoute, OrdinaryBounds};
+use super::super::key_budget::{KeyAdmission, KeyRoute};
 use super::super::ModelKeyError;
 use super::projection::{self, ArrayOrder, Scalar, StructuralSink, ValueSink};
 use super::{Enc, Typing};
@@ -1326,19 +1326,6 @@ pub(crate) fn model_bytes<'k>(
     ctx: &impl KeyRoute<'k>,
 ) -> Result<Vec<u8>, ModelKeyError> {
     let scope = Scope::admitted(identity, ctx);
-    project_model_bytes(&scope, model, state, typing)
-}
-
-/// Encode a raw model identity under its byte ceiling, outside any route.
-#[implements("FR-120-AC-4")]
-pub(crate) fn unmetered_model_bytes(
-    model: &StateModel,
-    state: &ModelState,
-    typing: Typing<'_>,
-    identity: IdentityLimits,
-) -> Result<Vec<u8>, ModelKeyError> {
-    let ordinary = OrdinaryBounds::new();
-    let scope = Scope::over(identity, ordinary.admission());
     project_model_bytes(&scope, model, state, typing)
 }
 

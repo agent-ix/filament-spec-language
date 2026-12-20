@@ -4,14 +4,14 @@
 //! generator (FR-101; FSpec `proposals/filament-v1/definitions/
 //! simulation-sampler.md`).
 
-use filament_exact::NodeKey;
 use filament_exact::ValueType;
+use filament_exact::{NodeKey, Stop};
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::selection::DefinitionRef;
 use ix_trace_rs::implements;
 
 use crate::context::EvalContext;
-use crate::simulation::choice::{choose, ChoicePoint, Weights};
+use crate::simulation::choice::{choose, ChoicePoint, Weights, WeightsRefusal};
 use crate::simulation::expansion::{ExpansionStop, StateFindings};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::StateKey;
@@ -32,7 +32,10 @@ const SAMPLER_IDENTITY: &str = "filament.simulation.sampler/v1";
 pub(crate) trait Sampler {
     /// Draw an index in `0..n`. `n` is always at least 1; the caller never
     /// asks a sampler to choose among zero candidates.
-    fn next_index(&mut self, n: usize) -> usize;
+    ///
+    /// # Errors
+    /// The stop of drawing under the bounds and storage of `ctx`.
+    fn next_index(&mut self, n: usize, ctx: &EvalContext<'_>) -> Result<usize, Stop>;
 }
 
 /// The `filament.simulation.sampler/v1` generator without a workload: each step
@@ -74,12 +77,16 @@ impl PinnedSampler {
 }
 
 impl Sampler for PinnedSampler {
-    fn next_index(&mut self, n: usize) -> usize {
+    fn next_index(&mut self, n: usize, ctx: &EvalContext<'_>) -> Result<usize, Stop> {
         let step = self.step;
         self.step = self.step.wrapping_add(1);
         let weights = match self.uniform.take() {
             Some(weights) if weights.len() == n => weights,
-            _ => Weights::uniform(n).expect("next_index is called with n >= 1"),
+            _ => match Weights::uniform(n, ctx.bounds(), ctx.builder()) {
+                Ok(weights) => weights,
+                Err(WeightsRefusal::Stopped(stop)) => return Err(stop),
+                Err(refusal) => unreachable!("next_index is called with n >= 1: {refusal}"),
+            },
         };
         let at = ChoicePoint {
             seed: self.seed,
@@ -87,13 +94,13 @@ impl Sampler for PinnedSampler {
             step,
             choice: 0,
         };
-        let (index, _digests) = choose(at, &weights);
+        let (index, _digests) = choose(at, &weights, ctx.bounds(), ctx.builder())?;
         self.uniform = Some(weights);
         #[cfg(test)]
         {
             self.digests_computed += _digests;
         }
-        index
+        Ok(index)
     }
 }
 
@@ -275,7 +282,9 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
     let mut generator = PinnedSampler::new(seed, trace_index);
     let start = match selection {
         InitialSelection::Cyclic => (trace_index % initial.len() as u64) as usize,
-        InitialSelection::Uniform => generator.next_index(initial.len()),
+        InitialSelection::Uniform => generator
+            .next_index(initial.len(), ctx)
+            .map_err(NotSimulated::Stopped)?,
     };
     // `start < m == initial.len()`, so `swap_remove` never panics.
     let chosen = initial.swap_remove(start);
@@ -313,7 +322,7 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
             }
             Expanded::Stopped(stop) => {
                 if stop.allocation_requested.is_some() {
-                    return Err(NotSimulated::native_construction(*stop));
+                    return Err(NotSimulated::native_construction(stop.clone()));
                 }
                 let state_findings = system.findings_at_stop(&current, ctx);
                 if let Ok(state_findings) = fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
@@ -328,7 +337,7 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
                     step: steps.len(),
                     state: &current,
                     key: &current_key,
-                    expansion: SampleExpansion::Stopped(*stop),
+                    expansion: SampleExpansion::Stopped(stop.clone()),
                     incoming: steps.last(),
                 };
                 if observer(&observation) == ObserverDecision::Stop {
@@ -346,7 +355,9 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
         let n = successors.len();
         // `next_index(n)` always returns an index `< n` (its own contract),
         // so `swap_remove` never panics: no fallback branch is needed.
-        let index = generator.next_index(n);
+        let index = generator
+            .next_index(n, ctx)
+            .map_err(NotSimulated::Stopped)?;
         // The ordinal is counted before `swap_remove` reorders `successors`.
         let ordinal = successors[..index]
             .iter()
@@ -743,7 +754,11 @@ mod tests {
     /// The sampler's first `steps` indices over `n` candidates.
     fn indices(seed: u64, trace: u64, n: usize, steps: usize) -> Vec<usize> {
         let mut sampler = PinnedSampler::new(seed, trace);
-        (0..steps).map(|_| sampler.next_index(n)).collect()
+        crate::simulation::test_route::with_ctx(|ctx| {
+            (0..steps)
+                .map(|_| sampler.next_index(n, ctx).expect("a pinned draw settles"))
+                .collect()
+        })
     }
 
     /// FSpec's published TC-210 "Sampler index-sequence vector" section.
@@ -816,16 +831,21 @@ mod tests {
     #[trace("TC-454", "FR-101-AC-3")]
     #[test]
     fn tc_454_one_successor_chain_computes_no_digest() {
+        let draw = |sampler: &mut PinnedSampler, n: usize| {
+            crate::simulation::test_route::with_ctx(|ctx| {
+                sampler.next_index(n, ctx).expect("a pinned draw settles")
+            })
+        };
         let mut sampler = PinnedSampler::new(424_242, 0);
         for _ in 0..5 {
-            assert_eq!(sampler.next_index(1), 0);
+            assert_eq!(draw(&mut sampler, 1), 0);
         }
         assert_eq!(sampler.digests_computed(), 0);
 
         // A draw with more than one candidate does compute at least one
         // digest, confirming the counter is wired to the real draw path,
         // not merely never incremented.
-        sampler.next_index(5);
+        draw(&mut sampler, 5);
         assert!(sampler.digests_computed() > 0);
     }
 

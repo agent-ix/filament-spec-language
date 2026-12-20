@@ -23,7 +23,7 @@ use crate::model_operations::{
 const POPULATION: &str = "ix://example/config-version/config_history";
 
 fn sequence(element: ValueType) -> ValueType {
-    ValueType::collection(CollectionType::new(CollectionKind::Sequence, element, None))
+    crate::kernel::collection_type(CollectionKind::Sequence, element, None)
 }
 
 fn reference(key: &str) -> SnapshotValue {
@@ -201,7 +201,7 @@ impl Case {
                     .into_iter()
                     .map(|(name, value)| {
                         (
-                            filament_exact::Identifier::new(name).expect("parameter identifier"),
+                            crate::kernel::identifier(name).expect("parameter identifier"),
                             value,
                         )
                     })
@@ -225,6 +225,8 @@ impl Case {
                 input,
             },
             self.limits,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
     }
 }
@@ -261,7 +263,7 @@ fn options_admit_present_and_absent_parameters_and_results() {
             } else {
                 json!({"absent": {}})
             };
-            let mut case = Case::new(ValueType::option(ValueType::Integer), raw, wire);
+            let mut case = Case::new(crate::kernel::option_type(ValueType::Integer), raw, wire);
             case.pre_call = pre_call;
             let admitted = case.admit().expect("Option typed values admit");
             assert_eq!(admitted.parameters[0].0, "arg");
@@ -326,7 +328,7 @@ fn sequences_retain_empty_values_duplicates_and_occurrence_order() {
 /// Trace: FR-106-AC-2, FR-106-AC-8
 #[test]
 fn nested_option_sequence_values_keep_their_declared_types_and_payloads() {
-    let declared = ValueType::option(sequence(ValueType::option(ValueType::Boolean)));
+    let declared = crate::kernel::option_type(sequence(crate::kernel::option_type(ValueType::Boolean)));
     let raw = SnapshotValue::present(SnapshotValue::sequence(vec![
         SnapshotValue::absent(),
         SnapshotValue::present(SnapshotValue::boolean(false)),
@@ -348,7 +350,7 @@ fn nested_option_sequence_values_keep_their_declared_types_and_payloads() {
         };
         assert_eq!(
             outer.payload_type(),
-            &sequence(ValueType::option(ValueType::Boolean))
+            &sequence(crate::kernel::option_type(ValueType::Boolean))
         );
         let Value::Collection(items) = outer.payload().expect("present") else {
             panic!("Sequence")
@@ -357,7 +359,7 @@ fn nested_option_sequence_values_keep_their_declared_types_and_payloads() {
             items.collection_type(),
             &CollectionType::new(
                 CollectionKind::Sequence,
-                ValueType::option(ValueType::Boolean),
+                crate::kernel::option_type(ValueType::Boolean),
                 None
             )
         );
@@ -377,7 +379,7 @@ fn nested_option_sequence_values_keep_their_declared_types_and_payloads() {
 #[test]
 fn malformed_nested_values_refuse_at_the_first_declared_parameter() {
     let bounded = ValueType::Int(
-        IntegerInterval::new(Integer::from(0_i64), Integer::from(9_i64)).expect("range"),
+        crate::kernel::interval(Integer::from(0_i64), Integer::from(9_i64)).expect("range"),
     );
     for (raw, wire, cause) in [
         (
@@ -399,7 +401,7 @@ fn malformed_nested_values_refuse_at_the_first_declared_parameter() {
         for pre_call in [false, true] {
             for witness in [false, true] {
                 let mut case = Case::new(
-                    sequence(ValueType::option(bounded.clone())),
+                    sequence(crate::kernel::option_type(bounded.clone())),
                     SnapshotValue::sequence(vec![SnapshotValue::present(raw.clone())]),
                     json!({"sequence": [{"present": wire}]}),
                 );
@@ -439,12 +441,12 @@ fn malformed_results_refuse_after_valid_composite_parameters() {
         ),
     ] {
         let mut case = Case::new(
-            ValueType::option(ValueType::Integer),
+            crate::kernel::option_type(ValueType::Integer),
             SnapshotValue::absent(),
             json!({"absent": {}}),
         );
-        case.result_type = Some(ValueType::option(ValueType::Int(
-            IntegerInterval::new(Integer::from(0_i64), Integer::from(9_i64)).expect("range"),
+        case.result_type = Some(crate::kernel::option_type(ValueType::Int(
+            crate::kernel::interval(Integer::from(0_i64), Integer::from(9_i64)).expect("range"),
         )));
         case.result = wire;
         case.limits.post_state = PostStateRange::Witness;
@@ -462,7 +464,7 @@ fn malformed_results_refuse_after_valid_composite_parameters() {
 fn missing_unknown_and_null_remain_distinct_from_absent_values() {
     let make = || {
         Case::new(
-            ValueType::option(ValueType::Boolean),
+            crate::kernel::option_type(ValueType::Boolean),
             SnapshotValue::absent(),
             json!({"absent": {}}),
         )
@@ -545,7 +547,7 @@ fn nested_references_resolve_parameters_in_pre_and_results_in_post() {
         .state_clause("Holds")
         .expect("clause")
         .context();
-    let ty = ValueType::option(sequence(ValueType::Reference(context.clone())));
+    let ty = crate::kernel::option_type(sequence(ValueType::Reference(context.clone())));
     let make = |key: &str| {
         let mut case = Case::new(
             ty.clone(),
@@ -630,7 +632,7 @@ fn nested_references_resolve_parameters_in_pre_and_results_in_post() {
 fn optional_object_field_presence_keeps_its_own_rule() {
     let make = || {
         Case::new(
-            ValueType::option(ValueType::Boolean),
+            crate::kernel::option_type(ValueType::Boolean),
             SnapshotValue::absent(),
             json!({"absent": {}}),
         )
@@ -656,7 +658,7 @@ fn deeply_nested_owned_forms_admit_without_recursive_value_walks() {
     let mut declared = ValueType::Boolean;
     let mut raw = SnapshotValue::boolean(true);
     for _ in 0..10_000 {
-        declared = ValueType::option(declared);
+        declared = crate::kernel::option_type(declared);
         raw = SnapshotValue::present(raw);
     }
     let mut case = Case::new(declared, raw, serde_json::Value::Null);
@@ -696,13 +698,13 @@ fn composite_wire_values_keep_the_existing_value_limit() {
 #[test]
 fn declared_parameter_order_controls_admission_and_first_refusal() {
     let mut case = Case::new(
-        ValueType::option(ValueType::Boolean),
+        crate::kernel::option_type(ValueType::Boolean),
         SnapshotValue::absent(),
         json!({"absent": {}}),
     );
     case.pre_call = true;
     case.parameters = vec![
-        ("z".to_owned(), ValueType::option(ValueType::Boolean)),
+        ("z".to_owned(), crate::kernel::option_type(ValueType::Boolean)),
         ("a".to_owned(), sequence(ValueType::Integer)),
     ];
     case.supplied = BTreeMap::from([
@@ -734,7 +736,7 @@ fn declared_parameter_order_controls_admission_and_first_refusal() {
     assert_integer(&a.elements()[0], 3);
 
     let mut case = Case::new(
-        ValueType::option(sequence(ValueType::Integer)),
+        crate::kernel::option_type(sequence(ValueType::Integer)),
         SnapshotValue::present(SnapshotValue::sequence(vec![
             SnapshotValue::integer("01"),
             SnapshotValue::boolean(true),
@@ -787,18 +789,18 @@ fn nested_sequences_preserve_sibling_boundaries() {
 /// Trace: FR-106-AC-3, FR-106-AC-8
 #[test]
 fn declared_sequence_bounds_are_checked_before_retaining_values() {
-    let declared = ValueType::collection(CollectionType::new(
+    let declared = crate::kernel::collection_type(
         CollectionKind::Sequence,
         ValueType::Boolean,
         Some(filament_exact::CardinalityBound::new(1, 2).expect("bound")),
-    ));
+    );
     for count in [0, 1, 2, 3] {
         let raw = SnapshotValue::sequence(vec![SnapshotValue::boolean(false); count]);
         let wire = json!({"sequence": vec![json!({"boolean": false}); count]});
         let mut parameter = Case::new(declared.clone(), raw, wire.clone());
         parameter.pre_call = true;
         let mut result = Case::new(
-            ValueType::option(ValueType::Boolean),
+            crate::kernel::option_type(ValueType::Boolean),
             SnapshotValue::absent(),
             json!({"absent": {}}),
         );
@@ -835,11 +837,11 @@ fn declared_sequence_bounds_are_checked_before_retaining_values() {
 #[test]
 fn model_owned_sequence_signature_admits_through_real_intake_and_checking() {
     let mut case = Case::new(
-        ValueType::collection(CollectionType::new(
+        crate::kernel::collection_type(
             CollectionKind::Sequence,
             ValueType::Integer,
             Some(filament_exact::CardinalityBound::at_most(4)),
-        )),
+        ),
         SnapshotValue::sequence(vec![
             SnapshotValue::integer("7"),
             SnapshotValue::integer("2"),
@@ -868,17 +870,17 @@ fn model_owned_sequence_signature_admits_through_real_intake_and_checking() {
 // ---------------------------------------------------------------------------
 
 fn int9() -> ValueType {
-    ValueType::Int(IntegerInterval::new(Integer::from(0_i64), Integer::from(9_i64)).expect("range"))
+    ValueType::Int(crate::kernel::interval(Integer::from(0_i64), Integer::from(9_i64)).expect("range"))
 }
 
 fn collection_of(kind: CollectionKind, element: ValueType, bound: Option<(u64, u64)>) -> ValueType {
-    ValueType::collection(CollectionType::new(
+    crate::kernel::collection_type(
         kind,
         element,
         bound.map(|(minimum, maximum)| {
             filament_exact::CardinalityBound::new(minimum, maximum).expect("non-empty bound")
         }),
-    ))
+    )
 }
 
 /// An integer element, as a raw value and as its wire object.

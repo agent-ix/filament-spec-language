@@ -125,6 +125,7 @@ fn unwind() -> ExpansionStop {
         cause: crate::simulation::model::EXHAUSTED,
         limit: None,
         allocation_requested: None,
+        kernel: None,
     }
 }
 fn attempt(system: ProtocolSystem<'_, Sc>, retained: u64, work: u64, cancelled: bool) -> Attempt {

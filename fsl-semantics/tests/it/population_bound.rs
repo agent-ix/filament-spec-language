@@ -40,6 +40,8 @@ fn unit(extra: &[(&str, &str)], declarations: &str) -> (String, DeclarationsOrRe
         fsl_foundation::Span { start: 0, end: 1 },
         package,
         ModelNormalizationLimits::UNLIMITED,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("the model admits");
     let built = crate::model_operations::parse_and_build(&text);
@@ -51,7 +53,7 @@ fn unit(extra: &[(&str, &str)], declarations: &str) -> (String, DeclarationsOrRe
         fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 admits the unit");
-    let assembled = PackageDeclarations::assemble(
+    let assembled = crate::kernel::assemble(
         raw.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         built,

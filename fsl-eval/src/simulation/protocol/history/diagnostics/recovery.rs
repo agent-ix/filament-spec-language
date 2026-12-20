@@ -230,6 +230,7 @@ fn constructing<T>(
                 cause: crate::simulation::model::EXHAUSTED,
                 limit: None,
                 allocation_requested: None,
+                kernel: None,
             })
         }
         Err(ValueConstructionStop::Expansion(original)) => Err(original),

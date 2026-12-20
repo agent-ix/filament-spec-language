@@ -17,7 +17,7 @@ use crate::context::EvalContext;
 use crate::simulation::expansion::{Expansion, ExpansionStop, StateFindings};
 use crate::simulation::footprint::Footprint;
 use crate::simulation::frontier::{Frontier, Limit};
-use crate::simulation::key::{StateKey, StateKeySet};
+use crate::simulation::key::{StateKey, StateKeyError, StateKeySet};
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Root};
 use crate::simulation::order::{expand, sort_initial, Expanded};
 use crate::simulation::reduction::{
@@ -166,14 +166,19 @@ pub trait TransitionSystem {
     /// when the system already holds it.
     ///
     /// # Errors
-    /// An identity with no canonical encoding or beyond the caller's byte bound.
+    /// An identity with no canonical encoding or beyond the caller's byte
+    /// bound, or the kernel stop of its encoding under `ctx`.
     #[implements("FR-101-AC-2")]
     fn encoded_state_key(
         &self,
         state: &Self::State,
         identity: IdentityLimits,
-    ) -> Result<StateKey, EncodingRefusal> {
-        crate::simulation::key::canonical_state_key(&self.key(state), identity)
+        _ctx: &EvalContext<'_>,
+    ) -> Result<StateKey, StateKeyError> {
+        Ok(crate::simulation::key::canonical_state_key(
+            &self.key(state),
+            identity,
+        )?)
     }
 
     /// The bytes identifying `state` in a checked-item search's visited set.
@@ -183,13 +188,15 @@ pub trait TransitionSystem {
     /// [`Self::encoded_state_key`].
     ///
     /// # Errors
-    /// An identity with no canonical encoding or beyond the caller's byte bound.
+    /// An identity with no canonical encoding or beyond the caller's byte
+    /// bound, or the kernel stop of its encoding under `ctx`.
     fn visited_state_key(
         &self,
         state: &Self::State,
         identity: IdentityLimits,
-    ) -> Result<StateKey, EncodingRefusal> {
-        self.encoded_state_key(state, identity)
+        ctx: &EvalContext<'_>,
+    ) -> Result<StateKey, StateKeyError> {
+        self.encoded_state_key(state, identity, ctx)
     }
 
     /// Canonical transition-order bytes under the caller's byte bound.
@@ -367,6 +374,7 @@ pub const CANCELLED_STOP: ExpansionStop = ExpansionStop {
     allocation_requested: None,
     cause: CANCELLED_CAUSE,
     limit: None,
+    kernel: None,
 };
 
 /// What [`TransitionSystem::successors`] returns: an [`Expansion`] or an
@@ -576,6 +584,7 @@ impl<S> QueuedState<S> {
                     allocation_requested: None,
                     cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
                     limit: None,
+                    kernel: None,
                 })
             }),
             Self::Original(state) => Ok(state),
@@ -616,7 +625,7 @@ pub(crate) fn explore<S: TransitionSystem>(
     let states = system
         .try_initial(ctx)
         .map_err(|error| NotSimulated::initial(error.into()))?;
-    let initial = sort_initial(system, identity, states)?;
+    let initial = sort_initial(system, identity, states, ctx)?;
     if initial.len() > limits.max_states {
         let frontier: Frontier = initial.iter().map(|item| item.key.clone()).collect();
         return Ok(Exploration {

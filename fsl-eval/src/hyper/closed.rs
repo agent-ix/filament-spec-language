@@ -284,8 +284,9 @@ pub fn closed_executions(
                     .state_key(
                         &next,
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        &*ctx,
                     )
-                    .map_err(ClosedStop::Encoding)?;
+                    .map_err(ClosedStop::from)?;
                 let order = system
                     .transition_key(&transition)
                     .map_err(ClosedStop::Encoding)?;
@@ -362,8 +363,9 @@ fn shortest_undefined_impl(
             .state_key(
                 &state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &*ctx,
             )
-            .map_err(ClosedStop::Encoding)?;
+            .map_err(ClosedStop::from)?;
         if let Some(level) = levels.first_mut() {
             level.push(nodes.len());
         }
@@ -433,8 +435,9 @@ fn shortest_undefined_impl(
                     .state_key(
                         &next,
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        &*ctx,
                     )
-                    .map_err(ClosedStop::Encoding)?;
+                    .map_err(ClosedStop::from)?;
                 let order = system
                     .transition_key(&transition)
                     .map_err(ClosedStop::Encoding)?;
@@ -1051,13 +1054,15 @@ fn stop_position(verdict: &ClosedVerdict) -> u64 {
 ///
 /// # Errors
 ///
-/// [`EncodingRefusal`] when the state has no canonical key.
+/// [`crate::simulation::StateKeyError`] when the state has no canonical key,
+/// or the kernel stops its encoding under `ctx`.
 pub fn closed_state_key(
     system: &ModelSystem<'_>,
     clause: &CheckedHyperClause,
     execution: &ClosedExecution,
     position: u64,
-) -> Result<Option<StateKey>, EncodingRefusal> {
+    ctx: &EvalContext<'_>,
+) -> Result<Option<StateKey>, crate::simulation::StateKeyError> {
     let Ok(index) = usize::try_from(position) else {
         return Ok(None);
     };
@@ -1075,6 +1080,7 @@ pub fn closed_state_key(
         .state_key(
             state,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            ctx,
         )
         .map(|(_, key)| Some(key))
 }
@@ -1090,5 +1096,6 @@ fn model_has_no_protocol_finding() -> ClosedStop {
             "established-invariant-broken",
         ),
         limit: None,
+        kernel: None,
     })
 }

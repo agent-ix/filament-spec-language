@@ -17,6 +17,23 @@ mod tests {
     }
 
     #[test]
+    #[trace("FR-262-AC-14")]
+    fn a_kernel_stop_carried_by_a_domain_expansion_stays_a_stop() {
+        let kernel = filament_exact::Stop::ValueLimit {
+            limit: filament_exact::LimitKind::LiveOccurrences,
+            bound: 1,
+            needed: filament_exact::Needed::Unrepresentable,
+        };
+        let failure = expansion_failure(ModelKeyExpansionError::Expansion(
+            ExpansionStop::from_stop(kernel.clone()),
+        ));
+        assert!(matches!(
+            failure,
+            AdmissionFailure::Stopped(stop) if stop == kernel
+        ));
+    }
+
+    #[test]
     #[trace("FSpec-FR-331-AC-87")]
     fn repeated_candidate_checks_share_the_request_output_allowance() {
         let owner = std::sync::Mutex::new(OutputAdmission::new(OutputAdmissionLimits {

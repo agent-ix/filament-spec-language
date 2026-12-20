@@ -126,8 +126,8 @@ impl<'r, 's, 'b> Joint<'r, 's, 'b> {
             return ExpansionStop::allocation(*requested);
         }
         if let Some(HyperProductHalt::Atom(AtomStop::Unobservable(stop))) = slot.as_ref() {
-            if stop.allocation_requested.is_some() {
-                return *stop;
+            if stop.allocation_requested.is_some() || stop.kernel.is_some() {
+                return stop.clone();
             }
         }
         if let Some(HyperProductHalt::Atom(AtomStop::Refused(outcome))) = slot.as_ref() {
@@ -136,14 +136,15 @@ impl<'r, 's, 'b> Joint<'r, 's, 'b> {
             }
         }
         if let Some(HyperProductHalt::Expansion { stop, .. }) = slot.as_ref() {
-            if stop.allocation_requested.is_some() {
-                return *stop;
+            if stop.allocation_requested.is_some() || stop.kernel.is_some() {
+                return stop.clone();
             }
         }
         ExpansionStop {
             allocation_requested: None,
             cause: STOPPED,
             limit: None,
+            kernel: None,
         }
     }
 
@@ -169,13 +170,23 @@ impl<'r, 's, 'b> Joint<'r, 's, 'b> {
             .iter()
             .zip(components)
             .map(|(system, state)| {
-                system
-                    .state_key(
-                        state,
-                        filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    )
+                let keyed = system.state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &self.ctx(),
+                );
+                keyed
                     .map(|(bytes, _)| crate::simulation::StateKey::from_canonical_bytes(bytes))
-                    .map_err(|refusal| self.record(HyperProductHalt::Encoding(refusal)))
+                    .map_err(|error| {
+                        self.record(match error {
+                            crate::simulation::StateKeyError::Encoding(refusal) => {
+                                HyperProductHalt::Encoding(refusal)
+                            }
+                            crate::simulation::StateKeyError::Stopped(stop) => {
+                                HyperProductHalt::from(stop)
+                            }
+                        })
+                    })
             })
             .collect()
     }
@@ -309,8 +320,11 @@ impl<'r, 's, 'b> Joint<'r, 's, 'b> {
         })?;
         let expansion = system
             .successors(model, &mut **self.ctx.borrow_mut())
-            .inspect_err(|&stop| {
-                self.record(HyperProductHalt::Expansion { component, stop });
+            .inspect_err(|stop| {
+                self.record(HyperProductHalt::Expansion {
+                    component,
+                    stop: stop.clone(),
+                });
             })?;
         let contracts = expansion
             .findings
