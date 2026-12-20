@@ -620,7 +620,10 @@ pub(in crate::probability_certificate) mod tests {
     use ix_trace_rs::trace;
 
     fn fraction(n: u64, d: u64) -> Rational {
-        Rational::new(n.into(), d.into()).unwrap()
+        crate::exec_fixture::fixture_rational(
+            i64::try_from(n).unwrap(),
+            i64::try_from(d).unwrap(),
+        )
     }
 
     #[trace(

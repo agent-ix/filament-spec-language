@@ -3,8 +3,8 @@
 //! caller's cancellation handle, the way a production route root builds them.
 
 use filament_eval::StorageLimits;
-use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
-use fsl_eval::{context::StorageSettings, EvalContext};
+use filament_exact::{Bounds, Cancel, Integer, Rational, StorageBudget, StorageClass, ValueLimits};
+use fsl_eval::context::{EvalContext, StorageSettings};
 use fsl_foundation::exec::{Exec, StorageOwner};
 
 /// Finite value limits generous enough for every fixture in this crate.
@@ -77,4 +77,40 @@ impl Root {
             },
         )
     }
+}
+
+/// An integer admitted under a fresh test route's value and storage limits.
+pub(crate) fn fixture_integer(value: i64) -> Integer {
+    let root = Root::new();
+    let ctx = root.ctx();
+    crate::certificate::exact_ops::copy_integer(&Integer::from(value), &ctx)
+        .expect("fixture integer fits its bounded route")
+}
+
+/// A rational admitted under a fresh test route's value and storage limits.
+pub(crate) fn fixture_rational(numerator: i64, denominator: i64) -> Rational {
+    let root = Root::new();
+    let ctx = root.ctx();
+    crate::certificate::exact_ops::ratio(
+        &Integer::from(numerator),
+        &Integer::from(denominator),
+        &ctx,
+    )
+    .expect("fixture rational fits its bounded route")
+}
+
+/// An integer copy admitted under a fresh test route's value and storage limits.
+pub(crate) fn copy_integer(value: &Integer) -> Integer {
+    let root = Root::new();
+    let ctx = root.ctx();
+    crate::certificate::exact_ops::copy_integer(value, &ctx)
+        .expect("fixture integer copy fits its bounded route")
+}
+
+/// A rational copy admitted under a fresh test route's value and storage limits.
+pub(crate) fn copy_rational(value: &Rational) -> Rational {
+    let root = Root::new();
+    let ctx = root.ctx();
+    crate::certificate::exact_ops::copy_rational(value, &ctx)
+        .expect("fixture rational copy fits its bounded route")
 }

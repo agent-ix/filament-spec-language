@@ -2158,7 +2158,7 @@ fn quotient(
 fn expectation(edges: &[(usize, Rational)], values: &[Rational]) -> Rational {
     edges
         .iter()
-        .fold(meter.integer(0)?, |value, (to, probability)| {
+        .fold(crate::probability_certificate::document::timed::probability_fixture_integer(0), |value, (to, probability)| {
             value.add(&probability.mul(&values[*to]))
         })
 }
@@ -3475,9 +3475,9 @@ mod tests {
         let system = world.system();
         let cancel = Cancel::new();
         for (name, bounds) in [
-            ("ClosedOne", [meter.integer(0)?, ratio(1, 2)]),
-            ("ClosedHalf", [ratio(1, 2), meter.integer(1)?]),
-            ("StrictHalf", [meter.integer(0)?, ratio(1, 2)]),
+            ("ClosedOne", [crate::probability_certificate::document::timed::probability_fixture_integer(0), ratio(1, 2)]),
+            ("ClosedHalf", [ratio(1, 2), crate::probability_certificate::document::timed::probability_fixture_integer(1)]),
+            ("StrictHalf", [crate::probability_certificate::document::timed::probability_fixture_integer(0), ratio(1, 2)]),
         ] {
             let claim = world
                 .package
@@ -3551,8 +3551,8 @@ mod tests {
             .expect("positive exit mass");
         assert_eq!(normalized, vec![(1, ratio(1, 2)), (2, ratio(1, 2))]);
         assert_eq!(
-            expectation(&normalized, &[meter.integer(0)?, ratio(1, 2), ratio(-1, 2)]),
-            meter.integer(0)?
+            expectation(&normalized, &[crate::probability_certificate::document::timed::probability_fixture_integer(0), ratio(1, 2), ratio(-1, 2)]),
+            crate::probability_certificate::document::timed::probability_fixture_integer(0)
         );
     }
 
@@ -3586,15 +3586,15 @@ mod tests {
     fn signed_absorbing_cycle_is_solved_exactly() {
         // A=.5B+.5(.5); B=.5A+.5(-.5).
         let mut rows = vec![
-            vec![meter.integer(1)?, ratio(-1, 2), ratio(1, 4)],
-            vec![ratio(-1, 2), meter.integer(1)?, ratio(-1, 4)],
+            vec![crate::probability_certificate::document::timed::probability_fixture_integer(1), ratio(-1, 2), ratio(1, 4)],
+            vec![ratio(-1, 2), crate::probability_certificate::document::timed::probability_fixture_integer(1), ratio(-1, 4)],
         ];
         eliminate(&mut rows, |_| Ok(())).expect("absorbing signed chain");
         assert_eq!(
             rows,
             vec![
-                vec![meter.integer(1)?, meter.integer(0)?, ratio(1, 6)],
-                vec![meter.integer(0)?, meter.integer(1)?, ratio(-1, 6)]
+                vec![crate::probability_certificate::document::timed::probability_fixture_integer(1), crate::probability_certificate::document::timed::probability_fixture_integer(0), ratio(1, 6)],
+                vec![crate::probability_certificate::document::timed::probability_fixture_integer(0), crate::probability_certificate::document::timed::probability_fixture_integer(1), ratio(-1, 6)]
             ]
         );
     }
@@ -3602,7 +3602,7 @@ mod tests {
     #[trace("FR-877-AC-18")]
     #[test]
     fn an_undetermined_closed_retry_value_is_not_a_solution() {
-        let mut rows = vec![vec![meter.integer(0)?, meter.integer(0)?]];
+        let mut rows = vec![vec![crate::probability_certificate::document::timed::probability_fixture_integer(0), crate::probability_certificate::document::timed::probability_fixture_integer(0)]];
         assert!(matches!(
             eliminate(&mut rows, |_| Ok(())),
             Err(Error::Unsupported)

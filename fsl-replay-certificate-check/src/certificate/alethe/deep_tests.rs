@@ -11,6 +11,7 @@ use filament_exact::{Integer, Rational};
 use ix_trace_rs::trace;
 
 use super::*;
+use super::walks::term_nodes;
 
 const DEPTH: usize = 100_000;
 const SMALL_STACK: usize = 512 * 1024;

@@ -13,6 +13,22 @@ use fsl_eval::simulation::model::{ClockValuation, ModelSimState, TimedState, Tim
 use ix_trace_rs::implements;
 use serde_json::{json, Value as JsonValue};
 
+/// A shared test check for constructing exact probability values.
+#[cfg(test)]
+pub(crate) fn unbounded_probability_check() -> &'static ProbabilityCheck<'static> {
+    let limits = crate::probability_certificate::document::tests::limits();
+    let bounds: &'static ProbabilityBounds =
+        Box::leak(Box::new(ProbabilityBounds::new(&limits, &Cancel::new())));
+    Box::leak(Box::new(ProbabilityCheck::start(bounds)))
+}
+
+#[cfg(test)]
+pub(crate) fn probability_fixture_integer(value: i64) -> Rational {
+    unbounded_probability_check()
+        .integer(value)
+        .expect("fixture integer fits the test check")
+}
+
 mod admission;
 mod chain;
 mod chain_replay;
@@ -11202,11 +11218,11 @@ mod digital_key_clock_tests {
             let value = |name: &str| listed_clock_value(listed, &identity(name), 2);
             assert_eq!(
                 value("a"),
-                Rational::new(Integer::from(1i64), Integer::from(2i64)).ok()
+                Some(crate::exec_fixture::fixture_rational(1, 2))
             );
             assert_eq!(
                 value("x"),
-                Rational::new(Integer::from(3i64), Integer::from(2i64)).ok()
+                Some(crate::exec_fixture::fixture_rational(3, 2))
             );
         }
     }
@@ -11238,8 +11254,7 @@ mod quiescent_infinity_tests {
         let choices = if reaches {
             vec![vec![ProbabilityEdge {
                 target: key("T"),
-                probability: Rational::new(Integer::from(1i64), Integer::from(1i64))
-                    .expect("nonzero"),
+                probability: crate::exec_fixture::fixture_rational(1, 1),
             }]]
         } else {
             Vec::new()
@@ -11288,7 +11303,7 @@ mod quiescent_infinity_tests {
     }
 
     fn at_least() -> Bound {
-        Bound::AtLeast(Rational::new(Integer::from(1i64), Integer::from(1i64)).expect("nonzero"))
+        Bound::AtLeast(crate::exec_fixture::fixture_rational(1, 1))
     }
 
     /// FR-921-AC-6: a quiescent state keeps its enabled steps, so a target the
@@ -11351,7 +11366,7 @@ mod deep_chain_tests {
                         terminal: None,
                         choices: vec![vec![ProbabilityEdge {
                             target: key(index + 1),
-                            probability: meter.integer(1)?,
+                            probability: probability_fixture_integer(1),
                         }]],
                     }
                 };
@@ -11380,7 +11395,9 @@ mod deep_chain_tests {
                 let mass = mass_of(
                     &graph,
                     &BTreeMap::new(),
-                    &|_, verdict| if verdict { meter.integer(1)? } else { meter.integer(0)? },
+                    &|_, verdict| {
+                        probability_fixture_integer(if verdict { 1 } else { 0 })
+                    },
                     &start,
                     &mut BTreeMap::new(),
                     &mut BTreeSet::new(),
@@ -11388,7 +11405,7 @@ mod deep_chain_tests {
                     &|_| Ok(()),
                 )
                 .expect("the chain has a mass");
-                assert_eq!(mass, meter.integer(1)?);
+                assert_eq!(mass, probability_fixture_integer(1));
             })
             .expect("the thread starts")
             .join()
@@ -11420,7 +11437,10 @@ mod deep_chain_tests {
                     &|choice, target| {
                         choice
                             .iter()
-                            .any(|edge| &edge.target == target && edge.probability > meter.integer(0)?)
+                            .any(|edge| {
+                                &edge.target == target
+                                    && edge.probability > probability_fixture_integer(0)
+                            })
                     },
                 )
                 .expect("the chain is walkable");
@@ -11450,9 +11470,17 @@ mod deep_chain_tests {
                     ),
                     arguments: vec![filament_exact::Value::Integer(Integer::from(index as u64))],
                 };
-                let tied: Vec<_> = (0..3_000).map(|index| (identity(index), meter.integer(1)?)).collect();
+                let tied: Vec<_> = (0..3_000)
+                    .map(|index| (identity(index), probability_fixture_integer(1)))
+                    .collect();
                 let mut out = Vec::new();
-                let result = weighted_orderings(&tied, &meter.integer(1)?, &mut Vec::new(), &mut out, 1);
+                let result = weighted_orderings(
+                    &tied,
+                    &probability_fixture_integer(1),
+                    &mut Vec::new(),
+                    &mut out,
+                    1,
+                );
                 assert!(matches!(
                     result,
                     Err(ProbabilityDocumentError::Limit {

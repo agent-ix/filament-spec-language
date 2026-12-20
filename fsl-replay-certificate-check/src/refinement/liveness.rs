@@ -269,7 +269,7 @@ mod candidate_tests {
         let steps = vec![vec![step(0, b"c", None, 0, b"c")]];
         let constraints: Vec<Constraint> = Vec::new();
         let root = Root::new();
-        let exec = root.exec();
+        let exec = root.ctx();
         assert!(!candidate_lasso_has_fair_run_with_recurring_edge(
             &positions,
             &steps,

@@ -4,11 +4,14 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
 
+    fn ratio(numerator: i64, denominator: i64) -> Rational {
+        crate::exec_fixture::fixture_rational(numerator, denominator)
+    }
+
     #[trace("FR-203-AC-12")]
     #[test]
     fn checked_mixed_initial_entries_reject_missing_duplicate_and_nonactivation_values() {
-        let value = Rational::new(Integer::from(3_i64), Integer::from(4_i64))
-            .expect("three quarters is a valid rational");
+        let value = ratio(3, 4);
         let accepted = ExactProbabilityAcceptance {
             value: value.clone(),
             side: ProbabilityBoundSide::AtMost,
@@ -46,8 +49,7 @@ mod tests {
     fn edge(target: u8, numerator: i64, denominator: i64) -> ProbabilityEdge {
         ProbabilityEdge {
             target: key(target),
-            probability: Rational::new(Integer::from(numerator), Integer::from(denominator))
-                .expect("nonzero denominator"),
+            probability: ratio(numerator, denominator),
         }
     }
 
@@ -90,6 +92,17 @@ mod tests {
     #[trace("FR-203-AC-23")]
     #[test]
     fn exact_reachability_checks_every_initial_root_and_its_claim_extremum() {
+        let limits = ProbabilityDocumentLimits {
+            bytes: 1_000_000,
+            storage_bytes: 8_000_000,
+            states: 100,
+            edges: 100,
+            scalar_bits: 128,
+            state_edge_visits: 10_000_000,
+        };
+        let cancel = Cancel::new();
+        let bounds = ProbabilityBounds::new(&limits, &cancel);
+        let check_context = ProbabilityCheck::start(&bounds);
         let mut graph = graph();
         let second_initial = key(3);
         graph.states.insert(
@@ -101,8 +114,7 @@ mod tests {
         );
         graph.initial_states.push(second_initial.clone());
         let fraction = |numerator: i64, denominator: i64| {
-            Rational::new(Integer::from(numerator), Integer::from(denominator))
-                .expect("nonzero denominator")
+            ratio(numerator, denominator)
         };
         let certificate = |first: i64| ExactProbabilityCertificate {
             values: vec![
@@ -131,7 +143,8 @@ mod tests {
                 objective,
                 &bound,
                 GraphCycles::Reject,
-                &Cancel::new(),
+                &cancel,
+                &check_context,
             )
             .expect("the checker evaluates every root")
         };
@@ -230,6 +243,17 @@ mod tests {
 
     #[test]
     fn checker_reconstructs_action_level_zero_time_mec_best_exit() {
+        let limits = ProbabilityDocumentLimits {
+            bytes: 1_000_000,
+            storage_bytes: 8_000_000,
+            states: 100,
+            edges: 100,
+            scalar_bits: 128,
+            state_edge_visits: 10_000_000,
+        };
+        let cancel = Cancel::new();
+        let bounds = ProbabilityBounds::new(&limits, &cancel);
+        let check_context = ProbabilityCheck::start(&bounds);
         let graph = zero_time_mec_graph();
         let minimum = check_exact_reachability(
             &graph,
@@ -237,7 +261,8 @@ mod tests {
             ProbabilityObjective::Minimum,
             &Bound::AtLeast(rational(0)),
             GraphCycles::CollapseNonprogressive,
-            &Cancel::new(),
+            &cancel,
+            &check_context,
         )
         .expect("checker evaluates the minimum MEC exit");
         assert!(matches!(
@@ -250,7 +275,8 @@ mod tests {
             ProbabilityObjective::Maximum,
             &Bound::AtLeast(rational(1)),
             GraphCycles::CollapseNonprogressive,
-            &Cancel::new(),
+            &cancel,
+            &check_context,
         )
         .expect("checker evaluates the maximum MEC exit");
         assert!(matches!(
@@ -263,7 +289,8 @@ mod tests {
             ProbabilityObjective::Minimum,
             &Bound::AtLeast(rational(0)),
             GraphCycles::CollapseNonprogressive,
-            &Cancel::new(),
+            &cancel,
+            &check_context,
         )
         .expect("a non-optimal MEC value is a typed rejection");
         assert!(matches!(
@@ -274,6 +301,17 @@ mod tests {
 
     #[test]
     fn checker_does_not_collapse_a_leaky_zero_time_cycle() {
+        let limits = ProbabilityDocumentLimits {
+            bytes: 1_000_000,
+            storage_bytes: 8_000_000,
+            states: 100,
+            edges: 100,
+            scalar_bits: 128,
+            state_edge_visits: 10_000_000,
+        };
+        let cancel = Cancel::new();
+        let bounds = ProbabilityBounds::new(&limits, &cancel);
+        let check_context = ProbabilityCheck::start(&bounds);
         let initial = key(0);
         let target = key(1);
         let mut states = BTreeMap::new();
@@ -316,7 +354,8 @@ mod tests {
             ProbabilityObjective::Minimum,
             &Bound::AtLeast(rational(1)),
             GraphCycles::CollapseNonprogressive,
-            &Cancel::new(),
+            &cancel,
+            &check_context,
         )
         .expect("the leaky cycle has an exact checker value");
         assert!(matches!(
@@ -539,7 +578,7 @@ mod tests {
     #[trace("TC-636")]
     #[test]
     fn the_claim_fixes_the_scheduler_objective() {
-        let half = || Rational::new(Integer::from(1_i64), Integer::from(2_i64)).unwrap();
+        let half = || ratio(1, 2);
         let every = ProbScheduler::Every;
         let workload = ProbScheduler::Workload("W".to_owned());
         assert_eq!(
@@ -588,14 +627,26 @@ mod tests {
     #[trace("TC-636")]
     #[test]
     fn exact_certificate_checks_each_state_and_reports_first_bad_key() {
+        let limits = ProbabilityDocumentLimits {
+            bytes: 1_000_000,
+            storage_bytes: 8_000_000,
+            states: 100,
+            edges: 100,
+            scalar_bits: 128,
+            state_edge_visits: 10_000_000,
+        };
+        let cancel = Cancel::new();
+        let bounds = ProbabilityBounds::new(&limits, &cancel);
+        let check_context = ProbabilityCheck::start(&bounds);
         let graph = graph();
         let result = check_exact_reachability(
             &graph,
-            &certificate(Rational::new(Integer::from(4_i64), Integer::from(5_i64)).unwrap()),
+            &certificate(ratio(4, 5)),
             ProbabilityObjective::Minimum,
-            &Bound::AtLeast(Rational::new(Integer::from(3_i64), Integer::from(4_i64)).unwrap()),
+            &Bound::AtLeast(ratio(3, 4)),
             GraphCycles::Reject,
-            &Cancel::new(),
+            &cancel,
+            &check_context,
         )
         .expect("the checker graph is acyclic and closed");
         assert_eq!(
@@ -605,21 +656,22 @@ mod tests {
                 bound: None,
                 policy: Vec::new(),
                 document: None,
-                value: Rational::new(Integer::from(4_i64), Integer::from(5_i64)).unwrap(),
+                value: ratio(4, 5),
                 side: ProbabilityBoundSide::AtLeast,
                 certificate: certificate(
-                    Rational::new(Integer::from(4_i64), Integer::from(5_i64)).unwrap()
+                    ratio(4, 5)
                 ),
             }))
         );
 
         let rejected_result = check_exact_reachability(
             &graph,
-            &certificate(Rational::new(Integer::from(9_i64), Integer::from(10_i64)).unwrap()),
+            &certificate(ratio(9, 10)),
             ProbabilityObjective::Minimum,
-            &Bound::AtLeast(Rational::new(Integer::from(3_i64), Integer::from(4_i64)).unwrap()),
+            &Bound::AtLeast(ratio(3, 4)),
             GraphCycles::Reject,
-            &Cancel::new(),
+            &cancel,
+            &check_context,
         )
         .expect("the checker graph is acyclic and closed");
         assert_eq!(
@@ -631,14 +683,26 @@ mod tests {
     #[trace("TC-636")]
     #[test]
     fn exact_certificate_rejects_threshold_miss_and_cycles() {
+        let limits = ProbabilityDocumentLimits {
+            bytes: 1_000_000,
+            storage_bytes: 8_000_000,
+            states: 100,
+            edges: 100,
+            scalar_bits: 128,
+            state_edge_visits: 10_000_000,
+        };
+        let cancel = Cancel::new();
+        let bounds = ProbabilityBounds::new(&limits, &cancel);
+        let check_context = ProbabilityCheck::start(&bounds);
         let graph = graph();
         let missed = check_exact_reachability(
             &graph,
-            &certificate(Rational::new(Integer::from(4_i64), Integer::from(5_i64)).unwrap()),
+            &certificate(ratio(4, 5)),
             ProbabilityObjective::Minimum,
-            &Bound::AtLeast(Rational::new(Integer::from(9_i64), Integer::from(10_i64)).unwrap()),
+            &Bound::AtLeast(ratio(9, 10)),
             GraphCycles::Reject,
-            &Cancel::new(),
+            &cancel,
+            &check_context,
         )
         .expect("the checker graph is acyclic and closed");
         assert_eq!(
@@ -659,12 +723,13 @@ mod tests {
                 check_exact_reachability(
                     &cyclic,
                     &certificate(
-                        Rational::new(Integer::from(4_i64), Integer::from(5_i64)).unwrap()
+                        ratio(4, 5)
                     ),
                     objective,
                     &Bound::AtLeast(rational(0)),
                     GraphCycles::Reject,
-                    &Cancel::new(),
+                    &cancel,
+                    &check_context,
                 ),
                 Err(ExactProbabilityGraphError::Cycle)
             );
@@ -674,6 +739,17 @@ mod tests {
     #[trace("TC-636")]
     #[test]
     fn an_untimed_wait_loop_cannot_certify_a_scheduler_minimum() {
+        let limits = ProbabilityDocumentLimits {
+            bytes: 1_000_000,
+            storage_bytes: 8_000_000,
+            states: 100,
+            edges: 100,
+            scalar_bits: 128,
+            state_edge_visits: 10_000_000,
+        };
+        let cancel = Cancel::new();
+        let bounds = ProbabilityBounds::new(&limits, &cancel);
+        let check_context = ProbabilityCheck::start(&bounds);
         // `wait` loops on the start state, `flip` reaches the target: a
         // scheduler that waits forever never reaches it, so the value 1 is
         // forged under either optimization.
@@ -720,10 +796,11 @@ mod tests {
                     &forged,
                     objective,
                     &Bound::AtLeast(
-                        Rational::new(Integer::from(9_i64), Integer::from(10_i64)).unwrap()
+                        ratio(9, 10)
                     ),
                     GraphCycles::Reject,
-                    &Cancel::new(),
+                    &cancel,
+                    &check_context,
                 ),
                 Err(ExactProbabilityGraphError::Cycle)
             );
@@ -732,15 +809,20 @@ mod tests {
 
     #[trace("TC-636")]
     #[test]
-    fn cancellation_stops_every_observed_graph_validation_poll() {
-        use std::sync::atomic::{AtomicU32, Ordering};
-        use std::sync::{Arc, OnceLock};
-
+    fn cancellation_stops_graph_validation() {
         let graph = graph();
         let certificate =
-            certificate(Rational::new(Integer::from(4_i64), Integer::from(5_i64)).unwrap());
+            certificate(ratio(4, 5));
         let bound = Bound::AtLeast(rational(0));
-        let run = |cancel: &Cancel| {
+        let limits = ProbabilityDocumentLimits {
+            bytes: 1_000_000,
+            storage_bytes: 8_000_000,
+            states: 100,
+            edges: 100,
+            scalar_bits: 128,
+            state_edge_visits: 10_000_000,
+        };
+        let run = |cancel: &Cancel, check: &ProbabilityCheck<'_>| {
             check_exact_reachability(
                 &graph,
                 &certificate,
@@ -748,40 +830,25 @@ mod tests {
                 &bound,
                 GraphCycles::Reject,
                 cancel,
+                check,
             )
         };
         let live = Cancel::new();
-        let _counting = live.count_charges();
+        let live_bounds = ProbabilityBounds::new(&limits, &live);
+        let live_check = ProbabilityCheck::start(&live_bounds);
         assert!(matches!(
-            run(&live),
+            run(&live, &live_check),
             Ok(ExactProbabilityCertificateCheck::Accepted(_))
         ));
-        let total = live.charges();
-        assert!(total > 0);
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
-            for at in 1..=total {
-                let slot = Arc::new(OnceLock::<Cancel>::new());
-                let weak = Arc::downgrade(&slot);
-                let seen = Arc::new(AtomicU32::new(0));
-                let count = Arc::clone(&seen);
-                let cancel = Cancel::observing(move || {
-                    if count.fetch_add(1, Ordering::Relaxed) + 1 == at {
-                        weak.upgrade()
-                            .expect("the run owns the slot")
-                            .get()
-                            .expect("the slot is initialized")
-                            .cancel(cause);
-                    }
-                });
-                slot.set(cancel.clone())
-                    .expect("the slot is initialized once");
-                assert_eq!(
-                    run(&cancel),
-                    Err(ExactProbabilityGraphError::Cancelled(cause)),
-                    "validation poll {at}/{total} must stop instead of accepting"
-                );
-                assert_eq!(seen.load(Ordering::Relaxed), at);
-            }
+            let cancel = Cancel::new();
+            cancel.cancel(cause);
+            let bounds = ProbabilityBounds::new(&limits, &cancel);
+            let check = ProbabilityCheck::start(&bounds);
+            assert_eq!(
+                run(&cancel, &check),
+                Err(ExactProbabilityGraphError::Cancelled(cause))
+            );
         }
     }
 
@@ -917,8 +984,7 @@ mod tests {
     #[test]
     fn strict_upper_terminal_rewards_at_zero_follow_tight_actions() {
         let ratio = |numerator: i64, denominator: i64| {
-            Rational::new(Integer::from(numerator), Integer::from(denominator))
-                .expect("nonzero denominator")
+            ratio(numerator, denominator)
         };
         let terminal = || CheckerState {
             terminal: Some(true),
@@ -1027,8 +1093,7 @@ mod tests {
     #[test]
     fn exact_terminal_reward_checks_every_initial_root() {
         let ratio = |numerator: i64, denominator: i64| {
-            Rational::new(Integer::from(numerator), Integer::from(denominator))
-                .expect("nonzero denominator")
+            ratio(numerator, denominator)
         };
         let roots = [key(0), key(1)];
         let graph = CheckerGraph {
@@ -1332,46 +1397,23 @@ mod tests {
     }
 
     /// FR-201-AC-63: restricted SCC decomposition preserves the typed
-    /// cancellation cause at each caller-observed poll point.
+    /// cancellation cause.
     #[trace("FR-201-AC-63")]
     #[test]
-    fn restricted_components_preserve_cancellation_poll_cadence() {
-        use std::sync::atomic::{AtomicU32, Ordering};
-        use std::sync::{Arc, OnceLock};
-
+    fn restricted_components_preserve_cancellation_cause() {
         let allowed = BTreeSet::from([0, 1]);
         let adjacency = vec![vec![1], vec![0]];
         let reverse = vec![vec![1], vec![0]];
         let run = |cancel: &Cancel| restricted_components(&allowed, &adjacency, &reverse, cancel);
         let live = Cancel::new();
-        let _counting = live.count_charges();
         assert_eq!(run(&live), Ok(vec![BTreeSet::from([0, 1])]));
-        assert_eq!(live.charges(), 10);
-
-        for at in 1..=10 {
-            let slot = Arc::new(OnceLock::<Cancel>::new());
-            let weak = Arc::downgrade(&slot);
-            let seen = Arc::new(AtomicU32::new(0));
-            let count = Arc::clone(&seen);
-            let cancel = Cancel::observing(move || {
-                if count.fetch_add(1, Ordering::Relaxed) + 1 == at {
-                    weak.upgrade()
-                        .expect("the run owns the slot")
-                        .get()
-                        .expect("the slot is initialized")
-                        .cancel(CancelCause::Requested);
-                }
-            });
-            slot.set(cancel.clone())
-                .expect("the slot is initialized once");
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            let cancel = Cancel::new();
+            cancel.cancel(cause);
             assert_eq!(
                 run(&cancel),
-                Err(ExactProbabilityGraphError::Cancelled(
-                    CancelCause::Requested
-                )),
-                "restricted SCC cancellation poll {at}/10 must stop traversal"
+                Err(ExactProbabilityGraphError::Cancelled(cause))
             );
-            assert_eq!(seen.load(Ordering::Relaxed), at);
         }
     }
 

@@ -1900,6 +1900,8 @@ mod tests {
     #[test]
     #[trace("FR-249-AC-1", "FR-245-AC-4")]
     fn task_atom_reference_indices_choose_the_general_zone_operation() {
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         for (left, right) in [(0, 0), (0, 1), (1, 0)] {
             let bound = Integer::from(2_i64);
             let atom = ClockAtom {
@@ -1908,15 +1910,17 @@ mod tests {
                 strict: false,
                 bound: Rational::from_integer(bound.clone()),
             };
-            let mut actual = Zone::universe(3);
+            let mut actual = Zone::universe(3, &ctx).expect("fixture zone fits its context");
             assert!(!task_atom_is_diagonal(&atom));
-            let mut expected = actual.clone();
-            expected.constrain(left, right, &bound, false).unwrap();
-            constrain_task_atom(&mut actual, &atom, &bound)
+            let mut expected = actual.copy(&ctx).expect("fixture zone can be copied");
+            expected.constrain(left, right, &bound, false, &ctx).unwrap();
+            constrain_task_atom(&mut actual, &atom, &bound, &ctx)
                 .expect("reference indices use constrain, not the diagonal-only operation");
             assert_eq!(actual, expected);
             assert!(matches!(
-                Zone::universe(3).constrain_diagonal(left, right, &bound, false),
+                Zone::universe(3, &ctx)
+                    .expect("fixture zone fits its context")
+                    .constrain_diagonal(left, right, &bound, false, &ctx),
                 Err(ZoneError::NotDiagonal { .. })
             ));
         }
@@ -1925,6 +1929,8 @@ mod tests {
     #[test]
     #[trace("FR-249-AC-1", "FR-245-AC-4")]
     fn task_atom_two_real_clocks_choose_the_diagonal_zone_operation() {
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         for (left, right) in [(1, 2), (2, 1)] {
             let bound = Integer::from(2_i64);
             let atom = ClockAtom {
@@ -1933,13 +1939,14 @@ mod tests {
                 strict: true,
                 bound: Rational::from_integer(bound.clone()),
             };
-            let mut actual = Zone::universe(3);
+            let mut actual = Zone::universe(3, &ctx).expect("fixture zone fits its context");
             assert!(task_atom_is_diagonal(&atom));
-            let mut expected = actual.clone();
+            let mut expected = actual.copy(&ctx).expect("fixture zone can be copied");
             expected
-                .constrain_diagonal(left, right, &bound, true)
+                .constrain_diagonal(left, right, &bound, true, &ctx)
                 .unwrap();
-            constrain_task_atom(&mut actual, &atom, &bound).expect("two distinct real clocks");
+            constrain_task_atom(&mut actual, &atom, &bound, &ctx)
+                .expect("two distinct real clocks");
             assert_eq!(actual, expected);
         }
     }
@@ -1947,6 +1954,8 @@ mod tests {
     #[test]
     #[trace("FR-249-AC-1", "FR-245-AC-4")]
     fn task_atom_same_real_clock_keeps_the_diagonal_shape_refusal() {
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         let bound = Integer::from(2_i64);
         let atom = ClockAtom {
             left: 1,
@@ -1954,15 +1963,15 @@ mod tests {
             strict: false,
             bound: Rational::from_integer(bound.clone()),
         };
-        let mut zone = Zone::universe(3);
+        let mut zone = Zone::universe(3, &ctx).expect("fixture zone fits its context");
         assert!(task_atom_is_diagonal(&atom));
-        let original = zone.clone();
+        let original = zone.copy(&ctx).expect("fixture zone can be copied");
         assert_eq!(
-            constrain_task_atom(&mut zone, &atom, &bound),
+            constrain_task_atom(&mut zone, &atom, &bound, &ctx),
             Err(ZoneError::NotDiagonal { left: 1, right: 1 })
         );
         assert_eq!(zone, original);
-        zone.constrain(1, 1, &bound, false)
+        zone.constrain(1, 1, &bound, false, &ctx)
             .expect("general constraint would accept this different operation");
     }
 
@@ -1996,10 +2005,12 @@ mod tests {
 
     /// A one-clock zone `low <= x <= high`.
     fn between(low: i64, high: i64) -> Zone {
-        let mut zone = Zone::universe(2);
-        zone.constrain(0, 1, &Integer::from(-low), false)
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
+        let mut zone = Zone::universe(2, &ctx).expect("fixture zone fits its context");
+        zone.constrain(0, 1, &Integer::from(-low), false, &ctx)
             .expect("lower");
-        zone.constrain(1, 0, &Integer::from(high), false)
+        zone.constrain(1, 0, &Integer::from(high), false, &ctx)
             .expect("upper");
         zone
     }
@@ -2047,11 +2058,20 @@ mod tests {
 
     #[test]
     fn a_zone_outside_the_subtraction_range_is_not_within_it() {
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         let (amount, ceiling) = (Integer::from(2_i64), Integer::from(5_i64));
-        assert!(within_range(&between(2, 5), 1, &amount, &ceiling).unwrap());
-        assert!(within_range(&between(3, 4), 1, &amount, &ceiling).unwrap());
-        assert!(!within_range(&between(1, 4), 1, &amount, &ceiling).unwrap());
-        assert!(!within_range(&between(3, 6), 1, &amount, &ceiling).unwrap());
-        assert!(!within_range(&Zone::universe(2), 1, &amount, &ceiling).unwrap());
+        assert!(within_range(&between(2, 5), 1, &amount, &ceiling, &ctx).unwrap());
+        assert!(within_range(&between(3, 4), 1, &amount, &ceiling, &ctx).unwrap());
+        assert!(!within_range(&between(1, 4), 1, &amount, &ceiling, &ctx).unwrap());
+        assert!(!within_range(&between(3, 6), 1, &amount, &ceiling, &ctx).unwrap());
+        assert!(!within_range(
+            &Zone::universe(2, &ctx).expect("fixture zone fits its context"),
+            1,
+            &amount,
+            &ceiling,
+            &ctx,
+        )
+        .unwrap());
     }
 }

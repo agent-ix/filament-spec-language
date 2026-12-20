@@ -46,6 +46,8 @@ fn fixture_with_selections(
     let limits = crate::spine::SpineLimits::default();
     let packages = fsl_semantics::model::intake::ModelPackageInput::new();
     let dependencies = crate::spine::DependencyInput::default();
+    let root = crate::exec_fixture::Root::with_cancel(&cancel);
+    let ctx = root.ctx();
     let parsed = crate::spine::parse(
         &crate::spine::ParseRequest {
             source: &identity,
@@ -57,7 +59,7 @@ fn fixture_with_selections(
     )
     .expect("the real source parses")
     .into_value();
-    let models = crate::spine::select(&parsed, &packages, limits.model, &cancel)
+    let models = crate::spine::select(&parsed, &packages, limits.model, ctx.bounds(), ctx.builder())
         .expect("the source's model inputs are admitted")
         .into_value();
     let checked = fsl_replay_spine::spine::source_fixture::fixture_check(
@@ -67,7 +69,8 @@ fn fixture_with_selections(
             &models,
             &dependencies,
             limits,
-            &cancel,
+            ctx.bounds(),
+            ctx.builder(),
         ),
     )
     .expect("the actual source declaration checks")
@@ -145,13 +148,13 @@ fn negative_root() -> Occurrence {
     }
 }
 
-fn wire(key: &AutomatonStateKey) -> Json {
+fn state_wire(key: &AutomatonStateKey) -> Json {
     serde_json::from_slice(key.as_bytes()).expect("the checker emitted JSON")
 }
 
 /// Alter an explicit adverse wire vector while retaining its genuine context.
 fn altered(key: &AutomatonStateKey, edit: impl FnOnce(&mut Json)) -> Vec<u8> {
-    let mut value = wire(key);
+    let mut value = state_wire(key);
     edit(&mut value);
     serde_json::to_vec(&value).expect("the finite ASCII-member vector encodes")
 }
@@ -178,7 +181,7 @@ fn checked_safety_context_roundtrips_and_refuses_foreign_context_before_state() 
     ] {
         let key = translation.key(state).expect("the honest key encodes");
         assert_eq!(
-            wire(&key)[2],
+            state_wire(&key)[2],
             serde_json::from_str::<Json>(expected).unwrap()
         );
         assert_eq!(translation.admit(key.as_bytes()), Ok((key.clone(), state)));
@@ -229,7 +232,7 @@ fn foreign_unicode_binding_dtos_keep_their_exact_instance_octets() {
             .key(SafetyState::Carried)
             .expect("the Unicode context encodes");
         assert_eq!(
-            wire(&key)[1][3][0][1],
+            state_wire(&key)[1][3][0][1],
             serde_json::json!(["instance", instance])
         );
         assert_eq!(
@@ -272,11 +275,11 @@ fn checker_buchi_admission_distinguishes_form_phase_and_waiting_facts() {
         let waiting = keys.key(&states[0]).expect("honest waiting key");
         let active = keys.key(&states[1]).expect("honest active key");
         assert_eq!(
-            wire(&waiting)[2],
+            state_wire(&waiting)[2],
             serde_json::json!([tag, "waiting", [[], [], [], []]])
         );
         assert_eq!(
-            wire(&active)[2],
+            state_wire(&active)[2],
             serde_json::json!([tag, "active", [[[[], "negative"]], [], [], []]])
         );
         for (key, state) in [(&waiting, &states[0]), (&active, &states[1])] {
@@ -563,7 +566,7 @@ fn checker_past_age_keeps_u64_max_plus_one_as_its_exact_saturation() {
         .expect("b+1 is representable and admitted");
     assert_eq!(keys.admit(key.as_bytes()), Ok((key.clone(), vec![branch])));
     assert_eq!(
-        wire(&key)[2][1][0][1][0][2],
+        state_wire(&key)[2][1][0][1][0][2],
         Json::String("18446744073709551616".to_owned())
     );
     let invalid = altered(&key, |wire| {
@@ -673,8 +676,11 @@ fn resolve_graph_only(
             emit: limits.package.emit(),
         },
     };
+    let package_wire: Json = serde_json::from_slice(unit.emitted.bytes())
+        .expect("the emitted package is canonical JSON");
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
     let graph = emission_graph_from_parts(
-        WireGraph::read_package_bytes(unit.emitted.bytes()).expect("the genuine graph"),
+        WireGraph::of_package_value(&package_wire, bounds, storage).expect("the genuine graph"),
         Default::default(),
         vec![(
             claim.clone(),
@@ -690,7 +696,7 @@ fn resolve_graph_only(
         ClosureProvision::default(),
     );
     let root = crate::exec_fixture::Root::new();
-    let exec = root.exec();
+    let exec = root.ctx();
     super::reading::over_for_run(
         &simulation,
         &SubjectPackage::Source {

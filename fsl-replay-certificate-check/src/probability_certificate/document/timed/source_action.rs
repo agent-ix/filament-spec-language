@@ -4,7 +4,7 @@
 use crate::probability_certificate::ModelKeyScope;
 use crate::{FreeDelayActionRow, FreeDelayRow, ProductAction, Schedule};
 use filament_canonical::{Encode, Node, NodeRef, Sink, Writer};
-use filament_exact::ObjectReference;
+use filament_exact::{Cancel, ObjectReference};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelKeyError, ModelSystem, ScheduledIdentity};

@@ -6226,11 +6226,10 @@ mod tests {
     }
 
     fn fraction(numerator: u64, denominator: u64) -> Rational {
-        Rational::new(
-            filament_exact::Integer::from(numerator),
-            filament_exact::Integer::from(denominator),
+        crate::exec_fixture::fixture_rational(
+            i64::try_from(numerator).unwrap(),
+            i64::try_from(denominator).unwrap(),
         )
-        .expect("nonzero test denominator")
     }
 
     fn test_limits() -> ProbabilityDocumentLimits {
@@ -6492,9 +6491,12 @@ mod tests {
                 x.clone(),
                 active_state(
                     vec![
-                        vec![(target.clone(), half.clone()), (x.clone(), half.clone())],
                         vec![
-                            (target.clone(), quarter.clone()),
+                            (target.clone(), crate::exec_fixture::copy_rational(&half)),
+                            (x.clone(), crate::exec_fixture::copy_rational(&half)),
+                        ],
+                        vec![
+                            (target.clone(), crate::exec_fixture::copy_rational(&quarter)),
                             (dead.clone(), three_quarters),
                         ],
                         vec![(x.clone(), rational(1))],
@@ -6602,17 +6604,27 @@ mod window_root_tests {
     }
 
     fn value(numerator: i64, denominator: i64) -> Rational {
-        Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
+        crate::exec_fixture::fixture_rational(numerator, denominator)
     }
 
     fn instance(name: &str) -> ObjectReference {
-        ObjectReference::new(
-            UniverseId::new(
-                NodeKey::new("test/timed", vec![PathSegment::Text("Call".into())], 0).unwrap(),
-            ),
-            EffectiveId::new(None, OriginalDeclarationKey::new("test/timed", "Call")),
-            ObjectId::new(name).unwrap(),
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
+        let universe = UniverseId::construct(crate::fixture_node(2), ctx.bounds(), ctx.builder())
+            .expect("the fixture universe is admitted");
+        let original = OriginalDeclarationKey::construct(
+            "test/timed".to_owned(),
+            "Call".to_owned(),
+            ctx.bounds(),
+            ctx.builder(),
         )
+        .expect("the fixture declaration is admitted");
+        let effective = EffectiveId::construct(None, original, ctx.bounds(), ctx.builder())
+            .expect("the fixture effective type is admitted");
+        let object = ObjectId::construct(name.to_owned(), ctx.bounds(), ctx.builder())
+            .expect("the fixture object identity is admitted");
+        ObjectReference::construct(universe, effective, object, ctx.bounds(), ctx.builder())
+            .expect("the fixture reference is admitted")
     }
 
     fn root(instance: ObjectReference, result: Rational) -> OnEachWindowRoot {
@@ -6623,7 +6635,7 @@ mod window_root_tests {
             instance,
             activations: Vec::new(),
             reset: OnEachWindowReset {
-                value: Some(result.clone()),
+                value: Some(crate::exec_fixture::copy_rational(&result)),
                 values: vec![ExactProbabilityValue {
                     state: key(1),
                     value: result,
@@ -6638,7 +6650,7 @@ mod window_root_tests {
     #[test]
     fn timed_window_roots_keep_distinct_instance_values_through_wire_and_checker_mapping() {
         let identity = ObligationIdentity::new(
-            NodeKey::new("test/timed", vec![PathSegment::Text("Probe".into())], 0).unwrap(),
+            crate::fixture_node(2),
             None,
             0,
         );
@@ -6695,7 +6707,7 @@ mod window_root_tests {
                     .unwrap(),
                 activations: BTreeMap::new(),
                 reset: DecodedWindowReset {
-                    value: Some(result.clone()),
+                    value: Some(crate::exec_fixture::copy_rational(&result)),
                     values: vec![ExactProbabilityValue {
                         state: key(1),
                         value: result,
@@ -6741,7 +6753,7 @@ mod window_root_tests {
             window
         };
         let identity = ObligationIdentity::new(
-            NodeKey::new("test/timed", vec![PathSegment::Text("Probe".into())], 0).unwrap(),
+            crate::fixture_node(2),
             None,
             0,
         );
@@ -6781,7 +6793,7 @@ mod window_root_tests {
             instance: c.clone(),
             activations: BTreeMap::new(),
             reset: DecodedWindowReset {
-                value: Some(result.clone()),
+                value: Some(crate::exec_fixture::copy_rational(&result)),
                 values: vec![ExactProbabilityValue {
                     state: key(1),
                     value: result,
@@ -6809,11 +6821,7 @@ mod window_root_tests {
         let state = super::super::tests::fixture_key(0);
         let rows = vec![ExactProbabilityValue {
             state: state.clone(),
-            value: Rational::new(
-                filament_exact::Integer::from(1_u64),
-                filament_exact::Integer::from(2_u64),
-            )
-            .expect("nonzero denominator"),
+            value: crate::exec_fixture::fixture_rational(1, 2),
         }];
         let ranks = vec![(state.clone(), 3_u64)];
         let policy = vec![(state, serde_json::json!(["deterministic", "act"]))];
