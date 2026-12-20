@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_checked::model::temporal::CheckedFormula;
+use filament_checked::model::temporal::{CheckedFormula, CheckedTemporalClause};
 use filament_checked::model::temporal::{
     Activation, BinaryTemporal, CheckedFormula as EvaluatorFormula, FormulaNode, FormulaNodeId,
     UnaryTemporal,
@@ -221,12 +221,28 @@ impl MonitorAtom {
 #[derive(Debug)]
 pub struct MonitorProgram {
     root: SubformulaId,
-    formula: CheckedFormula,
-    evaluator_formula: EvaluatorFormula,
+    source_formula: SourceFormula,
+    evaluator_formula: Option<EvaluatorFormula>,
     activation: Activation,
     atoms: Vec<MonitorAtom>,
     guard: Option<(CheckedBody, usize)>,
     helpers: BTreeMap<NodeKey, CheckedBody>,
+}
+
+/// A formula retained directly or through the checked clause that owns it.
+#[derive(Debug)]
+enum SourceFormula {
+    Formula(CheckedFormula),
+    Clause(CheckedTemporalClause),
+}
+
+impl SourceFormula {
+    fn formula(&self) -> &CheckedFormula {
+        match self {
+            Self::Formula(formula) => formula,
+            Self::Clause(clause) => clause.formula(),
+        }
+    }
 }
 
 impl MonitorProgram {
@@ -241,8 +257,28 @@ impl MonitorProgram {
     ) -> Self {
         Self {
             root,
-            formula,
-            evaluator_formula,
+            source_formula: SourceFormula::Formula(formula),
+            evaluator_formula: Some(evaluator_formula),
+            activation,
+            atoms,
+            guard,
+            helpers: BTreeMap::new(),
+        }
+    }
+
+    /// Assemble a program whose source and evaluator use the formula owned by
+    /// one bounded copy of a checked temporal clause.
+    pub fn from_clause(
+        root: SubformulaId,
+        clause: CheckedTemporalClause,
+        activation: Activation,
+        atoms: Vec<MonitorAtom>,
+        guard: Option<(CheckedBody, usize)>,
+    ) -> Self {
+        Self {
+            root,
+            source_formula: SourceFormula::Clause(clause),
+            evaluator_formula: None,
             activation,
             atoms,
             guard,
@@ -271,11 +307,13 @@ impl MonitorProgram {
     }
     /// Checked temporal formula topology.
     pub fn formula(&self) -> &CheckedFormula {
-        &self.formula
+        self.source_formula.formula()
     }
     /// Evaluator-readable formula paired to the FSL source formula.
     pub fn evaluator_formula(&self) -> &EvaluatorFormula {
-        &self.evaluator_formula
+        self.evaluator_formula
+            .as_ref()
+            .unwrap_or_else(|| self.source_formula.formula())
     }
     /// Clause activation.
     pub fn activation(&self) -> Activation {
