@@ -1451,7 +1451,7 @@ where
 #[cfg(test)]
 mod worker_capacity_tests {
     use super::*;
-    use fsl_eval::simulation::Expansion;
+    use fsl_eval::simulation::{Expansion, Plain};
     use fsl_replay_base::model_check::fingerprint::{FingerprintBits, FingerprintSeed};
     use ix_trace_rs::trace;
 
@@ -1466,8 +1466,8 @@ mod worker_capacity_tests {
 
         fn initial_iter(
             &self,
-        ) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-            std::iter::once(Ok(0))
+        ) -> impl fsl_eval::simulation::InitialStream<Self::State, Self::InitialError> + '_ {
+            Plain(std::iter::once(Ok(0)))
         }
 
         fn key(&self, state: &Self::State) -> Self::Key {
@@ -1477,6 +1477,7 @@ mod worker_capacity_tests {
         fn successors(
             &self,
             _state: &Self::State,
+            _ctx: &mut EvalContext<'_>,
         ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop>
         {
             Ok(Expansion {
@@ -1489,11 +1490,19 @@ mod worker_capacity_tests {
     impl RetainedTransitionSystem for OneState {
         type Reconstruction = u8;
 
-        fn reconstruction(&self, state: &u8) -> Result<u8, filament_canonical::Error> {
+        fn reconstruction(
+            &self,
+            state: &u8,
+            _ctx: &EvalContext<'_>,
+        ) -> Result<u8, ReconstructionError> {
             Ok(*state)
         }
 
-        fn restore(&self, reconstruction: &u8) -> Result<u8, StateRebuildError> {
+        fn restore(
+            &self,
+            reconstruction: &u8,
+            _ctx: &EvalContext<'_>,
+        ) -> Result<u8, StateRebuildError> {
             Ok(*reconstruction)
         }
 
@@ -1501,7 +1510,8 @@ mod worker_capacity_tests {
             &self,
             state: &u8,
             identity: IdentityLimits,
-        ) -> Result<u8, filament_canonical::Error> {
+            _ctx: &EvalContext<'_>,
+        ) -> Result<u8, ReconstructionError> {
             encode(state, identity)?;
             Ok(*state)
         }
@@ -1510,11 +1520,15 @@ mod worker_capacity_tests {
     #[trace("FR-259-AC-6", "FR-259-AC-7", "FR-126-AC-32")]
     #[test]
     fn retained_reconstruction_receives_the_operation_identity_allowance() {
-        let run = |input_bytes| {
+        let bounds = crate::test_route::bounds();
+        let mut ctx = crate::test_route::root(&bounds);
+        let mut run = |input_bytes| {
             retain_reduced_with_key(
                 &OneState,
-                &SymmetryGroup::default(),
-                None,
+                Reduction {
+                    group: &SymmetryGroup::default(),
+                    ample: None,
+                },
                 RetainConfig {
                     limits: ExplorationLimits::default(),
                     identity: IdentityLimits { input_bytes },
@@ -1531,6 +1545,7 @@ mod worker_capacity_tests {
                     |_: &u8| Ok(vec![b'0']),
                     |_: &u8, _: usize| Ok(()),
                 ),
+                &mut ctx,
             )
         };
         let denied = match run(0) {
@@ -1576,10 +1591,14 @@ mod worker_capacity_tests {
     #[trace("TC-1417", "FR-126-AC-20")]
     #[test]
     fn usize_max_workers_on_a_one_state_frontier_exhausts_without_panicking() {
+        let bounds = crate::test_route::bounds();
+        let mut ctx = crate::test_route::root(&bounds);
         let exploration = retain_reduced_with_key(
             &OneState,
-            &SymmetryGroup::default(),
-            None,
+            Reduction {
+                group: &SymmetryGroup::default(),
+                ample: None,
+            },
             RetainConfig {
                 limits: ExplorationLimits::default(),
                 identity: IdentityLimits::default(),
@@ -1594,6 +1613,7 @@ mod worker_capacity_tests {
                 |state: &u8| encode(state, IdentityLimits::default()),
                 |_: &u8, _: usize| Ok(()),
             ),
+            &mut ctx,
         )
         .expect("the one-state graph has encodable identities");
 
@@ -1613,6 +1633,8 @@ mod worker_capacity_tests {
     fn spill_admission_charges_the_supplied_bound_and_only_attempted_keys() {
         use fsl_foundation::RequestIndex;
         use fsl_replay_base::outcome::accounting::AccountingSettlement;
+        let bounds = crate::test_route::bounds();
+        let mut ctx = crate::test_route::root(&bounds);
         let minimum = Resident::minimum();
         let fingerprint = Some(FingerprintOptions {
             bits: FingerprintBits::Bits64,
@@ -1636,6 +1658,7 @@ mod worker_capacity_tests {
                     },
                     || false,
                     Some(&mut accounting),
+                    &mut ctx,
                 )
                 .unwrap();
                 assert_eq!(result.graph.states().len(), 1);
@@ -1653,11 +1676,15 @@ mod worker_capacity_tests {
     #[test]
     #[trace("TC-3244", "FR-126-AC-33")]
     fn retained_graph_uses_the_selected_fingerprint_as_its_identity() {
+        let bounds = crate::test_route::bounds();
+        let mut ctx = crate::test_route::root(&bounds);
         let seed = FingerprintSeed::from_hex(&"11".repeat(32)).expect("valid seed");
         let exploration = retain_reduced_with_key(
             &OneState,
-            &SymmetryGroup::default(),
-            None,
+            Reduction {
+                group: &SymmetryGroup::default(),
+                ample: None,
+            },
             RetainConfig {
                 limits: ExplorationLimits::default(),
                 identity: IdentityLimits::default(),
@@ -1675,6 +1702,7 @@ mod worker_capacity_tests {
                 |state: &u8| encode(state, IdentityLimits::default()),
                 |_: &u8, _: usize| Ok(()),
             ),
+            &mut ctx,
         )
         .expect("retained graph");
 
@@ -1696,7 +1724,7 @@ mod frontier_payload_tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
-    use fsl_eval::simulation::{Expansion, TransitionSystem};
+    use fsl_eval::simulation::{Expansion, Plain, TransitionSystem};
     use fsl_replay_base::model_check::fingerprint::{FingerprintBits, FingerprintSeed};
     use ix_trace_rs::trace;
 
@@ -1733,11 +1761,11 @@ mod frontier_payload_tests {
 
         fn initial_iter(
             &self,
-        ) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-            std::iter::once(Ok(TrackedState {
+        ) -> impl fsl_eval::simulation::InitialStream<Self::State, Self::InitialError> + '_ {
+            Plain(std::iter::once(Ok(TrackedState {
                 terminal: false,
                 drops: Arc::clone(&self.0),
-            }))
+            })))
         }
 
         fn key(&self, state: &Self::State) -> Self::Key {
@@ -1747,6 +1775,7 @@ mod frontier_payload_tests {
         fn successors(
             &self,
             state: &Self::State,
+            _ctx: &mut EvalContext<'_>,
         ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop>
         {
             Ok(Expansion {
@@ -1770,11 +1799,19 @@ mod frontier_payload_tests {
     impl RetainedTransitionSystem for Chain {
         type Reconstruction = bool;
 
-        fn reconstruction(&self, state: &Self::State) -> Result<bool, filament_canonical::Error> {
+        fn reconstruction(
+            &self,
+            state: &Self::State,
+            _ctx: &EvalContext<'_>,
+        ) -> Result<bool, ReconstructionError> {
             Ok(state.terminal)
         }
 
-        fn restore(&self, reconstruction: &bool) -> Result<Self::State, StateRebuildError> {
+        fn restore(
+            &self,
+            reconstruction: &bool,
+            _ctx: &EvalContext<'_>,
+        ) -> Result<Self::State, StateRebuildError> {
             Ok(TrackedState {
                 terminal: *reconstruction,
                 drops: Arc::clone(&self.0),
@@ -1785,13 +1822,15 @@ mod frontier_payload_tests {
     #[test]
     #[trace("TC-3245", "FR-126-AC-34")]
     fn spill_preserves_retained_discovery_and_transition_order() {
+        let bounds = crate::test_route::bounds();
+        let mut ctx = crate::test_route::root(&bounds);
         let system = Chain(Arc::new(AtomicUsize::new(0)));
         let selected = FingerprintOptions {
             bits: FingerprintBits::Bits64,
             seed: FingerprintSeed::from_hex(&"23".repeat(32)).unwrap(),
         };
         for fingerprint in [None, Some(selected)] {
-            let explore = |ceiling| {
+            let mut explore = |ceiling| {
                 retain_with_fingerprint(
                     &system,
                     RetainConfig {
@@ -1804,6 +1843,7 @@ mod frontier_payload_tests {
                     },
                     || false,
                     None,
+                    &mut ctx,
                 )
                 .unwrap()
             };
@@ -1839,6 +1879,8 @@ mod frontier_payload_tests {
     #[test]
     #[trace("FR-126-AC-32")]
     fn expanded_payloads_are_dropped_before_the_graph_is_released() {
+        let bounds = crate::test_route::bounds();
+        let mut ctx = crate::test_route::root(&bounds);
         let drops = Arc::new(AtomicUsize::new(0));
         let system = Chain(Arc::clone(&drops));
         let graph = retain(
@@ -1847,6 +1889,7 @@ mod frontier_payload_tests {
             IdentityLimits::default(),
             None,
             || false,
+            &mut ctx,
         )
         .expect("the chain has encodable states");
 

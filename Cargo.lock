@@ -1478,6 +1478,7 @@ dependencies = [
  "filament-canonical",
  "filament-checked",
  "filament-contract-model",
+ "filament-eval",
  "filament-exact",
  "filament-semantic-value",
  "fsl-cst",

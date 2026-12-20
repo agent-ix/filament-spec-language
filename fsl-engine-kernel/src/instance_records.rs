@@ -304,6 +304,33 @@ mod tests {
     use ix_trace_rs::trace;
     use std::collections::BTreeSet;
 
+    /// Generous bounds and a builder owner that stop nothing.
+    fn fixture() -> (filament_exact::Bounds, filament_exact::StorageBudget) {
+        use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
+        let bounds = Bounds::new(
+            ValueLimits {
+                integer_bits: 65_536,
+                decimal_digits: 65_536,
+                scale_expansion: 65_536,
+                text_input_bytes: 1_048_576,
+                text_scalars: 1_048_576,
+                normalized_scalars: 18_874_368,
+                unit_edges: 65_536,
+                value_occurrences: 1_000_000,
+            },
+            Cancel::new(),
+        );
+        let storage = StorageBudget::new(StorageClass::Builder, 1 << 20);
+        (bounds, storage)
+    }
+
+    /// The combined instance under the fixture bounds.
+    fn combine<T: InstanceRecord>(records: &[T]) -> usize {
+        let (bounds, storage) = fixture();
+        combine_instance_records(records, &bounds, &storage)
+            .expect("the fixture bounds stop nothing")
+    }
+
     struct Record { value: TerminalValue, state_constraint: bool }
 
     impl InstanceRecord for Record {
@@ -320,7 +347,7 @@ mod tests {
             record(TerminalValue::Inconclusive(InconclusiveCause::NoInstance)),
             record(TerminalValue::Refuted),
         ];
-        assert_eq!(combine_instance_records(&records), 1);
+        assert_eq!(combine(&records), 1);
     }
 
     fn bounded(depth: u64) -> ProofBasis {
@@ -344,7 +371,7 @@ mod tests {
             record.state_constraint = state_constraint;
             record
         });
-        combine_instance_records(&records)
+        combine(&records)
     }
 
     #[trace("TC-3219", "FR-621-AC-25")]
@@ -356,10 +383,14 @@ mod tests {
         let witness = || ProofBasis::Witness {
             sources: vec![WitnessSource::Explored],
         };
+        let (bounds, storage) = fixture();
         let solver = ProofBasis::BoundedSolver {
             method: SolverMethod::FlowpipeOutwardRounded,
             horizon: SolverHorizon::new(
-                Rational::new(3_i64.into(), 1_i64.into()).expect("nonzero"),
+                Rational::from_parts(&3_i64.into(), &1_i64.into(), &bounds, &storage)
+                    .expect("nonzero"),
+                &bounds,
+                &storage,
             )
             .expect("a horizon"),
             jumps: 1,
@@ -486,7 +517,7 @@ mod tests {
                 certification: Certification::Certified,
             }),
         ];
-        assert_eq!(combine_instance_records(&records), 1);
+        assert_eq!(combine(&records), 1);
     }
 
     #[trace("FR-621-AC-25")]
@@ -502,7 +533,7 @@ mod tests {
                 certification: Certification::Uncertified,
             }),
         ];
-        assert_eq!(combine_instance_records(&records), 1);
+        assert_eq!(combine(&records), 1);
     }
 
     fn push_all(

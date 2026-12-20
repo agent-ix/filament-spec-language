@@ -113,29 +113,55 @@ pub fn unit(
 #[cfg(test)]
 mod tests {
     use super::{advance, cap_rational, common_scale, integer_cap, rational_cap, tick, unit};
-    use filament_exact::{Integer, Rational};
+    use filament_exact::{
+        Bounds, Cancel, Integer, Rational, StorageBudget, StorageClass, ValueLimits,
+    };
     use ix_trace_rs::trace;
     use num_bigint::BigInt;
+
+    fn fixture() -> (Bounds, StorageBudget) {
+        (
+            Bounds::new(
+                ValueLimits {
+                    integer_bits: 65_536,
+                    decimal_digits: 65_536,
+                    scale_expansion: 65_536,
+                    text_input_bytes: 1_048_576,
+                    text_scalars: 1_048_576,
+                    normalized_scalars: 18_874_368,
+                    unit_edges: 65_536,
+                    value_occurrences: 1_000_000,
+                },
+                Cancel::new(),
+            ),
+            StorageBudget::new(StorageClass::Builder, 1 << 20),
+        )
+    }
+
+    fn fraction(numerator: u64, denominator: u64, bounds: &Bounds, storage: &StorageBudget) -> Rational {
+        Rational::from_parts(
+            &Integer::from(numerator),
+            &Integer::from(denominator),
+            bounds,
+            storage,
+        )
+        .unwrap()
+    }
 
     #[test]
     #[trace("FR-204-AC-1")]
     fn shared_grid_uses_one_scale_cap_and_saturating_tick_rule() {
+        let (bounds, storage) = fixture();
         let scale =
             common_scale([BigInt::from(3), BigInt::from(4)], |_, _| Ok::<(), ()>(())).unwrap();
         assert_eq!(scale, BigInt::from(12));
-        assert_eq!(unit(BigInt::from(0)), None);
-        let unit = unit(scale).unwrap();
+        assert_eq!(unit(&BigInt::from(0), &bounds, &storage).unwrap(), None);
+        let unit = unit(&scale, &bounds, &storage).unwrap().unwrap();
+        assert_eq!(unit, fraction(1, 12, &bounds, &storage));
+        let cap = rational_cap(&fraction(2, 1, &bounds, &storage), &unit, &bounds, &storage).unwrap();
+        assert_eq!(cap, fraction(25, 12, &bounds, &storage));
         assert_eq!(
-            unit,
-            Rational::new(Integer::one(), Integer::from(12_u64)).unwrap()
-        );
-        let cap = rational_cap(&Rational::from_integer(Integer::from(2_u64)), &unit);
-        assert_eq!(
-            cap,
-            Rational::new(Integer::from(25_u64), Integer::from(12_u64)).unwrap()
-        );
-        assert_eq!(
-            cap_rational(&Rational::from_integer(Integer::from(3_u64)), &cap),
+            cap_rational(&fraction(3, 1, &bounds, &storage), &cap, &bounds, &storage).unwrap(),
             cap
         );
         assert_eq!(integer_cap(4), Some(5));

@@ -60,9 +60,7 @@ mod tests {
             ModelCheckLimit::MaxStates,
             ModelCheckLimit::MaxTransitions,
             ModelCheckLimit::AnalysisRetainedBytes,
-            ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::WorkUnits,
-            },
+            ModelCheckLimit::MaxClocks,
         ] {
             assert_eq!(end(run), End::Run { cancel: false }, "{run:?}");
         }
