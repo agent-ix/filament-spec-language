@@ -2011,7 +2011,7 @@ mod tests {
         });
 
         assert!(matches!(
-            runtime_value_path_json(&path, Some(&mut owner)),
+            runtime_value_path_json(&path, Some(&mut owner), &crate::id_text::WireLimits::new(crate::test_support::fixture_bounds(), crate::test_support::fixture_storage())),
             Err(CauseCodecError::OutputAdmission(
                 fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { .. }
             ))
@@ -2055,8 +2055,16 @@ mod tests {
 
     #[test]
     fn native_string_result_size_uses_utf8_bytes() {
-        assert_eq!(value_bytes(&Value::String("Aλ雪".to_owned())), 6);
-        assert_eq!(value_bytes(&Value::String(String::new())), 0);
+        let native = |text: &str| {
+            Value::string(
+                text,
+                crate::test_support::fixture_bounds(),
+                crate::test_support::fixture_storage(),
+            )
+            .expect("the fixture text admits")
+        };
+        assert_eq!(value_bytes(&native("Aλ雪")), 6);
+        assert_eq!(value_bytes(&native("")), 0);
     }
 
     /// FR-072-AC-5: family-incomplete result bounds include each catalog
@@ -2433,7 +2441,7 @@ mod tests {
             read_backend_provider_envelope, BackendProviderSource, TerminalRecord, TerminalValue,
         };
         use crate::witness::{origin, NoPayload, Witness, WitnessEnvelope, WitnessPacket};
-        use filament_exact::Identifier;
+
         use filament_semantic_value::provenance::OccurrenceKey;
         use fsl_foundation::QualifiedName;
 
@@ -2482,7 +2490,13 @@ mod tests {
                     source: Some(crate::EnvelopeSource::Witness(witness)),
                     family_payload: Some(NoPayload),
                 };
-                WitnessEnvelope::reconstruct(packet, crate::ReplayLimits::default()).unwrap()
+                WitnessEnvelope::reconstruct(
+                    packet,
+                    crate::ReplayLimits::default(),
+                    crate::test_support::fixture_bounds(),
+                    crate::test_support::fixture_storage(),
+                )
+                .unwrap()
             };
         let one_arg = build_witness_envelope("one_arg_fn", "x=1");
         let two_arg = build_witness_envelope("two_arg_fn", "x=1;y=2");

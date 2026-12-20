@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use filament_canonical::{Document, Encode, Limits, Node, NodeRef, Sink, Writer};
 #[cfg(test)]
-use filament_exact::{Origin, Value};
+use filament_exact::Value;
 #[cfg(test)]
 use filament_semantic_value::provenance::OccurrenceKey;
 #[cfg(test)]

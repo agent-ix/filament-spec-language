@@ -1259,7 +1259,7 @@ fn to_source_refuses_envelopes_from_distinct_source_documents() {
 #[test]
 fn partial_value_bounds_serialize_positive_infinity_and_exploration() {
     let json = serde_json::json!({
-        "lower": ExactRational::new(crate::shared_wire::whole_rational(&1_i64.into()).unwrap()),
+        "lower": crate::test_support::fixture_exact(1),
         "upper": ExactBound::Infinity,
         "exploration": BoundsExploration::Partial,
     });
@@ -1282,7 +1282,7 @@ fn exact_entry_bindings_use_the_actual_typed_reference_wire_form() {
         binding: Some(reference("m")),
         instance: Some(reference("é")),
         value: ExactOrBounds::Bounds {
-            lower: ExactRational::new(crate::shared_wire::whole_rational(&1_i64.into()).unwrap()),
+            lower: crate::test_support::fixture_exact(1),
             upper: ExactBound::Infinity,
         },
         extremum: Some(Extremum::Min),
