@@ -1935,6 +1935,10 @@ pub(super) fn policy_iteration(
 }
 
 #[implements("FR-198-AC-2")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Policy iteration takes the graph, the fixed states, the objective and the item together."
+)]
 fn policy_iteration_reward(
     graph: &Graph<'_>,
     fixed: &[Option<Q>],

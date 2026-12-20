@@ -868,6 +868,10 @@ fn reaching(
 ///
 /// [`WitnessError`] when the inputs do not fit the product, or the policy
 /// selects no well-formed action at a reached state.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The witness producer takes the product, policy and bounds together."
+)]
 pub fn produce_witness(
     product: &ProbProduct,
     policy: &[Option<usize>],

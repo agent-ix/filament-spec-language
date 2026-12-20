@@ -16,8 +16,8 @@ impl SourceGraph {
         reason = "Borrow the existing source and original accounting owners directly."
     )]
     #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
-    pub fn build_admitted<'s, 'i, N: ProbabilityOperations>(
-        system: &'s ModelSystem<'_>,
+    pub fn build_admitted<'i, N: ProbabilityOperations>(
+        system: &ModelSystem<'_>,
         claim: fsl_semantics::source::ClaimRef<'_>,
         limits: &ExactProbLimits,
         item: &'i ItemExec<'i>,

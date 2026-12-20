@@ -798,6 +798,10 @@ fn lcm(left: &Integer, right: &Integer, item: &ItemExec<'_>) -> Result<Integer, 
 /// a zero-delay cycle outside the components is solved together with them.
 /// No closed class remains: each is inside a component, and every collapsed
 /// action leaves with positive probability, so every policy is proper.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The collapsed solve takes the product, its components, the objective and the item together."
+)]
 fn solve_collapsed(
     product: &ProbProduct,
     terminal: &[Option<Q>],

@@ -2464,6 +2464,9 @@ impl<T, U, E> Fold for Retag<'_, T, U, E> {
     }
 }
 
+/// The clock places and the residual a delay leaves.
+type DelayedResidual = (Vec<ClockPlace>, Residual<Q>);
+
 impl ConcreteRun {
     /// Exact obligation coordinates, in the class chain's canonical
     /// traversal order, coalescing equal places with equal caps.
@@ -2516,7 +2519,7 @@ impl ConcreteRun {
         caps: &[u64],
         delay: &Rational,
         item: &ItemExec<'_>,
-    ) -> Result<Option<(Vec<ClockPlace>, Residual<Q>)>, Fail> {
+    ) -> Result<Option<DelayedResidual>, Fail> {
         let mut found = Vec::new();
         self.residual.obligations(&mut found);
         let mut values = model.to_vec();

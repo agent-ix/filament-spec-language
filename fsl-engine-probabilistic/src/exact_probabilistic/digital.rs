@@ -148,8 +148,8 @@ pub(super) fn build<'s, 'a, 'i, N: ProbabilityOperations>(
 /// The probe shares the item's visit count and the symbolic walk's
 /// working-bytes cap, and a stop it hits (cancellation or a limit) is the
 /// build's stop, not a miss.
-fn lattice_undefined<'s, 'i, N: ProbabilityOperations>(
-    system: &'s ModelSystem<'_>,
+fn lattice_undefined<'i, N: ProbabilityOperations>(
+    system: &ModelSystem<'_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
     limits: &ExactProbLimits,
     item: &'i ItemExec<'i>,
@@ -7448,7 +7448,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             // intermediate state keyed by the draw (SCH-2). A pick inside a
             // tie has no such intermediate.
             if !rest.is_empty() {
-                return self.refuse_enabled_draw_posts(&state.model, &action.identity, &draw);
+                return self.refuse_enabled_draw_posts(&state.model, &action.identity, draw);
             }
             let identity_bytes = self.with_key_budget(|_| {
                 Ok(self.system.pending_drawn_transition_key_bytes_with_budget(
