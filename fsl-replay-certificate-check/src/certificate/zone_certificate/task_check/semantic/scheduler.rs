@@ -14,7 +14,7 @@ use fsl_eval::simulation::model::{
 use fsl_foundation::task_transition::TaskTransitionAction;
 
 use super::guard;
-use super::kernel::{zero, TaskKernel};
+use super::kernel::TaskKernel;
 use super::plan;
 
 impl TaskKernel<'_, '_, '_> {
@@ -138,7 +138,7 @@ impl TaskKernel<'_, '_, '_> {
                         left: right_clock,
                         right: left_clock,
                         strict: left_task.name() >= right_task.name(),
-                        bound: right_task.deadline().sub(left_task.deadline()),
+                        bound: self.boxed_difference(right_task.deadline(), left_task.deadline())?,
                     }],
                 )?)
             }
@@ -223,7 +223,7 @@ impl TaskKernel<'_, '_, '_> {
                 left: 0,
                 right: slot.deadline,
                 strict: false,
-                bound: task.deadline().neg(),
+                bound: self.boxed_negated(task.deadline())?,
             }];
             if job.phase == JobPhase::Running {
                 funding::push(
@@ -233,7 +233,7 @@ impl TaskKernel<'_, '_, '_> {
                         left: slot.service,
                         right: 0,
                         strict: true,
-                        bound: self.work(job.task_index)?.clone(),
+                        bound: self.boxed_copy(self.work(job.task_index)?)?,
                     },
                 )?;
             }
@@ -270,7 +270,7 @@ impl TaskKernel<'_, '_, '_> {
                     left: 0,
                     right: slot.service,
                     strict: false,
-                    bound: work.neg(),
+                    bound: self.boxed_negated(work)?,
                 }],
             )?;
             let mut target = funding::control(self.funding, control)?;
@@ -306,7 +306,7 @@ impl TaskKernel<'_, '_, '_> {
                     &mut edge.subtractions,
                     BoundedSubtraction {
                         clock: service,
-                        amount: work.clone(),
+                        amount: self.boxed_copy(work)?,
                         ceiling,
                         template: template.clone(),
                     },
@@ -339,14 +339,14 @@ impl TaskKernel<'_, '_, '_> {
                         left: 0,
                         right: service,
                         strict: true,
-                        bound: zero(),
+                        bound: self.boxed_zero()?,
                     }
                 } else {
                     ClockAtom {
                         left: service,
                         right: 0,
                         strict: false,
-                        bound: zero(),
+                        bound: self.boxed_zero()?,
                     }
                 };
                 let condition = guard::and(
@@ -387,7 +387,7 @@ impl TaskKernel<'_, '_, '_> {
                                     left: 0,
                                     right: service,
                                     strict: true,
-                                    bound: zero(),
+                                    bound: self.boxed_zero()?,
                                 },
                             )
                         } else {
@@ -397,7 +397,7 @@ impl TaskKernel<'_, '_, '_> {
                                     left: service,
                                     right: 0,
                                     strict: false,
-                                    bound: zero(),
+                                    bound: self.boxed_zero()?,
                                 },
                             )
                         };
@@ -430,7 +430,7 @@ impl TaskKernel<'_, '_, '_> {
                         &mut edge.resets,
                         ClockReset {
                             clock: service,
-                            value: zero(),
+                            value: self.boxed_zero()?,
                         },
                     )?;
                     funding::push(self.funding, &mut result, edge)?;

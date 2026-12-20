@@ -3,18 +3,12 @@
 
 use super::super::*;
 use crate::probability_certificate::document::reset_product_key_with_budget;
+use crate::probability_certificate::positive;
 use crate::{
     ExactProbabilityValue, GeneralLongRunDocument, ProbabilityCertificatePart,
     ProbabilityConditional,
 };
 use ix_trace_rs::implements;
-
-fn zero() -> Rational {
-    Rational::from_integer(Integer::from(0_u64))
-}
-fn one() -> Rational {
-    Rational::from_integer(Integer::from(1_u64))
-}
 
 fn active(node: &SourceNode) -> bool {
     node.activation
@@ -31,7 +25,7 @@ fn phase_graph(
     graph: &SourceGraph,
     timed: &TimedSystem<'_, '_>,
     is_active: bool,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<SourceGraph, Error> {
     let mut nodes = BTreeMap::new();
     let mut edges = 0_usize;
@@ -51,7 +45,7 @@ fn phase_graph(
         for action in &node.actions {
             budget.work(action.successors.len().saturating_add(1))?;
             if !action.successors.iter().all(|(target, probability)| {
-                probability <= &zero()
+                !positive(probability)
                     || graph
                         .nodes
                         .get(target)
@@ -74,7 +68,7 @@ fn phase_graph(
             }
             budget.reserve_vector(&mut copied.actions, 1)?;
             edges = edges.saturating_add(action.successors.len());
-            copied.actions.push(action.fork(timed, budget)?);
+            copied.actions.push(action.fork(budget)?);
         }
         nodes.insert(budget.key_copy(key)?, copied);
     }
@@ -137,7 +131,7 @@ fn phase_graph(
 pub(super) fn predecessors(
     graph: &SourceGraph,
     targets: BTreeSet<ProbabilityProductKey>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<BTreeSet<ProbabilityProductKey>, Error> {
     continuation::predecessors_where(graph, targets, |_, _| true, budget)
 }
@@ -146,7 +140,7 @@ fn root_key(
     key: &ProbabilityProductKey,
     root: u32,
     roots: usize,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<ProbabilityProductKey, Error> {
     let identity = filament_semantic_value::identity_limits::IdentityLimits {
         input_bytes: budget.limits.bytes,
@@ -157,14 +151,14 @@ fn root_key(
         budget.limits.storage_bytes,
         budget.cancel,
     );
-    reset_product_key_with_budget(key, root, roots, identity, &mut admission, budget.cancel)
+    reset_product_key_with_budget(key, root, roots, identity, &admission.meter().ctx())
         .map_err(|error| admission.refusal(error))
 }
 
 fn same_objective(
     left: &GeneralLongRunDocument,
     right: &GeneralLongRunDocument,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<(), Error> {
     if left.certificate.identity != right.certificate.identity {
         return Err(Error::IdentityMismatch);
@@ -215,7 +209,7 @@ fn coverage<'a, 'b>(
     mut expected: impl Iterator<Item = &'a ProbabilityProductKey>,
     mut actual: impl Iterator<Item = &'b ProbabilityProductKey>,
     member: &'static str,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<(), Error> {
     loop {
         budget.work(1)?;
@@ -251,7 +245,7 @@ fn waiting_rows<'a>(
     can_activate: &BTreeSet<ProbabilityProductKey>,
     resettable: &BTreeSet<ProbabilityProductKey>,
     roots: usize,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<BTreeMap<ProbabilityProductKey, Waiting<'a>>, Error> {
     let mut rows = BTreeMap::new();
     for (root, initial, _) in &graph.roots {
@@ -298,7 +292,7 @@ fn waiting_rows<'a>(
             for action in &node.actions {
                 for (target, probability) in &action.successors {
                     budget.work(1)?;
-                    if probability > &zero() {
+                    if positive(probability) {
                         budget.retain(16)?;
                         pending.push_back(target);
                     }
@@ -311,7 +305,7 @@ fn waiting_rows<'a>(
 
 fn arithmetic(
     operation: filament_exact::RationalArithmetic<'_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Rational, Error> {
     let value = crate::probability_certificate::document::arithmetic(
         operation,
@@ -336,7 +330,7 @@ impl ResetProof<'_> {
         &self,
         row: &Waiting<'_>,
         action: Option<&ProductAction>,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<(Rational, Vec<ProbabilityProductKey>), Error> {
         let count = match action {
             None => 1,
@@ -351,7 +345,7 @@ impl ResetProof<'_> {
         };
         budget.retain(count.saturating_mul(256))?;
         let successors = match action {
-            None if row.forced || row.reset => vec![(row.initial, one())],
+            None if row.forced || row.reset => vec![(row.initial, budget.meter.integer(1)?)],
             None => return Err(Error::MalformedMember("policy")),
             Some(_) if row.forced => return Err(Error::MalformedMember("policy")),
             Some(choice) => self
@@ -362,14 +356,14 @@ impl ResetProof<'_> {
                 .selected_action(choice)?
                 .successors
                 .iter()
-                .map(|(key, value)| (key, value.clone()))
-                .collect(),
+                .map(|(key, value)| Ok((key, budget.meter.copy(value)?)))
+                .collect::<Result<_, Error>>()?,
         };
-        let mut total = zero();
+        let mut total = budget.meter.integer(0)?;
         let mut waiting = Vec::new();
         for (target, probability) in successors {
             budget.work(1)?;
-            if probability <= zero() {
+            if !positive(&probability) {
                 continue;
             }
             let value = if active(self.graph.nodes.get(target).ok_or_else(unavailable)?) {
@@ -409,7 +403,7 @@ impl ResetProof<'_> {
         &self,
         policy: &[crate::LongRunPolicyRow],
         minimum: bool,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<Option<ProbabilityCertificateRejection>, Error> {
         for (state, row) in self.rows {
             budget.work(1)?;
@@ -436,9 +430,9 @@ impl ResetProof<'_> {
             for choice in choices {
                 let (expected, _) = self.action(row, choice, budget)?;
                 if if minimum {
-                    own > &expected
+                    budget.meter.gt(own, &expected)?
                 } else {
-                    own < &expected
+                    budget.meter.lt(own, &expected)?
                 } {
                     return Ok(failed(state, ProbabilityCertificateRule::InequalityFails));
                 }
@@ -457,19 +451,19 @@ impl ResetProof<'_> {
             let choices: Vec<(Option<&ProductAction>, Rational)> = match &selected.choice {
                 LongRunPolicyChoice::Deterministic(action) => vec![(
                     (!matches!(action, ProductAction::Reset)).then_some(action),
-                    one(),
+                    budget.meter.integer(1)?,
                 )],
                 LongRunPolicyChoice::Randomized(distribution) => distribution
                     .iter()
                     .map(|(action, weight)| {
-                        (
+                        Ok((
                             (!matches!(action, ProductAction::Reset)).then_some(action),
-                            weight.clone(),
-                        )
+                            budget.meter.copy(weight)?,
+                        ))
                     })
-                    .collect(),
+                    .collect::<Result<_, Error>>()?,
             };
-            let mut expected = zero();
+            let mut expected = budget.meter.integer(0)?;
             let mut progress = false;
             let rank = *self
                 .ranks
@@ -500,10 +494,10 @@ impl ResetProof<'_> {
                 };
                 let terminal = action.is_some_and(|action| {
                     action.successors.iter().any(|(key, probability)| {
-                        probability > &zero() && self.graph.nodes.get(key).is_some_and(active)
+                        positive(probability) && self.graph.nodes.get(key).is_some_and(active)
                     })
                 });
-                progress |= probability > zero()
+                progress |= positive(&probability)
                     && (terminal
                         || waiting
                             .iter()
@@ -532,7 +526,7 @@ fn waiting_position_in(
     graph: &SourceGraph,
     locks: &BTreeSet<ProbabilityProductKey>,
     key: &ProbabilityProductKey,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<bool, Error> {
     budget.work(1)?;
     let node = graph.nodes.get(key).ok_or_else(unavailable)?;
@@ -554,8 +548,8 @@ fn waiting_position_in(
 fn visit_waiting_positions(
     graph: &SourceGraph,
     locks: &BTreeSet<ProbabilityProductKey>,
-    mut visit: impl FnMut(&ProbabilityProductKey, &mut Budget<'_>) -> Result<bool, Error>,
-    budget: &mut Budget<'_>,
+    mut visit: impl FnMut(&ProbabilityProductKey, &mut Budget<'_, '_>) -> Result<bool, Error>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<bool, Error> {
     if locks.is_empty() {
         return Ok(false);
@@ -580,7 +574,7 @@ fn visit_waiting_positions(
             }
             for (target, probability) in &action.successors {
                 budget.work(1)?;
-                if probability > &zero()
+                if positive(probability)
                     && waiting_position_in(graph, locks, target, budget)?
                     && visit(target, budget)?
                 {
@@ -597,7 +591,7 @@ fn add_actual_waiting_ends(
     graph: &SourceGraph,
     locks: &BTreeSet<ProbabilityProductKey>,
     resettable: &mut BTreeSet<ProbabilityProductKey>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<(), Error> {
     visit_waiting_positions(
         graph,
@@ -622,7 +616,7 @@ pub(in super::super) fn has_competing_waiting_end(
     timed: &TimedSystem<'_, '_>,
     original: &CheckedProbabilisticClaim,
     _scale: u64,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<bool, Error> {
     if !original.activation().is_each() {
         return Ok(false);
@@ -682,7 +676,7 @@ fn resettable_waiting(
     timed: &TimedSystem<'_, '_>,
     original: &CheckedProbabilisticClaim,
     scale: u64,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<BTreeSet<ProbabilityProductKey>, Error> {
     let waiting = phase_graph(graph, timed, false, budget)?;
     let mut resettable = BTreeSet::new();
@@ -709,7 +703,7 @@ pub(super) fn check(
     timed: &TimedSystem<'_, '_>,
     original: &CheckedProbabilisticClaim,
     offered: &GeneralLongRunDocument,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Option<ProbabilityCertificateRejection>, Error> {
     budget.work(graph.nodes.len())?;
     if !graph
@@ -899,23 +893,23 @@ fn activation_rows(
     can_activate: &BTreeSet<ProbabilityProductKey>,
     values: &BTreeMap<&ProbabilityProductKey, &Rational>,
     ranks: &BTreeMap<&ProbabilityProductKey, u64>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Option<ProbabilityCertificateRejection>, Error> {
     for (key, node) in &graph.nodes {
         budget.work(1)?;
         let value = *values.get(key).ok_or(Error::MalformedMember("values"))?;
         let rank = *ranks.get(key).ok_or(Error::MalformedMember("ranking"))?;
         let mut valid = if targets.contains(key) {
-            value == &one() && rank == 0
+            value == &budget.meter.integer(1)? && rank == 0
         } else if !can_activate.contains(key) {
-            value == &zero() && rank == 0
+            value == &budget.meter.integer(0)? && rank == 0
         } else {
-            value > &zero() && rank > 0
+            positive(value) && rank > 0
         };
         let mut progress = false;
         if !targets.contains(key) && can_activate.contains(key) {
             for action in &node.actions {
-                let mut expected = zero();
+                let mut expected = budget.meter.integer(0)?;
                 let mut advances = false;
                 for (target, probability) in &action.successors {
                     budget.work(1)?;
@@ -928,8 +922,8 @@ fn activation_rows(
                         filament_exact::RationalArithmetic::Add(&expected, &weighted),
                         budget,
                     )?;
-                    advances |= probability > &zero()
-                        && next > &zero()
+                    advances |= positive(probability)
+                        && positive(next)
                         && ranks.get(target).is_some_and(|next| *next < rank);
                 }
                 valid &= &expected == value;
@@ -964,7 +958,7 @@ fn ratio(
     timed: &TimedSystem<'_, '_>,
     original: &CheckedProbabilisticClaim,
     offered: &GeneralLongRunDocument,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Option<ProbabilityCertificateRejection>, Error> {
     if graph.residual_choice {
         return Err(Error::OptimizationMismatch);
@@ -1130,7 +1124,6 @@ fn ratio(
 
 #[cfg(test)]
 mod tests {
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use super::*;
     use ix_trace_rs::trace;
 
@@ -1176,32 +1169,19 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
     #[trace("FR-204-AC-45")]
     #[test]
     fn native_product_key_copy_stops_first_work_then_original_deadline() {
-        use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind};
+        use filament_exact::CancelCause;
         workload_stop(0, true, |graph, _, _, _, budget| {
             let key = &graph.roots[0].1;
             assert!(!key.as_bytes().is_empty());
-            let remaining = budget
-                .limits
-                .accounting
-                .work_units
-                .checked_sub(budget.meter.consumed(LimitKind::WorkUnits))
-                .unwrap();
-            budget
-                .meter
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(remaining)))
-                .unwrap();
+            while budget.meter.visit().is_ok() {}
             let spent = *budget.storage;
             budget.limits.storage_bytes = spent;
             let error = budget.key_copy(key).unwrap_err();
             assert!(
-                matches!(error, Error::Accounting(record) if record.limit_kind == LimitKind::WorkUnits),
+                matches!(error, Error::Stopped(record) if record.setting == Some(crate::probability_certificate::MAX_STATE_EDGE_VISITS)),
                 "copy work must stop before the starved storage reservation"
             );
             assert_eq!(*budget.storage, spent);
-            assert_eq!(
-                budget.meter.consumed(LimitKind::WorkUnits),
-                budget.limits.accounting.work_units
-            );
             budget.cancel.cancel(CancelCause::Deadline);
             budget.cancel.cancel(CancelCause::Requested);
             assert!(matches!(
@@ -1261,7 +1241,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                         assert!(action
                             .successors
                             .iter()
-                            .all(|(target, probability)| probability <= &zero()
+                            .all(|(target, probability)| probability <= &meter.integer(0)?
                                 || view.nodes.contains_key(target)));
                     }
                 }
@@ -1388,7 +1368,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body)
     }
 
-    fn fixture(world: &crate::timed_world::World, budget: &mut Budget<'_>) -> SourceGraph {
+    fn fixture(world: &crate::timed_world::World, budget: &mut Budget<'_, '_>) -> SourceGraph {
         let system = world.system();
         let claim = world
             .package
@@ -1418,16 +1398,16 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             .unwrap();
         let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
         let cancel = filament_exact::Cancel::new();
-        let limits = crate::ProbabilityDocumentLimits::for_exact(
-            &crate::ExactProbLimits::default(),
-            system.meter_limits(),
-        );
-        let mut meter = limits.accounting_meter(&cancel);
+        let limits =
+            crate::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
@@ -1522,16 +1502,16 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             .unwrap();
         let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
         let cancel = filament_exact::Cancel::new();
-        let limits = crate::ProbabilityDocumentLimits::for_exact(
-            &crate::ExactProbLimits::default(),
-            system.meter_limits(),
-        );
-        let mut meter = limits.accounting_meter(&cancel);
+        let limits =
+            crate::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
@@ -1624,7 +1604,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             action.observed = true;
             for (target, probability) in &mut action.successors {
                 if target == &waiting {
-                    *probability = zero();
+                    *probability = meter.integer(0)?;
                 }
             }
         }
@@ -1724,7 +1704,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             &TimedSystem<'_, '_>,
             &CheckedProbabilisticClaim,
             u64,
-            &mut Budget<'_>,
+            &mut Budget<'_, '_>,
         ),
     ) {
         let world = crate::timed_world::general_workload_waiting_lock_world(
@@ -1744,16 +1724,16 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             .unwrap();
         let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
         let cancel = crate::Cancel::new();
-        let limits = crate::ProbabilityDocumentLimits::for_exact(
-            &crate::ExactProbLimits::default(),
-            system.meter_limits(),
-        );
-        let mut meter = limits.accounting_meter(&cancel);
+        let limits =
+            crate::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
@@ -1924,8 +1904,8 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             let rows = waiting_rows(graph, &can_activate, &resettable, 1, budget).unwrap();
             let root = root_key(&graph.roots[0].1, 0, 1, budget).unwrap();
             assert!(rows[&root].reset && !rows[&root].forced);
-            let zero = zero();
-            let one = one();
+            let zero = meter.integer(0)?;
+            let one = meter.integer(1)?;
             let values = rows.keys().map(|key| (key, &zero)).collect();
             let ranks = rows.keys().map(|key| (key, 1)).collect();
             let post = graph
@@ -1997,16 +1977,17 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
         limits.states = 16384;
         limits.edges = 65536;
         limits.storage_bytes = 512_000_000;
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
@@ -2036,11 +2017,11 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                 (
                     key.clone(),
                     if !can_activate.contains(key) {
-                        zero()
+                        meter.integer(0)?
                     } else if can_fail.contains(key) {
                         half.clone()
                     } else {
-                        one()
+                        meter.integer(1)?
                     },
                 )
             })
@@ -2062,7 +2043,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                     .iter()
                     .flat_map(|action| &action.successors)
                     .filter(|(target, probability)| {
-                        probability > &zero() && values[target] > zero()
+                        probability > &meter.integer(0)? && values[target] > meter.integer(0)?
                     })
                     .filter_map(|(target, _)| ranks.get(target))
                     .min()
@@ -2078,7 +2059,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         }
         let verify = |values: &BTreeMap<ProbabilityProductKey, Rational>,
                       ranks: &BTreeMap<ProbabilityProductKey, u64>,
-                      budget: &mut Budget<'_>| {
+                      budget: &mut Budget<'_, '_>| {
             let values = values.iter().collect::<BTreeMap<_, _>>();
             let ranks = ranks
                 .iter()
@@ -2100,7 +2081,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             Rational::new(1_u64.into(), 6_u64.into()).unwrap()
         );
         let mut forged = values.clone();
-        forged.insert(root.clone(), one());
+        forged.insert(root.clone(), meter.integer(1)?);
         assert!(matches!(
             verify(&forged, &ranks, &mut budget).unwrap(),
             Some(ProbabilityCertificateRejection {
@@ -2111,7 +2092,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                 }
             })
         ));
-        forged.insert(root, zero());
+        forged.insert(root, meter.integer(0)?);
         assert!(
             verify(&forged, &ranks, &mut budget).unwrap().is_some(),
             "reachable activation is not a zero denominator or vacuity"
@@ -2156,13 +2137,14 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         limits.states = 16384;
         limits.edges = 65536;
         limits.storage_bytes = 512_000_000;
-        limits.accounting = source.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let mut graph = fixture(&world, &mut budget);
@@ -2184,14 +2166,14 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             SourceAction::deterministic(
                 ProductAction::TerminalStutter,
                 waiting.clone(),
-                zero(),
+                meter.integer(0)?,
                 None,
                 false,
             ),
             SourceAction::deterministic(
                 ProductAction::IdleDelay,
                 terminal.clone(),
-                zero(),
+                meter.integer(0)?,
                 None,
                 true,
             ),
@@ -2230,7 +2212,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         assert!(
             matches!(
                 run(
-                    zero(),
+                    meter.integer(0)?,
                     LongRunPolicyChoice::Deterministic(ProductAction::TerminalStutter)
                 ),
                 Some(ProbabilityCertificateRejection {
@@ -2250,7 +2232,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         assert!(
             matches!(
                 run(
-                    one(),
+                    meter.integer(1)?,
                     LongRunPolicyChoice::Deterministic(ProductAction::TerminalStutter)
                 ),
                 Some(ProbabilityCertificateRejection {
@@ -2292,13 +2274,14 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         limits.states = 16384;
         limits.edges = 65536;
         limits.storage_bytes = 512_000_000;
-        limits.accounting = source.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let mut graph = fixture(&world, &mut budget);
@@ -2321,7 +2304,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             graph.nodes.get_mut(source).unwrap().actions = vec![SourceAction::deterministic(
                 ProductAction::IdleDelay,
                 keys[2].clone(),
-                zero(),
+                meter.integer(0)?,
                 None,
                 true,
             )];
@@ -2329,14 +2312,14 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         graph.nodes.get_mut(&keys[2]).unwrap().actions = vec![SourceAction::deterministic(
             ProductAction::IdleDelay,
             terminal.clone(),
-            zero(),
+            meter.integer(0)?,
             None,
             true,
         )];
         graph.nodes.get_mut(&keys[3]).unwrap().actions = vec![SourceAction::deterministic(
             ProductAction::TerminalStutter,
             keys[3].clone(),
-            zero(),
+            meter.integer(0)?,
             None,
             false,
         )];
@@ -2423,16 +2406,16 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             .unwrap();
         let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
         let cancel = filament_exact::Cancel::new();
-        let limits = crate::ProbabilityDocumentLimits::for_exact(
-            &crate::ExactProbLimits::default(),
-            system.meter_limits(),
-        );
-        let mut meter = limits.accounting_meter(&cancel);
+        let limits =
+            crate::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let mut graph = fixture(&world, &mut budget);
@@ -2447,7 +2430,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                 node.actions = vec![SourceAction::deterministic(
                     ProductAction::TerminalStutter,
                     key.clone(),
-                    zero(),
+                    meter.integer(0)?,
                     None,
                     false,
                 )];

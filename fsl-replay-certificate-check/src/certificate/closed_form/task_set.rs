@@ -10,12 +10,14 @@
 //! terms and jitter are the stated premises of the claim (RT-2).
 
 use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet};
-use filament_exact::{Identifier, Rational};
+use filament_exact::{Identifier, Integer, Rational, Stop};
 use fsl_foundation::diagnostic::Code;
 use ix_trace_rs::implements;
 
 use fsl_foundation::QualifiedName;
 use fsl_replay_base::proof_result::claim_forms::ClosedFormAnalysis;
+
+use crate::certificate::exact_ops::{self, Route};
 
 use fsl_replay_base::certificate::closed_form::task_set::vocabulary;
 pub use vocabulary::{
@@ -102,25 +104,35 @@ pub fn refusal_cause(refusal: &TaskSetRefusal) -> &'static str {
 pub(crate) fn admit_task_set(
     name: QualifiedName,
     tasks: Vec<ClosedFormTask>,
-) -> Result<TaskSet, TaskSetRefusal> {
+    route: &(impl Route + ?Sized),
+) -> Result<Result<TaskSet, TaskSetRefusal>, Stop> {
     if tasks.is_empty() {
-        return Err(TaskSetRefusal::Empty { task_set: name });
+        return Ok(Err(TaskSetRefusal::Empty { task_set: name }));
     }
     for (index, task) in tasks.iter().enumerate() {
         if tasks[..index].iter().any(|seen| seen.name == task.name) {
-            return Err(TaskSetRefusal::DuplicateTask {
+            return Ok(Err(TaskSetRefusal::DuplicateTask {
                 task: task.name.clone(),
-            });
+            }));
         }
-        check_task(task)?;
+        if let Err(refusal) = check_task(task, route)? {
+            return Ok(Err(refusal));
+        }
     }
-    Ok(TaskSet { name, tasks })
+    Ok(Ok(TaskSet { name, tasks }))
 }
 
-fn check_task(task: &ClosedFormTask) -> Result<(), TaskSetRefusal> {
-    let zero = Rational::from_integer(filament_exact::Integer::zero());
+/// Whether `value` is above zero: a rational's denominator is positive.
+fn above_zero(value: &Rational) -> bool {
+    *value.numerator() > Integer::zero()
+}
+
+fn check_task(
+    task: &ClosedFormTask,
+    route: &(impl Route + ?Sized),
+) -> Result<Result<(), TaskSetRefusal>, Stop> {
     let positive = |value: &Rational, member| {
-        if *value > zero {
+        if above_zero(value) {
             Ok(())
         } else {
             Err(TaskSetRefusal::NotPositive {
@@ -130,7 +142,7 @@ fn check_task(task: &ClosedFormTask) -> Result<(), TaskSetRefusal> {
         }
     };
     let non_negative = |value: &Rational, member| {
-        if *value >= zero {
+        if above_zero(value) || value.is_zero() {
             Ok(())
         } else {
             Err(TaskSetRefusal::Negative {
@@ -139,21 +151,28 @@ fn check_task(task: &ClosedFormTask) -> Result<(), TaskSetRefusal> {
             })
         }
     };
-    positive(task.arrival.interval(), TimeMember::Period)?;
-    positive(&task.deadline, TimeMember::Deadline)?;
-    positive(task.wcet.lo(), TimeMember::Wcet)?;
-    positive(task.wcet.hi(), TimeMember::Wcet)?;
-    non_negative(&task.jitter, TimeMember::Jitter)?;
-    non_negative(&task.blocking, TimeMember::Blocking)?;
-    match (&task.wcet, task.criticality) {
+    let members = || -> Result<(), TaskSetRefusal> {
+        positive(task.arrival.interval(), TimeMember::Period)?;
+        positive(&task.deadline, TimeMember::Deadline)?;
+        positive(task.wcet.lo(), TimeMember::Wcet)?;
+        positive(task.wcet.hi(), TimeMember::Wcet)?;
+        non_negative(&task.jitter, TimeMember::Jitter)?;
+        non_negative(&task.blocking, TimeMember::Blocking)
+    };
+    if let Err(refusal) = members() {
+        return Ok(Err(refusal));
+    }
+    Ok(match (&task.wcet, task.criticality) {
         (Wcet::Dual { .. }, Criticality::Lo) => Err(TaskSetRefusal::LoDualBudgets {
             task: task.name.clone(),
         }),
-        (Wcet::Dual { lo, hi }, Criticality::Hi) if lo > hi => Err(TaskSetRefusal::BudgetOrder {
-            task: task.name.clone(),
-        }),
+        (Wcet::Dual { lo, hi }, Criticality::Hi) if exact_ops::order(lo, hi, route)?.is_gt() => {
+            Err(TaskSetRefusal::BudgetOrder {
+                task: task.name.clone(),
+            })
+        }
         _ => Ok(()),
-    }
+    })
 }
 
 /// Admit `claim` over `task_set`, checking the analysis preconditions.
@@ -161,46 +180,60 @@ fn check_task(task: &ClosedFormTask) -> Result<(), TaskSetRefusal> {
 pub(crate) fn admit_schedule_subject(
     task_set: TaskSet,
     claim: ClosedFormScheduleClaim,
-) -> Result<ScheduleSubject, TaskSetRefusal> {
-    match &claim {
+    route: &(impl Route + ?Sized),
+) -> Result<Result<ScheduleSubject, TaskSetRefusal>, Stop> {
+    if let Err(refusal) = subject_preconditions(&task_set, &claim, route)? {
+        return Ok(Err(refusal));
+    }
+    Ok(Ok(ScheduleSubject { task_set, claim }))
+}
+
+/// The analysis preconditions of `claim` over `task_set`.
+fn subject_preconditions(
+    task_set: &TaskSet,
+    claim: &ClosedFormScheduleClaim,
+    route: &(impl Route + ?Sized),
+) -> Result<Result<(), TaskSetRefusal>, Stop> {
+    match claim {
         ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Edf) => {
-            let zero = Rational::from_integer(filament_exact::Integer::zero());
             for task in task_set.tasks() {
                 for (member, value) in [
                     (TimeMember::Jitter, &task.jitter),
                     (TimeMember::Blocking, &task.blocking),
                 ] {
-                    if *value != zero {
-                        return Err(TaskSetRefusal::EdfIgnoresTerm {
+                    if !value.is_zero() {
+                        return Ok(Err(TaskSetRefusal::EdfIgnoresTerm {
                             task: task.name.clone(),
                             member,
-                        });
+                        }));
                     }
                 }
             }
         }
         ClosedFormScheduleClaim::Schedulable(policy) => {
-            check_priorities(&task_set)?;
+            if let Err(refusal) = check_priorities(task_set) {
+                return Ok(Err(refusal));
+            }
             if *policy == SchedulingPolicy::Amc {
-                if let Some(task) = task_set
-                    .tasks()
-                    .iter()
-                    .find(|task| task.deadline > *task.arrival.interval())
-                {
-                    return Err(TaskSetRefusal::AmcDeadlineBeyondPeriod {
-                        task: task.name.clone(),
-                    });
+                for task in task_set.tasks() {
+                    if exact_ops::order(&task.deadline, task.arrival.interval(), route)?.is_gt() {
+                        return Ok(Err(TaskSetRefusal::AmcDeadlineBeyondPeriod {
+                            task: task.name.clone(),
+                        }));
+                    }
                 }
             }
         }
         ClosedFormScheduleClaim::Response { task, .. } => {
-            check_priorities(&task_set)?;
+            if let Err(refusal) = check_priorities(task_set) {
+                return Ok(Err(refusal));
+            }
             if task_set.task(task).is_none() {
-                return Err(TaskSetRefusal::UnknownTask { task: task.clone() });
+                return Ok(Err(TaskSetRefusal::UnknownTask { task: task.clone() }));
             }
         }
     }
-    Ok(ScheduleSubject { task_set, claim })
+    Ok(Ok(()))
 }
 
 /// The closed-form analysis the claim names (RT-7).

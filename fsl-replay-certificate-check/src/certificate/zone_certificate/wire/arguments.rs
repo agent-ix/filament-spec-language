@@ -4,7 +4,6 @@
 
 use filament_canonical::{Limits, ReservationRequest};
 use filament_checked::key::DeclarationKey;
-use filament_exact::IntegerDecimalBudget;
 use filament_semantic_value::model_transition::{ModelTransition, TransitionFundingRefusal};
 use fsl_eval::simulation::model::ModelKeyError;
 use fsl_foundation::diagnostic::EncodingRefusal;
@@ -12,20 +11,19 @@ use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
 use ix_trace_rs::implements;
 
 use super::{
-    banks::Admission, TaskProductCertificate, TaskProductShapeReason, TaskProductShapeRefusal,
+    banks::{Admission, Admit},
+    TaskProductCertificate, TaskProductShapeReason, TaskProductShapeRefusal,
     TaskTransitionTemplate, TimedSystem, Value, WireResources, ZoneCertificateWireError,
 };
 
-type Budget<'a> = &'a mut dyn IntegerDecimalBudget;
+type Budget<'a> = &'a mut dyn Admit;
 
 fn work(budget: Budget<'_>, units: usize) -> Result<(), ModelKeyError> {
-    budget
-        .work(u64::try_from(units).map_err(|_| ModelKeyError::SizeOverflow)?)
-        .map_err(|_| ModelKeyError::Denied)
+    budget.work(units)
 }
 
 fn reserve(budget: Budget<'_>, bytes: usize) -> Result<(), ModelKeyError> {
-    budget.reserve(bytes).map_err(|_| ModelKeyError::Denied)
+    budget.reserve(bytes)
 }
 
 fn vector<T>(budget: Budget<'_>, count: usize) -> Result<Vec<T>, ModelKeyError> {
@@ -139,16 +137,16 @@ enum Direction<'a> {
 fn signature<'a, T>(
     operation: &str,
     applications: impl IntoIterator<Item = (&'a DeclarationKey, T)>,
-    mut charge: impl FnMut(usize) -> Result<(), ModelKeyError>,
+    mut count: impl FnMut(usize) -> Result<(), ModelKeyError>,
 ) -> Result<Option<T>, ModelKeyError> {
     let mut found: Option<(&str, T)> = None;
     for (key, declaration) in applications {
-        charge(1 + key.node.len().min(operation.len()))?;
+        count(1 + key.node.len().min(operation.len()))?;
         if key.node != operation {
             continue;
         }
         if let Some((package, _)) = &found {
-            charge(1 + package.len().min(key.package.len()))?;
+            count(1 + package.len().min(key.package.len()))?;
             if *package != key.package {
                 return Err(ModelKeyError::Unsupported("ambiguous source operation"));
             }
@@ -227,7 +225,7 @@ impl Direction<'_> {
             crate::certificate::task_product::wire::IDENTITY_LIMITS,
             |r| Limits::new(r.resource_identity().0.input_bytes),
         );
-        if let Some(index) = Admission::run(resources, source, at, |budget| {
+        if let Some(index) = Admission::run(resources, at, |budget| {
             self.apply(source, budget, limits)
         })? {
             let arguments = resources.child(at, "arguments")?;

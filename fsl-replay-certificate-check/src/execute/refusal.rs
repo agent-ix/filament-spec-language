@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! [`ReplayRefusal`] and its source-free internal fault.
 
-use filament_exact::{CancelCause, NodeKey};
+use filament_exact::NodeKey;
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
-use filament_semantic_value::declaration::EnvironmentFailure;
+use filament_semantic_value::declaration::EnvironmentError;
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::supplied_stop::{SuppliedStop, UnsupportedHelperStop};
 use filament_semantic_value::temporal::StateClauseKind;
@@ -91,11 +91,10 @@ pub enum ReplayRefusal {
     /// The request's output owner refused exact typed path comparison.
     #[error("runtime value path comparison refused: {0:?}")]
     RuntimeValuePathComparison(fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure),
-    /// A checked value copy could not be materialized under its request owner.
-    #[error("value materialization refused: {0:?}")]
-    ValueMaterialization(
-        filament_exact::ValueFundingError<fsl_foundation::budget::OutputAdmissionFailure>,
-    ),
+    /// A checked value copy stopped under the request's bounds or storage
+    /// owner. The stop is carried as it arose; it is no verdict.
+    #[error("value materialization stopped")]
+    ValueMaterialization(filament_exact::Stop),
     /// The protocol witness cause codec refused while reading or retaining its typed payload.
     #[error(transparent)]
     WitnessCodec(#[from] crate::CauseCodecError),
@@ -192,15 +191,6 @@ pub enum ReplayRefusal {
     /// judged and the reader failure must remain an internal outcome.
     #[error("operation-catalog-unavailable: {0}")]
     CatalogUnavailable(filament_contract_model::CatalogReadError),
-    /// A package reader admitted storage that the host allocator could not
-    /// provide; the package was not judged.
-    #[error(
-        "host allocation failed during {:?}: requested {} bytes after {} bytes were admitted",
-        .0.stage,
-        .0.requested,
-        .0.consumed
-    )]
-    HostAllocationFailed(filament_contract_model::CheckedPackageHostAllocationFailed),
     /// FR-098: one dependency entry's source list is empty, repeats an owner,
     /// or names a definition document.
     #[error("invalid_package/invalid-value at /dependencies/{index}/sources: {reason}")]
@@ -311,7 +301,7 @@ pub enum ReplayRefusal {
     /// holding no record, a record of another kind or owner). Refused before
     /// any call, with no charge.
     #[error(
-        "missing_declaration/missing-name: the occurrence {key} selects no claim of the function {function}",
+        "missing_declaration/missing-name: the occurrence {key:?} selects no claim of the function {function}",
         function = .function.render_dotted()
     )]
     ClaimOccurrence {
@@ -322,13 +312,13 @@ pub enum ReplayRefusal {
     },
     /// An argument names a node that is not a parameter of the selected
     /// function.
-    #[error("invalid_runtime_input: node {0} is not a parameter of the selected function")]
+    #[error("invalid_runtime_input: node {0:?} is not a parameter of the selected function")]
     UnknownParameter(NodeKey),
     /// Two arguments name the same parameter.
-    #[error("invalid_runtime_input: parameter {0} is bound twice")]
+    #[error("invalid_runtime_input: parameter {0:?} is bound twice")]
     DuplicateArgument(NodeKey),
     /// A parameter of the selected function has no argument.
-    #[error("invalid_runtime_input: parameter {0} has no argument")]
+    #[error("invalid_runtime_input: parameter {0:?} has no argument")]
     UnboundParameter(NodeKey),
     /// The backend witness does not decode against the selected function's
     /// parameters. Carries the obligation the request replays (ADR-013
@@ -373,7 +363,7 @@ pub enum ReplayRefusal {
         /// The parameter's zero-based declared position.
         position: usize,
         /// The kernel's storage failure.
-        failure: EnvironmentFailure,
+        failure: EnvironmentError,
     },
     /// FR-277: a supplied-value phase stopped before the call on invalid
     /// input, the original cancellation, a failed reservation or an
@@ -387,10 +377,10 @@ pub enum ReplayRefusal {
     /// limit, a cancellation, storage and capacity.
     #[error("supplied-value {phase} reached the unqualified {family:?} helper", phase = .0.context.phase.as_str(), family = .0.family)]
     UnsupportedHelper(Box<UnsupportedHelperStop>),
-    /// The caller's [`Cancel`](filament_exact::Cancel) stopped the evaluation (ADR-029 LC-3): no
+    /// A cancel, deadline, storage or search-limit stop (ADR-029 LC-3): no
     /// value and no verdict.
-    #[error("the replay was cancelled: {0:?}")]
-    Cancelled(CancelCause),
+    #[error("the replay stopped: {0:?}")]
+    Stopped(Box<fsl_foundation::stop_record::StopRecord>),
     /// The selected function's declared result is not `Boolean`, so it
     /// states no property a counterexample refutes. Refused before the
     /// call, from the declaration alone.
@@ -681,6 +671,12 @@ pub enum ReplayRefusal {
     /// An executor or S6a invariant broke.
     #[error("internal fault in {}: {}", .0.stage(), .0.invariant())]
     Fault(InternalFault),
+}
+
+impl From<Box<fsl_foundation::stop_record::StopRecord>> for ReplayRefusal {
+    fn from(record: Box<fsl_foundation::stop_record::StopRecord>) -> Self {
+        Self::Stopped(record)
+    }
 }
 
 // The envelopes carry a refusal's code and limit, not `ReplayRefusal`, so

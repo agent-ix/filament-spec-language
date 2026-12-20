@@ -4,12 +4,14 @@
 use filament_checked::model::temporal::{
     Activation, CheckedInterval, CheckedTemporalClause, FormulaNodeId, TemporalProfile,
 };
-use filament_exact::{Integer, NonZeroInteger, Rational};
-use fsl_eval::automaton::{plan_clock_bound, Atom, AutomatonError};
+use filament_exact::{Integer, Rational};
+use fsl_eval::automaton::{Atom, AutomatonError, PolicyStateError};
 use fsl_eval::simulation::model::{plan_zone::JointClockZone, PlanRegionFailure};
 
 use super::super::formula::{lower_plan, AutomatonNodeId, FutureKind, Ir, Node};
 use super::PlanZones;
+use crate::certificate::exact_ops;
+use crate::certificate::plan::timed_regions::kernel_stop;
 
 type Stop = PlanRegionFailure;
 
@@ -68,7 +70,7 @@ pub(super) struct Boundary {
 }
 
 impl Boundary {
-    pub(super) fn from_zero(&self) -> bool {
+    pub(super) fn starts_at_zero(&self) -> bool {
         self.lower_closed && self.lower.is_zero()
     }
 }
@@ -90,12 +92,12 @@ struct Pending {
     after_origin: bool,
 }
 
-struct Layout<'a, 'b, 's, 'm> {
+struct Layout<'a, 'b, 's, 'm, 'e> {
     clause: &'a CheckedTemporalClause,
     ir: Ir<usize>,
     program: Program,
     pending: Vec<Pending>,
-    owner: &'b mut PlanZones<'s, 'm>,
+    owner: &'b mut PlanZones<'s, 'm, 'e>,
 }
 
 fn invalid() -> Stop {
@@ -107,7 +109,7 @@ fn invalid() -> Stop {
 
 pub(super) fn compile(
     clause: &CheckedTemporalClause,
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
 ) -> Result<Program, Stop> {
     if clause.profile() != TemporalProfile::Timed || !clause.fairness().is_empty() {
         return Err(AutomatonError::ProfileNotTranslated {
@@ -115,10 +117,7 @@ pub(super) fn compile(
         }
         .into());
     }
-    let lowered = {
-        let mut meter = owner.system.evaluation_meter();
-        lower_plan(clause.formula(), false, &mut meter)?
-    };
+    let lowered = lower_plan(clause.formula(), false, &owner.exec)?;
     let each = matches!(clause.activation(), Activation::Each { .. });
     if each {
         Atom::new(lowered.atoms.len())?;
@@ -151,7 +150,7 @@ pub(super) fn compile(
     Ok(compiler.program)
 }
 
-impl Layout<'_, '_, '_, '_> {
+impl Layout<'_, '_, '_, '_, '_> {
     /// Interning the Boolean arena does not merge independent timed starts.
     /// A child is opened at every use in this occurrence tree.
     fn push(
@@ -223,8 +222,9 @@ impl Layout<'_, '_, '_, '_> {
     }
 
     fn scaled(&self, value: &Rational) -> Result<Integer, Stop> {
-        let (_, _, scaled) = plan_clock_bound(self.owner.system, self.owner.scale, 0, 0, 0, value)?;
-        Ok(scaled)
+        exact_ops::scaled_clock(self.owner.scale, value, &self.owner.exec)
+            .map_err(kernel_stop)?
+            .ok_or_else(|| PolicyStateError::Invalid.into())
     }
 
     fn window(
@@ -276,7 +276,7 @@ impl Layout<'_, '_, '_, '_> {
             self.program.maximum = self.owner.add_dense(endpoint, &Integer::zero())?;
         }
         let (slots, clocks_per_slot) = match &boundary.upper {
-            Some(upper) if repeated && !boundary.from_zero() => {
+            Some(upper) if repeated && !boundary.starts_at_zero() => {
                 let width = self.owner.subtract_dense(upper, &boundary.lower)?;
                 if width.is_zero() {
                     return Err(AutomatonError::RepeatedPunctualInterval.into());
@@ -312,7 +312,9 @@ impl Layout<'_, '_, '_, '_> {
     }
 
     fn spread(&self, boundary: &Boundary, width: &Integer) -> Result<usize, Stop> {
-        let width = NonZeroInteger::try_from(width).map_err(|_| invalid())?;
+        if width.is_zero() {
+            return Err(invalid());
+        }
         let (floor, remainder) = self.owner.divide_dense(&boundary.lower, width)?;
         let floor = floor
             .to_u64()

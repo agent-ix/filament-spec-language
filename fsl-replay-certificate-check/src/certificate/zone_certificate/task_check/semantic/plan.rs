@@ -4,10 +4,11 @@
 use ix_trace_rs::implements;
 
 use super::funding::{self, Checked, Funding};
+use crate::certificate::exact_ops;
 
 use filament_checked::model::task::{Arrival, Criticality, Task, Wcet};
 use filament_checked::model::temporal::TimeSourceKind;
-use filament_exact::{Integer, NonZeroInteger, Rational};
+use filament_exact::{Integer, Rational};
 use fsl_eval::simulation::model::{
     TaskProductModeSwitch, TaskProductPlan, TaskProductPlanRefusal, TaskProductRelease,
     TaskProductTask, TimedSystem,
@@ -203,17 +204,25 @@ pub(in super::super) fn select<'a>(
     let mut tasks = Vec::new();
     for (task_index, task) in task_set.tasks().iter().enumerate() {
         funding::spend(funding, 1)?;
-        let ratio = task
-            .deadline()
-            .div(spacing(task))
-            .ok_or(TaskProductPlanRefusal::TaskQueueBoundOverflow)?;
-        let divisor = NonZeroInteger::try_from(ratio.denominator())
-            .map_err(|_| TaskProductPlanRefusal::TaskQueueBoundOverflow)?;
-        let (whole, remainder) = ratio.numerator().div_mod_floor(divisor);
+        let ratio = match exact_ops::rational(
+            filament_exact::RationalArithmetic::Divide(task.deadline(), spacing(task)),
+            funding.route(),
+        ) {
+            Ok(ratio) => ratio,
+            Err(filament_exact::Stop::Semantic(_)) => {
+                return Err(TaskProductPlanRefusal::TaskQueueBoundOverflow.into())
+            }
+            Err(stop) => return Err(stop.into()),
+        };
+        let (whole, remainder) =
+            exact_ops::floor_div_mod(ratio.numerator(), ratio.denominator(), funding.route())?;
         let ceiling = if remainder.is_zero() {
             whole
         } else {
-            whole.add(&Integer::one())
+            exact_ops::integer(
+                filament_exact::IntegerArithmetic::Add(&whole, &Integer::one()),
+                funding.route(),
+            )?
         };
         let max_jobs = ceiling
             .to_u64()
@@ -264,7 +273,7 @@ pub(super) fn fixed_work(task: &Task) -> Option<&Rational> {
         (Wcet::Dual { lo, hi }, Criticality::Hi) if lo == hi => lo,
         _ => return None,
     };
-    (demand == task.bcet() && *demand > Rational::from_integer(Integer::zero())).then_some(demand)
+    (demand == task.bcet() && exact_ops::is_positive(demand)).then_some(demand)
 }
 
 #[implements("FR-249-AC-7")]
@@ -300,11 +309,11 @@ pub(in super::super) fn queue_bounds(
                 task_set: plan.task_set.name().to_owned(),
                 task: task.name().to_owned(),
                 arrival,
-                interarrival: spacing(task).clone(),
-                relative_deadline: task.deadline().clone(),
-                max_jitter: task.jitter().clone(),
-                work_lower: task.bcet().clone(),
-                work_upper: work_upper.clone(),
+                interarrival: exact_ops::copy_rational(spacing(task), funding.route())?,
+                relative_deadline: exact_ops::copy_rational(task.deadline(), funding.route())?,
+                max_jitter: exact_ops::copy_rational(task.jitter(), funding.route())?,
+                work_lower: exact_ops::copy_rational(task.bcet(), funding.route())?,
+                work_upper: exact_ops::copy_rational(work_upper, funding.route())?,
                 max_jobs: bound.max_jobs,
             },
         )?;

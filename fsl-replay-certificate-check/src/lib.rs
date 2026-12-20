@@ -62,6 +62,8 @@ pub mod settlement_diagnostics;
 #[path = "test_support.rs"]
 pub mod measurement_support;
 mod task_candidates;
+#[cfg(test)]
+mod exec_fixture;
 /// Read plugin evidence and the base result vocabulary.
 pub mod proof_result {
     pub(crate) use fsl_replay_base::proof_result::*;
@@ -111,7 +113,6 @@ use fsl_replay_base::model_check::counterexample::{
     ClaimPredicate, Lasso, ModelStep, TemporalCounterexample, UndefinedEvaluation, UndefinedLocus,
     UndefinedSite,
 };
-use fsl_replay_base::model_check::limits::meter_bound;
 use fsl_replay_base::model_check::replay::vocabulary::HandoffSupply;
 use fsl_replay_base::model_check::state_graph::StateGraphPropertyForm;
 use fsl_replay_base::probability_certificate_data::ExactProbabilityValue;
@@ -121,11 +122,10 @@ use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
 use fsl_replay_base::proof_result::{ExactEntry, ExactOrBounds, InconclusiveCause};
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
-use hybrid_replay::CertificateRefusal as HybridCertificateRefusal;
 use identity::DefinitionSourceRef;
 use limits::model_check_limits::{ExactProbLimits, ModelCheckLimits};
 use limits::spine_limits::StageLimits;
-use limits::{AccountingLimits, CertificateCheckLimits};
+use limits::CertificateCheckLimits;
 use model_check::refinement_replay::ProtocolAssumptionReplaySettlement;
 #[cfg(test)]
 use model_check::refinement_replay::RefinementReplayRequest;

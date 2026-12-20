@@ -17,10 +17,12 @@ use ix_trace_rs::implements;
 use serde_json::Value;
 
 use super::{SolverBudget, SolverCoverage, SolverMethod, SolverOutcome, SolverResult, SolverStop};
-use crate::hybrid_replay::UnsupportedConstruct;
 use crate::hybrid_replay::{
     read_certificate, CertificateRefusal, Expect, HybridCertificate, HybridCounterexample,
     HybridInput, RefusalCode,
+};
+use crate::hybrid_replay::{
+    wire_ratio, HybridCheck, HybridReplayRefusal, UnsupportedConstruct,
 };
 use crate::proof_result::plugin_read::{
     read_hybrid_counterexample_for, read_plugin_basis, read_plugin_hybrid_counterexample_over,
@@ -132,11 +134,21 @@ impl HybridPlanAnswer {
     /// candidate validation. A malformed bound is `invalid_result` at its
     /// member, including a JSON string where a Rational object is required.
     #[implements("FR-1021-AC-3")]
-    pub fn check_trace_bounds(&self) -> Result<(), CertificateRefusal> {
+    ///
+    /// # Errors
+    /// The kernel stop the read raised under the fixed wire limits; the
+    /// inner result judges the bounds.
+    pub fn check_trace_bounds(
+        &self,
+    ) -> Result<Result<(), CertificateRefusal>, filament_exact::Stop> {
         let Some(trace) = &self.trace else {
-            return Ok(());
+            return Ok(Ok(()));
         };
-        check_plan_trace_bounds(trace)
+        match check_plan_trace_bounds(trace) {
+            Ok(()) => Ok(Ok(())),
+            Err(TraceFailure::Refused(refusal)) => Ok(Err(refusal)),
+            Err(TraceFailure::Stopped(stop)) => Err(stop),
+        }
     }
 
     /// Verify the exact schedule certificate against the request's checked
@@ -145,17 +157,20 @@ impl HybridPlanAnswer {
     #[implements("FR-1021-AC-3")]
     #[implements("FR-1021-AC-4")]
     #[implements("FR-1021-AC-5", "FR-1021-AC-6")]
+    ///
+    /// # Errors
+    /// The check's stop: a bound, the cancellation, the storage budget or a
+    /// host allocation. The inner result judges the certificate.
     pub fn check_exact_certificate(
         &self,
         request: &HybridPlanSolveRequest<'_>,
-    ) -> Result<(), CertificateRefusal> {
-        let certificate = self
-            .exact_certificate
-            .as_ref()
-            .ok_or_else(|| CertificateRefusal {
+    ) -> PlanCertificateCheck {
+        let Some(certificate) = self.exact_certificate.as_ref() else {
+            return Ok(Err(CertificateRefusal {
                 pointer: "/certificate".to_owned(),
                 code: RefusalCode::MissingMember,
-            })?;
+            }));
+        };
         check_exact_hybrid_plan_certificate(
             request.graph,
             request.model,
@@ -163,6 +178,53 @@ impl HybridPlanAnswer {
             request.goal_mode,
             certificate,
         )
+    }
+}
+
+/// The fixed bounds of a plan certificate check, which has no caller limits:
+/// generous counts, the coefficient size of an exact rational plan and no
+/// cancellation handle of its own.
+fn plan_check_bounds() -> crate::hybrid_replay::HybridCheckBounds {
+    use crate::hybrid_replay::{HybridCheckBounds, HybridCheckLimits};
+    HybridCheckBounds::new(
+        HybridCheckLimits {
+            max_boxes: 1_000_000,
+            max_constraints: 1_000_000,
+            max_witnesses: 1_000_000,
+            max_coefficient_bits: 1 << 20,
+        },
+        filament_exact::Cancel::new(),
+    )
+}
+
+/// Why a plan certificate check ended: the certificate is refused, or the
+/// check stopped (a bound, the cancellation, the storage budget or a host
+/// allocation), which is carried and never judged.
+enum PlanFailure {
+    Refused(CertificateRefusal),
+    Stopped(HybridReplayRefusal),
+}
+
+/// The outcome of a plan certificate check: the inner result judges the
+/// certificate; the outer error is the check's stop.
+pub type PlanCertificateCheck = Result<Result<(), CertificateRefusal>, HybridReplayRefusal>;
+
+/// `refusal` met while checking the certificate at `pointer`: a stop is
+/// carried, any other refusal of the checked model refuses the certificate.
+fn judged(refusal: HybridReplayRefusal, pointer: &str) -> PlanFailure {
+    match refusal {
+        HybridReplayRefusal::Stopped { .. }
+        | HybridReplayRefusal::Arithmetic(filament_exact::Stop::Physical(_)) => {
+            PlanFailure::Stopped(refusal)
+        }
+        _ => PlanFailure::Refused(certificate_refusal(pointer)),
+    }
+}
+
+/// [`judged`] for a model read's stop.
+fn read_judged(stop: crate::hybrid_replay::ReadStop, pointer: &str) -> PlanFailure {
+    match stop {
+        crate::hybrid_replay::ReadStop::Fault(refusal) => judged(refusal, pointer),
     }
 }
 
@@ -176,38 +238,52 @@ fn exact_hybrid_plan_initial_state(
     graph: &SourceCheckedGraph,
     model: &CheckedHybridModel,
     entry: usize,
-) -> Option<Vec<Rational>> {
-    use crate::hybrid_replay::{HybridReplayMeter, ModelReader as HybridModelReader};
+    meter: &HybridCheck<'_>,
+) -> Result<Vec<Rational>, PlanFailure> {
+    use crate::hybrid_replay::ModelReader as HybridModelReader;
 
-    let mut meter = HybridReplayMeter::new(100_000);
-    let mut reader = HybridModelReader::new(graph, model, &mut meter).ok()?;
+    let pointer = "/certificate/initial_entry";
+    let at = |stop| read_judged(stop, pointer);
+    let refused = || PlanFailure::Refused(certificate_refusal(pointer));
+    let mut reader = HybridModelReader::new(graph, model, meter).map_err(at)?;
     if entry >= reader.initial_entries() {
-        return None;
+        return Err(refused());
     }
-    let initial = reader.initial_hull(entry).ok()??;
+    let initial = reader.initial_hull(entry).map_err(at)?.ok_or_else(refused)?;
     if !initial.defined {
-        return None;
+        return Err(refused());
     }
-    let point = initial
-        .hull
-        .iter()
-        .map(|interval| point(interval).cloned())
-        .collect::<Option<Vec<_>>>()?;
-    reader
-        .satisfies_initial(entry, &point)
-        .ok()?
-        .then_some(point)
+    let mut point_values = Vec::new();
+    meter
+        .growth(&mut point_values, initial.hull.len())
+        .map_err(|refusal| judged(refusal, pointer))?;
+    for interval in &initial.hull {
+        let value = point(interval).ok_or_else(refused)?;
+        point_values.push(meter.copy(value).map_err(|refusal| judged(refusal, pointer))?);
+    }
+    if reader
+        .satisfies_initial(entry, &point_values)
+        .map_err(at)?
+    {
+        Ok(point_values)
+    } else {
+        Err(refused())
+    }
 }
 
-fn trace_refusal(pointer: String, code: RefusalCode) -> CertificateRefusal {
-    CertificateRefusal { pointer, code }
+/// Why a trace's bounds were not read: a refusal, or a kernel stop.
+enum TraceFailure {
+    Refused(CertificateRefusal),
+    Stopped(filament_exact::Stop),
 }
 
-fn trace_member<'a>(
-    value: &'a Value,
-    member: &str,
-    pointer: &str,
-) -> Result<&'a Value, CertificateRefusal> {
+type Trace<T> = Result<T, TraceFailure>;
+
+fn trace_refusal(pointer: String, code: RefusalCode) -> TraceFailure {
+    TraceFailure::Refused(CertificateRefusal { pointer, code })
+}
+
+fn trace_member<'a>(value: &'a Value, member: &str, pointer: &str) -> Trace<&'a Value> {
     let Value::Object(object) = value else {
         return Err(trace_refusal(
             pointer.to_owned(),
@@ -219,7 +295,7 @@ fn trace_member<'a>(
         .ok_or_else(|| trace_refusal(format!("{pointer}/{member}"), RefusalCode::MissingMember))
 }
 
-fn check_trace_rational(value: &Value, pointer: &str) -> Result<(), CertificateRefusal> {
+fn check_trace_rational(value: &Value, pointer: &str) -> Trace<()> {
     let Value::Object(object) = value else {
         return Err(trace_refusal(
             pointer.to_owned(),
@@ -235,36 +311,43 @@ fn check_trace_rational(value: &Value, pointer: &str) -> Result<(), CertificateR
             RefusalCode::UnknownMember,
         ));
     }
-    let integer = |member: &str| -> Result<Integer, CertificateRefusal> {
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    let integer = |member: &str| -> Trace<Integer> {
         let member_pointer = format!("{pointer}/{member}");
         match object.get(member) {
             None => Err(trace_refusal(member_pointer, RefusalCode::MissingMember)),
-            Some(Value::String(text)) => text
-                .parse::<Integer>()
-                .map_err(|_| trace_refusal(member_pointer, RefusalCode::InvalidValue)),
+            Some(Value::String(text)) => match Integer::parse_canonical(text, bounds, storage) {
+                Ok(value) => Ok(value),
+                Err(filament_exact::Stop::Semantic(_)) => {
+                    Err(trace_refusal(member_pointer, RefusalCode::InvalidValue))
+                }
+                Err(stop) => Err(TraceFailure::Stopped(stop)),
+            },
             Some(_) => Err(trace_refusal(member_pointer, RefusalCode::WrongValueKind)),
         }
     };
     let numerator = integer("numerator")?;
     let denominator = integer("denominator")?;
-    Rational::new(numerator, denominator)
-        .map(|_| ())
-        .map_err(|_| trace_refusal(pointer.to_owned(), RefusalCode::InvalidValue))
+    match wire_ratio(&numerator, &denominator) {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => Err(trace_refusal(pointer.to_owned(), RefusalCode::InvalidValue)),
+        Err(stop) => Err(TraceFailure::Stopped(stop)),
+    }
 }
 
-fn check_trace_interval(value: &Value, pointer: &str) -> Result<(), CertificateRefusal> {
+fn check_trace_interval(value: &Value, pointer: &str) -> Trace<()> {
     let lower = trace_member(value, "lower", pointer)?;
     check_trace_rational(lower, &format!("{pointer}/lower"))?;
     let upper = trace_member(value, "upper", pointer)?;
     check_trace_rational(upper, &format!("{pointer}/upper"))
 }
 
-fn check_trace_time(value: &Value, pointer: &str) -> Result<(), CertificateRefusal> {
+fn check_trace_time(value: &Value, pointer: &str) -> Trace<()> {
     let time = trace_member(value, "time", pointer)?;
     check_trace_interval(time, &format!("{pointer}/time"))
 }
 
-fn check_plan_trace_bounds(trace: &Value) -> Result<(), CertificateRefusal> {
+fn check_plan_trace_bounds(trace: &Value) -> Trace<()> {
     let start = trace_member(trace, "start", "/trace")?;
     check_trace_time(start, "/trace/start")?;
     if let Some(jumps) = trace.get("jumps") {
@@ -315,9 +398,10 @@ fn mode_at_boundary(
     after: &crate::hybrid_replay::HybridBox,
     rates: &[Rational],
     dwell: &Rational,
-) -> bool {
+    meter: &HybridCheck<'_>,
+) -> Result<bool, HybridReplayRefusal> {
     if contains_unsupported_boundary_logic(guard) {
-        return false;
+        return Ok(false);
     }
     let mut pending = vec![guard];
     while let Some(term) = pending.pop() {
@@ -327,14 +411,21 @@ fn mode_at_boundary(
                 pending.push(left);
             }
             HybridTerm::Compare(operator, left, right)
-                if comparison_at_boundary(*operator, left, right, before, after, rates, dwell) =>
+                if comparison_at_boundary(
+                    (*operator, left, right),
+                    before,
+                    after,
+                    rates,
+                    dwell,
+                    meter,
+                )? =>
             {
-                return true;
+                return Ok(true);
             }
             _ => {}
         }
     }
-    false
+    Ok(false)
 }
 
 #[implements("FR-1021-AC-3")]
@@ -370,14 +461,13 @@ fn contains_unsupported_boundary_logic(term: &HybridTerm) -> bool {
 
 #[implements("FR-1021-AC-3")]
 fn comparison_at_boundary(
-    operator: CompareOp,
-    left: &HybridTerm,
-    right: &HybridTerm,
+    (operator, left, right): (CompareOp, &HybridTerm, &HybridTerm),
     before: &crate::hybrid_replay::HybridBox,
     after: &crate::hybrid_replay::HybridBox,
     rates: &[Rational],
     dwell: &Rational,
-) -> bool {
+    meter: &HybridCheck<'_>,
+) -> Result<bool, HybridReplayRefusal> {
     let (variable, constant, operator) = match (left, right) {
         (HybridTerm::Variable(variable), HybridTerm::Constant(constant)) => {
             (*variable, constant, operator)
@@ -393,7 +483,7 @@ fn comparison_at_boundary(
             };
             (*variable, constant, operator)
         }
-        _ => return false,
+        _ => return Ok(false),
     };
     let index = variable.get();
     let (Some(start), Some(end), Some(rate)) = (
@@ -401,26 +491,30 @@ fn comparison_at_boundary(
         after.get(index).and_then(point),
         rates.get(index),
     ) else {
-        return false;
+        return Ok(false);
     };
     if dwell.numerator().is_negative() || dwell.numerator().is_zero() {
-        return false;
+        return Ok(false);
     }
-    let integrated = start.add(&rate.mul(dwell));
+    let integrated = meter.add(start, &meter.mul(rate, dwell)?)?;
     if &integrated != end {
-        return false;
+        return Ok(false);
     }
-    match operator {
+    Ok(match operator {
         CompareOp::Ge => {
             !rate.numerator().is_negative()
                 && !rate.numerator().is_zero()
-                && start < constant
+                && meter.compare(start, constant)? == std::cmp::Ordering::Less
                 && end == constant
         }
-        CompareOp::Le => rate.numerator().is_negative() && start > constant && end == constant,
+        CompareOp::Le => {
+            rate.numerator().is_negative()
+                && meter.compare(start, constant)? == std::cmp::Ordering::Greater
+                && end == constant
+        }
         CompareOp::Eq => end == constant && start != constant && !rate.numerator().is_zero(),
         CompareOp::Ne | CompareOp::Lt | CompareOp::Gt => false,
-    }
+    })
 }
 
 #[implements("FR-1021-AC-3")]
@@ -437,11 +531,26 @@ pub fn check_exact_hybrid_plan_certificate(
     schedule: &HybridPlanSchedule,
     goal_mode: ModeIndex,
     certificate: &HybridPlanCertificate,
-) -> Result<(), crate::HybridCertificateRefusal> {
+) -> PlanCertificateCheck {
+    match plan_certificate(graph, model, schedule, goal_mode, certificate) {
+        Ok(()) => Ok(Ok(())),
+        Err(PlanFailure::Refused(refusal)) => Ok(Err(refusal)),
+        Err(PlanFailure::Stopped(stop)) => Err(stop),
+    }
+}
+
+fn plan_certificate(
+    graph: &SourceCheckedGraph,
+    model: &CheckedHybridModel,
+    schedule: &HybridPlanSchedule,
+    goal_mode: ModeIndex,
+    certificate: &HybridPlanCertificate,
+) -> Result<(), PlanFailure> {
     use crate::hybrid_replay::{
-        box_advance, box_tube, HybridReplayMeter, ModelReader as HybridModelReader, ReadStop, Tri,
+        box_advance, box_tube, HybridCheck, ModelReader as HybridModelReader, ReadStop, Tri,
     };
 
+    let refuse = |pointer: &str| PlanFailure::Refused(certificate_refusal(pointer));
     if schedule.dwells.len() != schedule.target_modes.len()
         || schedule.dwells.len() != certificate.transitions.len()
         || schedule
@@ -449,22 +558,31 @@ pub fn check_exact_hybrid_plan_certificate(
             .iter()
             .any(|dwell| dwell.numerator().is_negative())
     {
-        return Err(certificate_refusal("/certificate/schedule"));
+        return Err(refuse("/certificate/schedule"));
     }
-    let mut meter = HybridReplayMeter::new(1_000_000);
-    let mut reader = HybridModelReader::new(graph, model, &mut meter)
-        .map_err(|_| certificate_refusal("/certificate/model"))?;
+    // No caller bounds reach this check: see `plan_check_bounds`.
+    let bounds = plan_check_bounds();
+    let meter = HybridCheck::certificate(&bounds);
+    let mut reader = HybridModelReader::new(graph, model, &meter)
+        .map_err(|stop| read_judged(stop, "/certificate/model"))?;
     if reader.initial_entries() != 1 {
-        return Err(certificate_refusal("/certificate/initial_entry"));
+        return Err(refuse("/certificate/initial_entry"));
     }
     if certificate.initial_entry >= reader.initial_entries() {
-        return Err(certificate_refusal("/certificate/initial_entry"));
+        return Err(refuse("/certificate/initial_entry"));
     }
-    let mut state = exact_hybrid_plan_initial_state(graph, model, certificate.initial_entry)
-        .ok_or_else(|| certificate_refusal("/certificate/initial_entry"))?
-        .into_iter()
-        .map(crate::hybrid_replay::Interval::point)
-        .collect::<Vec<_>>();
+    let initial =
+        exact_hybrid_plan_initial_state(graph, model, certificate.initial_entry, &meter)?;
+    let mut state = Vec::new();
+    meter
+        .growth(&mut state, initial.len())
+        .map_err(|refusal| judged(refusal, "/certificate/initial_entry"))?;
+    for value in initial {
+        state.push(
+            crate::hybrid_replay::Interval::point(value, &meter)
+                .map_err(|refusal| judged(refusal, "/certificate/initial_entry"))?,
+        );
+    }
     let mut mode = reader.initial_mode(certificate.initial_entry);
 
     for (step, (dwell, &transition)) in schedule
@@ -473,21 +591,21 @@ pub fn check_exact_hybrid_plan_certificate(
         .zip(&certificate.transitions)
         .enumerate()
     {
+        let pointer = format!("/certificate/transitions/{step}");
+        let at = |refusal| judged(refusal, &pointer);
+        let read_at = |stop| read_judged(stop, &pointer);
         let target = schedule.target_modes[step].get();
         if transition >= reader.transitions(mode) || reader.target(mode, transition) != target {
-            return Err(certificate_refusal(&format!(
-                "/certificate/transitions/{step}"
-            )));
+            return Err(refuse(&pointer));
         }
-        let rates = reader
-            .rates(mode, &state)
-            .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?;
-        let exact_rates = rates
-            .iter()
-            .map(|rate| point(rate).cloned())
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| certificate_refusal(&format!("/certificate/transitions/{step}")))?;
-        let tube = box_tube(&state, dwell, &rates);
+        let rates = reader.rates(mode, &state).map_err(read_at)?;
+        let mut exact_rates = Vec::new();
+        meter.growth(&mut exact_rates, rates.len()).map_err(at)?;
+        for rate in &rates {
+            let value = point(rate).ok_or_else(|| refuse(&pointer))?;
+            exact_rates.push(meter.copy(value).map_err(at)?);
+        }
+        let tube = box_tube(&state, dwell, &rates, &meter).map_err(at)?;
         let mut validate_tube = || -> Result<bool, ReadStop> {
             if !reader.flow_defined(mode, &tube)?
                 || reader.invariant(mode, &tube)? != (Tri::True, true)
@@ -500,49 +618,39 @@ pub fn check_exact_hybrid_plan_certificate(
             // the whole tube, rather than their values at the starting point.
             Ok(reader.rates(mode, &tube)? == rates)
         };
-        let valid_tube = validate_tube()
-            .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?;
-        if !valid_tube {
-            return Err(certificate_refusal(&format!(
-                "/certificate/transitions/{step}"
-            )));
+        if !validate_tube().map_err(read_at)? {
+            return Err(refuse(&pointer));
         }
-        let before = state.clone();
-        state = box_advance(&state, dwell, &rates);
+        let before = state;
+        state = box_advance(&before, dwell, &rates, &meter).map_err(at)?;
         for other in 0..reader.transitions(mode) {
             if other == transition {
                 continue;
             }
-            if reader
-                .guard_reading(mode, other, &tube)
-                .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?
-                != Tri::False
-            {
-                return Err(certificate_refusal(&format!(
-                    "/certificate/transitions/{step}"
-                )));
+            if reader.guard_reading(mode, other, &tube).map_err(read_at)? != Tri::False {
+                return Err(refuse(&pointer));
             }
         }
         let guard = &model.modes[mode].transitions[transition].guard;
-        if !mode_at_boundary(guard, &before, &state, &exact_rates, dwell)
+        let at_boundary =
+            mode_at_boundary(guard, &before, &state, &exact_rates, dwell, &meter).map_err(at)?;
+        if !at_boundary
             || reader
                 .guard_reading(mode, transition, &state)
-                .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?
+                .map_err(read_at)?
                 != Tri::True
         {
-            return Err(certificate_refusal(&format!(
-                "/certificate/transitions/{step}"
-            )));
+            return Err(refuse(&pointer));
         }
         let fired = reader
             .fire(mode, transition, &state)
-            .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?
-            .ok_or_else(|| certificate_refusal(&format!("/certificate/transitions/{step}")))?;
+            .map_err(read_at)?
+            .ok_or_else(|| refuse(&pointer))?;
         mode = target;
         state = fired.post;
     }
     if mode != goal_mode.get() {
-        return Err(certificate_refusal("/certificate/final_mode"));
+        return Err(refuse("/certificate/final_mode"));
     }
     Ok(())
 }
@@ -552,7 +660,7 @@ pub fn check_exact_hybrid_plan_certificate(
 /// Each target is the index of the transition's target mode in the checked
 /// model. The dwell at that position is the exact time spent in the current
 /// mode before taking that transition.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct HybridPlanSchedule {
     /// One exact dwell per transition.
     pub dwells: Vec<Rational>,
@@ -563,55 +671,73 @@ pub struct HybridPlanSchedule {
 impl HybridPlanSchedule {
     /// Exact elapsed time of this candidate, if the schedule is well formed.
     #[implements("FR-1021-AC-3")]
-    pub fn elapsed(&self) -> Option<Rational> {
+    ///
+    /// # Errors
+    /// The kernel stop the sum raised under the fixed wire limits: the
+    /// schedule's own sum has no caller route.
+    pub fn elapsed(&self) -> Result<Option<Rational>, filament_exact::Stop> {
         if self.dwells.len() != self.target_modes.len() {
-            return None;
+            return Ok(None);
         }
-        self.dwells.iter().try_fold(
-            Rational::new(Integer::from(0_i64), Integer::from(1_i64)).ok()?,
-            |sum, dwell| {
-                if dwell.numerator().is_negative() {
-                    return None;
-                }
-                Some(sum.add(dwell))
-            },
-        )
+        let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+        let mut sum = crate::hybrid_replay::trace::zero();
+        for dwell in &self.dwells {
+            if dwell.numerator().is_negative() {
+                return Ok(None);
+            }
+            sum = match filament_exact::evaluate_rational_arithmetic(
+                filament_exact::RationalArithmetic::Add(&sum, dwell),
+                None,
+                bounds,
+                storage,
+            ) {
+                filament_exact::Outcome::Completed(value) => value,
+                filament_exact::Outcome::Stopped(stop) => return Err(stop),
+            };
+        }
+        Ok(Some(sum))
     }
 
     /// The exact schedule members on the provider wire (FR-331): dwell and
     /// elapsed values are Rational objects, never JSON numbers or typed
     /// FR-181 request values.
     #[implements("FR-1021-AC-3")]
-    pub fn to_wire(&self) -> Option<Value> {
-        let elapsed = self.elapsed()?;
-        let steps = self
-            .dwells
-            .iter()
-            .zip(&self.target_modes)
-            .map(|(dwell, target)| {
-                serde_json::json!({
-                    "delay": rational_wire(dwell),
-                    "operation": target.get(),
-                })
+    ///
+    /// # Errors
+    /// The kernel stop the sum or a spelling raised under the fixed wire
+    /// limits.
+    pub fn to_wire(&self) -> Result<Option<Value>, filament_exact::Stop> {
+        let Some(elapsed) = self.elapsed()? else {
+            return Ok(None);
+        };
+        let mut steps = Vec::new();
+        steps.try_reserve_exact(self.dwells.len()).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: self.dwells.len().saturating_mul(size_of::<Value>()),
             })
-            .collect::<Vec<_>>();
-        Some(serde_json::json!({
+        })?;
+        for (dwell, target) in self.dwells.iter().zip(&self.target_modes) {
+            steps.push(serde_json::json!({
+                "delay": rational_wire(dwell)?,
+                "operation": target.get(),
+            }));
+        }
+        Ok(Some(serde_json::json!({
             "steps": steps,
-            "elapsed": rational_wire(&elapsed),
-        }))
+            "elapsed": rational_wire(&elapsed)?,
+        })))
     }
 }
 
-fn rational_wire(value: &Rational) -> Value {
-    serde_json::json!({
-        "numerator": value.numerator().as_big().to_string(),
-        "denominator": value.denominator().as_big().to_string(),
-    })
+/// The `Rational` object of `value`, spelled under the fixed wire limits.
+fn rational_wire(value: &Rational) -> Result<Value, filament_exact::Stop> {
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    fsl_replay_base::shared_wire::RationalObject::value(value, bounds, storage)
 }
 
 #[cfg(test)]
 mod plan_schedule_tests {
-    use filament_exact::{Integer, Rational};
+    use filament_exact::Rational;
     use fsl_semantics::check::{CompareOp, HybridTerm, LogicOp, VariableIndex};
     use ix_trace_rs::trace;
 
@@ -619,12 +745,12 @@ mod plan_schedule_tests {
         mode_at_boundary, HybridPlanAnswer, HybridPlanSchedule, HybridPlanVerdict, ModeIndex,
         RefusalCode,
     };
-    use crate::hybrid_replay::Interval;
+    use crate::hybrid_replay::{q, HybridCheck, HybridReplayBounds, Interval};
 
     #[test]
     #[trace("FR-1021-AC-3")]
     fn a_plan_schedule_spells_exact_dwell_and_elapsed_rationals() {
-        let eight = Rational::new(Integer::from(8_i64), Integer::from(1_i64)).unwrap();
+        let eight = q(8);
         let schedule = HybridPlanSchedule {
             dwells: vec![eight],
             target_modes: vec![ModeIndex::new(1)],
@@ -645,9 +771,11 @@ mod plan_schedule_tests {
     #[test]
     #[trace("FR-1021-AC-1")]
     fn a_conjunctive_guard_requires_a_supported_boundary_crossing() {
-        let zero = Rational::new(Integer::from(0_i64), Integer::from(1_i64)).unwrap();
-        let one = Rational::new(Integer::from(1_i64), Integer::from(1_i64)).unwrap();
-        let eight = Rational::new(Integer::from(8_i64), Integer::from(1_i64)).unwrap();
+        let zero = q(0);
+        let one = q(1);
+        let eight = q(8);
+        let bounds = HybridReplayBounds::new(u64::MAX, filament_exact::Cancel::new());
+        let meter = HybridCheck::replay(&bounds);
         let variable = HybridTerm::Variable(VariableIndex::new(0));
         let crossing = HybridTerm::Compare(
             CompareOp::Ge,
@@ -673,8 +801,10 @@ mod plan_schedule_tests {
             &before,
             &after,
             std::slice::from_ref(&one),
-            &eight
-        ));
+            &eight,
+            &meter
+        )
+        .expect("no stop"));
 
         let disjunction = HybridTerm::Logic(
             LogicOp::Or,
@@ -690,8 +820,10 @@ mod plan_schedule_tests {
             &before,
             &after,
             std::slice::from_ref(&one),
-            &eight
-        ));
+            &eight,
+            &meter
+        )
+        .expect("no stop"));
 
         let implication = HybridTerm::Logic(
             LogicOp::Implies,
@@ -707,8 +839,10 @@ mod plan_schedule_tests {
             &before,
             &after,
             std::slice::from_ref(&one),
-            &eight
-        ));
+            &eight,
+            &meter
+        )
+        .expect("no stop"));
     }
 
     #[test]
@@ -801,7 +935,7 @@ mod plan_schedule_tests {
     }
 
     fn exact(n: i64) -> Rational {
-        Rational::from_integer(Integer::from(n))
+        q(n)
     }
 
     #[test]
@@ -969,7 +1103,7 @@ mod plan_schedule_tests {
 /// it. FR-751's checker is a later slice (QSL-2531), so the certificate is
 /// carried on the answer unchecked, `analyze` does not write it to the
 /// outcome, and the item settles `uncertified`.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct HybridAnswer {
     /// What the provider answered.
     pub verdict: HybridVerdict,
@@ -979,7 +1113,7 @@ pub struct HybridAnswer {
 
 /// What a hybrid provider can answer, one arm per settlement path, so no arm
 /// stands in for another (FR-750).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub enum HybridVerdict {
     /// Proved, inconclusive or incomplete: settled by FR-250's map.
     Solved(SolverResult),
@@ -1036,6 +1170,12 @@ pub struct OptionRefusal {
     pub value: String,
 }
 
+/// A certificate read: the certificate when the answer carries one, or the
+/// reader's refusal; the outer error is a stop of the wire context, never a
+/// refusal.
+pub type CertificateRead =
+    Result<Result<Option<HybridCertificate>, CertificateRefusal>, filament_exact::Stop>;
+
 /// Why a hybrid result entry was not read into an answer.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum HybridEntryRefusal {
@@ -1050,6 +1190,10 @@ pub enum HybridEntryRefusal {
     /// against it.
     #[error("the claim names no hybrid model of the graph: {0:?}")]
     UnknownModel(fsl_semantics::check::HybridModelIndex),
+    /// The wire context stopped while the entry's certificate was read: no
+    /// judgement of the entry. The stop is carried as it arose.
+    #[error("the hybrid result entry read stopped")]
+    Stopped(Box<filament_exact::Stop>),
 }
 
 impl HybridAnswer {
@@ -1065,34 +1209,27 @@ impl HybridAnswer {
         &self,
         graph: &SourceCheckedGraph,
         claim: &CheckedHybridClaim,
-    ) -> Result<Option<HybridCertificate>, CertificateRefusal> {
+    ) -> CertificateRead {
         if self.certificate.is_none() {
-            return Ok(None);
+            return Ok(Ok(None));
         }
-        let model = graph
-            .hybrid_models()
-            .get(claim.model.get())
-            .ok_or_else(|| CertificateRefusal {
+        let Some(model) = graph.hybrid_models().get(claim.model.get()) else {
+            return Ok(Err(CertificateRefusal {
                 pointer: "/certificate".to_owned(),
                 code: RefusalCode::InvalidValue,
-            })?;
+            }));
+        };
         self.read_certificate_for_model(model)
     }
 
     /// Read the certificate payload against the originally selected model.
-    pub fn read_certificate_for(
-        &self,
-        input: HybridInput<'_>,
-    ) -> Result<Option<HybridCertificate>, CertificateRefusal> {
+    pub fn read_certificate_for(&self, input: HybridInput<'_>) -> CertificateRead {
         self.read_certificate_for_model(input.model())
     }
 
-    fn read_certificate_for_model(
-        &self,
-        model: &CheckedHybridModel,
-    ) -> Result<Option<HybridCertificate>, CertificateRefusal> {
+    fn read_certificate_for_model(&self, model: &CheckedHybridModel) -> CertificateRead {
         let Some(value) = &self.certificate else {
-            return Ok(None);
+            return Ok(Ok(None));
         };
         let expect = match &self.verdict {
             HybridVerdict::Refuted(claimed) => Some(Expect::Witness(&claimed.trace)),
@@ -1111,12 +1248,12 @@ impl HybridAnswer {
             HybridVerdict::Unsupported(_) => None,
         };
         let Some(expect) = expect else {
-            return Err(CertificateRefusal {
+            return Ok(Err(CertificateRefusal {
                 pointer: "/certificate".to_owned(),
                 code: RefusalCode::UnknownMember,
-            });
+            }));
         };
-        read_certificate(model, expect, value).map(Some)
+        Ok(read_certificate(model, expect, value)?.map(Some))
     }
 
     /// An answer that carries no certificate.
@@ -1190,7 +1327,10 @@ impl HybridAnswer {
             "proved" => {
                 let basis = entry.get("basis").ok_or_else(|| missing("/basis"))?;
                 HybridVerdict::Solved(
-                    match read_plugin_basis(basis).map_err(HybridEntryRefusal::Entry)? {
+                    match read_plugin_basis(basis)
+                        .map_err(|stop| HybridEntryRefusal::Stopped(Box::new(stop)))?
+                        .map_err(HybridEntryRefusal::Entry)?
+                    {
                         ProofBasis::BoundedSolver {
                             method,
                             horizon,
@@ -1230,6 +1370,7 @@ impl HybridAnswer {
             "inconclusive" => {
                 let cause = entry.get("cause").ok_or_else(|| missing("/cause"))?;
                 let outcome = match read_plugin_inconclusive_cause_over(cause, Some(model))
+                    .map_err(|stop| HybridEntryRefusal::Stopped(Box::new(stop)))?
                     .map_err(HybridEntryRefusal::Entry)?
                 {
                     InconclusiveCause::NoInitialState => SolverOutcome::NoInitialState,
@@ -1310,7 +1451,11 @@ impl HybridAnswer {
                     ),
                     _ => unreachable!("hybrid input preserves its checked origin"),
                 };
-                HybridVerdict::Refuted(Box::new(found.map_err(HybridEntryRefusal::Entry)?))
+                HybridVerdict::Refuted(Box::new(
+                    found
+                        .map_err(|stop| HybridEntryRefusal::Stopped(Box::new(stop)))?
+                        .map_err(HybridEntryRefusal::Entry)?,
+                ))
             }
             "unsupported" => match read_unsupported(entry, input, wire)? {
                 Some(construct) => HybridVerdict::Unsupported(construct),
@@ -1324,6 +1469,7 @@ impl HybridAnswer {
         };
         answer
             .read_certificate_for(input)
+            .map_err(|stop| HybridEntryRefusal::Stopped(Box::new(stop)))?
             .map_err(|refusal| HybridEntryRefusal::Entry(refusal.into()))?;
         Ok(answer)
     }
@@ -1409,6 +1555,11 @@ fn read_unsupported(
             pointer: "/diagnostic/detail/locus".to_owned(),
         })
     })?;
+    // The entry reader has no route context: the locus's node key is read
+    // under the fixed wire limits, and their stop is carried.
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    let w = fsl_foundation::identity_text::WireLimits { bounds, storage };
+    let stopped = |stop| HybridEntryRefusal::Stopped(Box::new(stop));
     let found = if let Some(graph) = input.source_graph() {
         let claim = input.claim();
         let position = graph
@@ -1422,15 +1573,18 @@ fn read_unsupported(
                     .position(|candidate| candidate == claim)
             })
             .ok_or(HybridEntryRefusal::UnknownModel(claim.model))?;
-        super::locus::hybrid_locus_site(graph, wire, position, mode, variable, locus)
+        super::locus::hybrid_locus_site(graph, wire, position, mode, variable, locus, &w)
+            .map_err(stopped)?
     } else {
         use crate::hybrid_replay::{ExpressionLocus, ExpressionSite, TermLocus};
         use fsl_semantics::check::HybridTermHome as Home;
+        let coordinate =
+            fsl_replay_base::hybrid_replay::counterexample::expression_locus_coordinate(
+                wire, locus, &w,
+            )
+            .map_err(stopped)?;
         input.package_selection().and_then(|selection| {
-            let (node, ordinal) =
-                fsl_replay_base::hybrid_replay::counterexample::expression_locus_coordinate(
-                    wire, locus,
-                )?;
+            let (node, ordinal) = coordinate?;
             let (home, path) = selection.expression_path(&node, ordinal)?;
             // Match the diagnostic against its declared mode and variable here.
             // The counterexample reader resolves its own (broader) set of sites.

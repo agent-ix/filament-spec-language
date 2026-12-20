@@ -4,8 +4,9 @@
 use crate::probability_certificate::document::{
     arithmetic, check_scalar, timed, ProbabilityDocumentError, ProbabilityDocumentLimits,
 };
-use crate::probability_certificate::rational;
-use filament_exact::{Cancel, Integer, Rational};
+use crate::probability_certificate::ProbabilityCheck;
+use crate::probability_certificate::{negative, positive};
+use filament_exact::{Cancel, Rational};
 use ix_trace_rs::implements;
 
 /// Verify every recurrent class of a selected finite core has positive
@@ -18,7 +19,7 @@ pub(in crate::probability_certificate::document) fn positive_core_elapsed(
     elapsed: &[Rational],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<bool, ProbabilityDocumentError> {
     if chain.len() != elapsed.len() || chain.is_empty() {
@@ -41,14 +42,14 @@ pub(in crate::probability_certificate::document) fn positive_core_elapsed(
     for (state, branches) in chain.iter().enumerate() {
         timed::charge_work(meter, cancel, 1)?;
         check_scalar(&elapsed[state], limits)?;
-        if elapsed[state] < rational(0) {
+        if negative(&elapsed[state]) {
             return Err(ProbabilityDocumentError::MalformedMember("components"));
         }
-        let mut mass = rational(0);
+        let mut mass = meter.integer(0)?;
         for (target, probability) in branches {
             timed::charge_work(meter, cancel, 1)?;
             check_scalar(probability, limits)?;
-            if *target >= chain.len() || probability < &rational(0) {
+            if *target >= chain.len() || negative(probability) {
                 return Err(ProbabilityDocumentError::MalformedMember("components"));
             }
             mass = arithmetic(
@@ -57,12 +58,12 @@ pub(in crate::probability_certificate::document) fn positive_core_elapsed(
                 cancel,
             )?;
             check_scalar(&mass, limits)?;
-            if probability > &rational(0) {
+            if positive(probability) {
                 adjacency[state].push(*target);
                 reverse[*target].push(state);
             }
         }
-        if mass != rational(1) {
+        if mass != meter.integer(1)? {
             return Err(ProbabilityDocumentError::MalformedMember("components"));
         }
     }
@@ -74,12 +75,12 @@ pub(in crate::probability_certificate::document) fn positive_core_elapsed(
         if !bottom {
             continue;
         }
-        let mut positive = false;
+        let mut any_positive = false;
         for state in class {
             timed::charge_work(meter, cancel, 1)?;
-            positive |= elapsed[*state] > rational(0);
+            any_positive |= positive(&elapsed[*state]);
         }
-        if !positive {
+        if !any_positive {
             return Ok(false);
         }
     }
@@ -99,24 +100,24 @@ pub(in crate::probability_certificate::document) fn approximation_rate_bound(
     delta: &Rational,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
     if states == 0
         || most_actions == 0
-        || delta <= &rational(0)
-        || delta >= &rational(1)
-        || least_branch <= &rational(0)
-        || least_branch > &rational(1)
-        || least_positive_elapsed <= &rational(0)
+        || !positive(delta)
+        || meter.ge(delta, &meter.integer(1)?)?
+        || !positive(least_branch)
+        || meter.gt(least_branch, &meter.integer(1)?)?
+        || !positive(least_positive_elapsed)
     {
         return Err(ProbabilityDocumentError::MalformedMember("components"));
     }
     for value in [least_branch, least_positive_elapsed, delta] {
         check_scalar(value, limits)?;
     }
-    let divisor = Rational::from_integer(Integer::from(
-        u64::try_from(most_actions).map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?,
-    ));
+    let divisor = meter.integer(
+        i64::try_from(most_actions).map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?,
+    )?;
     let weighted = arithmetic(
         filament_exact::RationalArithmetic::Multiply(delta, least_branch),
         meter,
@@ -131,7 +132,7 @@ pub(in crate::probability_certificate::document) fn approximation_rate_bound(
     check_scalar(&step, limits)?;
     // At most states-1 support edges reach an elapsed-positive action's
     // source, followed by that action. Every such choice/edge has mass >=step.
-    let mut probability = rational(1);
+    let mut probability = meter.integer(1)?;
     for _ in 0..states {
         probability = arithmetic(
             filament_exact::RationalArithmetic::Multiply(&probability, &step),
@@ -146,9 +147,8 @@ pub(in crate::probability_certificate::document) fn approximation_rate_bound(
         cancel,
     )?;
     check_scalar(&duration, limits)?;
-    let count = Rational::from_integer(Integer::from(
-        u64::try_from(states).map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?,
-    ));
+    let count = meter
+        .integer(i64::try_from(states).map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?)?;
     let rate = arithmetic(
         filament_exact::RationalArithmetic::Divide(&duration, &count),
         meter,

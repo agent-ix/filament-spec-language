@@ -2,10 +2,10 @@
 //! Independent complete mixed kernels for symbolic elapsed objectives.
 
 use super::*;
+use crate::probability_certificate::document::refutation::copy_scheduled;
 use crate::{ClassDelta, FreeDelay, FreeDelayRow};
 use ix_trace_rs::implements;
 
-#[derive(Clone)]
 pub(super) struct Row {
     pub(super) name: ProductAction,
     /// Complete positive given-vector mass is retained in these edges.
@@ -18,7 +18,44 @@ struct Point {
     enabled: Vec<Identity>,
 }
 
-impl Context<'_, '_, '_> {
+/// A bounded copy of an exact distribution, reserved before it grows.
+fn copy_distribution(
+    edges: &Distribution,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<Distribution, Error> {
+    let mut copied = Vec::new();
+    meter.kernel(crate::certificate::exact_ops::growth(
+        &mut copied,
+        edges.len(),
+        meter,
+    ))?;
+    for (target, probability) in edges {
+        copied.push((*target, meter.copy(probability)?));
+    }
+    Ok(copied)
+}
+
+/// A bounded copy of an action and its exact kernel.
+fn copy_action(action: &Action, meter: &ProbabilityCheck<'_>) -> Result<Action, Error> {
+    Ok(Action {
+        name: action.name.clone(),
+        aliases: action.aliases.clone(),
+        edges: copy_distribution(&action.edges, meter)?,
+        tick: action.tick,
+        positive_targets: action.positive_targets.clone(),
+    })
+}
+
+/// The total mass of a distribution, under the check.
+fn mass(edges: &Distribution, meter: &ProbabilityCheck<'_>) -> Result<Rational, Error> {
+    let mut sum = meter.integer(0)?;
+    for (_, probability) in edges {
+        sum = meter.add(&sum, probability)?;
+    }
+    Ok(sum)
+}
+
+impl Context<'_, '_, '_, '_> {
     #[implements("FR-204-AC-9", "FR-204-AC-11", "FR-196-AC-25", "FR-921-AC-29")]
     fn source_schedule(
         &mut self,
@@ -39,8 +76,7 @@ impl Context<'_, '_, '_> {
                 filament_semantic_value::identity_limits::IdentityLimits {
                     input_bytes: self.limits.bytes,
                 },
-                &mut admission,
-                self.cancel,
+                &admission.meter().ctx(),
             )
             .map_err(|error| admission.refusal(error))
         };
@@ -80,10 +116,10 @@ impl Context<'_, '_, '_> {
     fn mixed_fire(
         &mut self,
         start: &Position,
-        order: &[Identity],
+        order: &[&Identity],
         source: bool,
     ) -> Result<Vec<(Rational, Position)>, Error> {
-        let mut branches = vec![(one(), start.clone())];
+        let mut branches = vec![(self.meter.integer(1)?, self.position_copy(start)?)];
         for identity in order {
             let mut next = Vec::new();
             for (probability, current) in branches {
@@ -92,37 +128,50 @@ impl Context<'_, '_, '_> {
                     self.representative(&current.region, &self.caps_for(current.phase, source))?;
                 let concrete = TimedState::new(
                     current.state.clone(),
-                    ClockValuation::new(values[..self.caps.len()].to_vec()),
+                    ClockValuation::new(
+                        copies(self.meter, &values[..self.caps.len()])?,
+                        self.meter.bounds(),
+                        self.meter.storage(),
+                    )
+                    .map_err(|stop| self.meter.stop_error(stop))?,
                 );
                 let enabled = digital_enabled_actions(
                     self.system,
                     self.timed,
                     &concrete,
                     self.claim,
-                    self.cancel,
+                    self.meter,
                 )?;
-                let Some(action) = enabled.iter().find(|action| action.identity == *identity)
+                let Some(action) = enabled.iter().find(|action| action.identity == **identity)
                 else {
                     next.push((probability, current));
                     continue;
                 };
                 let clocked = self
                     .timed
-                    .steps(&concrete)
-                    .map_err(|_| Error::Unsupported)?;
-                let mut mass = zero();
-                for draw in action.draws.iter().filter(|draw| draw.probability > zero()) {
+                    .steps(&concrete, &mut self.meter.ctx_mut())
+                    .map_err(|stop| timed_stop_error(self.meter, stop))?;
+                let mut mass = self.meter.integer(0)?;
+                for draw in action
+                    .draws
+                    .iter()
+                    .filter(|draw| is_positive(&draw.probability))
+                {
                     self.work(1)?;
                     let [(transition, discrete_post)] = draw.successors.as_slice() else {
                         return Err(Error::Unsupported);
                     };
                     let expected = self.discrete(discrete_post)?;
-                    let Some((step, post)) = clocked.iter().find(|(step, post)| {
-                        step.transition() == transition
-                            && self
-                                .discrete(post.discrete())
-                                .is_ok_and(|state| state == expected)
-                    }) else {
+                    let mut found = None;
+                    for (step, post) in &clocked {
+                        if step.transition() == transition
+                            && self.discrete(post.discrete())? == expected
+                        {
+                            found = Some((step, post));
+                            break;
+                        }
+                    }
+                    let Some((step, post)) = found else {
                         return Err(Error::Unsupported);
                     };
                     if !step.carries().is_empty() {
@@ -134,18 +183,18 @@ impl Context<'_, '_, '_> {
                     } else {
                         self.observe(post.discrete(), current.phase)?
                     };
-                    let mut after = post.clocks().values().to_vec();
+                    let mut after = copies(self.meter, post.clocks().values())?;
                     if source {
-                        after.push(values.last().ok_or(Error::Malformed)?.clone());
+                        after.push(self.meter.copy(values.last().ok_or(Error::Malformed)?)?);
                     } else if phase != Measure::Inactive {
                         after.push(if current.phase == Measure::Inactive {
-                            zero()
+                            self.meter.integer(0)?
                         } else {
-                            values.last().ok_or(Error::Malformed)?.clone()
+                            self.meter.copy(values.last().ok_or(Error::Malformed)?)?
                         });
                     }
                     next.push((
-                        probability.mul(&draw.probability),
+                        self.meter.mul(&probability, &draw.probability)?,
                         Position {
                             state: post.discrete().clone(),
                             region: self.region(&after, &self.caps_for(phase, source))?,
@@ -154,10 +203,10 @@ impl Context<'_, '_, '_> {
                             pending: Vec::new(),
                         },
                     ));
-                    mass = mass.add(&draw.probability);
+                    mass = self.meter.add(&mass, &draw.probability)?;
                     self.scalar(&mass)?;
                 }
-                if mass != one() {
+                if mass != self.meter.integer(1)? {
                     return Err(Error::Unsupported);
                 }
             }
@@ -178,9 +227,14 @@ impl Context<'_, '_, '_> {
         let mut values = self.representative(&current.region, &caps)?;
         let concrete = TimedState::new(
             current.state.clone(),
-            ClockValuation::new(values[..self.caps.len()].to_vec()),
+            ClockValuation::new(
+                copies(self.meter, &values[..self.caps.len()])?,
+                self.meter.bounds(),
+                self.meter.storage(),
+            )
+            .map_err(|stop| self.meter.stop_error(stop))?,
         );
-        values.push(zero());
+        values.push(self.meter.integer(0)?);
         let mut augmented = current
             .region
             .with_race_clock(timer_cap)
@@ -196,12 +250,12 @@ impl Context<'_, '_, '_> {
                 ));
             }
             let delay = augmented
-                .delay_from(&values, self.scale)
+                .delay_from(&values, self.scale, self.meter)?
                 .ok_or(Error::Malformed)?;
             if self
                 .timed
-                .delay(&concrete, &delay)
-                .map_err(|_| Error::Unsupported)?
+                .delay(&concrete, &delay, &mut self.meter.ctx_mut())
+                .map_err(|stop| timed_stop_error(self.meter, stop))?
                 .is_none()
             {
                 break;
@@ -210,10 +264,15 @@ impl Context<'_, '_, '_> {
             let model = self.representative(&region, &caps)?;
             let timed = TimedState::new(
                 current.state.clone(),
-                ClockValuation::new(model[..self.caps.len()].to_vec()),
+                ClockValuation::new(
+                    copies(self.meter, &model[..self.caps.len()])?,
+                    self.meter.bounds(),
+                    self.meter.storage(),
+                )
+                .map_err(|stop| self.meter.stop_error(stop))?,
             );
             let enabled =
-                digital_enabled_actions(self.system, self.timed, &timed, self.claim, self.cancel)?
+                digital_enabled_actions(self.system, self.timed, &timed, self.claim, self.meter)?
                     .into_iter()
                     .map(|action| action.identity)
                     .collect::<Vec<_>>();
@@ -243,7 +302,7 @@ impl Context<'_, '_, '_> {
                     region,
                     phase,
                     pending: Vec::new(),
-                    ..current.clone()
+                    ..self.position_copy(current)?
                 },
                 enabled,
             });
@@ -259,12 +318,15 @@ impl Context<'_, '_, '_> {
     fn mixed_outcomes(
         &mut self,
         point: &Position,
-        tied: &[Identity],
+        tied: &[&Identity],
         source: bool,
         probability: &Rational,
     ) -> Result<Vec<(Rational, Position)>, Error> {
         if !source && matches!(point.phase, Measure::Complete | Measure::Censored) {
-            return Ok(vec![(probability.clone(), point.clone())]);
+            return Ok(vec![(
+                self.meter.copy(probability)?,
+                self.position_copy(point)?,
+            )]);
         }
         let workload = matches!(
             self.claim.scheduler(),
@@ -272,38 +334,37 @@ impl Context<'_, '_, '_> {
         );
         if !workload && tied.len() > 1 {
             return Ok(vec![(
-                probability.clone(),
+                self.meter.copy(probability)?,
                 Position {
-                    pending: tied.to_vec(),
-                    ..point.clone()
+                    pending: copy_identities(tied.iter().copied(), self.meter)?,
+                    ..self.position_copy(point)?
                 },
             )]);
         }
         let mut orders = Vec::new();
         if workload {
-            let weighted = tied
-                .iter()
-                .map(|identity| {
-                    Ok((
-                        identity.clone(),
-                        workload_weight(self.system, self.claim, &identity.operation)?,
-                    ))
-                })
-                .collect::<Result<Vec<_>, Error>>()?;
+            let weighted = weigh(self.system, self.claim, tied.iter().copied(), self.meter)?;
             weighted_orderings(
                 &weighted,
                 probability,
-                &mut Vec::new(),
                 &mut orders,
                 self.limits.edges,
+                self.meter,
             )?;
         } else {
-            orders.push((tied.to_vec(), probability.clone()));
+            let mut order = Vec::new();
+            self.meter.kernel(crate::certificate::exact_ops::growth(
+                &mut order,
+                tied.len(),
+                self.meter,
+            ))?;
+            order.extend_from_slice(tied);
+            orders.push((order, self.meter.copy(probability)?));
         }
         let mut out = Vec::new();
         for (order, share) in orders {
             for (branch, target) in self.mixed_fire(point, &order, source)? {
-                out.push((share.mul(&branch), target));
+                out.push((self.meter.mul(&share, &branch)?, target));
             }
         }
         Ok(out)
@@ -320,20 +381,25 @@ impl Context<'_, '_, '_> {
         locks: &BTreeSet<Vec<u8>>,
         temporary: &mut u64,
     ) -> Result<bool, Error> {
-        let current = graph.positions.get(at).cloned().ok_or(Error::Malformed)?;
+        let current = self.position_copy(graph.positions.get(at).ok_or(Error::Malformed)?)?;
         if !current.pending.is_empty() {
             let values =
                 self.representative(&current.region, &self.caps_for(current.phase, source))?;
             let concrete = TimedState::new(
                 current.state.clone(),
-                ClockValuation::new(values[..self.caps.len()].to_vec()),
+                ClockValuation::new(
+                    copies(self.meter, &values[..self.caps.len()])?,
+                    self.meter.bounds(),
+                    self.meter.storage(),
+                )
+                .map_err(|stop| self.meter.stop_error(stop))?,
             );
             let enabled = digital_enabled_actions(
                 self.system,
                 self.timed,
                 &concrete,
                 self.claim,
-                self.cancel,
+                self.meter,
             )?;
             for identity in &current.pending {
                 if !enabled.iter().any(|action| action.identity == *identity) {
@@ -343,38 +409,43 @@ impl Context<'_, '_, '_> {
                 for (probability, mut post) in self.mixed_fire(
                     &Position {
                         pending: Vec::new(),
-                        ..current.clone()
+                        ..self.position_copy(&current)?
                     },
-                    std::slice::from_ref(identity),
+                    &[identity],
                     source,
                 )? {
                     let values =
                         self.representative(&post.region, &self.caps_for(post.phase, source))?;
                     let concrete = TimedState::new(
                         post.state.clone(),
-                        ClockValuation::new(values[..self.caps.len()].to_vec()),
+                        ClockValuation::new(
+                            copies(self.meter, &values[..self.caps.len()])?,
+                            self.meter.bounds(),
+                            self.meter.storage(),
+                        )
+                        .map_err(|stop| self.meter.stop_error(stop))?,
                     );
                     let enabled = digital_enabled_actions(
                         self.system,
                         self.timed,
                         &concrete,
                         self.claim,
-                        self.cancel,
+                        self.meter,
                     )?;
-                    post.pending = current
+                    let kept = current
                         .pending
                         .iter()
                         .filter(|other| {
                             *other != identity
                                 && enabled.iter().any(|action| action.identity == **other)
                         })
-                        .cloned()
-                        .collect();
+                        .collect::<Vec<_>>();
+                    post.pending = copy_identities(kept.into_iter(), self.meter)?;
                     if !source && matches!(post.phase, Measure::Complete | Measure::Censored) {
                         post.pending.clear();
                     }
                     let target = self.admit(graph, indices, post, source)?;
-                    merge(&mut edges, target, probability);
+                    merge(&mut edges, target, probability, self.meter)?;
                 }
                 let name = ProductAction::Identity(self.source_schedule(identity, temporary)?);
                 self.push(
@@ -393,8 +464,8 @@ impl Context<'_, '_, '_> {
         }
         let actions = self
             .system
-            .actions_with_cancel(&current.state, self.cancel)
-            .map_err(|_| Error::Unsupported)?
+            .actions(&current.state, &mut self.meter.ctx_mut())
+            .map_err(|stop| expansion_stop(self.meter, stop))?
             .map_err(|_| Error::Unsupported)?;
         let has_given = actions
             .iter()
@@ -412,17 +483,20 @@ impl Context<'_, '_, '_> {
         let mut largest = 0;
         for action in &actions {
             if let Some(support) = discrete_delay(self.system, &action.identity.operation) {
-                let draws = support
-                    .into_iter()
-                    .map(|(delay, probability)| {
-                        let ticks = time_units(&delay, self.scale).ok_or(Error::Unsupported)?;
-                        largest = largest.max(ticks);
-                        Ok((ticks, probability))
-                    })
-                    .collect::<Result<Vec<_>, Error>>()?;
-                supports.push((action.identity.clone(), draws));
+                let mut draws = Vec::new();
+                self.meter.kernel(crate::certificate::exact_ops::growth(
+                    &mut draws,
+                    support.len(),
+                    self.meter,
+                ))?;
+                for (delay, probability) in support {
+                    let ticks = time_units(delay, self.scale).ok_or(Error::Unsupported)?;
+                    largest = largest.max(ticks);
+                    draws.push((ticks, self.meter.copy(probability)?));
+                }
+                supports.push((&action.identity, draws));
             } else {
-                free.push(action.identity.clone());
+                free.push(&action.identity);
             }
         }
         let points = self.mixed_chain(
@@ -436,8 +510,7 @@ impl Context<'_, '_, '_> {
             let mut draws = Vec::new();
             for (time, probability) in support {
                 if let Some(at) = points.iter().position(|point| {
-                    point.augmented.race_integer() == Some(time)
-                        && point.enabled.contains(&identity)
+                    point.augmented.race_integer() == Some(time) && point.enabled.contains(identity)
                 }) {
                     draws.push((
                         time,
@@ -446,14 +519,15 @@ impl Context<'_, '_, '_> {
                     ));
                 }
             }
-            let sum = draws
-                .iter()
-                .fold(zero(), |sum, (_, probability, _)| sum.add(probability));
+            let mut sum = self.meter.integer(0)?;
+            for (_, probability, _) in &draws {
+                sum = self.meter.add(&sum, probability)?;
+            }
             if sum.is_zero() {
                 continue;
             }
             for (_, probability, _) in &mut draws {
-                *probability = probability.div(&sum).ok_or(Error::Unsupported)?;
+                *probability = self.meter.div(probability, &sum)?;
             }
             given.push((identity, draws));
         }
@@ -463,7 +537,7 @@ impl Context<'_, '_, '_> {
                 let classes = points
                     .iter()
                     .enumerate()
-                    .filter(|(_, point)| point.enabled.contains(&identity))
+                    .filter(|(_, point)| point.enabled.contains(identity))
                     .map(|(at, _)| u32::try_from(at).map_err(|_| Error::Unsupported))
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok((identity, classes))
@@ -505,20 +579,20 @@ impl Context<'_, '_, '_> {
         let mut chosen = vec![0; given.len()];
         loop {
             self.work(1)?;
-            let mut probability = one();
+            let mut probability = self.meter.integer(1)?;
             let mut drawn = Vec::new();
             let mut tied_given = Vec::new();
             let mut least: Option<ClassDelta> = None;
             for ((identity, draws), selected) in given.iter().zip(&chosen) {
                 let (time, share, steps) = &draws[*selected];
-                probability = probability.mul(share);
-                drawn.push((identity.clone(), *time));
+                probability = self.meter.mul(&probability, share)?;
+                drawn.push((*identity, *time));
                 let class = ClassDelta {
                     steps: *steps,
                     rank: 0,
                 };
                 least = Some(least.map_or(class, |old| old.min(class)));
-                tied_given.push((identity.clone(), class));
+                tied_given.push((*identity, class));
             }
             let mut options = Vec::new();
             for assignment in &assignments {
@@ -533,12 +607,12 @@ impl Context<'_, '_, '_> {
                 let tied = tied_given
                     .iter()
                     .filter(|(_, class)| *class == least)
-                    .map(|(identity, _)| identity.clone())
+                    .map(|(identity, _)| *identity)
                     .chain(
                         free.iter()
                             .zip(assignment)
                             .filter(|(_, class)| **class == least)
-                            .map(|(identity, _)| identity.clone()),
+                            .map(|(identity, _)| *identity),
                     )
                     .collect::<Vec<_>>();
                 let point = points
@@ -548,15 +622,32 @@ impl Context<'_, '_, '_> {
                 let mut edges = Vec::new();
                 for (probability, post) in outcomes {
                     let target = self.admit(graph, indices, post, source)?;
-                    merge(&mut edges, target, probability);
+                    merge(&mut edges, target, probability, self.meter)?;
+                }
+                let mut row_given = Vec::new();
+                self.meter.kernel(crate::certificate::exact_ops::growth(
+                    &mut row_given,
+                    drawn.len(),
+                    self.meter,
+                ))?;
+                for (identity, time) in &drawn {
+                    row_given.push((copy_scheduled(identity, self.meter)?, *time));
+                }
+                let mut row_free = Vec::new();
+                self.meter.kernel(crate::certificate::exact_ops::growth(
+                    &mut row_free,
+                    free.len(),
+                    self.meter,
+                ))?;
+                for (identity, class) in free.iter().zip(assignment) {
+                    row_free.push((
+                        copy_scheduled(identity, self.meter)?,
+                        FreeDelay::Class(*class),
+                    ));
                 }
                 let row = FreeDelayRow {
-                    given: drawn.clone(),
-                    free: free
-                        .iter()
-                        .zip(assignment)
-                        .map(|(identity, class)| (identity.clone(), FreeDelay::Class(*class)))
-                        .collect(),
+                    given: row_given,
+                    free: row_free,
                 };
                 let before = *self.storage;
                 let result = {
@@ -573,8 +664,7 @@ impl Context<'_, '_, '_> {
                         filament_semantic_value::identity_limits::IdentityLimits {
                             input_bytes: self.limits.bytes,
                         },
-                        &mut admission,
-                        self.cancel,
+                        &admission.meter().ctx(),
                     )
                     .map_err(|error| admission.refusal(error))
                 };
@@ -611,14 +701,19 @@ impl Context<'_, '_, '_> {
                     return Err(Error::Malformed);
                 };
                 for (target, probability) in &row.edges {
-                    merge(&mut edges, *target, probability.clone());
+                    merge(
+                        &mut edges,
+                        *target,
+                        self.meter.copy(probability)?,
+                        self.meter,
+                    )?;
                 }
             }
-            if edges
-                .iter()
-                .fold(zero(), |sum, (_, probability)| sum.add(probability))
-                != one()
-            {
+            let mut mass = self.meter.integer(0)?;
+            for (_, probability) in &edges {
+                mass = self.meter.add(&mass, probability)?;
+            }
+            if mass != self.meter.integer(1)? {
                 return Err(Error::Malformed);
             }
             self.retain(
@@ -678,16 +773,21 @@ impl Context<'_, '_, '_> {
         source: bool,
         locks: &BTreeSet<Vec<u8>>,
     ) -> Result<(), Error> {
-        let current = graph.positions[at].clone();
+        let current = self.position_copy(&graph.positions[at])?;
         let values = self.representative(&current.region, &self.caps_for(current.phase, source))?;
         let concrete = TimedState::new(
             current.state.clone(),
-            ClockValuation::new(values[..self.caps.len()].to_vec()),
+            ClockValuation::new(
+                copies(self.meter, &values[..self.caps.len()])?,
+                self.meter.bounds(),
+                self.meter.storage(),
+            )
+            .map_err(|stop| self.meter.stop_error(stop))?,
         );
         let unbounded = self
             .timed
-            .admissible_delays(&concrete)
-            .map_err(|_| Error::Unsupported)?
+            .admissible_delays(&concrete, &mut self.meter.ctx_mut())
+            .map_err(|stop| timed_stop_error(self.meter, stop))?
             .upper()
             .is_none();
         if (source && unbounded)
@@ -708,7 +808,7 @@ impl Context<'_, '_, '_> {
                 Action {
                     name: ProductAction::EnterIdleTail,
                     aliases: Vec::new(),
-                    edges: vec![(target, one())],
+                    edges: vec![(target, self.meter.integer(1)?)],
                     tick: false,
                     positive_targets: BTreeSet::new(),
                 },
@@ -724,7 +824,7 @@ struct Group {
 }
 
 #[implements("FR-921-AC-34")]
-fn groups(actions: &[Action]) -> Result<Option<Vec<Group>>, Error> {
+fn groups(actions: &[Action], meter: &ProbabilityCheck<'_>) -> Result<Option<Vec<Group>>, Error> {
     if !actions
         .iter()
         .any(|action| matches!(action.name, ProductAction::FreeDelays(_)))
@@ -744,11 +844,8 @@ fn groups(actions: &[Action]) -> Result<Option<Vec<Group>>, Error> {
             .iter()
             .map(|(_, delay)| *delay)
             .collect::<Vec<_>>();
-        let probability = action
-            .edges
-            .iter()
-            .fold(zero(), |sum, (_, probability)| sum.add(probability));
-        if probability <= zero() {
+        let probability = mass(&action.edges, meter)?;
+        if !is_positive(&probability) {
             return Err(Error::Malformed);
         }
         if let Some(group) = rows.get_mut(&vector) {
@@ -766,11 +863,11 @@ fn groups(actions: &[Action]) -> Result<Option<Vec<Group>>, Error> {
             );
         }
     }
-    if rows
-        .values()
-        .fold(zero(), |sum, group| sum.add(&group.probability))
-        != one()
-    {
+    let mut total = meter.integer(0)?;
+    for group in rows.values() {
+        total = meter.add(&total, &group.probability)?;
+    }
+    if total != meter.integer(1)? {
         return Err(Error::Malformed);
     }
     Ok(Some(rows.into_values().collect()))
@@ -816,16 +913,16 @@ pub(super) fn public_states(graph: &Network) -> BTreeSet<usize> {
 /// normalized by its own p(g) before any component or exit calculation.
 #[implements("FR-877-AC-20", "FR-877-AC-21", "FR-877-AC-22", "FR-921-AC-34")]
 #[implements("FR-203-AC-27")]
-pub(super) fn evaluation<'a>(
-    ctx: &mut Context<'_, '_, '_>,
-    public: &'a Network,
-) -> Result<std::borrow::Cow<'a, Network>, Error> {
+pub(super) fn evaluation(
+    ctx: &mut Context<'_, '_, '_, '_>,
+    public: &Network,
+) -> Result<Option<Network>, Error> {
     if !public.actions.iter().any(|actions| {
         actions
             .iter()
             .any(|action| matches!(action.name, ProductAction::FreeDelays(_)))
     }) {
-        return Ok(std::borrow::Cow::Borrowed(public));
+        return Ok(None);
     }
     ctx.retain(
         public
@@ -862,9 +959,9 @@ pub(super) fn evaluation<'a>(
                     .fold(0_usize, usize::saturating_add),
             ),
     )?;
-    let mut graph = public.clone();
+    let mut graph = copy_network(ctx, public)?;
     for (owner, actions) in public.actions.iter().enumerate() {
-        let Some(groups) = groups(actions)? else {
+        let Some(groups) = groups(actions, ctx.meter)? else {
             continue;
         };
         let mut root = Vec::new();
@@ -880,19 +977,12 @@ pub(super) fn evaluation<'a>(
             let node = graph.positions.len();
             let mut choices = Vec::new();
             for selected in group.choices {
-                let mut action = actions[selected].clone();
+                let mut action = copy_action(&actions[selected], ctx.meter)?;
                 for (_, probability) in &mut action.edges {
-                    *probability = probability
-                        .div(&group.probability)
-                        .ok_or(Error::Malformed)?;
+                    *probability = ctx.meter.div(probability, &group.probability)?;
                     ctx.scalar(probability)?;
                 }
-                if action
-                    .edges
-                    .iter()
-                    .fold(zero(), |sum, (_, probability)| sum.add(probability))
-                    != one()
-                {
+                if mass(&action.edges, ctx.meter)? != ctx.meter.integer(1)? {
                     return Err(Error::Malformed);
                 }
                 choices.push(action);
@@ -912,7 +1002,9 @@ pub(super) fn evaluation<'a>(
                             .fold(0_usize, usize::saturating_add),
                     ),
             )?;
-            graph.positions.push(public.positions[owner].clone());
+            graph
+                .positions
+                .push(ctx.position_copy(&public.positions[owner])?);
             graph.keys.push(public.keys[owner].clone());
             graph.rewards.push(None);
             graph.actions.push(choices);
@@ -926,18 +1018,70 @@ pub(super) fn evaluation<'a>(
             positive_targets: BTreeSet::new(),
         }];
     }
-    Ok(std::borrow::Cow::Owned(graph))
+    Ok(Some(graph))
+}
+
+/// A bounded copy of a whole network, before its rows are lifted.
+fn copy_network(ctx: &Context<'_, '_, '_, '_>, public: &Network) -> Result<Network, Error> {
+    let meter = ctx.meter;
+    let mut positions = Vec::new();
+    meter.kernel(crate::certificate::exact_ops::growth(
+        &mut positions,
+        public.positions.len(),
+        meter,
+    ))?;
+    for position in &public.positions {
+        positions.push(ctx.position_copy(position)?);
+    }
+    let mut actions = Vec::new();
+    meter.kernel(crate::certificate::exact_ops::growth(
+        &mut actions,
+        public.actions.len(),
+        meter,
+    ))?;
+    for row in &public.actions {
+        let mut copied = Vec::new();
+        meter.kernel(crate::certificate::exact_ops::growth(
+            &mut copied,
+            row.len(),
+            meter,
+        ))?;
+        for action in row {
+            copied.push(copy_action(action, meter)?);
+        }
+        actions.push(copied);
+    }
+    let mut rewards = Vec::new();
+    meter.kernel(crate::certificate::exact_ops::growth(
+        &mut rewards,
+        public.rewards.len(),
+        meter,
+    ))?;
+    for reward in &public.rewards {
+        rewards.push(match reward {
+            Some((value, within)) => Some((meter.copy(value)?, *within)),
+            None => None,
+        });
+    }
+    Ok(Network {
+        initials: public.initials.clone(),
+        initial_states: public.initial_states.clone(),
+        positions,
+        keys: public.keys.clone(),
+        actions,
+        rewards,
+    })
 }
 
 #[implements("FR-877-AC-21")]
 pub(super) fn attaining_actions(
-    ctx: &mut Context<'_, '_, '_>,
+    ctx: &mut Context<'_, '_, '_, '_>,
     actions: &[Action],
     values: &[Rational],
     maximum: bool,
     value: &Rational,
 ) -> Result<Vec<usize>, Error> {
-    let Some(groups) = groups(actions)? else {
+    let Some(groups) = groups(actions, ctx.meter)? else {
         let mut out = Vec::new();
         for (at, action) in actions.iter().enumerate() {
             if ctx.expected(&action.edges, values)? == *value {
@@ -946,21 +1090,23 @@ pub(super) fn attaining_actions(
         }
         return Ok(out);
     };
-    let mut sum = zero();
+    let mut sum = ctx.meter.integer(0)?;
     let mut chosen = Vec::new();
     for group in groups {
         let mut each = Vec::new();
         for at in group.choices {
             each.push((at, ctx.expected(&actions[at].edges, values)?));
         }
-        let best = if maximum {
-            each.iter().map(|(_, value)| value).max()
-        } else {
-            each.iter().map(|(_, value)| value).min()
+        let mut best: Option<Rational> = None;
+        for (_, value) in &each {
+            best = Some(match best {
+                None => ctx.meter.copy(value)?,
+                Some(held) if maximum => ctx.meter.max(&held, value)?,
+                Some(held) => ctx.meter.min(&held, value)?,
+            });
         }
-        .ok_or(Error::Malformed)?
-        .clone();
-        sum = sum.add(&best);
+        let best = best.ok_or(Error::Malformed)?;
+        sum = ctx.meter.add(&sum, &best)?;
         chosen.extend(
             each.into_iter()
                 .filter_map(|(at, value)| (value == best).then_some(at)),
@@ -971,7 +1117,7 @@ pub(super) fn attaining_actions(
 
 #[implements("FR-921-AC-34")]
 pub(super) fn private_values(
-    ctx: &mut Context<'_, '_, '_>,
+    ctx: &mut Context<'_, '_, '_, '_>,
     graph: &Quotient,
     values: &mut [Rational],
     maximum: bool,
@@ -994,16 +1140,16 @@ pub(super) fn private_values(
             {
                 continue;
             }
-            let mut each = Vec::new();
+            let mut best: Option<Rational> = None;
             for choice in &node.choices {
-                each.push(ctx.expected(&choice.edges, values)?);
+                let value = ctx.expected(&choice.edges, values)?;
+                best = Some(match best {
+                    None => value,
+                    Some(held) if maximum => ctx.meter.max(&held, &value)?,
+                    Some(held) => ctx.meter.min(&held, &value)?,
+                });
             }
-            values[at] = if maximum {
-                each.into_iter().max()
-            } else {
-                each.into_iter().min()
-            }
-            .ok_or(Error::Malformed)?;
+            values[at] = best.ok_or(Error::Malformed)?;
             known[at] = true;
             advanced = true;
         }
@@ -1020,11 +1166,11 @@ pub(super) fn private_values(
 /// row support has been matched to independently reconstructed alternatives.
 #[implements("FR-921-AC-35")]
 pub(super) fn selected_action(
-    ctx: &mut Context<'_, '_, '_>,
+    ctx: &mut Context<'_, '_, '_, '_>,
     actions: &[Action],
     offered: &ProductAction,
 ) -> Result<Action, Error> {
-    let Some(groups) = groups(actions)? else {
+    let Some(groups) = groups(actions, ctx.meter)? else {
         let mut selected: Option<&Action> = None;
         for action in actions {
             ctx.work(1)?;
@@ -1035,7 +1181,8 @@ pub(super) fn selected_action(
                 selected = Some(action);
             }
         }
-        return selected.cloned().ok_or(Error::Malformed);
+        let selected = selected.ok_or(Error::Malformed)?;
+        return copy_action(selected, ctx.meter);
     };
     let ProductAction::FreeDelays(rows) = offered else {
         return Err(Error::Malformed);
@@ -1086,14 +1233,10 @@ pub(super) fn selected_action(
         }
         let selected = selected.ok_or(Error::Malformed)?;
         for (target, probability) in &selected.edges {
-            merge(&mut edges, *target, probability.clone());
+            merge(&mut edges, *target, ctx.meter.copy(probability)?, ctx.meter)?;
         }
     }
-    if edges
-        .iter()
-        .fold(zero(), |sum, (_, probability)| sum.add(probability))
-        != one()
-    {
+    if mass(&edges, ctx.meter)? != ctx.meter.integer(1)? {
         return Err(Error::Malformed);
     }
     Ok(Action {
@@ -1108,7 +1251,7 @@ pub(super) fn selected_action(
 #[implements("FR-203-AC-27", "FR-877-AC-21", "FR-877-AC-22", "FR-921-AC-35")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn replay_policy(
-    ctx: &mut Context<'_, '_, '_>,
+    ctx: &mut Context<'_, '_, '_, '_>,
     graph: &Network,
     quotient: &Quotient,
     root: usize,
@@ -1179,19 +1322,20 @@ pub(super) fn replay_policy(
     let mut nodes = Vec::new();
     for (at, position) in graph.positions.iter().enumerate() {
         let reward = if summaries.contains(&at) {
-            Some(zero())
+            Some(ctx.meter.integer(0)?)
         } else {
-            graph.rewards[at].as_ref().map(|reward| reward.0.clone())
+            graph.rewards[at]
+                .as_ref()
+                .map(|reward| ctx.meter.copy(&reward.0))
+                .transpose()?
         };
-        let choices = selected
-            .get(&at)
-            .map(|action| {
-                vec![QuotientChoice {
-                    edges: action.edges.clone(),
-                    recipe: None,
-                }]
-            })
-            .unwrap_or_default();
+        let choices = match selected.get(&at) {
+            Some(action) => vec![QuotientChoice {
+                edges: copy_distribution(&action.edges, ctx.meter)?,
+                recipe: None,
+            }],
+            None => Vec::new(),
+        };
         nodes.push(QuotientNode {
             members: vec![at],
             reward,
@@ -1205,18 +1349,21 @@ pub(super) fn replay_policy(
         nodes,
     };
     let policy = vec![0; induced.nodes.len()];
+    let meter = ctx.meter;
     let values = match solve(ctx, &induced, &policy, &reached, |_, node| {
-        node.reward.clone().unwrap_or_else(zero)
+        match &node.reward {
+            Some(reward) => meter.copy(reward),
+            None => meter.integer(0),
+        }
     }) {
         Ok(values) => values,
         Err(Error::Unsupported) => return Ok(Replay::Parity),
         Err(error) => return Err(error.into()),
     };
-    let named = document
-        .values
-        .iter()
-        .map(|row| (row.state.clone(), row.value.clone()))
-        .collect::<BTreeMap<_, _>>();
+    let mut named = BTreeMap::new();
+    for row in &document.values {
+        named.insert(row.state.clone(), meter.copy(&row.value)?);
+    }
     if named.len() != document.values.len()
         || named.len() != reached.len()
         || reached
@@ -1237,15 +1384,15 @@ pub(super) fn replay_policy(
     }
     let activation = solve(ctx, &induced, &policy, &reached, |_, node| {
         if node.activated {
-            one()
+            meter.integer(1)
         } else {
-            zero()
+            meter.integer(0)
         }
     })?;
     if if maximum {
-        values[root] < zero() || activation[root].is_zero()
+        is_negative(&values[root]) || activation[root].is_zero()
     } else {
-        values[root] >= zero()
+        !is_negative(&values[root])
     } {
         return Ok(Replay::Parity);
     }
@@ -1256,13 +1403,16 @@ pub(super) fn replay_policy(
                     .as_ref()
                     .is_some_and(|reward| reward.1 == maximum)
         }) {
-            one()
+            meter.integer(1)
         } else {
-            zero()
+            meter.integer(0)
         }
     })?;
     Ok(Replay::Reproduced(Box::new(
-        crate::ReproducedProbabilityWitness::reproduced(witness.clone(), violating[root].clone()),
+        crate::ReproducedProbabilityWitness::reproduced(
+            crate::probability_certificate::witness::copy_evidence(witness, ctx.system, meter)?,
+            meter.copy(&violating[root])?,
+        ),
     )))
 }
 
@@ -1270,7 +1420,7 @@ pub(super) fn replay_policy(
 /// independently checked mixed policy, then replay its exact source runs.
 #[implements("FR-203-AC-27", "FR-877-AC-20", "FR-877-AC-22", "FR-921-AC-35")]
 pub(super) fn replay_paths(
-    ctx: &mut Context<'_, '_, '_>,
+    ctx: &mut Context<'_, '_, '_, '_>,
     graph: &Network,
     root: usize,
     witness: &crate::ProbabilisticCounterexample,
@@ -1288,12 +1438,12 @@ pub(super) fn replay_paths(
         (0..witness.paths.len())
             .map(|path| (path, 0_usize))
             .collect::<Vec<_>>(),
-        one(),
+        ctx.meter.integer(1)?,
     )];
     let mut used = BTreeSet::new();
-    let mut value = zero();
-    let mut activation = zero();
-    let mut violating = zero();
+    let mut value = ctx.meter.integer(0)?;
+    let mut activation = ctx.meter.integer(0)?;
+    let mut violating = ctx.meter.integer(0)?;
     let maximum = matches!(ctx.query()?.bound, Bound::AtLeast(_));
     while let Some((at, paths, mass)) = pending.pop() {
         ctx.work(paths.len())?;
@@ -1305,11 +1455,11 @@ pub(super) fn replay_paths(
             {
                 return Ok(Replay::Parity);
             }
-            value = value.add(&mass.mul(reward));
+            value = ctx.meter.add(&value, &ctx.meter.mul(&mass, reward)?)?;
             if graph.positions[at].phase != Measure::Inactive {
-                activation = activation.add(&mass);
+                activation = ctx.meter.add(&activation, &mass)?;
                 if *within == maximum {
-                    violating = violating.add(&mass);
+                    violating = ctx.meter.add(&violating, &mass)?;
                 }
             }
             ctx.scalar(&value)?;
@@ -1334,7 +1484,7 @@ pub(super) fn replay_paths(
             if !kernel
                 .edges
                 .iter()
-                .any(|(to, probability)| *to == target && *probability > zero())
+                .any(|(to, probability)| *to == target && is_positive(probability))
             {
                 return Ok(Replay::Parity);
             }
@@ -1347,7 +1497,7 @@ pub(super) fn replay_paths(
             let Some(paths) = children.remove(target) else {
                 return Ok(Replay::Parity);
             };
-            pending.push((*target, paths, mass.mul(probability)));
+            pending.push((*target, paths, ctx.meter.mul(&mass, probability)?));
         }
         if !children.is_empty() {
             return Ok(Replay::Parity);
@@ -1357,9 +1507,9 @@ pub(super) fn replay_paths(
         return Err(WError::Refused);
     }
     if if maximum {
-        value < zero() || activation.is_zero()
+        is_negative(&value) || activation.is_zero()
     } else {
-        value >= zero()
+        !is_negative(&value)
     } {
         return Ok(Replay::Parity);
     }
@@ -1386,7 +1536,10 @@ pub(super) fn replay_paths(
         return Ok(Replay::Parity);
     }
     Ok(Replay::Reproduced(Box::new(
-        crate::ReproducedProbabilityWitness::reproduced(witness.clone(), violating),
+        crate::ReproducedProbabilityWitness::reproduced(
+            crate::probability_certificate::witness::copy_evidence(witness, ctx.system, ctx.meter)?,
+            violating,
+        ),
     )))
 }
 
@@ -1453,10 +1606,7 @@ mod tests {
             .expect("the checked quantile");
         let timed = TimedSystem::new(&system, &claim.subject().alias).expect("timed model");
         let cancel = Cancel::new();
-        let limits = ProbabilityDocumentLimits::for_exact(
-            &crate::ExactProbLimits::default(),
-            system.meter_limits(),
-        );
+        let limits = ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
         let scale =
             certificate_scale(&system, &timed, claim, TimedProbabilityRoute::Region).expect("LCD");
         let delays = super::super::super::super::admission::delays_of(&system, claim)
@@ -1467,14 +1617,16 @@ mod tests {
                 storage_bytes,
                 ..limits
             };
-            let mut meter = limits.accounting_meter(&cancel);
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 0;
             let mut ctx = Context {
                 system: &system,
                 timed: &timed,
                 query: Some(super::super::super::query(claim).expect("query")),
                 claim,
-                binding: claim_binding(&system, claim)
+                binding: claim_binding(&system, claim, meter.bounds(), meter.storage())
                     .expect("binding")
                     .map(|b| b.reference),
                 scale,
@@ -1487,7 +1639,7 @@ mod tests {
                 threshold_negative: false,
                 limits,
                 cancel: &cancel,
-                meter: &mut meter,
+                meter,
                 storage: &mut storage,
                 edges: 0,
             };
@@ -1553,13 +1705,12 @@ mod tests {
         let timed =
             TimedSystem::new(&system, &claim.subject().alias).expect("the timed hand model");
         let cancel = Cancel::new();
-        let limits = ProbabilityDocumentLimits::for_exact(
-            &crate::ExactProbLimits::default(),
-            system.meter_limits(),
-        );
+        let limits = ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
         let route = TimedProbabilityRoute::Region;
         let scale = certificate_scale(&system, &timed, claim, route).expect("exact LCD");
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let (mut ctx, source, _) = build(
             &system,
@@ -1569,7 +1720,7 @@ mod tests {
             route,
             limits,
             &cancel,
-            &mut meter,
+            meter,
             &mut storage,
         )
         .expect("the independent checker context");
@@ -1594,7 +1745,10 @@ mod tests {
                 rows.push(Action {
                     name: ProductAction::parse(body.as_bytes()).expect("one canonical class row"),
                     aliases: Vec::new(),
-                    edges: vec![(1, mass.mul(win)), (2, mass.mul(&one().sub(win)))],
+                    edges: vec![
+                        (1, mass.mul(win)),
+                        (2, mass.mul(&meter.integer(1)?.sub(win))),
+                    ],
                     tick: false,
                     positive_targets: BTreeSet::new(),
                 });
@@ -1606,7 +1760,11 @@ mod tests {
             initial_states: vec![source.initial_states[0].clone(); 2],
             keys: vec![key("root"), key("win"), key("lose")],
             actions: vec![rows, Vec::new(), Vec::new()],
-            rewards: vec![None, Some((one(), true)), Some((zero(), false))],
+            rewards: vec![
+                None,
+                Some((meter.integer(1)?, true)),
+                Some((meter.integer(0)?, false)),
+            ],
         };
         // Exactly the public graph plus one node per given group fits. A
         // complete-function construction cannot hide behind a generous cap.
@@ -1636,13 +1794,16 @@ mod tests {
             assert_eq!(choices.len(), 3);
             assert_eq!(graph.keys[3 + group], public.keys[0]);
             for (choice, win) in choices.iter().zip(&conditional) {
-                assert_eq!(choice.edges, vec![(1, win.clone()), (2, one().sub(win))]);
+                assert_eq!(
+                    choice.edges,
+                    vec![(1, win.clone()), (2, meter.integer(1)?.sub(win))]
+                );
                 assert_eq!(
                     choice
                         .edges
                         .iter()
-                        .fold(zero(), |sum, (_, mass)| sum.add(mass)),
-                    one()
+                        .fold(meter.integer(0)?, |sum, (_, mass)| sum.add(mass)),
+                    meter.integer(1)?
                 );
             }
         }

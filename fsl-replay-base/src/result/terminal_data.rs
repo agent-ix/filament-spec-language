@@ -228,7 +228,7 @@ pub enum IncompleteCause {
     /// verdict, and the record names the setting that raises the bound.
     Stopped {
         /// The common stop record.
-        stop: fsl_foundation::stop_record::StopRecord,
+        stop: Box<fsl_foundation::stop_record::StopRecord>,
     },
     /// The run exhausted a configured resource bound before completing.
     ResourceExhausted,

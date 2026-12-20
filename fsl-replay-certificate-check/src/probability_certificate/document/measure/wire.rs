@@ -277,7 +277,12 @@ impl Emit for Events<'_, '_> {
         ) -> Events<'d, 'c> {
             Events {
                 document: part,
-                text: writer::Text::new(text.limits(), text.cancel()),
+                text: writer::Text::new(
+                    text.limits(),
+                    text.cancel(),
+                    text.bounds(),
+                    text.storage(),
+                ),
             }
         }
         WireDocument {

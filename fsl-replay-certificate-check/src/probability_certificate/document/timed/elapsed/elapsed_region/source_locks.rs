@@ -5,7 +5,7 @@ use super::*;
 use crate::probability_certificate::region_key::NativeRegionKey;
 use ix_trace_rs::implements;
 
-impl Context<'_, '_, '_> {
+impl Context<'_, '_, '_, '_> {
     pub(super) fn source_timed_failure(
         &self,
         error: fsl_eval::simulation::model::TimedStop,
@@ -13,10 +13,12 @@ impl Context<'_, '_, '_> {
         use fsl_eval::simulation::model::TimedStop;
         match error {
             TimedStop::Expansion(_)
-            | TimedStop::PredicateAccounting(_)
+            | TimedStop::PredicateStopped(_)
             | TimedStop::PredicateAllocation { .. }
             | TimedStop::MaxClocks { .. } => {
-                crate::probability_certificate::document::reset_long_run::timed_stop(error)
+                crate::probability_certificate::document::reset_long_run::timed_stop(
+                    error, self.meter,
+                )
             }
             TimedStop::Undefined(_)
             | TimedStop::Undecided(_)
@@ -36,8 +38,8 @@ impl Context<'_, '_, '_> {
         let result = {
             let scope = crate::probability_certificate::ModelKeyScope::new(
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &mut admission,
-                self.cancel,
+                admission.meter().bounds(),
+                admission.meter().storage(),
             );
             scope.vector(capacity)
         };
@@ -63,20 +65,7 @@ impl Context<'_, '_, '_> {
 
     #[implements("FR-204-AC-45", "FR-921-AC-33")]
     pub(super) fn source_rational_copy(&mut self, value: &Rational) -> Result<Rational, Error> {
-        let mut admission = crate::ProbabilityKeyAdmission::new(
-            self.meter,
-            self.storage,
-            self.limits.storage_bytes,
-            self.cancel,
-        );
-        self.system
-            .clone_rational_with_budget(
-                value,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &mut admission,
-                self.cancel,
-            )
-            .map_err(|error| admission.refusal(error))
+        self.meter.copy(value)
     }
 
     #[implements("FR-204-AC-45", "FR-921-AC-33")]
@@ -160,7 +149,10 @@ impl Context<'_, '_, '_> {
             }
         }
         let system = self.system;
-        let [initial] = system.initial_states()? else {
+        let [initial] = system
+            .initial_states(&self.meter.ctx())
+            .map_err(|stop| expansion_stop(self.meter, stop))?
+        else {
             return Err(Error::Unsupported);
         };
         self.fixed(initial)?;
@@ -173,8 +165,7 @@ impl Context<'_, '_, '_> {
         self.timed
             .initial_with_budget(
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &mut admission,
-                self.cancel,
+                &admission.meter().ctx(),
             )
             .map_err(|error| admission.expansion_refusal(error))
     }
@@ -194,8 +185,7 @@ impl Context<'_, '_, '_> {
             .clone_state_with_budget(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &mut admission,
-                self.cancel,
+                &admission.meter().ctx(),
             )
             .map_err(|error| admission.refusal(error))
     }
@@ -209,7 +199,7 @@ impl Context<'_, '_, '_> {
             self.limits.storage_bytes,
             self.cancel,
         );
-        CheckerRegion::zero_with_budget(&caps, &mut admission, self.cancel)
+        CheckerRegion::zero_with_budget(&caps, &admission.meter().ctx())
             .map_err(|error| admission.refusal(error))?
             .ok_or(Error::Unsupported)
     }
@@ -228,7 +218,7 @@ impl Context<'_, '_, '_> {
         );
         let region = position
             .region
-            .clone_with_budget(&mut admission, self.cancel)
+            .clone_with_budget(&admission.meter().ctx())
             .map_err(|error| admission.refusal(error))?;
         Ok(Position {
             state,
@@ -251,7 +241,7 @@ impl Context<'_, '_, '_> {
             self.cancel,
         );
         region
-            .representative_with_budget(self.scale, &mut admission, self.cancel)
+            .representative_with_budget(self.scale, &admission.meter().ctx())
             .map_err(|error| admission.refusal(error))?
             .ok_or(Error::Unsupported)
     }
@@ -268,7 +258,7 @@ impl Context<'_, '_, '_> {
             self.cancel,
         );
         region
-            .representative_delay_with_budget(self.scale, &mut admission, self.cancel)
+            .representative_delay_with_budget(self.scale, &admission.meter().ctx())
             .map_err(|error| admission.refusal(error))
     }
 
@@ -286,7 +276,7 @@ impl Context<'_, '_, '_> {
             self.cancel,
         );
         region
-            .reset_with_budget(index, value, &mut admission, self.cancel)
+            .reset_with_budget(index, value, &admission.meter().ctx())
             .map_err(|error| admission.refusal(error))?
             .ok_or(Error::Unsupported)
     }
@@ -303,7 +293,7 @@ impl Context<'_, '_, '_> {
             self.cancel,
         );
         region
-            .successor_with_budget(&mut admission, self.cancel)
+            .successor_with_budget(&admission.meter().ctx())
             .map_err(|error| admission.refusal(error))
     }
 
@@ -323,7 +313,7 @@ impl Context<'_, '_, '_> {
             self.cancel,
         );
         let mut next = region
-            .clone_with_budget(&mut admission, self.cancel)
+            .clone_with_budget(&admission.meter().ctx())
             .map_err(|error| admission.refusal(error))?;
         for (index, value) in step.resets() {
             self.work(1)?;
@@ -374,7 +364,7 @@ impl Context<'_, '_, '_> {
             );
             projected = position
                 .region
-                .project_prefix_with_budget(&self.caps, false, &mut admission, self.cancel)
+                .project_prefix_with_budget(&self.caps, false, &admission.meter().ctx())
                 .map_err(|error| admission.refusal(error))?
                 .ok_or(Error::Unsupported)?;
             &projected
@@ -434,8 +424,7 @@ impl Context<'_, '_, '_> {
                 None,
                 self.timed.source().unit_node(),
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &mut admission,
-                self.cancel,
+                &admission.meter().ctx(),
             )
             .map_err(|error| admission.refusal(error))
     }
@@ -459,22 +448,20 @@ impl Context<'_, '_, '_> {
             self.timed.actions_with_budget_and_findings(
                 state,
                 identity,
-                &mut admission,
-                self.cancel,
+                &mut admission.meter().ctx_mut(),
             )
         } else {
             self.system.actions_with_budget_and_findings(
                 state,
                 identity,
-                &mut admission,
-                self.cancel,
+                &mut admission.meter().ctx_mut(),
             )
         };
         let (actions, findings) = actions.map_err(|error| admission.expansion_refusal(error))?;
         for finding in &findings {
             if matches!(
                 finding.refused_evaluation(),
-                Some(fsl_eval::simulation::model::ClauseOutcome::Incomplete(_))
+                Some(fsl_eval::simulation::model::ClauseOutcome::Stopped(_))
             ) {
                 return Err(
                     crate::probability_certificate::document::reset_long_run::refused_finding(
@@ -501,8 +488,7 @@ impl Context<'_, '_, '_> {
             .state_key_bytes_with_budget(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &mut admission,
-                self.cancel,
+                &admission.meter().ctx(),
             )
             .map_err(|error| admission.refusal(error))
     }
@@ -523,8 +509,7 @@ impl Context<'_, '_, '_> {
                 identity,
                 random,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &mut admission,
-                self.cancel,
+                &admission.meter().ctx(),
             )
             .map_err(|error| admission.refusal(error))
     }
@@ -646,13 +631,12 @@ fn project(
     native_caps: &[u64],
     source_caps: &[u64],
     scale: u64,
-    budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-    cancel: &Cancel,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<Option<CheckerRegion>, fsl_eval::simulation::model::ModelKeyError> {
     if scale == 0 || region.caps() != native_caps || native_caps.len() != source_caps.len() {
         return Ok(None);
     }
-    region.project_prefix_with_budget(source_caps, true, budget, cancel)
+    region.project_prefix_with_budget(source_caps, true, ctx)
 }
 
 /// Rebuild the original model-only Network on the caller's exact grid, then
@@ -671,7 +655,7 @@ pub(super) fn memberships(
     queries: &[(&ModelSimState, &CheckerRegion)],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<Option<Vec<bool>>, Error> {
     let result = (|| {
@@ -726,8 +710,7 @@ pub(super) fn memberships(
                 .ordinary_clock_place_identity_bytes_with_budget(
                     index,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    &mut admission,
-                    cancel,
+                    &admission.meter().ctx(),
                 )
                 .map_err(|error| admission.refusal(error))?;
             source_clock_identities.push(bytes);
@@ -809,8 +792,7 @@ pub(super) fn memberships(
                     native_caps,
                     &ctx.caps,
                     scale,
-                    &mut admission,
-                    cancel,
+                    &admission.meter().ctx(),
                 )
                 .map_err(|error| admission.refusal(error))?
             };
@@ -864,15 +846,13 @@ pub(super) mod tests {
         .unwrap();
         let cancel = Cancel::new();
         let limits = crate::probability_certificate::document::tests::limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
-        let mut admission = crate::ProbabilityKeyAdmission::new(
-            &mut meter,
-            &mut storage,
-            limits.storage_bytes,
-            &cancel,
-        );
-        let projected = project(&native, &[4, 4], &[4, 2], 2, &mut admission, &cancel)
+        let mut admission =
+            crate::ProbabilityKeyAdmission::new(meter, &mut storage, limits.storage_bytes, &cancel);
+        let projected = project(&native, &[4, 4], &[4, 2], 2, &admission.meter().ctx())
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -887,39 +867,38 @@ pub(super) mod tests {
             ]
         );
         assert!(
-            project(&native, &[4, 4], &[5, 2], 2, &mut admission, &cancel)
+            project(&native, &[4, 4], &[5, 2], 2, &admission.meter().ctx())
                 .unwrap()
                 .is_none()
         );
         assert!(
-            project(&native, &[4, 3], &[4, 2], 2, &mut admission, &cancel)
+            project(&native, &[4, 3], &[4, 2], 2, &admission.meter().ctx())
                 .unwrap()
                 .is_none()
         );
-        let clone = native.clone_with_budget(&mut admission, &cancel).unwrap();
+        let clone = native.clone_with_budget(&admission.meter().ctx()).unwrap();
         assert_eq!(clone, native);
         assert_eq!(
             native
-                .representative_with_budget(2, &mut admission, &cancel)
+                .representative_with_budget(2, &admission.meter().ctx())
                 .unwrap(),
             native.representative(2)
         );
         assert_eq!(
             native
-                .successor_with_budget(&mut admission, &cancel)
+                .successor_with_budget(&admission.meter().ctx())
                 .unwrap(),
             native.successor()
         );
         assert_eq!(
             native
-                .reset_with_budget(0, 0, &mut admission, &cancel)
+                .reset_with_budget(0, 0, &admission.meter().ctx())
                 .unwrap(),
             Some(native.reset(0, 0))
         );
         drop(admission);
         let before = storage;
-        let mut denied =
-            crate::ProbabilityKeyAdmission::new(&mut meter, &mut storage, before, &cancel);
+        let mut denied = crate::ProbabilityKeyAdmission::new(meter, &mut storage, before, &cancel);
         let error = project(&native, &[4, 4], &[4, 2], 2, &mut denied, &cancel).unwrap_err();
         assert!(
             matches!(denied.refusal(error), Error::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound, .. } if bound == before)
@@ -938,7 +917,7 @@ pub(super) mod tests {
             &CheckedProbabilisticClaim,
             ProbabilityDocumentLimits,
             &Cancel,
-            &mut filament_exact::Meter,
+            &ProbabilityCheck<'_>,
             &mut u64,
         ),
     ) {
@@ -969,13 +948,12 @@ pub(super) mod tests {
             .unwrap();
         let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
         let cancel = Cancel::new();
-        let limits = ProbabilityDocumentLimits::for_exact(
-            &crate::ExactProbLimits::default(),
-            system.meter_limits(),
-        );
-        let mut meter = limits.accounting_meter(&cancel);
+        let limits = ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
-        check(&timed, original, limits, &cancel, &mut meter, &mut storage);
+        check(&timed, original, limits, &cancel, meter, &mut storage);
     }
 
     #[trace("FR-877-AC-12", "FR-877-AC-17", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
@@ -1076,11 +1054,10 @@ pub(super) mod tests {
             .unwrap();
         let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
         let cancel = Cancel::new();
-        let limits = ProbabilityDocumentLimits::for_exact(
-            &crate::ExactProbLimits::default(),
-            system.meter_limits(),
-        );
-        let mut meter = limits.accounting_meter(&cancel);
+        let limits = ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let initial = timed
             .initial()
@@ -1089,7 +1066,7 @@ pub(super) mod tests {
             .unwrap();
         let caps = place_caps(&timed, 1).unwrap();
         let region = CheckerRegion::from_valuation(initial.clocks().values(), &caps, 1).unwrap();
-        assert_eq!(memberships(&timed, original, 1, &caps, &[(initial.discrete(), &region)], limits, &cancel, &mut meter, &mut storage).unwrap(), Some(vec![false]),
+        assert_eq!(memberships(&timed, original, 1, &caps, &[(initial.discrete(), &region)], limits, &cancel, meter, &mut storage).unwrap(), Some(vec![false]),
             "the infinite positive-delay retry path has probability zero but stays in the complete source support");
     }
 

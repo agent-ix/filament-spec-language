@@ -15,6 +15,7 @@ use filament_exact::{Integer, Rational};
 use fsl_semantics::check::CheckedHybridModel;
 use serde_json::{Map, Value};
 
+use crate::hybrid_replay::check::wire_ratio;
 use crate::hybrid_replay::{ExactInterval, HybridTrace};
 
 /// The root of every certificate pointer.
@@ -94,11 +95,11 @@ impl From<CertificateRefusal> for fsl_replay_base::proof_result::vocabulary::Plu
 
 /// A box as the wire writes it: one interval per key, the keys unchecked
 /// (`box-shape` examines them).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct WireBox(pub Vec<(String, ExactInterval)>);
 
 /// One step of a flowpipe or a witness.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct WireStep {
     /// The mode's position in the model.
     pub mode: usize,
@@ -115,7 +116,7 @@ pub struct WireStep {
 }
 
 /// The certificate's content by form.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum Body {
     /// One box per mode, in the model's mode order.
     Inductive(Vec<WireBox>),
@@ -128,7 +129,7 @@ pub enum Body {
 /// A hybrid provider's certificate, read and structurally admitted
 /// (FSpec FR-652 "Checking order" steps 1 to 3), with the member exactly as
 /// the provider returned it.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct HybridCertificate {
     raw: Value,
     pub(crate) body: Body,
@@ -176,8 +177,44 @@ fn index(base: &str, position: usize) -> String {
     format!("{base}/{position}")
 }
 
-fn refuse<T>(pointer: &str, code: RefusalCode) -> Result<T, CertificateRefusal> {
-    Err(CertificateRefusal::new(pointer, code))
+/// Why the reader read no certificate: a refusal of a member, or a stop of
+/// the wire context while a number was read (never a refusal).
+#[derive(Debug)]
+enum WireFailure {
+    Refused(CertificateRefusal),
+    Stopped(filament_exact::Stop),
+}
+
+impl From<CertificateRefusal> for WireFailure {
+    fn from(refusal: CertificateRefusal) -> Self {
+        Self::Refused(refusal)
+    }
+}
+
+impl From<filament_exact::Stop> for WireFailure {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+type Wire<T> = Result<T, WireFailure>;
+
+/// Whether `left > right`, read under the wire context.
+fn wire_greater(left: &Rational, right: &Rational) -> Wire<bool> {
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    match filament_exact::order_numbers(
+        filament_exact::OrderingOperator::Greater,
+        filament_exact::OrderedOperands::Rationals(left, right),
+        bounds,
+        storage,
+    ) {
+        filament_exact::Outcome::Completed(greater) => Ok(greater),
+        filament_exact::Outcome::Stopped(stop) => Err(stop.into()),
+    }
+}
+
+fn refuse<T>(pointer: &str, code: RefusalCode) -> Wire<T> {
+    Err(CertificateRefusal::new(pointer, code).into())
 }
 
 fn name_order(left: &str, right: &str) -> std::cmp::Ordering {
@@ -188,7 +225,7 @@ fn object<'a>(
     value: &'a Value,
     allowed: &[&str],
     pointer: &str,
-) -> Result<&'a Map<String, Value>, CertificateRefusal> {
+) -> Wire<&'a Map<String, Value>> {
     let Value::Object(members) = value else {
         return refuse(pointer, RefusalCode::WrongValueKind);
     };
@@ -207,7 +244,7 @@ fn required<'a>(
     members: &'a Map<String, Value>,
     name: &str,
     pointer: &str,
-) -> Result<&'a Value, CertificateRefusal> {
+) -> Wire<&'a Value> {
     members.get(name).map_or_else(
         || refuse(&child(pointer, name), RefusalCode::MissingMember),
         Ok,
@@ -215,30 +252,32 @@ fn required<'a>(
 }
 
 #[ix_trace_rs::string_edge]
-fn canonical_integer(text: &str) -> Option<Integer> {
+fn canonical_integer(text: &str) -> Wire<Option<Integer>> {
     let digits = text.strip_prefix('-').unwrap_or(text);
     let canonical = !digits.is_empty()
         && digits.bytes().all(|byte| byte.is_ascii_digit())
         && (digits == "0" || !digits.starts_with('0'))
         && text != "-0";
-    if canonical {
-        text.parse::<Integer>().ok()
-    } else {
-        None
+    if !canonical {
+        return Ok(None);
+    }
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    match Integer::parse_canonical(text, bounds, storage) {
+        Ok(integer) => Ok(Some(integer)),
+        Err(filament_exact::Stop::Semantic(_)) => Ok(None),
+        Err(stop) => Err(stop.into()),
     }
 }
 
 /// An FSpec FR-331 `Rational`: `{numerator, denominator}` decimal strings, the
 /// denominator positive; the value is normalised here, not required reduced.
-fn rational(value: &Value, pointer: &str) -> Result<Rational, CertificateRefusal> {
+fn rational(value: &Value, pointer: &str) -> Wire<Rational> {
     let members = object(value, &["denominator", "numerator"], pointer)?;
-    let part = |name: &str| {
-        members
-            .get(name)
-            .and_then(Value::as_str)
-            .and_then(canonical_integer)
+    let part = |name: &str| match members.get(name).and_then(Value::as_str) {
+        Some(text) => canonical_integer(text),
+        None => Ok(None),
     };
-    let (Some(numerator), Some(denominator)) = (part("numerator"), part("denominator")) else {
+    let (Some(numerator), Some(denominator)) = (part("numerator")?, part("denominator")?) else {
         return refuse(pointer, RefusalCode::InvalidValue);
     };
     if members
@@ -248,26 +287,26 @@ fn rational(value: &Value, pointer: &str) -> Result<Rational, CertificateRefusal
     {
         return refuse(pointer, RefusalCode::InvalidValue);
     }
-    let Ok(reduced) = Rational::new(numerator.clone(), denominator.clone()) else {
+    let Some(reduced) = wire_ratio(&numerator, &denominator)? else {
         return refuse(pointer, RefusalCode::InvalidValue);
     };
     Ok(reduced)
 }
 
-fn interval(value: &Value, pointer: &str) -> Result<ExactInterval, CertificateRefusal> {
+fn interval(value: &Value, pointer: &str) -> Wire<ExactInterval> {
     let members = object(value, &["lower", "upper"], pointer)?;
     let end = |name: &str| rational(required(members, name, pointer)?, &child(pointer, name));
     Ok(ExactInterval::new(end("lower")?, end("upper")?))
 }
 
-fn read_box(value: &Value, pointer: &str) -> Result<WireBox, CertificateRefusal> {
+fn read_box(value: &Value, pointer: &str) -> Wire<WireBox> {
     let Value::Object(members) = value else {
         return refuse(pointer, RefusalCode::WrongValueKind);
     };
     members
         .iter()
         .map(|(name, bound)| Ok((name.clone(), interval(bound, &child(pointer, name))?)))
-        .collect::<Result<Vec<_>, CertificateRefusal>>()
+        .collect::<Wire<Vec<_>>>()
         .map(WireBox)
 }
 
@@ -281,13 +320,13 @@ struct RawStep {
     from: Option<(u64, u64)>,
 }
 
-fn count(value: &Value, pointer: &str) -> Result<u64, CertificateRefusal> {
+fn count(value: &Value, pointer: &str) -> Wire<u64> {
     value
         .as_u64()
         .map_or_else(|| refuse(pointer, RefusalCode::WrongValueKind), Ok)
 }
 
-fn read_step(value: &Value, pointer: &str) -> Result<RawStep, CertificateRefusal> {
+fn read_step(value: &Value, pointer: &str) -> Wire<RawStep> {
     let members = object(
         value,
         &["apriori", "box", "from", "mode", "step", "time"],
@@ -331,7 +370,7 @@ fn read_step(value: &Value, pointer: &str) -> Result<RawStep, CertificateRefusal
     })
 }
 
-fn read_steps(value: &Value, pointer: &str) -> Result<Vec<RawStep>, CertificateRefusal> {
+fn read_steps(value: &Value, pointer: &str) -> Wire<Vec<RawStep>> {
     let Value::Array(items) = value else {
         return refuse(pointer, RefusalCode::WrongValueKind);
     };
@@ -349,24 +388,20 @@ fn mode_of(model: &CheckedHybridModel, name: &str) -> Option<usize> {
         .position(|mode| mode.name.as_str() == name)
 }
 
-fn zero() -> Rational {
-    Rational::from_integer(Integer::from(0_i64))
-}
-
 /// A step's own structural refusals (FSpec FR-652 "Structural refusals"):
 /// its mode, its `step` and its `time`.
 fn resolve_step(
     model: &CheckedHybridModel,
     raw: RawStep,
     pointer: &str,
-) -> Result<WireStep, CertificateRefusal> {
+) -> Wire<WireStep> {
     let Some(mode) = mode_of(model, &raw.mode) else {
         return refuse(&child(pointer, "mode"), RefusalCode::InvalidValue);
     };
     if raw.step.numerator().is_negative() {
         return refuse(&child(pointer, "step"), RefusalCode::InvalidValue);
     }
-    if raw.time.lower < zero() || raw.time.lower > raw.time.upper {
+    if raw.time.lower.numerator().is_negative() || wire_greater(&raw.time.lower, &raw.time.upper)? {
         return refuse(&child(pointer, "time"), RefusalCode::InvalidValue);
     }
     let from = raw.from.map(|(dwell, transition)| {
@@ -388,7 +423,7 @@ fn resolve_step(
 fn flowpipe_structure(
     model: &CheckedHybridModel,
     raw: Vec<RawStep>,
-) -> Result<Vec<WireStep>, CertificateRefusal> {
+) -> Wire<Vec<WireStep>> {
     let base = child(ROOT, "steps");
     if raw.is_empty() {
         return refuse(&base, RefusalCode::InvalidValue);
@@ -449,7 +484,7 @@ fn witness_structure(
     model: &CheckedHybridModel,
     trace: &HybridTrace,
     raw: Vec<Vec<RawStep>>,
-) -> Result<Vec<Vec<WireStep>>, CertificateRefusal> {
+) -> Wire<Vec<Vec<WireStep>>> {
     if trace.loop_to.is_some() {
         return refuse(ROOT, RefusalCode::InvalidValue);
     }
@@ -485,12 +520,22 @@ fn witness_structure(
 ///
 /// [`CertificateRefusal`] at the first member the schema, the form match or
 /// a structural refusal rejects.
-#[ix_trace_rs::string_edge]
+/// The outer error is a stop of the wire context while a number was read:
+/// no judgement of the certificate.
 pub fn read_certificate(
     model: &CheckedHybridModel,
     expect: Expect<'_>,
     value: &Value,
-) -> Result<HybridCertificate, CertificateRefusal> {
+) -> Result<Result<HybridCertificate, CertificateRefusal>, filament_exact::Stop> {
+    match read(model, expect, value) {
+        Ok(certificate) => Ok(Ok(certificate)),
+        Err(WireFailure::Refused(refusal)) => Ok(Err(refusal)),
+        Err(WireFailure::Stopped(stop)) => Err(stop),
+    }
+}
+
+#[ix_trace_rs::string_edge]
+fn read(model: &CheckedHybridModel, expect: Expect<'_>, value: &Value) -> Wire<HybridCertificate> {
     let Value::Object(members) = value else {
         return refuse(ROOT, RefusalCode::WrongValueKind);
     };
@@ -519,7 +564,7 @@ pub fn read_certificate(
                     .map(|(name, bound)| {
                         Ok((name.clone(), read_box(bound, &child(&boxes_pointer, name))?))
                     })
-                    .collect::<Result<_, CertificateRefusal>>()?,
+                    .collect::<Wire<_>>()?,
             )
         }
         "flowpipe" => {
@@ -560,7 +605,7 @@ pub fn read_certificate(
     let body = match (parsed, expect) {
         (Parsed::Inductive(entries), _) => {
             let boxes_pointer = child(ROOT, "boxes");
-            let mut by_mode: Vec<Option<WireBox>> = vec![None; model.modes.len()];
+            let mut by_mode: Vec<Option<WireBox>> = std::iter::repeat_with(|| None).take(model.modes.len()).collect();
             for (name, bound) in entries {
                 let Some(mode) = mode_of(model, &name) else {
                     return refuse(&child(&boxes_pointer, &name), RefusalCode::InvalidValue);

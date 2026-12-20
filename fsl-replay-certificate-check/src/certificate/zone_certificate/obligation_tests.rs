@@ -11,12 +11,24 @@ use fsl_route::reductions::ObligationReductions;
 use ix_trace_rs::trace;
 
 use super::obligation_identity::Read;
+use crate::exec_fixture::Root;
 
 fn occurrence(name: &str) -> OccurrenceKey {
+    let root = Root::new();
+    let exec = root.exec();
+    let (bounds, storage) = (exec.bounds(), exec.storage().budget());
+    let node = NodeKey::construct(
+        "fixture".to_owned(),
+        vec![PathSegment::Text(name.to_owned())],
+        0,
+        bounds,
+        storage,
+    )
+    .expect("a fixture node key is well formed");
+    let role = Role::construct("claim".to_owned(), bounds, storage).expect("a fixture role");
     OccurrenceKey::new(
-        NodeKey::new("fixture", vec![PathSegment::Text(name.to_owned())], 0)
-            .expect("a fixture node key is well formed"),
-        Origin::new(Role::new("claim"), 0),
+        node,
+        Origin::construct(role, 0, bounds, storage).expect("a fixture origin"),
     )
 }
 

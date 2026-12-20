@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-920's reset-position wire owner and FR-921's independent ratio checker.
 
+use super::refutation::{copy_draw, copy_scheduled};
 use super::*;
 use crate::probability_certificate::region_key::NativeRegionKey;
+use crate::probability_certificate::{copy_bound, negative, positive};
 mod ordered_node;
 use crate::{ProductAction, Schedule};
 use ix_trace_rs::implements;
@@ -10,7 +12,7 @@ use ordered_node::insert_ordered_node;
 use serde_json::value::RawValue;
 
 /// Candidate reset-position evidence. Construction grants no acceptance.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ResetLongRunDocument {
     /// Shared identity, predicate, value and component rows.
     pub certificate: LongRunProbabilityDocument,
@@ -48,7 +50,7 @@ impl ResetLongRunProjection {
 }
 
 /// The one document-level concrete realization.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum ResetLongRunRealization {
     /// Every selected endpoint is literally included.
     Fixed,
@@ -57,7 +59,7 @@ pub enum ResetLongRunRealization {
 }
 
 /// One selected open endpoint's strictly interior scaled-time anchor.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ResetLongRunAnchor {
     /// Selected top or component policy.
     pub scope: ResetLongRunScope,
@@ -270,11 +272,43 @@ fn key_text(key: &ProbabilityProductKey) -> String {
     URL_SAFE_NO_PAD.encode(key.as_bytes())
 }
 
-fn wire_ratio(value: &Rational) -> WireRational {
-    WireRational {
-        numerator: value.numerator().to_string(),
-        denominator: value.denominator().to_string(),
+fn wire_ratio(
+    value: &Rational,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<WireRational, ProbabilityDocumentError> {
+    Ok(WireRational {
+        numerator: meter.integer_text(value.numerator())?.as_str().to_owned(),
+        denominator: meter.integer_text(value.denominator())?.as_str().to_owned(),
+    })
+}
+
+/// The action `bytes` name, or `MalformedMember(member)`; a kernel stop is the error.
+fn parse_action(
+    bytes: &[u8],
+    member: &'static str,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<ProductAction, ProbabilityDocumentError> {
+    match ProductAction::parse(bytes, meter.bounds(), meter.storage()) {
+        Ok(Ok(action)) => Ok(action),
+        Ok(Err(_)) => Err(ProbabilityDocumentError::MalformedMember(member)),
+        Err(stop) => Err(meter.stop_error(stop)),
     }
+}
+
+/// A kernel stop of a route-only construction: a semantic refusal leaves the
+/// staged family, every other stop is kept.
+fn route_stop(
+    stop: filament_exact::Stop,
+    meter: &ProbabilityCheck<'_>,
+) -> ProbabilityDocumentError {
+    match stop {
+        filament_exact::Stop::Semantic(_) => general_route(),
+        other => meter.stop_error(other),
+    }
+}
+
+fn expansion(error: fsl_eval::simulation::ExpansionStop) -> ProbabilityDocumentError {
+    ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(error)))
 }
 
 fn action_raw(action: &ProductAction) -> Result<Box<RawValue>, ProbabilityDocumentError> {
@@ -287,13 +321,23 @@ fn action_raw(action: &ProductAction) -> Result<Box<RawValue>, ProbabilityDocume
     .map_err(|_| ProbabilityDocumentError::Malformed)
 }
 
-fn wire_rows(rows: &[ExactProbabilityValue]) -> Vec<WireValue> {
-    rows.iter()
-        .map(|row| WireValue {
+fn wire_rows(
+    rows: &[ExactProbabilityValue],
+    meter: &ProbabilityCheck<'_>,
+) -> Result<Vec<WireValue>, ProbabilityDocumentError> {
+    let mut result = Vec::new();
+    meter.kernel(crate::certificate::exact_ops::growth(
+        &mut result,
+        rows.len(),
+        meter,
+    ))?;
+    for row in rows {
+        result.push(WireValue {
             state: key_text(&row.state),
-            value: wire_ratio(&row.value),
-        })
-        .collect()
+            value: wire_ratio(&row.value, meter)?,
+        });
+    }
+    Ok(result)
 }
 
 fn wire_policy(
@@ -314,18 +358,17 @@ fn wire_policy(
 
 fn read_policy(
     rows: Vec<long_run::WirePolicy>,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<Vec<LongRunPolicyRow>, ProbabilityDocumentError> {
     cx.rows(rows.len())?;
     let mut result: Vec<LongRunPolicyRow> = Vec::with_capacity(rows.len());
     for row in rows {
         cx.work(1)?;
-        let state = decode_key(&row.state, cx.limits)?;
+        let state = decode_key(&row.state, cx.limits, cx.meter)?;
         if result.last().is_some_and(|last| last.state >= state) {
             return Err(ProbabilityDocumentError::MalformedMember("policy"));
         }
-        let choice = ProductAction::parse(row.choice.get().as_bytes())
-            .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
+        let choice = parse_action(row.choice.get().as_bytes(), "policy", cx.meter)?;
         action_size(&choice)?;
         result.push(LongRunPolicyRow {
             state,
@@ -339,20 +382,20 @@ fn read_rows(
     rows: Vec<WireValue>,
     probability: bool,
     member: &'static str,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<Vec<ExactProbabilityValue>, ProbabilityDocumentError> {
     cx.rows(rows.len())?;
     let mut result: Vec<ExactProbabilityValue> = Vec::with_capacity(rows.len());
     for row in rows {
         cx.work(1)?;
-        let state = decode_key(&row.state, cx.limits)?;
+        let state = decode_key(&row.state, cx.limits, cx.meter)?;
         if result.last().is_some_and(|last| last.state >= state) {
             return Err(ProbabilityDocumentError::MalformedMember(member));
         }
         let value = ratio_checked(
             row.value,
             cx.limits.scalar_bits,
-            &mut cx.meter,
+            cx.meter,
             cx.cancel,
             probability,
         )?;
@@ -369,7 +412,9 @@ pub fn write_reset_long_run_probability_certificate(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    let mut cx = Context::new(limits, cancel, None);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let mut cx = Context::new(limits, cancel, &own_check);
     // Admit transport storage before constructing owned wire leaves.
     let size = document_size(document, &mut cx)?;
     cx.reserve(size)?;
@@ -386,8 +431,15 @@ pub fn write_reset_long_run_probability_certificate(
     if !certificate.fairness.is_empty() {
         return Err(ProbabilityDocumentError::MalformedMember("fairness"));
     }
-    let node = fsl_foundation::node_wire::node_key_to_text(certificate.identity.node())
-        .map_err(|_| ProbabilityDocumentError::Malformed)?;
+    let node = cx
+        .meter
+        .kernel(fsl_foundation::node_wire::node_key_to_text(
+            certificate.identity.node(),
+            cx.meter.bounds(),
+            cx.meter.storage(),
+        ))?
+        .as_str()
+        .to_owned();
     let unit = serde_json::to_string(&(
         "declared",
         fsl_foundation::node_wire::WireNodeId(document.unit.clone()),
@@ -401,9 +453,9 @@ pub fn write_reset_long_run_probability_certificate(
         cx.work(1)?;
         components.push(long_run::Component {
             zero_weight: None,
-            value: wire_ratio(&component.value),
-            gain: wire_ratio(&component.gain),
-            bias: wire_rows(&component.bias),
+            value: wire_ratio(&component.value, cx.meter)?,
+            gain: wire_ratio(&component.gain, cx.meter)?,
+            bias: wire_rows(&component.bias, cx.meter)?,
             policy: Some(wire_policy(
                 component
                     .policy
@@ -427,7 +479,7 @@ pub fn write_reset_long_run_probability_certificate(
                     },
                     state: key_text(&row.state),
                     choice: action_raw(&row.choice)?,
-                    anchor: wire_ratio(&row.anchor),
+                    anchor: wire_ratio(&row.anchor, cx.meter)?,
                 });
             }
             WireRealization::Epsilon { anchors }
@@ -465,7 +517,7 @@ pub fn write_reset_long_run_probability_certificate(
             },
         },
         kind: "long-run".into(),
-        values: wire_rows(&certificate.values),
+        values: wire_rows(&certificate.values, cx.meter)?,
         ranking: document
             .ranking
             .iter()
@@ -491,13 +543,15 @@ pub fn read_reset_long_run_probability_certificate(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<ResetLongRunDocument, ProbabilityDocumentError> {
-    read(bytes, &mut Context::new(limits, cancel, None))
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    read(bytes, &mut Context::new(limits, cancel, &own_check))
 }
 
 #[implements("FR-920-AC-7", "FR-920-AC-8")]
 fn read(
     bytes: &[u8],
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<ResetLongRunDocument, ProbabilityDocumentError> {
     read_with_metadata(bytes, cx, |_, _, _, _| Ok(()))
 }
@@ -506,7 +560,7 @@ fn read(
 #[implements("FR-920-AC-10")]
 fn read_with_metadata(
     bytes: &[u8],
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
     compare: impl FnOnce(
         &ObligationIdentity,
         &filament_exact::NodeKey,
@@ -568,10 +622,14 @@ fn read_with_metadata(
             return Err(ProbabilityDocumentError::MalformedMember(member));
         }
     }
-    let unit = read_timed_unit(timed.unit.get())?;
+    let unit = read_timed_unit(timed.unit.get(), cx.meter)?;
     let identity = ObligationIdentity::new(
-        fsl_foundation::node_wire::node_key_from_text(wire.identity.node_id.get())
-            .map_err(|_| ProbabilityDocumentError::Malformed)?,
+        cx.meter
+            .kernel(fsl_foundation::node_wire::node_key_from_text(
+                wire.identity.node_id.get(),
+                cx.meter.bounds(),
+                cx.meter.storage(),
+            ))?,
         wire.identity.model.map(crate::ModelIdentity::new),
         wire.identity.ordinal,
     );
@@ -580,7 +638,7 @@ fn read_with_metadata(
     let predicate_states: Vec<ProbabilityProductKey> = objective
         .predicate_states
         .iter()
-        .map(|key| decode_key(key, cx.limits))
+        .map(|key| decode_key(key, cx.limits, cx.meter))
         .collect::<Result<_, _>>()?;
     let predicate_states = ordered(predicate_states)?;
     let values = read_rows(wire.values, true, "values", cx)?;
@@ -595,16 +653,11 @@ fn read_with_metadata(
     cx.rows(wire.components.len())?;
     for component in wire.components {
         cx.work(1)?;
-        let value = ratio(
-            component.value,
-            cx.limits.scalar_bits,
-            &mut cx.meter,
-            cx.cancel,
-        )?;
+        let value = ratio(component.value, cx.limits.scalar_bits, cx.meter, cx.cancel)?;
         let gain = ratio_checked(
             component.gain,
             cx.limits.scalar_bits,
-            &mut cx.meter,
+            cx.meter,
             cx.cancel,
             false,
         )?;
@@ -637,7 +690,7 @@ fn read_with_metadata(
     let mut ranking: Vec<(ProbabilityProductKey, u64)> = Vec::with_capacity(wire.ranking.len());
     for row in wire.ranking {
         cx.work(1)?;
-        let state = decode_key(&row.state, cx.limits)?;
+        let state = decode_key(&row.state, cx.limits, cx.meter)?;
         if row.rank == 0
             || row.rank > MAX_COUNT
             || ranking.last().is_some_and(|last| last.0 >= state)
@@ -661,13 +714,16 @@ fn read_with_metadata(
                 let scope = match anchor.scope.as_slice() {
                     [kind] if kind == "quotient" => ResetLongRunScope::Quotient,
                     [kind, key] if kind == "component" => {
-                        ResetLongRunScope::Component(decode_key(key, cx.limits)?)
+                        ResetLongRunScope::Component(decode_key(key, cx.limits, cx.meter)?)
                     }
                     _ => return Err(ProbabilityDocumentError::MalformedMember("scope")),
                 };
-                let state = decode_key(&anchor.state, cx.limits)?;
-                let choice = ProductAction::parse(&canonical(&anchor.choice, cx.limits.bytes)?)
-                    .map_err(|_| ProbabilityDocumentError::MalformedMember("anchor"))?;
+                let state = decode_key(&anchor.state, cx.limits, cx.meter)?;
+                let choice = parse_action(
+                    &canonical(&anchor.choice, cx.limits.bytes)?,
+                    "anchor",
+                    cx.meter,
+                )?;
                 if !matches!(choice, ProductAction::PostState(_)) {
                     return Err(ProbabilityDocumentError::MalformedMember("anchor"));
                 }
@@ -685,7 +741,7 @@ fn read_with_metadata(
                 let anchor = ratio_checked(
                     anchor.anchor,
                     cx.limits.scalar_bits,
-                    &mut cx.meter,
+                    cx.meter,
                     cx.cancel,
                     false,
                 )?;
@@ -719,7 +775,7 @@ fn read_with_metadata(
 
 fn document_size(
     document: &ResetLongRunDocument,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<usize, ProbabilityDocumentError> {
     let certificate = &document.certificate;
     let mut size = std::mem::size_of::<WireDocument>();
@@ -831,31 +887,25 @@ fn action_size(action: &ProductAction) -> Result<usize, ProbabilityDocumentError
     }
 }
 
-struct Context<'a> {
+struct Context<'a, 'c> {
     limits: ProbabilityDocumentLimits,
     cancel: &'a Cancel,
-    meter: filament_exact::Meter,
-    scope: filament_exact::WorkScope,
+    meter: &'a ProbabilityCheck<'c>,
     storage: u64,
     retained_fields: Vec<bool>,
 }
 
-impl<'a> Context<'a> {
+impl<'a, 'c> Context<'a, 'c> {
     #[implements("FR-921-AC-29")]
     fn new(
         limits: ProbabilityDocumentLimits,
         cancel: &'a Cancel,
-        work: Option<&filament_exact::WorkScope>,
+        meter: &'a ProbabilityCheck<'c>,
     ) -> Self {
-        let scope = work.map_or_else(
-            || filament_exact::WorkScope::new(limits.accounting),
-            |scope| scope.narrow(limits.accounting),
-        );
         Self {
             limits,
             cancel,
-            meter: scope.meter().with_cancel(cancel.clone()),
-            scope,
+            meter,
             storage: 0,
             retained_fields: Vec::new(),
         }
@@ -863,11 +913,7 @@ impl<'a> Context<'a> {
     fn work(&mut self, count: u64) -> Result<(), ProbabilityDocumentError> {
         poll(self.cancel)?;
         self.meter
-            .charge(
-                filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                    .work(Integer::from(count)),
-            )
-            .map_err(|incomplete| ProbabilityDocumentError::Accounting(Box::new(incomplete)))
+            .visit_edges(usize::try_from(count).unwrap_or(usize::MAX))
     }
     fn reserve(&mut self, bytes: usize) -> Result<(), ProbabilityDocumentError> {
         poll(self.cancel)?;
@@ -898,7 +944,7 @@ impl<'a> Context<'a> {
         &mut self,
         operation: filament_exact::RationalArithmetic<'_>,
     ) -> Result<Rational, ProbabilityDocumentError> {
-        let value = super::arithmetic(operation, &mut self.meter, self.cancel)?;
+        let value = super::arithmetic(operation, self.meter, self.cancel)?;
         check_scalar(&value, self.limits)?;
         Ok(value)
     }
@@ -908,8 +954,6 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
     ClockValuation, GuardedStep, TimedState, TimedStop, TimedSystem,
 };
-use num_integer::Integer as _;
-use num_traits::ToPrimitive;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Stage {
@@ -964,7 +1008,10 @@ fn general_route() -> ProbabilityDocumentError {
 }
 
 #[implements("FR-187-AC-7")]
-pub(super) fn timed_stop(error: TimedStop) -> ProbabilityDocumentError {
+pub(super) fn timed_stop(
+    error: TimedStop,
+    meter: &ProbabilityCheck<'_>,
+) -> ProbabilityDocumentError {
     use fsl_eval::simulation::model::{guard_stop, GuardSite, GuardStop};
 
     match error {
@@ -997,56 +1044,58 @@ pub(super) fn timed_stop(error: TimedStop) -> ProbabilityDocumentError {
         TimedStop::PredicateReadingRefused(_) => ProbabilityDocumentError::Build(Box::new(
             crate::ExactProbBuildIssue::UndecidedSuccessor,
         )),
-        TimedStop::PredicateAccounting(original) => {
-            ProbabilityDocumentError::Accounting(Box::new(original))
-        }
-        TimedStop::PredicateAllocation { requested, .. } => timed_stop(TimedStop::Expansion(
-            fsl_eval::simulation::ExpansionStop::allocation(requested),
-        )),
+        TimedStop::PredicateStopped(stop) => meter.stop_error(stop),
+        TimedStop::PredicateAllocation { requested, .. } => timed_stop(
+            TimedStop::Expansion(fsl_eval::simulation::ExpansionStop::allocation(requested)),
+            meter,
+        ),
         TimedStop::UnplacedElement { .. } => {
             ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::BrokenInvariant))
         }
     }
 }
 
-fn whole(value: u64) -> Rational {
-    Rational::from_integer(Integer::from(value))
+fn whole(value: u64, meter: &ProbabilityCheck<'_>) -> Result<Rational, ProbabilityDocumentError> {
+    meter.from_integer(&Integer::from(value))
 }
 
-fn ticks(value: &Rational, scale: u64) -> Result<u64, ProbabilityDocumentError> {
-    let scaled = value.mul(&whole(scale));
-    if scaled.denominator().as_big() != &num_bigint::BigInt::from(1_u8) {
+fn ticks(
+    value: &Rational,
+    scale: u64,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<u64, ProbabilityDocumentError> {
+    let scaled = meter.mul(value, &whole(scale, meter)?)?;
+    if !scaled.is_integer() {
         return Err(general_route());
     }
-    scaled
-        .numerator()
-        .as_big()
-        .to_u64()
-        .ok_or_else(general_route)
+    scaled.numerator().to_u64().ok_or_else(general_route)
 }
 
-fn physical(value: u64, scale: u64) -> Result<Rational, ProbabilityDocumentError> {
-    Rational::new(Integer::from(value), Integer::from(scale))
-        .map_err(|_| ProbabilityDocumentError::Malformed)
+fn physical(
+    value: u64,
+    scale: u64,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<Rational, ProbabilityDocumentError> {
+    meter.ratio(&Integer::from(value), &Integer::from(scale))
 }
 
 #[implements("FR-921-AC-24")]
 #[implements("FR-921-AC-24", "FR-921-AC-31")]
 fn source_scale(
     model: &filament_checked::model::timed::CheckedTimedModel,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<u64, ProbabilityDocumentError> {
-    source_scale_with_budget(model, cx.limits, cx.cancel, &mut cx.meter, &mut cx.storage)
+    source_scale_with_budget(model, cx.limits, cx.cancel, cx.meter, &mut cx.storage)
 }
 
-pub(super) struct ScaleAdmission<'a> {
+pub(super) struct ScaleAdmission<'a, 'c> {
     pub(super) limits: ProbabilityDocumentLimits,
     pub(super) cancel: &'a Cancel,
-    pub(super) meter: &'a mut filament_exact::Meter,
+    pub(super) meter: &'a ProbabilityCheck<'c>,
     pub(super) storage: &'a mut u64,
 }
 
-impl ScaleAdmission<'_> {
+impl ScaleAdmission<'_, '_> {
     fn work(&mut self, count: u64) -> Result<(), ProbabilityDocumentError> {
         super::timed::charge_work(self.meter, self.cancel, count)
     }
@@ -1063,7 +1112,7 @@ pub(super) fn source_scale_with_budget(
     model: &filament_checked::model::timed::CheckedTimedModel,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<u64, ProbabilityDocumentError> {
     let values = source_clock_constants_with_budget(model, limits, cancel, meter, storage)?;
@@ -1073,15 +1122,22 @@ pub(super) fn source_scale_with_budget(
         meter,
         storage,
     };
-    let mut scale = num_bigint::BigInt::from(1_u8);
+    let mut scale = Integer::one();
     for (_, value) in values {
         cx.work(1)?;
-        scale = scale.lcm(value.denominator().as_big());
-        if scale.bits() > cx.limits.scalar_bits {
+        // lcm(s, d) = s * (d / gcd(s, d)): the reduced `s / d` has denominator d / gcd(s, d).
+        let reduced = cx.meter.ratio(&scale, value.denominator())?;
+        scale = cx
+            .meter
+            .integer_arithmetic(filament_exact::IntegerArithmetic::Multiply(
+                &scale,
+                reduced.denominator(),
+            ))?;
+        if scale.magnitude_bits() > cx.limits.scalar_bits {
             return Err(exceeded(
                 ProbabilityDocumentLimit::RationalBits,
                 cx.limits.scalar_bits,
-                scale.bits(),
+                scale.magnitude_bits(),
             ));
         }
     }
@@ -1099,7 +1155,7 @@ pub(super) fn source_clock_constants_with_budget<'m>(
     model: &'m filament_checked::model::timed::CheckedTimedModel,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<Vec<(filament_checked::model::timed::ClockId, &'m Rational)>, ProbabilityDocumentError>
 {
@@ -1212,35 +1268,34 @@ pub(super) fn source_clock_constants_with_budget<'m>(
     Ok(values)
 }
 
-impl Context<'_> {
+impl Context<'_, '_> {
     fn model<T>(
         &mut self,
         operation: impl FnOnce(
-            &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+            &mut fsl_eval::context::EvalContext<'_>,
         )
             -> Result<T, fsl_eval::simulation::model::ModelKeyExpansionError>,
     ) -> Result<T, ProbabilityDocumentError> {
+        let result = operation(&mut self.meter.ctx_mut());
         let mut admission = ProbabilityKeyAdmission::new(
-            &mut self.meter,
+            self.meter,
             &mut self.storage,
             self.limits.storage_bytes,
             self.cancel,
         );
-        operation(&mut admission).map_err(|error| admission.expansion_refusal(error))
+        result.map_err(|error| admission.expansion_refusal(error))
     }
     fn discrete(
         &mut self,
         system: &ModelSystem<'_>,
         state: &ModelSimState,
     ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-        let cancel = self.cancel;
         self.model(|budget| {
             system
                 .state_key_bytes_with_budget(
                     state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                     budget,
-                    cancel,
                 )
                 .map_err(Into::into)
         })
@@ -1303,29 +1358,30 @@ fn read_held(
     predicate: &filament_checked::model::probabilistic::CheckedPredicate,
     state: &ModelSimState,
     binding: Option<&ObjectReference>,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<bool, ProbabilityDocumentError> {
     cx.work(1)?;
     if predicate.clock_parts().is_some() {
         return Err(general_route());
     }
-    let readings = system
-        .state_predicates_with_cancel(state, &[(predicate, binding)], cx.cancel)
-        .map_err(|error| {
-            ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(error)))
-        })?;
-    match readings.as_slice() {
-        [fsl_eval::simulation::model::PredicateReading::True] => Ok(true),
-        [fsl_eval::simulation::model::PredicateReading::False] => Ok(false),
-        [fsl_eval::simulation::model::PredicateReading::Undefined { cause, .. }] => {
-            Err(ProbabilityDocumentError::UndefinedPredicate(cause.clone()))
+    let mut readings = system
+        .state_predicates(state, &[(predicate, binding)], &mut cx.meter.ctx_mut())
+        .map_err(expansion)?
+        .into_iter();
+    let (Some(reading), None) = (readings.next(), readings.next()) else {
+        return Err(ProbabilityDocumentError::Malformed);
+    };
+    match reading {
+        fsl_eval::simulation::model::PredicateReading::True => Ok(true),
+        fsl_eval::simulation::model::PredicateReading::False => Ok(false),
+        fsl_eval::simulation::model::PredicateReading::Undefined { cause, .. } => {
+            Err(ProbabilityDocumentError::UndefinedPredicate(cause))
         }
-        [fsl_eval::simulation::model::PredicateReading::Refused(outcome)] => {
+        fsl_eval::simulation::model::PredicateReading::Refused(outcome) => {
             Err(ProbabilityDocumentError::Build(Box::new(
-                crate::ExactProbBuildIssue::PredicateShared(std::sync::Arc::clone(outcome)),
+                crate::ExactProbBuildIssue::PredicateShared(outcome),
             )))
         }
-        _ => Err(ProbabilityDocumentError::Malformed),
     }
 }
 
@@ -1342,7 +1398,7 @@ fn key(
     control: &ResetLongRunControl,
     endpoint: u64,
     pending: Option<Value>,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     cx.work(1)?;
     cx.reserve(
@@ -1386,14 +1442,21 @@ fn key(
             "model",
             "object_type",
             owner.node(),
+            cx.meter.bounds(),
+            cx.meter.storage(),
         )
-        .map_err(|_| general_route())?;
+        .map_err(|stop| route_stop(stop, cx.meter))?;
         let receiver = fsl_eval::simulation::model::reference_canonical_text(place.object())
             .map_err(|_| general_route())?;
         let receiver: Value =
             serde_json::from_str(&receiver).map_err(|_| ProbabilityDocumentError::Malformed)?;
         let identity = serde_json::to_value((
-            fsl_foundation::node_wire::node_key_to_json(&declaring).map_err(|_| general_route())?,
+            fsl_foundation::node_wire::node_key_to_json(
+                &declaring,
+                cx.meter.bounds(),
+                cx.meter.storage(),
+            )
+            .map_err(|stop| route_stop(stop, cx.meter))?,
             field.name(),
             receiver,
         ))
@@ -1403,7 +1466,9 @@ fn key(
             return Err(general_route());
         }
         let cap = *caps.get(index).ok_or_else(general_route)?;
-        let live = timed.live(place, state.discrete());
+        let live = timed
+            .live(place, state.discrete(), &cx.meter.ctx())
+            .map_err(expansion)?;
         let end = if live { endpoint } else { 0 };
         let approach = match control {
             ResetLongRunControl::Endpoint { interval, side, .. } => match side {
@@ -1442,8 +1507,12 @@ fn key(
         discrete,
         unit: serde_json::to_value((
             "declared",
-            fsl_foundation::node_wire::node_key_to_json(timed.source().unit_node())
-                .map_err(|_| general_route())?,
+            fsl_foundation::node_wire::node_key_to_json(
+                timed.source().unit_node(),
+                cx.meter.bounds(),
+                cx.meter.storage(),
+            )
+            .map_err(|stop| route_stop(stop, cx.meter))?,
         ))
         .map_err(|_| ProbabilityDocumentError::Malformed)?,
         scale,
@@ -1471,7 +1540,7 @@ pub(super) fn source_constraints_with_budget<'m>(
     timed: &'m TimedSystem<'_, '_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<Vec<&'m filament_checked::model::timed::CheckedClockConstraint>, ProbabilityDocumentError>
 {
@@ -1504,7 +1573,7 @@ pub(super) fn source_clock_facts_with_budget(
     timed: &TimedSystem<'_, '_>,
     scale: u64,
     compared: &[&filament_checked::model::timed::CheckedClockConstraint],
-    cx: &mut ScaleAdmission<'_>,
+    cx: &mut ScaleAdmission<'_, '_>,
 ) -> Result<SourceClockFacts, ProbabilityDocumentError> {
     let count = timed.model().clocks().len();
     cx.reserve(count.saturating_mul(std::mem::size_of::<u64>()))?;
@@ -1512,17 +1581,19 @@ pub(super) fn source_clock_facts_with_budget(
     for constraint in compared {
         cx.work(1)?;
         let value = super::arithmetic(
-            filament_exact::RationalArithmetic::Multiply(constraint.bound(), &whole(scale)),
+            filament_exact::RationalArithmetic::Multiply(
+                constraint.bound(),
+                &whole(scale, cx.meter)?,
+            ),
             cx.meter,
             cx.cancel,
         )?;
         check_scalar(&value, cx.limits)?;
-        if value.denominator() != &Integer::from(1_u64) {
+        if !value.is_integer() {
             return Err(general_route());
         }
         let seed = value
             .numerator()
-            .as_big()
             .to_u64()
             .and_then(|value| value.checked_add(1))
             .ok_or_else(general_route)?;
@@ -1617,7 +1688,7 @@ fn selected_drawn_transition(
     drawn_data: &ModelTransition,
     scheduled: &ModelTransition,
     nonrandom_data: usize,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<ModelTransition, ProbabilityDocumentError> {
     let tail = scheduled
         .arguments()
@@ -1647,7 +1718,7 @@ fn scheduled_identities(
     system: &ModelSystem<'_>,
     action: &fsl_eval::simulation::model::Action,
     steps: &[GuardedStep],
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<Vec<ModelTransition>, ProbabilityDocumentError> {
     scheduled_identities_with_budget(
         system,
@@ -1655,7 +1726,7 @@ fn scheduled_identities(
         steps,
         cx.limits,
         cx.cancel,
-        &mut cx.meter,
+        cx.meter,
         &mut cx.storage,
     )
 }
@@ -1668,7 +1739,7 @@ pub(super) fn scheduled_identities_with_budget(
     steps: &[GuardedStep],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<Vec<ModelTransition>, ProbabilityDocumentError> {
     let mut cx = ScaleAdmission {
@@ -1683,7 +1754,7 @@ pub(super) fn scheduled_identities_with_budget(
         if !action
             .draws
             .iter()
-            .filter(|draw| draw.probability > whole(0))
+            .filter(|draw| positive(&draw.probability))
             .any(|draw| {
                 step.transition().operation() == draw.transition.operation()
                     && step.transition().receiver() == draw.transition.receiver()
@@ -1718,13 +1789,19 @@ fn law_at(
     sample: &Rational,
     scale: u64,
     caps: &[u64],
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<Vec<DrawLaw>, ProbabilityDocumentError> {
     cx.work(1)?;
-    let Some(delayed) = timed.delay(root, sample).map_err(timed_stop)? else {
+    let meter = cx.meter;
+    let Some(delayed) = timed
+        .delay(root, sample, &mut meter.ctx_mut())
+        .map_err(|stop| timed_stop(stop, meter))?
+    else {
         return Ok(Vec::new());
     };
-    let steps = timed.steps(&delayed).map_err(timed_stop)?;
+    let steps = timed
+        .steps(&delayed, &mut meter.ctx_mut())
+        .map_err(|stop| timed_stop(stop, meter))?;
     cx.reserve(
         steps
             .len()
@@ -1734,11 +1811,10 @@ fn law_at(
     let mut missing = None;
     for draw in &action.draws {
         cx.work(1)?;
-        if draw.probability <= whole(0) {
+        if !positive(&draw.probability) {
             continue;
         }
         check_scalar(&draw.probability, cx.limits)?;
-        let cancel = cx.cancel;
         let pending = cx.model(|budget| {
             system
                 .pending_transition_key_bytes_with_budget(
@@ -1746,7 +1822,6 @@ fn law_at(
                     &draw.random,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                     budget,
-                    cancel,
                 )
                 .map_err(Into::into)
         })?;
@@ -1771,17 +1846,22 @@ fn law_at(
                         .get(place.clock().index())
                         .copied()
                         .ok_or_else(general_route)?
-                        && timed.live(place, reached.discrete())
+                        && timed
+                            .live(place, reached.discrete(), &meter.ctx())
+                            .map_err(expansion)?
                         && !value.is_zero()
                     {
                         return Err(general_route());
                     }
                 }
                 let held = read_held(system, predicate, reached.discrete(), binding, cx)?;
-                let reached = TimedState::new(
-                    reached.discrete().clone(),
-                    ClockValuation::new(vec![whole(0); timed.places().len()]),
-                );
+                let clocks = meter.kernel(ClockValuation::from_fn(
+                    timed.places().len(),
+                    meter.bounds(),
+                    meter.storage(),
+                    |_| crate::certificate::exact_ops::whole(&Integer::zero(), meter),
+                ))?;
+                let reached = TimedState::new(reached.discrete().clone(), clocks);
                 let post_key = key(
                     system,
                     timed,
@@ -1802,7 +1882,7 @@ fn law_at(
         }
         result.push(DrawLaw {
             pending,
-            probability: draw.probability.clone(),
+            probability: meter.copy(&draw.probability)?,
             posts: posts
                 .into_iter()
                 .map(|(key, (state, held))| (key, state, held))
@@ -1819,28 +1899,28 @@ fn law_at(
                     state: fsl_eval::simulation::StateKey::from_canonical_bytes(
                         cx.discrete(system, root.discrete())?,
                     ),
-                    transition: action.identity.clone(),
+                    transition: copy_scheduled(&action.identity, cx.meter)?,
                     drawn_transition: selected_drawn_transition(
                         &draw.transition,
                         scheduled,
                         action.identity.arguments.len(),
                         cx,
                     )?,
-                    random: draw.random.clone(),
+                    random: copy_draw(&draw.random, cx.meter)?,
                     post_states: 0,
                     post_state_examples: Vec::new(),
                 },
             )),
         )));
     }
-    let mut total = whole(0);
+    let mut total = cx.meter.integer(0)?;
     for draw in &result {
         total = cx.arithmetic(filament_exact::RationalArithmetic::Add(
             &total,
             &draw.probability,
         ))?;
     }
-    if total != whole(1) {
+    if total != cx.meter.integer(1)? {
         return Err(general_route());
     }
     Ok(result)
@@ -1851,7 +1931,7 @@ fn law_at(
 fn claim_bindings(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<Vec<Option<filament_exact::ObjectReference>>, ProbabilityDocumentError> {
     Ok(match &claim.over() {
         None => vec![None],
@@ -1860,7 +1940,7 @@ fn claim_bindings(
                 return Err(ExactProbabilityGraphError::UnsupportedBinding.into());
             };
             let instances = system
-                .claim_instances(over.1)
+                .claim_instances(over.1, cx.meter.bounds(), cx.meter.storage())
                 .map_err(|error| match error {
                     fsl_eval::simulation::model::NoClaimInstances::NotSimulated(error) => {
                         instance_graph_error(error)
@@ -1877,7 +1957,13 @@ fn claim_bindings(
                 cx.work(1)?;
                 bindings.push(Some(
                     system
-                        .written_reference(object.clone(), instance)
+                        .written_reference(
+                            object.clone(),
+                            instance,
+                            cx.meter.bounds(),
+                            cx.meter.storage(),
+                        )
+                        .map_err(|stop| cx.meter.stop_error(stop))?
                         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?,
                 ));
             }
@@ -1897,15 +1983,10 @@ fn source_graph(
     predicate: &filament_checked::model::probabilistic::CheckedPredicate,
     scale: u64,
     projection: ResetLongRunProjection,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<Graph, ProbabilityDocumentError> {
-    let compared = source_constraints_with_budget(
-        timed,
-        cx.limits,
-        cx.cancel,
-        &mut cx.meter,
-        &mut cx.storage,
-    )?;
+    let compared =
+        source_constraints_with_budget(timed, cx.limits, cx.cancel, cx.meter, &mut cx.storage)?;
     let facts = source_clock_facts_with_budget(
         system,
         timed,
@@ -1914,7 +1995,7 @@ fn source_graph(
         &mut ScaleAdmission {
             limits: cx.limits,
             cancel: cx.cancel,
-            meter: &mut cx.meter,
+            meter: cx.meter,
             storage: &mut cx.storage,
         },
     )?;
@@ -1948,11 +2029,17 @@ fn source_graph(
     };
     let mut queue = VecDeque::new();
     let mut scheduled = BTreeSet::new();
-    for (position, state) in timed.initial()?.into_iter().enumerate() {
+    let meter = cx.meter;
+    let initial = timed.initial(&meter.ctx()).map_err(expansion)?;
+    for (position, state) in initial.into_iter().enumerate() {
         for binding in &bindings {
             cx.work(1)?;
             for (place, value) in timed.places().iter().zip(state.clocks().values()) {
-                if timed.live(place, state.discrete()) && !value.is_zero() {
+                if timed
+                    .live(place, state.discrete(), &meter.ctx())
+                    .map_err(expansion)?
+                    && !value.is_zero()
+                {
                     return Err(general_route());
                 }
             }
@@ -1987,44 +2074,48 @@ fn source_graph(
     let mut edges = 0;
     while let Some((root_key, root, binding, held)) = queue.pop_front() {
         cx.work(1)?;
-        let expansion = timed
-            .guarded_expansion(root.discrete())
-            .map_err(timed_stop)?;
-        if let Some(finding) = expansion.undefined {
-            return Err(timed_stop(timed.undefined_stop(finding)));
+        let expanded = timed
+            .guarded_expansion(root.discrete(), &mut meter.ctx_mut())
+            .map_err(|stop| timed_stop(stop, meter))?;
+        if let Some(finding) = expanded.undefined {
+            let stop = timed.undefined_stop(finding, &meter.ctx());
+            return Err(timed_stop(stop, meter));
         }
-        if let Some(finding) = expansion.refused {
+        if let Some(finding) = expanded.refused {
             return Err(refused_finding(&finding, cx.cancel));
         }
-        let flow = timed.admissible_delays(&root).map_err(timed_stop)?;
+        let flow = timed
+            .admissible_delays(&root, &mut meter.ctx_mut())
+            .map_err(|stop| timed_stop(stop, meter))?;
         let mut points = BTreeSet::from([0_u64]);
         if let Some((upper, _)) = flow.upper() {
-            points.insert(ticks(upper, scale)?);
+            points.insert(ticks(upper, scale, meter)?);
         }
-        for step in &expansion.steps {
+        for step in &expanded.steps {
             cx.work(1)?;
-            for interval in timed.enabled_delays(&root, step).map_err(timed_stop)? {
+            let intervals = timed
+                .enabled_delays(&root, step, &mut meter.ctx_mut())
+                .map_err(|stop| timed_stop(stop, meter))?;
+            for interval in intervals {
                 let (lower, _) = interval.lower();
-                if lower >= &whole(0) {
-                    points.insert(ticks(lower, scale)?);
+                if !negative(lower) {
+                    points.insert(ticks(lower, scale, meter)?);
                 }
                 if let Some((upper, _)) = interval.upper() {
-                    if upper >= &whole(0) {
-                        points.insert(ticks(upper, scale)?);
+                    if !negative(upper) {
+                        points.insert(ticks(upper, scale, meter)?);
                     }
                 }
             }
         }
         cx.reserve(points.len().saturating_mul(96))?;
         let points = points.into_iter().collect::<Vec<_>>();
-        let cancel = cx.cancel;
         let actions = cx
             .model(|budget| {
                 timed.actions_with_budget(
                     root.discrete(),
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                     budget,
-                    cancel,
                 )
             })?
             .map_err(|_| {
@@ -2052,7 +2143,7 @@ fn source_graph(
             }) {
                 return Err(general_route());
             }
-            for selected_identity in scheduled_identities(system, action, &expansion.steps, cx)? {
+            for selected_identity in scheduled_identities(system, action, &expanded.steps, cx)? {
                 cx.reserve(selected_identity.retained_bytes())?;
                 let transition_bytes = system
                     .transition_key(&selected_identity)
@@ -2080,12 +2171,21 @@ fn source_graph(
                     })) {
                         cx.work(1)?;
                         let sample = if interval.lower == interval.upper {
-                            physical(interval.lower, scale)?
+                            physical(interval.lower, scale, meter)?
                         } else {
-                            cx.arithmetic(filament_exact::RationalArithmetic::Divide(
-                                &whole(interval.lower).add(&whole(interval.upper)),
-                                &whole(scale).mul(&whole(2)),
-                            ))?
+                            let sum = meter.integer_arithmetic(
+                                filament_exact::IntegerArithmetic::Add(
+                                    &Integer::from(interval.lower),
+                                    &Integer::from(interval.upper),
+                                ),
+                            )?;
+                            let twice = meter.integer_arithmetic(
+                                filament_exact::IntegerArithmetic::Multiply(
+                                    &Integer::from(scale),
+                                    &Integer::from(2_u64),
+                                ),
+                            )?;
+                            meter.ratio(&sum, &twice)?
                         };
                         let draws = law_at(
                             system,
@@ -2120,7 +2220,8 @@ fn source_graph(
                     }
                 }
                 if let Some(last) = points.last() {
-                    let sample = physical(last.checked_add(1).ok_or_else(general_route)?, scale)?;
+                    let sample =
+                        physical(last.checked_add(1).ok_or_else(general_route)?, scale, meter)?;
                     if !law_at(
                         system,
                         timed,
@@ -2140,8 +2241,11 @@ fn source_graph(
                     }
                 }
                 for law in laws {
-                    let delay = physical(law.interval.lower, scale)?;
-                    graph.tau = Some(graph.tau.map_or(delay.clone(), |tau| tau.min(delay)));
+                    let delay = physical(law.interval.lower, scale, meter)?;
+                    graph.tau = Some(match graph.tau.take() {
+                        Some(tau) => meter.min(&tau, &delay)?,
+                        None => delay,
+                    });
                     for side in if law.interval.lower == law.interval.upper {
                         vec![ResetLongRunSide::Point]
                     } else {
@@ -2207,8 +2311,8 @@ fn source_graph(
                                     &mut drawn_node,
                                     Action {
                                         choice: ProductAction::PostState(post_key.clone()),
-                                        successors: vec![(post_key.clone(), whole(1))],
-                                        elapsed: whole(0),
+                                        successors: vec![(post_key.clone(), meter.integer(1)?)],
+                                        elapsed: meter.integer(0)?,
                                     },
                                     &mut edges,
                                 )?;
@@ -2222,22 +2326,22 @@ fn source_graph(
                                 }
                             }
                             cx.add_node(&mut graph.nodes, drawn.clone(), drawn_node)?;
-                            draws.push((drawn, draw.probability.clone()));
+                            draws.push((drawn, meter.copy(&draw.probability)?));
                         }
                         cx.add_action(
                             &mut boundary_node,
                             Action {
                                 choice: ProductAction::Identity(identity.clone()),
                                 successors: draws,
-                                elapsed: whole(0),
+                                elapsed: meter.integer(0)?,
                             },
                             &mut edges,
                         )?;
                         cx.add_node(&mut graph.nodes, boundary.clone(), boundary_node)?;
                         let endpoint_action = Action {
                             choice: ProductAction::PostState(boundary.clone()),
-                            successors: vec![(boundary, whole(1))],
-                            elapsed: physical(endpoint, scale)?,
+                            successors: vec![(boundary, meter.integer(1)?)],
+                            elapsed: physical(endpoint, scale, meter)?,
                         };
                         cx.add_action(&mut node, endpoint_action, &mut edges)?;
                     }
@@ -2253,18 +2357,18 @@ fn source_graph(
             // Only a closed flow endpoint is an actual state that can lock.
             // An open invariant limit contributes no L row.
             let delayed = timed
-                .delay(&root, end)
-                .map_err(timed_stop)?
+                .delay(&root, end, &mut meter.ctx_mut())
+                .map_err(|stop| timed_stop(stop, meter))?
                 .ok_or_else(general_route)?;
             if timed
-                .time_lock(&delayed, cx.limits.states)
-                .map_err(timed_stop)?
+                .time_lock(&delayed, cx.limits.states, &mut meter.ctx_mut())
+                .map_err(|stop| timed_stop(stop, meter))?
                 .is_some()
             {
                 if node.actions.is_empty() {
                     node.terminal = Some(false);
                 } else {
-                    let end = ticks(end, scale)?;
+                    let end = ticks(end, scale, meter)?;
                     let lock = key(
                         system,
                         timed,
@@ -2295,8 +2399,8 @@ fn source_graph(
                         &mut node,
                         Action {
                             choice: ProductAction::PostState(lock.clone()),
-                            successors: vec![(lock, whole(1))],
-                            elapsed: physical(end, scale)?,
+                            successors: vec![(lock, meter.integer(1)?)],
+                            elapsed: physical(end, scale, meter)?,
                         },
                         &mut edges,
                     )?;
@@ -2325,7 +2429,7 @@ pub(super) fn fairness_premises_hold(
     claim: &CheckedProbabilisticClaim,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<bool, ProbabilityDocumentError> {
     let ProbForm::MeanTime { until, .. } = &claim.form() else {
         return Ok(false);
@@ -2336,138 +2440,148 @@ pub(super) fn fairness_premises_hold(
     {
         return Ok(false);
     }
-    let mut cx = Context::new(limits, cancel, work);
-    let input = system.input();
-    let Some(model) =
-        input.timed_model_in(&claim.subject().alias, &claim.subject().package.identity)
-    else {
-        return Ok(false);
-    };
-    let Some(source) = input
-        .time_sources
-        .iter()
-        .find(|source| model.is_timed_by(source))
-    else {
-        return Ok(false);
-    };
-    if !matches!(
-        *source.source(),
-        filament_checked::model::temporal::TimeSourceKind::Dense
-    ) {
-        return Ok(false);
-    }
-    let outside = |error: ProbabilityDocumentError| match error {
-        ProbabilityDocumentError::Build(issue)
-            if matches!(
-                *issue,
-                crate::ExactProbBuildIssue::RegionNotBuilt(
-                    fsl_eval::simulation::model::RegionCause::DelayWeightedFraction
-                )
-            ) =>
-        {
-            Ok(false)
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    ProbabilityCheck::within(work, &own_bounds, |meter| {
+        let mut cx = Context::new(limits, cancel, meter);
+        let input = system.input();
+        let Some(model) =
+            input.timed_model_in(&claim.subject().alias, &claim.subject().package.identity)
+        else {
+            return Ok(false);
+        };
+        let Some(source) = input
+            .time_sources
+            .iter()
+            .find(|source| model.is_timed_by(source))
+        else {
+            return Ok(false);
+        };
+        if !matches!(
+            *source.source(),
+            filament_checked::model::temporal::TimeSourceKind::Dense
+        ) {
+            return Ok(false);
         }
-        other => Err(other),
-    };
-    let scale = match source_scale(model, &mut cx) {
-        Ok(scale) => scale,
-        Err(error) => return outside(error),
-    };
-    let worker = system
-        .scoped_probability_worker(cx.scope.clone(), cx.cancel)
-        .map_err(|failure| worker_failure(failure, cx.cancel))?;
-    let Ok(timed) = TimedSystem::for_subject(&worker, claim.subject()) else {
-        return Ok(false);
-    };
-    let graph = match source_graph(
-        &worker,
-        &timed,
-        claim,
-        until,
-        scale,
-        ResetLongRunProjection::Reset,
-        &mut cx,
-    ) {
-        Ok(graph) => graph,
-        Err(error) => return outside(error),
-    };
-    // Exactly one original initial state: a root is named by its position.
-    if graph.roots.iter().any(|root| root.position != 0) {
-        return Ok(false);
-    }
-    let mut index = BTreeMap::new();
-    for (key, node) in &graph.nodes {
-        cx.work(1)?;
-        if node.stage == Stage::Reset {
-            let next = index.len();
-            index.insert(key, next);
+        let outside = |error: ProbabilityDocumentError| match error {
+            ProbabilityDocumentError::Build(issue)
+                if matches!(
+                    *issue,
+                    crate::ExactProbBuildIssue::RegionNotBuilt(
+                        fsl_eval::simulation::model::RegionCause::DelayWeightedFraction
+                    )
+                ) =>
+            {
+                Ok(false)
+            }
+            other => Err(other),
+        };
+        let scale = match source_scale(model, &mut cx) {
+            Ok(scale) => scale,
+            Err(error) => return outside(error),
+        };
+        let worker = system
+            .probability_worker(&mut cx.meter.ctx_mut())
+            .map_err(|failure| worker_failure(failure, cx.cancel, cx.meter))?;
+        let timed = match TimedSystem::for_subject(&worker, claim.subject(), &cx.meter.ctx()) {
+            Ok(timed) => timed,
+            Err(refusal) => {
+                // A stop is the check's stop record; any other refusal
+                // leaves the subject outside this route.
+                super::refutation::timed_refusal(refusal, cx.meter)?;
+                return Ok(false);
+            }
+        };
+        let graph = match source_graph(
+            &worker,
+            &timed,
+            claim,
+            until,
+            scale,
+            ResetLongRunProjection::Reset,
+            &mut cx,
+        ) {
+            Ok(graph) => graph,
+            Err(error) => return outside(error),
+        };
+        // Exactly one original initial state: a root is named by its position.
+        if graph.roots.iter().any(|root| root.position != 0) {
+            return Ok(false);
         }
-    }
-    cx.reserve(
-        index
-            .len()
-            .saturating_mul(std::mem::size_of::<super::fair_elapsed::Root>()),
-    )?;
-    let mut roots = Vec::with_capacity(index.len());
-    for node in graph.nodes.values() {
-        cx.work(1)?;
-        if node.stage != Stage::Reset {
-            continue;
-        }
-        let mut locked = false;
-        let mut actions = Vec::with_capacity(node.actions.len());
-        for action in &node.actions {
+        let mut index = BTreeMap::new();
+        for (key, node) in &graph.nodes {
             cx.work(1)?;
-            let [(next, _)] = action.successors.as_slice() else {
-                return Ok(false);
-            };
-            let Some(endpoint) = graph.nodes.get(next) else {
-                return Ok(false);
-            };
-            match endpoint.stage {
-                Stage::Lock => locked = true,
-                Stage::Endpoint => {
-                    let [law] = endpoint.actions.as_slice() else {
-                        return Ok(false);
-                    };
-                    cx.reserve(
-                        law.successors
-                            .len()
-                            .saturating_mul(std::mem::size_of::<(usize, Rational)>()),
-                    )?;
-                    let mut draws = Vec::with_capacity(law.successors.len());
-                    for (draw_key, probability) in &law.successors {
-                        cx.work(1)?;
-                        let Some(draw) = graph.nodes.get(draw_key) else {
-                            return Ok(false);
-                        };
-                        let [post] = draw.actions.as_slice() else {
-                            // two posts for one draw: a nondeterministic effect
-                            return Ok(false);
-                        };
-                        let [(post_key, _)] = post.successors.as_slice() else {
-                            return Ok(false);
-                        };
-                        let Some(post_root) = index.get(&post_key) else {
-                            return Ok(false);
-                        };
-                        draws.push((*post_root, probability.clone()));
-                    }
-                    actions.push(draws);
-                }
-                _ => return Ok(false),
+            if node.stage == Stage::Reset {
+                let next = index.len();
+                index.insert(key, next);
             }
         }
-        roots.push(super::fair_elapsed::Root {
-            target: node.held,
-            terminal: node.terminal,
-            locked,
-            actions,
-        });
-    }
-    super::fair_elapsed::premises_hold(&roots, |count, bytes| {
-        cx.reserve(bytes)?;
-        cx.work(u64::try_from(count).unwrap_or(u64::MAX))
+        cx.reserve(
+            index
+                .len()
+                .saturating_mul(std::mem::size_of::<super::fair_elapsed::Root>()),
+        )?;
+        let mut roots = Vec::with_capacity(index.len());
+        for node in graph.nodes.values() {
+            cx.work(1)?;
+            if node.stage != Stage::Reset {
+                continue;
+            }
+            let mut locked = false;
+            let mut actions = Vec::with_capacity(node.actions.len());
+            for action in &node.actions {
+                cx.work(1)?;
+                let [(next, _)] = action.successors.as_slice() else {
+                    return Ok(false);
+                };
+                let Some(endpoint) = graph.nodes.get(next) else {
+                    return Ok(false);
+                };
+                match endpoint.stage {
+                    Stage::Lock => locked = true,
+                    Stage::Endpoint => {
+                        let [law] = endpoint.actions.as_slice() else {
+                            return Ok(false);
+                        };
+                        cx.reserve(law.successors.len().saturating_mul(std::mem::size_of::<(
+                            usize,
+                            Rational,
+                        )>(
+                        )))?;
+                        let mut draws = Vec::with_capacity(law.successors.len());
+                        for (draw_key, probability) in &law.successors {
+                            cx.work(1)?;
+                            let Some(draw) = graph.nodes.get(draw_key) else {
+                                return Ok(false);
+                            };
+                            let [post] = draw.actions.as_slice() else {
+                                // two posts for one draw: a nondeterministic effect
+                                return Ok(false);
+                            };
+                            let [(post_key, _)] = post.successors.as_slice() else {
+                                return Ok(false);
+                            };
+                            let Some(post_root) = index.get(&post_key) else {
+                                return Ok(false);
+                            };
+                            draws.push((*post_root, cx.meter.copy(probability)?));
+                        }
+                        actions.push(draws);
+                    }
+                    _ => return Ok(false),
+                }
+            }
+            roots.push(super::fair_elapsed::Root {
+                target: node.held,
+                terminal: node.terminal,
+                locked,
+                actions,
+            });
+        }
+        let meter = cx.meter;
+        super::fair_elapsed::premises_hold(&roots, meter, |count, bytes| {
+            cx.reserve(bytes)?;
+            cx.work(u64::try_from(count).unwrap_or(u64::MAX))
+        })
     })
 }
 fn failed(state: &ProbabilityProductKey) -> Option<ProbabilityCertificateRejection> {
@@ -2477,20 +2591,25 @@ fn failed(state: &ProbabilityProductKey) -> Option<ProbabilityCertificateRejecti
     })
 }
 
-fn side_holds(minimum: bool, own: &Rational, alternative: &Rational) -> bool {
+fn side_holds(
+    minimum: bool,
+    own: &Rational,
+    alternative: &Rational,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<bool, ProbabilityDocumentError> {
     if minimum {
-        own <= alternative
+        meter.le(own, alternative)
     } else {
-        own >= alternative
+        meter.ge(own, alternative)
     }
 }
 
 fn expected(
     action: &Action,
     values: &BTreeMap<ProbabilityProductKey, &Rational>,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
-    let mut sum = whole(0);
+    let mut sum = cx.meter.integer(0)?;
     for (next, probability) in &action.successors {
         cx.work(1)?;
         let next = values
@@ -2523,7 +2642,7 @@ fn selected<'a>(
 fn components(
     graph: &Graph,
     keys: &[&ProbabilityProductKey],
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<Vec<Vec<usize>>, ProbabilityDocumentError> {
     let indices = keys
         .iter()
@@ -2636,7 +2755,7 @@ fn components(
 /// Exact Gaussian elimination for a stationary distribution's normalized system.
 fn linear(
     mut rows: Vec<Vec<Rational>>,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<Vec<Rational>, ProbabilityDocumentError> {
     let size = rows.len();
     for pivot in 0..size {
@@ -2645,7 +2764,7 @@ fn linear(
             .find(|row| !rows[*row][pivot].is_zero())
             .ok_or_else(|| ProbabilityDocumentError::MalformedMember("components"))?;
         rows.swap(pivot, swap);
-        let divisor = rows[pivot][pivot].clone();
+        let divisor = cx.meter.copy(&rows[pivot][pivot])?;
         for value in &mut rows[pivot][pivot..=size] {
             *value = cx.arithmetic(filament_exact::RationalArithmetic::Divide(value, &divisor))?;
         }
@@ -2662,7 +2781,7 @@ fn linear(
             if row[pivot].is_zero() {
                 continue;
             }
-            let multiplier = row[pivot].clone();
+            let multiplier = cx.meter.copy(&row[pivot])?;
             for (value, pivot_value) in row[pivot..=size].iter_mut().zip(&pivot_row[pivot..=size]) {
                 cx.work(1)?;
                 let term = cx.arithmetic(filament_exact::RationalArithmetic::Multiply(
@@ -2674,7 +2793,12 @@ fn linear(
             }
         }
     }
-    Ok(rows.into_iter().map(|row| row[size].clone()).collect())
+    rows.into_iter()
+        .map(|mut row| {
+            row.pop()
+                .ok_or(ProbabilityDocumentError::MalformedMember("components"))
+        })
+        .collect()
 }
 
 #[implements("FR-921-AC-26", "FR-924-AC-7")]
@@ -2683,7 +2807,7 @@ fn selected_ratios(
     members: &[&ProbabilityProductKey],
     policy: &[LongRunPolicyRow],
     rho: &Rational,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<(), ProbabilityDocumentError> {
     let positions = members
         .iter()
@@ -2697,7 +2821,7 @@ fn selected_ratios(
         cx.work(1)?;
         let action = selected(&graph.nodes[&row.state], row)?;
         for (next, probability) in &action.successors {
-            if probability <= &whole(0) {
+            if !positive(probability) {
                 return Err(ProbabilityDocumentError::MalformedMember("components"));
             }
             let next = *positions
@@ -2724,7 +2848,15 @@ fn selected_ratios(
             .enumerate()
             .map(|(local, state)| (*state, local))
             .collect::<BTreeMap<_, _>>();
-        let mut matrix = vec![vec![whole(0); size + 1]; size];
+        let mut matrix = Vec::new();
+        for _ in 0..size {
+            let mut row = Vec::new();
+            for _ in 0..=size {
+                row.push(cx.meter.integer(0)?);
+            }
+            matrix.push(row);
+        }
+        let one = cx.meter.integer(1)?;
         for (column, state) in group.iter().enumerate() {
             cx.work(1)?;
             for (target, probability) in &actions[*state].successors {
@@ -2740,19 +2872,21 @@ fn selected_ratios(
                 ))?;
             }
             matrix[column][column] = cx.arithmetic(
-                filament_exact::RationalArithmetic::Subtract(&matrix[column][column], &whole(1)),
+                filament_exact::RationalArithmetic::Subtract(&matrix[column][column], &one),
             )?;
         }
         let last = matrix
             .last_mut()
             .ok_or_else(|| ProbabilityDocumentError::MalformedMember("components"))?;
-        last.fill(whole(1));
+        for value in last.iter_mut() {
+            *value = cx.meter.copy(&one)?;
+        }
         let stationary = linear(matrix, cx)?;
-        let mut elapsed = whole(0);
-        let mut numerator = whole(0);
+        let mut elapsed = cx.meter.integer(0)?;
+        let mut numerator = cx.meter.integer(0)?;
         for (local, state) in group.iter().enumerate() {
             cx.work(1)?;
-            if stationary[local] <= whole(0) {
+            if !positive(&stationary[local]) {
                 return Err(ProbabilityDocumentError::MalformedMember("components"));
             }
             let time = cx.arithmetic(filament_exact::RationalArithmetic::Multiply(
@@ -2765,7 +2899,7 @@ fn selected_ratios(
                     cx.arithmetic(filament_exact::RationalArithmetic::Add(&numerator, &time))?;
             }
         }
-        if elapsed <= whole(0) {
+        if !positive(&elapsed) {
             return Err(ProbabilityDocumentError::MalformedMember("components"));
         }
         let ratio = cx.arithmetic(filament_exact::RationalArithmetic::Divide(
@@ -2782,7 +2916,7 @@ fn selected_ratios(
 fn realization(
     document: &ResetLongRunDocument,
     graph: &Graph,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<(), ProbabilityDocumentError> {
     let mut required = BTreeMap::new();
     let policies = std::iter::once((ResetLongRunScope::Quotient, document.policy.as_slice()))
@@ -2849,7 +2983,13 @@ fn realization(
         let interval = required
             .remove(&order)
             .ok_or_else(|| ProbabilityDocumentError::MalformedMember("anchor"))?;
-        if row.anchor <= whole(interval.lower) || row.anchor >= whole(interval.upper) {
+        if cx
+            .meter
+            .le(&row.anchor, &whole(interval.lower, cx.meter)?)?
+            || cx
+                .meter
+                .ge(&row.anchor, &whole(interval.upper, cx.meter)?)?
+        {
             return Err(ProbabilityDocumentError::MalformedMember("anchor"));
         }
     }
@@ -2869,7 +3009,7 @@ fn realization(
 fn validate_graph(
     document: &ResetLongRunDocument,
     graph: &Graph,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<Option<ProbabilityCertificateRejection>, ProbabilityDocumentError> {
     let certificate = &document.certificate;
     let minimum = certificate.optimization == LongRunOptimization::Minimum;
@@ -2925,7 +3065,7 @@ fn validate_graph(
     let mut committed = BTreeSet::new();
     for (members, component) in mecs.iter().zip(&certificate.components) {
         cx.work(1)?;
-        if component.gain != component.value || component.bias[0].value != whole(0) {
+        if component.gain != component.value || !component.bias[0].value.is_zero() {
             return Ok(failed(&component.bias[0].state));
         }
         let membership = members
@@ -2944,19 +3084,25 @@ fn validate_graph(
         let value = values
             .get(keys[members[0]])
             .ok_or_else(|| ProbabilityDocumentError::MalformedMember("values"))?;
-        if !side_holds(minimum, value, &component.value) {
+        if !side_holds(minimum, value, &component.value, cx.meter)? {
             return Ok(failed(keys[members[0]]));
         }
         let tau = graph
             .tau
             .as_ref()
-            .filter(|tau| **tau > whole(0))
+            .filter(|tau| positive(tau))
             .ok_or_else(|| ProbabilityDocumentError::MalformedMember("components"))?;
-        let delta = cx.arithmetic(filament_exact::RationalArithmetic::Divide(tau, &whole(3)))?;
+        let three = cx.meter.integer(3)?;
+        let delta = cx.arithmetic(filament_exact::RationalArithmetic::Divide(tau, &three))?;
+        let still = cx.meter.integer(0)?;
+        let endpoint_q = cx
+            .meter
+            .neg(&cx.meter.mul(&delta, &cx.meter.integer(2)?)?)?;
+        let draw_q = cx.meter.neg(&delta)?;
         let q = |stage: Stage| match stage {
-            Stage::Reset | Stage::Lock => whole(0),
-            Stage::Endpoint => delta.mul(&whole(2)).neg(),
-            Stage::Draw => delta.neg(),
+            Stage::Reset | Stage::Lock => &still,
+            Stage::Endpoint => &endpoint_q,
+            Stage::Draw => &draw_q,
         };
         for (index, row) in members.iter().zip(policy) {
             cx.work(1)?;
@@ -2977,8 +3123,9 @@ fn validate_graph(
             {
                 return Err(ProbabilityDocumentError::MalformedMember("policy"));
             }
+            let held = cx.meter.integer(i64::from(node.held))?;
             let centered = cx.arithmetic(filament_exact::RationalArithmetic::Subtract(
-                &whole(u64::from(node.held)),
+                &held,
                 &component.value,
             ))?;
             for action in &node.actions {
@@ -2996,12 +3143,12 @@ fn validate_graph(
                 ))?;
                 let next = expected(action, &bias, cx)?;
                 let sum = cx.arithmetic(filament_exact::RationalArithmetic::Add(&reward, &next))?;
-                if !side_holds(minimum, own, &sum)
+                if !side_holds(minimum, own, &sum, cx.meter)?
                     || action.choice == selected_action.choice && *own != sum
                 {
                     return Ok(failed(state));
                 }
-                let mut progress = action.elapsed.clone();
+                let mut progress = cx.meter.copy(&action.elapsed)?;
                 for (next, probability) in &action.successors {
                     let next_node = &graph.nodes[next];
                     if !matches!(
@@ -3014,16 +3161,16 @@ fn validate_graph(
                     }
                     let term = cx.arithmetic(filament_exact::RationalArithmetic::Multiply(
                         probability,
-                        &q(next_node.stage),
+                        q(next_node.stage),
                     ))?;
                     progress =
                         cx.arithmetic(filament_exact::RationalArithmetic::Add(&progress, &term))?;
                 }
                 progress = cx.arithmetic(filament_exact::RationalArithmetic::Subtract(
                     &progress,
-                    &q(node.stage),
+                    q(node.stage),
                 ))?;
-                if progress < delta {
+                if cx.meter.lt(&progress, &delta)? {
                     return Ok(failed(state));
                 }
             }
@@ -3065,14 +3212,14 @@ fn validate_graph(
         cx.work(1)?;
         let value = values[key];
         if let Some(terminal) = node.terminal {
-            if *value != whole(u64::from(terminal)) {
+            if *value != cx.meter.integer(i64::from(terminal))? {
                 return Ok(failed(key));
             }
             continue;
         }
         for action in &node.actions {
             let sum = expected(action, &values, cx)?;
-            if !side_holds(minimum, value, &sum) {
+            if !side_holds(minimum, value, &sum, cx.meter)? {
                 return Ok(failed(key));
             }
         }
@@ -3091,7 +3238,7 @@ fn validate_graph(
             .ok_or_else(|| ProbabilityDocumentError::MalformedMember("ranking"))?;
         if rank == 0
             || !action.successors.iter().any(|(next, probability)| {
-                probability > &whole(0)
+                positive(probability)
                     && (graph.nodes[next].terminal.is_some()
                         || committed.contains(next)
                         || ranks.get(next).is_some_and(|next_rank| *next_rank < rank))
@@ -3131,14 +3278,14 @@ pub(super) fn refused_finding(
 pub(super) fn worker_failure(
     failure: fsl_eval::simulation::model::ProbabilityAdmissionFailure,
     cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
 ) -> ProbabilityDocumentError {
-    if let fsl_eval::simulation::model::ProbabilityAdmissionFailure::NativeConstruction(stop) =
-        &failure
-    {
-        return ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(
-            *stop,
-        )));
-    }
+    let failure = match failure {
+        fsl_eval::simulation::model::ProbabilityAdmissionFailure::NativeConstruction(stop) => {
+            return expansion(stop);
+        }
+        other => other,
+    };
     cancel.poll();
     if let Some(cause) = cancel.tripped() {
         return ProbabilityDocumentError::Cancelled(cause);
@@ -3150,8 +3297,8 @@ pub(super) fn worker_failure(
         fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(failure) => {
             ProbabilityDocumentError::Subject(Box::new(failure))
         }
-        fsl_eval::simulation::model::ProbabilityAdmissionFailure::Evaluation(incomplete) => {
-            ProbabilityDocumentError::Accounting(Box::new(incomplete))
+        fsl_eval::simulation::model::ProbabilityAdmissionFailure::Evaluation(stop) => {
+            meter.stop_error(stop)
         }
     }
 }
@@ -3165,7 +3312,7 @@ fn checked_subject(
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
     bytes: &[u8],
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<SubjectCheck, ProbabilityDocumentError> {
     if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
@@ -3225,9 +3372,10 @@ fn checked_subject(
         },
     )?;
     let worker = system
-        .scoped_probability_worker(cx.scope.clone(), cx.cancel)
-        .map_err(|failure| worker_failure(failure, cx.cancel))?;
-    let timed = TimedSystem::for_subject(&worker, claim.subject()).map_err(|_| general_route())?;
+        .probability_worker(&mut cx.meter.ctx_mut())
+        .map_err(|failure| worker_failure(failure, cx.cancel, cx.meter))?;
+    let timed = TimedSystem::for_subject(&worker, claim.subject(), &cx.meter.ctx())
+        .map_err(|_| general_route())?;
     let graph = source_graph(
         &worker,
         &timed,
@@ -3243,7 +3391,7 @@ fn checked_subject(
     Ok(SubjectCheck::Checked(
         Box::new(document),
         Box::new(graph),
-        bound.clone(),
+        copy_bound(bound, cx.meter)?,
     ))
 }
 
@@ -3256,73 +3404,77 @@ pub(super) fn check(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let mut cx = Context::new(limits, cancel, work);
-    let (document, graph, bound) = match checked_subject(system, claims, item, bytes, &mut cx) {
-        Ok(SubjectCheck::Checked(document, graph, bound)) => (document, graph, bound),
-        Ok(SubjectCheck::Rejected(rejection)) => {
-            return Ok(ExactProbabilityCertificateCheck::Rejected(rejection))
-        }
-        Err(error) => return document_admission_error(error),
-    };
-    let values = document
-        .certificate
-        .values
-        .iter()
-        .map(|row| (&row.state, &row.value))
-        .collect::<BTreeMap<_, _>>();
-    let mut coverage = Vec::new();
-    let mut bindings = Vec::new();
-    let mut initial_value: Option<Rational> = None;
-    for root in &graph.roots {
-        cx.work(1)?;
-        let value = values
-            .get(&root.key)
-            .ok_or_else(|| ProbabilityDocumentError::MalformedMember("values"))?;
-        if !match &bound {
-            Bound::AtLeast(threshold) => *value >= threshold,
-            Bound::AtMost(threshold) => *value <= threshold,
-        } {
-            return Ok(ExactProbabilityCertificateCheck::Rejected(
-                ProbabilityCertificateRejection {
-                    rule: ProbabilityCertificateRule::ThresholdMissed,
-                    at: ProbabilityCertificateLocus::ProductState(root.key.clone()),
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    ProbabilityCheck::within(work, &own_bounds, |meter| {
+        let mut cx = Context::new(limits, cancel, meter);
+        let (document, graph, bound) = match checked_subject(system, claims, item, bytes, &mut cx) {
+            Ok(SubjectCheck::Checked(document, graph, bound)) => (document, graph, bound),
+            Ok(SubjectCheck::Rejected(rejection)) => {
+                return Ok(ExactProbabilityCertificateCheck::Rejected(rejection))
+            }
+            Err(error) => return document_admission_error(error),
+        };
+        let values = document
+            .certificate
+            .values
+            .iter()
+            .map(|row| (&row.state, &row.value))
+            .collect::<BTreeMap<_, _>>();
+        let mut coverage = Vec::new();
+        let mut bindings = Vec::new();
+        let mut initial_value: Option<Rational> = None;
+        for root in &graph.roots {
+            cx.work(1)?;
+            let value = values
+                .get(&root.key)
+                .ok_or_else(|| ProbabilityDocumentError::MalformedMember("values"))?;
+            let meets = match &bound {
+                Bound::AtLeast(threshold) => meter.ge(value, threshold)?,
+                Bound::AtMost(threshold) => meter.le(value, threshold)?,
+            };
+            if !meets {
+                return Ok(ExactProbabilityCertificateCheck::Rejected(
+                    ProbabilityCertificateRejection {
+                        rule: ProbabilityCertificateRule::ThresholdMissed,
+                        at: ProbabilityCertificateLocus::ProductState(root.key.clone()),
+                    },
+                ));
+            }
+            coverage.push((root.position, Some(meter.copy(value)?)));
+            bindings.push(root.binding.clone());
+            initial_value = Some(match initial_value {
+                Some(previous) => match bound {
+                    Bound::AtLeast(_) => meter.min(&previous, value)?,
+                    Bound::AtMost(_) => meter.max(&previous, value)?,
                 },
-            ));
+                None => meter.copy(value)?,
+            });
         }
-        coverage.push((root.position, Some((*value).clone())));
-        bindings.push(root.binding.clone());
-        initial_value = Some(match initial_value {
-            Some(previous) => match bound {
-                Bound::AtLeast(_) => previous.min((*value).clone()),
-                Bound::AtMost(_) => previous.max((*value).clone()),
+        poll(cancel)?;
+        Ok(ExactProbabilityCertificateCheck::Accepted(Box::new(
+            ExactProbabilityAcceptance {
+                initial_values: Some(CheckedInitialValues {
+                    instances: Some(vec![None; coverage.len()]),
+                    values: coverage,
+                    bindings,
+                }),
+                value: initial_value
+                    .ok_or_else(|| ProbabilityDocumentError::MalformedMember("values"))?,
+                side: match bound {
+                    Bound::AtLeast(_) => ProbabilityBoundSide::AtLeast,
+                    Bound::AtMost(_) => ProbabilityBoundSide::AtMost,
+                },
+                certificate: ExactProbabilityCertificate {
+                    values: document.certificate.values,
+                },
+                document: Some(bytes.into()),
+                bound: None,
+                policy: Vec::new(),
             },
-            None => (*value).clone(),
-        });
-    }
-    poll(cancel)?;
-    Ok(ExactProbabilityCertificateCheck::Accepted(
-        Box::new(ExactProbabilityAcceptance {
-            initial_values: Some(CheckedInitialValues {
-                instances: Some(vec![None; coverage.len()]),
-                values: coverage,
-                bindings,
-            }),
-            value: initial_value
-                .ok_or_else(|| ProbabilityDocumentError::MalformedMember("values"))?,
-            side: match bound {
-                Bound::AtLeast(_) => ProbabilityBoundSide::AtLeast,
-                Bound::AtMost(_) => ProbabilityBoundSide::AtMost,
-            },
-            certificate: ExactProbabilityCertificate {
-                values: document.certificate.values,
-            },
-            document: Some(bytes.into()),
-            bound: None,
-            policy: Vec::new(),
-        }),
-    ))
+        )))
+    })
 }
 
 /// Identify only the exact joint profile/form; old timed families keep their codec.
@@ -3341,7 +3493,7 @@ pub(in crate::probability_certificate) fn replay(
     witness: &ProbabilisticCounterexample,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     if !witness.paths.is_empty() || !witness.scheduler.is_empty() || witness.instance.is_some() {
         return Err(ProbabilityWitnessError::CertificateRejected(
@@ -3360,30 +3512,33 @@ pub(in crate::probability_certificate) fn replay(
         .source_probabilistic
         .ok_or(ProbabilityDocumentError::IdentityMismatch)?
         .claims();
-    let mut cx = Context::new(limits, cancel, work);
-    let (document, graph, bound) =
-        match checked_subject(system, claims, &witness.item, subsystem.as_bytes(), &mut cx)? {
-            SubjectCheck::Checked(document, graph, bound) => (document, graph, bound),
-            SubjectCheck::Rejected(rejection) => {
-                return Err(ProbabilityWitnessError::CertificateRejected(rejection))
-            }
-        };
-    super::refutation::replay_exact_initial_value(
-        system,
-        witness,
-        graph
-            .roots
-            .iter()
-            .map(|root| (&root.key, &root.binding, root.initial.as_ref())),
-        &document.certificate.values,
-        &bound,
-        &mut ScaleAdmission {
-            limits,
-            cancel,
-            meter: &mut cx.meter,
-            storage: &mut cx.storage,
-        },
-    )
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    ProbabilityCheck::within(work, &own_bounds, |meter| {
+        let mut cx = Context::new(limits, cancel, meter);
+        let (document, graph, bound) =
+            match checked_subject(system, claims, &witness.item, subsystem.as_bytes(), &mut cx)? {
+                SubjectCheck::Checked(document, graph, bound) => (document, graph, bound),
+                SubjectCheck::Rejected(rejection) => {
+                    return Err(ProbabilityWitnessError::CertificateRejected(rejection))
+                }
+            };
+        super::refutation::replay_exact_initial_value(
+            system,
+            witness,
+            graph
+                .roots
+                .iter()
+                .map(|root| (&root.key, &root.binding, root.initial.as_ref())),
+            &document.certificate.values,
+            &bound,
+            &mut ScaleAdmission {
+                limits,
+                cancel,
+                meter: cx.meter,
+                storage: &mut cx.storage,
+            },
+        )
+    })
 }
 
 enum KeyFrame {
@@ -3404,6 +3559,7 @@ enum KeyFrame {
 fn decode_key(
     text: &str,
     limits: ProbabilityDocumentLimits,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     let mut text = std::borrow::Cow::Borrowed(text);
     let mut pending = Vec::new();
@@ -3428,7 +3584,7 @@ fn decode_key(
                             interval,
                             side,
                         } => {
-                            admit_key_endpoint(held, key, identity, interval, side, limits)?;
+                            admit_key_endpoint(held, key, identity, interval, side, limits, meter)?;
                             admit_key_pending(transport.parts().as_slice(), true)?;
                             transport.into_key()
                         }
@@ -3497,10 +3653,10 @@ fn admit_key_endpoint(
     interval: WireInterval,
     side: String,
     limits: ProbabilityDocumentLimits,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
     let ProductAction::Identity(identity) =
-        ProductAction::parse(&canonical(&identity, limits.bytes)?)
-            .map_err(|_| ProbabilityDocumentError::MalformedMember("values"))?
+        parse_action(&canonical(&identity, limits.bytes)?, "values", meter)?
     else {
         return Err(ProbabilityDocumentError::MalformedMember("values"));
     };
@@ -3568,6 +3724,28 @@ mod tests {
     use ix_trace_rs::trace;
 
     mod key_decode;
+
+    /// A check over the limits and cancellation, kept for the rest of the test process
+    /// so the contexts built inline can borrow it.
+    fn check_for(
+        limits: &ProbabilityDocumentLimits,
+        cancel: &Cancel,
+    ) -> &'static ProbabilityCheck<'static> {
+        let bounds: &'static ProbabilityBounds =
+            Box::leak(Box::new(ProbabilityBounds::new(limits, cancel)));
+        Box::leak(Box::new(ProbabilityCheck::start(bounds)))
+    }
+
+    /// The record of a visit refused by a zero bound.
+    fn exhausted_visit_record() -> Box<fsl_foundation::stop_record::StopRecord> {
+        let mut limits = limits();
+        limits.state_edge_visits = 0;
+        let cancel = Cancel::new();
+        match check_for(&limits, &cancel).visit() {
+            Err(ProbabilityDocumentError::Stopped(record)) => record,
+            other => panic!("a zero bound refuses the first visit: {other:?}"),
+        }
+    }
 
     fn limits() -> ProbabilityDocumentLimits {
         super::super::tests::limits()
@@ -3848,7 +4026,7 @@ mod tests {
             validate_graph(
                 &document,
                 &graph,
-                &mut Context::new(limits(), &cancel, None),
+                &mut Context::new(limits(), &cancel, check_for(&limits(), &cancel)),
             )
             .unwrap(),
             None
@@ -3858,7 +4036,7 @@ mod tests {
             validate_graph(
                 &document,
                 &graph,
-                &mut Context::new(limits(), &cancel, None)
+                &mut Context::new(limits(), &cancel, check_for(&limits(), &cancel))
             )
             .unwrap(),
             failed(&state(0))
@@ -3878,7 +4056,7 @@ mod tests {
             validate_graph(
                 &document,
                 &graph,
-                &mut Context::new(limits(), &cancel, None)
+                &mut Context::new(limits(), &cancel, check_for(&limits(), &cancel))
             ),
             Err(ProbabilityDocumentError::MalformedMember("values"))
         ));
@@ -3906,7 +4084,7 @@ mod tests {
             validate_graph(
                 &document,
                 &graph,
-                &mut Context::new(limits(), &cancel, None)
+                &mut Context::new(limits(), &cancel, check_for(&limits(), &cancel))
             )
             .unwrap(),
             failed(&state(0))
@@ -3977,7 +4155,7 @@ mod tests {
             realization(
                 &document,
                 &graph,
-                &mut Context::new(limits(), &cancel, None)
+                &mut Context::new(limits(), &cancel, check_for(&limits(), &cancel))
             ),
             Err(ProbabilityDocumentError::MalformedMember("anchors"))
         ));
@@ -3992,7 +4170,7 @@ mod tests {
         realization(
             &document,
             &graph,
-            &mut Context::new(limits(), &cancel, None),
+            &mut Context::new(limits(), &cancel, check_for(&limits(), &cancel)),
         )
         .unwrap();
         if let ResetLongRunRealization::Epsilon(anchors) = &mut document.realization {
@@ -4002,7 +4180,7 @@ mod tests {
             realization(
                 &document,
                 &graph,
-                &mut Context::new(limits(), &cancel, None)
+                &mut Context::new(limits(), &cancel, check_for(&limits(), &cancel))
             ),
             Err(ProbabilityDocumentError::MalformedMember("anchor"))
         ));
@@ -4047,7 +4225,7 @@ mod tests {
         assert!(matches!(
             read_with_metadata(
                 &bytes,
-                &mut Context::new(limits(), &cancel, None),
+                &mut Context::new(limits(), &cancel, check_for(&limits(), &cancel)),
                 |_, _, _, _| { Err(ProbabilityDocumentError::ObjectiveMismatch) }
             ),
             Err(ProbabilityDocumentError::ObjectiveMismatch)
@@ -4056,197 +4234,31 @@ mod tests {
 
     #[trace("FR-921-AC-29")]
     #[test]
-    fn checker_scope_retains_prefix_and_is_owned_without_an_external_caller() {
+    fn checker_context_shares_the_item_visit_count_and_owns_a_fresh_one_alone() {
         let cancel = Cancel::new();
         let mut limits = limits();
-        limits.accounting.work_units = 10;
-        let scope = filament_exact::WorkScope::new(limits.accounting);
-        let mut prefix = scope.meter();
-        prefix
-            .charge(
-                filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                    .work(Integer::from(4_u64)),
-            )
-            .unwrap();
-        let mut cx = Context::new(limits, &cancel, Some(&scope));
-        cx.work(3).unwrap();
-        let mut worker_meter = cx.scope.meter();
-        worker_meter
-            .charge(
-                filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                    .work(Integer::from(3_u64)),
-            )
-            .unwrap();
-        assert_eq!(scope.consumed_work(), 10);
+        limits.state_edge_visits = 10;
+        let item_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let item = ProbabilityCheck::start(&item_bounds);
+        item.visit_edges(4).unwrap();
+        let mut cx = Context::new(limits, &cancel, &item);
+        cx.work(6).unwrap();
         assert!(matches!(
             cx.work(1),
-            Err(ProbabilityDocumentError::Accounting(_))
+            Err(ProbabilityDocumentError::Stopped(_))
         ));
-        assert_eq!(scope.consumed_work(), 10);
 
-        let mut private = Context::new(limits, &cancel, None);
+        let mut private = Context::new(limits, &cancel, check_for(&limits, &cancel));
         private.work(10).unwrap();
-        assert!(private
-            .scope
-            .meter()
-            .charge(filament_exact::Charge::new(
-                filament_exact::ChargePoint::GraphEdge
-            ))
-            .is_err());
+        assert!(matches!(
+            private.work(1),
+            Err(ProbabilityDocumentError::Stopped(_))
+        ));
     }
 
     #[trace("FR-921-AC-29")]
     #[test]
-    fn document_scope_intersects_all_scalar_ceilings_without_widening_the_caller() {
-        use filament_exact::{Charge, ChargePoint, LimitKind, ScalarLimits, WorkScope};
-        let caller = ScalarLimits {
-            integer_bits: 100,
-            decimal_digits: 100,
-            scale_expansion: 100,
-            text_input_bytes: 100,
-            text_scalars: 50,
-            normalized_scalars: 100,
-            unit_edges: 100,
-            value_occurrences: 100,
-            work_units: 100,
-            result_units: 100,
-            projection_bytes: 100,
-        };
-        let doc = ScalarLimits {
-            integer_bits: 60,
-            decimal_digits: 60,
-            scale_expansion: 60,
-            text_input_bytes: 60,
-            text_scalars: 60,
-            normalized_scalars: 60,
-            unit_edges: 60,
-            value_occurrences: 60,
-            work_units: 60,
-            result_units: 60,
-            projection_bytes: 60,
-        };
-        let cancel = Cancel::new();
-        let scope = WorkScope::new(caller);
-        scope
-            .meter()
-            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(40_u64)))
-            .unwrap();
-        let mut limits = limits();
-        limits.accounting = doc;
-        let mut cx = Context::new(limits, &cancel, Some(&scope));
-        assert_eq!(
-            *cx.meter.limits(),
-            ScalarLimits {
-                text_scalars: 50,
-                ..doc
-            }
-        );
-        for (kind, bound) in [
-            (LimitKind::IntegerBits, 60),
-            (LimitKind::DecimalDigits, 60),
-            (LimitKind::ScaleExpansion, 60),
-            (LimitKind::TextInputBytes, 60),
-            (LimitKind::TextScalars, 50),
-            (LimitKind::NormalizedScalars, 60),
-            (LimitKind::UnitEdges, 60),
-            (LimitKind::ValueOccurrences, 60),
-        ] {
-            let error = cx
-                .meter
-                .charge(Charge::new(ChargePoint::GraphEdge).size(kind, bound + 1))
-                .unwrap_err();
-            assert_eq!(error.limit_kind, kind);
-            assert_eq!(error.limit, bound);
-            assert_eq!(error.next_charge, Integer::from(bound + 1));
-            assert_eq!(
-                scope.consumed_work(),
-                40,
-                "denied requests commit no counter"
-            );
-        }
-        assert_eq!(
-            *scope.meter().limits(),
-            caller,
-            "the parent remains independently bounded"
-        );
-    }
-
-    #[trace("FR-921-AC-29")]
-    #[test]
-    fn document_scope_keeps_work_prefix_and_worker_scalar_ceilings() {
-        use filament_exact::{Charge, ChargePoint, LimitKind, WorkScope};
-        let cancel = Cancel::new();
-        let mut limits = limits();
-        limits.accounting.work_units = 100;
-        limits.accounting.result_units = 100;
-        let scope = WorkScope::new(limits.accounting);
-        scope
-            .meter()
-            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(40_u64)))
-            .unwrap();
-        limits.accounting.work_units = 60;
-        limits.accounting.result_units = 60;
-        let mut cx = Context::new(limits, &cancel, Some(&scope));
-        let mut worker = cx.scope.meter();
-        cx.work(10).unwrap();
-        worker
-            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(10_u64)))
-            .unwrap();
-        assert_eq!(scope.consumed_work(), 60);
-        let Err(ProbabilityDocumentError::Accounting(error)) = cx.work(1) else {
-            panic!("a document ceiling60 after caller prefix40 permits only20 further units");
-        };
-        assert_eq!(error.limit_kind, LimitKind::WorkUnits);
-        assert_eq!(error.limit, 60);
-        assert_eq!(error.consumed, 60);
-        assert_eq!(error.next_charge, Integer::one());
-        let error = worker
-            .charge(Charge::new(ChargePoint::GraphEdge))
-            .unwrap_err();
-        assert_eq!(error.limit_kind, LimitKind::WorkUnits);
-        assert_eq!(error.limit, 60);
-        worker
-            .charge(
-                Charge::new(ChargePoint::GraphEdge)
-                    .work(Integer::zero())
-                    .results(60),
-            )
-            .unwrap();
-        let error = worker
-            .charge(
-                Charge::new(ChargePoint::GraphEdge)
-                    .work(Integer::zero())
-                    .results(1),
-            )
-            .unwrap_err();
-        assert_eq!(error.limit_kind, LimitKind::ResultUnits);
-        assert_eq!(error.limit, 60);
-        assert_eq!(error.consumed, 60);
-        assert_eq!(error.next_charge, Integer::one());
-        assert_eq!(worker.consumed(LimitKind::ResultUnits), 60);
-        assert_eq!(cx.meter.limits().result_units, 60);
-        assert_eq!(scope.consumed_work(), 60);
-
-        let mut caller = limits.accounting;
-        caller.work_units = 100;
-        let spent = WorkScope::new(caller);
-        spent
-            .meter()
-            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(70_u64)))
-            .unwrap();
-        let mut exhausted = Context::new(limits, &cancel, Some(&spent));
-        let Err(ProbabilityDocumentError::Accounting(error)) = exhausted.work(0) else {
-            panic!("a document ceiling below the existing prefix cannot restart accounting");
-        };
-        assert_eq!(error.limit_kind, LimitKind::WorkUnits);
-        assert_eq!(error.limit, 60);
-        assert_eq!(error.consumed, 70);
-        assert_eq!(spent.consumed_work(), 70);
-    }
-
-    #[trace("FR-921-AC-29")]
-    #[test]
-    fn scoped_worker_failures_retain_native_admission_accounting_and_cancel_causes() {
+    fn scoped_worker_failures_retain_native_admission_stop_and_cancel_causes() {
         use fsl_eval::simulation::model::ProbabilityAdmissionFailure;
         use fsl_semantics::model::observation::AdmissionFailure;
 
@@ -4272,20 +4284,14 @@ mod tests {
         };
         assert_eq!(std::ptr::from_ref(actual.as_ref()), original);
 
-        let mut limits = limits();
-        limits.accounting.work_units = 0;
-        let incomplete = filament_exact::WorkScope::new(limits.accounting)
-            .meter()
-            .charge(filament_exact::Charge::new(
-                filament_exact::ChargePoint::GraphEdge,
-            ))
-            .unwrap_err();
+        let record = exhausted_visit_record();
         assert!(matches!(
             worker_failure(
-                ProbabilityAdmissionFailure::Evaluation(incomplete.clone()),
+                ProbabilityAdmissionFailure::Evaluation(record.clone()),
                 &cancel
             ),
-            ProbabilityDocumentError::Accounting(actual) if *actual == incomplete
+            ProbabilityDocumentError::Stopped(actual)
+                if actual.setting == record.setting && actual.bound == record.bound
         ));
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
@@ -4302,17 +4308,10 @@ mod tests {
 
     #[trace("FR-187-AC-8", "FR-921-AC-29")]
     #[test]
-    fn original_refused_guard_retains_its_accounting_or_family_stop() {
+    fn original_refused_guard_retains_its_stop_or_family_stop() {
         use fsl_eval::simulation::model::{ClauseOutcome, ModelFinding};
 
-        let mut limits = limits();
-        limits.accounting.work_units = 0;
-        let incomplete = filament_exact::WorkScope::new(limits.accounting)
-            .meter()
-            .charge(filament_exact::Charge::new(
-                filament_exact::ChargePoint::GraphEdge,
-            ))
-            .unwrap_err();
+        let record = exhausted_visit_record();
         let transition = ModelTransition::new(
             "\"operation\"".to_owned(),
             None,
@@ -4321,7 +4320,7 @@ mod tests {
         )
         .unwrap();
         for evaluation in [
-            ClauseOutcome::Incomplete(incomplete),
+            ClauseOutcome::Stopped(record),
             ClauseOutcome::FamilyRefused(filament_semantic_value::catalog::CatalogCode::new(
                 "resource_exhausted",
                 "insufficient-next-charge",
@@ -4463,7 +4462,7 @@ mod tests {
                 &current_draw,
                 &scheduled_x,
                 1,
-                &mut Context::new(limits(), &cancel, None)
+                &mut Context::new(limits(), &cancel, check_for(&limits(), &cancel))
             )
             .unwrap(),
             full_x
@@ -4475,11 +4474,15 @@ mod tests {
     fn checker_must_admit_component_work_before_using_candidate_ratios() {
         let (document, graph) = two_phase();
         let mut bounded = limits();
-        bounded.accounting.work_units = 0;
+        bounded.state_edge_visits = 0;
         let cancel = Cancel::new();
         assert!(matches!(
-            validate_graph(&document, &graph, &mut Context::new(bounded, &cancel, None)),
-            Err(ProbabilityDocumentError::Accounting(_))
+            validate_graph(
+                &document,
+                &graph,
+                &mut Context::new(bounded, &cancel, check_for(&bounded, &cancel))
+            ),
+            Err(ProbabilityDocumentError::Stopped(_))
         ));
     }
 }

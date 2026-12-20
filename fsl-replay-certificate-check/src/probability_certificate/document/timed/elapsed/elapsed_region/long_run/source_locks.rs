@@ -13,7 +13,7 @@ pub(super) fn derive(
     original: &CheckedProbabilisticClaim,
     scale: u64,
     caps: &[u64],
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<BTreeSet<ProbabilityProductKey>, Error> {
     let continuation = continuation::classify(graph, budget)?;
     let mut selected = Vec::new();

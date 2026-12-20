@@ -29,7 +29,7 @@ fn a_trace_and_a_formula_counterexample_read_back_to_themselves() {
     let model = &unit.graph.hybrid_models()[0];
     let plain = braking_trace(10, 0);
     let mut with_delta = braking_trace(10, 0);
-    with_delta.delta = Some(Rational::new(1_i64.into(), 100_i64.into()).unwrap());
+    with_delta.delta = Some(q(1, 100));
     with_delta.loop_to = Some(0);
     let mut finite = braking_trace(10, 0);
     finite.end = Some(before(n(12), &[n(0), n(2), n(12)]));
@@ -251,9 +251,7 @@ fn an_undefined_evaluation_counterexample_reads_back_and_refuses_each_mutation()
     };
     let locus = hybrid_locus_wire(&unit, &wire, index, &at.locus).expect("a term node");
     // The wire carries the instant as an interval: a read value holds it.
-    at.time_interval = Some(ExactInterval::point(
-        Rational::new(15_i64.into(), 2_i64.into()).unwrap(),
-    ));
+    at.time_interval = Some(ExactInterval::point(q(15, 2)));
     let package = UndefinedPackage::Source {
         graph: &unit.graph,
         claim: index,

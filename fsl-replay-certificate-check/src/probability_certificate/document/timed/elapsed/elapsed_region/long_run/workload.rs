@@ -6,7 +6,7 @@ use super::*;
 #[implements("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
 fn arithmetic(
     operation: filament_exact::RationalArithmetic<'_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Rational, Error> {
     let value = crate::probability_certificate::document::arithmetic(
         operation,
@@ -18,7 +18,7 @@ fn arithmetic(
 }
 
 #[implements("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
-fn buffer<T>(len: usize, budget: &mut Budget<'_>) -> Result<Vec<T>, Error> {
+fn buffer<T>(len: usize, budget: &mut Budget<'_, '_>) -> Result<Vec<T>, Error> {
     budget.work(len)?;
     let bytes = len
         .checked_mul(std::mem::size_of::<T>())
@@ -26,7 +26,9 @@ fn buffer<T>(len: usize, budget: &mut Budget<'_>) -> Result<Vec<T>, Error> {
     budget.retain(bytes)?;
     let mut result = Vec::new();
     result.try_reserve_exact(len).map_err(|_| {
-        Error::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: bytes })
+        Error::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+            requested: bytes,
+        })
     })?;
     Ok(result)
 }
@@ -38,7 +40,7 @@ pub(super) fn note_choices(
     current: &SourceNode,
     claim: &CheckedProbabilisticClaim,
     source: &SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<(), Error> {
     if !matches!(claim.scheduler(), ProbScheduler::Workload(_)) || graph.residual_choice {
         return Ok(());
@@ -91,7 +93,7 @@ fn same_data_effect(
     left: &GuardedStep,
     right: &GuardedStep,
     timed: &TimedSystem<'_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<bool, Error> {
     Ok(
         discrete_key(timed, left.post(), budget)? == discrete_key(timed, right.post(), budget)?
@@ -118,7 +120,7 @@ fn same_effect(
     right: &GuardedStep,
     timed: &TimedSystem<'_, '_>,
     scale: u64,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<bool, Error> {
     if !same_data_effect(left, right, timed, budget)? {
         return Ok(false);
@@ -202,7 +204,7 @@ pub(super) fn qualify_post_effects(
     actual: Option<&TimedState>,
     choices: &[PhysicalChoice],
     source: &SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<(), Error> {
     for choice in choices {
         for draw in &choice.draws {
@@ -251,7 +253,7 @@ pub(super) fn qualify_post_effects_in_cell<
     pre_live: &[bool],
     choice: &PhysicalChoice<Post, ScheduleMetadata, Identity, Probability, Pending>,
     source: &SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<law_cell::LawCell>, Error> {
     let mut cells = budget.vector(1)?;
     cells.push(cell);
@@ -289,7 +291,7 @@ fn same_effect_in_cells(
     left: &GuardedStep,
     right: &GuardedStep,
     source: &SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<law_cell::LawCell>, Error> {
     if cells.is_empty() || !same_data_effect(left, right, source.timed, budget)? {
         return Ok(Vec::new());
@@ -350,7 +352,7 @@ pub(super) fn selection_probabilities<
     choices: &[PhysicalChoice<Post, ScheduleMetadata, Identity, Probability, Pending>],
     workload_name: &str,
     source: &SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<Rational>, Error> {
     let SourceContext { timed, .. } = *source;
     let workload = timed
@@ -400,7 +402,7 @@ pub(super) fn selection_probabilities<
         }
     }
     let mut shares = buffer(choices.len(), budget)?;
-    let mut total = Rational::from_integer(Integer::from(0_u64));
+    let mut total = budget.meter.integer(0)?;
     for choice in choices {
         budget.work(1)?;
         let schedule: &Schedule = choice.schedule.borrow();
@@ -434,8 +436,7 @@ pub(super) fn selection_probabilities<
                     candidate.declaring(),
                     candidate.name(),
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    &mut admission,
-                    budget.cancel,
+                    &admission.meter().ctx(),
                 )
                 .map_err(|error| admission.refusal(error))?;
             if text == Some(operation) {
@@ -450,9 +451,9 @@ pub(super) fn selection_probabilities<
         let share = arithmetic(
             filament_exact::RationalArithmetic::Divide(
                 weight,
-                &Rational::from_integer(Integer::from(
+                &budget.meter.from_integer(&Integer::from(
                     u64::try_from(count).map_err(|_| Error::KeySizeOverflow)?,
-                )),
+                ))?,
             ),
             budget,
         )?;
@@ -474,10 +475,10 @@ pub(super) fn selection_probabilities<
                 .ok_or_else(unavailable)?;
             *share = arithmetic(
                 filament_exact::RationalArithmetic::Divide(
-                    &Rational::from_integer(Integer::from(1_u64)),
-                    &Rational::from_integer(Integer::from(
+                    &budget.meter.integer(1)?,
+                    &budget.meter.from_integer(&Integer::from(
                         u64::try_from(count).map_err(|_| Error::KeySizeOverflow)?,
-                    )),
+                    ))?,
                 ),
                 budget,
             )?;
@@ -512,7 +513,7 @@ pub(super) fn dispatch(
     choices: Vec<PhysicalChoice>,
     workload_name: &str,
     source: &SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<(), Error> {
     let (fire, remaining) = match &current.control {
         GeneralLongRunControl::Fire { tie, .. } => (key, tie.as_slice()),
@@ -604,7 +605,7 @@ pub(super) fn dispatch(
         SourceAction {
             choice: ProductAction::Identity(representative),
             successors,
-            elapsed: Rational::from_integer(Integer::from(0_u64)),
+            elapsed: budget.meter.integer(0)?,
             taken: None,
             observed: false,
         },
@@ -614,7 +615,6 @@ pub(super) fn dispatch(
 
 #[cfg(test)]
 pub(in crate::probability_certificate) mod tests {
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use super::*;
     use ix_trace_rs::trace;
 
@@ -678,13 +678,14 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
-            limits.accounting = system.meter_limits();
-            let mut meter = limits.accounting_meter(&cancel);
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 0;
             let mut budget = Budget {
                 limits,
                 cancel: &cancel,
-                meter: &mut meter,
+                meter,
                 storage: &mut storage,
             };
             let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -908,13 +909,14 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -1090,13 +1092,14 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -1257,13 +1260,14 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let initial = budget.initial_states(&timed).unwrap().remove(0);
@@ -1450,13 +1454,14 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let initial = budget.initial_states(&timed).unwrap().remove(0);
@@ -1532,13 +1537,14 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let initial = budget.initial_states(&timed).unwrap().remove(0);
@@ -1655,16 +1661,17 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
         limits.states = 16384;
         limits.edges = 65536;
         limits.storage_bytes = 512_000_000;
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -1772,16 +1779,17 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
-            limits.accounting = system.meter_limits();
             limits.states = 16384;
             limits.edges = 65536;
             limits.storage_bytes = 512_000_000;
-            let mut meter = limits.accounting_meter(&cancel);
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 0;
             let mut budget = Budget {
                 limits,
                 cancel: &cancel,
-                meter: &mut meter,
+                meter,
                 storage: &mut storage,
             };
             let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();

@@ -5,7 +5,7 @@ use super::*;
 use crate::probability_certificate::document;
 use crate::probability_certificate::{
     CheckedInitialValues, ExactProbabilityAcceptance, ExactProbabilityCertificate,
-    ExactProbabilityCertificateCheck,
+    ExactProbabilityCertificateCheck, ProbabilityBounds, ProbabilityCheck,
 };
 use filament_checked::model::probabilistic::Bound;
 use fsl_eval::simulation::model::ModelSystem;
@@ -27,8 +27,8 @@ fn checked_subject(
     claims: &[CheckedProbabilisticClaim],
     item: &crate::ObligationIdentity,
     bytes: &[u8],
-    budget: &mut Budget<'_>,
-    scope: &filament_exact::WorkScope,
+    budget: &mut Budget<'_, '_>,
+    scope: &ProbabilityCheck<'_>,
 ) -> Result<
     Result<(crate::GeneralLongRunDocument, SourceGraph, Bound), ExactProbabilityCertificateCheck>,
     Error,
@@ -46,9 +46,11 @@ fn checked_subject(
     }
     let original = document::bind_claim(claims, item, budget.cancel)?;
     let worker = system
-        .scoped_probability_worker(scope.clone(), budget.cancel)
-        .map_err(|failure| reset_long_run::worker_failure(failure, budget.cancel))?;
-    if let Some(outcome) = crate::probability_certificate::instancing_outcome(&worker, original)? {
+        .probability_worker(&mut scope.ctx_mut())
+        .map_err(|failure| reset_long_run::worker_failure(failure, budget.cancel, scope))?;
+    if let Some(outcome) =
+        crate::probability_certificate::instancing_outcome(&worker, original, &mut scope.ctx_mut())?
+    {
         return Ok(Err(outcome));
     }
     let ProbForm::LongRunFraction {
@@ -59,7 +61,10 @@ fn checked_subject(
     else {
         return Err(Error::ObjectiveMismatch);
     };
-    let timed = TimedSystem::for_subject(&worker, original.subject()).map_err(|_| unavailable())?;
+    let timed = TimedSystem::for_subject(&worker, original.subject(), &budget.meter.ctx())
+        .map_err(|refusal| {
+            crate::probability_certificate::document::timed::timed_refusal(budget.meter, refusal)
+        })?;
     let grid = grid::reconstruct(&timed, original, budget)?;
     let minimum = matches!(bound, Bound::AtLeast(_));
     let expected_reading = if minimum {
@@ -135,7 +140,8 @@ fn checked_subject(
     if let Some(rejection) = rejection {
         return Ok(Err(ExactProbabilityCertificateCheck::Rejected(rejection)));
     }
-    Ok(Ok((offered, graph, bound.clone())))
+    let bound = crate::probability_certificate::copy_bound(bound, budget.meter)?;
+    Ok(Ok((offered, graph, bound)))
 }
 
 /// The post role keeps the same original active-history keys and source laws.
@@ -146,7 +152,7 @@ fn check_graph(
     original: &CheckedProbabilisticClaim,
     offered: &crate::GeneralLongRunDocument,
     minimum: bool,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Option<ProbabilityCertificateRejection>, Error> {
     continuation_domain(graph, timed, offered.scale, budget)?;
     check_graph_rows(graph, timed, original, offered, minimum, budget)
@@ -165,7 +171,7 @@ fn continuation_domain(
     graph: &SourceGraph,
     timed: &TimedSystem<'_, '_>,
     scale: u64,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<(), Error> {
     // An unknown continuation is not a physical lock or a payoff. Whole
     // support existence is independent of fairness and selected routing.
@@ -192,7 +198,7 @@ fn check_graph_rows(
     original: &CheckedProbabilisticClaim,
     offered: &crate::GeneralLongRunDocument,
     minimum: bool,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Option<ProbabilityCertificateRejection>, Error> {
     if let Some(rejection) = graph.check_routing(timed, original, offered, budget)? {
         return Ok(Some(rejection));
@@ -201,8 +207,9 @@ fn check_graph_rows(
     // The family fixes the entire positive full-support cover recipe. Its
     // independently derived c_delta precedes every geometric error choice;
     // optimal cores may omit original fairness and observations.
-    let half =
-        Rational::new(Integer::from(1_u64), Integer::from(2_u64)).map_err(|_| unavailable())?;
+    let half = budget
+        .meter
+        .ratio(&Integer::from(1_u64), &Integer::from(2_u64))?;
     for (component, core) in components.iter().zip(&offered.certificate.components) {
         if realization::controller(
             graph,
@@ -224,8 +231,6 @@ fn check_graph_rows(
     Ok(None)
 }
 
-
-
 #[implements("FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
 pub(in crate::probability_certificate) fn check(
     system: &ModelSystem<'_>,
@@ -234,113 +239,111 @@ pub(in crate::probability_certificate) fn check(
     bytes: &[u8],
     limits: document::ProbabilityDocumentLimits,
     cancel: &crate::Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<ExactProbabilityCertificateCheck, Error> {
-    let scope = work.map_or_else(
-        || filament_exact::WorkScope::new(limits.accounting),
-        |scope| scope.narrow(limits.accounting),
-    );
-    let mut meter = scope.meter().with_cancel(cancel.clone());
-    let mut storage = 0;
-    let mut budget = Budget {
-        limits,
-        cancel,
-        meter: &mut meter,
-        storage: &mut storage,
-    };
-    let (offered, graph, bound) =
-        match checked_subject(system, claims, item, bytes, &mut budget, &scope) {
-            Ok(Ok(checked)) => checked,
-            Ok(Err(outcome)) => return Ok(outcome),
-            Err(error) => return document::document_admission_error(error),
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    ProbabilityCheck::within(work, &own_bounds, |scope| {
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel,
+            meter: scope,
+            storage: &mut storage,
         };
-    if matches!(
-        offered.conditional,
-        Some(crate::ProbabilityConditional::Vacuous)
-    ) {
-        return Ok(ExactProbabilityCertificateCheck::AcceptedVacuous(
-            crate::probability_certificate::ProbabilityValueFreeAcceptance {
-                document: bytes.into(),
+        let (offered, graph, bound) =
+            match checked_subject(system, claims, item, bytes, &mut budget, scope) {
+                Ok(Ok(checked)) => checked,
+                Ok(Err(outcome)) => return Ok(outcome),
+                Err(error) => return document::document_admission_error(error),
+            };
+        if matches!(
+            offered.conditional,
+            Some(crate::ProbabilityConditional::Vacuous)
+        ) {
+            return Ok(ExactProbabilityCertificateCheck::AcceptedVacuous(
+                crate::probability_certificate::ProbabilityValueFreeAcceptance {
+                    document: bytes.into(),
+                    side: match bound {
+                        Bound::AtLeast(_) => crate::ProbabilityBoundSide::AtLeast,
+                        Bound::AtMost(_) => crate::ProbabilityBoundSide::AtMost,
+                    },
+                },
+            ));
+        }
+        let values = offered
+            .certificate
+            .values
+            .iter()
+            .map(|row| (&row.state, &row.value))
+            .collect::<BTreeMap<_, _>>();
+        let mut coverage = Vec::new();
+        let mut bindings = Vec::new();
+        let mut instances = Vec::new();
+        let mut value: Option<Rational> = None;
+        for (position, key, binding) in &graph.roots {
+            budget.work(1)?;
+            let instance = graph
+                .nodes
+                .get(key)
+                .ok_or_else(unavailable)?
+                .activation
+                .as_ref()
+                .map(|(instance, _)| instance.clone());
+            let Some(own) = values.get(key).copied() else {
+                if offered.conditional.is_none() {
+                    return Err(Error::MalformedMember("values"));
+                }
+                budget.retain(key.as_bytes().len().saturating_add(256))?;
+                coverage.push((*position, None));
+                bindings.push(binding.clone());
+                instances.push(instance);
+                continue;
+            };
+            if !match &bound {
+                Bound::AtLeast(threshold) => scope.ge(own, threshold)?,
+                Bound::AtMost(threshold) => scope.le(own, threshold)?,
+            } {
+                return Ok(ExactProbabilityCertificateCheck::Rejected(
+                    ProbabilityCertificateRejection {
+                        rule: ProbabilityCertificateRule::ThresholdMissed,
+                        at: ProbabilityCertificateLocus::ProductState(key.clone()),
+                    },
+                ));
+            }
+            budget.retain(key.as_bytes().len().saturating_add(256))?;
+            coverage.push((*position, Some(scope.copy(own)?)));
+            bindings.push(binding.clone());
+            instances.push(instance);
+            value = Some(match value {
+                Some(old) => match &bound {
+                    Bound::AtLeast(_) => scope.min(&old, own)?,
+                    Bound::AtMost(_) => scope.max(&old, own)?,
+                },
+                None => scope.copy(own)?,
+            });
+        }
+        document::poll(cancel)?;
+        Ok(ExactProbabilityCertificateCheck::Accepted(Box::new(
+            ExactProbabilityAcceptance {
+                initial_values: Some(CheckedInitialValues {
+                    instances: Some(instances),
+                    values: coverage,
+                    bindings,
+                }),
+                value: value.ok_or(Error::MalformedMember("values"))?,
                 side: match bound {
                     Bound::AtLeast(_) => crate::ProbabilityBoundSide::AtLeast,
                     Bound::AtMost(_) => crate::ProbabilityBoundSide::AtMost,
                 },
-            },
-        ));
-    }
-    let values = offered
-        .certificate
-        .values
-        .iter()
-        .map(|row| (&row.state, &row.value))
-        .collect::<BTreeMap<_, _>>();
-    let mut coverage = Vec::new();
-    let mut bindings = Vec::new();
-    let mut instances = Vec::new();
-    let mut value: Option<Rational> = None;
-    for (position, key, binding) in &graph.roots {
-        budget.work(1)?;
-        let instance = graph
-            .nodes
-            .get(key)
-            .ok_or_else(unavailable)?
-            .activation
-            .as_ref()
-            .map(|(instance, _)| instance.clone());
-        let Some(own) = values.get(key).copied() else {
-            if offered.conditional.is_none() {
-                return Err(Error::MalformedMember("values"));
-            }
-            budget.retain(key.as_bytes().len().saturating_add(256))?;
-            coverage.push((*position, None));
-            bindings.push(binding.clone());
-            instances.push(instance);
-            continue;
-        };
-        if !match &bound {
-            Bound::AtLeast(threshold) => own >= threshold,
-            Bound::AtMost(threshold) => own <= threshold,
-        } {
-            return Ok(ExactProbabilityCertificateCheck::Rejected(
-                ProbabilityCertificateRejection {
-                    rule: ProbabilityCertificateRule::ThresholdMissed,
-                    at: ProbabilityCertificateLocus::ProductState(key.clone()),
+                certificate: ExactProbabilityCertificate {
+                    values: offered.certificate.values,
                 },
-            ));
-        }
-        budget.retain(key.as_bytes().len().saturating_add(256))?;
-        coverage.push((*position, Some(own.clone())));
-        bindings.push(binding.clone());
-        instances.push(instance);
-        value = Some(match value {
-            Some(old) => match &bound {
-                Bound::AtLeast(_) => old.min(own.clone()),
-                Bound::AtMost(_) => old.max(own.clone()),
+                document: Some(bytes.into()),
+                bound: None,
+                policy: Vec::new(),
             },
-            None => own.clone(),
-        });
-    }
-    document::poll(cancel)?;
-    Ok(ExactProbabilityCertificateCheck::Accepted(
-        Box::new(ExactProbabilityAcceptance {
-            initial_values: Some(CheckedInitialValues {
-                instances: Some(instances),
-                values: coverage,
-                bindings,
-            }),
-            value: value.ok_or(Error::MalformedMember("values"))?,
-            side: match bound {
-                Bound::AtLeast(_) => crate::ProbabilityBoundSide::AtLeast,
-                Bound::AtMost(_) => crate::ProbabilityBoundSide::AtMost,
-            },
-            certificate: ExactProbabilityCertificate {
-                values: offered.certificate.values,
-            },
-            document: Some(bytes.into()),
-            bound: None,
-            policy: Vec::new(),
-        }),
-    ))
+        )))
+    })
 }
 
 /// Rebuild the same original source before minting a strict counterexample.
@@ -350,7 +353,7 @@ pub(in crate::probability_certificate) fn replay(
     witness: &crate::ProbabilisticCounterexample,
     limits: document::ProbabilityDocumentLimits,
     cancel: &crate::Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<crate::ProbabilityWitnessReplay, crate::ProbabilityWitnessError> {
     if !witness.paths.is_empty() || !witness.scheduler.is_empty() {
         return Err(crate::ProbabilityWitnessError::CertificateRejected(
@@ -366,69 +369,66 @@ pub(in crate::probability_certificate) fn replay(
         .source_probabilistic
         .ok_or(Error::IdentityMismatch)?
         .claims();
-    let scope = work.map_or_else(
-        || filament_exact::WorkScope::new(limits.accounting),
-        |scope| scope.narrow(limits.accounting),
-    );
-    let mut meter = scope.meter().with_cancel(cancel.clone());
-    let mut storage = 0;
-    let mut budget = Budget {
-        limits,
-        cancel,
-        meter: &mut meter,
-        storage: &mut storage,
-    };
-    let (offered, graph, bound) = match checked_subject(
-        system,
-        claims,
-        &witness.item,
-        subsystem.as_bytes(),
-        &mut budget,
-        &scope,
-    )? {
-        Ok(checked) => checked,
-        Err(ExactProbabilityCertificateCheck::Rejected(rejection)) => {
-            return Err(crate::ProbabilityWitnessError::CertificateRejected(
-                rejection,
-            ));
-        }
-        Err(_) => return Err(crate::ProbabilityWitnessError::Refused),
-    };
-    document::refutation::replay_exact_initial_value(
-        system,
-        witness,
-        graph
-            .roots
-            .iter()
-            .filter(|(_, key, _)| {
-                graph
-                    .nodes
-                    .get(key)
-                    .and_then(|node| node.activation.as_ref())
-                    .map(|(instance, _)| instance)
-                    == witness.instance.as_ref()
-            })
-            .map(|(_, key, binding)| {
-                (
-                    key,
-                    binding,
-                    graph.nodes.get(key).map(|node| &node.frame.state),
-                )
-            }),
-        &offered.certificate.values,
-        &bound,
-        &mut document::reset_long_run::ScaleAdmission {
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    ProbabilityCheck::within(work, &own_bounds, |scope| {
+        let mut storage = 0;
+        let mut budget = Budget {
             limits,
             cancel,
-            meter: budget.meter,
-            storage: budget.storage,
-        },
-    )
+            meter: scope,
+            storage: &mut storage,
+        };
+        let (offered, graph, bound) = match checked_subject(
+            system,
+            claims,
+            &witness.item,
+            subsystem.as_bytes(),
+            &mut budget,
+            scope,
+        )? {
+            Ok(checked) => checked,
+            Err(ExactProbabilityCertificateCheck::Rejected(rejection)) => {
+                return Err(crate::ProbabilityWitnessError::CertificateRejected(
+                    rejection,
+                ));
+            }
+            Err(_) => return Err(crate::ProbabilityWitnessError::Refused),
+        };
+        document::refutation::replay_exact_initial_value(
+            system,
+            witness,
+            graph
+                .roots
+                .iter()
+                .filter(|(_, key, _)| {
+                    graph
+                        .nodes
+                        .get(key)
+                        .and_then(|node| node.activation.as_ref())
+                        .map(|(instance, _)| instance)
+                        == witness.instance.as_ref()
+                })
+                .map(|(_, key, binding)| {
+                    (
+                        key,
+                        binding,
+                        graph.nodes.get(key).map(|node| &node.frame.state),
+                    )
+                }),
+            &offered.certificate.values,
+            &bound,
+            &mut document::reset_long_run::ScaleAdmission {
+                limits,
+                cancel,
+                meter: budget.meter,
+                storage: budget.storage,
+            },
+        )
+    })
 }
 
 #[cfg(test)]
 mod tests {
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use super::*;
     use ix_trace_rs::trace;
 
@@ -461,13 +461,14 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         limits.states = 16384;
         limits.edges = 65536;
         limits.storage_bytes = 512_000_000;
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();

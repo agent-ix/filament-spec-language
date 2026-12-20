@@ -26,7 +26,7 @@ type ObservationReading = (
 pub(super) fn references(
     system: &ModelSystem<'_>,
     value_type: &ValueType,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<ObjectReference>, Error> {
     let ValueType::Reference(object) = value_type else {
         return Err(
@@ -35,7 +35,7 @@ pub(super) fn references(
     };
     budget.work(1)?;
     let instances = system
-        .claim_instances(value_type)
+        .claim_instances(value_type, budget.meter.bounds(), budget.meter.storage())
         .map_err(|error| match error {
             fsl_eval::simulation::model::NoClaimInstances::NotSimulated(error) => {
                 crate::probability_certificate::instance_graph_error(error)
@@ -61,7 +61,13 @@ pub(super) fn references(
         budget.work(1)?;
         references.push(
             system
-                .written_reference(object.clone(), instance)
+                .written_reference(
+                    object.clone(),
+                    instance,
+                    budget.meter.bounds(),
+                    budget.meter.storage(),
+                )
+                .map_err(|stop| budget.meter.stop_error(stop))?
                 .map_err(|_| {
                     crate::probability_certificate::ExactProbabilityGraphError::ExpansionRefused
                 })?,
@@ -82,7 +88,7 @@ pub(super) fn observation(
     over: Option<&ObjectReference>,
     current: Option<&(ObjectReference, ActivationPhase)>,
     scale: u64,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<(Option<(ObjectReference, ActivationPhase)>, bool), Error> {
     let (next, failed) = activation_at_state(&frame.state, timed, claim, over, current, budget)?;
     let reading = match failed {
@@ -126,7 +132,7 @@ fn activation_at_state(
     claim: &CheckedProbabilisticClaim,
     over: Option<&ObjectReference>,
     current: Option<&(ObjectReference, ActivationPhase)>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<ActivationReading, Error> {
     let ProbForm::LongRunFraction {
         weight: Some(Weighting::Delay),
@@ -146,10 +152,10 @@ fn activation_at_state(
                         Some(guard) => {
                             budget.work(1)?;
                             budget.retain(std::mem::size_of::<Value>())?;
-                            let reading = timed.system().state_predicates_bound_with_cancel(
+                            let reading = timed.system().state_predicates_bound(
                                 state,
                                 &[(guard, over, vec![Value::Reference(instance.clone())])],
-                                budget.cancel,
+                                &mut budget.meter.ctx_mut(),
                             );
                             // Prefer the original typed cancellation outcome
                             // when the native evaluation stopped for this cancel.
@@ -193,7 +199,7 @@ fn target_at_point(
     claim: &CheckedProbabilisticClaim,
     over: Option<&ObjectReference>,
     current: Option<&(ObjectReference, ActivationPhase)>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<PredicateReading, Error> {
     let ProbForm::LongRunFraction {
         predicate,
@@ -208,15 +214,19 @@ fn target_at_point(
         .unwrap_or_default();
     budget.work(1)?;
     budget.retain(arguments.len().saturating_mul(std::mem::size_of::<Value>()))?;
-    let reading = timed.claim_readings_bound_with_cancel(
+    let reading = timed.claim_readings_bound(
         point,
         &[(predicate, over, arguments)],
-        budget.cancel,
+        &mut budget.meter.ctx_mut(),
     );
     budget.work(0)?;
     let mut reading = reading
         .map_err(|stop| Error::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop))))?;
-    Ok(reading.pop().ok_or_else(unavailable)?.at(point.clocks()))
+    reading
+        .pop()
+        .ok_or_else(unavailable)?
+        .at(point.clocks(), &budget.meter.ctx())
+        .map_err(|stop| budget.meter.stop_error(stop))
 }
 
 /// Evaluate only a genuine actual observation. Failure retains its original
@@ -229,7 +239,7 @@ pub(super) fn observation_at_point(
     claim: &CheckedProbabilisticClaim,
     over: Option<&ObjectReference>,
     current: Option<&(ObjectReference, ActivationPhase)>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<ObservationReading, Error> {
     let (next, failed) =
         activation_at_state(point.discrete(), timed, claim, over, current, budget)?;
@@ -256,7 +266,6 @@ pub(super) fn observation_at_point(
 mod tests {
     use super::*;
     use filament_exact::{Integer, Rational};
-    use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use ix_trace_rs::trace;
 
     fn fraction(n: u64, d: u64) -> Rational {
@@ -293,13 +302,14 @@ mod tests {
         let timed = TimedSystem::for_subject(&system, later.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let initial = budget.initial_states(&timed).unwrap().remove(0);
@@ -439,13 +449,14 @@ mod tests {
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let initial = budget.initial_states(&timed).unwrap().remove(0);

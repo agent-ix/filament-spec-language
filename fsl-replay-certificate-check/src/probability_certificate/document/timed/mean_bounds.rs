@@ -4,13 +4,13 @@
 use super::*;
 use ix_trace_rs::implements;
 
-pub(super) struct Context<'a> {
+pub(super) struct Context<'a, 'c> {
     pub(super) route: TimedProbabilityRoute,
     pub(super) scale: u64,
     pub(super) relation: super::super::super::ValueRelation,
     pub(super) limits: ProbabilityDocumentLimits,
     pub(super) cancel: &'a Cancel,
-    pub(super) meter: &'a mut filament_exact::Meter,
+    pub(super) meter: &'a ProbabilityCheck<'c>,
     pub(super) storage: &'a mut u64,
 }
 
@@ -21,7 +21,7 @@ pub(super) fn check(
     bytes: &[u8],
     document: ProbabilityCertificateDocument,
     timed: &TimedSystem<'_, '_>,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let Context {
         route,
@@ -53,14 +53,14 @@ pub(super) fn check(
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    if relation.misplaced(&bound) {
+    if relation.misplaced(bound) {
         return Ok(super::super::super::misplaced_kind());
     }
     let mut values = BTreeMap::new();
     for row in &document.values {
         charge_work(meter, cancel, 1)?;
         check_scalar(&row.value, limits)?;
-        if row.value < zero() {
+        if is_negative(&row.value) {
             return Err(ProbabilityDocumentError::Malformed);
         }
         reserve_storage(
@@ -68,7 +68,7 @@ pub(super) fn check(
             row.state.as_bytes().len() + std::mem::size_of::<(ProbabilityProductKey, Rational)>(),
             limits,
         )?;
-        values.insert(row.state.clone(), row.value.clone());
+        values.insert(row.state.clone(), meter.copy(&row.value)?);
     }
     let mut named = BTreeSet::new();
     for key in values.keys() {
@@ -82,7 +82,7 @@ pub(super) fn check(
         )?;
         named.insert(key.clone());
     }
-    let binding = claim_binding(system, claim)
+    let binding = claim_binding(system, claim, meter.bounds(), meter.storage())
         .map_err(|_| ProbabilityDocumentError::Unsupported)?
         .map(|binding| binding.reference);
     let MeanTimeGraph {
@@ -121,7 +121,7 @@ pub(super) fn check(
             .get(key)
             .ok_or(ProbabilityDocumentError::Malformed)?;
         let value = values.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
-        if state.terminal == Some(true) && *value > zero() {
+        if state.terminal == Some(true) && meter.gt(value, &meter.integer(0)?)? {
             return Ok(rejected(
                 ProbabilityCertificateRule::InequalityFails,
                 key.clone(),
@@ -136,14 +136,17 @@ pub(super) fn check(
             if goals.len() != choice.len() {
                 return Err(ProbabilityDocumentError::Malformed);
             }
-            let mut sum = zero();
+            let mut sum = meter.integer(0)?;
             for ((edge, cost), goal) in choice.iter().zip(edge_costs).zip(goals) {
                 charge_work(meter, cancel, 1)?;
                 check_scalar(cost, limits)?;
                 let next = if *goal {
-                    zero()
+                    meter.integer(0)?
                 } else {
-                    values.get(&edge.target).cloned().unwrap_or_else(zero)
+                    match values.get(&edge.target) {
+                        Some(value) => meter.copy(value)?,
+                        None => meter.integer(0)?,
+                    }
                 };
                 let step = arithmetic(
                     filament_exact::RationalArithmetic::Add(cost, &next),
@@ -162,7 +165,7 @@ pub(super) fn check(
                 )?;
                 check_scalar(&sum, limits)?;
             }
-            if value > &sum {
+            if meter.gt(value, &sum)? {
                 return Ok(rejected(
                     ProbabilityCertificateRule::InequalityFails,
                     key.clone(),
@@ -175,8 +178,8 @@ pub(super) fn check(
         .ok_or(ProbabilityDocumentError::Malformed)?;
     if relation.tests_threshold()
         && !match &bound {
-            Bound::AtLeast(threshold) => value >= threshold,
-            Bound::AtMost(threshold) => value <= threshold,
+            Bound::AtLeast(threshold) => meter.ge(value, threshold)?,
+            Bound::AtMost(threshold) => meter.le(value, threshold)?,
         }
     {
         return Ok(rejected(
@@ -185,10 +188,10 @@ pub(super) fn check(
         ));
     }
     poll(cancel)?;
-    Ok(ExactProbabilityCertificateCheck::Accepted(
-        Box::new(ExactProbabilityAcceptance {
+    Ok(ExactProbabilityCertificateCheck::Accepted(Box::new(
+        ExactProbabilityAcceptance {
             initial_values: None,
-            value: value.clone(),
+            value: meter.copy(value)?,
             side: ProbabilityBoundSide::AtLeast,
             certificate: ExactProbabilityCertificate {
                 values: document.values,
@@ -196,6 +199,6 @@ pub(super) fn check(
             document: Some(bytes.into()),
             bound: Some(super::super::SubsystemBoundKind::Lower.into()),
             policy: Vec::new(),
-        }),
-    ))
+        },
+    )))
 }
