@@ -1527,6 +1527,7 @@ version = "0.3.1"
 dependencies = [
  "filament-canonical",
  "filament-checked",
+ "filament-eval",
  "filament-exact",
  "filament-semantic-value",
  "filament-walk",
@@ -1585,6 +1586,7 @@ version = "0.3.1"
 dependencies = [
  "filament-canonical",
  "filament-checked",
+ "filament-eval",
  "filament-exact",
  "filament-semantic-value",
  "fsl-engine-kernel",
@@ -1972,6 +1974,7 @@ dependencies = [
  "base64 0.22.1",
  "filament-canonical",
  "filament-checked",
+ "filament-eval",
  "filament-exact",
  "filament-semantic-value",
  "filament-specification-qualification",
@@ -1985,6 +1988,7 @@ dependencies = [
  "fsl-package",
  "fsl-package-base",
  "fsl-replay",
+ "fsl-replay-spine",
  "fsl-route",
  "fsl-semantics",
  "ix-trace-rs",
