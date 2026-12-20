@@ -12,14 +12,14 @@ use filament_exact::{
     Bounds, ClockPlaceReference, NodeKey, ObjectReference, StorageBudget, Value, ValueType,
 };
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_foundation::diagnostic::EncodingRefusal;
+use fsl_semantics::model::clock_reference::encode_identity_text_with;
 use fsl_semantics::model::clock_reference::identity::{
     Decimal, PathEntry, PlaceIdentity, PopulationProjectionError,
 };
-use fsl_foundation::diagnostic::EncodingRefusal;
-use fsl_semantics::model::clock_reference::encode_identity_text_with;
 
-use super::domain::{clock_reference_as_object, clock_reference_paths, Domain};
 use super::domain::values::Values;
+use super::domain::{clock_reference_as_object, clock_reference_paths, Domain};
 use super::walk::Walk;
 use super::{ModelKeyError, ModelKeyExpansionError, ModelSystem};
 use crate::context::EvalContext;
@@ -135,9 +135,9 @@ impl ClockChoiceFunding<'_, '_> {
                 }
                 .map_err(|error| ClockChoiceFailure::Stopped(construction_stop(error)))
             }
-            Self::Diagnostic { construct, .. } => {
-                Ok(super::walk::prepare_native_values(system, construct, prepare)?)
-            }
+            Self::Diagnostic { construct, .. } => Ok(super::walk::prepare_native_values(
+                system, construct, prepare,
+            )?),
         }
     }
 
@@ -150,9 +150,9 @@ impl ClockChoiceFunding<'_, '_> {
     ) -> Result<Option<Value>, ClockChoiceFailure> {
         match self {
             Self::Ordinary { .. } => self.prepare(system, build),
-            Self::Diagnostic { construct, .. } => {
-                Ok(super::walk::construct_native_value(system, construct, build)?)
-            }
+            Self::Diagnostic { construct, .. } => Ok(super::walk::construct_native_value(
+                system, construct, build,
+            )?),
         }
     }
 }
@@ -545,16 +545,17 @@ impl ModelSystem<'_> {
         use fsl_semantics::model::clock_reference::identity::DeclarationScope;
         let (bounds, storage) = self.funding_bounds(funding)?;
         let mut poll = |_: u64| bounds.poll().map_err(super::walk::stopped);
-        let scope = PlaceIdentity::population_with(reference.text(), bounds, storage).map_err(
-            |error| match error {
-                PopulationProjectionError::Stopped(stop) => {
-                    ClockChoiceFailure::Stopped(super::walk::stopped(stop))
+        let scope =
+            PlaceIdentity::population_with(reference.text(), bounds, storage).map_err(|error| {
+                match error {
+                    PopulationProjectionError::Stopped(stop) => {
+                        ClockChoiceFailure::Stopped(super::walk::stopped(stop))
+                    }
+                    PopulationProjectionError::Identity(_) => {
+                        ClockChoiceFailure::Native(ClockDomainRefusal::InvalidAdmittedSeed)
+                    }
                 }
-                PopulationProjectionError::Identity(_) => {
-                    ClockChoiceFailure::Native(ClockDomainRefusal::InvalidAdmittedSeed)
-                }
-            },
-        )?;
+            })?;
         Ok(match scope {
             DeclarationScope::Model {
                 identity,

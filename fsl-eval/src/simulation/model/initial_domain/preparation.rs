@@ -225,11 +225,7 @@ impl Access for Funded<'_, '_, '_> {
         })
     }
     #[implements("FR-226-AC-13")]
-    fn field_lookup(
-        &self,
-        _: &ModelSystem<'_>,
-        _: &DeclarationKey,
-    ) -> Result<(), Self::Error> {
+    fn field_lookup(&self, _: &ModelSystem<'_>, _: &DeclarationKey) -> Result<(), Self::Error> {
         prepare_native_values(self.system, self.construct, &mut |values| {
             let result = values.poll();
             values.required(result)
@@ -238,7 +234,9 @@ impl Access for Funded<'_, '_, '_> {
     #[implements("FR-226-AC-13")]
     fn value_type(&self, field: &StateField) -> Result<ValueType, Self::Error> {
         prepare_native_values(self.system, self.construct, &mut |values| {
-            let copied = field.value_type.checked_copy(values.bounds(), values.budget());
+            let copied = field
+                .value_type
+                .checked_copy(values.bounds(), values.budget());
             let copied = values.bounded(copied);
             let copied = values.required(copied)?;
             if !field.optional {

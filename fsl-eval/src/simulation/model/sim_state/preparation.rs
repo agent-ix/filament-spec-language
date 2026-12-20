@@ -388,14 +388,15 @@ impl Choice for FundedChoice<'_, '_, '_> {
         let original = state.origin_writes.as_ref();
         let mut built = None;
         (self.construct)(&mut |_, _, admission| {
-            let writes = admission.construct_state_origin_writes(original, &mut |bounds, storage| {
-                let mut values = Values::over(bounds, storage);
-                let writes = construct_writes(original, population, object, field, &mut values);
-                match values.stopped.take() {
-                    Some(error) => Err(error),
-                    None => writes,
-                }
-            })?;
+            let writes =
+                admission.construct_state_origin_writes(original, &mut |bounds, storage| {
+                    let mut values = Values::over(bounds, storage);
+                    let writes = construct_writes(original, population, object, field, &mut values);
+                    match values.stopped.take() {
+                        Some(error) => Err(error),
+                        None => writes,
+                    }
+                })?;
             built = Some(writes);
             Ok(None)
         })?;

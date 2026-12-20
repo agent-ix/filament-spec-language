@@ -86,11 +86,17 @@ impl Funded<'_, '_> {
         let result = self.0.text(value);
         self.required(result)
     }
-    fn clock(&mut self, value: &ClockPlaceReference) -> Result<ClockPlaceReference, ModelKeyExpansionError> {
+    fn clock(
+        &mut self,
+        value: &ClockPlaceReference,
+    ) -> Result<ClockPlaceReference, ModelKeyExpansionError> {
         let result = self.0.clock_copy(value);
         self.required(result)
     }
-    fn clock_target(&mut self, value: &filament_exact::EffectiveId) -> Result<bool, ModelKeyExpansionError> {
+    fn clock_target(
+        &mut self,
+        value: &filament_exact::EffectiveId,
+    ) -> Result<bool, ModelKeyExpansionError> {
         let result = self.0.is_clock_type(value);
         self.required(result)
     }
@@ -104,7 +110,11 @@ impl Funded<'_, '_> {
 }
 
 #[implements("FR-226-AC-13")]
-fn push<T>(values: &mut Vec<T>, ready: T, access: &mut Funded<'_, '_>) -> Result<(), ModelKeyExpansionError> {
+fn push<T>(
+    values: &mut Vec<T>,
+    ready: T,
+    access: &mut Funded<'_, '_>,
+) -> Result<(), ModelKeyExpansionError> {
     access.room(values, 1)?;
     values.push(ready);
     Ok(())
@@ -431,7 +441,10 @@ pub(super) fn initial_object<'a>(
     population: &filament_checked::key::DeclarationKey,
     key: &str,
     access: &mut Funded<'_, '_>,
-) -> Result<Option<&'a std::sync::Arc<fsl_semantics::model::state::StateObject>>, ModelKeyExpansionError> {
+) -> Result<
+    Option<&'a std::sync::Arc<fsl_semantics::model::state::StateObject>>,
+    ModelKeyExpansionError,
+> {
     for state in states {
         access.poll()?;
         for (candidate, objects) in &state.state().populations {

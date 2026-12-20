@@ -538,7 +538,10 @@ impl GuardedStep {
                     .filter(|(to, _)| *to == place)
                     .find_map(|(_, from)| clocks.0.get(*from))
             };
-            let value = reset.map(|(_, value)| value).or_else(carried).unwrap_or(value);
+            let value = reset
+                .map(|(_, value)| value)
+                .or_else(carried)
+                .unwrap_or(value);
             values.push(value.checked_copy(bounds, storage)?);
         }
         Ok(ClockValuation(values))
@@ -851,7 +854,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 for constraint in part {
                     visit(policy)?;
                     let bound = copy_rational(constraint.bound(), policy)?;
-                    copied.push(PlaceConstraint::new(constraint.place(), constraint.op(), bound));
+                    copied.push(PlaceConstraint::new(
+                        constraint.place(),
+                        constraint.op(),
+                        bound,
+                    ));
                 }
                 parts.push(copied);
             }
