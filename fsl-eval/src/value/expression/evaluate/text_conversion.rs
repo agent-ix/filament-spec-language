@@ -56,7 +56,11 @@ pub(super) fn convert(
                 Ok((Value::Integer(value), None))
             } else {
                 Err(refused(Refusal::IntegerOutOfDomain {
-                    target: Box::new(domain.checked_copy(bounds, storage)?),
+                    target: filament_exact::StorageBox::admitted(
+                        domain.checked_copy(bounds, storage)?,
+                        bounds,
+                        storage,
+                    )?,
                 }))
             }
         }
@@ -70,7 +74,11 @@ pub(super) fn convert(
                 Ok((Value::Rational(value), None))
             } else {
                 Err(refused(Refusal::RationalOutOfDomain {
-                    target: Box::new(domain.checked_copy(bounds, storage)?),
+                    target: filament_exact::StorageBox::admitted(
+                        domain.checked_copy(bounds, storage)?,
+                        bounds,
+                        storage,
+                    )?,
                 }))
             }
         }
@@ -331,7 +339,7 @@ fn parse_rational(text: &str, ctx: &EvalContext<'_>) -> Result<Option<Rational>,
     let Some(decimal) = parse_decimal(text, ctx)? else {
         return Ok(None);
     };
-    decimal.to_rational(ctx.bounds(), ctx.builder()).map(Some)
+    decimal.representation().to_rational(ctx.bounds(), ctx.builder()).map(Some)
 }
 
 fn parse_quantity<'t>(
@@ -443,8 +451,7 @@ fn parse_float(text: &str, ctx: &EvalContext<'_>) -> Result<Option<ParsedFloat>,
             )?
         }
     } else {
-        Decimal::from_coefficient(coefficient, scale, bounds, storage)?
-            .to_rational(bounds, storage)?
+        filament_exact::DecimalRepresentation::new(coefficient, scale).to_rational(bounds, storage)?
     };
     Ok(Some(ParsedFloat::Finite(value, false)))
 }

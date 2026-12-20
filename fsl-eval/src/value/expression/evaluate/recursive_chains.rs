@@ -8,7 +8,10 @@
 //! [`chain_oracle::recursive`](super::super::chain_oracle::recursive) is in
 //! force on the calling thread.
 
-use super::{Machine, NodeKind, NodeSource, RuntimeValuePath, ValuePathStep};
+use super::{
+    allocation_stop, copy_path, Machine, NodeKind, NodeSource, RuntimeValuePath, Stop,
+    ValuePathStep,
+};
 
 impl<'a, N: NodeSource<'a>> Machine<'a, '_, '_, N> {
     pub(super) fn reads_witnessed_recursive(&self, operand: N) -> bool {
@@ -31,30 +34,44 @@ impl<'a, N: NodeSource<'a>> Machine<'a, '_, '_, N> {
         }
     }
 
-    pub(super) fn located_recursive(&self, node: N) -> Option<RuntimeValuePath> {
-        let trail = self.trail.as_ref()?;
+    pub(super) fn located_recursive(&self, node: N) -> Result<Option<RuntimeValuePath>, Stop> {
+        let Some(trail) = self.trail.as_ref() else {
+            return Ok(None);
+        };
+        let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
         match node.kind() {
-            NodeKind::Local(slot) => trail.element_paths.get(slot).cloned().or_else(|| {
-                let subject = trail.bindings.get(*slot)?.clone()?;
-                Some(RuntimeValuePath {
+            NodeKind::Local(slot) => {
+                if let Some(path) = trail.element_paths.get(slot) {
+                    return copy_path(path, bounds, storage).map(Some);
+                }
+                let Some(Some(subject)) = trail.bindings.get(*slot) else {
+                    return Ok(None);
+                };
+                Ok(Some(RuntimeValuePath {
                     observation: trail.observation.clone(),
-                    subject,
+                    subject: subject.clone(),
                     steps: Vec::new(),
-                })
-            }),
+                }))
+            }
             NodeKind::Attribute { .. } | NodeKind::Field { .. } => node
                 .location()
                 .and_then(|location| trail.selection_path(location))
-                .cloned(),
+                .map(|path| copy_path(path, bounds, storage))
+                .transpose(),
             NodeKind::Value(operand) => {
-                let mut path = self.located_recursive(node.at(*operand))?;
+                let Some(mut path) = self.located_recursive(node.at(*operand))? else {
+                    return Ok(None);
+                };
+                path.steps
+                    .try_reserve(1)
+                    .map_err(|_| allocation_stop::<ValuePathStep>(1))?;
                 path.steps.push(ValuePathStep::OptionValue);
-                Some(path)
+                Ok(Some(path))
             }
             NodeKind::Pre(operand) | NodeKind::Coerce(operand, _) => {
                 self.located_recursive(node.at(*operand))
             }
-            _ => None,
+            _ => Ok(None),
         }
     }
 }
@@ -214,10 +231,14 @@ mod tests {
                 },
                 steps: Vec::new(),
             }),
-        );
+            machine.ctx.bounds(),
+            machine.ctx.builder(),
+        )
+        .expect("the read path copy completes");
         machine.trail = Some(trail);
         let located = machine
             .located(root)
+            .expect("the read path copy completes")
             .expect("the attribute has a read path");
         assert_eq!(located.steps.len(), depth);
         assert!(located
@@ -227,6 +248,7 @@ mod tests {
         if compare {
             let recursive = machine
                 .located_recursive(root)
+                .expect("the read path copy completes")
                 .expect("the recursive oracle has the same read path");
             assert_eq!(located.observation, recursive.observation);
             assert_eq!(located.subject, recursive.subject);

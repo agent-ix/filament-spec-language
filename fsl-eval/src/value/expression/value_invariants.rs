@@ -113,27 +113,10 @@ impl From<CallFailure> for ValueInvariantEvaluationFailure {
     }
 }
 
-/// A copy of `path` whose map keys and references are copied under the
-/// context's bounds and storage.
+/// A copy of `path` whose map keys are copied under the context's bounds
+/// and storage.
 fn copy_path(path: &RuntimeValuePath, ctx: &EvalContext<'_>) -> Result<RuntimeValuePath, Stop> {
-    let mut steps = Vec::with_capacity(path.steps.len());
-    for step in &path.steps {
-        steps.push(match step {
-            ValuePathStep::Field(name) => ValuePathStep::Field(name.clone()),
-            ValuePathStep::OptionValue => ValuePathStep::OptionValue,
-            ValuePathStep::Member(name) => ValuePathStep::Member(name.clone()),
-            ValuePathStep::Index(index) => ValuePathStep::Index(*index),
-            ValuePathStep::MapKey(key) => {
-                ValuePathStep::MapKey(key.checked_copy(ctx.bounds(), ctx.builder())?)
-            }
-            ValuePathStep::Reference(reference) => ValuePathStep::Reference(reference.clone()),
-        });
-    }
-    Ok(RuntimeValuePath {
-        observation: path.observation.clone(),
-        subject: path.subject.clone(),
-        steps,
-    })
+    super::s6a::separation::copy_path(path, ctx.bounds(), ctx.builder())
 }
 
 /// One value to check, with the environment its invariants read.

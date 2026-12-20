@@ -450,6 +450,11 @@ pub enum BareSourceOperationEvaluationFailure {
 /// `Package` locus, an unsupported projection at its `Node` locus, a missing
 /// node or member at theirs.
 pub(super) fn refusal(package: &BarePackage<'_>, failure: BareSelectionFailure) -> CallFailure {
+    // A stopped read (cancellation, a value limit, storage) is the caller's
+    // stop, never a selection view or a fault.
+    if let Some(stop) = selection_stop(&failure) {
+        return package_stop(stop);
+    }
     match failure.into_view(package.package().name()) {
         Ok(view) => unsupported_projection(&view),
         Err(failure) => resolve::selection_failure(failure),
@@ -2289,9 +2294,10 @@ impl ProjectedReward {
         })?;
         let (slots, value_type) = (
             selected.slots,
-            selected.result_type.checked_copy(bounds, storage).map_err(
-                BareSelectionFailure::stopped("reward-result-type"),
-            )?,
+            selected
+                .result_type
+                .checked_copy(bounds, storage)
+                .map_err(fsl_package_read::SlotSelectionFailure::Stopped)?,
         );
         Ok(Self {
             projection,
@@ -3179,6 +3185,23 @@ pub(crate) fn evaluate_terminal_predicate(
     )
 }
 
+/// The caller's stop a selection failure carries when its read stopped, so
+/// the stop is reported as a stop and never as a fault.
+fn selection_stop(failure: &BareSelectionFailure) -> Option<Stop> {
+    match failure {
+        BareSelectionFailure::Slot(fsl_package_read::SlotSelectionFailure::Stopped(stop)) => {
+            Some(stop.clone())
+        }
+        BareSelectionFailure::NativeJoin(failure) => failure.stop().cloned(),
+        BareSelectionFailure::Slot(_)
+        | BareSelectionFailure::Identity(_)
+        | BareSelectionFailure::Equality(_)
+        | BareSelectionFailure::Unsupported(_)
+        | BareSelectionFailure::FunctionParameterType { .. }
+        | BareSelectionFailure::FunctionResultType { .. } => None,
+    }
+}
+
 /// FR-940: run an HP-1 body using only its admitted reader projection.
 #[implements("FR-940-AC-24")]
 pub(crate) fn evaluate_model_relation_tuple(
@@ -3223,9 +3246,15 @@ pub(crate) fn evaluate_model_relation_tuple(
         }
         Err(_) => return Err(fault()),
     };
-    let body = package
-        .project_model_relation(&form, ctx.bounds(), ctx.builder())
-        .map_err(|_| fault())?;
+    let body = match package.project_model_relation(&form, ctx.bounds(), ctx.builder()) {
+        Ok(body) => body,
+        Err(failure) => {
+            return match selection_stop(&failure) {
+                Some(stop) => super::RelationBindHalt::Stopped(stop).settle(),
+                None => Err(fault()),
+            };
+        }
+    };
     if body.executions() != relation.executions()
         || body.parameters() != relation.parameters()
         || tuple.pre.len() != relation.executions().len()
@@ -3244,9 +3273,15 @@ pub(crate) fn evaluate_model_relation_tuple(
         Err(halt) => return halt.settle(),
     };
     let current = tuple.post.first().copied().ok_or_else(fault)?;
-    let world = package
-        .world(ctx.bounds(), ctx.builder())
-        .map_err(|_| fault())?;
+    let world = match package.world(ctx.bounds(), ctx.builder()) {
+        Ok(world) => world,
+        Err(failure) => {
+            return match selection_stop(&failure) {
+                Some(stop) => super::RelationBindHalt::Stopped(stop).settle(),
+                None => Err(fault()),
+            };
+        }
+    };
     let observations = body
         .projection()
         .pre_read_locations()

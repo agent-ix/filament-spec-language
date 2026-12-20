@@ -236,16 +236,15 @@ pub fn exact_zero(value_type: &ValueType, ctx: &EvalContext<'_>) -> Result<Optio
 /// outside `N`'s domain is the `Undefined` outcome, never the family's
 /// membership refusal.
 ///
-/// The kernel keeps a decimal loss record only inside its result and exports
-/// no owned copy, so a rounded decimal sum has no record to report: it is a
-/// fault, not a silently dropped loss.
+/// A rounded decimal sum returns its loss record with the value, for the
+/// caller to record.
 #[must_use]
 pub fn sum_exact(
     value_type: &ValueType,
     total: Option<Value>,
     summand: Value,
     ctx: &EvalContext<'_>,
-) -> Option<Result<Value, ValueCollectionHalt>> {
+) -> Option<Result<(Value, Option<filament_exact::DecimalLoss>), ValueCollectionHalt>> {
     if !is_exact_sum(value_type) {
         return None;
     }
@@ -253,7 +252,7 @@ pub fn sum_exact(
     let out_of_domain = || ValueCollectionHalt::Stop(undefined(Undefined::SumOutOfDomain));
     let Some(total) = total else {
         return Some(match value_type.admits(&summand, bounds, storage) {
-            Ok(true) => Ok(summand),
+            Ok(true) => Ok((summand, None)),
             Ok(false) => Err(ValueCollectionHalt::SumSeedOutOfDomain),
             Err(stop) => Err(stop.into()),
         });
@@ -273,7 +272,7 @@ pub fn sum_exact(
                 Err(out_of_domain())
             }
             Err(stop) => Err(stop.into()),
-            Ok(sum) => Ok(Value::Integer(sum)),
+            Ok(sum) => Ok((Value::Integer(sum), None)),
         },
         (ValueType::Rational(domain), Value::Rational(total), Value::Rational(summand)) => {
             match into_stop(evaluate_rational_arithmetic(
@@ -286,7 +285,7 @@ pub fn sum_exact(
                     ..
                 }))) => Err(out_of_domain()),
                 Err(stop) => Err(stop.into()),
-                Ok(sum) => Ok(Value::Rational(sum)),
+                Ok(sum) => Ok((Value::Rational(sum), None)),
             }
         }
         (ValueType::Decimal(target), Value::Decimal(total), Value::Decimal(summand)) => {
@@ -300,14 +299,10 @@ pub fn sum_exact(
                     ..
                 }))) => Err(out_of_domain()),
                 Err(stop) => Err(stop.into()),
-                Ok(result) if result.loss().is_some() => {
-                    Err(ValueCollectionHalt::Fault("decimal-loss-not-recordable"))
+                Ok(result) => {
+                    let (value, loss) = result.into_parts();
+                    Ok((Value::Decimal(value), loss))
                 }
-                Ok(result) => result
-                    .value()
-                    .checked_copy(bounds, storage)
-                    .map(Value::Decimal)
-                    .map_err(Into::into),
             }
         }
         _ => Err(ValueCollectionHalt::Fault("sum-accumulator-value-invalid")),

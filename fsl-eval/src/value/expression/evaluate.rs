@@ -28,7 +28,7 @@ use super::population::{bound_refusal, CheckedBounds};
 #[cfg(test)]
 use super::s6a::separation::InvocationIdentity;
 use super::s6a::separation::{
-    locatable, occurrence_at, occurrence_at_ref, runtime_value_paths_match, ComparisonReport,
+    allocation_stop, copy_path, locatable, occurrence_at, occurrence_at_ref, ComparisonReport,
     InvocationBinding, Provenance, RuntimeValuePath, Separation, SeparationStep, StopReport, Trail,
     ValuePathStep, ValuePathSubject, WitnessClaim,
 };
@@ -110,8 +110,8 @@ use ix_trace_rs::implements;
 /// The checked-operand layer reports target admission as an invariant.
 /// Standalone narrowing in Kernel mode exposes the refused domain.
 #[implements("FR-093-AC-67")]
-fn standalone_refusal(
-    result: &Result<Value, Stop>,
+fn standalone_refusal<T>(
+    result: &Result<T, Stop>,
     source_type: &ValueType,
     target_type: &ValueType,
     units: &UnitScope<'_>,
@@ -441,40 +441,47 @@ impl From<composite::CompositeHalt> for Halt {
 
 /// FR-090-AC-8, AC-12: a population query's halt as the `StateModel`
 /// family's own evaluation-time result.
-impl From<ModelQueryHalt> for Halt {
-    fn from(halt: ModelQueryHalt) -> Self {
-        match halt {
-            ModelQueryHalt::Fault(fault) => Self::Fault(fault),
-            ModelQueryHalt::Stop(stop) => Self::Stop(stop),
-            ModelQueryHalt::Refused(refusal) => Self::Family(FamilyResult::Refused(Box::new(
-                ModelQueryRefusal::from(*refusal),
-            ))),
-            ModelQueryHalt::AbsentKey { population, key } => Self::Family(FamilyResult::Undefined(
-                Box::new(StateModelUndefined::AbsentKey {
-                    binding: population.node().to_string(),
+/// The evaluator's halt for a model query's halt; an absent key's population
+/// is spelled as its canonical node text under `ctx`'s bounds and storage.
+fn model_query_halt(halt: ModelQueryHalt, ctx: &EvalContext<'_>) -> Halt {
+    match halt {
+        ModelQueryHalt::Fault(fault) => Halt::Fault(fault),
+        ModelQueryHalt::Stop(stop) => Halt::Stop(stop),
+        ModelQueryHalt::Refused(refusal) => Halt::Family(FamilyResult::Refused(Box::new(
+            ModelQueryRefusal::from(*refusal),
+        ))),
+        ModelQueryHalt::AbsentKey { population, key } => {
+            let binding = match fsl_foundation::node_wire::node_key_to_text(
+                population.node(),
+                ctx.bounds(),
+                ctx.builder(),
+            ) {
+                Ok(binding) => binding,
+                Err(stop) => return Halt::Stop(stop),
+            };
+            Halt::Family(FamilyResult::Undefined(Box::new(
+                StateModelUndefined::AbsentKey {
+                    binding: binding.as_str().to_owned(),
                     key: render_identity(&key),
-                }),
-            )),
-            ModelQueryHalt::IncompleteClosure {
+                },
+            )))
+        }
+        ModelQueryHalt::IncompleteClosure {
+            queried_type,
+            uncovered_subtypes,
+        } => Halt::Family(FamilyResult::Undefined(Box::new(
+            StateModelUndefined::IncompleteClosure {
                 queried_type,
                 uncovered_subtypes,
-            } => Self::Family(FamilyResult::Undefined(Box::new(
-                StateModelUndefined::IncompleteClosure {
-                    queried_type,
-                    uncovered_subtypes,
-                },
-            ))),
-        }
+            },
+        ))),
     }
 }
 
-/// The canonical key order of two values under the evaluation's bounds. A
-/// stop is `None`: a trail note that cannot be decided is dropped, and the
-/// stop itself is observed at the evaluation's next poll.
-fn key_order(ctx: &EvalContext<'_>, left: &Value, right: &Value) -> Option<Ordering> {
+/// The canonical key order of two values under the evaluation's bounds;
+/// `None` when the keys are not comparable.
+fn key_order(ctx: &EvalContext<'_>, left: &Value, right: &Value) -> Result<Option<Ordering>, Stop> {
     compare_keys(left, right, ctx.bounds(), ctx.builder())
-        .ok()
-        .flatten()
 }
 
 /// FSpec FR-207 "Computed collections": the source position of each
@@ -490,23 +497,54 @@ fn formed_sources(
     sources: &[usize],
     results: &[Value],
     formed: &[Value],
-) -> Option<Vec<usize>> {
-    let mut order: Vec<usize> = (0..results.len()).collect();
+) -> Result<Option<Vec<usize>>, Stop> {
+    let mut order = Vec::new();
+    order
+        .try_reserve_exact(results.len())
+        .map_err(|_| allocation_stop::<usize>(results.len()))?;
+    order.extend(0..results.len());
     if matches!(kind, CollectionKind::Set | CollectionKind::Bag) {
-        order.sort_by(|left, right| {
-            key_order(ctx, &results[*left], &results[*right]).unwrap_or(Ordering::Equal)
-        });
+        fsl_eval_kernel::try_sort_by(&mut order, |left, right| {
+            Ok(key_order(ctx, &results[*left], &results[*right])?.unwrap_or(Ordering::Equal))
+        })?;
     }
+    let mut positions = Vec::new();
+    positions
+        .try_reserve_exact(formed.len())
+        .map_err(|_| allocation_stop::<usize>(formed.len()))?;
     let mut candidates = order.into_iter();
-    formed
-        .iter()
-        .map(|element| {
-            candidates
-                .by_ref()
-                .find(|i| key_order(ctx, &results[*i], element) == Some(Ordering::Equal))
-                .and_then(|i| sources.get(i).copied())
-        })
-        .collect()
+    for element in formed {
+        let mut found = None;
+        for candidate in candidates.by_ref() {
+            if key_order(ctx, &results[candidate], element)? == Some(Ordering::Equal) {
+                found = Some(candidate);
+                break;
+            }
+        }
+        let Some(source) = found.and_then(|i| sources.get(i).copied()) else {
+            return Ok(None);
+        };
+        positions.push(source);
+    }
+    Ok(Some(positions))
+}
+
+/// A collection's recorded provenance, or the one built for a collection
+/// with none.
+enum FoundProvenance<'a> {
+    Recorded(&'a Provenance),
+    Built(Provenance),
+}
+
+impl core::ops::Deref for FoundProvenance<'_> {
+    type Target = Provenance;
+
+    fn deref(&self) -> &Provenance {
+        match self {
+            Self::Recorded(provenance) => provenance,
+            Self::Built(provenance) => provenance,
+        }
+    }
 }
 
 /// A completed evaluation's value, or the evaluation that completed none.
@@ -538,9 +576,17 @@ fn bounded_result_interval(
 
 /// The `size` of a text (its profile length); a collection is sized by
 /// [`collections::size`] and any other operand is an invariant fault.
-fn size_of(operand: Value) -> Result<Integer, Halt> {
+fn size_of(
+    operand: Value,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Integer, Halt> {
     match operand {
-        Value::Text(text) => Ok(Integer::from(text.length())),
+        Value::Text(text) => Ok(Integer::from(text.text_type().profile().length(
+            text.retained(),
+            bounds,
+            storage,
+        )?)),
         Value::Map(map) => Ok(Integer::from(map.entries().len())),
         Value::Bytes(_) => Err(unsupported_construct("bytes")),
         Value::JsonObject(_) => Err(unsupported_construct("json_object")),
@@ -643,6 +689,28 @@ fn diagnostic_filled<T: Clone>(
     Ok(values)
 }
 
+/// A bounded copy of a carried quantity's carrier: each bound is copied
+/// under the caller's bounds and storage.
+fn carrier_copy(
+    carrier: &filament_exact::QuantityCarrier,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<filament_exact::QuantityCarrier, Stop> {
+    use filament_exact::QuantityCarrier;
+    Ok(match carrier {
+        QuantityCarrier::Decimal(decimal) => {
+            QuantityCarrier::Decimal(decimal.checked_copy(bounds, storage)?)
+        }
+        QuantityCarrier::Integer { domain, rounding } => QuantityCarrier::Integer {
+            domain: domain.checked_copy(bounds, storage)?,
+            rounding: *rounding,
+        },
+        QuantityCarrier::Rational(domain) => {
+            QuantityCarrier::Rational(domain.checked_copy(bounds, storage)?)
+        }
+    })
+}
+
 fn native_allocation_halt(requested: usize) -> Halt {
     Halt::Stop(Stop::Physical(PhysicalStop::Allocation {
         requested_bytes: requested,
@@ -664,7 +732,7 @@ fn clock_identity_halt(
         IdentityError::Canonical(filament_canonical::Error::Allocation { requested }) => {
             native_allocation_halt(requested)
         }
-        IdentityError::Preparation(never) => match never {},
+        IdentityError::Stopped(stop) => Halt::Stop(stop),
         IdentityError::Malformed | IdentityError::Canonical(_) | IdentityError::Read(_) => {
             invariant("checked-clock-place-identity-is-canonical")
         }
@@ -1862,8 +1930,13 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             let Value::Integer(index) = selector else {
                 return Err(invariant("place-reference-selector-is-integer"));
             };
-            let index = Decimal::try_from(&index)
-                .map_err(|_| Halt::Stop(undefined(Undefined::NoElement)))?;
+            let index = match Decimal::from_integer(&index, self.ctx.bounds(), self.ctx.builder()) {
+                Ok(index) => index,
+                Err(fsl_semantics::model::clock_reference::identity::IdentityError::Malformed) => {
+                    return Err(Halt::Stop(undefined(Undefined::NoElement)));
+                }
+                Err(error) => return Err(clock_identity_halt(error)),
+            };
             indices.push(SlotIndex {
                 path_position: u64::try_from(position)
                     .map(Decimal::from)
@@ -2746,11 +2819,20 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             return Err(fault());
         };
         let (source, body) = (quantifier.at(*source), quantifier.at(*body));
-        self.enter_frame(slots, arguments, false, false)
-            .map_err(|halt| match halt {
-                Halt::Fault(fault) => fault,
-                _ => InternalFault::new("S6a", "separation-root-frame-unexpected-limit"),
-            })?;
+        match self.enter_frame(slots, arguments, false, false) {
+            Ok(()) => {}
+            Err(Halt::Fault(fault)) => return Err(fault),
+            Err(Halt::Stop(stop)) => {
+                let stopped = self.stopped(stop, quantifier.location())?;
+                return Ok(Separation::Stopped(SeparationStep::Domain, Box::new(stopped)));
+            }
+            Err(_) => {
+                return Err(InternalFault::new(
+                    "S6a",
+                    "separation-root-frame-unexpected-limit",
+                ));
+            }
+        }
         for binding in lets {
             let NodeKind::Let { slot, value, .. } = binding.kind() else {
                 return Err(fault());
@@ -2774,12 +2856,24 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         let Some(element) = found else {
             return Ok(Separation::Unmet(SeparationStep::Element));
         };
-        if !runtime_value_paths_match(&provenance.path(claim.index), claim.value_path)
-            || key_order(self.ctx, element, claim.element) != Some(Ordering::Equal)
-        {
-            return Ok(Separation::Unmet(SeparationStep::Element));
-        }
-        let element = self.copy_value(element).map_err(|_| fault())?;
+        let matched = provenance
+            .path_matches(claim.index, claim.value_path, self.ctx.bounds(), self.ctx.builder())
+            .and_then(|matched| {
+                Ok(matched && key_order(self.ctx, element, claim.element)? == Some(Ordering::Equal))
+            })
+            .and_then(|matched| {
+                matched
+                    .then(|| element.checked_copy(self.ctx.bounds(), self.ctx.builder()))
+                    .transpose()
+            });
+        let element = match matched {
+            Ok(Some(element)) => element,
+            Ok(None) => return Ok(Separation::Unmet(SeparationStep::Element)),
+            Err(stop) => {
+                let stopped = self.stopped(stop, quantifier.location())?;
+                return Ok(Separation::Stopped(SeparationStep::Element, Box::new(stopped)));
+            }
+        };
         *self.slot(*slot).map_err(|_| fault())? = Some(element);
         let separates = match completed(self.drive(body)?) {
             Ok(Value::Boolean(holds)) => match visit {
@@ -2806,12 +2900,22 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
     /// collection the expression at `node` builds inside the claim
     /// (FSpec FR-207).
     #[implements("FR-107-AC-23")]
-    fn provenance_of(&self, collection: &ValueArc<CollectionValue>, node: N) -> Option<Provenance> {
+    fn provenance_of(
+        &self,
+        collection: &ValueArc<CollectionValue>,
+        node: N,
+    ) -> Option<FoundProvenance<'_>> {
         let trail = self.trail.as_ref()?;
         if let Some(provenance) = trail.provenance(&Value::Collection(ValueArc::clone(collection)))
         {
-            return Some(provenance.clone());
-        }
+            return Some(FoundProvenance::Recorded(provenance));
+        }} or die 3;
+s{        Some(Provenance::built(trail.observation.clone(), occurrence))
+    }}{        Some(FoundProvenance::Built(Provenance::built(
+            trail.observation.clone(),
+            occurrence,
+        )))
+    }
         let occurrence = self
             .world
             .graph()
@@ -4595,9 +4699,19 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     self.decimal(node, DecimalOperation::Round(&source), target)?
                 }
                 Value::Rational(source) => {
-                    let numerator = Decimal::new(self.native_integer_copy(source.numerator())?, 0);
-                    let denominator =
-                        Decimal::new(self.native_integer_copy(source.denominator())?, 0);
+                    let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
+                    let numerator = Decimal::from_coefficient(
+                        self.native_integer_copy(source.numerator())?,
+                        0,
+                        bounds,
+                        storage,
+                    )?;
+                    let denominator = Decimal::from_coefficient(
+                        self.native_integer_copy(source.denominator())?,
+                        0,
+                        bounds,
+                        storage,
+                    )?;
                     self.decimal(
                         node,
                         DecimalOperation::Divide(&numerator, &denominator),
@@ -4735,7 +4849,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     )?,
                     Value::Rational(value) => value,
                     Value::Decimal(value) => {
-                        value.to_rational(self.ctx.bounds(), self.ctx.builder())?
+                        value.representation().to_rational(self.ctx.bounds(), self.ctx.builder())?
                     }
                     Value::Boolean(_)
                     | Value::Float(_)
@@ -5015,7 +5129,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     self.ctx,
                 )?;
                 self.note_field(&read.composite, read.index, &read.value)?;
-                self.note_read(node, *operand, ReadStep::Field(field.name()), None);
+                self.note_read(node, *operand, ReadStep::Field(field.name()), None)?;
                 result_origins = origins.select(
                     &filament_semantic_value::admission::PathStep::Field(field.name().to_owned()),
                 );
@@ -5092,7 +5206,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     *operand,
                     ReadStep::Attribute(&field.name),
                     Some(&read_reference),
-                );
+                )?;
                 value
             }
             NodeKind::History { field, .. } => {
@@ -5179,7 +5293,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     .map(|payload| self.copy_value(payload))
                     .transpose()?
                     .ok_or_else(|| undefined(Undefined::NoneValue))?;
-                self.note_unwrapped(&option, &payload);
+                self.note_unwrapped(&option, &payload)?;
                 result_origins =
                     origins.select(&filament_semantic_value::admission::PathStep::OptionValue);
                 payload
@@ -5303,7 +5417,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     values.push((key, value));
                 }
                 let value = match filament_exact::from_admitted_map(
-                    map_type.clone(),
+                    map_type.checked_copy(self.ctx.bounds(), self.ctx.builder())?,
                     values,
                     self.ctx.bounds(),
                     self.ctx.builder(),
@@ -5334,12 +5448,12 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 let (value, kept) =
                     collections::convert(target, &source, self.trail.is_some(), self.ctx)?;
                 if let Some(kept) = kept {
-                    self.note_converted(&source, &kept, &value);
+                    self.note_converted(&source, &kept, &value)?;
                 }
                 value
             }
             NodeKind::ConvertScalar(operand, source_node) => {
-                self.convert_scalar(node, (*operand).clone(), *source_node)?
+                self.convert_scalar(node, operand, *source_node)?
             }
             NodeKind::IeeeToRational(_, domain) => {
                 let Value::Float(value) = self.pop()? else {
@@ -5385,7 +5499,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 if let Value::Collection(collection) = &operand {
                     collections::size(collection, self.ctx)?
                 } else {
-                    Value::Integer(size_of(operand)?)
+                    Value::Integer(size_of(operand, self.ctx.bounds(), self.ctx.builder())?)
                 }
             }
             NodeKind::BytesLength(_) => {
@@ -5630,7 +5744,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
     fn convert_scalar(
         &mut self,
         node: N,
-        operand: filament_semantic_value::declaration::EqualityOperand,
+        operand: &filament_semantic_value::declaration::EqualityOperand,
         source_node: N::Child,
     ) -> Result<Value, Halt> {
         let value = self.pop()?;
@@ -5653,7 +5767,11 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             } else if let ValueType::CarriedQuantity(target) = target_type {
                 (
                     target.unit().clone(),
-                    QuantityTarget::Carried(target.carrier().clone()),
+                    QuantityTarget::Carried(carrier_copy(
+                        target.carrier(),
+                        self.ctx.bounds(),
+                        self.ctx.builder(),
+                    )?),
                 )
             } else {
                 return Err(invariant("carried-quantity-conversion-target-expected"));
@@ -5681,7 +5799,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
             let magnitude = match conversion.value() {
                 ConvertedValue::Exact(exact) => exact.checked_copy(bounds, storage)?,
-                ConvertedValue::Decimal(result) => result.value().to_rational(bounds, storage)?,
+                ConvertedValue::Decimal(result) => result.value().representation().to_rational(bounds, storage)?,
                 ConvertedValue::Integer { value, .. } => {
                     Rational::from_parts(value, &Integer::one(), bounds, storage)?
                 }
@@ -5689,7 +5807,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             return Ok(Value::Quantity(Quantity::new(magnitude, unit_id)));
         }
         if matches!(target_type, ValueType::Integer)
-            && source_type.admits(&value, self.ctx.bounds(), self.ctx.builder())
+            && source_type.admits(&value, self.ctx.bounds(), self.ctx.builder())?
             && matches!(&value, Value::Rational(value) if !value.is_integer())
         {
             // Integer has no finite domain to put in an IntegerOutOfDomain
@@ -5700,7 +5818,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         }
         let converted = operand_value(
             self.world.types(),
-            &operand,
+            operand,
             &value,
             &self.units,
             self.ctx.bounds(),
@@ -5712,7 +5830,10 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         {
             return Err(replacement.into());
         }
-        let converted = converted?;
+        let converted = match converted? {
+            filament_semantic_value::declaration::OperandValue::Owned(converted) => converted,
+            filament_semantic_value::declaration::OperandValue::Borrowed(_) => value,
+        };
         match (target_type, converted) {
             (ValueType::BoundedQuantity(bounded), Value::Quantity(quantity)) => {
                 let interval = bounded_result_interval(self.ctx, bounded)?;
@@ -5788,7 +5909,8 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     collection_type,
                     self.ctx.bounds(),
                     self.ctx.builder(),
-                )?
+                )
+                .map_err(|halt| model_query_halt(halt, self.ctx))?
             }
             NodeKind::Lookup {
                 reference,
@@ -5814,7 +5936,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 #[allow(clippy::wildcard_enum_match_arm)]
                 let target_key = match node.value_type() {
                     ValueType::Reference(key) => key.clone(),
-                    ValueType::Option(payload) => match &**payload {
+                    ValueType::Option(payload) => match payload.payload() {
                         ValueType::Reference(key) => key.clone(),
                         _ => return Err(invariant("lookup-reference-result-expected")),
                     },
@@ -5836,7 +5958,8 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     node.value_type(),
                     self.ctx.bounds(),
                     self.ctx.builder(),
-                )?
+                )
+                .map_err(|halt| model_query_halt(halt, self.ctx))?
             }
             NodeKind::Dispatch {
                 table,
@@ -6242,11 +6365,13 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             .world
             .object_type_node(target)
             .ok_or_else(|| invariant("named-queried-type-declared"))?;
-        Err(ModelQueryHalt::IncompleteClosure {
-            queried_type: queried.clone(),
-            uncovered_subtypes: vec![queried],
-        }
-        .into())
+        Err(model_query_halt(
+            ModelQueryHalt::IncompleteClosure {
+                queried_type: queried.clone(),
+                uncovered_subtypes: vec![queried],
+            },
+            self.ctx,
+        ))
     }
 
     /// The objects the snapshot of `node`'s observation lists for
@@ -7058,7 +7183,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             NodeKind::Query {
                 slot, body, source, ..
             } => {
-                self.note_element(node.at(*source), &iteration.state.source, *slot, position);
+                self.note_element(node.at(*source), &iteration.state.source, *slot, position)?;
                 *self.slot(*slot)? = Some(element);
                 *self
                     .frame_reference_origins
@@ -7311,16 +7436,18 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         operand: N::Child,
         step: ReadStep<'_>,
         reference: Option<&ObjectReference>,
-    ) {
+    ) -> Result<(), Stop> {
         if self.trail.is_none() {
-            return;
+            return Ok(());
         }
-        let path = self.read_path(node, operand, step, reference);
+        let path = self.read_path(node, operand, step, reference)?;
+        let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
         if let Some(trail) = self.trail.as_mut() {
             if let Some(location) = node.location() {
-                trail.read(location, path);
+                trail.read(location, path, bounds, storage)?;
             }
         }
+        Ok(())
     }
 
     /// The runtime value path (FSpec FR-207) of the selection at `node`: its
@@ -7333,22 +7460,27 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         operand: N::Child,
         step: ReadStep<'_>,
         reference: Option<&ObjectReference>,
-    ) -> Option<RuntimeValuePath> {
-        let trail = self.trail.as_ref()?;
+    ) -> Result<Option<RuntimeValuePath>, Stop> {
+        let Some(trail) = self.trail.as_ref() else {
+            return Ok(None);
+        };
         if self.frames.len() != 1 || !self.imported.is_empty() {
-            return None;
+            return Ok(None);
         }
         let operand = node.at(operand);
-        let mut path = if matches!(step, ReadStep::Attribute(_)) && Self::navigated(operand) {
+        let path = if matches!(step, ReadStep::Attribute(_)) && Self::navigated(operand) {
             // FR-107 "Read paths": a selection on a navigation's result is
             // located at the referenced object's declared identity.
-            RuntimeValuePath {
+            reference.map(|reference| RuntimeValuePath {
                 observation: trail.observation.clone(),
-                subject: ValuePathSubject::Object(reference?.clone()),
+                subject: ValuePathSubject::Object(reference.clone()),
                 steps: Vec::new(),
-            }
+            })
         } else {
             self.located(operand)?
+        };
+        let Some(mut path) = path else {
+            return Ok(None);
         };
         let under_pre = self.reads.is_some_and(|reads| {
             node.location().and_then(|location| reads.get(location))
@@ -7376,14 +7508,16 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                         && matches!(&path.subject, ValuePathSubject::Object(object)
                             if Some(object) == reference);
                     if !declared {
-                        path.steps
-                            .push(ValuePathStep::Reference(reference?.clone()));
+                        let Some(reference) = reference else {
+                            return Ok(None);
+                        };
+                        path.steps.push(ValuePathStep::Reference(reference.clone()));
                     }
                     path.steps.push(ValuePathStep::Member(name.to_owned()));
                 }
             }
         }
-        Some(path)
+        Ok(Some(path))
     }
 
     /// Whether `node` is a relationship navigation, possibly under `value`,
@@ -7420,13 +7554,16 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
     /// binding, a quantifier element, a selection or the payload of an
     /// optional value read from one.
     #[implements("FR-356-AC-11")]
-    fn located(&self, mut node: N) -> Option<RuntimeValuePath> {
+    fn located(&self, mut node: N) -> Result<Option<RuntimeValuePath>, Stop> {
         #[cfg(feature = "test-support")]
         if super::chain_oracle::is_recursive() {
             super::chain_oracle::note("located");
             return self.located_recursive(node);
         }
-        let trail = self.trail.as_ref()?;
+        let Some(trail) = self.trail.as_ref() else {
+            return Ok(None);
+        };
+        let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
         // Each `value(..)` layer above the located node appends one
         // `OptionValue` step once the inner path is known.
         let mut option_layers = 0_usize;
@@ -7435,34 +7572,43 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             super::chain_oracle::note("located");
             match node.kind() {
                 NodeKind::Local(slot) => {
-                    break trail.element_paths.get(slot).cloned().or_else(|| {
-                        let subject = trail.bindings.get(*slot)?.clone()?;
-                        Some(RuntimeValuePath {
-                            observation: trail.observation.clone(),
-                            subject,
-                            steps: Vec::new(),
-                        })
-                    })?;
+                    if let Some(path) = trail.element_paths.get(slot) {
+                        break copy_path(path, bounds, storage)?;
+                    }
+                    let Some(Some(subject)) = trail.bindings.get(*slot) else {
+                        return Ok(None);
+                    };
+                    break RuntimeValuePath {
+                        observation: trail.observation.clone(),
+                        subject: subject.clone(),
+                        steps: Vec::new(),
+                    };
                 }
                 NodeKind::Attribute { .. } | NodeKind::Field { .. } => {
-                    break node
+                    let Some(path) = node
                         .location()
                         .and_then(|location| trail.selection_path(location))
-                        .cloned()?;
+                    else {
+                        return Ok(None);
+                    };
+                    break copy_path(path, bounds, storage)?;
                 }
                 NodeKind::Value(operand) => {
                     option_layers += 1;
                     node = node.at(*operand);
                 }
                 NodeKind::Pre(operand) | NodeKind::Coerce(operand, _) => node = node.at(*operand),
-                _ => return None,
+                _ => return Ok(None),
             }
         };
+        path.steps
+            .try_reserve_exact(option_layers)
+            .map_err(|_| allocation_stop::<ValuePathStep>(option_layers))?;
         path.steps.extend(core::iter::repeat_n(
             ValuePathStep::OptionValue,
             option_layers,
         ));
-        Some(path)
+        Ok(Some(path))
     }
 
     /// FR-107 "Read paths": the quantifier element at `position` of
@@ -7474,12 +7620,12 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         domain: &ValueArc<CollectionValue>,
         slot: Slot,
         position: usize,
-    ) {
+    ) -> Result<(), Stop> {
         if self.trail.is_none() || self.frames.len() != 1 || !self.imported.is_empty() {
-            return;
+            return Ok(());
         }
         let Some(trail) = self.trail.as_ref() else {
-            return;
+            return Ok(());
         };
         let path = if Self::navigated(source) {
             // An element of a navigation's result is located at its own
@@ -7500,8 +7646,13 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             // A collection read from an owner with no location has none.
             None
         } else {
-            self.provenance_of(domain, source)
-                .and_then(|provenance| provenance.position(position).map(|at| provenance.path(at)))
+            match self.provenance_of(domain, source) {
+                Some(provenance) => match provenance.position(position) {
+                    Some(at) => Some(provenance.path(at, self.ctx.bounds(), self.ctx.builder())?),
+                    None => None,
+                },
+                None => None,
+            }
         };
         if let Some(trail) = self.trail.as_mut() {
             match path {
@@ -7513,6 +7664,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 }
             }
         }
+        Ok(())
     }
 
     /// FR-265: field `index` of a record with a stored location is stored
@@ -7545,7 +7697,9 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         };
         let Some(provenance) = fields
             .get(index)
-            .and_then(|field| record.field(field.name()))
+            .map(|field| record.field(field.name(), self.ctx.bounds(), self.ctx.builder()))
+            .transpose()?
+            .flatten()
         else {
             return Ok(());
         };
@@ -7557,20 +7711,28 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
     /// location is stored at that location's option-value selection
     /// (FSpec FR-207).
     #[implements("FR-107-AC-23")]
-    fn note_unwrapped(&mut self, option: &ValueArc<OptionValue>, payload: &Value) {
+    fn note_unwrapped(
+        &mut self,
+        option: &ValueArc<OptionValue>,
+        payload: &Value,
+    ) -> Result<(), Stop> {
         if !locatable(payload) || !self.on_claim_level() {
-            return;
+            return Ok(());
         }
+        let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
         let Some(trail) = self.trail.as_mut() else {
-            return;
+            return Ok(());
         };
         let Some(provenance) = trail
             .provenance(&Value::Option(ValueArc::clone(option)))
-            .and_then(Provenance::option_value)
+            .map(|provenance| provenance.option_value(bounds, storage))
+            .transpose()?
+            .flatten()
         else {
-            return;
+            return Ok(());
         };
         trail.record(payload, provenance);
+        Ok(())
     }
 
     /// FR-265: a conversion of a collection with a recorded location keeps
@@ -7582,40 +7744,49 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         source: &ValueArc<CollectionValue>,
         produced: &[Value],
         value: &Value,
-    ) {
+    ) -> Result<(), Stop> {
         let Value::Collection(collection) = value else {
-            return;
+            return Ok(());
         };
         if !self.on_claim_level() {
-            return;
+            return Ok(());
         }
+        let ctx = &*self.ctx;
         let Some(trail) = self.trail.as_mut() else {
-            return;
+            return Ok(());
         };
         let Some(provenance) = trail.provenance(&Value::Collection(ValueArc::clone(source))) else {
-            return;
+            return Ok(());
         };
         // Each kept element's position in the source, in source order.
         let mut cursor = 0usize;
-        let mut sources = Vec::with_capacity(produced.len());
+        let mut sources = Vec::new();
+        sources
+            .try_reserve_exact(produced.len())
+            .map_err(|_| allocation_stop::<usize>(produced.len()))?;
         for element in produced {
-            let Some(offset) = source.elements()[cursor..].iter().position(|candidate| {
-                key_order(self.ctx, candidate, element) == Some(Ordering::Equal)
-            }) else {
-                return;
+            let mut found = None;
+            for (offset, candidate) in source.elements()[cursor..].iter().enumerate() {
+                if key_order(ctx, candidate, element)? == Some(Ordering::Equal) {
+                    found = Some(offset);
+                    break;
+                }
+            }
+            let Some(offset) = found else {
+                return Ok(());
             };
             sources.push(cursor + offset);
             cursor += offset + 1;
         }
         let kind = collection.collection_type().kind();
-        let Some(positions) =
-            formed_sources(self.ctx, kind, &sources, produced, collection.elements())
+        let Some(positions) = formed_sources(ctx, kind, &sources, produced, collection.elements())?
         else {
-            return;
+            return Ok(());
         };
-        if let Some(selected) = provenance.select(&positions) {
+        if let Some(selected) = provenance.select(&positions, ctx.bounds(), ctx.builder())? {
             trail.record(value, selected);
         }
+        Ok(())
     }
 
     /// FR-265 (FSpec FR-207 "Computed collections"): a `map` or `filter`
@@ -7630,23 +7801,24 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         sources: &[usize],
         results: &[Value],
         value: &Value,
-    ) {
+    ) -> Result<(), Stop> {
         let Value::Collection(collection) = value else {
-            return;
+            return Ok(());
         };
         let Some(provenance) = self.provenance_of(source_value, source) else {
-            return;
+            return Ok(());
         };
         let kind = collection.collection_type().kind();
         let Some(positions) =
-            formed_sources(self.ctx, kind, sources, results, collection.elements())
+            formed_sources(self.ctx, kind, sources, results, collection.elements())?
         else {
-            return;
+            return Ok(());
         };
-        if let (Some(selected), Some(trail)) = (provenance.select(&positions), self.trail.as_mut())
-        {
+        let selected = provenance.select(&positions, self.ctx.bounds(), self.ctx.builder())?;
+        if let (Some(selected), Some(trail)) = (selected, self.trail.as_mut()) {
             trail.record(value, selected);
         }
+        Ok(())
     }
 
     /// FR-265 (ADR-031 SW-1, SW-9): `iteration`, a `forall` or `exists`,
@@ -7692,7 +7864,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             quantifier,
             index,
             element,
-            value_path: provenance.path(index),
+            value_path: provenance.path(index, self.ctx.bounds(), self.ctx.builder())?,
         };
         if let Some(trail) = self.trail.as_mut() {
             if let Some(location) = iteration.node.location() {
@@ -7736,7 +7908,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 &sources,
                 &results,
                 &finished.value,
-            );
+            )?;
         }
         self.push_value(finished.value, false)?;
         Ok(())
