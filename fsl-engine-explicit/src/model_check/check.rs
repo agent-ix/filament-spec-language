@@ -96,7 +96,7 @@ use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::Stop;
 use fsl_eval::context::EvalContext;
-use fsl_eval::simulation::explore::InitialStream;
+use fsl_eval::simulation::InitialStream;
 use fsl_foundation::stop_record::StopRecord;
 
 use crate::model_check::exec;
@@ -2730,11 +2730,12 @@ pub(super) fn expansion_stopped(
     }
     if let Some(kernel) = stop.kernel_stop() {
         // A value, storage or live-frame bound, or an interruption, is the
-        // route's own stop record; a semantic kernel refusal is a broken
-        // expansion.
-        return Ok(exec::record(ctx, kernel.clone())
-            .ok()
-            .map(exec::incomplete));
+        // route's own stop record; a semantic or physical kernel stop is
+        // carried unchanged in the refusal.
+        return match exec::record(ctx, kernel.clone()) {
+            Ok(record) => Ok(Some(exec::incomplete(record))),
+            Err(_) => Err(ModelCheckRefusal::StateUnobservable(stop)),
+        };
     }
     match stop.limit {
         Some(ExpansionLimit::MaxCandidates) => Ok(Some((
@@ -3624,14 +3625,14 @@ where
             for node in atoms {
                 reads.extend(
                     letters
-                        .reads(EvaluatorFormulaNodeId::from_arena_index(node.index()))
+                        .reads(EvaluatorFormulaNodeId::from_arena_index(node.index()), ctx)
                         .map_err(|refusal| ModelCheckRefusal::Footprint(refusal.into()))?,
                 );
             }
             if when.is_some() || *captured != CaptureSite::Never {
                 reads.extend(
                     letters
-                        .activation_reads()
+                        .activation_reads(ctx)
                         .map_err(|refusal| ModelCheckRefusal::Footprint(refusal.into()))?,
                 );
             }
@@ -5416,7 +5417,7 @@ where
                     Err(stop) => return Err(self.key_expansion_stop(stop, ctx)),
                 };
                 self.record_weak_access_classification(&expansion.findings)?;
-                self.contracts(at, &expansion.findings)?;
+                self.contracts(at, &expansion.findings, ctx)?;
                 if cut.memory {
                     self.bound_limited.insert(self.node_identity(at)?);
                     // ADR-025 MB-3: a state whose only enabled steps are cut
@@ -5810,7 +5811,7 @@ where
                     self.system,
                     self.item.fairness(),
                     self.item.protocol_fairness(),
-                    ctx.bounds().cancel(),
+                    ctx,
                 )
                 .map_err(|error| Self::progress_stop(error, ctx))?;
             let Some(found) = found else {
@@ -5922,6 +5923,7 @@ where
             self.binding_of(instance),
             initial_state,
             lift.into_steps(),
+            ctx,
         )?;
         counterexample.lasso = Some(Lasso {
             entry: entry_position,
@@ -6258,12 +6260,14 @@ where
                     .reconstruction_with_identity(state, self.limits.identity, ctx)
                     .map_err(|error| -> Halt {
                         match error {
-                            ReconstructionError::Encoding(error) => {
+                            super::graph::ReconstructionError::Encoding(error) => {
                                 super::graph::StateRebuildError::Encoding(error)
                                     .model_refusal(self.limits.identity)
                                     .into()
                             }
-                            ReconstructionError::Stopped(stop) => self.expansion_stop(stop, ctx),
+                            super::graph::ReconstructionError::Stopped(stop) => {
+                                self.expansion_stop(stop, ctx)
+                            }
                         }
                     })?,
             )
@@ -6559,7 +6563,7 @@ where
                 AtomReading::True => letter = letter.with(when),
                 AtomReading::False => {}
                 AtomReading::Undefined(cause) => {
-                    let site = self.site(node, None, UndefinedLocus::Activation, None)?;
+                    let site = self.site(node, None, UndefinedLocus::Activation, None, ctx)?;
                     let kind = CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
                         site,
                         cause,
@@ -6593,7 +6597,7 @@ where
                     Err(record) => Self::stopped_by(record).into(),
                 })?;
             if let CaptureReading::Undefined { capture, cause } = reading {
-                let site = self.site(node, None, UndefinedLocus::Capture(capture), None)?;
+                let site = self.site(node, None, UndefinedLocus::Capture(capture), None, ctx)?;
                 let kind =
                     CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation { site, cause });
                 return Ok((from, Some(kind), None, false));
@@ -6666,7 +6670,8 @@ where
                 }
                 AtomReading::False => holds = holds.or(Some(false)),
                 AtomReading::Undefined(cause) => {
-                    let site = self.site(node, None, UndefinedLocus::Atom(*formula_atom), None)?;
+                    let site =
+                        self.site(node, None, UndefinedLocus::Atom(*formula_atom), None, ctx)?;
                     let kind = CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
                         site,
                         cause,
@@ -6962,11 +6967,8 @@ where
     fn expansion_stop(&self, stop: ExpansionStop, ctx: &EvalContext<'_>) -> Halt {
         #[cfg(test)]
         WORKER_TEST_MERGE.with(|merge| WORKER_TEST_STOP_MERGE.set(merge.get()));
-        let semantic = stop.kernel_stop().is_some();
-        match expansion_stopped(stop.clone(), ctx, self.max_candidates) {
+        match expansion_stopped(stop, ctx, self.max_candidates) {
             Ok(Some((cause, limit))) => Finish::Stopped(Box::new(cause), limit).into(),
-            // A semantic kernel stop keeps the stop it is.
-            Ok(None) if semantic => ModelCheckRefusal::StateUnobservable(stop).into(),
             Ok(None) => fault("model-expansion-invariant").into(),
             Err(refusal) => refusal.into(),
         }
