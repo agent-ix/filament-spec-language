@@ -5,12 +5,13 @@
 //! policy, or claimed component membership participates in source admission.
 //! The replay crate reconstructs the same relation independently.
 
+use crate::exact_probabilistic::Q;
 use filament_checked::model::timed::CheckedClockWritten;
 use filament_checked::model::timed::ClockPlaceStep;
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::{Cancel, Charge, ChargePoint, Integer, Meter, Rational, Value};
+use filament_exact::{Cancel, Integer, Rational, Value};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
@@ -62,14 +63,14 @@ type BuildResult<T> = Result<T, BuildError>;
 /// are in the declared time unit; scaling is a subsequent wire operation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Interval {
-    pub lower: Rational,
+    pub lower: Q,
     pub lower_closed: bool,
-    pub upper: Rational,
+    pub upper: Q,
     pub upper_closed: bool,
 }
 
 impl Interval {
-    fn point(value: Rational) -> Self {
+    fn point(value: Q) -> Self {
         Self {
             lower: value.clone(),
             lower_closed: true,
@@ -78,7 +79,7 @@ impl Interval {
         }
     }
 
-    pub fn interior(&self) -> Rational {
+    pub fn interior(&self) -> Q {
         self.lower
             .add(&self.upper)
             .div(&Rational::from_integer(Integer::from(2_i64)))
@@ -89,7 +90,7 @@ impl Interval {
 #[derive(Clone)]
 pub struct Draw {
     pub random: Vec<Value>,
-    pub probability: Rational,
+    pub probability: Q,
     pub posts: Vec<usize>,
 }
 
@@ -111,7 +112,7 @@ pub struct ResetState {
     pub terminal: Option<bool>,
     /// A feasible operation-free delay to an actual lock, never an excluded
     /// boundary introduced by topological closure.
-    pub lock: Option<Rational>,
+    pub lock: Option<Q>,
 }
 
 pub struct Source {
@@ -121,31 +122,30 @@ pub struct Source {
     pub caps: Vec<u64>,
     pub retained_fields: Vec<bool>,
     pub full_resets: bool,
-    pub tau: Option<Rational>,
+    pub tau: Option<Q>,
     pub retained_bytes: u64,
 }
 
 struct Admission<'a> {
     limits: &'a ExactProbLimits,
     cancel: &'a Cancel,
-    meter: &'a mut Meter,
+    item: &'a super::item::ItemExec<'a>,
     retained: u64,
 }
 
+fn stopped(record: Box<fsl_foundation::stop_record::StopRecord>) -> BuildError {
+    ProductRefusal::Stopped(ProductStop::Record(record)).into()
+}
+
 impl Admission<'_> {
+    /// One state or edge visit of the item-wide count.
     fn step(&mut self) -> BuildResult<()> {
-        if self.cancel.poll() {
-            if let Some(cause) = self.cancel.tripped() {
-                return Err(ProductRefusal::Stopped(ProductStop::Cancelled(cause)).into());
-            }
-        }
-        self.meter
-            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::one()))
-            .map_err(|error| {
-                BuildError::Refused(ProductRefusal::predicate_refused(
-                    fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
-                ))
-            })
+        self.item.visit().map_err(stopped)
+    }
+
+    /// Cancellation and deadline only; no visit is taken.
+    fn poll(&mut self) -> BuildResult<()> {
+        self.item.poll().map_err(stopped)
     }
 
     fn reserve(&mut self, bytes: usize) -> BuildResult<()> {
@@ -160,7 +160,7 @@ impl Admission<'_> {
             ));
         }
         self.retained = next;
-        self.step()
+        self.poll()
     }
 
     fn scalar(&mut self, value: &Rational) -> BuildResult<()> {
@@ -191,10 +191,9 @@ fn key<N: ProbabilityOperations>(
 ) -> BuildResult<Vec<u8>> {
     let cancel = budget.cancel;
     let mut admission = operations.admission(
-        budget.meter,
+        budget.item,
         &mut budget.retained,
         budget.limits.document.storage_bytes,
-        cancel,
     );
     system
         .state_key_bytes_with_budget(state, IdentityLimits::default(), &mut admission, cancel)
@@ -225,7 +224,7 @@ pub fn source<N: ProbabilityOperations>(
     subject: &filament_checked::model::probabilistic::ModelSubjectRef,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    meter: &mut Meter,
+    item: &super::item::ItemExec<'_>,
     operations: N,
 ) -> BuildResult<Source> {
     if timed.timed_model().is_none() {
@@ -252,7 +251,7 @@ pub fn source<N: ProbabilityOperations>(
     let mut budget = Admission {
         limits,
         cancel,
-        meter,
+        item,
         retained: 0,
     };
     let (scale, caps) = scale_and_caps(timed, &mut budget)?;
@@ -301,10 +300,9 @@ pub fn source<N: ProbabilityOperations>(
         }
         let actions = {
             let mut admission = operations.admission(
-                budget.meter,
+                budget.item,
                 &mut budget.retained,
                 limits.document.storage_bytes,
-                cancel,
             );
             timed
                 .actions_with_budget(&model, IdentityLimits::default(), &mut admission, cancel)
@@ -350,7 +348,7 @@ pub fn source<N: ProbabilityOperations>(
                 .flat_map(|step| step.parts().iter().flatten()),
         ) {
             if constraint.bound() >= &zero() {
-                budget.reserve(std::mem::size_of::<Rational>())?;
+                budget.reserve(std::mem::size_of::<Q>())?;
                 points.push(constraint.bound().clone());
             }
         }
@@ -361,7 +359,7 @@ pub fn source<N: ProbabilityOperations>(
             for constraint in timed.invariants(step.post()).map_err(timed_error)? {
                 if constraint.bound() >= &zero() {
                     budget.scalar(constraint.bound())?;
-                    budget.reserve(std::mem::size_of::<Rational>())?;
+                    budget.reserve(std::mem::size_of::<Q>())?;
                     points.push(constraint.bound().clone());
                 }
             }
@@ -943,7 +941,7 @@ fn scale_and_caps(
 pub fn source_reset_values_with_budget<'t, E>(
     timed: &'t TimedSystem<'_, '_>,
     mut admit: impl FnMut(usize, u64) -> Result<(), E>,
-) -> Result<Vec<&'t Rational>, E> {
+) -> Result<Vec<&'t Q>, E> {
     // Fresh clock components were cut out of the ordinary data literals.
     // Their checked provenance remains relevant even on disabled writes.
     let mut pending = Vec::new();
@@ -1014,9 +1012,9 @@ pub fn source_reset_values_with_budget<'t, E>(
 fn zeros(clocks: usize) -> ClockValuation {
     ClockValuation::new(vec![zero(); clocks])
 }
-fn zero() -> Rational {
+fn zero() -> Q {
     Rational::from_integer(Integer::zero())
 }
-fn one() -> Rational {
+fn one() -> Q {
     Rational::from_integer(Integer::one())
 }

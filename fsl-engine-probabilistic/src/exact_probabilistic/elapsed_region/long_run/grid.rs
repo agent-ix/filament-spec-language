@@ -8,8 +8,8 @@ use filament_checked::model::probabilistic::Weighting;
 use filament_exact::Rational;
 use fsl_eval::simulation::model::{ModelKeyError, TimedSystem};
 use fsl_replay_base::limits::model_check_limits::ExactProbLimits;
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
@@ -30,7 +30,7 @@ fn limit(limit: ModelCheckLimit, value: u64) -> Error {
 }
 
 fn denied<'fund>(budget: &mut impl ProbabilityFunding<'fund>) -> ProbabilityDocumentError {
-    budget.refusal(ModelKeyError::Denied)
+    budget.denied()
 }
 
 /// Model constraints include every authored enabledness predicate.
@@ -64,24 +64,28 @@ pub fn derive<'fund>(
         .compared_constraints_with_budget(budget, cancel)
         .map_err(|error| budget.refusal(error))?;
     for part in predicate.clock_parts().into_iter().flatten() {
-        budget.work(1).map_err(|_| denied(budget))?;
+        budget.poll().map_err(|_| denied(budget))?;
         budget
-            .reserve(part.clocks().len().saturating_mul(std::mem::size_of::<
-                &filament_checked::model::timed::CheckedClockConstraint,
-            >()))
+            .reserve_storage(super::super::storage_bytes(
+                part.clocks().len().saturating_mul(std::mem::size_of::<
+                    &filament_checked::model::timed::CheckedClockConstraint,
+                >()),
+            ))
             .map_err(|_| denied(budget))?;
         constraints.extend(part.clocks().iter());
     }
     let resets = crate::exact_probabilistic::reset_long_run::source_reset_values_with_budget(
         timed,
-        |bytes, work| {
-            budget.reserve(bytes).map_err(|_| denied(budget))?;
-            budget.work(work).map_err(|_| denied(budget))
+        |bytes, _work| {
+            budget
+                .reserve_storage(super::super::storage_bytes(bytes))
+                .map_err(|_| denied(budget))?;
+            budget.poll().map_err(|_| denied(budget))
         },
     )?;
     let mut scale = BigInt::one();
     let mut note = |value: &Rational| -> Result<(), Error> {
-        budget.work(1).map_err(|_| denied(budget))?;
+        budget.poll().map_err(|_| denied(budget))?;
         if value.max_part_bits() > limits.max_rational_bits {
             return Err(limit(
                 ModelCheckLimit::ExactProbMaxRationalBits,
@@ -92,7 +96,7 @@ pub fn derive<'fund>(
             .bits()
             .saturating_add(value.denominator().magnitude_bits());
         budget
-            .reserve(usize::try_from(bits.div_ceil(8)).unwrap_or(usize::MAX))
+            .reserve_storage(bits.div_ceil(8))
             .map_err(|_| denied(budget))?;
         scale = scale.lcm(value.denominator().as_big());
         if scale
@@ -121,17 +125,17 @@ pub fn derive<'fund>(
         .filter(|scale| *scale > 0)
         .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
     budget
-        .reserve(
+        .reserve_storage(super::super::storage_bytes(
             timed
                 .model()
                 .clocks()
                 .len()
                 .saturating_mul(std::mem::size_of::<u64>()),
-        )
+        ))
         .map_err(|_| denied(budget))?;
     let mut largest = vec![0_u64; timed.model().clocks().len()];
     for atom in constraints {
-        budget.work(1).map_err(|_| denied(budget))?;
+        budget.poll().map_err(|_| denied(budget))?;
         // Negative atoms have no boundary in the nonnegative clock domain.
         if atom.bound().numerator().is_negative() {
             continue;
@@ -147,16 +151,16 @@ pub fn derive<'fund>(
         .raise_clock_caps_with_budget(&mut largest, budget, cancel)
         .map_err(|error| budget.refusal(error))?;
     budget
-        .reserve(
+        .reserve_storage(super::super::storage_bytes(
             timed
                 .places()
                 .len()
                 .saturating_mul(std::mem::size_of::<u64>()),
-        )
+        ))
         .map_err(|_| denied(budget))?;
     let mut caps = Vec::with_capacity(timed.places().len());
     for place in timed.places() {
-        budget.work(1).map_err(|_| denied(budget))?;
+        budget.poll().map_err(|_| denied(budget))?;
         let largest = largest
             .get(place.clock().index())
             .copied()

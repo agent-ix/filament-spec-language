@@ -74,6 +74,7 @@ fn solve(
         objective,
         &ExactProbLimits::default(),
         &Cancel::new(),
+        &item(),
     )
     .expect("finite weighted component has exact pairs")
 }

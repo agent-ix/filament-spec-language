@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Proper terminal-payoff optimization for the original conditional reset process.
 
+use crate::exact_probabilistic::Q;
 use super::*;
 use crate::exact_probabilistic::route::{ProbabilityFunding, ProbabilityOperations};
 use filament_exact::RationalArithmetic;
-use fsl_eval::simulation::model::{ModelKeyError, ModelRestoreBudget};
+use fsl_eval::simulation::model::ModelKeyError;
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 use ix_trace_rs::implements;
 
 #[implements("FR-203-AC-29")]
 fn denied<'fund>(admission: &mut impl ProbabilityFunding<'fund>) -> UnboundedError {
-    match admission.refusal(ModelKeyError::Denied) {
-        ProbabilityDocumentError::Accounting(error) => UnboundedError::Accounting(error),
+    match admission.denied() {
         ProbabilityDocumentError::Cancelled(cause) => UnboundedError::Cancelled(cause),
         ProbabilityDocumentError::Limit { .. } => UnboundedError::MaxWorkingBytes,
         _ => UnboundedError::InvalidState,
@@ -28,7 +28,7 @@ fn reserve<'fund>(
 
 #[implements("FR-203-AC-29")]
 fn tick<'fund>(admission: &mut impl ProbabilityFunding<'fund>) -> Result<(), UnboundedError> {
-    admission.work(1).map_err(|_| denied(admission))
+    admission.poll().map_err(|_| denied(admission))
 }
 
 #[implements("FR-196-AC-16", "FR-203-AC-29", "FR-201-AC-52")]
@@ -36,26 +36,23 @@ fn arithmetic<'fund>(
     operation: RationalArithmetic<'_>,
     limit: u64,
     admission: &mut impl ProbabilityFunding<'fund>,
-) -> Result<Rational, UnboundedError> {
+) -> Result<Q, UnboundedError> {
     tick(admission)?;
-    let bits = filament_exact::rational_arithmetic_bits(operation)
-        .to_u64()
-        .ok_or(UnboundedError::MaxWorkingBytes)?;
-    reserve(
-        admission,
-        usize::try_from(bits.div_ceil(8)).map_err(|_| UnboundedError::MaxWorkingBytes)?,
-    )?;
-    let value =
-        match filament_exact::evaluate_rational_arithmetic(operation, None, admission.meter()) {
-            filament_exact::Outcome::Completed(value) => value,
-            filament_exact::Outcome::Incomplete(error) => {
-                tick(admission)?;
-                return Err(UnboundedError::Accounting(Box::new(error)));
-            }
-            filament_exact::Outcome::Undefined(_) | filament_exact::Outcome::Refused(_) => {
-                return Err(UnboundedError::InvalidState)
-            }
-        };
+    let item = admission.item();
+    let value = match filament_exact::evaluate_rational_arithmetic(
+        operation,
+        None,
+        item.bounds(),
+        item.storage(),
+    ) {
+        filament_exact::Outcome::Completed(value) => value,
+        filament_exact::Outcome::Stopped(stop) => {
+            return Err(match item.exec().stop_record(stop) {
+                Ok(record) => UnboundedError::Stopped(record.into()),
+                Err(_) => UnboundedError::InvalidState,
+            });
+        }
+    };
     if value.max_part_bits() > limit {
         return Err(UnboundedError::MaxRationalBits);
     }
@@ -70,10 +67,10 @@ fn arithmetic<'fund>(
 #[implements("FR-196-AC-16", "FR-201-AC-52", "FR-203-AC-29")]
 pub fn solve<N: ProbabilityOperations>(
     product: &ProbProduct,
-    terminal: &[Option<Rational>],
+    terminal: &[Option<Q>],
     objective: UnboundedObjective,
     controls: crate::exact_probabilistic::ExactProbabilityControls<'_, '_>,
-    meter: &mut Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
     storage: &mut u64,
     operations: N,
 ) -> Result<UnboundedResult, UnboundedError> {
@@ -82,10 +79,10 @@ pub fn solve<N: ProbabilityOperations>(
         return Err(UnboundedError::InvalidState);
     }
     let count = terminal.len();
-    let mut admission = operations.admission(meter, storage, limits.document.storage_bytes, cancel);
+    let mut admission = operations.admission(item, storage, limits.document.storage_bytes);
     reserve(
         &mut admission,
-        count.saturating_mul(5 * std::mem::size_of::<usize>() + std::mem::size_of::<Rational>()),
+        count.saturating_mul(5 * std::mem::size_of::<usize>() + std::mem::size_of::<Q>()),
     )?;
     reserve(
         &mut admission,
@@ -186,11 +183,11 @@ pub fn solve<N: ProbabilityOperations>(
             matrix,
             Dense::new(limits, cancel),
             limits.max_rational_bits,
-            admission.meter(),
+            admission.item(),
         )?;
         reserve(
             &mut admission,
-            count.saturating_mul(std::mem::size_of::<Rational>()),
+            count.saturating_mul(std::mem::size_of::<Q>()),
         )?;
         let mut values = terminal
             .iter()

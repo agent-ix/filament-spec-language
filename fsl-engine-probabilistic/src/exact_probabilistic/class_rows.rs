@@ -347,28 +347,25 @@ mod tests {
     #[trace("FR-877-AC-22")]
     #[test]
     fn class_candidate_work_stops_before_a_partial_large_row_is_emitted() {
-        use filament_exact::{Charge, ChargePoint, Integer, LimitKind, Meter};
+        use fsl_foundation::stop_record::StopCause;
 
         let (chain, _) = race();
         let sets = vec![vec![1]; 64];
-        let mut limits = fsl_replay_base::limits::AccountingLimits::default().0;
-        limits.work_units = 32;
-        let mut meter = Meter::new(limits);
+        let item = crate::exact_probabilistic::item::fixture::item_with(
+            filament_exact::Cancel::new(),
+            32,
+        );
         let mut admitted = 0;
         let stopped = chain.joint_bounded(
             &sets,
-            || meter.charge(Charge::new(ChargePoint::GraphEdge).work(Integer::one())),
+            || item.visit(),
             |_| {
                 admitted += 1;
                 Ok(())
             },
         );
-        assert_eq!(
-            stopped
-                .expect_err("candidate validation consumes the work budget")
-                .limit_kind,
-            LimitKind::WorkUnits
-        );
+        let record = stopped.expect_err("candidate validation consumes the visit bound");
+        assert_eq!(record.cause, StopCause::SearchLimit);
         assert_eq!(admitted, 0, "no partially validated class row is retained");
     }
 

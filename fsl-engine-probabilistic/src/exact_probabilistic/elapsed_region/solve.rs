@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Signed terminal values on the producer's proper maximal-component quotient.
 
+use crate::exact_probabilistic::Q;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use filament_exact::{
-    Cancel, Charge, ChargePoint, Identifier, Integer, Meter, Rational, Value, WorkScope,
-};
-use fsl_eval::simulation::model::ClauseOutcome;
+use crate::exact_probabilistic::item::ItemExec;
+use filament_exact::{Identifier, Rational, Value};
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use ix_trace_rs::implements;
 
@@ -23,7 +22,7 @@ pub struct Solution {
     /// Original product root whose strategy and activation reachability were selected.
     pub initial: super::super::ProbStateId,
     cyclic_only: bool,
-    pub values: Vec<Rational>,
+    pub values: Vec<Q>,
     pub recipe: Vec<(usize, ProductAction)>,
     pub witness_states: BTreeSet<usize>,
     pub tight_activates: bool,
@@ -37,13 +36,11 @@ impl Solution {
         &self,
         product: &ProbProduct,
         limits: &ExactProbLimits,
-        cancel: &Cancel,
-        work: &WorkScope,
+        item: &ItemExec<'_>,
     ) -> Result<Option<super::super::super::ProducedWitness>, ProductRefusal> {
         use super::super::super::{ProbStateId, ProducedPath, ProducedStep, ProducedWitness};
         let mut budget = Budget {
-            meter: work.meter(),
-            cancel,
+            item,
             bits: limits.max_rational_bits,
             bytes: limits.document.storage_bytes,
         };
@@ -63,7 +60,7 @@ impl Solution {
         };
         storage.items::<super::super::ProbKey>(product.states.len())?;
         storage.items::<super::super::ProbEdge>(product.edges.len())?;
-        storage.items::<Rational>(self.values.len())?;
+        storage.items::<Q>(self.values.len())?;
         for value in &self.values {
             budget.step()?;
             storage.reserve(rational_bound_bytes(value.max_part_bits()))?;
@@ -148,7 +145,7 @@ impl Solution {
             }
         }
         let start = self.initial.index();
-        type Frame = (usize, Vec<ProducedStep>, Rational);
+        type Frame = (usize, Vec<ProducedStep>, Q);
         storage.items::<Frame>(1)?;
         storage.reserve(rational_bound_bytes(1))?;
         let mut queue = Vec::new();
@@ -210,22 +207,10 @@ impl Solution {
                 path.try_reserve_exact(steps.len().saturating_add(1))
                     .map_err(|_| allocation_refusal())?;
                 for step in &steps {
-                    budget.copy(step_storage(
-                        &step.action,
-                        step.draw.as_deref(),
-                        &step.probability,
-                        &step.elapsed,
-                        &step.rewards,
-                    ))?;
+                    budget.copy()?;
                     path.push(step.clone());
                 }
-                budget.copy(step_storage(
-                    &edge.action,
-                    edge.draw.as_deref(),
-                    &edge.probability,
-                    &edge.elapsed,
-                    &edge.rewards,
-                ))?;
+                budget.copy()?;
                 path.push(edge.clone());
                 queue
                     .try_reserve_exact(1)
@@ -242,7 +227,7 @@ impl Solution {
             let bytes =
                 action_storage(action).ok_or_else(|| fault("elapsed-finite-action-storage"))?;
             storage.reserve(bytes)?;
-            budget.copy(bytes)?;
+            budget.copy()?;
             entries.push((ProbStateId(*state), action.clone()));
         }
         Ok(Some(ProducedWitness { entries, paths }))
@@ -371,40 +356,35 @@ fn step_storage(
     bytes
 }
 
-struct Budget<'a> {
-    meter: Meter,
-    cancel: &'a Cancel,
+struct Budget<'a, 'i> {
+    item: &'a ItemExec<'i>,
     bits: u64,
     bytes: u64,
 }
 
-impl Budget<'_> {
+impl Budget<'_, '_> {
     #[implements("FR-877-AC-10")]
     fn step(&mut self) -> Result<(), ProductRefusal> {
-        if self.cancel.poll() {
-            if let Some(cause) = self.cancel.tripped() {
-                return Err(ProductRefusal::Stopped(ProductStop::Cancelled(cause)));
-            }
-        }
-        self.meter
-            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::one()))
-            .map_err(|error| ProductRefusal::predicate_refused(ClauseOutcome::Incomplete(error)))
+        self.item
+            .visit()
+            .map_err(|record| ProductRefusal::Stopped(ProductStop::Record(record)))
     }
 
     #[implements("FR-877-AC-10")]
-    fn copy(&mut self, bytes: usize) -> Result<(), ProductRefusal> {
-        self.step()?;
-        self.meter
-            .charge(
-                Charge::new(ChargePoint::GraphEdge)
-                    .work(Integer::from(u64::try_from(bytes).unwrap_or(u64::MAX))),
-            )
-            .map_err(|error| ProductRefusal::predicate_refused(ClauseOutcome::Incomplete(error)))
+    fn poll(&mut self) -> Result<(), ProductRefusal> {
+        self.item
+            .poll()
+            .map_err(|record| ProductRefusal::Stopped(ProductStop::Record(record)))
+    }
+
+    #[implements("FR-877-AC-10")]
+    fn copy(&mut self) -> Result<(), ProductRefusal> {
+        self.poll()
     }
 
     #[implements("FR-877-AC-10")]
     fn value(&mut self, value: &Rational) -> Result<(), ProductRefusal> {
-        self.step()?;
+        self.poll()?;
         if value.max_part_bits() > self.bits {
             return Err(ProductRefusal::Stopped(ProductStop::Limit {
                 limit: ModelCheckLimit::ExactProbMaxRationalBits,
@@ -415,12 +395,12 @@ impl Budget<'_> {
     }
 
     #[implements("FR-877-AC-10")]
-    fn matrix(&mut self, rows: usize) -> Result<Vec<Vec<Rational>>, ProductRefusal> {
-        self.step()?;
+    fn matrix(&mut self, rows: usize) -> Result<Vec<Vec<Q>>, ProductRefusal> {
+        self.poll()?;
         let bytes = rows
             .checked_add(1)
             .and_then(|columns| rows.checked_mul(columns))
-            .and_then(|cells| cells.checked_mul(std::mem::size_of::<Rational>()))
+            .and_then(|cells| cells.checked_mul(std::mem::size_of::<Q>()))
             .and_then(|bytes| u64::try_from(bytes).ok());
         if bytes.is_none_or(|bytes| bytes > self.bytes) {
             return Err(ProductRefusal::Stopped(ProductStop::Limit {
@@ -434,14 +414,14 @@ impl Budget<'_> {
 
 #[derive(Clone)]
 struct OptionRow {
-    edges: Vec<(usize, Rational)>,
+    edges: Vec<(usize, Q)>,
     origin: Option<(usize, ProductAction)>,
 }
 
 struct Node {
     members: Vec<usize>,
     options: Vec<OptionRow>,
-    reward: Option<Rational>,
+    reward: Option<Q>,
 }
 
 #[implements("FR-877-AC-13")]
@@ -461,7 +441,7 @@ fn terminal(
     state: usize,
     q: &Rational,
     verdict: Option<MonitorVerdict>,
-) -> Option<Rational> {
+) -> Option<Q> {
     let Some(MonitorState::Measure { phase, .. }) = product.states[state].monitor else {
         return None;
     };
@@ -490,9 +470,9 @@ fn terminal(
 #[implements("FR-877-AC-8", "FR-877-AC-14")]
 fn expect(
     option: &OptionRow,
-    values: &[Rational],
-    budget: &mut Budget<'_>,
-) -> Result<Rational, ProductRefusal> {
+    values: &[Q],
+    budget: &mut Budget<'_, '_>,
+) -> Result<Q, ProductRefusal> {
     let mut sum = zero();
     for (next, probability) in &option.edges {
         let weighted = probability.mul(&values[*next]);
@@ -505,9 +485,9 @@ fn expect(
 
 #[implements("FR-877-AC-8", "FR-877-AC-14")]
 fn matrix_solve(
-    mut rows: Vec<Vec<Rational>>,
-    budget: &mut Budget<'_>,
-) -> Result<Vec<Rational>, ProductRefusal> {
+    mut rows: Vec<Vec<Q>>,
+    budget: &mut Budget<'_, '_>,
+) -> Result<Vec<Q>, ProductRefusal> {
     let count = rows.len();
     for column in 0..count {
         budget.step()?;
@@ -546,8 +526,8 @@ fn matrix_solve(
 fn evaluate(
     nodes: &[Node],
     policy: &[usize],
-    budget: &mut Budget<'_>,
-) -> Result<Vec<Rational>, ProductRefusal> {
+    budget: &mut Budget<'_, '_>,
+) -> Result<Vec<Q>, ProductRefusal> {
     let adjacency: Vec<Vec<usize>> = nodes
         .iter()
         .enumerate()
@@ -623,15 +603,14 @@ pub fn solve(
     maximum: bool,
     analysis: Option<&Analysis>,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
-    work: &WorkScope,
+    item: &ItemExec<'_>,
 ) -> Result<Solution, ProductRefusal> {
     let initial = product
         .initial
         .first()
         .ok_or_else(|| fault("elapsed-initial-state"))?
         .2;
-    solve_at(product, initial, q, maximum, analysis, limits, cancel, work)
+    solve_at(product, initial, q, maximum, analysis, limits, item)
 }
 
 /// Preserve all numeric values while selecting a strategy from this original root.
@@ -644,8 +623,7 @@ pub fn solve_at(
     maximum: bool,
     analysis: Option<&Analysis>,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
-    work: &WorkScope,
+    item: &ItemExec<'_>,
 ) -> Result<Solution, ProductRefusal> {
     if !product
         .initial
@@ -665,8 +643,7 @@ pub fn solve_at(
         maximum,
         analysis,
         limits,
-        cancel,
-        work,
+        item,
         mixed,
     )?;
     if !mixed {
@@ -677,8 +654,7 @@ pub fn solve_at(
     let mut reached = BTreeSet::new();
     let mut pending = VecDeque::from([initial]);
     let mut budget = Budget {
-        meter: work.meter(),
-        cancel,
+        item,
         bits: limits.max_rational_bits,
         bytes: limits.document.storage_bytes,
     };
@@ -735,13 +711,11 @@ fn solve_normalized(
     maximum: bool,
     analysis: Option<&Analysis>,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
-    work: &WorkScope,
+    item: &ItemExec<'_>,
     expand_policy: bool,
 ) -> Result<Solution, ProductRefusal> {
     let mut budget = Budget {
-        meter: work.meter(),
-        cancel,
+        item,
         bits: limits.max_rational_bits,
         bytes: limits.document.storage_bytes,
     };
@@ -812,7 +786,7 @@ fn solve_normalized(
                 if escape.is_zero() {
                     continue;
                 }
-                let mut outside = BTreeMap::<usize, Rational>::new();
+                let mut outside = BTreeMap::<usize, Q>::new();
                 for (to, probability) in &choice.edges {
                     if component && members.contains(to) {
                         continue;
@@ -1004,7 +978,7 @@ fn route_to_exit(
     members: &[usize],
     origin: &(usize, ProductAction),
     selected: &mut [Option<usize>],
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<(), ProductRefusal> {
     let domain: BTreeSet<_> = members.iter().copied().collect();
     let mut reverse = BTreeMap::<usize, Vec<(usize, usize)>>::new();

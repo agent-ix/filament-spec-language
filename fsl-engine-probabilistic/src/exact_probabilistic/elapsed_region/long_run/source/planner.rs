@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Whole current native race inventory and full-proposal completion.
 
+use crate::exact_probabilistic::Q;
 use filament_checked::model::probabilistic::ProbScheduler;
 use filament_exact::Rational;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -36,7 +37,7 @@ where
         &mut self,
         at: usize,
     ) -> Result<(ProbabilityProductKey, Vec<Schedule>), Error> {
-        self.work(1)?;
+        self.poll()?;
         let physical = match &self.source.positions[at].control {
             GeneralLongRunControl::Operation { physical_pre, .. } => {
                 Self::known_id(&self.known, &mut self.admission, physical_pre.as_bytes())?
@@ -168,7 +169,7 @@ where
         &mut self,
         ready: usize,
     ) -> Result<std::rc::Rc<Vec<Window>>, Error> {
-        self.work(1)?;
+        self.poll()?;
         if let Some(windows) = self.windows.get(ready).and_then(Option::as_ref) {
             return Ok(std::rc::Rc::clone(windows));
         }
@@ -186,13 +187,13 @@ where
         let urgent = admitted_urgent(self.timed, &model, &mut self.admission)?;
         let mut windows: Vec<Window> = Vec::new();
         loop {
-            self.work(1)?;
+            self.poll()?;
             let physical = self.representative_of(&model, &geometry)?;
             if self.timed.broken_invariant(&physical)?.is_some() {
                 break;
             }
             for law in self.window_laws_in(&model, &geometry, self.source.positions[ready].phase)? {
-                self.work(1)?;
+                self.poll()?;
                 self.reserve_region(&geometry.region)?;
                 if let Some(window) = windows
                     .iter_mut()
@@ -236,7 +237,7 @@ where
                 .next()
                 .ok_or(ProbabilityDocumentError::MalformedMember("corner"))?;
         }
-        self.work(u64::try_from(windows.len().saturating_mul(windows.len())).unwrap_or(u64::MAX))?;
+        self.poll()?;
         windows.sort_by(|left, right| left.schedule.as_bytes().cmp(right.schedule.as_bytes()));
         self.reserve(std::mem::size_of::<Vec<Window>>() + 2 * std::mem::size_of::<usize>())?;
         let windows = std::rc::Rc::new(windows);
@@ -326,7 +327,7 @@ where
         tied.resize(windows.len(), false);
         let mut result = Vec::new();
         loop {
-            self.work(1)?;
+            self.poll()?;
             if tied.iter().any(|value| *value)
                 && windows.iter().zip(&tied).all(|(window, due)| {
                     !due || actual.iter().any(|law| law.schedule == window.schedule)
@@ -366,7 +367,7 @@ where
         let ready_geometry = self.cloned_geometry(ready)?;
         let mut tie = Vec::new();
         for (window, due) in windows.iter().zip(tied) {
-            self.work(1)?;
+            self.poll()?;
             if *due {
                 Self::reserve_capacity(&mut self.admission, &mut tie, 1)?;
                 tie.push(&window.schedule);
@@ -376,10 +377,10 @@ where
         Self::collection_work(&mut self.admission, Some(windows.len()))?;
         indices.resize(windows.len(), 0_usize);
         loop {
-            self.work(1)?;
+            self.poll()?;
             let mut proposals = Self::retained_buffer(&mut self.admission, windows.len())?;
             for ((window, index), due) in windows.iter().zip(&indices).zip(tied) {
-                self.work(1)?;
+                self.poll()?;
                 proposals.push(law_cell::Proposal {
                     schedule: &window.schedule,
                     region: window
@@ -414,7 +415,7 @@ where
                 {
                     let mut retained = Vec::new();
                     for schedule in &tie {
-                        self.work(1)?;
+                        self.poll()?;
                         let schedule =
                             Self::copy_schedule(schedule, &mut self.admission, self.cancel)?;
                         Self::reserve_capacity(&mut self.admission, &mut retained, 1)?;
@@ -482,7 +483,7 @@ where
         Self::reserve_queue_capacity(&mut self.admission, &mut pending, 1)?;
         pending.push_back((initial, due));
         while let Some((position, remaining)) = pending.pop_front() {
-            self.work(1)?;
+            self.poll()?;
             if remaining.is_empty() {
                 continue;
             }
@@ -543,7 +544,7 @@ where
         position: &Position,
         remaining: &[Schedule],
         laws: Vec<Law<E>>,
-        weights: Option<&[Rational]>,
+        weights: Option<&[Q]>,
         pending: &mut std::collections::VecDeque<(Position, Vec<Schedule>)>,
     ) -> Result<(), Error> {
         if weights.is_none() {
@@ -592,7 +593,7 @@ where
             }
             for draw in law.draws {
                 for post in draw.posts {
-                    self.work(1)?;
+                    self.poll()?;
                     self.reserve_due(remaining)?;
                     let mut next = Vec::new();
                     for schedule in remaining
@@ -614,17 +615,14 @@ where
 
     /// Visit the complete original due list before constructing its continuation.
     #[implements("FR-204-AC-45")]
-    pub(super) fn reserve_due<S>(&mut self, remaining: &[S]) -> Result<(), Error> {
-        self.work(u64::try_from(remaining.len()).unwrap_or(u64::MAX))
+    pub(super) fn reserve_due<S>(&mut self, _remaining: &[S]) -> Result<(), Error> {
+        self.poll()
     }
 
     #[implements("FR-204-AC-45")]
     pub(super) fn reserve_region(&mut self, region: &Region) -> Result<(), Error> {
         let dimensions = region.caps().len();
-        self.work(
-            u64::try_from(dimensions.saturating_mul(dimensions).saturating_add(1))
-                .unwrap_or(u64::MAX),
-        )?;
+        self.poll()?;
         self.reserve(
             std::mem::size_of::<Region>()
                 + dimensions.saturating_mul(
@@ -636,10 +634,7 @@ where
     #[implements("FR-204-AC-45")]
     pub(super) fn reserve_corners(&mut self, region: &Region) -> Result<(), Error> {
         let dimensions = region.caps().len();
-        self.work(
-            u64::try_from(dimensions.saturating_mul(dimensions).saturating_add(1))
-                .unwrap_or(u64::MAX),
-        )?;
+        self.poll()?;
         self.reserve(dimensions.saturating_add(1).saturating_mul(
             std::mem::size_of::<Vec<u64>>() + dimensions.saturating_mul(std::mem::size_of::<u64>()),
         ))

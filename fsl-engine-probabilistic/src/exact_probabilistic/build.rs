@@ -3,18 +3,17 @@
 //! "Behavior"): the product, its state numbering and its edge order are
 //! functions of the subject, the claim and the limits.
 
+use crate::exact_probabilistic::Q;
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_eval::simulation::model::{
-    ModelKeyBudget, ModelKeyError, ModelKeyExpansionError, UndecidedSuccessor,
-};
-use std::cell::RefCell;
+use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError, UndecidedSuccessor};
 use std::collections::{BTreeMap, VecDeque};
 
+use super::item::ItemExec;
 use super::route::ProbabilityOperations;
 use filament_checked::model::probabilistic::CheckedPredicate;
 use filament_checked::model::task::Workload;
 use filament_exact::{
-    Cancel, Identifier, Integer, ObjectReference, Rational, Value, ValueType, WorkScope,
+    Cancel, Identifier, Integer, ObjectReference, Rational, Value, ValueType,
 };
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{AutomatonError, Monitor, PropertyAutomaton};
@@ -27,6 +26,7 @@ use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
+use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use ix_trace_rs::implements;
 
@@ -66,35 +66,25 @@ use crate::model_check::graph::{ProductStateId, RetainedGraph};
     "FR-196-AC-12",
     "FR-196-AC-13"
 )]
+#[implements("FR-203-AC-29")]
 pub fn build_product<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
+    item: &ItemExec<'_>,
     cancel: &Cancel,
     operations: N,
 ) -> Result<ProbBuild, ProductRefusal> {
-    build_retaining_monitor(request, cancel, operations).map(|(build, _)| build)
-}
-
-/// Build a product under a caller-owned item work scope.
-#[cfg(feature = "test-support")]
-#[implements("FR-203-AC-29")]
-pub fn build_product_with_work_scope<N: ProbabilityOperations>(
-    request: ProductRequest<'_>,
-    work: WorkScope,
-    cancel: &Cancel,
-    operations: N,
-) -> Result<ProbBuild, ProductRefusal> {
-    build_retaining_monitor_in_scope(request, work, cancel, operations).map(|(build, _)| build)
+    build_retaining_monitor_in_scope(request, item, cancel, operations).map(|(build, _)| build)
 }
 
 /// Build a timed product through the region construction for route comparisons.
 #[cfg(feature = "test-support")]
 pub fn build_product_with_region_route<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
+    item: &ItemExec<'_>,
     cancel: &Cancel,
     operations: N,
 ) -> Result<ProbBuild, ProductRefusal> {
-    let work = WorkScope::new(request.subject.simulation.limits.meter);
-    match build_configured(request, work, cancel, None, Some(true), operations) {
+    match build_configured(request, item, cancel, None, Some(true), operations) {
         Ok((build, _)) => Ok(build),
         Err(BudgetedProductError::Product(error)) => Err(error),
         Err(BudgetedProductError::Key(_) | BudgetedProductError::Undefined(_)) => Err(
@@ -105,25 +95,16 @@ pub fn build_product_with_region_route<N: ProbabilityOperations>(
 
 /// Retain the reached semantic owner for certificate key projection. The
 /// monitor cache moves once after exploration, never once per product node.
-pub(super) fn build_retaining_monitor<N: ProbabilityOperations>(
-    request: ProductRequest<'_>,
-    cancel: &Cancel,
-    operations: N,
-) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), ProductRefusal> {
-    let work = WorkScope::new(request.subject.simulation.limits.meter);
-    build_retaining_monitor_in_scope(request, work, cancel, operations)
-}
-
-/// [`build_retaining_monitor`] under the item's `work` allowance, so that a
-/// later reading of the same item spends only what the build left (FR-203).
+/// The build spends the item's one state and edge visit count, so a later
+/// reading of the same item spends only what the build left (FR-203).
 #[implements("FR-203-AC-29")]
 pub fn build_retaining_monitor_in_scope<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
-    work: WorkScope,
+    item: &ItemExec<'_>,
     cancel: &Cancel,
     operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), ProductRefusal> {
-    match build_configured(request, work, cancel, None, None, operations) {
+    match build_configured(request, item, cancel, None, None, operations) {
         Ok(result) => Ok(result),
         Err(BudgetedProductError::Product(error)) => Err(error),
         Err(BudgetedProductError::Key(_) | BudgetedProductError::Undefined(_)) => Err(
@@ -137,12 +118,12 @@ pub fn build_retaining_monitor_in_scope<N: ProbabilityOperations>(
 #[implements("FR-203-AC-29")]
 pub fn build_retaining_monitor_routed<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
-    work: WorkScope,
+    item: &ItemExec<'_>,
     region: bool,
     cancel: &Cancel,
     operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), ProductRefusal> {
-    match build_configured(request, work, cancel, None, Some(region), operations) {
+    match build_configured(request, item, cancel, None, Some(region), operations) {
         Ok(result) => Ok(result),
         Err(BudgetedProductError::Product(error)) => Err(error),
         Err(BudgetedProductError::Key(_) | BudgetedProductError::Undefined(_)) => Err(
@@ -169,26 +150,22 @@ test_support_public!(
     }
 );
 
-struct KeyPolicy<'a> {
+struct KeyPolicy {
     identity: IdentityLimits,
-    budget: RefCell<&'a mut dyn ModelKeyBudget>,
 }
 
-/// Retain the semantic monitor while every key uses the item's work allowance.
+/// Retain the semantic monitor while every key is built under the item's
+/// bounds and builder storage.
 #[implements("FR-203-AC-29")]
 pub fn build_retaining_monitor_with_budget_in_scope<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     identity: IdentityLimits,
-    budget: &mut dyn ModelKeyBudget,
-    work: WorkScope,
+    item: &ItemExec<'_>,
     cancel: &Cancel,
     operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), BudgetedProductError> {
-    let policy = KeyPolicy {
-        identity,
-        budget: RefCell::new(budget),
-    };
-    build_configured(request, work, cancel, Some(&policy), None, operations)
+    let policy = KeyPolicy { identity };
+    build_configured(request, item, cancel, Some(&policy), None, operations)
 }
 
 /// Exercise the production budgeted builder without changing public requests.
@@ -196,18 +173,15 @@ pub fn build_retaining_monitor_with_budget_in_scope<N: ProbabilityOperations>(
 pub fn build_product_with_key_budget<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     identity: IdentityLimits,
-    budget: &mut dyn ModelKeyBudget,
+    item: &ItemExec<'_>,
     cancel: &Cancel,
     operations: N,
 ) -> Result<ProbBuild, BudgetedProductError> {
-    let work = WorkScope::new(request.subject.simulation.limits.meter);
-    build_retaining_monitor_with_budget_in_scope(
-        request, identity, budget, work, cancel, operations,
-    )
-    .map(|(build, _)| build)
+    build_retaining_monitor_with_budget_in_scope(request, identity, item, cancel, operations)
+        .map(|(build, _)| build)
 }
 
-/// Admit `simulation` under the item's `work` allowance.
+/// Admit `simulation` under the item's bounds and visit count.
 ///
 /// # Errors
 ///
@@ -215,35 +189,38 @@ pub fn build_product_with_key_budget<N: ProbabilityOperations>(
 /// admit, or the allowance cannot pay a reading admission makes.
 pub fn admit_in_scope<'a>(
     simulation: ModelSimulationRequest<'a>,
-    work: WorkScope,
+    item: &ItemExec<'_>,
     cancel: &Cancel,
 ) -> Result<ModelSystem<'a>, ProductRefusal> {
-    ModelSystem::new_with_work_scope(simulation, work, cancel).map_err(|failure| {
+    ModelSystem::new_probability(simulation, &mut item.ctx_mut()).map_err(|failure| {
         if let Some(cause) = cancel.tripped() {
-            ProductRefusal::Stopped(ProductStop::Cancelled(cause))
-        } else {
-            match failure {
-                fsl_eval::simulation::model::ProbabilityAdmissionFailure::NativeConstruction(
-                    stop,
-                ) => ProductRefusal::Expansion(stop),
-                fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(failure) => {
-                    ProductRefusal::Admission(failure)
-                }
-                fsl_eval::simulation::model::ProbabilityAdmissionFailure::Evaluation(
-                    incomplete,
-                ) => ProductRefusal::Expansion(fsl_eval::simulation::ExpansionStop {
-                    allocation_requested: None,
-                    cause: filament_semantic_value::catalog::CatalogCode::new(
-                        "resource_exhausted",
-                        "insufficient-next-charge",
-                    ),
-                    limit: Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(
-                        incomplete.limit_kind,
-                    )),
-                }),
+            return ProductRefusal::Stopped(ProductStop::Cancelled(cause));
+        }
+        match failure {
+            fsl_eval::simulation::model::ProbabilityAdmissionFailure::NativeConstruction(stop) => {
+                ProductRefusal::Expansion(stop)
+            }
+            fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(
+                AdmissionFailure::Stopped(stop),
+            ) => kernel_stop_refusal(item, stop),
+            fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(failure) => {
+                ProductRefusal::Admission(failure)
+            }
+            fsl_eval::simulation::model::ProbabilityAdmissionFailure::Evaluation(stop) => {
+                kernel_stop_refusal(item, stop)
             }
         }
     })
+}
+
+/// A kernel stop raised in the item as the build's stop. A semantic refusal or
+/// a physical failure is no stop, so the operation that raised it was not
+/// defined.
+pub(super) fn kernel_stop_refusal(item: &ItemExec<'_>, stop: filament_exact::Stop) -> ProductRefusal {
+    item.stop_record(stop).map_or_else(
+        |_| crate::exact_probabilistic::product_fault("kernel-stop-is-a-stop"),
+        |record| ProductRefusal::Stopped(ProductStop::Record(record)),
+    )
 }
 
 mod funded_timed;
@@ -266,10 +243,8 @@ fn plan_refusal(
                 fsl_eval::simulation::model::ClauseOutcome::KernelUndefined(*cause),
             )
         }
-        PlanFault::Measure(fsl_eval::probabilistic::MeasureError::Accounting(error)) => {
-            ProductRefusal::predicate_refused(
-                fsl_eval::simulation::model::ClauseOutcome::Incomplete(*error),
-            )
+        PlanFault::Measure(fsl_eval::probabilistic::MeasureError::Stopped(record)) => {
+            ProductRefusal::Stopped(ProductStop::Record(record))
         }
         PlanFault::Broken(invariant)
         | PlanFault::Measure(fsl_eval::probabilistic::MeasureError::Broken(invariant)) => {
@@ -287,12 +262,7 @@ pub fn automaton_refusal(error: AutomatonError) -> ProductRefusal {
             value: limit,
         }),
         AutomatonError::Cancelled(cause) => ProductRefusal::Stopped(ProductStop::Cancelled(cause)),
-        AutomatonError::Work { limit_kind, limit } => ProductRefusal::Stopped(ProductStop::Limit {
-            limit: ModelCheckLimit::EvaluationMeter {
-                counter: limit_kind,
-            },
-            value: limit,
-        }),
+        AutomatonError::Stopped(record) => ProductRefusal::Stopped(ProductStop::Record(record)),
         other => ProductRefusal::Translation(other),
     }
 }
@@ -486,8 +456,8 @@ struct EdgeLabel {
     choice: ProductAction,
     action: Option<ScheduledIdentity>,
     draw: Option<Vec<Value>>,
-    probability: Rational,
-    elapsed: Rational,
+    probability: Q,
+    elapsed: Q,
     rewards: Vec<(Identifier, Value)>,
 }
 
@@ -617,7 +587,7 @@ struct Planned {
     action: Option<ScheduledIdentity>,
     draw: Option<Vec<Value>>,
     target: Target,
-    probability: Rational,
+    probability: Q,
     rewards: Vec<(Identifier, Value)>,
     /// The model step the edge takes.
     step: Option<TraceStep>,
@@ -631,9 +601,9 @@ pub(super) struct OmittedEdge {
     pub(super) choice: ProductAction,
     pub(super) action: Option<ScheduledIdentity>,
     pub(super) draw: Option<Vec<Value>>,
-    pub(super) probability: Rational,
+    pub(super) probability: Q,
     pub(super) rewards: Vec<(Identifier, Value)>,
-    pub(super) elapsed: Rational,
+    pub(super) elapsed: Q,
 }
 
 /// The step retained during exploration. Its complete product target is
@@ -642,7 +612,7 @@ pub(super) struct OmittedEdge {
 struct TraceStep {
     action: Option<ScheduledIdentity>,
     draw: Option<Vec<Value>>,
-    probability: Rational,
+    probability: Q,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -652,9 +622,9 @@ enum CandidateTargetMode {
     FirstMdpTarget,
 }
 
-struct Builder<'r, 'c, 'p, 'k> {
+struct Builder<'r, 'c, 'p> {
     system: &'r ModelSystem<'r>,
-    key_policy: Option<&'p KeyPolicy<'k>>,
+    key_policy: Option<&'p KeyPolicy>,
     // Qualified reward and eventual-MDP candidates stop at their first target.
     // Independent replay still admits the complete original source model.
     target_mode: CandidateTargetMode,
@@ -663,7 +633,7 @@ struct Builder<'r, 'c, 'p, 'k> {
     plan: Plan<'c>,
     /// The horizon of a bounded event: the last position it reads.
     event_horizon: Option<u64>,
-    measure_meter: filament_exact::Meter,
+    item: &'r ItemExec<'r>,
     reads: Reads<'c>,
     /// Each `over` binding, with the reference its predicates are read for.
     bindings: Vec<(Option<ModelInstance>, Option<ObjectReference>)>,
@@ -799,7 +769,7 @@ pub(super) fn lower_completion(
     completed
 }
 
-impl Builder<'_, '_, '_, '_> {
+impl Builder<'_, '_, '_> {
     fn run(
         mut self,
     ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), BudgetedProductError> {
@@ -851,7 +821,7 @@ impl Builder<'_, '_, '_, '_> {
                     Ok(truths) => truths,
                     Err(hit) => {
                         let (monitor, accumulator) =
-                            self.plan.initial_control(&mut self.measure_meter)?;
+                            self.plan.initial_control(self.item.bounds())?;
                         let key = ProbKey {
                             binding: self.bindings[binding].0.clone(),
                             activation_binding: None,
@@ -864,7 +834,7 @@ impl Builder<'_, '_, '_, '_> {
                         return Err(self.undefined(None, None, None, at, key, hit));
                     }
                 };
-                let (monitor, accumulator) = self.plan.start(&truths, &mut self.measure_meter)?;
+                let (monitor, accumulator) = self.plan.start(&truths, self.item.bounds())?;
                 let key = self.key_of(&state, binding, monitor, accumulator, None)?;
                 self.admit_state(&key)?;
                 super::observe_target_construction();
@@ -931,15 +901,16 @@ impl Builder<'_, '_, '_, '_> {
     }
 
     fn poll(&self) -> Step<()> {
-        if let Some(cause) = self.cancel.tripped() {
-            return Err(ProductRefusal::Stopped(ProductStop::Cancelled(cause)).into());
-        }
-        if self.cancel.poll() {
-            if let Some(cause) = self.cancel.cause() {
-                return Err(ProductRefusal::Stopped(ProductStop::Cancelled(cause)).into());
-            }
-        }
-        Ok(())
+        self.item
+            .poll()
+            .map_err(|record| ProductRefusal::Stopped(ProductStop::Record(record)).into())
+    }
+
+    /// One state or edge visit of the item-wide count.
+    fn visit(&self) -> Step<()> {
+        self.item
+            .visit()
+            .map_err(|record| ProductRefusal::Stopped(ProductStop::Record(record)).into())
     }
 
     fn stopped(limit: ModelCheckLimit, value: usize) -> Halt {
@@ -1112,7 +1083,7 @@ impl Builder<'_, '_, '_, '_> {
     }
 
     fn admit_edge(&self, pending: usize) -> Step<()> {
-        self.poll()?;
+        self.visit()?;
         if self.nodes.edge_count().saturating_add(pending) >= self.max_transitions {
             return Err(Self::stopped(
                 ModelCheckLimit::ExactProbMaxTransitions,
@@ -1185,6 +1156,7 @@ impl Builder<'_, '_, '_, '_> {
                 self.max_states,
             ));
         }
+        self.visit()?;
         let id = ProductStateStore::state_count(&self.nodes);
         let initial = parent
             .map(|parent| self.nodes[parent].initial)
@@ -1357,7 +1329,7 @@ impl Builder<'_, '_, '_, '_> {
             &source.truths,
             &truths,
             rewards,
-            &mut self.measure_meter,
+            self.item.bounds(),
         );
         let (monitor, accumulator) = match advanced {
             Ok(next) => next,
@@ -2094,6 +2066,7 @@ pub fn probe_deep_window_keys<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     depth: usize,
     sorted: bool,
+    item: &ItemExec<'_>,
     cancel: &Cancel,
     operations: N,
 ) -> Result<super::digital::WindowKeyProbe, ProductRefusal> {
@@ -2102,8 +2075,8 @@ pub fn probe_deep_window_keys<N: ProbabilityOperations>(
         claim,
         limits,
     } = request;
-    let work = WorkScope::new(subject.simulation.limits.meter);
-    let system = admit_in_scope(subject.simulation, work, cancel)?;
+
+    let system = admit_in_scope(subject.simulation, item, cancel)?;
     let timed = TimedSystem::for_subject(&system, claim.subject())
         .map_err(|_| crate::exact_probabilistic::product_fault("a-key-probe-subject-is-timed"))?;
     super::digital::probe_window_keys(
@@ -2111,7 +2084,7 @@ pub fn probe_deep_window_keys<N: ProbabilityOperations>(
         timed,
         claim,
         &limits,
-        cancel,
+        item,
         super::digital::WindowKeyProbeOptions { depth, sorted },
         operations,
     )

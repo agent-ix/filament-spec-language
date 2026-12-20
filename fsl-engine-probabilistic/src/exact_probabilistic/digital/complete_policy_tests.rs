@@ -4,7 +4,7 @@
 use super::*;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
-use filament_exact::{CancelCause, WorkScope};
+use filament_exact::CancelCause;
 use fsl_replay_base::product_action::FreeDelay;
 use ix_trace_rs::{implements, trace};
 
@@ -83,15 +83,14 @@ fn native_ready_with_bound<'model, S: Scenario<'model>>(
         .remove(0);
     let fire = timed.delay(&initial, &one()).unwrap().unwrap();
     let cancel = Cancel::new();
-    let work = WorkScope::new(system.meter_limits());
-    let mut meter = work.meter();
+    let item = open_item(cancel.clone());
     let mut storage = 19;
     let mut builder = configured(
         &system,
         timed,
         claim,
         &scenario.exact_limits(),
-        &cancel,
+        item,
         Some(false),
         scenario.operations(),
     )
@@ -164,10 +163,9 @@ fn native_ready_with_bound<'model, S: Scenario<'model>>(
             cancel.cancel(CancelCause::Requested);
         }
         builder.caller_admission = Some(Rc::new(RefCell::new(scenario.operations().admission(
-            &mut meter,
+            item,
             &mut storage,
             19,
-            &cancel,
         ))));
         builder.working_bytes = None;
     }
@@ -314,12 +312,13 @@ fn native_undefined_policy_from<'model, S: Scenario<'model>>(
         .expect("the fixture initial domain constructs")
         .remove(0);
     let cancel = Cancel::new();
+    let item = open_item(cancel.clone());
     let mut builder = configured(
         &system,
         timed,
         claim,
         &scenario.exact_limits(),
-        &cancel,
+        item,
         Some(false),
         scenario.operations(),
     )
@@ -583,12 +582,13 @@ fn native_automatic_given_path<'model, S: Scenario<'model>>(
     let system = ModelSystem::new(request).expect("the system admits");
     let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let cancel = Cancel::new();
+    let item = open_item(cancel.clone());
     let mut builder = configured(
         &system,
         timed,
         claim,
         &scenario.exact_limits(),
-        &cancel,
+        item,
         Some(false),
         scenario.operations(),
     )
@@ -664,12 +664,13 @@ fn automatic_given_distribution_keeps_distinct_complete_physical_chains<
     let system = ModelSystem::new(request).expect("the system admits");
     let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let cancel = Cancel::new();
+    let item = open_item(cancel.clone());
     let mut builder = configured(
         &system,
         timed,
         claim,
         &scenario.exact_limits(),
-        &cancel,
+        item,
         Some(false),
         scenario.operations(),
     )

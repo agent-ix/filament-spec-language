@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original Ready shares for automatic PM-2 dispatch.
 
+use crate::exact_probabilistic::Q;
 use super::*;
 use filament_checked::model::task::Workload;
 use filament_exact::RationalArithmetic;
@@ -16,10 +17,10 @@ use filament_exact::RationalArithmetic;
 #[implements("FR-204-AC-20", "FR-204-AC-45", "FSpec-FR-725-AC-20")]
 pub(in crate::exact_probabilistic) fn original_ready_probabilities<C, E>(
     context: &mut C,
-    probabilities: &mut [Rational],
-    mut lookup: impl FnMut(&mut C, usize) -> Result<Option<(Rational, usize)>, E>,
-    mut count: impl FnMut(&mut C, usize) -> Result<Rational, E>,
-    mut arithmetic: impl FnMut(&mut C, RationalArithmetic<'_>) -> Result<Rational, E>,
+    probabilities: &mut [Q],
+    mut lookup: impl FnMut(&mut C, usize) -> Result<Option<(Q, usize)>, E>,
+    mut count: impl FnMut(&mut C, usize) -> Result<Q, E>,
+    mut arithmetic: impl FnMut(&mut C, RationalArithmetic<'_>) -> Result<Q, E>,
 ) -> Result<(), E> {
     let mut total = zero();
     for (index, probability) in probabilities.iter_mut().enumerate() {
@@ -94,9 +95,7 @@ where
                 self.cancel,
             )
             .map_err(|error| Error::Document(self.admission.refusal(error)))?;
-        self.work(
-            u64::try_from(left_key.len().saturating_add(right_key.len())).unwrap_or(u64::MAX),
-        )?;
+        self.poll()?;
         if left_key != right_key {
             return Ok(Some(false));
         }
@@ -112,18 +111,7 @@ where
         let places = geometry.region.places();
         let timed = self.timed;
         for (slot, place) in timed.places().iter().enumerate() {
-            self.work(
-                u64::try_from(
-                    left.resets()
-                        .len()
-                        .saturating_add(right.resets().len())
-                        .saturating_add(left.carries().len())
-                        .saturating_add(right.carries().len())
-                        .saturating_add(geometry.live.len())
-                        .saturating_add(1),
-                )
-                .unwrap_or(u64::MAX),
-            )?;
+            self.poll()?;
             let live = admitted_live(self.timed, place, left.post(), &mut self.admission)?;
             if live != admitted_live(self.timed, place, right.post(), &mut self.admission)? {
                 return Ok(Some(false));
@@ -223,7 +211,7 @@ where
         let urgent = admitted_urgent(self.timed, &model, &mut self.admission)?;
         let idle = !has_given && admitted_quiescent(self.timed, &model, &mut self.admission)?;
         for window in windows.iter() {
-            self.work(1)?;
+            self.poll()?;
             if self.given_operation(&window.identity.operation)? {
                 continue;
             }
@@ -250,7 +238,7 @@ where
     #[implements("FR-204-AC-20", "FR-204-AC-45", "FSpec-FR-725-AC-20")]
     fn given_operation(&mut self, operation: &str) -> Result<bool, Error> {
         for declaration in self.system.input().probabilistic.delays() {
-            self.work(1)?;
+            self.poll()?;
             let named = declaration.operation();
             let text = self
                 .system
@@ -277,7 +265,7 @@ where
         fire: &ProbabilityProductKey,
         remaining: &[Schedule],
         laws: &[Law<E>],
-    ) -> Result<Option<Vec<Rational>>, Error> {
+    ) -> Result<Option<Vec<Q>>, Error> {
         let ProbScheduler::Workload(name) = &self.claim.scheduler() else {
             return Ok(None);
         };
@@ -298,7 +286,7 @@ where
         let windows = self.current_windows(ready)?;
         let mut eligible = Self::retained_buffer(&mut self.admission, windows.len())?;
         for (index, window) in windows.iter().enumerate() {
-            self.work(1)?;
+            self.poll()?;
             let declared = self.given_operation(&window.identity.operation)?;
             let GeneralLongRunControl::Fire { given, .. } =
                 &self.source.positions[original].control
@@ -331,7 +319,7 @@ where
         remaining: &[Schedule],
         laws: &[Law<E>],
         eligible: impl Clone + ExactSizeIterator<Item = &'window planner::Window>,
-    ) -> Result<Vec<Rational>, Error> {
+    ) -> Result<Vec<Q>, Error> {
         let mut weights = Self::retained_buffer(&mut self.admission, remaining.len())?;
         Self::collection_work(&mut self.admission, Some(remaining.len()))?;
         weights.resize_with(remaining.len(), zero);
@@ -339,7 +327,7 @@ where
             self,
             &mut weights,
             |builder, index| {
-                builder.work(1)?;
+                builder.poll()?;
                 let schedule = remaining
                     .get(index)
                     .ok_or(ProbabilityDocumentError::MalformedMember("state"))?;
@@ -350,14 +338,14 @@ where
                     .clone()
                     .find(|window| window.schedule == law.schedule)
                     .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
-                builder.work(u64::try_from(eligible.len()).unwrap_or(u64::MAX))?;
+                builder.poll()?;
                 let count = eligible
                     .clone()
                     .filter(|candidate| candidate.identity.operation == window.identity.operation)
                     .count();
                 let mut weight = None;
                 for (operation, value) in workload.operations() {
-                    builder.work(1)?;
+                    builder.poll()?;
                     let text = builder
                         .system
                         .operation_text_with_budget(
@@ -395,11 +383,10 @@ where
                 let count = Integer::from(
                     u64::try_from(count).map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?,
                 );
-                fsl_eval::simulation::model::ModelKeyBudget::integer(
-                    &mut builder.admission,
-                    &count,
-                )
-                .map_err(|_| Error::Document(builder.admission.refusal(ModelKeyError::Denied)))?;
+                builder
+                    .admission
+                    .integer(&count)
+                    .map_err(|_| Error::Document(builder.admission.denied()))?;
                 Ok(Rational::from_integer(count))
             },
             |builder, operation| builder.arithmetic(operation),

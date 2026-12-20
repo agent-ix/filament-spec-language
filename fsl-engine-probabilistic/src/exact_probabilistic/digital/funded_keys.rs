@@ -371,27 +371,23 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
             )
             {
                 self.poll()?;
-                let mut meter = self.system.fresh_meter();
                 let scale = Rational::from_integer(Integer::from(self.base_scale));
                 let true_sum = super::super::window::duration_arithmetic(
                     filament_exact::RationalArithmetic::Divide(weighted, &scale),
-                    &mut meter,
+                    self.item,
                 )?;
                 let total_sum = super::super::window::duration_arithmetic(
                     filament_exact::RationalArithmetic::Divide(total, &scale),
-                    &mut meter,
+                    self.item,
                 )?;
                 let working_bytes = self
                     .working_bytes
                     .as_ref()
                     .ok_or_else(|| fault("legacy-working-storage-exists"))?;
                 let mut used = working_bytes.get();
-                let mut admission = self.operations.admission(
-                    &mut meter,
-                    &mut used,
-                    self.max_working_bytes,
-                    self.cancel,
-                );
+                let mut admission =
+                    self.operations
+                        .admission(self.item, &mut used, self.max_working_bytes);
                 let result = admission.digital_key_with_delay(
                     input,
                     self.timed.source().unit_node(),
@@ -455,24 +451,24 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
     #[implements("FR-196-AC-25", "FR-204-AC-45")]
     pub(super) fn with_key_budget<T>(
         &self,
-        apply: impl FnOnce(&mut dyn ProbabilityFunding<'_>) -> Result<T, ModelKeyError>,
+        apply: impl FnOnce(&mut dyn ProbabilityFunding<'_>) -> Result<T, KeyFailure>,
     ) -> Step<T> {
         if let Some(admission) = &self.caller_admission {
             let mut admission = admission.borrow_mut();
             return apply(&mut *admission)
-                .map_err(|error| admission_error(admission.refusal(error)));
+                .map_err(|failure| admission_error(key_refusal(&mut *admission, failure)));
         }
-        let mut meter = self.system.fresh_meter();
         let working_bytes = self
             .working_bytes
             .as_ref()
             .ok_or_else(|| fault("legacy-working-storage-exists"))?;
         let mut used = working_bytes.get();
-        let mut admission =
-            self.operations
-                .admission(&mut meter, &mut used, self.max_working_bytes, self.cancel);
-        let result = apply(&mut admission)
-            .map_err(|error| ProductRefusal::Document(Box::new(admission.refusal(error))));
+        let mut admission = self
+            .operations
+            .admission(self.item, &mut used, self.max_working_bytes);
+        let result = apply(&mut admission).map_err(|failure| {
+            ProductRefusal::Document(Box::new(key_refusal(&mut admission, failure)))
+        });
         drop(admission);
         working_bytes.set(used);
         result.map_err(Halt::from)

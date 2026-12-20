@@ -61,17 +61,11 @@ impl SourceGraph {
                 .map_err(|error| {
                     super::super::source_admission_refusal(admission.refusal(error))
                 })?;
-            admission
-                .work(
-                    u64::try_from(actual.len().min(expected.len()))
-                        .unwrap_or(u64::MAX)
-                        .saturating_add(1),
+            admission.poll().map_err(|_| {
+                super::super::source_admission_refusal(
+                    admission.denied(),
                 )
-                .map_err(|_| {
-                    super::super::source_admission_refusal(
-                        admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
-                    )
-                })?;
+            })?;
             if actual != *expected {
                 return Ok(None);
             }
@@ -107,7 +101,7 @@ impl SourceGraph {
             .reserve_storage(u64::try_from(key.as_bytes().len()).unwrap_or(u64::MAX))
             .map_err(|_| {
                 super::super::source_admission_refusal(
-                    admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
+                    admission.denied(),
                 )
             })?;
         let key = ProbKey {
@@ -137,17 +131,11 @@ fn coarsen<'fund>(
     if divisor == 0 || region.caps().len() != caps.len() {
         return Ok(None);
     }
-    admission
-        .work(
-            u64::try_from(caps.len())
-                .unwrap_or(u64::MAX)
-                .saturating_add(1),
+    admission.poll().map_err(|_| {
+        super::super::source_admission_refusal(
+            admission.denied(),
         )
-        .map_err(|_| {
-            super::super::source_admission_refusal(
-                admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
-            )
-        })?;
+    })?;
     for (old, cap) in region.caps().iter().zip(caps) {
         let Some(last) = cap
             .checked_sub(1)
@@ -168,13 +156,12 @@ fn coarsen<'fund>(
         .reserve_storage(u64::try_from(count.saturating_mul(width)).unwrap_or(u64::MAX))
         .map_err(|_| {
             super::super::source_admission_refusal(
-                admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
+                admission.denied(),
             )
         })?;
-    let work = u64::try_from(count).unwrap_or(u64::MAX).saturating_add(1);
-    admission.work(work.saturating_mul(work)).map_err(|_| {
+    admission.poll().map_err(|_| {
         super::super::source_admission_refusal(
-            admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
+            admission.denied(),
         )
     })?;
     let old = region.places();

@@ -15,43 +15,40 @@
 //! state. The checker has its own monitor (FR-921 item 6); the two share no
 //! code, so a defect here is not certified.
 
+use crate::exact_probabilistic::Q;
 use super::ProductRefusal;
-use filament_exact::{Integer, Meter, Outcome, Rational, RationalArithmetic};
+use super::item::ItemExec;
+use filament_exact::{Integer, Outcome, Rational, RationalArithmetic};
 use fsl_eval::simulation::model::{WindowLock, WindowLockValue, LOCKED_WINDOW_MEASURE};
 use filament_checked::model::probabilistic::Bound;
 use ix_trace_rs::implements;
 
-/// Duration arithmetic spends the original item's scalar and work allowance.
+/// Duration arithmetic runs under the item's value bounds and storage; a
+/// stop of any cause is the item's stop, never a refusal of the model.
 #[implements("FR-196-AC-32", "FR-204-AC-59")]
 pub(super) fn duration_arithmetic(
     operation: RationalArithmetic<'_>,
-    meter: &mut Meter,
-) -> Result<Rational, ProductRefusal> {
-    if let Some(cancel) = meter.cancel() {
-        cancel.poll();
-        if let Some(cause) = cancel.tripped() {
-            return Err(ProductRefusal::Stopped(super::ProductStop::Cancelled(
-                cause,
-            )));
-        }
-    }
-    let outcome = filament_exact::evaluate_rational_arithmetic(operation, None, meter);
-    if let Some(cause) = meter.cancel().and_then(filament_exact::Cancel::tripped) {
-        return Err(ProductRefusal::Stopped(super::ProductStop::Cancelled(
-            cause,
-        )));
-    }
+    item: &ItemExec<'_>,
+) -> Result<Q, ProductRefusal> {
+    item.poll()
+        .map_err(|record| ProductRefusal::Stopped(super::ProductStop::Record(record)))?;
+    let outcome = filament_exact::evaluate_rational_arithmetic(
+        operation,
+        None,
+        item.bounds(),
+        item.storage(),
+    );
     match outcome {
         Outcome::Completed(value) => Ok(value),
-        Outcome::Incomplete(cause) => Err(ProductRefusal::predicate_refused(
-            fsl_eval::simulation::model::ClauseOutcome::Incomplete(cause),
-        )),
-        Outcome::Undefined(_) | Outcome::Refused(_) => Err(ProductRefusal::Internal(
-            filament_semantic_value::catalog::InternalFault::new(
-                "exact-window-duration",
-                "nonnegative-duration-and-positive-scale",
-            ),
-        )),
+        Outcome::Stopped(stop) => match item.exec().stop_record(stop) {
+            Ok(record) => Err(ProductRefusal::Stopped(super::ProductStop::Record(record))),
+            Err(_) => Err(ProductRefusal::Internal(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "exact-window-duration",
+                    "nonnegative-duration-and-positive-scale",
+                ),
+            )),
+        },
     }
 }
 
@@ -140,7 +137,7 @@ pub(super) enum FractionPhase {
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(super) enum Amount {
     /// The exact amount, at most the claim's threshold `c`.
-    Exact(Rational),
+    Exact(Q),
     /// Every amount above `c`: the one value that keeps the product finite.
     AboveBound,
 }
@@ -162,9 +159,9 @@ pub(super) enum WindowControl {
         /// `P` at the current position, which a later step leaves.
         here: bool,
         /// The weighted count `t` of window positions where `P` holds.
-        weighted: Rational,
+        weighted: Q,
         /// The total weight `T` of the window positions read so far.
-        total: Rational,
+        total: Q,
     },
 }
 
@@ -185,21 +182,21 @@ pub(super) struct WindowState {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum WindowPayoff {
     /// An exact value.
-    Value(Rational),
+    Value(Q),
     /// A complete fraction whose window positions weigh 0 in total: a
     /// division by zero (FSpec FR-421 "Time-window measures").
     Undefined,
 }
 
-fn zero() -> Rational {
+fn zero() -> Q {
     Rational::from_integer(Integer::from(0_i64))
 }
 
-fn one() -> Rational {
+fn one() -> Q {
     Rational::from_integer(Integer::from(1_i64))
 }
 
-fn indicator(holds: bool) -> Rational {
+fn indicator(holds: bool) -> Q {
     if holds {
         one()
     } else {
@@ -279,7 +276,7 @@ impl WindowMeasure {
         &self,
         state: &mut WindowState,
         units: u64,
-        meter: &mut Meter,
+        item: &ItemExec<'_>,
     ) -> Result<(), ProductRefusal> {
         if state.is_decided() || state.positions {
             return Ok(());
@@ -300,11 +297,11 @@ impl WindowMeasure {
             let elapsed = units.min(state.horizon.saturating_sub(state.clock));
             let duration = Rational::from_integer(Integer::from(elapsed));
             let next_weighted = if *here {
-                duration_arithmetic(RationalArithmetic::Add(weighted, &duration), meter)?
+                duration_arithmetic(RationalArithmetic::Add(weighted, &duration), item)?
             } else {
                 weighted.clone()
             };
-            let next_total = duration_arithmetic(RationalArithmetic::Add(total, &duration), meter)?;
+            let next_total = duration_arithmetic(RationalArithmetic::Add(total, &duration), item)?;
             *weighted = next_weighted;
             *total = next_total;
             state.clock = state.clock.saturating_add(elapsed);
@@ -425,7 +422,7 @@ impl WindowMeasure {
     pub(super) fn enter_tail(
         &self,
         state: &mut WindowState,
-        meter: &mut Meter,
+        item: &ItemExec<'_>,
     ) -> Result<(), ProductRefusal> {
         if state.is_decided() {
             return Ok(());
@@ -437,7 +434,7 @@ impl WindowMeasure {
                 ..
             }
         ) {
-            self.delay(state, state.horizon.saturating_sub(state.clock), meter)?;
+            self.delay(state, state.horizon.saturating_sub(state.clock), item)?;
             return Ok(());
         }
         match (self, &mut state.control) {
@@ -460,7 +457,7 @@ impl WindowMeasure {
         &self,
         state: &WindowState,
         locked: bool,
-        meter: &mut Meter,
+        item: &ItemExec<'_>,
     ) -> Result<Option<WindowPayoff>, ProductRefusal> {
         let Self::Fraction {
             weight: FractionWeight::Delay,
@@ -493,14 +490,14 @@ impl WindowMeasure {
         } else if total.is_zero() {
             return Ok(Some(WindowPayoff::Undefined));
         } else {
-            duration_arithmetic(RationalArithmetic::Divide(weighted, total), meter)?
+            duration_arithmetic(RationalArithmetic::Divide(weighted, total), item)?
         };
         let value = match read {
             FractionRead::Mean => value,
             FractionRead::Compare(bound) => {
                 let (Bound::AtLeast(threshold) | Bound::AtMost(threshold)) = bound;
                 let difference =
-                    duration_arithmetic(RationalArithmetic::Subtract(&value, threshold), meter)?;
+                    duration_arithmetic(RationalArithmetic::Subtract(&value, threshold), item)?;
                 indicator(match bound {
                     Bound::AtLeast(_) => !difference.numerator().is_negative(),
                     Bound::AtMost(_) => {
@@ -624,10 +621,6 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
 
-    fn meter() -> Meter {
-        Meter::new(fsl_replay_base::limits::AccountingLimits::default().0)
-    }
-
     #[trace("FR-196-AC-32", "FR-204-AC-59")]
     #[test]
     fn duration_weighting_clips_and_preserves_real_observations() {
@@ -698,40 +691,35 @@ mod tests {
             Some(WindowPayoff::Undefined)
         );
     }
-
     #[trace("FR-204-AC-59")]
     #[test]
-    fn duration_arithmetic_preserves_the_actual_allowance_and_cancel_cause() {
+    fn duration_arithmetic_deadline_and_cancel_are_stops_never_a_refusal() {
+        use fsl_foundation::stop_record::StopCause;
         let measure = mean(FractionWeight::Delay);
         let original = measure.start(5, false, p(true));
-        let mut state = original.clone();
-        let mut limits = fsl_replay_base::limits::AccountingLimits::default().0;
-        limits.work_units = 0;
-        let stopped = measure.delay(&mut state, 2, &mut Meter::new(limits));
-        assert!(matches!(
-            stopped,
-            Err(ProductRefusal::PredicateRefused(outcome))
-                if matches!(outcome.as_ref(), fsl_eval::simulation::model::ClauseOutcome::Incomplete(_))
-        ));
-        assert_eq!(state, original);
-        let cancel = filament_exact::Cancel::new();
-        cancel.cancel(filament_exact::CancelCause::Deadline);
-        let stopped = measure.delay(&mut state, 2, &mut meter().with_cancel(cancel));
-        assert!(matches!(
-            stopped,
-            Err(ProductRefusal::Stopped(
-                super::super::ProductStop::Cancelled(filament_exact::CancelCause::Deadline)
-            ))
-        ));
-        assert_eq!(state, original);
+        for (cause, expected) in [
+            (filament_exact::CancelCause::Deadline, StopCause::Deadline),
+            (filament_exact::CancelCause::Requested, StopCause::Cancelled),
+        ] {
+            let mut state = original.clone();
+            let cancel = filament_exact::Cancel::new();
+            cancel.cancel(cause);
+            let item = super::super::item::fixture::item_with(cancel, u64::MAX);
+            let stopped = measure.delay(&mut state, 2, &item);
+            assert!(matches!(
+                stopped,
+                Err(ProductRefusal::Stopped(super::super::ProductStop::Record(record)))
+                    if record.cause == expected
+            ));
+            assert_eq!(state, original);
+        }
     }
-
-    fn q(numerator: i64, denominator: i64) -> Rational {
+    fn q(numerator: i64, denominator: i64) -> Q {
         Rational::new(Integer::from(numerator), Integer::from(denominator))
             .expect("nonzero denominator")
     }
 
-    fn n(value: i64) -> Rational {
+    fn n(value: i64) -> Q {
         q(value, 1)
     }
 
@@ -761,11 +749,11 @@ mod tests {
         for next in moves {
             match next {
                 Move::Delay(units) => measure
-                    .delay(&mut state, *units, &mut meter())
+                    .delay(&mut state, *units, &super::super::item::fixture::item())
                     .expect("admitted duration"),
                 Move::Step(reward, post) => measure.step(&mut state, &n(*reward), *post),
                 Move::Tail => measure
-                    .enter_tail(&mut state, &mut meter())
+                    .enter_tail(&mut state, &super::super::item::fixture::item())
                     .expect("admitted tail"),
             }
         }
@@ -791,7 +779,7 @@ mod tests {
         }
     }
 
-    fn value(payoff: Option<WindowPayoff>) -> Rational {
+    fn value(payoff: Option<WindowPayoff>) -> Q {
         match payoff {
             Some(WindowPayoff::Value(value)) => value,
             other => panic!("expected a decided value, got {other:?}"),
@@ -1139,7 +1127,7 @@ mod tests {
         let read = |phase: u8| ab(phase == 0, phase == 2);
         let mut state = steps.start(5, false, read(0));
         steps
-            .delay(&mut state, 2, &mut meter())
+            .delay(&mut state, 2, &super::super::item::fixture::item())
             .expect("admitted duration");
         steps.step(&mut state, &n(1), read(1));
         let mut seen = Vec::new();
@@ -1213,11 +1201,11 @@ mod tests {
         let measure = mean(FractionWeight::Reward);
         let mut state = measure.start(5, false, p(false));
         measure
-            .delay(&mut state, 2, &mut meter())
+            .delay(&mut state, 2, &super::super::item::fixture::item())
             .expect("admitted duration");
         measure.step(&mut state, &n(1), p(true));
         measure
-            .delay(&mut state, 10, &mut meter())
+            .delay(&mut state, 10, &super::super::item::fixture::item())
             .expect("admitted duration");
         assert_eq!(state.clock, 6);
         assert_eq!(
@@ -1317,12 +1305,12 @@ mod tests {
         let measure = steps_at_most(5);
         let mut state = measure.start(3, false, ab(false, false));
         measure
-            .delay(&mut state, 10, &mut meter())
+            .delay(&mut state, 10, &super::super::item::fixture::item())
             .expect("admitted duration");
         assert_eq!(state.clock, 4);
         assert!(state.is_decided());
         measure
-            .delay(&mut state, 1, &mut meter())
+            .delay(&mut state, 1, &super::super::item::fixture::item())
             .expect("admitted duration");
         assert_eq!(state.clock, 4);
     }

@@ -95,12 +95,13 @@ fn silent_delay_holds_truth_and_actual_idle_observation_reads_the_advanced_clock
     let system = ModelSystem::new(request).expect("the system admits");
     let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let cancel = Cancel::new();
+    let item = open_item(cancel.clone());
     let mut builder = configured(
         &system,
         timed,
         claim,
         &scenario.exact_limits(),
-        &cancel,
+        item,
         Some(false),
         scenario.operations(),
     )
@@ -168,12 +169,13 @@ fn initial_each_first_undefined_preserves_guard_before_target_and_native_phase<
         let system = ModelSystem::new(request).expect("the system admits");
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = Cancel::new();
+        let item = open_item(cancel.clone());
         let mut builder = configured(
             &system,
             timed,
             claim,
             &scenario.exact_limits(),
-            &cancel,
+            item,
             Some(false),
             scenario.operations(),
         )
@@ -208,12 +210,13 @@ fn actual_each_post_keeps_activation_sticky_when_the_guard_later_becomes_undefin
     let system = ModelSystem::new(request).expect("the system admits");
     let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let cancel = Cancel::new();
+    let item = open_item(cancel.clone());
     let mut builder = configured(
         &system,
         timed,
         claim,
         &scenario.exact_limits(),
-        &cancel,
+        item,
         Some(false),
         scenario.operations(),
     )
@@ -258,12 +261,13 @@ fn later_each_activation_precedes_the_first_undefined_target_at_the_actual_post<
     let system = ModelSystem::new(request).expect("the system admits");
     let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let cancel = Cancel::new();
+    let item = open_item(cancel.clone());
     let mut builder = configured(
         &system,
         timed,
         claim,
         &scenario.exact_limits(),
-        &cancel,
+        item,
         Some(false),
         scenario.operations(),
     )
@@ -321,12 +325,13 @@ fn certificate_key_attaches_the_actual_native_pending_draw_even_when_the_draw_is
     let system = ModelSystem::new(request).expect("the system admits");
     let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let cancel = Cancel::new();
+    let item = open_item(cancel.clone());
     let mut builder = configured(
         &system,
         timed,
         claim,
         &scenario.exact_limits(),
-        &cancel,
+        item,
         Some(false),
         scenario.operations(),
     )
@@ -344,13 +349,9 @@ fn certificate_key_attaches_the_actual_native_pending_draw_even_when_the_draw_is
     let scheduled = system
         .scheduled_transition(draw.transition)
         .expect("actual original scheduled transition");
-    let mut meter = system.fresh_meter();
     let mut used = 0;
     let identity_bytes = {
-        let mut admission =
-            scenario
-                .operations()
-                .admission(&mut meter, &mut used, 1 << 20, &cancel);
+        let mut admission = scenario.operations().admission(item, &mut used, 1 << 20);
         system
             .pending_transition_key_bytes_with_budget(
                 &scheduled,
@@ -397,13 +398,14 @@ fn a_native_post_resolution_retains_its_actual_complete_drawn_invocation<
     let (request, claim, _) = scenario.fixture(0);
     let system = ModelSystem::new(request).expect("the system admits");
     let cancel = Cancel::new();
+    let item = open_item(cancel.clone());
     let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let mut builder = configured(
         &system,
         timed,
         claim,
         &scenario.exact_limits(),
-        &cancel,
+        item,
         Some(false),
         scenario.operations(),
     )
@@ -488,13 +490,14 @@ fn a_legal_post_is_observed_before_its_later_undefined_kernel_is_expanded<
     let (request, claim, _) = scenario.fixture(0);
     let system = ModelSystem::new(request).expect("the system admits");
     let cancel = Cancel::new();
+    let item = open_item(cancel.clone());
     let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let mut builder = configured(
         &system,
         timed,
         claim,
         &scenario.exact_limits(),
-        &cancel,
+        item,
         Some(false),
         scenario.operations(),
     )
@@ -548,12 +551,13 @@ fn native_tied_continuation_reads_the_updated_window_residual_and_restores_the_f
     let system = ModelSystem::new(request).expect("the system admits");
     let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let cancel = Cancel::new();
+    let item = open_item(cancel.clone());
     let mut builder = configured(
         &system,
         timed,
         claim,
         &scenario.exact_limits(),
-        &cancel,
+        item,
         Some(true),
         scenario.operations(),
     )

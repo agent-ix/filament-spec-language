@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
+use crate::exact_probabilistic::item::fixture;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
-use fsl_replay_base::limits::AccountingLimits;
 use ix_trace_rs::trace;
 
 pub(super) fn run_scenario<'model, S: Scenario<'model>>(name: &str, scenario: &mut S) -> bool {
@@ -44,13 +44,11 @@ fn source_region_coarsening_orders_residues_before_native_fraction_classes<
         ],
     )
     .unwrap();
-    let cancel = Cancel::new();
-    let mut meter = filament_exact::Meter::new(AccountingLimits::default().0);
+    let item = fixture::item();
     let mut storage = 0;
-    let mut admission =
-        scenario
-            .operations()
-            .admission(&mut meter, &mut storage, u64::MAX, &cancel);
+    let mut admission = scenario
+        .operations()
+        .admission(&item, &mut storage, u64::MAX);
     let clocks = coarsen(&region, &[4; 5], 2, &mut admission)
         .unwrap()
         .unwrap();
@@ -83,13 +81,11 @@ fn source_region_coarsening_refuses_an_old_saturated_interval_crossing_source_bo
     scenario: &mut S,
 ) {
     let region = Region::of(&[5], &[ClockPlace::Saturated]).unwrap();
-    let cancel = Cancel::new();
-    let mut meter = filament_exact::Meter::new(AccountingLimits::default().0);
+    let item = fixture::item();
     let mut storage = 0;
-    let mut admission =
-        scenario
-            .operations()
-            .admission(&mut meter, &mut storage, u64::MAX, &cancel);
+    let mut admission = scenario
+        .operations()
+        .admission(&item, &mut storage, u64::MAX);
     assert!(
         coarsen(&region, &[4], 2, &mut admission).unwrap().is_none(),
         "native x>4 spans source x/2<3 and x/2>3, so it has no single source place"

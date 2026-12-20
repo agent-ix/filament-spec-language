@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The producer's three-stage causal expansion of actual reset positions.
 
+use crate::exact_probabilistic::Q;
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
-use filament_exact::{Cancel, Integer, Meter, Rational};
+use filament_exact::{Cancel, Integer, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
@@ -44,7 +45,7 @@ pub enum Stage<'a> {
     Lock {
         held: bool,
         source: &'a ProbabilityProductKey,
-        delay: &'a Rational,
+        delay: &'a Q,
     },
 }
 
@@ -110,7 +111,7 @@ pub fn expand(
     make_key: &mut dyn FnMut(usize, Stage<'_>) -> BuildResult<ProbabilityProductKey>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    meter: &mut Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
 ) -> BuildResult<Expanded> {
     if held.len() != source.states.len() {
         // every actual position needs one held truth.
@@ -119,7 +120,7 @@ pub fn expand(
     let mut budget = Admission {
         limits,
         cancel,
-        meter,
+        item,
         retained: 0,
     };
     let mut product = ProbProduct {
@@ -363,8 +364,8 @@ fn edge(
     from: ProbStateId,
     to: ProbStateId,
     choice: ProductAction,
-    probability: Rational,
-    elapsed: Rational,
+    probability: Q,
+    elapsed: Q,
     action: Option<fsl_eval::simulation::model::ScheduledIdentity>,
     draw: Option<Vec<filament_exact::Value>>,
     budget: &mut Admission<'_>,
@@ -394,9 +395,9 @@ fn edge(
     Ok(())
 }
 
-fn zero() -> Rational {
+fn zero() -> Q {
     Rational::from_integer(Integer::zero())
 }
-fn one() -> Rational {
+fn one() -> Q {
     Rational::from_integer(Integer::one())
 }

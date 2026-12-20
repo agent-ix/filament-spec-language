@@ -5,7 +5,8 @@ use super::*;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
 type Admission<'a, O> = <O as ProbabilityOperations>::Admission<'a>;
-use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind, WorkScope};
+use crate::exact_probabilistic::item::{fixture, ItemExec};
+use filament_exact::CancelCause;
 use ix_trace_rs::trace;
 
 type NativeKey<A> =
@@ -21,15 +22,14 @@ fn original_planner_payloads<'model, S: Scenario<'model>>(
     Vec<ProbabilityProductKey>,
     Position,
     u64,
-    WorkScope,
-    Cancel,
+    ItemExec<'static>,
     u64,
 ) {
     let (request, claim, reference) = scenario.fixture(0);
     let reference = reference.expect("the original source binding is supplied");
-    let cancel = Cancel::new();
-    let work = WorkScope::new(scenario.scalar_limits());
-    let system = ModelSystem::new_probability_worker(request, work.clone(), &cancel).unwrap();
+    let item = fixture::item();
+    let cancel = item.cancel();
+    let system = ModelSystem::new_probability_worker(request, item.exec()).unwrap();
     let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
         panic!("native delay fraction")
     };
@@ -41,15 +41,13 @@ fn original_planner_payloads<'model, S: Scenario<'model>>(
         .pop()
         .unwrap();
     let exact_limits = scenario.exact_limits();
-    let limits = ProbabilityDocumentLimits::for_exact(&exact_limits, system.meter_limits());
-    let mut meter = work.meter();
+    let limits = ProbabilityDocumentLimits::for_exact(&exact_limits);
     let mut storage = 23;
-    let mut admission =
-        scenario
-            .operations()
-            .admission(&mut meter, &mut storage, limits.storage_bytes, &cancel);
+    let mut admission = scenario
+        .operations()
+        .admission(&item, &mut storage, limits.storage_bytes);
     let grid =
-        super::super::grid::derive(&timed, claim, &exact_limits, &cancel, &mut admission).unwrap();
+        super::super::grid::derive(&timed, claim, &exact_limits, cancel, &mut admission).unwrap();
     let keys = key::NativeKeys::new(
         &timed,
         (&grid.caps, grid.scale),
@@ -57,11 +55,11 @@ fn original_planner_payloads<'model, S: Scenario<'model>>(
         None,
         IdentityLimits::default(),
         &mut admission,
-        &cancel,
+        cancel,
     )
     .unwrap();
     let initial = timed
-        .initial_with_budget(IdentityLimits::default(), &mut admission, &cancel)
+        .initial_with_budget(IdentityLimits::default(), &mut admission, cancel)
         .unwrap()
         .remove(0);
     let mut live = Vec::new();
@@ -106,10 +104,10 @@ fn original_planner_payloads<'model, S: Scenario<'model>>(
         caps: &grid.caps,
         scale: grid.scale,
         limits,
-        cancel: &cancel,
+        cancel,
         admission,
         key: |position: &Position, budget: &mut Admission<'_, S::Operations>| {
-            keys.key(&timed, position, budget, &cancel)
+            keys.key(&timed, position, budget, cancel)
         },
         source,
         known: SourceMap::new(true),
@@ -203,14 +201,14 @@ fn original_planner_payloads<'model, S: Scenario<'model>>(
         .collect::<Vec<_>>();
     assert!(keys.len() > 2);
     drop(builder);
-    (keys, position, storage, work, cancel, limits.storage_bytes)
+    (keys, position, storage, item, limits.storage_bytes)
 }
 
 #[trace("FR-196-AC-29", "FR-196-AC-31", "FR-204-AC-45")]
 fn general_planner_buffers_keep_native_ready_cache_due_and_payloads<'model, S: Scenario<'model>>(
     scenario: &mut S,
 ) {
-    let (keys, position, storage, _, _, _) = original_planner_payloads(scenario);
+    let (keys, position, storage, _, _) = original_planner_payloads(scenario);
     assert!(storage > 23);
     assert!(keys.windows(2).any(|pair| pair[0] != pair[1]));
     assert!(!position.geometry.live.is_empty());
@@ -223,16 +221,14 @@ fn general_planner_scalar_copy_keeps_exact_prefix_short_work_and_deadline<
 >(
     scenario: &mut S,
 ) {
-    let (_, position, mut storage, work, cancel, _) = original_planner_payloads(scenario);
+    let (_, position, mut storage, item, _) = original_planner_payloads(scenario);
     let original = &position.geometry.corner;
     assert!(!original.is_empty());
     let bytes = u64::try_from(original.len() * std::mem::size_of::<u64>()).unwrap();
-    let mut meter = work.meter();
     let paid = storage;
-    let mut admission =
-        scenario
-            .operations()
-            .admission(&mut meter, &mut storage, paid + bytes, &cancel);
+    let mut admission = scenario
+        .operations()
+        .admission(&item, &mut storage, paid + bytes);
     let copied =
         Builder::<Admission<'_, S::Operations>, NativeKey<Admission<'_, S::Operations>>>::copied_scalars(&mut admission, original)
             .unwrap();
@@ -241,33 +237,18 @@ fn general_planner_scalar_copy_keeps_exact_prefix_short_work_and_deadline<
     drop(admission);
     assert_eq!(storage, paid + bytes);
     let paid = storage;
-    let mut admission =
-        scenario
-            .operations()
-            .admission(&mut meter, &mut storage, paid + bytes - 1, &cancel);
+    let mut admission = scenario
+        .operations()
+        .admission(&item, &mut storage, paid + bytes - 1);
     assert!(
         matches!(Builder::<Admission<'_, S::Operations>, NativeKey<Admission<'_, S::Operations>>>::copied_scalars(&mut admission, original),
         Err(Error::Document(ProbabilityDocumentError::Limit { limit: ProbabilityDocumentLimit::StorageBytes, actual, .. })) if actual == paid + bytes)
     );
     drop(admission);
     assert_eq!(storage, paid);
-    let remaining = scenario.scalar_limits().work_units - work.consumed_work();
-    work.meter()
-        .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(remaining)))
-        .unwrap();
-    let mut admission = scenario
-        .operations()
-        .admission(&mut meter, &mut storage, paid, &cancel);
-    assert!(
-        matches!(Builder::<Admission<'_, S::Operations>, NativeKey<Admission<'_, S::Operations>>>::copied_scalars(&mut admission, original),
-        Err(Error::Document(ProbabilityDocumentError::Accounting(record))) if record.limit_kind == LimitKind::WorkUnits)
-    );
-    drop(admission);
-    cancel.cancel(CancelCause::Deadline);
-    cancel.cancel(CancelCause::Requested);
-    let mut admission = scenario
-        .operations()
-        .admission(&mut meter, &mut storage, paid, &cancel);
+    item.cancel().cancel(CancelCause::Deadline);
+    item.cancel().cancel(CancelCause::Requested);
+    let mut admission = scenario.operations().admission(&item, &mut storage, paid);
     assert!(matches!(
         Builder::<Admission<'_, S::Operations>, NativeKey<Admission<'_, S::Operations>>>::copied_scalars(&mut admission, original),
         Err(Error::Document(ProbabilityDocumentError::Cancelled(
@@ -285,13 +266,11 @@ fn general_distinct_byte_storage_copies_native_duplicates_then_stops_growth<
 >(
     scenario: &mut S,
 ) {
-    let (keys, _, mut storage, work, cancel, original_bound) = original_planner_payloads(scenario);
-    let mut meter = work.meter();
+    let (keys, _, mut storage, item, original_bound) = original_planner_payloads(scenario);
     let mut distinct = SourceSet::new(true);
-    let mut admission =
-        scenario
-            .operations()
-            .admission(&mut meter, &mut storage, original_bound, &cancel);
+    let mut admission = scenario
+        .operations()
+        .admission(&item, &mut storage, original_bound);
     assert!(
         Builder::<Admission<'_, S::Operations>, NativeKey<Admission<'_, S::Operations>>>::retain_distinct_key(
             &mut admission,
@@ -306,10 +285,9 @@ fn general_distinct_byte_storage_copies_native_duplicates_then_stops_growth<
     );
     drop(admission);
     let paid = storage;
-    let mut admission =
-        scenario
-            .operations()
-            .admission(&mut meter, &mut storage, original_bound, &cancel);
+    let mut admission = scenario
+        .operations()
+        .admission(&item, &mut storage, original_bound);
     assert!(
         !Builder::<Admission<'_, S::Operations>, NativeKey<Admission<'_, S::Operations>>>::retain_distinct_key(
             &mut admission,
@@ -331,10 +309,9 @@ fn general_distinct_byte_storage_copies_native_duplicates_then_stops_growth<
         if records.len() == records.capacity() {
             break;
         }
-        let mut admission =
-            scenario
-                .operations()
-                .admission(&mut meter, &mut storage, original_bound, &cancel);
+        let mut admission = scenario
+            .operations()
+            .admission(&item, &mut storage, original_bound);
         assert!(
             Builder::<Admission<'_, S::Operations>, NativeKey<Admission<'_, S::Operations>>>::retain_distinct_key(
                 &mut admission,
@@ -354,10 +331,9 @@ fn general_distinct_byte_storage_copies_native_duplicates_then_stops_growth<
     let key = &keys[next];
     let key_bytes = u64::try_from(key.as_bytes().len()).unwrap();
     let paid = storage;
-    let mut admission =
-        scenario
-            .operations()
-            .admission(&mut meter, &mut storage, paid + key_bytes, &cancel);
+    let mut admission = scenario
+        .operations()
+        .admission(&item, &mut storage, paid + key_bytes);
     assert!(
         matches!(Builder::<Admission<'_, S::Operations>, NativeKey<Admission<'_, S::Operations>>>::retain_distinct_key(&mut admission, &mut distinct, key),
         Err(Error::Document(ProbabilityDocumentError::Limit { limit: ProbabilityDocumentLimit::StorageBytes, actual, .. })) if actual == paid + key_bytes + requested)
@@ -378,17 +354,15 @@ fn general_planner_queue_admits_descriptor_and_moves_complete_native_position<
 >(
     scenario: &mut S,
 ) {
-    let (_, position, mut storage, work, cancel, _) = original_planner_payloads(scenario);
+    let (_, position, mut storage, item, _) = original_planner_payloads(scenario);
     let model = Rc::as_ptr(&position.model);
     let corner = position.geometry.corner.as_ptr();
     let bytes = u64::try_from(std::mem::size_of::<(Position, Vec<Schedule>)>()).unwrap();
     let paid = storage;
-    let mut meter = work.meter();
     let mut queue: VecDeque<(Position, Vec<Schedule>)> = VecDeque::new();
-    let mut admission =
-        scenario
-            .operations()
-            .admission(&mut meter, &mut storage, paid + bytes - 1, &cancel);
+    let mut admission = scenario
+        .operations()
+        .admission(&item, &mut storage, paid + bytes - 1);
     assert!(
         matches!(Builder::<Admission<'_, S::Operations>, NativeKey<Admission<'_, S::Operations>>>::reserve_queue_capacity(&mut admission, &mut queue, 1),
         Err(Error::Document(ProbabilityDocumentError::Limit { limit: ProbabilityDocumentLimit::StorageBytes, actual, .. })) if actual == paid + bytes)
@@ -396,10 +370,9 @@ fn general_planner_queue_admits_descriptor_and_moves_complete_native_position<
     assert!(queue.is_empty());
     drop(admission);
     assert_eq!(storage, paid);
-    let mut admission =
-        scenario
-            .operations()
-            .admission(&mut meter, &mut storage, paid + bytes, &cancel);
+    let mut admission = scenario
+        .operations()
+        .admission(&item, &mut storage, paid + bytes);
     Builder::<Admission<'_, S::Operations>, NativeKey<Admission<'_, S::Operations>>>::reserve_queue_capacity(
         &mut admission,
         &mut queue,
@@ -413,9 +386,7 @@ fn general_planner_queue_admits_descriptor_and_moves_complete_native_position<
     drop(admission);
     assert_eq!(storage, paid + bytes);
     let paid = storage;
-    let mut admission = scenario
-        .operations()
-        .admission(&mut meter, &mut storage, paid, &cancel);
+    let mut admission = scenario.operations().admission(&item, &mut storage, paid);
     Builder::<Admission<'_, S::Operations>, NativeKey<Admission<'_, S::Operations>>>::reserve_queue_capacity(
         &mut admission,
         &mut queue,

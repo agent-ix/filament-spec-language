@@ -92,8 +92,8 @@ pub(super) fn has_distinct_proposals<'fund>(
                 continue;
             }
             admission
-                .work(2)
-                .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+                .poll()
+                .map_err(|_| admission.denied())?;
             let equal = [(first, second), (second, first)]
                 .into_iter()
                 .all(|(from, to)| {
@@ -122,11 +122,11 @@ fn reserve_relation<'fund>(
         })
         .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
     admission
-        .work(u64::try_from(dimensions).unwrap_or(u64::MAX))
-        .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+        .poll()
+        .map_err(|_| admission.denied())?;
     admission
-        .reserve(bytes)
-        .map_err(|_| admission.refusal(ModelKeyError::Denied))
+        .reserve_storage(super::super::super::storage_bytes(bytes))
+        .map_err(|_| admission.denied())
 }
 
 /// Establish one joint strict assignment cell. The original source and all
@@ -174,8 +174,8 @@ pub(super) fn strict<'fund, 's>(
     let mut expected_tie = tie.iter().copied();
     for (racer, proposal) in racers.zip(proposals) {
         admission
-            .work(1)
-            .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+            .poll()
+            .map_err(|_| admission.denied())?;
         if racer != proposal.schedule {
             return Err(ProbabilityDocumentError::MalformedMember("schedule"));
         }
@@ -311,8 +311,8 @@ pub(super) fn finish<'fund>(
         .and_then(|count| count.checked_mul(std::mem::size_of::<Option<usize>>()))
         .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
     admission
-        .reserve(bytes)
-        .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+        .reserve_storage(super::super::super::storage_bytes(bytes))
+        .map_err(|_| admission.denied())?;
     let mut origins = Vec::with_capacity(count + 1);
     origins.extend((0..count).map(|at| Some(at + 2)));
     let Some(mut closed) = close_law_cell(original, scalar_bits, admission)? else {
@@ -380,8 +380,8 @@ fn intersect_corner<'fund>(
         return Err(ProbabilityDocumentError::MalformedMember("clocks"));
     }
     admission
-        .work(u64::try_from(corner.len().saturating_mul(corner.len())).unwrap_or(u64::MAX))
-        .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+        .poll()
+        .map_err(|_| admission.denied())?;
     let corner_bytes = corner
         .len()
         .checked_add(1)
@@ -396,8 +396,8 @@ fn intersect_corner<'fund>(
         })
         .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
     admission
-        .reserve(corner_bytes)
-        .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+        .reserve_storage(super::super::super::storage_bytes(corner_bytes))
+        .map_err(|_| admission.denied())?;
     // The source geometry came from the existing region owner. Check its
     // canonical corner family rather than admitting arbitrary endpoint data.
     if !region.corners().iter().any(|candidate| candidate == corner) {

@@ -44,8 +44,8 @@ impl<'a> NativeKeys<'a> {
             .checked_mul(std::mem::size_of::<Vec<u8>>())
             .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
         budget
-            .reserve(bytes)
-            .map_err(|_| budget.refusal(ModelKeyError::Denied))?;
+            .reserve_storage(super::super::super::storage_bytes(bytes))
+            .map_err(|_| budget.denied())?;
         let mut identities = Vec::with_capacity(caps.len());
         for place in 0..caps.len() {
             identities.push(
@@ -88,15 +88,11 @@ impl<'a> NativeKeys<'a> {
             .and_then(|value| std::mem::size_of::<ClaimClock>().checked_add(value))
             .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
         budget
-            .reserve(bytes)
-            .map_err(|_| budget.refusal(ModelKeyError::Denied))?;
-        let work = dimensions
-            .checked_mul(dimensions)
-            .and_then(|value| u64::try_from(value).ok())
-            .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+            .reserve_storage(super::super::super::storage_bytes(bytes))
+            .map_err(|_| budget.denied())?;
         budget
-            .work(work)
-            .map_err(|_| budget.refusal(ModelKeyError::Denied))?;
+            .poll()
+            .map_err(|_| budget.denied())?;
         let places = position.geometry.region.places();
         let live = &position.geometry.live;
         if places.len() != position.geometry.corner.len()

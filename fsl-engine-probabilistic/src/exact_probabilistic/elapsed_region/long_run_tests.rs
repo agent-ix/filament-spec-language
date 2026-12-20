@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
+use crate::exact_probabilistic::item::fixture;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
-use filament_exact::Cancel;
 use fsl_replay_base::probability_certificate::region_key::types::ClockPlace;
 use ix_trace_rs::{implements, trace};
 
@@ -30,12 +30,11 @@ pub(super) fn run_scenario<'model, S: Scenario<'model>>(name: &str, scenario: &m
 
 #[implements("FR-196-AC-29", "FR-204-AC-45")]
 fn close<'model, S: Scenario<'model>>(original: &Dbm, scenario: &mut S) -> Option<LawCell> {
-    let cancel = Cancel::new();
-    let mut meter = crate::exact_probabilistic::unbounded::default_refinement_meter(&cancel);
+    let item = fixture::item();
     let mut storage = 0;
     let mut admission = scenario
         .operations()
-        .admission(&mut meter, &mut storage, 1 << 20, &cancel);
+        .admission(&item, &mut storage, 1 << 20);
     close_law_cell(original, 64, &mut admission).expect("admitted cell arithmetic")
 }
 
@@ -57,12 +56,11 @@ fn general_actual_region_typing_precedes_endpoint_closure<'model, S: Scenario<'m
         ],
     )
     .unwrap();
-    let cancel = Cancel::new();
-    let mut meter = crate::exact_probabilistic::unbounded::default_refinement_meter(&cancel);
+    let item = fixture::item();
     let mut storage = 0;
     let mut admission = scenario
         .operations()
-        .admission(&mut meter, &mut storage, 1 << 20, &cancel);
+        .admission(&item, &mut storage, 1 << 20);
     // Variables are 0, M-x, M-y, source-now=M=1, fire-now.
     let mut root = Dbm::universe(5);
     intersect_bound(&mut root, 3, 0, Bound::le(1.into()), 64, &mut admission).unwrap();
@@ -129,13 +127,10 @@ fn general_actual_region_retains_the_callers_prior_storage_charge<'model, S: Sce
     scenario: &mut S,
 ) {
     let region = Region::of(&[2], &[ClockPlace::Integer(0)]).unwrap();
-    let cancel = Cancel::new();
-    let mut meter = crate::exact_probabilistic::unbounded::default_refinement_meter(&cancel);
+    let item = fixture::item();
     let mut storage = 64;
     let mut cell = Dbm::universe(2);
-    let mut admission = scenario
-        .operations()
-        .admission(&mut meter, &mut storage, 64, &cancel);
+    let mut admission = scenario.operations().admission(&item, &mut storage, 64);
     assert!(matches!(
         intersect_actual_region(&mut cell, &region, 0, &[Some(1)], 64, &mut admission),
         Err(ProbabilityDocumentError::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound: 64, actual }) if actual > 64
@@ -204,13 +199,11 @@ fn general_native_law_closure_copies_actual_bounds_from_the_original_prefix<
     let requested = (4 * std::mem::size_of::<Bound>() + limb_bytes) as u64;
     let spent = 137;
     for scalar_bits in [256, 1 << 20] {
-        let cancel = Cancel::new();
-        let mut meter = crate::exact_probabilistic::unbounded::default_refinement_meter(&cancel);
+        let item = fixture::item();
         let mut storage = spent;
-        let mut admission =
-            scenario
-                .operations()
-                .admission(&mut meter, &mut storage, spent + requested, &cancel);
+        let mut admission = scenario
+            .operations()
+            .admission(&item, &mut storage, spent + requested);
         let closed = close_law_cell(&original, scalar_bits, &mut admission)
             .unwrap()
             .unwrap();
@@ -226,13 +219,11 @@ fn general_native_law_closure_copies_actual_bounds_from_the_original_prefix<
             "an unused scalar ceiling is not allocated storage"
         );
     }
-    let cancel = Cancel::new();
-    let mut meter = crate::exact_probabilistic::unbounded::default_refinement_meter(&cancel);
+    let item = fixture::item();
     let mut storage = spent;
-    let mut admission =
-        scenario
-            .operations()
-            .admission(&mut meter, &mut storage, spent + requested - 1, &cancel);
+    let mut admission = scenario
+        .operations()
+        .admission(&item, &mut storage, spent + requested - 1);
     assert!(matches!(close_law_cell(&original, 256, &mut admission),
         Err(ProbabilityDocumentError::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound, actual })
         if bound == spent + requested - 1 && actual == spent + requested));
@@ -242,10 +233,8 @@ fn general_native_law_closure_copies_actual_bounds_from_the_original_prefix<
         spent + (4 * std::mem::size_of::<Bound>()) as u64,
         "denying the bound copy retains the matrix's consumed prefix"
     );
-    cancel.cancel(filament_exact::CancelCause::Deadline);
-    let mut admission = scenario
-        .operations()
-        .admission(&mut meter, &mut storage, 0, &cancel);
+    item.cancel().cancel(filament_exact::CancelCause::Deadline);
+    let mut admission = scenario.operations().admission(&item, &mut storage, 0);
     assert!(matches!(
         close_law_cell(&original, 256, &mut admission),
         Err(ProbabilityDocumentError::Cancelled(

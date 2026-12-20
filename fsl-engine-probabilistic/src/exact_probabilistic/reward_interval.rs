@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-198/FR-1042 interval iteration for finite expected-reward values.
 
+use crate::exact_probabilistic::Q;
 use filament_exact::{Cancel, Integer, Rational, Value};
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
@@ -82,7 +83,7 @@ pub fn decide_expected_reward_threshold(
             product, target, reward, objective, limits, cancel,
         )?));
     }
-    let mut smallest_probability: Option<Rational> = None;
+    let mut smallest_probability: Option<Q> = None;
     let mut largest_reward = Rational::from_integer(Integer::from(0_i64));
     for (index, choices) in graph.choices.iter().enumerate() {
         if target[index] || infinite[index] || zero_reward_end[index] {
@@ -208,7 +209,7 @@ pub fn decide_expected_reward_threshold(
     }
 }
 
-fn reward_value(edge: &ProbEdge, reward: &str) -> Result<Rational, UnboundedError> {
+fn reward_value(edge: &ProbEdge, reward: &str) -> Result<Q, UnboundedError> {
     edge.rewards
         .iter()
         .find(|(name, _)| name.as_str() == reward)
@@ -221,7 +222,7 @@ fn reward_value(edge: &ProbEdge, reward: &str) -> Result<Rational, UnboundedErro
         .map(|value| value.unwrap_or_else(|| Rational::from_integer(Integer::zero())))
 }
 
-fn select_action_value(values: &[Rational], objective: UnboundedObjective) -> Rational {
+fn select_action_value(values: &[Q], objective: UnboundedObjective) -> Q {
     match objective {
         UnboundedObjective::Min => values.iter().min(),
         UnboundedObjective::Max => values.iter().max(),
@@ -274,7 +275,7 @@ fn zero_reward_end_states(
     }
 }
 
-fn round(value: &Rational, precision: u32, upward: bool) -> Rational {
+fn round(value: &Rational, precision: u32, upward: bool) -> Q {
     dyadic(value, precision, upward).rational()
 }
 
@@ -299,7 +300,7 @@ mod tests {
     use crate::exact_probabilistic::{ProbEdge, ProbKey, ProbStateId, ProductAction, ProductKind};
     use ix_trace_rs::trace;
 
-    fn rational(numerator: i64, denominator: i64) -> Rational {
+    fn rational(numerator: i64, denominator: i64) -> Q {
         Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
     }
 

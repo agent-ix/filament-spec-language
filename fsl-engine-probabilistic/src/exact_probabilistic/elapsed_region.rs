@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Producer-owned elapsed region continuation, quotient and signed values.
 
+use crate::exact_probabilistic::Q;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
@@ -9,7 +10,7 @@ use crate::exact_probabilistic::route::{
     FundedProbability, ProbabilityFunding, ProbabilityOperations,
 };
 use filament_canonical::{Encode, Node, NodeRef, Sink, Writer};
-use filament_exact::{Cancel, IntegerDecimalBudget, Rational, WorkScope};
+use filament_exact::{Cancel, Rational};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{DelayClass, ModelSystem, TimedSystem};
 use fsl_foundation::budget::Budget;
@@ -51,7 +52,7 @@ pub use solve::{solve, solve_at, Solution};
 #[derive(Clone)]
 struct Choice {
     action: ProductAction,
-    edges: Vec<(usize, Rational)>,
+    edges: Vec<(usize, Q)>,
 }
 
 /// Continuation facts derived from the complete source, without a measure.
@@ -263,6 +264,11 @@ impl Encode for SourceProjection<'_> {
     }
 }
 
+/// A byte count as the storage owner reads it.
+fn storage_bytes(bytes: usize) -> u64 {
+    u64::try_from(bytes).unwrap_or(u64::MAX)
+}
+
 #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
 fn project_admitted<'fund>(
     key: &ProbKey,
@@ -284,16 +290,11 @@ fn project_admitted<'fund>(
     let Node::Array(clocks) = clocks.node() else {
         return Err(fault("elapsed-model-clocks"));
     };
-    let count = u64::try_from(clocks.len())
-        .unwrap_or(u64::MAX)
-        .saturating_add(1);
-    admission
-        .work(count.saturating_mul(count).saturating_mul(count))
-        .map_err(|_| {
-            super::source_admission_refusal(
-                admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
-            )
-        })?;
+    admission.poll().map_err(|_| {
+        super::source_admission_refusal(
+            admission.denied(),
+        )
+    })?;
     admission
         .encode_identity(
             &SourceProjection {
@@ -323,7 +324,7 @@ fn choices_with<E>(
     product: &ProbProduct,
     same_action: &mut impl FnMut(&ProductAction, &ProductAction) -> Result<bool, E>,
     copy_action: &mut impl FnMut(&ProductAction) -> Result<ProductAction, E>,
-    copy_probability: &mut impl FnMut(&Rational) -> Result<Rational, E>,
+    copy_probability: &mut impl FnMut(&Rational) -> Result<Q, E>,
     mut capacity: super::SourceCapacity<'_, E>,
 ) -> Result<Vec<Vec<Choice>>, E> {
     let admitted = capacity.is_some();

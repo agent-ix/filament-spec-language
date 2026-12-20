@@ -26,6 +26,7 @@
 //! Entries are keyed by product state; the canonical FR-202 scheduler keys
 //! each by its complete canonical product key, which the checker encodes.
 
+use crate::exact_probabilistic::Q;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
 use std::convert::Infallible;
@@ -76,9 +77,9 @@ pub struct ProducedStep {
     /// The step's exact probability: summed over the action's rows on a
     /// `FreeDelays` step, and over the tied orders of a due episode on any
     /// other merged step.
-    pub probability: Rational,
+    pub probability: Q,
     /// Exact time elapsed on this edge in the subject's declared time unit.
-    pub elapsed: Rational,
+    pub elapsed: Q,
     /// The post-state.
     pub to: ProbStateId,
     /// The position, among [`ProbProduct::outgoing`] of the source state, of
@@ -96,7 +97,7 @@ pub struct ProducedPath {
     /// The steps, in order.
     pub steps: Vec<ProducedStep>,
     /// The product of the steps' probabilities.
-    pub probability: Rational,
+    pub probability: Q,
 }
 
 /// A produced witness: the policy's actions on the evidence's states and the
@@ -229,7 +230,7 @@ pub enum EntryChoice {
     /// probability; the probabilities sum to 1. At a `FreeDelays` state the
     /// alternatives are whole actions and their measure is the product of
     /// the rows' distributions.
-    Randomized(Vec<(ProductAction, Rational)>),
+    Randomized(Vec<(ProductAction, Q)>),
 }
 
 impl EntryChoice {
@@ -266,7 +267,7 @@ pub fn entry_choice(
     let no_choice = WitnessError::NoChoice { state: index };
     let max_alternatives = limits.model.limits.max_transitions;
     let first = product.outgoing(state).first().ok_or(no_choice)?;
-    let alternatives: Vec<(ProductAction, Rational)> = if has_rows(product, state) {
+    let alternatives: Vec<(ProductAction, Q)> = if has_rows(product, state) {
         free_delays_distribution(
             product,
             state,
@@ -506,7 +507,7 @@ struct Link {
 
 /// A partial path in the best-first search.
 struct Partial {
-    probability: Rational,
+    probability: Q,
     sequence: u64,
     state: ProbStateId,
     last: Option<Rc<Link>>,
@@ -573,11 +574,11 @@ pub enum WitnessWork<'a> {
     Step {
         action: &'a ProductAction,
         draw: Option<&'a [Value]>,
-        probability: &'a Rational,
+        probability: &'a Q,
         rewards: &'a [(Identifier, Value)],
     },
     MaterializedStep,
-    Rational(&'a Rational),
+    Q(&'a Q),
 }
 
 fn slots(count: usize, size: usize) -> Result<usize, WitnessError> {
@@ -880,7 +881,7 @@ pub struct PartialRejectingWitnessInput<'a> {
     pub initial: ProbStateId,
     pub rejecting: &'a [bool],
     pub stopped: &'a [bool],
-    pub past: &'a Rational,
+    pub past: &'a Q,
     pub limits: &'a ExactProbLimits,
 }
 
@@ -1026,9 +1027,9 @@ pub fn produce_partial_rejecting_witness(
 }
 
 enum WitnessGoal<'a> {
-    Mass(&'a Rational),
+    Mass(&'a Q),
     Quantile {
-        level: &'a Rational,
+        level: &'a Q,
         never: &'a [bool],
         strict: bool,
     },
@@ -1405,7 +1406,7 @@ fn resolves(scope: WitnessScope, action: &ProductAction) -> bool {
     }
 }
 
-fn rational(value: i64) -> Rational {
+fn rational(value: i64) -> Q {
     Rational::from_integer(Integer::from(value))
 }
 
@@ -1459,11 +1460,11 @@ mod tests {
         })
     }
 
-    fn fraction(numerator: i64, denominator: i64) -> Rational {
+    fn fraction(numerator: i64, denominator: i64) -> Q {
         Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
     }
 
-    fn tied_edge(draw: Option<i64>, to: usize, probability: Rational) -> ProbEdge {
+    fn tied_edge(draw: Option<i64>, to: usize, probability: Q) -> ProbEdge {
         let choice = tick("tick");
         ProbEdge {
             from: ProbStateId(0),

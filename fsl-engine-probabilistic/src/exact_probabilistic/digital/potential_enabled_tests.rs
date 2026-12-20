@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::exact_probabilistic::private_scenarios::Scenario;
-use filament_exact::{CancelCause, WorkScope};
+use filament_exact::CancelCause;
 use ix_trace_rs::trace;
 
 fn choice<'a, 'local>(choices: &'a [Enabled<'local>], operation: &str) -> &'a Enabled<'local> {
@@ -38,12 +38,13 @@ fn potential_enabled_retains_later_mixed_draws_until_positive_selection<
             .remove(0);
         let fire = timed.delay(&initial, &one()).unwrap().unwrap();
         let cancel = Cancel::new();
+        let item = open_item(cancel.clone());
         let mut builder = configured(
             &system,
             timed,
             claim,
             &scenario.exact_limits(),
-            &cancel,
+            item,
             Some(false),
             scenario.operations(),
         )
@@ -146,12 +147,13 @@ fn potential_enabled_zero_suppressed_or_unselected_mixed_identity_can_be_disable
         .remove(0);
     let fire = timed.delay(&initial, &one()).unwrap().unwrap();
     let cancel = Cancel::new();
+    let item = open_item(cancel.clone());
     let mut builder = configured(
         &system,
         timed,
         claim,
         &scenario.exact_limits(),
-        &cancel,
+        item,
         Some(false),
         scenario.operations(),
     )
@@ -232,12 +234,13 @@ fn potential_enabled_preserves_two_native_posts_and_selected_workload_refuses_th
         .expect("the fixture initial domain constructs")
         .remove(0);
     let cancel = Cancel::new();
+    let item = open_item(cancel.clone());
     let mut builder = configured(
         &system,
         timed,
         claim,
         &scenario.exact_limits(),
-        &cancel,
+        item,
         Some(false),
         scenario.operations(),
     )
@@ -286,7 +289,7 @@ fn potential_enabled_and_selected_validation_preserve_original_stop_prefixes<
     scenario: &mut S,
 ) {
     for potential in [false, true] {
-        for case in 0..3 {
+        for case in [0, 2] {
             let (request, claim, _) = scenario.fixture(usize::from(potential) * 3 + case);
             let system = ModelSystem::new(request).expect("the system admits");
             let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
@@ -295,15 +298,15 @@ fn potential_enabled_and_selected_validation_preserve_original_stop_prefixes<
                 .expect("the fixture initial domain constructs")
                 .remove(0);
             let cancel = Cancel::new();
-            // The retained admission must drop before these ledgers.
-            let mut meter;
+            let item = open_item(cancel.clone());
+            // The retained admission must drop before this ledger.
             let mut storage;
             let mut builder = configured(
                 &system,
                 timed,
                 claim,
                 &scenario.exact_limits(),
-                &cancel,
+                item,
                 Some(false),
                 scenario.operations(),
             )
@@ -318,28 +321,12 @@ fn potential_enabled_and_selected_validation_preserve_original_stop_prefixes<
                 .potential_enabled(&local, initial.discrete(), &clocks)
                 .unwrap_or_else(|_| panic!("native offered choices before stop"));
             let c = choice(&offered, "Call/c");
-            let mut limits = system.meter_limits();
-            if case == 1 {
-                limits.work_units = 5;
-            }
-            let work = WorkScope::new(limits);
-            if case == 1 {
-                work.meter()
-                    .charge(
-                        filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                            .work(Integer::from(5_u64)),
-                    )
-                    .unwrap();
-            }
-            meter = work.meter();
             storage = 17;
             if case == 2 {
                 cancel.cancel(CancelCause::Deadline);
                 cancel.cancel(CancelCause::Requested);
             }
-            let admission = scenario
-                .operations()
-                .admission(&mut meter, &mut storage, 17, &cancel);
+            let admission = scenario.operations().admission(item, &mut storage, 17);
             builder.caller_admission = Some(Rc::new(RefCell::new(admission)));
             builder.working_bytes = None;
             let result = if potential {
@@ -361,13 +348,6 @@ fn potential_enabled_and_selected_validation_preserve_original_stop_prefixes<
                         CancelCause::Deadline,
                     )))),
                 ) => {}
-                (1, Err(Halt::Refusal(ProductRefusal::PredicateRefused(outcome)))) => {
-                    let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) = *outcome
-                    else {
-                        panic!("the original work limit outcome is retained")
-                    };
-                    assert_eq!(error.limit_kind, filament_exact::LimitKind::WorkUnits)
-                }
                 _ => panic!("the collector retains its original first stop"),
             }
             if case == 2 {
@@ -378,24 +358,8 @@ fn potential_enabled_and_selected_validation_preserve_original_stop_prefixes<
                     )))
                 ));
             }
-            if case == 1 {
-                match builder.validate_current_posts(initial.discrete(), c) {
-                    Err(Halt::Refusal(ProductRefusal::PredicateRefused(outcome))) => {
-                        let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) =
-                            *outcome
-                        else {
-                            panic!("the original work limit outcome is retained")
-                        };
-                        assert_eq!(error.limit_kind, filament_exact::LimitKind::WorkUnits)
-                    }
-                    _ => panic!("selected validation preserves the original exhausted work"),
-                }
-            }
             drop(builder);
             assert_eq!(storage, 17);
-            if case == 1 {
-                assert_eq!(work.consumed_work(), 5);
-            }
         }
     }
 }

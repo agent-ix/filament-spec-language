@@ -28,13 +28,14 @@ mod receipt_tests {
         let system = ModelSystem::new(request).expect("the system admits");
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = Cancel::new();
+        let item = open_item(cancel.clone());
         let limits = scenario.exact_limits();
         let mut builder = configured(
             &system,
             timed,
             claim,
             &limits,
-            &cancel,
+            item,
             Some(false),
             scenario.operations(),
         )
@@ -85,13 +86,14 @@ mod receipt_tests {
         let system = ModelSystem::new(request).expect("the system admits");
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = Cancel::new();
+        let item = open_item(cancel.clone());
         let limits = scenario.exact_limits();
         let mut builder = configured(
             &system,
             timed,
             claim,
             &limits,
-            &cancel,
+            item,
             None,
             scenario.operations(),
         )
@@ -143,16 +145,16 @@ mod receipt_tests {
         let system = ModelSystem::new(request).expect("the system admits");
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = Cancel::new();
+        let item = open_item(cancel.clone());
         let limits = scenario.exact_limits();
-        // The retained admission must drop before these ledgers.
-        let mut meter;
+        // The retained admission must drop before this ledger.
         let mut storage;
         let mut builder = configured(
             &system,
             timed,
             claim,
             &limits,
-            &cancel,
+            item,
             None,
             scenario.operations(),
         )
@@ -209,14 +211,11 @@ mod receipt_tests {
                 target: Some((*path.key).clone()),
             }],
         };
-        let work = filament_exact::WorkScope::new(system.meter_limits());
-        meter = work.meter();
         storage = 31;
         builder.caller_admission = Some(Rc::new(RefCell::new(scenario.operations().admission(
-            &mut meter,
+            item,
             &mut storage,
             1 << 24,
-            &cancel,
         ))));
         let copied = builder
             .copy_source_trace(&trace)

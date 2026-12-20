@@ -5,6 +5,7 @@
 //! The scan decides only whether the claim has the same set of achievable
 //! values as its fairness-free twin. It computes no value.
 
+use crate::exact_probabilistic::Q;
 use filament_exact::{Integer, Rational};
 use ix_trace_rs::implements;
 
@@ -18,10 +19,10 @@ pub struct Root {
     /// A lock is reached by waiting before an operation.
     pub locked: bool,
     /// Each macro action is one whole positive draw law: `(post root, probability)`.
-    pub actions: Vec<Vec<(usize, Rational)>>,
+    pub actions: Vec<Vec<(usize, Q)>>,
 }
 
-fn one() -> Rational {
+fn one() -> Q {
     Rational::from_integer(Integer::one())
 }
 
@@ -99,7 +100,7 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
 
-    fn ratio(numerator: i64, denominator: i64) -> Rational {
+    fn ratio(numerator: i64, denominator: i64) -> Q {
         Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
     }
 
@@ -112,7 +113,7 @@ mod tests {
         }
     }
 
-    fn pretarget(actions: Vec<Vec<(usize, Rational)>>) -> Root {
+    fn pretarget(actions: Vec<Vec<(usize, Q)>>) -> Root {
         Root {
             target: false,
             terminal: None,

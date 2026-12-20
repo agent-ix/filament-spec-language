@@ -11,6 +11,7 @@ description = "ADR-040 layer A2: exact probabilistic producer engine."
 [dependencies]
 filament-canonical = { workspace = true }
 filament-checked = { workspace = true }
+filament-eval = { workspace = true }
 filament-exact = { workspace = true }
 filament-semantic-value = { workspace = true }
 filament-walk = { workspace = true }

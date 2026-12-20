@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Fair end components for exact probabilistic scheduler products (FR-200).
 
+use crate::exact_probabilistic::Q;
 use std::collections::{BTreeSet, VecDeque};
 
 use filament_checked::model::probabilistic::Bound;
@@ -14,7 +15,7 @@ use super::rows::Evaluation;
 use super::unbounded::{
     charge_refinement_work, decide_expected_reward, decide_reachability,
     decide_reachability_with_budget, decide_until, decide_until_with_budget,
-    default_refinement_meter, maximal_end_components, maximal_end_components_from_with_work,
+    maximal_end_components, maximal_end_components_from_with_work,
     optimize_mec_fraction_with_budget, policy_iteration, Choice, ComponentValue, ExtRational,
     FractionObjective, GainBias, Graph, LongRunResult, SolveControl, UnboundedError,
     UnboundedObjective,
@@ -61,7 +62,7 @@ pub enum SchedulerChoice {
     /// Take one action group.
     Deterministic(ActionChoice),
     /// Randomize over action groups with exact probabilities.
-    Randomized(Vec<(ActionChoice, Rational)>),
+    Randomized(Vec<(ActionChoice, Q)>),
 }
 
 /// Exact reachability values and a fairness-aware scheduler.
@@ -171,7 +172,7 @@ pub(super) struct SourceFairObligation {
 pub(super) fn source_fair_components_with_meter(
     product: &ProbProduct,
     obligations: &[SourceFairObligation],
-    meter: &mut filament_exact::Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
     cancel: &Cancel,
 ) -> Result<Vec<Vec<usize>>, FairProductError> {
     let graph = Graph::new(product)?;
@@ -189,7 +190,7 @@ pub(super) fn source_fair_components_with_meter(
     }
     Ok(
         fair_components_by(product, &graph, &graph, &[], Some(obligations), &mut || {
-            charge_refinement_work(meter, cancel)
+            charge_refinement_work(item)
         })?
         .into_iter()
         .map(|component| {
@@ -219,12 +220,12 @@ pub fn maximal_fair_end_components(
 pub(super) fn maximal_fair_end_components_with_meter(
     product: &ProbProduct,
     fairness: &[FairnessConstraint],
-    meter: &mut filament_exact::Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
     cancel: &Cancel,
 ) -> Result<Vec<FairEndComponent>, FairProductError> {
     let graph = Graph::new(product)?;
     fair_components(product, &graph, &graph, fairness, &mut || {
-        charge_refinement_work(meter, cancel)
+        charge_refinement_work(item)
     })
 }
 
@@ -232,23 +233,23 @@ fn fair_components_within_meter(
     product: &ProbProduct,
     graph: &Graph<'_>,
     allowed: &[bool],
-    meter: &mut filament_exact::Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
     cancel: &Cancel,
 ) -> Result<Vec<FairEndComponent>, FairProductError> {
     let restricted = graph_restricted_to(graph, allowed);
     fair_components(product, &restricted, graph, &product.fairness, &mut || {
-        charge_refinement_work(meter, cancel)
+        charge_refinement_work(item)
     })
 }
 
 pub(super) fn maximal_fair_end_components_within_meter(
     product: &ProbProduct,
     allowed: &[bool],
-    meter: &mut filament_exact::Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
     cancel: &Cancel,
 ) -> Result<Vec<FairEndComponent>, FairProductError> {
     let graph = Graph::new(product)?;
-    fair_components_within_meter(product, &graph, allowed, meter, cancel)
+    fair_components_within_meter(product, &graph, allowed, item, cancel)
 }
 
 #[implements("FR-200-AC-2", "FR-200-AC-5", "FR-200-AC-11", "FR-1041-AC-6")]
@@ -483,10 +484,10 @@ pub fn decide_fair_reachability(
     objective: UnboundedObjective,
     limits: &ExactProbLimits,
     cancel: &Cancel,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
 ) -> Result<FairUnboundedResult, FairProductError> {
-    let mut meter = default_refinement_meter(cancel);
     decide_fair_reachability_with_meter(
-        product, from, target, objective, limits, cancel, &mut meter,
+        product, from, target, objective, limits, cancel, item,
     )
 }
 
@@ -497,7 +498,7 @@ pub(super) fn decide_fair_reachability_with_meter(
     objective: UnboundedObjective,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
 ) -> Result<FairUnboundedResult, FairProductError> {
     decide_fair_reachability_internal(
         product,
@@ -505,7 +506,7 @@ pub(super) fn decide_fair_reachability_with_meter(
         target,
         objective,
         SolveControl { limits, cancel },
-        meter,
+        item,
         None,
     )
 }
@@ -516,7 +517,7 @@ pub fn decide_fair_reachability_with_budget(
     target: &[bool],
     objective: UnboundedObjective,
     control: SolveControl<'_>,
-    meter: &mut filament_exact::Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
     budget: &Budget,
 ) -> Result<FairUnboundedResult, FairProductError> {
     decide_fair_reachability_internal(
@@ -525,7 +526,7 @@ pub fn decide_fair_reachability_with_budget(
         target,
         objective,
         control,
-        meter,
+        item,
         Some(budget),
     )
 }
@@ -536,7 +537,7 @@ fn decide_fair_reachability_internal(
     target: &[bool],
     objective: UnboundedObjective,
     control: SolveControl<'_>,
-    meter: &mut filament_exact::Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
     shared_budget: Option<&Budget>,
 ) -> Result<FairUnboundedResult, FairProductError> {
     if target.len() != product.states.len()
@@ -557,7 +558,7 @@ fn decide_fair_reachability_internal(
         &target,
         objective,
         control,
-        meter,
+        item,
         shared_budget,
     )?;
     result.values = evaluation.restrict(result.values);
@@ -636,7 +637,7 @@ fn fair_reachability(
     target: &[bool],
     objective: UnboundedObjective,
     control: SolveControl<'_>,
-    meter: &mut filament_exact::Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
     shared_budget: Option<&Budget>,
 ) -> Result<FairUnboundedResult, FairProductError> {
     let SolveControl { limits, cancel } = control;
@@ -659,10 +660,10 @@ fn fair_reachability(
         .unwrap_or_else(|| all_non_target.clone());
     let allowed = &until_domain;
     let components = if objective == UnboundedObjective::Min {
-        fair_components_within_meter(product, &graph, allowed, meter, cancel)?
+        fair_components_within_meter(product, &graph, allowed, item, cancel)?
     } else {
         fair_components(product, &graph, &graph, &product.fairness, &mut || {
-            charge_refinement_work(meter, cancel)
+            charge_refinement_work(item)
         })?
     };
 
@@ -758,15 +759,15 @@ pub fn decide_fair_long_run_mdp(
     bound: &Bound,
     limits: &ExactProbLimits,
     cancel: &Cancel,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
 ) -> Result<FairLongRunResult, FairProductError> {
-    let mut meter = default_refinement_meter(cancel);
     decide_fair_long_run_mdp_with_meter(
-        product, predicate, weight, bound, limits, cancel, &mut meter,
+        product, predicate, weight, bound, limits, cancel, item,
     )
 }
 
 /// [`decide_fair_long_run_mdp`], charging fair end-component refinement to the
-/// caller's `refinement_meter`.
+/// caller's `item`.
 #[implements("FR-200-AC-3", "FR-203-AC-29")]
 pub(super) fn decide_fair_long_run_mdp_with_meter(
     product: &ProbProduct,
@@ -775,7 +776,7 @@ pub(super) fn decide_fair_long_run_mdp_with_meter(
     bound: &Bound,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    refinement_meter: &mut filament_exact::Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
 ) -> Result<FairLongRunResult, FairProductError> {
     decide_fair_long_run_mdp_internal(
         product,
@@ -783,7 +784,7 @@ pub(super) fn decide_fair_long_run_mdp_with_meter(
         weight,
         bound,
         SolveControl { limits, cancel },
-        refinement_meter,
+        item,
         None,
     )
 }
@@ -794,7 +795,7 @@ pub fn decide_fair_long_run_mdp_with_budget_and_meter(
     weight: Option<&str>,
     bound: &Bound,
     control: SolveControl<'_>,
-    refinement_meter: &mut filament_exact::Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
     budget: &Budget,
 ) -> Result<FairLongRunResult, FairProductError> {
     decide_fair_long_run_mdp_internal(
@@ -803,7 +804,7 @@ pub fn decide_fair_long_run_mdp_with_budget_and_meter(
         weight,
         bound,
         control,
-        refinement_meter,
+        item,
         Some(budget),
     )
 }
@@ -814,7 +815,7 @@ fn decide_fair_long_run_mdp_internal(
     weight: Option<&str>,
     bound: &Bound,
     control: SolveControl<'_>,
-    refinement_meter: &mut filament_exact::Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
     shared_budget: Option<&Budget>,
 ) -> Result<FairLongRunResult, FairProductError> {
     let SolveControl { limits, cancel } = control;
@@ -829,7 +830,7 @@ fn decide_fair_long_run_mdp_internal(
     let fair_components = maximal_fair_end_components_with_meter(
         product,
         &product.fairness,
-        refinement_meter,
+        item,
         cancel,
     )?;
     let normal_mecs = maximal_end_components(&graph)?;
@@ -849,7 +850,7 @@ fn decide_fair_long_run_mdp_internal(
             predicate,
             FractionObjective::reward(weight, objective),
             control,
-            refinement_meter,
+            item,
             shared_budget,
         )?;
         for state in &states {
@@ -902,7 +903,7 @@ fn decide_fair_long_run_mdp_internal(
             predicate,
             FractionObjective::reward(weight, objective),
             control,
-            refinement_meter,
+            item,
             shared_budget,
         )?;
         for state in component {
@@ -1038,12 +1039,12 @@ pub fn decide_fair_expected_reward(
     objective: UnboundedObjective,
     limits: &ExactProbLimits,
     cancel: &Cancel,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
 ) -> Result<FairExpectedRewardResult, FairProductError> {
     let evaluation = evaluation_of(product)?;
     let target = evaluation
         .extend(target)
         .ok_or(FairProductError::InvalidForm)?;
-    let mut meter = default_refinement_meter(cancel);
     let mut result = fair_expected_reward(
         &evaluation.product,
         &target,
@@ -1051,7 +1052,7 @@ pub fn decide_fair_expected_reward(
         objective,
         limits,
         cancel,
-        &mut meter,
+        item,
     )?;
     result.values = evaluation.restrict(result.values);
     Ok(result)
@@ -1064,7 +1065,7 @@ fn fair_expected_reward(
     objective: UnboundedObjective,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    refinement_meter: &mut filament_exact::Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
 ) -> Result<FairExpectedRewardResult, FairProductError> {
     if product.kind != ProductKind::Mdp || target.len() != product.states.len() {
         return Err(FairProductError::InvalidForm);
@@ -1089,7 +1090,7 @@ fn fair_expected_reward(
         UnboundedObjective::Min,
         limits,
         cancel,
-        refinement_meter,
+        item,
     )?;
     // Reward accumulates only before the target, so the end components that
     // can hold a run in it, or collapse, are those of the non-target states.
@@ -1168,7 +1169,7 @@ fn fair_expected_reward(
     let fair_components = maximal_fair_end_components_with_meter(
         product,
         &product.fairness,
-        refinement_meter,
+        item,
         cancel,
     )?;
     // In positive-reward fair MECs the unbounded value is realized by taking
@@ -1532,7 +1533,7 @@ fn induced_chain(
             .get(state)
             .and_then(Option::as_ref)
             .ok_or(UnboundedError::MissingAction)?;
-        let distributions: Vec<(usize, Rational)> = match selected {
+        let distributions: Vec<(usize, Q)> = match selected {
             SchedulerChoice::Deterministic(ActionChoice(choice)) => vec![(*choice, one())],
             SchedulerChoice::Randomized(distribution) => distribution
                 .iter()
@@ -1835,11 +1836,11 @@ fn uniform(choices: Vec<usize>) -> SchedulerChoice {
     )
 }
 
-fn zero() -> Rational {
+fn zero() -> Q {
     Rational::from_integer(Integer::from(0_i64))
 }
 
-fn one() -> Rational {
+fn one() -> Q {
     Rational::from_integer(Integer::from(1_i64))
 }
 

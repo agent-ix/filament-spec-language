@@ -2,6 +2,7 @@
 //! Private producer assertions supplied with genuine upper-owned native operations.
 
 use super::*;
+use crate::exact_probabilistic::item::fixture;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
 use ix_trace_rs::trace;
@@ -39,22 +40,19 @@ fn native_source_result<'model, S: Scenario<'model>>(
 ) -> Result<Source, Error> {
     let (request, claim, reference) = scenario.fixture(index);
     let original = ModelSystem::new(request).expect("the system admits");
-    let cancel = Cancel::new();
-    let work = filament_exact::WorkScope::new(original.meter_limits());
-    let system = original
-        .scoped_probability_worker(work.clone(), &cancel)
-        .unwrap();
+    let item = fixture::item();
+    let cancel = item.cancel();
+    let system = original.scoped_probability_worker(item.exec()).unwrap();
     let timed = TimedSystem::new(&system, "M").unwrap();
     let limits = scenario.exact_limits();
-    let document = ProbabilityDocumentLimits::for_exact(&limits, system.meter_limits());
-    let mut meter = work.meter();
+    let document = ProbabilityDocumentLimits::for_exact(&limits);
     let mut storage = 0;
     let mut admission =
         scenario
             .operations()
-            .admission(&mut meter, &mut storage, document.storage_bytes, &cancel);
+            .admission(&item, &mut storage, document.storage_bytes);
     let grid =
-        super::super::super::grid::derive(&timed, claim, &limits, &cancel, &mut admission).unwrap();
+        super::super::super::grid::derive(&timed, claim, &limits, cancel, &mut admission).unwrap();
     let instance = claim.over().map(|over| {
         system
             .claim_bindings(over.1)
@@ -76,7 +74,7 @@ fn native_source_result<'model, S: Scenario<'model>>(
             grid: &grid,
         },
         document,
-        &cancel,
+        cancel,
         admission,
     )
 }
@@ -323,11 +321,9 @@ fn check_original_shares<'model, S: Scenario<'model>>(
     let (request, claim, reference) = scenario.fixture(index);
     let reference = reference.expect("the original source binding is supplied");
     let original = ModelSystem::new(request).expect("the system admits");
-    let cancel = Cancel::new();
-    let work = filament_exact::WorkScope::new(original.meter_limits());
-    let system = original
-        .scoped_probability_worker(work.clone(), &cancel)
-        .unwrap();
+    let item = fixture::item();
+    let cancel = item.cancel();
+    let system = original.scoped_probability_worker(item.exec()).unwrap();
     let timed = TimedSystem::new(&system, "M").unwrap();
     let instance = system
         .claim_bindings(claim.over().unwrap().1)
@@ -336,15 +332,14 @@ fn check_original_shares<'model, S: Scenario<'model>>(
         .pop()
         .unwrap();
     let limits = scenario.exact_limits();
-    let document = ProbabilityDocumentLimits::for_exact(&limits, system.meter_limits());
-    let mut meter = work.meter();
+    let document = ProbabilityDocumentLimits::for_exact(&limits);
     let mut storage = 0;
     let mut admission =
         scenario
             .operations()
-            .admission(&mut meter, &mut storage, document.storage_bytes, &cancel);
+            .admission(&item, &mut storage, document.storage_bytes);
     let grid =
-        super::super::super::grid::derive(&timed, claim, &limits, &cancel, &mut admission).unwrap();
+        super::super::super::grid::derive(&timed, claim, &limits, cancel, &mut admission).unwrap();
     let source = every_free_native(
         Subject {
             timed: &timed,
@@ -355,7 +350,7 @@ fn check_original_shares<'model, S: Scenario<'model>>(
             grid: &grid,
         },
         document,
-        &cancel,
+        cancel,
         admission,
     )
     .unwrap();
@@ -402,7 +397,7 @@ fn check_original_shares<'model, S: Scenario<'model>>(
     if original_shares {
         assert!(observed_second_a, "the real second A dispatch was checked");
     }
-    let accepting = source.accepting_components(&mut meter, &cancel).unwrap();
+    let accepting = source.accepting_components(&item, cancel).unwrap();
     let predicate = source
         .product
         .labels
@@ -422,8 +417,8 @@ fn check_original_shares<'model, S: Scenario<'model>>(
             &accepting,
             objective,
             &limits,
-            &cancel,
-            &mut meter,
+            cancel,
+            &item,
         )
         .unwrap();
         assert_eq!(

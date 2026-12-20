@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The existing declaration classifier on its original caller prefix.
+//! The existing declaration classifier on its original item and storage prefix.
 
 use super::*;
+use crate::exact_probabilistic::item::fixture::item_with;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::ProductStop;
 use filament_exact::CancelCause;
-use filament_exact::{Charge, ChargePoint, Integer, LimitKind, WorkScope};
 use fsl_eval::simulation::model::ModelSystem;
+use fsl_foundation::stop_record::StopCause;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use ix_trace_rs::trace;
 
@@ -20,14 +21,9 @@ fn paid_delay_class_preserves_the_existing_owner<'model, S: Scenario<'model>>(sc
         let (request, claim, _) = scenario.fixture(index);
         let system = ModelSystem::new(request).expect("the system admits");
         assert_eq!(delay_class(&system, claim), Some(expected));
-        let work = WorkScope::new(system.meter_limits());
-        let mut meter = work.meter();
+        let item = item_with(Cancel::new(), u64::MAX);
         let mut storage = 13;
-        let cancel = Cancel::new();
-        let mut admission =
-            scenario
-                .operations()
-                .admission(&mut meter, &mut storage, 1 << 20, &cancel);
+        let mut admission = scenario.operations().admission(&item, &mut storage, 1 << 20);
         assert_eq!(
             delay_class_with_admission(&system, claim, &mut admission).unwrap(),
             Some(expected)
@@ -35,42 +31,29 @@ fn paid_delay_class_preserves_the_existing_owner<'model, S: Scenario<'model>>(sc
     }
 }
 
-#[trace("FR-204-AC-45")]
+#[trace("FR-204-AC-45", "FR-203-AC-41")]
 fn paid_delay_class_cannot_reset_spent_work_storage_or_cancellation<'model, S: Scenario<'model>>(
     scenario: &mut S,
 ) {
     for case in 0..3 {
         let (request, claim, _) = scenario.fixture(case);
         let system = ModelSystem::new(request).expect("the system admits");
-        let mut scalar = system.meter_limits();
-        if case == 0 {
-            scalar.work_units = 5;
-        }
-        let work = WorkScope::new(scalar);
-        if case == 0 {
-            work.meter()
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(5_u64)))
-                .unwrap();
-        }
         let cancel = Cancel::new();
-        if case == 2 {
-            cancel.cancel(CancelCause::Deadline);
+        match case {
+            0 => cancel.cancel(CancelCause::Requested),
+            2 => cancel.cancel(CancelCause::Deadline),
+            _ => {}
         }
-        let mut meter = work.meter();
+        let item = item_with(cancel, u64::MAX);
         let mut storage = 19;
         let bound = if case == 1 { 19 } else { 1 << 20 };
-        let mut admission =
-            scenario
-                .operations()
-                .admission(&mut meter, &mut storage, bound, &cancel);
+        let mut admission = scenario.operations().admission(&item, &mut storage, bound);
         let result = delay_class_with_admission(&system, claim, &mut admission);
         match (case, result) {
-            (0, Err(super::super::ProductRefusal::PredicateRefused(outcome))) => {
-                let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) = *outcome else {
-                    panic!("the original work limit outcome is retained")
-                };
-                assert_eq!(error.limit_kind, LimitKind::WorkUnits)
-            }
+            (
+                0,
+                Err(super::super::ProductRefusal::Stopped(ProductStop::Record(record))),
+            ) if record.cause == StopCause::Cancelled => {}
             (
                 1,
                 Err(super::super::ProductRefusal::Stopped(ProductStop::Limit {
@@ -80,17 +63,12 @@ fn paid_delay_class_cannot_reset_spent_work_storage_or_cancellation<'model, S: S
             ) => {}
             (
                 2,
-                Err(super::super::ProductRefusal::Stopped(ProductStop::Cancelled(
-                    CancelCause::Deadline,
-                ))),
-            ) => {}
+                Err(super::super::ProductRefusal::Stopped(ProductStop::Record(record))),
+            ) if record.cause == StopCause::Deadline => {}
             _ => panic!("the declaration classifier must retain the original interrupted phase"),
         }
         drop(admission);
         assert_eq!(storage, 19);
-        if case == 0 {
-            assert_eq!(work.consumed_work(), 5);
-        }
     }
 }
 

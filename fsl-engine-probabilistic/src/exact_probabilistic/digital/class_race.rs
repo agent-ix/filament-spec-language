@@ -9,21 +9,7 @@ use fsl_replay_base::product_action::{ClassDelta, FreeDelay};
 impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
     #[implements("FR-204-AC-11", "FR-877-AC-22")]
     fn class_work(&self) -> Step<()> {
-        self.poll()?;
-        if !(self.symbolic_elapsed || self.lattice_probe) {
-            self.system
-                .fresh_meter()
-                .charge(
-                    filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                        .work(Integer::one()),
-                )
-                .map_err(|error| {
-                    Halt::from(ProductRefusal::predicate_refused(
-                        fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
-                    ))
-                })?;
-        }
-        Ok(())
+        self.poll()
     }
 
     #[implements("FR-204-AC-9", "FR-204-AC-11", "FR-877-AC-22")]

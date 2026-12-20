@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Source continuation construction using the original caller's native operations.
 
+use crate::exact_probabilistic::Q;
 use super::*;
+use crate::exact_probabilistic::item::ItemExec;
 
 impl SourceGraph {
     /// Build the existing model-only private-tick source for an Every subject
@@ -15,26 +17,24 @@ impl SourceGraph {
         reason = "Borrow the existing source and original accounting owners directly."
     )]
     #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
-    pub fn build_admitted<N: ProbabilityOperations>(
+    pub fn build_admitted<'i, N: ProbabilityOperations>(
         system: &ModelSystem<'_>,
         claim: fsl_semantics::source::ClaimRef<'_>,
         limits: &ExactProbLimits,
-        work: &WorkScope,
+        item: &'i ItemExec<'i>,
         storage: &mut u64,
         storage_bound: u64,
-        cancel: &Cancel,
         operations: N,
     ) -> Result<Self, ProductRefusal> {
-        let mut meter = work.meter();
+        let cancel = item.cancel();
         let mut admission = operations.admission(
-            &mut meter,
+            item,
             storage,
             storage_bound.min(limits.document.storage_bytes),
-            cancel,
         );
-        admission.work(1).map_err(|_| {
+        admission.poll().map_err(|_| {
             super::super::source_admission_refusal(
-                admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
+                admission.denied(),
             )
         })?;
         admission
@@ -49,7 +49,7 @@ impl SourceGraph {
             )
             .map_err(|_| {
                 super::super::source_admission_refusal(
-                    admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
+                    admission.denied(),
                 )
             })?;
         let delay_class =
@@ -67,21 +67,22 @@ impl SourceGraph {
                 member: fsl_semantics::check::timed_form_member_path(claim.claim()),
             });
         }
-        let scoped = system
-            .scoped_probability_worker(work.clone(), cancel)
-            .map_err(|failure| match failure {
+        let scoped =
+            system
+                .scoped_probability_worker(item.exec())
+                .map_err(|failure| {
+                    match failure {
                 fsl_eval::simulation::model::ProbabilityAdmissionFailure::NativeConstruction(
                     stop,
                 ) => ProductRefusal::Expansion(stop),
                 fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(failure) => {
                     ProductRefusal::Admission(failure)
                 }
-                fsl_eval::simulation::model::ProbabilityAdmissionFailure::Evaluation(error) => {
-                    ProductRefusal::predicate_refused(
-                        fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
-                    )
+                fsl_eval::simulation::model::ProbabilityAdmissionFailure::Evaluation(record) => {
+                    ProductRefusal::Stopped(super::super::ProductStop::Record(record))
                 }
-            })?;
+            }
+                })?;
         let timed = TimedSystem::for_subject(&scoped, claim.subject())
             .map_err(|_| fault("elapsed-source-timed-system"))?;
         if timed.carries_clocks() {
@@ -97,13 +98,11 @@ impl SourceGraph {
         let constraints = timed
             .compared_constraints_with_budget(&mut admission, cancel)
             .map_err(|error| super::super::source_admission_refusal(admission.refusal(error)))?;
-        admission
-            .work(u64::try_from(constraints.len()).unwrap_or(u64::MAX))
-            .map_err(|_| {
-                super::super::source_admission_refusal(
-                    admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
-                )
-            })?;
+        admission.poll().map_err(|_| {
+            super::super::source_admission_refusal(
+                admission.denied(),
+            )
+        })?;
         if constraints
             .iter()
             .any(|constraint| constraint.bound().numerator().is_negative())
@@ -148,7 +147,7 @@ impl SourceGraph {
             limits.max_clocks,
             limits.model.limits.max_states,
             limits.model.limits.max_transitions,
-            Budget::from_settings(limits, system.meter_limits(), cancel),
+            Budget::from_settings(limits, cancel),
             cancel,
             false,
             None,
@@ -172,21 +171,11 @@ impl SourceGraph {
         admission: &mut impl FundedProbability<'fund>,
     ) -> Result<Option<bool>, ProductRefusal> {
         let projected = project_admitted(key, admission)?;
-        admission
-            .work(
-                u64::try_from(self.keys.len())
-                    .unwrap_or(u64::MAX)
-                    .saturating_mul(
-                        u64::try_from(projected.len())
-                            .unwrap_or(u64::MAX)
-                            .saturating_add(1),
-                    ),
+        admission.poll().map_err(|_| {
+            super::super::source_admission_refusal(
+                admission.denied(),
             )
-            .map_err(|_| {
-                super::super::source_admission_refusal(
-                    admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
-                )
-            })?;
+        })?;
         let fresh = self
             .keys
             .iter()
@@ -198,17 +187,11 @@ impl SourceGraph {
         let found = self
             .divergent
             .get_by(&projected, &mut |left, right| {
-                admission
-                    .work(
-                        u64::try_from(left.len().min(right.len()))
-                            .unwrap_or(u64::MAX)
-                            .saturating_add(1),
+                admission.poll().map_err(|_| {
+                    super::super::source_admission_refusal(
+                        admission.denied(),
                     )
-                    .map_err(|_| {
-                        super::super::source_admission_refusal(
-                            admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
-                        )
-                    })?;
+                })?;
                 Ok::<_, ProductRefusal>(left.cmp(right))
             })?
             .is_some();
@@ -327,11 +310,7 @@ impl SourceGraph {
             for (at, identity) in source_clock_identities.iter().enumerate() {
                 for earlier in &source_clock_identities[..at] {
                     admission
-                        .work(
-                            u64::try_from(identity.len().min(earlier.len()))
-                                .unwrap_or(u64::MAX)
-                                .saturating_add(1),
-                        )
+                        .poll()
                         .map_err(|_| super::super::admission_denied(&mut admission))?;
                     if identity == earlier {
                         return Err(ProductRefusal::TimedFormShape {
@@ -433,7 +412,7 @@ impl SourceGraph {
                     .saturating_add(
                         edges.saturating_mul(
                             16 * u64::try_from(
-                                std::mem::size_of::<Choice>() + std::mem::size_of::<Rational>(),
+                                std::mem::size_of::<Choice>() + std::mem::size_of::<Q>(),
                             )
                             .unwrap_or(u64::MAX),
                         ),
@@ -523,9 +502,6 @@ impl SourceGraph {
                                 .refusal(fsl_eval::simulation::model::ModelKeyError::SizeOverflow),
                         )
                     })?;
-                admission
-                    .work(bytes)
-                    .map_err(|_| super::super::admission_denied(&mut *admission))?;
                 admission
                     .reserve_storage(bytes)
                     .map_err(|_| super::super::admission_denied(&mut *admission))

@@ -19,6 +19,7 @@
 //! included (0 for a zero fraction). An obligation never saturates: past its
 //! upper end it becomes a constant.
 
+use crate::exact_probabilistic::Q;
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -2310,10 +2311,10 @@ pub(super) fn tail_value(
 #[derive(Clone, Debug)]
 pub struct ConcreteRun {
     formula: Formula,
-    residual: Residual<Rational>,
+    residual: Residual<Q>,
 }
 
-fn whole(value: u64) -> Rational {
+fn whole(value: u64) -> Q {
     Rational::from_integer(Integer::from_big(BigInt::from(value)))
 }
 
@@ -2328,9 +2329,9 @@ fn floor(value: &Rational) -> BigInt {
 /// above `cap - 1` is saturated; the others sit at an integer or in an open
 /// class, the rank of their fraction among the distinct nonzero fractions of
 /// the unsaturated values.
-fn exact_places(values: &[Rational], caps: &[u64]) -> Option<Vec<ClockPlace>> {
-    let mut fractions: Vec<Rational> = Vec::new();
-    let mut parts: Vec<Option<(u64, Rational)>> = Vec::with_capacity(values.len());
+fn exact_places(values: &[Q], caps: &[u64]) -> Option<Vec<ClockPlace>> {
+    let mut fractions: Vec<Q> = Vec::new();
+    let mut parts: Vec<Option<(u64, Q)>> = Vec::with_capacity(values.len());
     for (value, cap) in values.iter().zip(caps) {
         if *value > whole(cap.checked_sub(1)?) {
             parts.push(None);
@@ -2436,7 +2437,7 @@ impl ConcreteRun {
     /// Exact obligation coordinates, in the class chain's canonical
     /// traversal order, coalescing equal places with equal caps.
     #[implements("FR-204-AC-10", "FR-202-AC-8")]
-    pub fn race_clocks(&self) -> Option<Vec<(Rational, u64)>> {
+    pub fn race_clocks(&self) -> Option<Vec<(Q, u64)>> {
         let mut found = Vec::new();
         self.residual.obligations(&mut found);
         let mut seen = Vec::new();
@@ -2468,10 +2469,10 @@ impl ConcreteRun {
     /// window, in normal form.
     fn delayed(
         &self,
-        model: &[Rational],
+        model: &[Q],
         caps: &[u64],
         delay: &Rational,
-    ) -> Option<(Vec<ClockPlace>, Residual<Rational>)> {
+    ) -> Option<(Vec<ClockPlace>, Residual<Q>)> {
         let mut found = Vec::new();
         self.residual.obligations(&mut found);
         let mut values = model.to_vec();
@@ -2530,19 +2531,19 @@ impl ConcreteRun {
     /// to an integer and those delays themselves, then one unit past the last.
     pub fn delay_into(
         &self,
-        model: &[Rational],
+        model: &[Q],
         caps: &[u64],
         target_model: &[ClockPlace],
         target: &Value,
-    ) -> Option<Rational> {
+    ) -> Option<Q> {
         let mut found = Vec::new();
         self.residual.obligations(&mut found);
-        let mut clocks: Vec<(Rational, u64)> =
+        let mut clocks: Vec<(Q, u64)> =
             model.iter().cloned().zip(caps.iter().copied()).collect();
         for obligation in &found {
             clocks.push((obligation.tag.clone(), self.cap_of(obligation)?));
         }
-        let mut breaks: Vec<Rational> = Vec::new();
+        let mut breaks: Vec<Q> = Vec::new();
         for (value, cap) in &clocks {
             let top = cap.checked_sub(1)?;
             let mut integer = u64::try_from(floor(value) + 1).ok()?;
@@ -2556,7 +2557,7 @@ impl ConcreteRun {
         }
         breaks.sort_by(|left, right| left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal));
         let two = whole(2);
-        let mut candidates: Vec<Rational> = Vec::new();
+        let mut candidates: Vec<Q> = Vec::new();
         let mut before = whole(0);
         for point in &breaks {
             candidates.push(before.add(point).div(&two)?);
@@ -2566,7 +2567,7 @@ impl ConcreteRun {
         candidates.push(before.add(&whole(1)));
         let wanted = jcs(target);
         candidates.into_iter().find(|delay| {
-            let moved: Vec<Rational> = model.iter().map(|value| value.add(delay)).collect();
+            let moved: Vec<Q> = model.iter().map(|value| value.add(delay)).collect();
             self.delayed(&moved, caps, delay)
                 .is_some_and(|(places, residual)| {
                     places == target_model && encode_bytes(&residual) == wanted
@@ -2583,7 +2584,7 @@ impl ConcreteRun {
     pub fn after_step(
         &mut self,
         elapsed: &Rational,
-        model: &[Rational],
+        model: &[Q],
         caps: &[u64],
         post_model: &[ClockPlace],
         post: &Value,
@@ -2601,7 +2602,7 @@ impl ConcreteRun {
         let mut wanted = Vec::new();
         reached.obligations(&mut wanted);
         // Each obligation of the key: the clock values it can take.
-        let mut options: Vec<Vec<Rational>> = Vec::with_capacity(wanted.len());
+        let mut options: Vec<Vec<Q>> = Vec::with_capacity(wanted.len());
         let mut wanted_caps = Vec::with_capacity(wanted.len());
         for obligation in &wanted {
             let cap = self.cap_of(obligation)?;
@@ -2636,7 +2637,7 @@ impl ConcreteRun {
         }));
         let mut all_caps = caps.to_vec();
         all_caps.extend(&wanted_caps);
-        let mut fits: Option<Vec<Rational>> = None;
+        let mut fits: Option<Vec<Q>> = None;
         let mut choice = vec![0_usize; options.len()];
         if options.iter().any(Vec::is_empty) {
             return None;

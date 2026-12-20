@@ -18,6 +18,7 @@
 //! supports. The nodes exist only inside the evaluators: the product, its
 //! keys and its transition count are unchanged.
 
+use crate::exact_probabilistic::Q;
 use std::borrow::Cow;
 
 use filament_exact::Rational;
@@ -114,7 +115,7 @@ fn row_choice(edge: &ProbEdge) -> Result<Option<&FreeDelayRow>, MalformedRows> {
 
 /// The probability of a row's given vector: the mass of each of its row
 /// choices, which must agree and be positive.
-fn given_mass(row: &Row<'_>) -> Result<Rational, MalformedRows> {
+fn given_mass(row: &Row<'_>) -> Result<Q, MalformedRows> {
     let mut masses = row.iter().map(|(_, edges)| {
         edges
             .iter()
@@ -127,11 +128,11 @@ fn given_mass(row: &Row<'_>) -> Result<Rational, MalformedRows> {
     Ok(mass)
 }
 
-fn zero() -> Rational {
+fn zero() -> Q {
     Rational::from_integer(filament_exact::Integer::from(0_i64))
 }
 
-fn one() -> Rational {
+fn one() -> Q {
     Rational::from_integer(filament_exact::Integer::from(1_i64))
 }
 
@@ -339,7 +340,7 @@ pub(super) fn free_delays_distribution(
     policy: &[Option<SchedulerChoice>],
     max_alternatives: usize,
     max_row_copies: usize,
-) -> Result<Vec<(ProductAction, Rational)>, DistributionFault> {
+) -> Result<Vec<(ProductAction, Q)>, DistributionFault> {
     let fault = DistributionFault::NoChoice;
     let (node, rows) = rows_at(product, state).ok_or(fault)?;
     let ordinary = ordinary_choices(product, state);
@@ -399,7 +400,7 @@ pub(super) fn free_delays_distribution(
         expanded_row_copies = total_row_copies;
     }
 
-    let mut actions: Vec<(Vec<FreeDelayRow>, Rational)> = vec![(Vec::new(), one())];
+    let mut actions: Vec<(Vec<FreeDelayRow>, Q)> = vec![(Vec::new(), one())];
     for (offset, row) in rows.iter().enumerate() {
         let choice = policy
             .get(node + offset)
@@ -434,8 +435,8 @@ pub(super) fn free_delays_distribution(
 /// The alternatives of a scheduler choice by action index, ascending
 /// (FR-202's canonical choice order); `None` when an index repeats, a
 /// probability is zero or negative, or the probabilities do not sum to 1.
-pub(super) fn scheduler_distribution(choice: &SchedulerChoice) -> Option<Vec<(usize, Rational)>> {
-    let mut weighted: Vec<(usize, Rational)> = match choice {
+pub(super) fn scheduler_distribution(choice: &SchedulerChoice) -> Option<Vec<(usize, Q)>> {
+    let mut weighted: Vec<(usize, Q)> = match choice {
         SchedulerChoice::Deterministic(ActionChoice(index)) => vec![(*index, one())],
         SchedulerChoice::Randomized(alternatives) => alternatives
             .iter()

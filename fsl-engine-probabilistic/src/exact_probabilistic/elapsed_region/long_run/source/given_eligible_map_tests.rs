@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::super::{key, Source};
 use super::*;
+use crate::exact_probabilistic::item::fixture;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
 use filament_checked::model::probabilistic::ProbForm;
-use filament_exact::{Cancel, WorkScope};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSystem, TimedSystem};
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits;
@@ -34,9 +34,9 @@ fn exercise<'model, S: Scenario<'model>>(
 ) {
     let (request, claim, reference) = scenario.fixture(index);
     let reference = reference.expect("the original native fixture reference");
-    let cancel = Cancel::new();
-    let work = WorkScope::new(scenario.scalar_limits());
-    let system = ModelSystem::new_probability_worker(request, work.clone(), &cancel).unwrap();
+    let item = fixture::item();
+    let cancel = item.cancel();
+    let system = ModelSystem::new_probability_worker(request, item.exec()).unwrap();
     let timed = TimedSystem::new(&system, "M").unwrap();
     let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
         panic!("native delay fraction")
@@ -65,16 +65,11 @@ fn exercise<'model, S: Scenario<'model>>(
         .into_instances()
         .pop()
         .unwrap();
-    let limits = ProbabilityDocumentLimits::for_exact(
-        &scenario.exact_limits(),
-        system.meter_limits(),
-    );
-    let mut meter = work.meter();
+    let limits = ProbabilityDocumentLimits::for_exact(&scenario.exact_limits());
     let mut storage = 23;
-    let mut admission =
-        scenario
-            .operations()
-            .admission(&mut meter, &mut storage, limits.storage_bytes, &cancel);
+    let mut admission = scenario
+        .operations()
+        .admission(&item, &mut storage, limits.storage_bytes);
     let grid = super::super::super::grid::derive(
         &timed,
         claim,

@@ -2,6 +2,7 @@
 //! Original private solver assertions with caller-owned native scenarios.
 
 use super::*;
+use crate::exact_probabilistic::item::{fixture, ItemExec};
 #[cfg(feature = "test-support")]
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::ProbBuild;
@@ -11,6 +12,7 @@ use filament_exact::CancelCause;
 #[cfg(feature = "test-support")]
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::model::TimedSystem;
+use fsl_foundation::stop_record::StopCause;
 use ix_trace_rs::trace;
 
 #[cfg(feature = "test-support")]
@@ -48,8 +50,8 @@ fn fixture(form: &str) -> World {
 fn built<'model, S: Scenario<'model>>(
     scenario: &mut S,
     index: usize,
-    cancel: &Cancel,
-) -> (ProbProduct, Option<Analysis>, ExactProbLimits, WorkScope) {
+    item: &ItemExec<'_>,
+) -> (ProbProduct, Option<Analysis>, ExactProbLimits) {
     let (request, claim, _) = scenario.fixture(index);
     let system = ModelSystem::new(request).expect("the system admits");
     let timed = TimedSystem::for_subject(&system, claim.subject()).expect("named dense time");
@@ -57,13 +59,12 @@ fn built<'model, S: Scenario<'model>>(
     limits.model.limits.max_states = 16_384;
     limits.model.limits.max_transitions = 131_072;
     limits.document.storage_bytes = 256 << 20;
-    let work = WorkScope::new(system.meter_limits());
     let (built, analysis) = super::super::build(
         &system,
         timed,
         claim,
         &limits,
-        cancel,
+        item.cancel(),
         true,
         scenario.operations(),
     )
@@ -71,7 +72,7 @@ fn built<'model, S: Scenario<'model>>(
     let ProbBuild::Built(product) = built else {
         panic!("complete product")
     };
-    (product, analysis, limits, work)
+    (product, analysis, limits)
 }
 
 #[trace("FR-877-AC-14")]
@@ -79,12 +80,10 @@ fn built<'model, S: Scenario<'model>>(
 #[cfg(test)]
 fn signed_transient_pair_preserves_both_exact_values() {
     let world = fixture("<= 1 ms");
-    let cancel = Cancel::new();
-    let work = WorkScope::new(world.system().meter_limits());
+    let item = fixture::item();
     let limits = ExactProbLimits::default();
     let mut budget = Budget {
-        meter: work.meter(),
-        cancel: &cancel,
+        item: &item,
         bits: limits.max_rational_bits,
         bytes: limits.document.storage_bytes,
     };
@@ -113,8 +112,8 @@ fn producer_skew_derives_all_six_raw_cdf_extrema<'model, S: Scenario<'model>>(sc
     .into_iter()
     .enumerate()
     {
-        let cancel = Cancel::new();
-        let (product, analysis, limits, work) = built(scenario, index, &cancel);
+        let item = fixture::item();
+        let (product, analysis, limits) = built(scenario, index, &item);
         assert!(
             product.decided.iter().all(|(at, _)| matches!(
                 product.states[at.index()].monitor,
@@ -127,16 +126,8 @@ fn producer_skew_derives_all_six_raw_cdf_extrema<'model, S: Scenario<'model>>(sc
         );
         let start = product.initial[0].2.index();
         for (maximum, expected) in [(false, lower), (true, upper)] {
-            let solution = solve(
-                &product,
-                &half,
-                maximum,
-                analysis.as_ref(),
-                &limits,
-                &cancel,
-                &work,
-            )
-            .expect("the exact producer solver prices either objective");
+            let solution = solve(&product, &half, maximum, analysis.as_ref(), &limits, &item)
+                .expect("the exact producer solver prices either objective");
             // Every proper policy has activation mass 1 on this acyclic
             // subject, so undoing the legitimate q=.5 shift gives its CDF.
             assert_eq!(
@@ -156,20 +147,19 @@ fn finite_paths_reserves_working_storage_before_materializing_a_tree<
 >(
     scenario: &mut S,
 ) {
-    let cancel = Cancel::new();
-    let (product, analysis, mut limits, work) = built(scenario, 0, &cancel);
+    let item = fixture::item();
+    let (product, analysis, mut limits) = built(scenario, 0, &item);
     let solution = solve(
         &product,
         &ratio(1, 2),
         false,
         analysis.as_ref(),
         &limits,
-        &cancel,
-        &work,
+        &item,
     )
     .expect("the hand minimum refutes");
     let honest = solution
-        .finite_paths(&product, &limits, &cancel, &work)
+        .finite_paths(&product, &limits, &item)
         .expect("the full tree fits")
         .expect("acyclic selected policy");
     assert_eq!(honest.paths.len(), 2);
@@ -182,7 +172,7 @@ fn finite_paths_reserves_working_storage_before_materializing_a_tree<
     );
     limits.document.storage_bytes = 1;
     assert!(matches!(
-        solution.finite_paths(&product, &limits, &cancel, &work),
+        solution.finite_paths(&product, &limits, &item),
         Err(ProductRefusal::Stopped(ProductStop::Limit {
             limit: ModelCheckLimit::CertificateMaxWorkingBytes,
             value: 1
@@ -197,34 +187,27 @@ fn finite_paths_reserves_working_storage_before_materializing_a_tree<
 fn finite_paths_preserves_cancellation_and_work_limits<'model, S: Scenario<'model>>(
     scenario: &mut S,
 ) {
-    let cancel = Cancel::new();
-    let (product, analysis, limits, work) = built(scenario, 0, &cancel);
+    let item = fixture::item();
+    let (product, analysis, limits) = built(scenario, 0, &item);
     let solution = solve(
         &product,
         &ratio(1, 2),
         false,
         analysis.as_ref(),
         &limits,
-        &cancel,
-        &work,
+        &item,
     )
     .expect("the hand minimum refutes");
-    cancel.cancel(CancelCause::Requested);
+    item.cancel().cancel(CancelCause::Requested);
     assert!(matches!(
-        solution.finite_paths(&product, &limits, &cancel, &work),
-        Err(ProductRefusal::Stopped(ProductStop::Cancelled(
-            CancelCause::Requested
-        )))
+        solution.finite_paths(&product, &limits, &item),
+        Err(ProductRefusal::Stopped(ProductStop::Record(record)))
+            if record.cause == StopCause::from(CancelCause::Requested)
     ));
-    let (request, _, _) = scenario.fixture(0);
-    let mut meter_limits = ModelSystem::new(request)
-        .expect("the system admits")
-        .meter_limits();
-    meter_limits.work_units = 1;
-    let work = WorkScope::new(meter_limits);
+    let limited = fixture::item_with(Cancel::new(), 1);
     assert!(matches!(
-        solution.finite_paths(&product, &limits, &Cancel::new(), &work),
-        Err(ProductRefusal::PredicateRefused(outcome))
-            if matches!(outcome.as_ref(), ClauseOutcome::Incomplete(_))
+        solution.finite_paths(&product, &limits, &limited),
+        Err(ProductRefusal::Stopped(ProductStop::Record(record)))
+            if record.cause == StopCause::SearchLimit
     ));
 }

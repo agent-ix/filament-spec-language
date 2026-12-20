@@ -88,21 +88,9 @@ impl Geometry {
         if count != caps.len() || scale == 0 || self.corner.len() > dimensions {
             return Err(ProbabilityDocumentError::MalformedMember("clocks"));
         }
-        let comparisons = count
-            .checked_add(step.carries().len())
-            .and_then(|value| value.checked_add(step.resets().len()))
-            .and_then(|value| value.checked_mul(count))
-            .and_then(|value| {
-                dimensions
-                    .checked_mul(dimensions)?
-                    .checked_mul(8)?
-                    .checked_add(value)
-            })
-            .and_then(|value| u64::try_from(value).ok())
-            .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
         admission
-            .work(comparisons)
-            .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+            .poll()
+            .map_err(|_| admission.denied())?;
         // Both old and new closure vertex families are materialized by the
         // region owner, as are its target partition and temporary slot maps.
         let bytes = dimensions
@@ -121,16 +109,16 @@ impl Geometry {
             })
             .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
         admission
-            .reserve(bytes)
-            .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+            .reserve_storage(super::storage_bytes(bytes))
+            .map_err(|_| admission.denied())?;
         let mut live = Vec::new();
         let mut target_caps = Vec::new();
         let mut origins = Vec::new();
         let mut resets = Vec::new();
         for (global, place) in timed.places().iter().enumerate() {
             admission
-                .work(1)
-                .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+                .poll()
+                .map_err(|_| admission.denied())?;
             let cancel = admission.cancel();
             if !timed
                 .live_with_budget(
@@ -210,8 +198,8 @@ pub(super) fn intersect_actual_region<'fund>(
         >())
         .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
     admission
-        .reserve(bytes)
-        .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+        .reserve_storage(super::storage_bytes(bytes))
+        .map_err(|_| admission.denied())?;
     let places = region.places();
     for (at, (place, origin)) in places.iter().zip(origins).enumerate() {
         let Some(origin) = *origin else {
@@ -321,16 +309,9 @@ pub(super) fn intersect_bound<'fund>(
 ) -> Result<(), ProbabilityDocumentError> {
     // Incremental DBM closure inspects a quadratic number of entries. Its
     // canonical output is scanned before another scalar is admitted.
-    let work = cell
-        .dim()
-        .checked_mul(cell.dim())
-        .and_then(|value| value.checked_mul(3))
-        .and_then(|value| value.checked_add(1))
-        .and_then(|value| u64::try_from(value).ok())
-        .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
     admission
-        .work(work)
-        .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+        .poll()
+        .map_err(|_| admission.denied())?;
     if let Bound::Finite { value, .. } = &bound {
         check_scalar(value.bits(), scalar_bits)?;
     }
@@ -359,8 +340,8 @@ pub(super) fn close_law_cell<'fund>(
     admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<Option<LawCell>, ProbabilityDocumentError> {
     admission
-        .work(1)
-        .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+        .poll()
+        .map_err(|_| admission.denied())?;
     if original.is_empty() {
         return Ok(None);
     }
@@ -368,12 +349,12 @@ pub(super) fn close_law_cell<'fund>(
     let bytes =
         Dbm::buffer_storage_bytes(dimension).ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
     admission
-        .reserve(bytes)
-        .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+        .reserve_storage(super::storage_bytes(bytes))
+        .map_err(|_| admission.denied())?;
     let closed = original.closed_nonempty(|bound| -> Result<(), ProbabilityDocumentError> {
         admission
-            .work(1)
-            .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+            .poll()
+            .map_err(|_| admission.denied())?;
         if let Bound::Finite { value, .. } = bound {
             check_scalar(value.bits(), scalar_bits)?;
         }
@@ -381,8 +362,8 @@ pub(super) fn close_law_cell<'fund>(
             .copy_storage_bytes()
             .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
         admission
-            .reserve(bytes)
-            .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+            .reserve_storage(super::storage_bytes(bytes))
+            .map_err(|_| admission.denied())?;
         Ok(())
     })?;
     Ok(closed.map(|bounds| LawCell { bounds }))

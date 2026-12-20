@@ -35,12 +35,13 @@ fn episode<'model, S: Scenario<'model>>(index: usize, scenario: &mut S) -> Vec<P
         .remove(0);
     let fire = timed.delay(&initial, &one()).unwrap().unwrap();
     let cancel = Cancel::new();
+    let item = open_item(cancel.clone());
     let mut builder = configured(
         &system,
         timed,
         claim,
         &scenario.exact_limits(),
-        &cancel,
+        item,
         Some(false),
         scenario.operations(),
     )
