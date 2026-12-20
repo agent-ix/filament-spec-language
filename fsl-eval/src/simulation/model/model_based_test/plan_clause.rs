@@ -202,12 +202,13 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
     fn begin_position(
         &mut self,
         position: crate::temporal::TemporalPosition,
-        _ctx: &EvalContext<'_>,
+        ctx: &EvalContext<'_>,
     ) -> Result<(), crate::temporal::LetterStop> {
         crate::model_subject::ModelLetters::begin_temporal_position(
             self.letters,
             self.state(position)?,
             position,
+            ctx,
         )
     }
 

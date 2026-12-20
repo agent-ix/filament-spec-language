@@ -5195,7 +5195,8 @@ fn temporal_result(
         ));
     };
     // FR-125-AC-13: the typed empty claim names its outcome.
-    let instances = match system.claim_instances(&node.clause().over().1) {
+    let over = &node.clause().over().1;
+    let instances = match system.claim_instances(over, ctx.bounds(), ctx.builder()) {
         Ok(instances) => instances.as_slice().to_vec(),
         Err(NoClaimInstances::NotSimulated(error)) => return Err(error.into()),
         Err(empty) => {
@@ -5227,7 +5228,7 @@ fn temporal_result(
         };
     let open = truncated || (infinite && !terminal);
     for instance in instances {
-        let mut letters = node.letters(system)?;
+        let mut letters = node.letters(system, ctx)?;
         let mut temporal_letters = ModelTemporalLetters {
             letters: &mut letters,
             instance: instance.clone(),
@@ -5278,7 +5279,12 @@ fn temporal_result(
                 let over = match &node.clause().over().1 {
                     ValueType::Reference(parameter) => Some(
                         system
-                            .written_reference(parameter.clone(), &instance)
+                            .written_reference(
+                                parameter.clone(),
+                                &instance,
+                                ctx.bounds(),
+                                ctx.builder(),
+                            )?
                             .map_err(|_| ModelBasedTestError::Coverage)?,
                     ),
                     _ => None,
@@ -5356,10 +5362,10 @@ fn read_temporal_target(
         outcome,
     };
     let len = u64::try_from(states.len()).map_err(|_| undetermined("trace length".to_owned()))?;
-    let instances = system.instances(&node.clause().over().1)?;
+    let instances = system.instances(&node.clause().over().1, ctx.bounds(), ctx.builder())?;
     let mut reading = ClauseReading::Holds;
     for instance in instances {
-        let mut letters = node.letters(system)?;
+        let mut letters = node.letters(system, ctx)?;
         let mut temporal_letters = ModelTemporalLetters {
             letters: &mut letters,
             instance,
@@ -5455,12 +5461,13 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_, '_> {
     fn begin_position(
         &mut self,
         position: crate::temporal::TemporalPosition,
-        _ctx: &EvalContext<'_>,
+        ctx: &EvalContext<'_>,
     ) -> Result<(), crate::temporal::LetterStop> {
         crate::model_subject::ModelLetters::begin_temporal_position(
             self.letters,
             self.state(position)?,
             position,
+            ctx,
         )
     }
 
