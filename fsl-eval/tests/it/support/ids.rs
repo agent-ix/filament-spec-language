@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Structural fixture identities for `fsl-eval`'s integration tests.
 
-use filament_exact::{EffectiveId, NodeKey, PathSegment, UniverseId, VariantId};
+use filament_exact::{
+    EffectiveId, NodeKey, OriginalDeclarationKey, PathSegment, UniverseId, VariantId,
+};
 
 use super::kernel;
 
@@ -16,15 +18,31 @@ pub(crate) fn node_key(seed: impl AsRef<[u8]>) -> NodeKey {
 
 /// A structural fixture effective declaration identity named by `seed`.
 pub(crate) fn effective_id(seed: impl AsRef<[u8]>) -> EffectiveId {
-    kernel::effective_id(
-        None,
-        kernel::original_key("fixture", format!("{:?}", seed.as_ref())),
-    )
+    declared_effective_id("fixture", format!("{:?}", seed.as_ref()))
+}
+
+/// The top-level effective identity of the declaration `node` of `package`.
+pub(crate) fn declared_effective_id(
+    package: impl Into<String>,
+    node: impl Into<String>,
+) -> EffectiveId {
+    let (bounds, storage) = (kernel::bounds(), kernel::storage());
+    let original = kernel::built(OriginalDeclarationKey::construct(
+        package.into(),
+        node.into(),
+        &bounds,
+        &storage,
+    ));
+    kernel::built(EffectiveId::construct(None, original, &bounds, &storage))
 }
 
 /// A structural fixture universe identity named by `seed`.
 pub(crate) fn universe_id(seed: impl AsRef<[u8]>) -> UniverseId {
-    kernel::universe_id(node_key(seed))
+    kernel::built(UniverseId::construct(
+        node_key(seed),
+        &kernel::bounds(),
+        &kernel::storage(),
+    ))
 }
 
 /// A structural fixture variant identity of `seed`'s node.
