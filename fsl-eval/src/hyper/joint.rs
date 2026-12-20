@@ -4,7 +4,7 @@
 //! letters, the seams to the clause evaluator, the joint steps in canonical
 //! order and the record of why an exploration stopped.
 
-use std::cell::{RefCell, RefMut};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::FormulaNodeId;
@@ -78,24 +78,23 @@ pub(super) struct Seams<'r> {
 }
 
 /// The components' systems and the seams a product reads a joint position
-/// through.
-pub(super) struct Joint<'r, 's, 'b> {
+/// through. It holds no context: each read runs under the context of the
+/// [`TransitionSystem`] call that asks for it.
+pub(super) struct Joint<'r, 's> {
     pub(super) systems: Vec<&'r ModelSystem<'s>>,
     instance: &'r [ParameterBinding],
     seams: Seams<'r>,
     atoms: Vec<FormulaNodeId>,
     readings: RefCell<BTreeMap<Vec<crate::simulation::StateKey>, Reading>>,
-    ctx: RefCell<&'r mut EvalContext<'b>>,
     halt: RefCell<Option<HyperProductHalt>>,
 }
 
-impl<'r, 's, 'b> Joint<'r, 's, 'b> {
+impl<'r, 's> Joint<'r, 's> {
     pub(super) fn new(
         systems: Vec<&'r ModelSystem<'s>>,
         instance: &'r [ParameterBinding],
         seams: Seams<'r>,
         atoms: Vec<FormulaNodeId>,
-        ctx: &'r mut EvalContext<'b>,
     ) -> Self {
         Self {
             systems,
@@ -103,7 +102,6 @@ impl<'r, 's, 'b> Joint<'r, 's, 'b> {
             seams,
             atoms,
             readings: RefCell::new(BTreeMap::new()),
-            ctx: RefCell::new(ctx),
             halt: RefCell::new(None),
         }
     }
@@ -148,23 +146,19 @@ impl<'r, 's, 'b> Joint<'r, 's, 'b> {
         }
     }
 
-    /// The context the product was built with, borrowed for one call.
-    pub(super) fn ctx(&self) -> RefMut<'_, &'r mut EvalContext<'b>> {
-        self.ctx.borrow_mut()
-    }
-
-    pub(super) fn poll(&self) -> Result<(), ExpansionStop> {
-        self.ctx
-            .borrow()
-            .bounds()
+    /// Whether `ctx`'s bounds still admit work; a stop is recorded and
+    /// carried.
+    pub(super) fn poll(&self, ctx: &EvalContext<'_>) -> Result<(), ExpansionStop> {
+        ctx.bounds()
             .poll()
             .map_err(|stop| self.record(HyperProductHalt::from(stop)))
     }
 
-    /// The FR-101 state key of each component.
+    /// The FR-101 state key of each component, encoded under `ctx`.
     pub(super) fn state_keys(
         &self,
         components: &[ModelSimState],
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<crate::simulation::StateKey>, ExpansionStop> {
         self.systems
             .iter()
@@ -173,7 +167,7 @@ impl<'r, 's, 'b> Joint<'r, 's, 'b> {
                 let keyed = system.state_key(
                     state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    &self.ctx(),
+                    ctx,
                 );
                 keyed
                     .map(|(bytes, _)| crate::simulation::StateKey::from_canonical_bytes(bytes))
@@ -192,10 +186,14 @@ impl<'r, 's, 'b> Joint<'r, 's, 'b> {
     }
 
     /// The letter of the joint position `components`, read once per tuple of
-    /// model states.
+    /// model states, its atoms evaluated under `ctx`.
     #[implements("FR-090-AC-27")]
-    pub(super) fn reading(&self, components: &[ModelSimState]) -> Result<Reading, ExpansionStop> {
-        let state_keys = self.state_keys(components)?;
+    pub(super) fn reading(
+        &self,
+        components: &[ModelSimState],
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Reading, ExpansionStop> {
+        let state_keys = self.state_keys(components, ctx)?;
         if let Some(known) = self.readings.borrow().get(&state_keys) {
             return Ok(known.clone());
         }
@@ -203,11 +201,11 @@ impl<'r, 's, 'b> Joint<'r, 's, 'b> {
         let mut letter = Letter::default();
         let mut reading = None;
         for (index, atom) in self.atoms.iter().enumerate() {
-            self.poll()?;
+            self.poll(ctx)?;
             let value = self
                 .seams
                 .letters
-                .atom(*atom, self.instance, &states, &mut self.ctx.borrow_mut())
+                .atom(*atom, self.instance, &states, ctx)
                 .map_err(|stop| match stop {
                     AtomStop::Stopped(stop) => self.record(HyperProductHalt::from(stop)),
                     other => self.record(HyperProductHalt::Atom(other)),
@@ -236,31 +234,35 @@ impl<'r, 's, 'b> Joint<'r, 's, 'b> {
         Ok(reading)
     }
 
-    /// `μ_U` over the universal components' step `step`.
+    /// `μ_U` over the universal components' step `step`, evaluated under
+    /// `ctx`.
     pub(super) fn matched_universal(
         &self,
         step: &HyperTransition,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Matched, ExpansionStop> {
         let Some(matcher) = self.seams.universal else {
             return Ok(Matched::Holds);
         };
-        self.poll()?;
+        self.poll(ctx)?;
         let labels = self.labels(step)?;
-        let reading = matcher.universal(self.instance, &labels, &mut self.ctx.borrow_mut());
+        let reading = matcher.universal(self.instance, &labels, ctx);
         self.read(reading)
     }
 
-    /// `μ_E` over the joint step `step` of every component.
+    /// `μ_E` over the joint step `step` of every component, evaluated under
+    /// `ctx`.
     pub(super) fn matched_existential(
         &self,
         step: &HyperTransition,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Matched, ExpansionStop> {
         let Some(matcher) = self.seams.existential else {
             return Ok(Matched::Holds);
         };
-        self.poll()?;
+        self.poll(ctx)?;
         let labels = self.labels(step)?;
-        let reading = matcher.existential(self.instance, &labels, &mut self.ctx.borrow_mut());
+        let reading = matcher.existential(self.instance, &labels, ctx);
         self.read(reading)
     }
 
@@ -305,12 +307,13 @@ impl<'r, 's, 'b> Joint<'r, 's, 'b> {
         })
     }
 
-    /// The expansion of `component` at `model`, with the stutter step at a
-    /// terminal state (ADR-023 HM-5).
+    /// The expansion of `component` at `model` under `ctx`, with the stutter
+    /// step at a terminal state (ADR-023 HM-5).
     pub(super) fn stepping(
         &self,
         component: usize,
         model: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Stepping, ExpansionStop> {
         let system = self.systems.get(component).ok_or_else(|| {
             self.record(HyperProductHalt::Fault(InternalFault::new(
@@ -318,14 +321,12 @@ impl<'r, 's, 'b> Joint<'r, 's, 'b> {
                 "a-component-has-a-system",
             )))
         })?;
-        let expansion = system
-            .successors(model, &mut self.ctx.borrow_mut())
-            .inspect_err(|stop| {
-                self.record(HyperProductHalt::Expansion {
-                    component,
-                    stop: stop.clone(),
-                });
-            })?;
+        let expansion = system.successors(model, ctx).inspect_err(|stop| {
+            self.record(HyperProductHalt::Expansion {
+                component,
+                stop: stop.clone(),
+            });
+        })?;
         let contracts = expansion
             .findings
             .into_iter()

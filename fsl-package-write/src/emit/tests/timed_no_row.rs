@@ -117,14 +117,12 @@ fn member<'n>(node: &'n Value, name: &str) -> &'n Value {
 }
 
 /// The emission of the Timed unit with no clock selection supplied.
-pub(super) fn emitted(unit: &str) -> (Emission, Value) {
+pub(super) fn emitted(unit: &str) -> (std::sync::Arc<Emission>, Value) {
     let (graph, owner) = prepared(unit);
     let package = crate::link_prepared(graph, owner).expect("source owner links");
     let emission = crate::original_source_operation(&package)
         .and_then(|mut operation| operation.emit(&crate::EmitRequest::new(ceiling())))
         .expect("the package emits");
-    let emission =
-        std::sync::Arc::into_inner(emission).expect("an unremembered emission has one owner");
     assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     (emission, wire)

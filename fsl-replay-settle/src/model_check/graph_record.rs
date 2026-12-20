@@ -156,7 +156,7 @@ impl StateGraphRecord {
         index: RequestIndex,
         backend: BackendId,
         output: &mut OutputAdmission,
-    ) -> Result<(crate::TerminalRecord, Self), (Self, OutputAdmissionFailure)> {
+    ) -> Result<(crate::TerminalRecord, Self), Box<(Self, OutputAdmissionFailure)>> {
         match self.value.try_split_for_retention(output) {
             Ok((native, terminal)) => {
                 self.value = native;
@@ -169,7 +169,7 @@ impl StateGraphRecord {
             }
             Err((original, failure)) => {
                 self.value = original;
-                Err((self, failure))
+                Err(Box::new((self, failure)))
             }
         }
     }

@@ -1173,7 +1173,7 @@ pub(super) fn shown(node: CheckedNode<'_>) -> String {
         NodeKind::Coerce(..) => child(0),
         NodeKind::Literal(literal) => match &literal.0 {
             filament_exact::Value::Integer(value) => crate::kernel::integer_text(value),
-            other => format!("{other:?}")
+            other => crate::kernel::value_text(other)
                 .chars()
                 .filter(char::is_ascii_digit)
                 .collect(),

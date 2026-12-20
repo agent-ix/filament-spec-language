@@ -524,9 +524,11 @@ fn stored_over_candidate_and_owner_denials_keep_original_prefixes_on_both_routes
                     } else {
                         assert!(
                             matches!(&actual.first, Some(ValueConstructionStop::Projection(
-                        super::admission::ProjectionStop::Owned(BudgetStop::Limit(original))))
-                        if original.setting() == fsl_foundation::Setting::AnalysisRetainedBytes
-                            && original.configured_bound() == 0)
+                        super::admission::ProjectionStop::Owned(original)))
+                        if super::test_kit::is_storage_denial(original, 0)),
+                            "{:?}, {:?}",
+                            actual.first,
+                            actual.native
                         );
                     }
                     if maximum == 1 {

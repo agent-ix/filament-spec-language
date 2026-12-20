@@ -158,39 +158,29 @@ fn native_borrowed_query_keeps_source_bare_true_and_genuine_false_distinct_from_
 #[trace("FR-226-AC-13")]
 #[test]
 fn original_native_reference_query_keeps_zero_exact_storage_and_cancel_prefixes() {
-    let mut exact = Vec::new();
-    super::over_domain_tests::fixture("M::ConfigVersion", |source, package| {
-        for actual in [source, package] {
-            let result = attempt(actual, 100_000_000, false, false);
-            assert!(result.result.is_ok() && result.first.is_none() && result.native.is_none());
-            assert!(result.usage.retained_bytes > 0);
-            exact.push(result.usage);
-        }
-    });
-    for (route, expected) in exact.iter().enumerate() {
-        for bytes in [
-            0,
-            expected.retained_bytes - 1,
-            expected.retained_bytes,
-            expected.retained_bytes + 1,
-        ] {
+    for route in 0..2 {
+        let run = |retained, cancelled| {
+            let mut actual = None;
             super::over_domain_tests::fixture("M::ConfigVersion", |source, package| {
-                let actual = if route == 0 { source } else { package };
-                let result = attempt(actual, bytes, false, false);
-                let completed =
-                    result.result.is_ok() && result.first.is_none() && result.native.is_none();
-                assert_eq!(completed, bytes >= expected.retained_bytes);
-                assert!(result.usage.retained_bytes <= bytes);
-                if !completed {
-                    assert!(result.first.is_some() || result.native.is_some());
-                }
+                let system = if route == 0 { source } else { package };
+                actual = Some(attempt(system, retained, false, cancelled));
             });
+            actual.expect("the fixture invokes its route")
+        };
+        let completed = |result: &Query| {
+            result.result.is_ok() && result.first.is_none() && result.native.is_none()
+        };
+        let least = super::test_kit::least_grant(|retained| completed(&run(retained, false)));
+        for bytes in [0, least - 1, least, least + 1] {
+            let result = run(bytes, false);
+            assert_eq!(completed(&result), bytes >= least);
+            assert!(result.usage.retained_bytes <= bytes);
+            if !completed(&result) {
+                assert!(result.first.is_some() || result.native.is_some());
+            }
         }
-        super::over_domain_tests::fixture("M::ConfigVersion", |source, package| {
-            let actual = if route == 0 { source } else { package };
-            let result = attempt(actual, 100_000_000, false, true);
-            assert!(!result.result.is_ok() || result.first.is_some() || result.native.is_some());
-            assert_eq!(result.usage.retained_bytes, 0);
-        });
+        let result = run(100_000_000, true);
+        assert!(!completed(&result));
+        assert_eq!(result.usage.retained_bytes, 0);
     }
 }

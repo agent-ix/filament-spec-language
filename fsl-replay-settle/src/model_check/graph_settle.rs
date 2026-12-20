@@ -13,13 +13,13 @@
 //! built by FR-127's own row builders, so the two maps settle each shared
 //! row alike.
 
-use filament_exact::Cancel;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay_base::model_check::state_graph::StateGraphInstanceOutcomeExt as _;
 use ix_trace_rs::implements;
 
 use crate::model_check::settle::{
-    row_failed, row_incomplete, row_inconclusive, row_of_check, row_proof, row_proved, row_refused,
+    row_failed, row_incomplete, stop_row, row_inconclusive, row_of_check, row_proof, row_proved, row_refused,
     row_refuted, row_stopped_run, row_stopped_shared_run,
 };
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
@@ -53,6 +53,15 @@ pub use super::graph_record::StateGraphRecord;
 
 pub use fsl_replay_engine::graph_settlement_replay::GraphReplayData;
 
+/// A checked timed state-graph certificate, the custody a timed completion
+/// returns.
+pub type CheckedGraph<'a> =
+    fsl_replay_certificate_check::certificate::zone_certificate::CheckedStateGraphCertificate<'a>;
+
+/// The same timed completion returned with the replay or retention refusal
+/// that stopped its settlement.
+pub type TimedGraphRefusal<'a> = Box<(CheckedGraph<'a>, ReplayRefusal)>;
+
 /// Retain the original timed check's holding result, replaying its concrete
 /// witnesses under that same checked request. The closed completion, rather
 /// than a supplied verdict or proof basis, owns the native decision.
@@ -61,27 +70,14 @@ pub use fsl_replay_engine::graph_settlement_replay::GraphReplayData;
 /// Return the same completion with the original replay or retention refusal.
 #[implements("FR-289-AC-3", "FR-1051-AC-43")]
 pub fn settle_timed_graph_completion<'a>(
-    completion: fsl_replay_certificate_check::certificate::zone_certificate::CheckedStateGraphCertificate<'a>,
+    completion: CheckedGraph<'a>,
     method: &StateGraphMethod,
     witness_samples: u64,
     reading: &fsl_replay_base::certificate::subject::vocabulary::TimedReplay,
     replay: Option<Result<GraphReplayData<'a>, ReplayRefusal>>,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
     output: &mut OutputAdmission,
-) -> Result<
-    (
-        Option<StateGraphRecord>,
-        fsl_replay_certificate_check::certificate::zone_certificate::CheckedStateGraphCertificate<
-            'a,
-        >,
-    ),
-    (
-        fsl_replay_certificate_check::certificate::zone_certificate::CheckedStateGraphCertificate<
-            'a,
-        >,
-        ReplayRefusal,
-    ),
-> {
+) -> Result<(Option<StateGraphRecord>, CheckedGraph<'a>), TimedGraphRefusal<'a>> {
     use fsl_replay_certificate_check::certificate::zone_certificate::{
         CertifiedItem, StateGraphCertificateDecision, ZoneCertificateVerdict,
     };
@@ -91,7 +87,7 @@ pub fn settle_timed_graph_completion<'a>(
         return Ok((None, completion));
     }
     let replay = match replay {
-        Some(Err(refusal)) => return Err((completion, refusal)),
+        Some(Err(refusal)) => return Err(Box::new((completion, refusal))),
         original => original,
     };
     let result = (|| {
@@ -134,7 +130,7 @@ pub fn settle_timed_graph_completion<'a>(
                         reading: Some(reading),
                     },
                     method.limits,
-                    cancel,
+                    ctx,
                     output,
                 )?;
                 if !matches!(replayed.settlement, GraphReplaySettlement::Reproduced) {
@@ -169,7 +165,7 @@ pub fn settle_timed_graph_completion<'a>(
     })();
     match result {
         Ok(record) => Ok((record, completion)),
-        Err(refusal) => Err((completion, refusal)),
+        Err(refusal) => Err(Box::new((completion, refusal))),
     }
 }
 
@@ -215,8 +211,6 @@ pub struct GraphSettlementRequest<'a, 's, 'p> {
     pub context: StateGraphSettlementContext<'a, 's>,
     /// Graph witness acquisition data, read only for evidence rows.
     pub replay: Result<GraphReplayData<'p>, ReplayRefusal>,
-    /// The original invocation cancellation handle.
-    pub cancel: &'a Cancel,
 }
 
 /// Replay the original timed graph's candidate under its checked request.
@@ -234,7 +228,7 @@ pub fn settle_graph_refutation(
     reading: &fsl_replay_base::certificate::subject::vocabulary::TimedReplay,
     witness_samples: u64,
     replay: Result<GraphReplayData<'_>, ReplayRefusal>,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
     output: &mut OutputAdmission,
 ) -> Result<
     (
@@ -258,7 +252,7 @@ pub fn settle_graph_refutation(
             reading: Some(reading),
         },
         method.limits,
-        cancel,
+        ctx,
         output,
     )?;
     if !matches!(result.settlement, GraphReplaySettlement::Reproduced) {
@@ -355,10 +349,12 @@ pub(super) fn retain_graph_binding_context(
     };
     record.transfer_context = Some(crate::settling::transfer_context(
         owner,
-        occurrence,
-        binding,
-        None,
-        false,
+        crate::settling::TransferSubject {
+            claim: occurrence,
+            binding,
+            abstract_initial: None,
+            stutter_closure: false,
+        },
         &record.value,
         claim.claim().kind(),
         None,
@@ -396,6 +392,7 @@ pub fn settle_state_graph(
     instance: StateGraphInstanceOutcome,
     request: GraphSettlementRequest<'_, '_, '_>,
     output: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<
     (StateGraphRecord, StateGraphInstanceOutcome),
     (StateGraphInstanceOutcome, ModelCheckSettlementError),
@@ -413,8 +410,8 @@ pub fn settle_state_graph(
         &instance,
         StateGraphSettlementContext::new(method, subject, claim, clocks),
         output,
-        request.cancel,
-        |instance, owner| {
+        ctx,
+        |instance, owner, ctx| {
             let occurrence = claim.occurrence().ok_or_else(|| {
                 ReplayRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
                     "replay",
@@ -429,7 +426,7 @@ pub fn settle_state_graph(
                     reading: None,
                 },
                 method.limits,
-                request.cancel,
+                ctx,
                 owner,
             )
         },
@@ -458,10 +455,11 @@ fn settle_shared_state_graph(
     instance: &StateGraphInstanceOutcome,
     context: StateGraphSettlementContext<'_, '_>,
     output: &mut OutputAdmission,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
     replay: impl FnOnce(
         &StateGraphInstanceOutcome,
         &mut OutputAdmission,
+        &mut EvalContext<'_>,
     ) -> Result<GraphReplayResult, ReplayRefusal>,
 ) -> Result<(StateGraphRecord, bool), ModelCheckSettlementError> {
     let (method, subject, claim, temporal_clock_selections) =
@@ -471,7 +469,7 @@ fn settle_shared_state_graph(
     let simulation = identity_simulation(subject);
     // FR-410 "Behavior": a claim the request's recompiled package gives no
     // root is a fault of the request. The item settles `Failed` (or
-    // `Incomplete` when `cancel` stopped the emission) before any
+    // `Incomplete` when the route's bounds stopped the emission) before any
     // certificate is checked or evidence replayed.
     // The claim is compared against the request package's own declaration
     // of it: the same name at the same occurrence. A claim of another
@@ -503,12 +501,14 @@ fn settle_shared_state_graph(
                 package,
                 claim,
                 temporal_clock_selections,
-                cancel,
+                ctx.bounds(),
+                ctx.builder(),
             ) {
                 let row = match refusal {
                     ClauseRootRefusal::Cancelled(source) => {
                         row_incomplete(IncompleteCause::Cancelled { source }, None)
                     }
+                    ClauseRootRefusal::Stopped(stop) => stop_row(ctx, stop),
                     // The claim-root read reached a caller `i2.*` limit: the row
                     // names that setting and its bound (FR-255 Behavior 1).
                     ClauseRootRefusal::Limit(limit) => {
@@ -536,14 +536,22 @@ fn settle_shared_state_graph(
     // The checker reads its own model input from the package the run's
     // input names (FR-1051 "No producer objects"); the run's input itself
     // is not passed.
+    let subject_copy = match crate::settling::copy_subject(subject, ctx) {
+        Ok(copy) => copy,
+        Err(stop) => {
+            return Ok((
+                record_of(stop_row(ctx, stop), walks_stopped, method, None, None),
+                false,
+            ))
+        }
+    };
     let check = Certified {
         request: StateGraphCertificateRequest {
-            subject: subject.clone(),
+            subject: subject_copy,
             claim,
             over: instance.over.clone(),
         },
         limits: &method.limits,
-        cancel,
     };
     let mut end = None;
     let mut undefined = None;
@@ -565,8 +573,8 @@ fn settle_shared_state_graph(
             ..
         } if !one_per_initial(paths, initial) => row_failed(),
         StateGraphOutcome::Witnessed { paths, certificate } => {
-            check.row(certificate, output, |output| {
-                replayed(replay(instance, output), || {
+            check.row(certificate, output, ctx, |output, ctx| {
+                replayed(replay(instance, output, ctx), || {
                     checked_decision = true;
                     row_proved(
                         ProofBasis::Witness {
@@ -577,7 +585,7 @@ fn settle_shared_state_graph(
                 })
             })?
         }
-        StateGraphOutcome::Holds { certificate } => check.row(certificate, output, |_| {
+        StateGraphOutcome::Holds { certificate } => check.row(certificate, output, ctx, |_, _| {
             checked_decision = true;
             Ok(if method.state_constraint {
                 row_proof(
@@ -592,7 +600,7 @@ fn settle_shared_state_graph(
         StateGraphOutcome::HoldsReduced {
             reductions,
             witnesses: Some(_),
-        } => replayed(replay(instance, output), || {
+        } => replayed(replay(instance, output, ctx), || {
             checked_decision = true;
             row_proof(
                 ProofBasis::Reduced {
@@ -632,7 +640,7 @@ fn settle_shared_state_graph(
             end: run_end,
             ..
         } => {
-            let replay_result = replay(instance, output);
+            let replay_result = replay(instance, output, ctx);
             replayed(replay_result, || {
                 let limit_reached = match &run_end {
                     RunEnd::StoppedShared { limit, .. } => *limit,
@@ -652,17 +660,17 @@ fn settle_shared_state_graph(
                 }
             })?
         }
-        StateGraphOutcome::Trapped { .. } => replayed(replay(instance, output), || {
+        StateGraphOutcome::Trapped { .. } => replayed(replay(instance, output, ctx), || {
             checked_decision = true;
             row_refuted(SettlementBasis::ClosedScope)
         })?,
-        StateGraphOutcome::PathPair { .. } => replayed(replay(instance, output), || {
+        StateGraphOutcome::PathPair { .. } => replayed(replay(instance, output, ctx), || {
             checked_decision = true;
             row_refuted(SettlementBasis::DecisiveCounterexample)
         })?,
         StateGraphOutcome::Undefined {
             undefined: found, ..
-        } => replayed(replay(instance, output), || {
+        } => replayed(replay(instance, output, ctx), || {
             checked_decision = true;
             undefined = Some(found.clone());
             row_refuted(SettlementBasis::DecisiveCounterexample)
@@ -758,7 +766,6 @@ pub(super) fn record_of(
 struct Certified<'r, 'a> {
     request: StateGraphCertificateRequest<'a>,
     limits: &'r ModelCheckLimits,
-    cancel: &'r Cancel,
 }
 
 impl Certified<'_, '_> {
@@ -769,11 +776,15 @@ impl Certified<'_, '_> {
         &self,
         certificate: &StateGraphCertificate,
         output: &mut OutputAdmission,
-        accepted: impl FnOnce(&mut OutputAdmission) -> Result<Row, ModelCheckSettlementError>,
+        ctx: &mut EvalContext<'_>,
+        accepted: impl FnOnce(
+            &mut OutputAdmission,
+            &mut EvalContext<'_>,
+        ) -> Result<Row, ModelCheckSettlementError>,
     ) -> Result<Row, ModelCheckSettlementError> {
-        let checked = check_state_graph(&self.request, certificate, self.limits, self.cancel);
+        let checked = check_state_graph(&self.request, certificate, self.limits, ctx);
         match checked {
-            Ok(TemporalCertificateCheck::Accepted) => accepted(output),
+            Ok(TemporalCertificateCheck::Accepted) => accepted(output, ctx),
             checked => row_of_check(
                 checked,
                 || unreachable!("the accepted check already invoked its callback"),

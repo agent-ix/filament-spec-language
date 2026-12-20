@@ -1025,6 +1025,16 @@ fn admit_binding_as(
             if *existing == key {
                 continue; // exact duplicate: equal key, equal record content, collapses.
             }
+            let spelled = existing
+                .type_identity
+                .to_debug_text(bounds, storage)
+                .and_then(|existing| {
+                    Ok((existing, key.type_identity.to_debug_text(bounds, storage)?))
+                });
+            let (existing_spelled, declared_spelled) = match spelled {
+                Ok(spelled) => spelled,
+                Err(stop) => return AdmissionOutcome::Stopped(stop),
+            };
             return AdmissionOutcome::Refused(ModelRefusal {
                 code: Code::InvalidRuntimeInput,
                 cause: ModelRefusalCause::ConflictingIdentity {
@@ -1033,8 +1043,10 @@ fn admit_binding_as(
                     declared_type: key.type_identity.clone(),
                 },
                 detail: format!(
-                    "object {} is declared with conflicting types {:?} and {:?}",
-                    key.object, existing.type_identity, key.type_identity
+                    "object {} is declared with conflicting types {} and {}",
+                    key.object,
+                    existing_spelled.as_str(),
+                    declared_spelled.as_str()
                 ),
             });
         }
@@ -1065,10 +1077,7 @@ fn admit_binding_as(
                     left, right, bounds, storage,
                 )
             },
-            |value| match value {
-                Value::Reference(reference) => reference.object().as_str().to_owned(),
-                value => format!("{value:?}"),
-            },
+            |value| fsl_foundation::diagnostic::Spelling::new(bounds, storage).value(value),
         ) {
             Ok(None) => {}
             Ok(Some(outcome)) => return outcome,
@@ -1112,7 +1121,8 @@ fn admit_binding_as(
 /// The check is generic over the element `E` a route holds: `values` reads one
 /// member's elements of one field, and `same` is that route's value equality
 /// (both routes retain admitted values and use the kernel's
-/// membership equality). [`admit_binding`] and snapshot admission both call this
+/// membership equality), and `show` spells a refused value for the detail.
+/// [`admit_binding`] and snapshot admission both call this
 /// one definition, so the charge order is shared.
 #[implements("FSpec-FR-151-AC-10", "FR-106-AC-91", "FR-106-AC-93")]
 pub(crate) fn check_subsetting<'v, E: 'v, Failure>(
@@ -1122,7 +1132,7 @@ pub(crate) fn check_subsetting<'v, E: 'v, Failure>(
     meter: &mut AdmissionMeter,
     values: impl Fn(&'v PopulationMember, &DeclarationKey) -> &'v [E],
     mut same: impl FnMut(&E, &E) -> Result<bool, Failure>,
-    show: impl Fn(&E) -> String,
+    show: impl Fn(&E) -> Result<String, Failure>,
 ) -> Result<Option<AdmissionOutcome>, Failure> {
     let ancestor_steps = meter.limits().ancestor_steps;
     /// The first field named by more than one of `member`'s own
@@ -1230,7 +1240,7 @@ pub(crate) fn check_subsetting<'v, E: 'v, Failure>(
                              (subsetting field {})",
                             member.object,
                             edge.subsetting.node,
-                            show(value),
+                            show(value)?,
                             edge.subsetted.node,
                             edge.subsetting.node
                         ),

@@ -272,6 +272,26 @@ pub(crate) fn letter_stop(stage: &'static str, invariant: &'static str) -> Lette
     LetterStop::Fault(crate::fault::identity(stage, invariant))
 }
 
+/// The stop a failed call carries, read as the evaluation's own stop: a
+/// cancellation, or a value, storage or live-frame bound the call reached, is
+/// `Incomplete` with its portable record, never a fault. `None` when the
+/// failure carries no such stop.
+pub(super) fn call_stop(
+    ctx: &EvalContext<'_>,
+    failure: &filament_eval::CallFailure,
+) -> Option<LetterStop> {
+    let stop = match failure {
+        filament_eval::CallFailure::Cancelled(cause) => {
+            filament_exact::Stop::Cancelled { cause: *cause }
+        }
+        filament_eval::CallFailure::Storage { stop, .. } => stop.clone(),
+        _ => return None,
+    };
+    super::visit::portable(ctx, stop)
+        .ok()
+        .map(LetterStop::Incomplete)
+}
+
 /// How the evaluation of one `holds` condition, a window expression or an
 /// aggregate term reads at the temporal seam.
 pub(super) enum Classified {

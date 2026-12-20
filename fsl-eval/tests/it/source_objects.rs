@@ -637,7 +637,7 @@ fn v1_an_invariant_over_a_source_object_matches_its_model_twin() {
         });
         let outcome = unit.evaluate("I", &admitted);
         assert!(holds(&outcome));
-        results.push(format!("{outcome:?}"));
+        results.push(crate::support::family_text(&outcome));
     }
     assert_eq!(results[0], results[1], "S and D agree on I");
 }
@@ -651,7 +651,7 @@ fn on_both(run: impl Fn(&mut Unit) -> FamilyOutcome<Value>) -> bool {
             let mut unit = Unit::new(twin, "");
             let outcome = run(&mut unit);
             let decided = holds(&outcome);
-            (decided, format!("{outcome:?}"))
+            (decided, crate::support::family_text(&outcome))
         })
         .collect();
     assert_eq!(results[0], results[1], "S and D agree");
@@ -815,7 +815,7 @@ fn frame_check(unit: &Unit, invocation: &DocumentRef) -> (String, Option<String>
         .evaluate_frame(frame, &admitted, &mut meter)
         .expect("the frame evaluates");
     (
-        format!("{:?}", evaluation.outcome),
+        crate::support::family_text(&evaluation.outcome),
         witness.map(|witness| neutral(&format!("{witness:?}"))),
     )
 }

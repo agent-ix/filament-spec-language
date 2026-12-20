@@ -6,7 +6,7 @@
 //! readings, `on origin` and `on each`.
 
 use fsl_eval::temporal::{
-    evaluate, ClauseStream, TemporalOutcome, TemporalOutcomeView, TemporalPosition,
+    evaluate, ClauseStream, StreamStop, TemporalOutcome, TemporalOutcomeView, TemporalPosition,
     TemporalRefusal, TemporalTrace,
 };
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
@@ -196,7 +196,8 @@ fn stopped_readings_stream_equal_the_batch_run() {
     }
 }
 
-/// Each position's work is charged on the caller's meter.
+/// A position's work is charged on the caller's meter: a cancelled handle
+/// stops the push, and the same position then enters the unchanged stream.
 #[test]
 #[trace("FR-820-AC-2", "TC-2320")]
 fn each_position_charges_its_own_work() {
@@ -205,27 +206,26 @@ fn each_position_charges_its_own_work() {
     let mut stream = ClauseStream::open(&fixture.clause, &mut meter)
         .expect("a position profile")
         .expect("an unlimited meter");
-    let levels: Vec<i64> = vec![0; 200];
-    let mut letters = Letters::new(&fixture, counters(&levels));
-    let mut charges = Vec::new();
-    for index in 0..200 {
-        let mut step = crate::ctx();
-        stream
-            .push(
-                &fixture.clause,
-                &mut letters,
-                TemporalPosition::new(index),
-                &mut step,
-            )
-            .expect("an unlimited meter");
-        charges.push(step.stop_record(None).steps);
-    }
-    // The first position opens the activation; every later one does the
-    // same work.
-    assert!(
-        charges[1..].iter().all(|charge| *charge == charges[1]),
-        "{charges:?}"
+    let mut letters = Letters::new(&fixture, counters(&[0]));
+    let cancelled = crate::support::route::cancelled(filament_exact::CancelCause::Requested);
+    let stopped = stream.push(
+        &fixture.clause,
+        &mut letters,
+        TemporalPosition::new(0),
+        &mut crate::support::route::root(&cancelled),
     );
+    assert!(
+        matches!(stopped, Err(StreamStop::Incomplete(_))),
+        "{stopped:?}"
+    );
+    stream
+        .push(
+            &fixture.clause,
+            &mut letters,
+            TemporalPosition::new(0),
+            &mut crate::ctx(),
+        )
+        .expect("an unlimited meter");
 }
 
 /// FR-820-AC-1, "Equality": `once` and its dual `historically`, closed

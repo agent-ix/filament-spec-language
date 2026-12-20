@@ -6,7 +6,9 @@ use crate::support::route;
 use std::collections::BTreeMap;
 
 use filament_eval::{Evaluation, FamilyOutcome, FamilyResult};
-use filament_exact::{ClockPlaceReference, Integer, ObjectReference, Outcome, Value, ValueType};
+use filament_exact::{
+    ClockPlaceReference, FieldValue, Integer, ObjectReference, Outcome, Value, ValueType,
+};
 use filament_semantic_value::admission::{AdmissionRecord, ObservationAdmission, PathStep};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::value::{
@@ -560,6 +562,16 @@ fn snapshot(first: &str, second: &str, present: bool) -> BTreeMap<DocumentRef, V
         "populations":[{"population":node(CLOCKS,"calls"),"complete":true,"objects":objects}]
     });
     BTreeMap::from([(identity(), serde_json::to_vec(&document).expect("snapshot"))])
+}
+
+/// The place identities of the Clock references `value` holds.
+fn clock_texts(value: &Value) -> String {
+    match value {
+        Value::ClockReference(reference) => reference.text().to_owned(),
+        Value::Option(option) => option.payload().map(clock_texts).unwrap_or_default(),
+        Value::Collection(collection) => collection.elements().iter().map(clock_texts).collect(),
+        _ => String::new(),
+    }
 }
 
 fn completed(evaluation: Evaluation) -> Value {
@@ -3212,7 +3224,17 @@ fn an_unlisted_clock_owner_is_dangling_when_complete_and_tolerated_when_incomple
         let ObservationAdmission::Admitted(admitted) = admitted else {
             panic!("an unlisted owner is tolerated in an incomplete population: {admitted:?}");
         };
-        let rendered = format!("{:?}", admitted.environment());
+        // `Debug` of a kernel value names only its kind, so the retained
+        // identity is read from the admitted slots' content.
+        let rendered: String = admitted
+            .environment()
+            .objects()
+            .iter()
+            .filter_map(|(_, attributes)| match attributes.get(field) {
+                Some(FieldValue::Present(value)) => Some(clock_texts(value)),
+                _ => None,
+            })
+            .collect();
         assert!(
             rendered.contains(&unlisted),
             "the tolerated identity is retained in {field}"

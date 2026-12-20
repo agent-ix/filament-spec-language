@@ -8,7 +8,7 @@ use crate::context::{EvalContext, StorageSettings};
 use filament_checked::node::NodeKind;
 use filament_eval::{FamilyOutcome, StorageLimits};
 use filament_exact::{
-    Bounds, Cancel, Outcome, PhysicalStop, Stop, StorageClass, Value, ValueLimits,
+    Bounds, Cancel, Needed, Outcome, PhysicalStop, Stop, StorageClass, Value, ValueLimits,
 };
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_package::CheckedPackage;
@@ -365,9 +365,10 @@ fn number_under(
         .expect("a storage stop is a raw evaluator outcome")
 }
 
-/// A builder budget one byte below what the clause holds at its peak stops
-/// it inside the clause's read of the observed heap integer, as a physical
-/// storage stop naming the builder owner; the held budget itself completes.
+/// FR-262-AC-14: a builder budget one byte below what the clause holds at
+/// its peak stops it inside the clause's read of the observed heap integer,
+/// as a typed physical storage stop naming the builder owner, its bound and
+/// the needed size; an identical retry under the held budget completes.
 #[trace("FR-262-AC-14")]
 #[test]
 fn an_exhausted_builder_budget_stops_the_heap_integer_observation_physically() {
@@ -407,7 +408,7 @@ fn an_exhausted_builder_budget_stops_the_heap_integer_observation_physically() {
     let FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
         class: StorageClass::Builder,
         bound,
-        ..
+        requested,
     }))) = &stopped.evaluation.outcome
     else {
         panic!(
@@ -416,6 +417,15 @@ fn an_exhausted_builder_budget_stops_the_heap_integer_observation_physically() {
         );
     };
     assert_eq!(*bound, held - 1);
+    // The stop names the size it needed, which the denied budget lacks.
+    assert!(
+        matches!(requested, Needed::Exact(needed) if *needed > *bound),
+        "{requested:?}"
+    );
+    // An identical retry under the held budget completes with the same value.
+    let retried = number_under(&package, &name, &observations, held);
+    assert_eq!(retried.completed_boolean(), Some(true));
+    assert_heap_comparison(&package, "Number", &retried);
     // The peak is reached inside the clause's own `self.heap` read (its
     // receiver), not in the `ready()` call before it.
     let heap = attribute_location(&package, "Number", "heap");

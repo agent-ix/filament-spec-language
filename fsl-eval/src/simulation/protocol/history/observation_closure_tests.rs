@@ -115,9 +115,29 @@ fn source_and_strict_bare_observer_reuse_native_policy_with_exact_first_denials(
             };
             // Native semantic equality is only this assertion's ordinary
             // oracle; it is not a production comparator or funding claim.
+            // A closure's `Debug` names only the kind of each attribute value.
             assert_eq!(
-                format!("{:?}", observation.environment.objects()),
-                format!("{:?}", oracle.environment.objects())
+                observation.environment.objects().same(
+                    oracle.environment.objects(),
+                    &filament_exact::Bounds::new(
+                        filament_exact::ValueLimits {
+                            integer_bits: 1 << 20,
+                            decimal_digits: 1 << 20,
+                            scale_expansion: 1 << 20,
+                            text_input_bytes: 1 << 20,
+                            text_scalars: 1 << 20,
+                            normalized_scalars: 1 << 20,
+                            unit_edges: 1 << 20,
+                            value_occurrences: 1 << 20,
+                        },
+                        filament_exact::Cancel::new(),
+                    ),
+                    &filament_exact::StorageBudget::new(
+                        filament_exact::StorageClass::Builder,
+                        1 << 30
+                    ),
+                ),
+                Ok(true)
             );
             let mut roots = 0usize;
             facts

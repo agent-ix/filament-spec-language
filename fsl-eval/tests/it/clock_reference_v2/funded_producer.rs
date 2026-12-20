@@ -2,6 +2,7 @@
 //! Admission of the original Clock identity writer with genuine native DATA,
 //! under the caller's bounds and storage owner.
 
+use crate::support::released;
 use filament_exact::{CancelCause, Stop, StorageBudget, Value};
 use fsl_semantics::model::clock_reference::identity::{IdentityError, PlaceIdentity};
 use fsl_semantics::model::clock_reference::{encode_identity, encode_identity_text_with};
@@ -96,6 +97,8 @@ fn funded_native_clock_text_equals_the_original_retained_conversion() {
         assert_eq!(text, original.object().as_str());
         assert_eq!(text, actual_text, "same actual place/owner/population data");
         assert_eq!(original.universe(), native_owner.universe());
+        // The retained conversion holds its own bytes while it lives.
+        drop(original);
         assert_eq!(
             storage.live(),
             0,
@@ -114,7 +117,7 @@ fn a_short_storage_bound_refuses_the_native_clock_writer() {
         let admits = |bytes: u64| {
             let storage = route::builder(bytes);
             let result = encode(native_owner, identity, &bounds, &storage);
-            assert_eq!(storage.live(), 0, "no byte stays held at bound {bytes}");
+            assert!(released(&storage), "no byte stays held at bound {bytes}");
             result
         };
         let (mut low, mut high) = (0_u64, LIMITS);
@@ -148,7 +151,7 @@ fn a_cancelled_native_clock_writer_reports_the_cause_and_an_owner_mismatch_is_ma
                 cause: CancelCause::Requested
             }))
         ));
-        assert_eq!(storage.live(), 0);
+        assert!(released(&storage));
         let mut mismatched = identity.clone();
         mismatched.owner.push('x');
         assert!(matches!(
@@ -182,7 +185,7 @@ fn native_clock_encoder_identity_byte_limit_is_not_a_storage_stop() {
                 && original.bound == 0 && original.required == 1),
             "{result:?}"
         );
-        assert_eq!(storage.live(), 0);
+        assert!(released(&storage));
         assert_eq!(
             encode(native_owner, identity, &bounds, &storage).expect("roomy limits admit"),
             actual_text

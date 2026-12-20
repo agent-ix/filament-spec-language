@@ -296,35 +296,32 @@ fn checked_source_and_strict_bare_clock_first_keeps_actual_write_mask_and_refere
 #[trace("FR-226-AC-13", "FR-226-AC-16", "FR-126-AC-26")]
 #[test]
 fn authenticated_clock_first_and_o_bounds_preserve_native_denial_and_cancellation() {
-    let mut costs = BTreeMap::new();
-    fixture::with_models(|route, model| {
-        let actual = attempt(model, 100_000_000, false, false);
-        assert!(actual.result.is_ok(), "{:?}", actual.native);
-        costs.insert(route.to_owned(), actual.usage);
-    });
-    for extra in [0, 1] {
-        fixture::with_models(|route, model| {
-            let n = costs[route];
-            let actual = attempt(model, n.retained_bytes + extra, false, false);
-            assert!(actual.result.is_ok(), "{route}: {:?}", actual.native);
-            assert_eq!(actual.usage, n);
-        });
+    for wanted in ["source", "bare"] {
+        let run = |retained, cancelled| {
+            let mut actual = None;
+            fixture::with_models(|route, model| {
+                if route == wanted {
+                    actual = Some(attempt(model, retained, cancelled, false));
+                }
+            });
+            actual.expect("the fixture invokes its route")
+        };
+        let least =
+            super::super::test_kit::least_grant(|retained| run(retained, false).result.is_ok());
+        let full = run(100_000_000, false);
+        assert!(full.result.is_ok(), "{wanted}: {:?}", full.native);
+        for extra in [0, 1] {
+            let actual = run(least + extra, false);
+            assert!(actual.result.is_ok(), "{wanted}: {:?}", actual.native);
+            assert_eq!(actual.usage, full.usage);
+        }
+        assert_owner_stop(&run(least - 1, false));
+        for cancelled in [false, true] {
+            let actual = run(0, cancelled);
+            assert_owner_stop(&actual);
+            assert_eq!(actual.usage.retained_bytes, 0);
+        }
     }
-    fixture::with_models(|route, model| {
-        let n = costs[route];
-        let actual = attempt(model, n.retained_bytes - 1, false, false);
-        assert_owner_stop(&actual);
-    });
-    fixture::with_models(|_, model| {
-        let actual = attempt(model, 0, false, false);
-        assert_owner_stop(&actual);
-        assert_eq!(actual.usage.retained_bytes, 0);
-    });
-    fixture::with_models(|_, model| {
-        let actual = attempt(model, 0, true, false);
-        assert_owner_stop(&actual);
-        assert_eq!(actual.usage.retained_bytes, 0);
-    });
 }
 
 #[trace("FR-226-AC-13", "FR-226-AC-16")]

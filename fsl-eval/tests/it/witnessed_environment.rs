@@ -329,11 +329,12 @@ fn admit(package: &CheckedPackage, post: [i64; 7]) -> AdmittedObservations {
 }
 
 /// Each attribute of `self` read through `evaluate` over the post
-/// environment, as `Ok(completed)` or the failure.
+/// environment: `Ok(None)` when the read completes, `Ok(Some(outcome))` with
+/// the outcome it ended with otherwise, or the failure.
 fn reads(
     package: &CheckedPackage,
     observations: &AdmittedObservations,
-) -> Vec<(String, Result<bool, CallFailure>)> {
+) -> Vec<(String, Result<Option<String>, CallFailure>)> {
     let post = observations.post.as_ref().expect("the post observation");
     let reference = observations.self_object.clone();
     let parameters = || {
@@ -343,11 +344,9 @@ fn reads(
         )]
     };
     let completed = |result: Result<filament_eval::Evaluation, CallFailure>| {
-        result.map(|evaluation| {
-            matches!(
-                evaluation.outcome,
-                FamilyOutcome::Evaluated(Outcome::Completed(_))
-            )
+        result.map(|evaluation| match evaluation.outcome {
+            FamilyOutcome::Evaluated(Outcome::Completed(_)) => None,
+            outcome => Some(format!("{outcome:?}")),
         })
     };
     ATTRIBUTES
@@ -429,7 +428,7 @@ fn witnesses_fr106_records_admit_their_integers_at_entry_and_on_read() {
     assert_eq!(paths, expected, "FR-106's own witness paths");
     for (read, result) in reads(&package, &observations) {
         assert!(
-            matches!(result, Ok(true)),
+            matches!(result, Ok(None)),
             "{read} over the FR-106-witnessed environment completes: {result:?}"
         );
     }

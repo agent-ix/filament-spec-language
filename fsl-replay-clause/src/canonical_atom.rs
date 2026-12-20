@@ -5,13 +5,14 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use filament_checked::node::NodeId;
 use filament_checked::node::{
     Arithmetic, CheckedLiteral, Connective, IntegerDivisionOperator, NodeKind, Visit,
 };
 use filament_checked::CheckedNode;
 use filament_exact::IeeeWidth;
-use filament_exact::{CollectionKind, Integer, NodeKey, Value, ValueType};
+use filament_exact::{
+    Bounds, CollectionKind, Integer, NodeKey, Stop, StorageBudget, Value, ValueType,
+};
 use filament_semantic_value::declaration::EqualityOperator;
 
 /// A checked-expression shape the printer refuses as malformed.
@@ -127,12 +128,22 @@ pub enum CanonicalAtomError {
     /// A text literal does not encode as JSON.
     #[error("{0}")]
     Json(serde_json::Error),
+    /// The route's bounds or cancellation stopped the printer.
+    #[error("the route stopped while printing a canonical atom")]
+    Stopped(Stop),
 }
 
-#[derive(Clone)]
-struct ExpressionNode {
-    kind: NodeKind<usize, CheckedLiteral>,
-    value_type: ValueType,
+impl From<Stop> for CanonicalAtomError {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+/// One node of the arena: its kind with children remapped to arena indices,
+/// borrowing the checked literal and type it was admitted with.
+struct ExpressionNode<'a> {
+    kind: NodeKind<usize, &'a CheckedLiteral>,
+    value_type: &'a ValueType,
     /// The declaration key of the alias the source wrote as the type argument.
     type_argument: Option<String>,
 }
@@ -157,11 +168,18 @@ impl CanonicalRows {
     }
     /// Build the declaration and function spellings a package-backed
     /// expression needs from its FR-940 read projection and the package's declared composites.
+    ///
+    /// # Errors
+    ///
+    /// A broken invariant of the projection, or [`CanonicalAtomError::Stopped`]
+    /// when the route's bounds or cancellation stop the reading.
     pub fn from_projection(
         projection: &fsl_package::ReaderProtocolProjection,
         declared: &[fsl_package::DeclaredComposite],
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, CanonicalAtomError> {
-        let expression = CanonicalExpression::from_projection(projection)?;
+        let expression = CanonicalExpression::from_projection(projection, bounds, storage)?;
         let mut rows = Self::default();
         // The names the package's own declaration nodes list, for a declaration
         // no identity row selects.
@@ -219,17 +237,19 @@ impl CanonicalRows {
 }
 
 /// A checked expression arena with children remapped to its own indices.
-pub(super) struct CanonicalExpression {
-    nodes: Vec<ExpressionNode>,
+pub(super) struct CanonicalExpression<'a> {
+    nodes: Vec<ExpressionNode<'a>>,
     root: usize,
 }
 
-impl CanonicalExpression {
+impl<'a> CanonicalExpression<'a> {
     /// Normalize a source condition from the checked tree, without reading
     /// the expression's source span.
     pub(super) fn from_source(
-        root: CheckedNode<'_>,
+        root: CheckedNode<'a>,
         facts: &fsl_semantics::source::SourceFactsCell,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, CanonicalAtomError> {
         let mut pending = vec![(root, false)];
         let mut visited = HashSet::new();
@@ -244,8 +264,7 @@ impl CanonicalExpression {
                 continue;
             }
             pending.push((node, true));
-            let children = checked_children(node);
-            pending.extend(children.into_iter().rev().map(|child| (child, false)));
+            pending.extend(node.children_iter().rev().map(|child| (child, false)));
         }
         let indices = postorder
             .iter()
@@ -257,15 +276,17 @@ impl CanonicalExpression {
             .map(|node| {
                 let kind = node.kind().map_ref(
                     |child| indices.get(child).copied().unwrap_or(usize::MAX),
-                    Clone::clone,
-                );
-                ExpressionNode {
+                    |literal| literal,
+                    bounds,
+                    storage,
+                )?;
+                Ok(ExpressionNode {
                     kind,
-                    value_type: node.value_type().clone(),
+                    value_type: node.value_type(),
                     type_argument: facts.type_argument(*node).map(|alias| alias.node),
-                }
+                })
             })
-            .collect();
+            .collect::<Result<Vec<_>, CanonicalAtomError>>()?;
         let root = *indices
             .get(&root.id())
             .ok_or(CanonicalAtomError::RootRetained)?;
@@ -277,7 +298,9 @@ impl CanonicalExpression {
     /// of the printer, so both routes render the exact checked node forms
     /// through one implementation.
     pub(super) fn from_projection(
-        projection: &fsl_package::ReaderProtocolProjection,
+        projection: &'a fsl_package::ReaderProtocolProjection,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, CanonicalAtomError> {
         let root = projection.root();
         let mut pending = vec![(root, false)];
@@ -310,12 +333,13 @@ impl CanonicalExpression {
                     .ok_or(CanonicalAtomError::ReaderNode)?
                     .map_ref(
                         |child| indices.get(child).copied().unwrap_or(usize::MAX),
-                        Clone::clone,
-                    );
+                        |literal| literal,
+                        bounds,
+                        storage,
+                    )?;
                 let value_type = projection
                     .value_type(*index)
-                    .ok_or(CanonicalAtomError::ReaderType)?
-                    .clone();
+                    .ok_or(CanonicalAtomError::ReaderType)?;
                 Ok(ExpressionNode {
                     kind,
                     value_type,
@@ -340,13 +364,15 @@ impl CanonicalExpression {
         &self,
         binders: &[String],
         rows: &CanonicalRows,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<String, CanonicalAtomError> {
         let binders = binders
             .iter()
             .enumerate()
             .map(|(slot, name)| (slot, name.clone()))
             .collect::<Vec<_>>();
-        self.render_with_slots(&binders, rows)
+        self.render_with_slots(&binders, rows, bounds, storage)
     }
 
     /// Render with the reader projection's explicit local-slot mapping.
@@ -356,6 +382,8 @@ impl CanonicalExpression {
         &self,
         binders: &[(usize, String)],
         rows: &CanonicalRows,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<String, CanonicalAtomError> {
         let mut scopes = Vec::<Scope>::new();
         let mut root_env: Env = None;
@@ -370,6 +398,8 @@ impl CanonicalExpression {
         let mut printer = Printer {
             expression: self,
             rows,
+            bounds,
+            storage,
             scopes,
             memo: HashMap::new(),
             plans: HashMap::new(),
@@ -414,23 +444,30 @@ impl CanonicalExpression {
 }
 
 impl CanonicalRows {
-    fn aggregate_type_argument(&self, node: &ExpressionNode) -> String {
-        node.type_argument
-            .clone()
-            .unwrap_or_else(|| self.type_argument(&node.value_type))
+    fn aggregate_type_argument(
+        &self,
+        node: &ExpressionNode<'_>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<String, Stop> {
+        match &node.type_argument {
+            Some(argument) => Ok(argument.clone()),
+            None => self.type_argument(node.value_type, bounds, storage),
+        }
     }
 
-    fn type_argument(&self, value_type: &ValueType) -> String {
+    fn type_argument(
+        &self,
+        value_type: &ValueType,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<String, Stop> {
         let mut spellings = fsl_semantics::model::spelling::SourceSpellings::default();
         for (key, declaration) in &self.declarations {
             spellings.name_node(key.clone(), declaration.clone());
         }
-        fsl_semantics::model::spelling::fsl_spelling(
-            &fsl_semantics::model::domain_package::ValueTypeRef::Resolved(Box::new(
-                value_type.clone(),
-            )),
-            &spellings,
-            None,
+        fsl_semantics::model::spelling::resolved_fsl_spelling(
+            value_type, &spellings, bounds, storage,
         )
     }
 }
@@ -449,6 +486,10 @@ enum Entry {
     /// expression it holds (FR-931 "Binders").
     Operand { value: Key },
 }
+
+/// A checker IEEE ordering composition: its lesser and greater operands,
+/// whether it is strict, and for each operand the three other reads of it.
+type CompositionShape = (usize, usize, bool, [(usize, usize, usize, usize); 2]);
 
 /// The innermost enclosing scope, `None` outside every binding site.
 type Env = Option<usize>;
@@ -472,8 +513,10 @@ struct Printed {
 }
 
 struct Printer<'a> {
-    expression: &'a CanonicalExpression,
+    expression: &'a CanonicalExpression<'a>,
     rows: &'a CanonicalRows,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
     scopes: Vec<Scope>,
     memo: HashMap<Key, (String, u8)>,
     plans: HashMap<Key, Vec<Key>>,
@@ -515,7 +558,7 @@ impl Printer<'_> {
             .ok_or(CanonicalAtomError::OperandsRetained)?;
         // FR-931 "Binders": the checker's ordering composition prints as one
         // comparison, so only its two operands are rendered.
-        if let Some((lesser, greater, _)) = self.composition(index, env) {
+        if let Some((lesser, greater, _)) = self.composition(index, env)? {
             return Ok(vec![(lesser, env), (greater, env)]);
         }
         Ok(match &node.kind {
@@ -589,12 +632,14 @@ impl Printer<'_> {
             }
             kind => {
                 let mut children = Vec::new();
-                let _ = kind.map_ref(
+                kind.map_ref(
                     |child| {
                         children.push(*child);
                     },
-                    Clone::clone,
-                );
+                    |_| (),
+                    self.bounds,
+                    self.storage,
+                )?;
                 children.into_iter().map(|child| (child, env)).collect()
             }
         })
@@ -614,7 +659,28 @@ impl Printer<'_> {
     /// `C(l, g)` / `C=(l, g)` of FR-931 "Binders": the operands `l` and `g`
     /// and whether the composition is strict, when `index` is the checker's
     /// IEEE ordering composition over locals and literals.
-    fn composition(&self, index: usize, env: Env) -> Option<(usize, usize, bool)> {
+    fn composition(
+        &self,
+        index: usize,
+        env: Env,
+    ) -> Result<Option<(usize, usize, bool)>, CanonicalAtomError> {
+        let Some((lesser, greater, strict, operands)) = self.composition_shape(index) else {
+            return Ok(None);
+        };
+        for (a, b, c, d) in operands {
+            for other in [b, c, d] {
+                if !self.same_operand(a, other, env)? {
+                    return Ok(None);
+                }
+            }
+        }
+        Ok(Some((lesser, greater, strict)))
+    }
+
+    /// The node shape of a checker IEEE ordering composition at `index`: its
+    /// lesser and greater operands, whether it is strict, and for each
+    /// operand the three other reads [`Self::composition`] checks are it.
+    fn composition_shape(&self, index: usize) -> Option<CompositionShape> {
         let nodes = &self.expression.nodes;
         let kind = |index: usize| nodes.get(index).map(|node| &node.kind);
         let NodeKind::Connective(Connective::And, _, ordinary, relation) = kind(index)? else {
@@ -653,26 +719,23 @@ impl Printer<'_> {
             return None;
         }
         let operands = [(*l0, *l1, *l2, *l3), (*g0, *g1, *g2, *g3)];
-        for (a, b, c, d) in operands {
-            for other in [b, c, d] {
-                if !self.same_operand(a, other, env) {
-                    return None;
-                }
-            }
-        }
-        Some((*l0, *g0, strict))
+        Some((*l0, *g0, strict, operands))
     }
 
     /// Whether `a` and `b` are the same local read or the same literal.
-    fn same_operand(&self, a: usize, b: usize, env: Env) -> bool {
+    fn same_operand(&self, a: usize, b: usize, env: Env) -> Result<bool, Stop> {
         let nodes = &self.expression.nodes;
-        match (nodes.get(a).map(|n| &n.kind), nodes.get(b).map(|n| &n.kind)) {
-            (Some(NodeKind::Local(x)), Some(NodeKind::Local(y))) => {
-                self.lookup(env, *x) == self.lookup(env, *y)
-            }
-            (Some(NodeKind::Literal(x)), Some(NodeKind::Literal(y))) => x == y,
-            _ => false,
-        }
+        Ok(
+            match (nodes.get(a).map(|n| &n.kind), nodes.get(b).map(|n| &n.kind)) {
+                (Some(NodeKind::Local(x)), Some(NodeKind::Local(y))) => {
+                    self.lookup(env, *x) == self.lookup(env, *y)
+                }
+                (Some(NodeKind::Literal(x)), Some(NodeKind::Literal(y))) => {
+                    x.equals(y, self.bounds, self.storage)?
+                }
+                _ => false,
+            },
+        )
     }
 
     /// The checker binder a local read reads, if it reads one.
@@ -779,7 +842,10 @@ impl Printer<'_> {
         };
         let mut reads = None;
         let printed = match &node.kind {
-            NodeKind::Literal(literal) => (literal_text(&literal.0, &rows.declarations)?, 10),
+            NodeKind::Literal(literal) => (
+                literal_text(&literal.0, &rows.declarations, self.bounds, self.storage)?,
+                10,
+            ),
             NodeKind::Coerce(operand, _) => (child(*operand)?, child_prec(*operand)?),
             // A bounded integer widened to `Integer` is the same value, so the
             // conversion the checker inserts prints as its operand.
@@ -895,7 +961,10 @@ impl Printer<'_> {
                 };
                 let prefix = match visit {
                     Visit::Count | Visit::Sum | Visit::Only => {
-                        format!("{keyword}<{}>", rows.aggregate_type_argument(node))
+                        format!(
+                            "{keyword}<{}>",
+                            rows.aggregate_type_argument(node, self.bounds, self.storage)?
+                        )
                     }
                     _ => keyword.to_owned(),
                 };
@@ -934,7 +1003,8 @@ impl Printer<'_> {
             } => {
                 let (source, _) = planned(0)?;
                 let (step, _) = planned(if identity.is_some() { 2 } else { 1 })?;
-                let type_argument = rows.aggregate_type_argument(node);
+                let type_argument =
+                    rows.aggregate_type_argument(node, self.bounds, self.storage)?;
                 match identity {
                     Some(_) => {
                         let (identity, _) = planned(1)?;
@@ -1124,7 +1194,7 @@ impl Printer<'_> {
                 false,
             ),
             NodeKind::Connective(operator, _, left, right) => {
-                if let Some((lesser, greater, strict)) = self.composition(index, env) {
+                if let Some((lesser, greater, strict)) = self.composition(index, env)? {
                     return self.print_composition(env, lesser, greater, strict);
                 }
                 let (operator, precedence, right_associative) = match operator {
@@ -1269,8 +1339,16 @@ pub(crate) fn unit_identity(key: &NodeKey) -> Result<String, CanonicalAtomError>
 
 /// Build labels solely from the retained checked source conditions and their
 /// positional clause binders. Source slices are deliberately not involved.
+///
+/// # Errors
+///
+/// A broken invariant of a checked condition, or
+/// [`CanonicalAtomError::Stopped`] when the route's bounds or cancellation
+/// stop the printer.
 pub fn source_labels(
     valuation: &crate::spine::clause::TemporalValuation,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<BTreeMap<filament_checked::model::temporal::FormulaNodeId, String>, CanonicalAtomError>
 {
     let clause = &valuation.clause;
@@ -1284,8 +1362,8 @@ pub fn source_labels(
         .checked_conditions
         .iter()
         .map(|(atom, body)| {
-            CanonicalExpression::from_source(body.root(), &valuation.source_facts)
-                .and_then(|expression| expression.render(&binders, &rows))
+            CanonicalExpression::from_source(body.root(), &valuation.source_facts, bounds, storage)
+                .and_then(|expression| expression.render(&binders, &rows, bounds, storage))
                 .map(|label| (*atom, format!("holds({label})")))
         })
         .collect()
@@ -1295,30 +1373,23 @@ pub fn source_labels(
 /// Binder names and slot identities come only from the admitted package
 /// projection and clause form; the caller supplies the package-derived type
 /// rows used by the shared printer.
+///
+/// # Errors
+///
+/// As [`source_labels`].
 pub fn package_label(
     term: &fsl_package::BareClauseTerm,
     rows: &CanonicalRows,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<String, CanonicalAtomError> {
     let slots = term
         .named_binders()
         .map(|(slot, name)| (slot, name.to_owned()))
         .collect::<Vec<_>>();
-    CanonicalExpression::from_projection(term.projection())?
-        .render_with_slots(&slots, rows)
+    CanonicalExpression::from_projection(term.projection(), bounds, storage)?
+        .render_with_slots(&slots, rows, bounds, storage)
         .map(|label| format!("holds({label})"))
-}
-
-fn checked_children(node: CheckedNode<'_>) -> Vec<CheckedNode<'_>> {
-    let mut ids = Vec::<NodeId>::new();
-    let _ = node.kind().map_ref(
-        |child| {
-            let index = ids.len();
-            ids.push(*child);
-            index
-        },
-        Clone::clone,
-    );
-    ids.into_iter().map(|id| node.at(id)).collect()
 }
 
 fn binary(
@@ -1385,18 +1456,21 @@ fn declaration_uri(package: &str, node: &str) -> String {
 fn literal_text(
     value: &Value,
     declarations: &BTreeMap<NodeKey, String>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<String, CanonicalAtomError> {
+    let decimal = |integer: &Integer| integer.to_decimal_text(bounds, storage);
     match value {
         Value::Boolean(value) => Ok(value.to_string()),
         Value::Float(value) => Ok(match value.width() {
             IeeeWidth::Binary32 => format!("float32(bits: 0x{:08x})", value.bits()),
             IeeeWidth::Binary64 => format!("float64(bits: 0x{:016x})", value.bits()),
         }),
-        Value::Integer(value) => Ok(value.to_string()),
+        Value::Integer(value) => Ok(decimal(value)?.as_str().to_owned()),
         Value::Rational(value) => Ok(format!(
             "rational({}, {})",
-            value.numerator(),
-            value.denominator()
+            decimal(value.numerator())?,
+            decimal(value.denominator())?
         )),
         Value::Quantity(value) => {
             let unit = value
@@ -1405,20 +1479,22 @@ fn literal_text(
                 .ok_or(CanonicalAtomError::LiteralSpelling)?;
             Ok(format!(
                 "rational({}, {}) {}",
-                value.magnitude().numerator(),
-                value.magnitude().denominator(),
+                decimal(value.magnitude().numerator())?,
+                decimal(value.magnitude().denominator())?,
                 unit_identity(unit)?
             ))
         }
         Value::Decimal(value) => Ok(format!(
             "decimal({}, {})",
-            value.representation().coefficient(),
+            decimal(value.representation().coefficient())?,
             value.representation().scale()
         )),
         Value::Text(value) => {
             serde_json::to_string(value.retained()).map_err(CanonicalAtomError::Json)
         }
-        Value::String(value) => serde_json::to_string(value).map_err(CanonicalAtomError::Json),
+        Value::String(value) => {
+            serde_json::to_string::<str>(value).map_err(CanonicalAtomError::Json)
+        }
         Value::Enum(member) => {
             let owner = member.variant().owner();
             let identity = declarations

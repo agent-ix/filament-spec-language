@@ -90,6 +90,10 @@ struct EdgeGraph {
     stops: Vec<(String, CatalogCode)>,
     /// Findings each listed state reports when evaluated for findings alone.
     stopped_findings: Vec<(String, String)>,
+    /// The state whose expansion raises `reached`.
+    cancel_at: Option<String>,
+    /// Set once that expansion happened; the caller's poll reads it.
+    reached: std::cell::Cell<bool>,
 }
 
 impl EdgeGraph {
@@ -112,7 +116,16 @@ impl EdgeGraph {
             findings: vec![],
             stops: vec![],
             stopped_findings: vec![],
+            cancel_at: None,
+            reached: std::cell::Cell::new(false),
         }
+    }
+
+    /// The same graph, whose expansion of `state` raises the flag the
+    /// caller's poll cancels on.
+    fn cancelling_at(mut self, state: &str) -> Self {
+        self.cancel_at = Some(state.to_owned());
+        self
     }
 
     /// The same graph, whose expansion of `state` also returns `finding`.
@@ -159,6 +172,9 @@ impl TransitionSystem for EdgeGraph {
         state: &String,
         _ctx: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<Expansion<Transition, String, String>, ExpansionStop> {
+        if self.cancel_at.as_ref() == Some(state) {
+            self.reached.set(true);
+        }
         if let Some((_, cause)) = self.stops.iter().find(|(at, _)| at == state) {
             return Err(ExpansionStop {
                 allocation_requested: None,
@@ -562,7 +578,7 @@ fn several_initial_states_in_descending_order_reach_the_horizon_at_depth_zero() 
 
 /// TC-453 step 5: level-2 parents keep their FIFO discovery order, not a
 /// re-sort by key -- even though `key(1) > key(2)` and `key(3) > key(4)`,
-/// cancellation at the fourth expansion still stops after state 1's own
+/// a cancellation raised while `c` expands still stops after state 1's own
 /// child (discovered through transition `a`, which sorts before `b`).
 #[trace("TC-453", "FR-101-AC-1")]
 #[test]
@@ -577,18 +593,15 @@ fn cancellation_frontier_keeps_fifo_order_not_key_order() {
             ("d", op("x"), "b"),
             ("c", op("x"), "a"),
         ],
-    );
-    let mut polls = 0usize;
+    )
+    .cancelling_at("c");
     let outcome = explore_outcome(
         &system,
         NO_DOMAINS,
         &empty_types(),
         1000,
         generous_limits(),
-        || {
-            polls += 1;
-            polls == 4
-        },
+        || system.reached.get(),
     )
     .expect("bounded domains explore");
     let Outcome::Cancelled {
@@ -812,18 +825,15 @@ fn cancellation_stops_the_run_and_returns_the_frontier() {
             ("0", op("b"), "2"),
             ("1", op("c"), "3"),
         ],
-    );
-    let mut polls = 0usize;
+    )
+    .cancelling_at("0");
     let outcome = explore_outcome(
         &system,
         NO_DOMAINS,
         &empty_types(),
         1000,
         generous_limits(),
-        || {
-            polls += 1;
-            polls == 2
-        },
+        || system.reached.get(),
     )
     .expect("bounded domains explore");
     assert_eq!(

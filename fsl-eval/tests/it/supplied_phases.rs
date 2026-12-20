@@ -638,7 +638,10 @@ fn a_decimal_type_link_over_the_run_bound_stops_on_the_type_comparison() {
             panic!("{endpoint}: a bound of {bits} bits denies: {result:?}");
         };
         let limit = stop.limit().expect("a limit");
-        assert_eq!(limit.limit_kind, SuppliedLimitKind::NumericMagnitudeBits);
+        assert_eq!(
+            limit.limit_kind,
+            SuppliedLimitKind::Value(filament_exact::LimitKind::IntegerBits)
+        );
         assert_eq!(limit.limit, bits, "{endpoint}");
         assert_eq!(limit.next_charge, measured, "{endpoint}");
         assert_eq!(stop.context.event, Some(SuppliedEvent::TypeComparison));

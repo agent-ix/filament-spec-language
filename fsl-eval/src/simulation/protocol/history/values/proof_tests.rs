@@ -7,9 +7,7 @@ use filament_exact::{
     ValueLimits, ValueType,
 };
 use filament_semantic_value::admission::PathStep;
-use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticUsage};
-use fsl_foundation::diagnostic::LimitExceeded;
-use fsl_foundation::Setting;
+use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
 use fsl_semantics::model::object_environment::{
     ReferenceOriginLocus, ReferenceOrigins, UnavailableReferenceOrigin,
 };
@@ -141,42 +139,32 @@ fn proof_compares_distinct_original_origin_backings_views_and_loci() {
     assert_eq!(selected.unavailable_selection(), Some(CollectionKind::Set));
 }
 
-fn probe(
-    retained: u64,
-) -> (
-    Result<bool, ProjectionStop>,
-    DiagnosticUsage,
-    DiagnosticUsage,
-) {
+fn probe(retained: u64) -> Result<bool, ProjectionStop> {
     let request = Cancel::new();
     let owner = DiagnosticBudget::new(retained, limits(), &request);
     let mut values = NativeValues::new(&owner);
-    let left = values
-        .promote(crate::test_support::option_none(ValueType::Boolean))
-        .expect("setup fits the independently measured grant");
-    let right = values
-        .promote(crate::test_support::option_none(ValueType::Boolean))
-        .expect("setup fits the independently measured grant");
-    let before = owner.usage();
+    let left = values.promote(crate::test_support::option_none(ValueType::Boolean))?;
+    let right = values.promote(crate::test_support::option_none(ValueType::Boolean))?;
     let result = values.proof_equal(left, right);
-    (result, before, owner.usage())
+    assert!(owner.usage().retained_bytes <= retained);
+    result
 }
 
 #[trace("FR-226-AC-13")]
 #[test]
 fn proof_comparison_obeys_its_actual_retained_boundaries() {
-    let (result, before, total) = probe(1_000_000);
-    assert!(result.expect("funded native comparison"));
-    assert!(total.retained_bytes > before.retained_bytes + 1);
-    let n = total.retained_bytes;
-    let (denied, _, usage) = probe(n - 1);
-    assert!(
-        matches!(denied, Err(ProjectionStop::Owned(BudgetStop::Limit(stop)))
-        if stop == LimitExceeded::new(Setting::AnalysisRetainedBytes, n - 1, u128::from(n)))
-    );
-    assert!(usage.retained_bytes < n);
-    for bound in [n, n + 1] {
-        assert!(probe(bound).0.expect("exact native retained boundary"));
+    let least =
+        crate::simulation::protocol::history::test_kit::least_grant(|bound| probe(bound).is_ok());
+    for bound in [0, least - 1] {
+        let denied = probe(bound);
+        assert!(
+            matches!(&denied, Err(ProjectionStop::Owned(stop))
+                if crate::simulation::protocol::history::test_kit::is_storage_denial(stop, bound)),
+            "{denied:?}"
+        );
+    }
+    for bound in [least, least + 1] {
+        assert!(probe(bound).expect("exact native retained boundary"));
     }
 }
 

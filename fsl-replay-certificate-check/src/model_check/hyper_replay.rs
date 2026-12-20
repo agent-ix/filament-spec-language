@@ -1100,38 +1100,37 @@ fn witness_exhausted(
     if universal_lasso(replay, counterexample, executed, loop_entry, ctx)?.is_none() {
         return Ok(no_value());
     }
-    // The product holds the route's context for its own evaluations; the
-    // replay's state keys and the product's trait calls use the probe.
-    let mut probe = crate::model_check::replay::product_probe(ctx);
     let evaluator_clause = replay.evaluator_clause;
-    let mut product = match WitnessProduct::new(WitnessInputs {
-        systems: replay.systems.clone(),
-        universal: evaluator_clause
-            .quantifiers()
-            .iter()
-            .filter(|quantifier| {
-                quantifier.kind() == filament_checked::model::hyper::QuantifierKind::Forall
-            })
-            .count(),
-        instance: replay.instance,
-        body: evaluator_clause.formula(),
-        profile: evaluator_clause.profile(),
-        letters: replay.letters,
-        universal_match: has_universal_match(evaluator_clause).then_some(replay.matcher),
-        existential_match: has_existential_match(evaluator_clause).then_some(replay.matcher),
-        max_automaton_states: u64::MAX,
-        max_witness_set: replay.max_witness_set,
+    let mut product = match WitnessProduct::new(
+        WitnessInputs {
+            systems: replay.systems.clone(),
+            universal: evaluator_clause
+                .quantifiers()
+                .iter()
+                .filter(|quantifier| {
+                    quantifier.kind() == filament_checked::model::hyper::QuantifierKind::Forall
+                })
+                .count(),
+            instance: replay.instance,
+            body: evaluator_clause.formula(),
+            profile: evaluator_clause.profile(),
+            letters: replay.letters,
+            universal_match: has_universal_match(evaluator_clause).then_some(replay.matcher),
+            existential_match: has_existential_match(evaluator_clause).then_some(replay.matcher),
+            max_automaton_states: u64::MAX,
+            max_witness_set: replay.max_witness_set,
+        },
         ctx,
-    }) {
+    ) {
         Ok(product) => product,
         Err(fsl_eval::automaton::AutomatonError::Cancelled(_)) => {
-            probe.poll().map_err(ReplayRefusal::Stopped)?;
+            ctx.poll().map_err(ReplayRefusal::Stopped)?;
             return Ok(no_value());
         }
         Err(_) => return Err(fault("the-recompiled-body-translates")),
     };
-    if product.start().is_err() {
-        return halted(replay, &product, &probe);
+    if product.start(ctx).is_err() {
+        return halted(replay, &product, ctx);
     }
     // The product's state at joint position 0 is the one whose components are
     // the traces' initial states.
@@ -1142,21 +1141,19 @@ fn witness_exhausted(
         loop_len: steps - entry,
         steps,
     };
-    let at = |state: &HyperState,
-              joint: usize,
-              probe: &EvalContext<'_>|
-     -> Result<bool, ReplayRefusal> {
-        for (component, model) in state.components.iter().enumerate() {
-            let state_key = state_key_of(replay.systems[component], model, probe)?;
-            if executed[component][lasso.state(joint)].state_key != state_key {
-                return Ok(false);
+    let at =
+        |state: &HyperState, joint: usize, ctx: &EvalContext<'_>| -> Result<bool, ReplayRefusal> {
+            for (component, model) in state.components.iter().enumerate() {
+                let state_key = state_key_of(replay.systems[component], model, ctx)?;
+                if executed[component][lasso.state(joint)].state_key != state_key {
+                    return Ok(false);
+                }
             }
-        }
-        Ok(true)
-    };
+            Ok(true)
+        };
     let mut current = None;
-    for state in product.initial(&mut probe) {
-        if at(&state, 0, &probe)? {
+    for state in product.initial(ctx) {
+        if at(&state, 0, ctx)? {
             current = Some(state);
             break;
         }
@@ -1175,8 +1172,8 @@ fn witness_exhausted(
                     })
                     .collect(),
             );
-            let Ok(expansion) = product.successors(&current, &mut probe) else {
-                return halted(replay, &product, &probe);
+            let Ok(expansion) = product.successors(&current, ctx) else {
+                return halted(replay, &product, ctx);
             };
             // A finding says the expansion dropped a member, or could not tell
             // whether it did: the set that follows is not the one the engine
@@ -1188,7 +1185,7 @@ fn witness_exhausted(
             for (taken, state) in expansion.successors {
                 if taken == step
                     && matches!(state.property, Property::Witnesses(_))
-                    && at(&state, joint, &probe)?
+                    && at(&state, joint, ctx)?
                 {
                     next = Some(state);
                     break;
@@ -1272,7 +1269,7 @@ fn drops_a_member(finding: &HyperFinding) -> bool {
 #[implements("FR-255-AC-1")]
 fn halted(
     replay: &HyperReplay<'_, '_>,
-    product: &WitnessProduct<'_, '_, '_>,
+    product: &WitnessProduct<'_, '_>,
     ctx: &EvalContext<'_>,
 ) -> Result<ModelTraceObservation, ReplayRefusal> {
     witness_halt_result(product.take_halt(), replay.max_witness_set, ctx)

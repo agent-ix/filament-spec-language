@@ -22,7 +22,7 @@ Scope: FR-275-AC-1 to FR-275-AC-3, FR-275-AC-5.
 4. Call `inspect` with the package view selector, then `render` the view as text.
 5. Compile the `compile_fail` doctests that pass raw bytes to `check`, a `ParsedSource` to `package`, package bytes to `execute` and to `analyze`, and a `ParsedSource` to `monitor`, each beside a compiling control with the correct type.
 6. Call each of the twelve operations twice over its step 1 to 4 input (for `analyze`, `monitor`, `replay` and `check_fences`, TC-762's, TC-765's, FR-098's and TC-901's fixtures) and compare the outcomes.
-7. Read the per-stage work counters from the accounting of step 1's `check`, and of `package`, `execute` and `monitor` (TC-765's trace) over step 1's `CheckedPackage`.
+7. Set every S1 and S2 limit to zero and call step 1's `check` again; set every S1 to S4 limit to zero and call `package`, `execute` and `monitor` (TC-765's trace) over step 1's `CheckedPackage`.
 
 Tag the tests `#[trace("TC-755", "<AC id>")]`.
 
@@ -34,4 +34,4 @@ Tag the tests `#[trace("TC-755", "<AC id>")]`.
 - Step 4: both return `Ok(Staged<_>)`.
 - Step 5: every doctest fails to compile and every control compiles.
 - Step 6: each pair of outcomes is equal.
-- Step 7: `check` reports zero S1 and S2 work; `package`, `execute` and `monitor` each report zero work for S1 to S4.
+- Step 7: each call returns the outcome it returns under default limits; no stop names an S1 or S2 setting (`check`) or an S1 to S4 setting (`package`, `execute`, `monitor`).

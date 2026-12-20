@@ -45,10 +45,12 @@ fn the_private_fold_checks_its_own_invariants_before_steps_rejections_and_other_
         // invariant record or passed to the public input-binding entry.
         let context = crate::settling::transfer_context(
             TransferOwner::Source(selected.package.shared_graph()),
-            &occurrence,
-            &selected.concrete,
-            Some(&selected.abstract_.initial),
-            false,
+            crate::settling::TransferSubject {
+                claim: &occurrence,
+                binding: &selected.concrete,
+                abstract_initial: Some(&selected.abstract_.initial),
+                stutter_closure: false,
+            },
             &TerminalValue::Inconclusive(InconclusiveCause::InductionNotClosed { depth: 1 }),
             filament_checked::model::capability::Capability::OperationContract,
             None,

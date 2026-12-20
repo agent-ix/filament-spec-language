@@ -15,11 +15,11 @@ use crate::simulation::choice::{choose, ChoicePoint, Weights, WeightsRefusal};
 use crate::simulation::expansion::{ExpansionStop, StateFindings};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::StateKey;
-use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Root};
 use crate::simulation::order::{expand, sorted_initial, Expanded, OrderedSuccessor};
 use crate::simulation::trace::{SampleProvenance, SimulationTraceStep, StopReason, Trace};
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// The one generator `sample_request` runs (FR-101).
 const SAMPLER_IDENTITY: &str = "filament.simulation.sampler/v1";
@@ -264,6 +264,7 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
     mut expansion: impl FnMut(&S::State, &StateKey, &mut EvalContext<'_>) -> Result<E, EncodingRefusal>,
     mut observer: impl FnMut(
         &SampleObservation<'_, S::State, S::TransitionId, S::Finding>,
+        &mut EvalContext<'_>,
     ) -> ObserverDecision,
     ctx: &mut EvalContext<'_>,
 ) -> SampleResult<S::TransitionId, S::Finding> {
@@ -315,7 +316,7 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
                     },
                     incoming: steps.last(),
                 };
-                if observer(&observation) == ObserverDecision::Stop {
+                if observer(&observation, ctx) == ObserverDecision::Stop {
                     break SampleOutcome::ObserverStopped;
                 }
                 successors
@@ -351,7 +352,7 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
                     expansion: SampleExpansion::Stopped(stop.clone()),
                     incoming: steps.last(),
                 };
-                if observer(&observation) == ObserverDecision::Stop {
+                if observer(&observation, ctx) == ObserverDecision::Stop {
                     break SampleOutcome::ObserverStopped;
                 }
                 break SampleOutcome::Completed(StopReason::Stopped(stop.cause));
@@ -538,6 +539,9 @@ pub fn sample_request_until<S: TransitionSystem, R: Root>(
 ///
 /// The observer is called on stopped expansions too, with the stop cause, so
 /// callers can evaluate the current state while declining to infer closure.
+/// It reads the state under the walk's own `ctx`, passed to each call; a
+/// stop it meets is its own to carry out of the walk, by returning `Stop`
+/// and keeping the stop.
 ///
 /// # Errors
 ///
@@ -547,6 +551,7 @@ pub fn sample_request_observed<S: TransitionSystem, R: Root>(
     request: SampleRequest<'_, R>,
     observer: impl FnMut(
         &SampleObservation<'_, S::State, S::TransitionId, S::Finding>,
+        &mut EvalContext<'_>,
     ) -> ObserverDecision,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ObservedSample<S::TransitionId, S::Finding>, NotSimulated> {
@@ -578,7 +583,7 @@ pub(crate) fn sample_request_using<
         request,
         end,
         expansion,
-        |_| ObserverDecision::Continue,
+        |_, _| ObserverDecision::Continue,
         ctx,
     )
 }
@@ -597,6 +602,7 @@ pub(crate) fn sample_request_using_observed<
     expansion: impl FnMut(&S::State, &StateKey, &mut EvalContext<'_>) -> Result<E, EncodingRefusal>,
     observer: impl FnMut(
         &SampleObservation<'_, S::State, S::TransitionId, S::Finding>,
+        &mut EvalContext<'_>,
     ) -> ObserverDecision,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Trace<S::TransitionId, S::Finding>, NotSimulated> {
@@ -626,7 +632,7 @@ pub(crate) fn sample_request_from_initial_domain<S: TransitionSystem, R: Root>(
         InitialSelection::Uniform,
         |_, _| false,
         |state, _, ctx| expand(system, state, identity, ctx),
-        |_| ObserverDecision::Continue,
+        |_, _| ObserverDecision::Continue,
         ctx,
     )
 }
@@ -644,6 +650,7 @@ fn sample_request_using_initial<
     expansion: impl FnMut(&S::State, &StateKey, &mut EvalContext<'_>) -> Result<E, EncodingRefusal>,
     observer: impl FnMut(
         &SampleObservation<'_, S::State, S::TransitionId, S::Finding>,
+        &mut EvalContext<'_>,
     ) -> ObserverDecision,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Trace<S::TransitionId, S::Finding>, NotSimulated> {
@@ -697,6 +704,7 @@ pub(crate) fn sample_request_observed_using<
     expansion: impl FnMut(&S::State, &StateKey, &mut EvalContext<'_>) -> Result<E, EncodingRefusal>,
     observer: impl FnMut(
         &SampleObservation<'_, S::State, S::TransitionId, S::Finding>,
+        &mut EvalContext<'_>,
     ) -> ObserverDecision,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ObservedSample<S::TransitionId, S::Finding>, NotSimulated> {
@@ -994,7 +1002,7 @@ mod tests {
                         },
                         |_, _| false,
                         |state, _, ctx| expand(&Branches, state, IdentityLimits::default(), ctx),
-                        |_| ObserverDecision::Continue,
+                        |_, _| ObserverDecision::Continue,
                         &mut ctx,
                     )
                     .unwrap()

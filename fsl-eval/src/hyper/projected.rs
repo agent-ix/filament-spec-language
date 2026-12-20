@@ -54,7 +54,7 @@ use crate::simulation::model::{ModelSimState, ModelSystem};
 use crate::simulation::{Expansion, ExpansionStop, InitialStream, Plain, TransitionSystem};
 
 /// What [`ProjectedProduct::new`] reads.
-pub struct ProjectedInputs<'r, 's, 'b> {
+pub struct ProjectedInputs<'r, 's> {
     /// The `ModelSystem` of each trace variable's subject, in quantifier
     /// order; two variables of one alias name the same system.
     pub systems: Vec<&'r ModelSystem<'s>>,
@@ -73,52 +73,58 @@ pub struct ProjectedInputs<'r, 's, 'b> {
     pub matcher: Option<&'r dyn StepMatch>,
     /// FR-126's `max_automaton_states`.
     pub max_automaton_states: u64,
-    /// The route's execution context, which every atom and `μ_U` evaluation
-    /// and the automaton translation run under.
-    pub ctx: &'r mut EvalContext<'b>,
 }
 
 /// The projected product of a hyper clause's subjects as a
-/// [`TransitionSystem`] (ADR-023 PA-4).
-pub struct ProjectedProduct<'r, 's, 'b> {
-    joint: Joint<'r, 's, 'b>,
+/// [`TransitionSystem`] (ADR-023 PA-4). It holds no context: every atom and
+/// `μ_U` evaluation and every component expansion runs under the context its
+/// caller passes.
+pub struct ProjectedProduct<'r, 's> {
+    joint: Joint<'r, 's>,
     monitor: RefCell<Monitor<PropertyAutomaton>>,
     /// The texts of the skipped operations of each component's subject.
     skips: Vec<BTreeSet<String>>,
     initial: Vec<HyperState>,
 }
 
-impl<'r, 's, 'b> ProjectedProduct<'r, 's, 'b> {
-    /// Compact reconstruction metadata for an admitted product state.
+impl<'r, 's> ProjectedProduct<'r, 's> {
+    /// Compact reconstruction metadata for an admitted product state, its
+    /// components packed under `ctx`.
     pub fn reconstruction_data(
         &self,
         state: &HyperState,
+        ctx: &EvalContext<'_>,
     ) -> Result<super::HyperReconstruction, super::HyperReconstructionError> {
-        super::HyperReconstruction::capture(&self.joint.systems, state, &self.joint.ctx())
+        super::HyperReconstruction::capture(&self.joint.systems, state, ctx)
     }
 
-    /// Restore an admitted product state without evaluating model successors
-    /// or matching seams again.
+    /// Restore an admitted product state under `ctx` without evaluating model
+    /// successors or matching seams again.
     pub fn restore_reconstruction(
         &self,
         reconstruction: &super::HyperReconstruction,
+        ctx: &EvalContext<'_>,
     ) -> Result<HyperState, super::HyperReconstructionError> {
-        reconstruction.restore(&self.joint.systems, &self.automaton(), &self.joint.ctx())
+        reconstruction.restore(&self.joint.systems, &self.automaton(), ctx)
     }
 
-    /// Translate the body to its safety automaton and bind the product to its
-    /// inputs. The initial states are read by [`Self::start`].
+    /// Translate the body to its safety automaton under the cancellation of
+    /// `ctx` and bind the product to its inputs. The initial states are read
+    /// by [`Self::start`].
     ///
     /// # Errors
     ///
     /// [`AutomatonError`] when the body has no safety automaton, or
     /// `max_automaton_states` admits no state.
-    pub fn new(inputs: ProjectedInputs<'r, 's, 'b>) -> Result<Self, AutomatonError> {
+    pub fn new(
+        inputs: ProjectedInputs<'r, 's>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, AutomatonError> {
         let automaton = translate_body(
             inputs.body,
             inputs.profile,
             inputs.max_automaton_states,
-            inputs.ctx.bounds().cancel().clone(),
+            ctx.bounds().cancel().clone(),
         )?;
         let atoms = automaton.atoms().to_vec();
         let monitor = Monitor::bad_prefix(automaton, inputs.max_automaton_states)?;
@@ -144,7 +150,6 @@ impl<'r, 's, 'b> ProjectedProduct<'r, 's, 'b> {
                     existential: None,
                 },
                 atoms,
-                inputs.ctx,
             ),
             monitor: RefCell::new(monitor),
             skips,
@@ -152,21 +157,21 @@ impl<'r, 's, 'b> ProjectedProduct<'r, 's, 'b> {
         })
     }
 
-    /// Read the initial product states: every tuple of initial states, each
-    /// component from its own subject's list, with the monitor reading joint
-    /// position 0.
+    /// Read the initial product states under `ctx`: every tuple of initial
+    /// states, each component from its own subject's list, with the monitor
+    /// reading joint position 0.
     ///
     /// # Errors
     ///
     /// The stop the exploration engine takes; [`Self::take_halt`] says why.
-    pub fn start(&mut self) -> Result<(), ExpansionStop> {
+    pub fn start(&mut self, ctx: &mut EvalContext<'_>) -> Result<(), ExpansionStop> {
         let lists: Vec<Vec<ModelSimState>> = self
             .joint
             .systems
             .iter()
             .enumerate()
             .map(|(component, system)| {
-                system.try_initial(&mut self.joint.ctx()).map_err(|stop| {
+                system.try_initial(ctx).map_err(|stop| {
                     self.joint
                         .record(HyperProductHalt::Expansion { component, stop })
                 })
@@ -174,7 +179,7 @@ impl<'r, 's, 'b> ProjectedProduct<'r, 's, 'b> {
             .collect::<Result<_, _>>()?;
         let mut initial = Vec::new();
         for components in cartesian(&lists) {
-            let reading = self.joint.reading(&components)?;
+            let reading = self.joint.reading(&components, ctx)?;
             let property = self.read(None, &reading)?;
             let state = HyperState::new(components, property);
             let key = HyperKey::property_key(&self.joint.systems, &state, &self.automaton());
@@ -246,7 +251,7 @@ impl<'r, 's, 'b> ProjectedProduct<'r, 's, 'b> {
     }
 }
 
-impl TransitionSystem for ProjectedProduct<'_, '_, '_> {
+impl TransitionSystem for ProjectedProduct<'_, '_> {
     type State = HyperState;
     type TransitionId = HyperTransition;
     type Key = HyperKey;
@@ -269,9 +274,9 @@ impl TransitionSystem for ProjectedProduct<'_, '_, '_> {
     fn successors(
         &self,
         state: &HyperState,
-        _ctx: &mut EvalContext<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Expansion<HyperTransition, HyperState, HyperFinding>, ExpansionStop> {
-        self.joint.poll()?;
+        self.joint.poll(ctx)?;
         let monitor = match &state.property {
             // The first phase ends at this state; nothing follows it.
             Property::Undefined { .. } | Property::Rejected | Property::MatchUndefined { .. } => {
@@ -293,7 +298,7 @@ impl TransitionSystem for ProjectedProduct<'_, '_, '_> {
         let mut findings = Vec::new();
         let mut options: Vec<Options> = Vec::with_capacity(state.components.len());
         for (component, model) in state.components.iter().enumerate() {
-            let stepping = self.joint.stepping(component, model)?;
+            let stepping = self.joint.stepping(component, model, ctx)?;
             findings.extend(
                 stepping
                     .contracts
@@ -345,10 +350,10 @@ impl TransitionSystem for ProjectedProduct<'_, '_, '_> {
             })
             .collect();
         for (step, posts) in self.joint.joint_steps(&visible)? {
-            let property = match self.joint.matched_universal(&step)? {
+            let property = match self.joint.matched_universal(&step, ctx)? {
                 Matched::Fails => continue,
                 Matched::Holds => {
-                    let reading = self.joint.reading(&posts)?;
+                    let reading = self.joint.reading(&posts, ctx)?;
                     self.read(Some(monitor), &reading)?
                 }
                 Matched::Undefined { conjunct, cause } => {

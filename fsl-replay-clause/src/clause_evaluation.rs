@@ -16,7 +16,7 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{Identifier, ScalarLimits};
+use filament_exact::{Cancel, Identifier, ValueLimits};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_semantics::model::intake::ModelPackageInput;
@@ -83,8 +83,11 @@ pub struct ClauseEvaluationRequest {
     pub limits: SpineLimits,
     /// FR-106's observation limits, including `observation.input_bytes`.
     pub observation_limits: ObservationLimits,
-    /// The evaluation meter's accounting limits.
-    pub accounting: ScalarLimits,
+    /// The value limits every value of the evaluation fits.
+    pub accounting: ValueLimits,
+    /// The handle the evaluation polls. The caller arms its deadline before
+    /// the request runs.
+    pub cancel: Cancel,
 }
 
 /// Why no value was computed (the `Refused` result).
@@ -132,8 +135,8 @@ pub enum ClauseRefusal {
 pub enum ClauseIncomplete {
     /// A family reported semantic incomplete details rather than a meter denial.
     Family(fsl_foundation::semantic_incomplete::SemanticIncomplete),
-    /// An accounting limit was exhausted during evaluation; the value names
-    /// the counter that raises it.
+    /// A value bound, a storage bound or a cancellation stopped the
+    /// evaluation; the value carries its stop record.
     Accounting(CallIncomplete),
     /// The evaluation's inputs stopped at a resource bound or a cancel
     /// before a value was computed.
@@ -186,6 +189,7 @@ pub fn evaluate_clause(request: ClauseEvaluationRequest) -> ClauseEvaluation {
         limits,
         observation_limits,
         accounting,
+        cancel,
     } = request;
     if bytes.is_empty() {
         return ClauseEvaluation::Refused(ClauseRefusal::EmptySource);
@@ -264,6 +268,7 @@ pub fn evaluate_clause(request: ClauseEvaluationRequest) -> ClauseEvaluation {
         limits,
         observation_limits,
         accounting,
+        cancel,
     };
     match run_clause(run) {
         Ok(report) => settle(report.disposition),
@@ -426,6 +431,16 @@ fn settle(mut disposition: ClauseDisposition) -> ClauseEvaluation {
                 invariant: fault.invariant(),
             })
         }
+        ClauseDisposition::Admit(AdmissionFailure::Stopped(stop))
+        | ClauseDisposition::SnapshotAdmission {
+            failure: AdmissionFailure::Stopped(stop),
+            ..
+        } => ClauseEvaluation::Incomplete(Box::new(ClauseIncomplete::Stopped {
+            code: match stop {
+                filament_exact::Stop::Cancelled { .. } => Code::Cancelled.as_str(),
+                _ => Code::ResourceExhausted.as_str(),
+            },
+        })),
         // A refusal of the evaluation's own inputs (a dangling reference, a
         // value of the wrong kind, a supplied-value or storage stop): its
         // catalog code, as `Coded`, or `Incomplete` when it is a resource

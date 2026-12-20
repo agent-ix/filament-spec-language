@@ -3,7 +3,7 @@
 //! (FR-091 "Integer power spelling", FR-093 "Integer power", FR-093-AC-58,
 //! TC-1336; FSpec TC-187 U12, U13, U21).
 
-use filament_eval::FamilyOutcome;
+use filament_eval::{CallFailure, FamilyOutcome};
 use filament_exact::{
     CancelCause, IllTypedCause, LimitKind, Outcome, SemanticStop, Stop, Undefined, ValueLimits,
 };
@@ -189,31 +189,28 @@ fn kernel_mode_evaluates_a_zero_base_under_a_negative_exponent_to_division_by_ze
         )
         .expect("Kernel mode records no nonzero obligation");
     let run = |bounds: &filament_exact::Bounds| {
-        let evaluation = package
-            .evaluate(
-                &checked,
-                Vec::new(),
-                &ObjectEnvironment::default(),
-                &mut route::root(bounds),
-            )
-            .expect("the evaluation runs");
-        match evaluation.outcome {
-            FamilyOutcome::Evaluated(outcome) => outcome,
-            other => panic!("an evaluated outcome, not {other:?}"),
-        }
+        package.evaluate(
+            &checked,
+            Vec::new(),
+            &ObjectEnvironment::default(),
+            &mut route::root(bounds),
+        )
     };
+    let evaluation = run(&route::bounds()).expect("the evaluation runs");
     assert!(matches!(
-        run(&route::bounds()),
-        Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+        evaluation.outcome,
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
             Undefined::DivisionByZero
-        )))
+        ))))
     ));
-    assert!(matches!(
-        run(&route::cancelled(CancelCause::Requested)),
-        Outcome::Stopped(Stop::Cancelled {
-            cause: CancelCause::Requested
-        })
-    ));
+    let cancelled = run(&route::cancelled(CancelCause::Requested));
+    assert!(
+        matches!(
+            cancelled,
+            Err(CallFailure::Cancelled(CancelCause::Requested))
+        ),
+        "cancelled before admission: {cancelled:?}"
+    );
 }
 
 /// The checked-body expression of function `r2` in `functions`, read through

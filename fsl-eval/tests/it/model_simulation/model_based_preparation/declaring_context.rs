@@ -9,6 +9,7 @@ mod literal_read;
 #[path = "declaring_context/parameter_read.rs"]
 mod parameter_read;
 use crate::support::kernel::built;
+use crate::support::released;
 use filament_exact::{Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package::AnalysisView;
@@ -121,7 +122,10 @@ fn assert_holds_its_bytes(
     let run = |bytes: u64| {
         let storage = route::builder(bytes);
         let result = read(&storage);
-        assert_eq!(storage.live(), 0, "{form}: every byte returns to the owner");
+        assert!(
+            released(&storage),
+            "{form}: every byte returns to the owner"
+        );
         result
     };
     let least = least_admitting(|bytes| run(bytes).is_ok());
@@ -179,7 +183,7 @@ fn the_signature_reader_refuses_another_admitted_world_before_any_charge() {
                 Err(fsl_package_read::bare_slot::CallableReadFailure::InvalidBinding)
             ));
             drop(preparation);
-            assert_eq!(storage.live(), 0);
+            assert!(released(&storage));
         });
     });
 }
@@ -281,7 +285,7 @@ fn warm_declaring_boundaries_refuse_rebinding_before_touching_the_caller() {
                     matches!(failure, PendingPackageForm::InvalidBinding),
                     "{boundary:?} must refuse the original binding before access: {failure:?}",
                 );
-                assert_eq!(storage.live(), 0, "{boundary:?}");
+                assert!(released(&storage), "{boundary:?}");
             }
         });
     }

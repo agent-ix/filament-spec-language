@@ -1695,7 +1695,16 @@ fn zero_weight_workloads_follow_enabled_operation_weights() {
     let mut seen = BTreeSet::new();
     let mut reset_enabled_alone = false;
     while let Some(state) = queue.pop_front() {
-        if !seen.insert(format!("{state:?}")) {
+        // By canonical key: a state's `Debug` names only the kind of a value.
+        let key = system
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &live_context(),
+            )
+            .expect("key")
+            .0;
+        if !seen.insert(key) {
             continue;
         }
         let actions = system
@@ -1753,7 +1762,16 @@ fn zero_weight_workloads_follow_enabled_operation_weights() {
     let mut queue = VecDeque::from([initial(&system)]);
     let mut seen = BTreeSet::new();
     while let Some(state) = queue.pop_front() {
-        if !seen.insert(format!("{state:?}")) {
+        // By canonical key: a state's `Debug` names only the kind of a value.
+        let key = system
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &live_context(),
+            )
+            .expect("key")
+            .0;
+        if !seen.insert(key) {
             continue;
         }
         let zero = steps(&system, &state, &world, "Zero");

@@ -3,10 +3,9 @@
 
 use filament_contract_model::{
     CheckedComponentClause, CheckedEnvironmentSupplies, CheckedFairnessGranularity,
-    CheckedFairnessKind, NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus,
-    NativeJoinLocusSource,
+    CheckedFairnessKind, NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
 };
-use filament_exact::{Identifier, NodeKey};
+use filament_exact::{Identifier, NodeKey, Stop, StorageLease};
 use fsl_package::{AnalysisView, BarePackage, CompositionMemberValue, CompositionView};
 use fsl_package_base::wire_id::{StructuralKeyMaterializationError, StructuralKeys};
 use fsl_semantics::check::{ClauseRef, CompositionRule};
@@ -35,9 +34,6 @@ pub enum PackageMismatchRefusal {
     /// The selected clause's existing property classification refused.
     #[error(transparent)]
     Property(#[from] fsl_semantics::check::PackagePropertyRefusal),
-    /// The existing exact comparison retained its native funding refusal.
-    #[error("composition identity comparison refused: {0:?}")]
-    Comparison(filament_exact::ValueFundingError<filament_contract_model::NativeJoinDeniedCharge>),
     /// The original context's native owner/identity read refused.
     #[error(transparent)]
     Context(#[from] fsl_package::CompositionModelContextRefusal),
@@ -53,43 +49,45 @@ pub enum PackageMismatchRefusal {
     /// A prepaid native projection buffer could not reserve its storage.
     #[error(transparent)]
     Allocation(#[from] std::collections::TryReserveError),
-    /// The unchanged first unpaid work/storage charge and original locus.
-    #[error("composition mismatch preparation exceeded {denied:?} at {locus:?}")]
-    Native {
-        /// Original denied charge, including attempted and consumed counters.
-        denied: filament_contract_model::NativeJoinDeniedCharge,
-        /// Original first-unpaid locus.
-        locus: Option<NativeJoinLocus>,
-        /// Original configured bound for that charge domain.
-        configured_bound: u64,
-    },
+    /// The caller's bounds, cancellation or storage stopped the read. The
+    /// stop is carried as it arose; it is no verdict.
+    #[error("composition mismatch read stopped: {0:?}")]
+    Stopped(Stop),
 }
 
 struct Work<'a> {
     budget: &'a mut NativeJoinBudget,
     locus: NativeJoinLocus,
+    /// The working storage the read holds, admitted against the caller's
+    /// storage before each buffer grows.
+    lease: StorageLease,
 }
 
 impl Work<'_> {
-    #[implements("FR-1051-AC-43")]
-    fn charge(
-        &mut self,
-        kind: NativeJoinChargeKind,
-        amount: u128,
-    ) -> Result<(), PackageMismatchRefusal> {
-        self.budget
-            .accounted_charge(kind, amount, self.locus)
-            .map_err(|denied| PackageMismatchRefusal::Native {
-                denied,
-                locus: self.budget.first_unpaid_locus(),
-                configured_bound: match denied.kind {
-                    NativeJoinChargeKind::Work => self.budget.work_limit(),
-                    NativeJoinChargeKind::Storage => self.budget.storage_limit(),
-                },
-            })
-    }
+    /// One step of the read: the caller's cancellation and deadline.
     fn visit(&mut self) -> Result<(), PackageMismatchRefusal> {
-        self.charge(NativeJoinChargeKind::Work, 1)
+        self.budget
+            .bounds()
+            .poll()
+            .map_err(PackageMismatchRefusal::Stopped)
+    }
+    /// Admit `bytes` more working storage before a buffer grows.
+    #[implements("FR-1051-AC-43")]
+    fn retain(&mut self, bytes: usize) -> Result<(), PackageMismatchRefusal> {
+        let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
+        self.lease
+            .resize(self.lease.bytes().saturating_add(bytes))
+            .map_err(PackageMismatchRefusal::Stopped)
+    }
+    /// Reserve `extra` more rows of `rows`, admitted first.
+    fn reserve<T>(
+        &mut self,
+        rows: &mut Vec<T>,
+        extra: usize,
+    ) -> Result<(), PackageMismatchRefusal> {
+        self.retain(extra.saturating_mul(std::mem::size_of::<T>()))?;
+        rows.try_reserve_exact(extra)?;
+        Ok(())
     }
     #[implements("FR-1051-AC-43")]
     fn equal_text(&mut self, left: &str, right: &str) -> Result<bool, PackageMismatchRefusal> {
@@ -107,20 +105,14 @@ impl Work<'_> {
     fn room<T>(&mut self, rows: &mut Vec<T>) -> Result<(), PackageMismatchRefusal> {
         if rows.len() == rows.capacity() {
             let extra = rows.len().max(1);
-            self.charge(
-                NativeJoinChargeKind::Storage,
-                1 + rows.len() as u128 + extra as u128,
-            )?;
-            rows.try_reserve_exact(extra)?;
+            self.reserve(rows, extra)?;
         }
         Ok(())
     }
     #[implements("FR-1051-AC-43")]
     fn text(&mut self, text: &str) -> Result<String, PackageMismatchRefusal> {
-        self.charge(NativeJoinChargeKind::Work, 1 + text.len() as u128)?;
-        if !text.is_empty() {
-            self.charge(NativeJoinChargeKind::Storage, 1 + text.len() as u128)?;
-        }
+        self.visit()?;
+        self.retain(text.len())?;
         let mut result = String::new();
         result.try_reserve_exact(text.len())?;
         result.push_str(text);
@@ -141,15 +133,9 @@ impl Work<'_> {
             .map_err(|error| match error {
                 StructuralKeyMaterializationError::Wire(error) => error.into(),
                 StructuralKeyMaterializationError::Allocation(error) => error.into(),
-                StructuralKeyMaterializationError::Budget {
-                    denied,
-                    configured_bound,
-                    locus,
-                } => PackageMismatchRefusal::Native {
-                    denied,
-                    configured_bound,
-                    locus,
-                },
+                StructuralKeyMaterializationError::Stopped { stop, .. } => {
+                    PackageMismatchRefusal::Stopped(stop)
+                }
             })
     }
 }
@@ -273,25 +259,20 @@ fn read<'a, 'p>(
     budget: &mut NativeJoinBudget,
     selected_slot: Option<usize>,
 ) -> Result<Read<'a>, PackageMismatchRefusal> {
+    let lease = budget
+        .storage()
+        .reserve(0)
+        .map_err(PackageMismatchRefusal::Stopped)?;
     let mut work = Work {
         budget,
         locus: NativeJoinLocus {
             source: NativeJoinLocusSource::Package,
             form: "composition_mismatch_facts",
         },
+        lease,
     };
-    if let Some(denied) = work.budget.first_unpaid() {
-        return Err(PackageMismatchRefusal::Native {
-            denied,
-            locus: work.budget.first_unpaid_locus(),
-            configured_bound: match denied.kind {
-                NativeJoinChargeKind::Work => work.budget.work_limit(),
-                NativeJoinChargeKind::Storage => work.budget.storage_limit(),
-            },
-        });
-    }
     work.visit()?;
-    if claim.origin() != &filament_exact::Origin::new(filament_exact::Role::new("claim"), 0) {
+    if !crate::settle::is_origin(claim.origin(), "claim", 0) {
         return Err(PackageMismatchRefusal::Selection);
     }
     let mut keys = StructuralKeys::default();
@@ -315,11 +296,8 @@ fn read<'a, 'p>(
         return Err(PackageMismatchRefusal::Selection);
     }
     let count = view.member_count()?;
-    if count != 0 {
-        work.charge(NativeJoinChargeKind::Storage, 1 + count as u128)?;
-    }
     let mut authored = Vec::new();
-    authored.try_reserve_exact(count)?;
+    work.reserve(&mut authored, count)?;
     // Member attribution and its owned source region are paid by this native
     // reader; move them instead of copying or reconstructing attribution.
     for member in view.members_with_budget(work.budget) {
@@ -424,8 +402,12 @@ fn read<'a, 'p>(
         };
         let contexts = view.supply_contexts_with_budget(supply, work.budget)?;
         let context = root.model_context_with_budget(&contexts, work.budget)?;
-        let operation = Identifier::new(work.text(&supply.operation)?)
-            .map_err(|_| PackageMismatchRefusal::Selection)?;
+        let text = work.text(&supply.operation)?;
+        let operation = Identifier::construct(text, work.budget.bounds(), work.budget.storage())
+            .map_err(|stop| match stop {
+                Stop::Semantic(_) => PackageMismatchRefusal::Selection,
+                other => PackageMismatchRefusal::Stopped(other),
+            })?;
         work.room(&mut supplies)?;
         supplies.push(Supply {
             context: context.node().clone(),
@@ -532,44 +514,7 @@ fn read<'a, 'p>(
                         same
                     }
                 }
-                filament_exact::ValueType::Composite(actual) => {
-                    let locus = work.locus;
-                    actual
-                        .compare_with_funding(model.node(), &mut |request| {
-                            let (kind, amount) = match request {
-                                filament_exact::ValueFundingRequest::Work { units } => {
-                                    (NativeJoinChargeKind::Work, u128::from(units))
-                                }
-                                filament_exact::ValueFundingRequest::InitializeInteger {
-                                    previous_limbs32,
-                                    initialized_limbs32,
-                                } => (
-                                    NativeJoinChargeKind::Storage,
-                                    ((previous_limbs32 as u128 + initialized_limbs32 as u128)
-                                        .div_ceil(2)
-                                        - (previous_limbs32 as u128).div_ceil(2))
-                                        * 8,
-                                ),
-                                filament_exact::ValueFundingRequest::InitializePayload {
-                                    retention,
-                                    initialized_bytes,
-                                } => match retention {
-                                    filament_exact::ValueRetention::Temporary => {
-                                        (NativeJoinChargeKind::Work, initialized_bytes as u128)
-                                    }
-                                    filament_exact::ValueRetention::Kept => {
-                                        (NativeJoinChargeKind::Storage, initialized_bytes as u128)
-                                    }
-                                },
-                                filament_exact::ValueFundingRequest::Reserve { bytes } => {
-                                    (NativeJoinChargeKind::Storage, bytes as u128)
-                                }
-                            };
-                            work.budget.accounted_charge(kind, amount, locus)
-                        })
-                        .map_err(PackageMismatchRefusal::Comparison)?
-                        .is_eq()
-                }
+                filament_exact::ValueType::Composite(actual) => actual == model.node(),
                 _ => false,
             };
             if !same_model {

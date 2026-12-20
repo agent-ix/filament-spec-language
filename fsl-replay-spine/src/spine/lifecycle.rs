@@ -1389,6 +1389,12 @@ impl<C> EmittedUnit<C> {
         &self.emission
     }
 
+    /// The same emission as [`Self::emission`], as the shared handle a
+    /// strict read-back of the package holds.
+    pub fn shared_emission(&self) -> &Arc<pkg::Emission> {
+        &self.emission
+    }
+
     /// The source provision: the unit's source and every resolved library's,
     /// each by its caller-named reference ([`Source::reference`]).
     pub fn sources(&self) -> &[Source] {
@@ -1795,12 +1801,12 @@ pub(super) fn select_inventory_clause(
     parsed: &ParsedUnitSource,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: ModelNormalizationLimits,
-    bounds: &Bounds,
-    storage: &StorageBudget,
+    ctx: &fsl_eval::context::EvalContext<'_>,
     owner: &filament_checked::key::DeclarationKey,
     clause_id: &str,
     expression: fsl_forms::Expression,
 ) -> Result<Staged<Option<AdmittedModels>>, FrontEndFailure> {
+    let (bounds, storage) = (ctx.bounds(), ctx.builder());
     let cancel = bounds.cancel();
     stage(cancel, &|_| None, |work| {
         let models = charged(cancel, &mut work.i1, || {

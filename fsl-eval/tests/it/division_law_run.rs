@@ -15,8 +15,7 @@ use fsl_semantics::check::{CheckCause, Obligation, SemanticCheckRefusal};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
-use crate::native_scalars::shown;
-use crate::support::kernel::{self, bounds, storage};
+use crate::support::kernel::{self, bounds, outcome_text, storage};
 use crate::support::route;
 
 /// The unit's declarations checked under `mode`, with no caller-supplied
@@ -76,11 +75,11 @@ fn call(package: &CheckedPackage, name: &str, arguments: &[i64]) -> (Outcome<Val
 }
 
 fn integer(value: i64) -> String {
-    shown::outcome(&Outcome::Completed(Value::Integer(Integer::from(value))))
+    outcome_text(&Outcome::Completed(Value::Integer(Integer::from(value))))
 }
 
 fn division_by_zero() -> String {
-    shown::outcome(&Outcome::<Value>::Stopped(Stop::Semantic(
+    outcome_text(&Outcome::<Value>::Stopped(Stop::Semantic(
         SemanticStop::Undefined(Undefined::DivisionByZero),
     )))
 }
@@ -112,12 +111,12 @@ fn div_and_rem_run_under_the_law_the_header_selects() {
                 .unwrap_or_else(|refusals| panic!("{law}: {refusals:?}")),
         );
         assert_eq!(
-            shown::outcome(&call(&package, "q", &[-7, 3]).0),
+            outcome_text(&call(&package, "q", &[-7, 3]).0),
             integer(quotient),
             "{law}"
         );
         assert_eq!(
-            shown::outcome(&call(&package, "r", &[-7, 3]).0),
+            outcome_text(&call(&package, "r", &[-7, 3]).0),
             integer(remainder),
             "{law}"
         );
@@ -138,11 +137,11 @@ fn a_possibly_zero_mod_divisor_is_refused_under_linked_and_undefined_only_under_
         check("", unit, CheckMode::Kernel).expect("Kernel records no nonzero obligation"),
     );
     let (outcome, _, frame_depth) = call(&package, "d", &[0]);
-    assert_eq!(shown::outcome(&outcome), integer(0));
+    assert_eq!(outcome_text(&outcome), integer(0));
     assert_eq!(frame_depth, 0, "d(0)");
     for (name, n, expected_depth) in [("d", 1, 0), ("d", 2, 1), ("d", 3, 2), ("e", 1, 1)] {
         let (outcome, located, frame_depth) = call(&package, name, &[n]);
-        assert_eq!(shown::outcome(&outcome), division_by_zero(), "{name}({n})");
+        assert_eq!(outcome_text(&outcome), division_by_zero(), "{name}({n})");
         assert!(located, "{name}({n}) is located at the mod");
         assert_eq!(frame_depth, expected_depth, "{name}({n})");
     }
@@ -157,12 +156,9 @@ fn a_divisor_the_checker_cannot_exclude_is_undefined_only_under_kernel() {
         check("", source, CheckMode::Kernel).expect("Kernel records no nonzero obligation"),
     );
     let (outcome, located, _) = call(&package, "m0", &[5, 0]);
-    assert_eq!(shown::outcome(&outcome), division_by_zero());
+    assert_eq!(outcome_text(&outcome), division_by_zero());
     assert!(located);
-    assert_eq!(
-        shown::outcome(&call(&package, "m0", &[17, 12]).0),
-        integer(5)
-    );
+    assert_eq!(outcome_text(&call(&package, "m0", &[17, 12]).0), integer(5));
 }
 
 /// FR-495-AC-2 / FSpec FR-147-AC-9 and AC-10: the source Kernel route checks
@@ -208,12 +204,12 @@ fn bounded_division_source_refuses_with_member_specific_codes() {
             assert!(located, "{law} {name} refusal is located at its operator");
         }
         assert_eq!(
-            shown::outcome(&call(&package, "safe_q", &[5]).0),
+            outcome_text(&call(&package, "safe_q", &[5]).0),
             integer(2),
             "{law}: the unexposed remainder is outside the consumer domain"
         );
         assert_eq!(
-            shown::outcome(&call(&package, "safe_r", &[-10]).0),
+            outcome_text(&call(&package, "safe_r", &[-10]).0),
             integer(0),
             "{law}: the unexposed quotient is outside the consumer domain"
         );

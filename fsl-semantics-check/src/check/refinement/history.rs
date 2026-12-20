@@ -710,13 +710,15 @@ mod stack_safe_history_tests {
             for leaf in [ValueType::Boolean, int(), ValueType::String] {
                 for layers in 0..8 {
                     let declared = options(crate::check::test_exact::copied(&leaf), layers);
-                    let new = format!(
-                        "{:?}",
-                        Checker::literal(literal, &declared, None, crate::check::test_exact::exact())
+                    let new = Checker::literal(
+                        literal,
+                        &declared,
+                        None,
+                        crate::check::test_exact::exact(),
                     );
-                    let old = format!("{:?}", literal_recursive(literal, &declared, None));
-                    assert_eq!(new, old, "{literal:?} {declared:?}");
-                    if new.starts_with("Ok") {
+                    let old = literal_recursive(literal, &declared, None);
+                    assert!(same_literal(&new, &old), "{literal:?} {declared:?}");
+                    if new.is_ok() {
                         accepted += 1;
                     } else {
                         refused += 1;
@@ -730,6 +732,24 @@ mod stack_safe_history_tests {
             more_accepted > 20 && more_refused > 20,
             "{more_accepted} {more_refused}"
         );
+    }
+
+    /// Whether two walks read one literal alike: equal values under the
+    /// kernel's member equality, or the same refusal. A `Value`'s `Debug`
+    /// names only its kind.
+    fn same_literal(
+        new: &Result<Value, LiteralRefused>,
+        old: &Result<Value, LiteralRefused>,
+    ) -> bool {
+        use crate::check::test_exact::{bounds, storage};
+        match (new, old) {
+            (Ok(new), Ok(old)) => matches!(
+                filament_exact::member_equal(new, old, bounds(), storage()),
+                filament_exact::Outcome::Completed(true)
+            ),
+            (Err(new), Err(old)) => format!("{new:?}") == format!("{old:?}"),
+            _ => false,
+        }
     }
 
     /// `written` as an `Option` of `name` in `layers` layers, or no form.
@@ -826,21 +846,14 @@ mod stack_safe_history_tests {
                         // fewer, or none, so the hand-down runs out too.
                         for written_layers in [layers, layers.saturating_sub(1), 0] {
                             let written = written_form(name, written_layers);
-                            let new = format!(
-                                "{:?}",
-                                Checker::literal(
-                                    literal,
-                                    &declared,
-                                    written.as_ref(),
-                                    exact(),
-                                )
+                            let new =
+                                Checker::literal(literal, &declared, written.as_ref(), exact());
+                            let old = literal_recursive(literal, &declared, written.as_ref());
+                            assert!(
+                                same_literal(&new, &old),
+                                "{literal:?} {declared:?} {written:?}"
                             );
-                            let old = format!(
-                                "{:?}",
-                                literal_recursive(literal, &declared, written.as_ref())
-                            );
-                            assert_eq!(new, old, "{literal:?} {declared:?} {written:?}");
-                            if new.starts_with("Ok") {
+                            if new.is_ok() {
                                 accepted += 1;
                             } else {
                                 refused += 1;

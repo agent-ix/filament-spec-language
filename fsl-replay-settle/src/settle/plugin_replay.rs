@@ -21,7 +21,7 @@ use std::sync::Arc;
 use crate::settling::{settled_record, SettledEvidence};
 use crate::TerminalRecord;
 use fsl_replay_base::proof_result::{InconclusiveCause, TerminalValue};
-use fsl_replay_engine::execute::{process_provider_obligation, BoundEntries};
+use fsl_replay_engine::execute::{process_provider_obligation, BoundEntries, ParityIdentityError};
 use fsl_replay_base::identity::{DeclaredDomain, DefinitionSourceRef};
 use fsl_replay_base::limits::spine_limits::is_replay_wire_stage_setting;
 use fsl_replay_base::limits::CallerLimits;
@@ -33,7 +33,9 @@ use fsl_replay_spine::spine::{AdmittedModels, CheckedUnit, EmittedUnit};
 use fsl_replay_base::result::ReplaySource;
 use fsl_replay_base::witness::CanonicalAssignment;
 use filament_checked::model::capability::Capability;
-use filament_exact::{Identifier, Origin, Role, ScalarLimits, ValueType};
+use filament_exact::{Identifier, Stop, ValueLimits, ValueType};
+use fsl_foundation::exec::Exec;
+use fsl_foundation::stop_record::StopRecord;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::value_path::ObservationIdentity;
@@ -102,7 +104,7 @@ pub struct PluginReplayContext {
     byte_provision: Vec<(String, String, Vec<u8>)>,
     documents: Vec<Vec<u8>>,
     stage_limits: BTreeMap<String, u64>,
-    accounting_limits: ScalarLimits,
+    value_limits: ValueLimits,
     /// The invocation identity selected by the originating source; never
     /// reconstructed from a selected function.
     source_invocation: filament_semantic_value::value_path::InvocationDocumentRef,
@@ -161,7 +163,8 @@ impl PluginReplayContext {
         models: &AdmittedModels,
         limits: CallerLimits,
         invocation: PluginReplayInvocation,
-    ) -> Self {
+        exec: &Exec<'_>,
+    ) -> Result<Self, Stop> {
         let PluginReplayInvocation {
             source_invocation,
             invocation,
@@ -169,20 +172,19 @@ impl PluginReplayContext {
             source_documents,
         } = invocation;
         let graph = checked.package().checker_record();
-        let functions = (0..)
-            .map_while(|index| graph.checked().functions().function_state(index))
-            .filter_map(|state| {
-                let callable = graph.checked().functions().callable(state.name())?;
-                let name = Identifier::new(state.name()).ok();
-                Some((
-                    callable.identity().clone(),
-                    FunctionDeclaration {
-                        name,
-                        predicate: *callable.result() == ValueType::Boolean,
-                    },
-                ))
-            })
-            .collect();
+        let mut functions = BTreeMap::new();
+        for state in (0..).map_while(|index| graph.checked().functions().function_state(index)) {
+            let Some(callable) = graph.checked().functions().callable(state.name()) else {
+                continue;
+            };
+            functions.insert(
+                callable.identity().clone(),
+                FunctionDeclaration {
+                    name: identifier(state.name(), exec)?,
+                    predicate: *callable.result() == ValueType::Boolean,
+                },
+            );
+        }
         let dependencies = checked
             .package()
             .dependency_selections()
@@ -218,7 +220,7 @@ impl PluginReplayContext {
             .filter(|(setting, _)| is_replay_wire_stage_setting(*setting))
             .map(|(setting, bound)| (setting.name().to_owned(), bound))
             .collect();
-        Self {
+        Ok(Self {
             package: emitted.package().bytes().to_vec(),
             package_input_bytes: limits.replay.input_bytes,
             dependencies,
@@ -228,22 +230,25 @@ impl PluginReplayContext {
                 .requirements()
                 .iter()
                 .map(|(key, record)| {
-                    let owner = record
+                    let owner = match record
                         .owner()
                         .filter(|_| record.requirements().kind() == Capability::ValueValidity)
                         .filter(|owner| graph.checked().functions().callable(owner).is_some())
-                        .and_then(|owner| Identifier::new(owner).ok());
-                    (key.clone(), owner)
+                    {
+                        Some(owner) => identifier(owner, exec)?,
+                        None => None,
+                    };
+                    Ok((key.clone(), owner))
                 })
-                .collect(),
+                .collect::<Result<_, Stop>>()?,
             byte_provision,
             documents,
             stage_limits,
-            accounting_limits: limits.accounting.0,
+            value_limits: limits.value,
             source_invocation,
             invocation,
             observation,
-        }
+        })
     }
 
     /// The `ReplayRequestWire` that replays one plugin counterexample: the
@@ -269,9 +274,9 @@ impl PluginReplayContext {
         proof_bounds: &[ProofBound],
         plugin: &BackendId,
         assignments: Vec<CanonicalAssignment>,
+        exec: &Exec<'_>,
     ) -> Result<ReplayRequestWire, PluginReplayRefusal> {
-        let declaration = Origin::new(Role::new(DECLARATION_ROLE), 0);
-        let function = (occurrence.origin() == &declaration)
+        let function = super::is_origin(occurrence.origin(), DECLARATION_ROLE, 0)
             .then(|| self.functions.get(occurrence.node()))
             .flatten();
         let record = self.requirements.get(occurrence);
@@ -326,10 +331,16 @@ impl PluginReplayContext {
                 })
             })
             .collect::<Result<Vec<_>, PluginReplayRefusal>>()?;
-        let bounds = BoundEntries::new(proof_bounds.to_vec()).map_err(|error| match error {
-            IdentityEncodeError::DuplicateKey { key } => {
+        let bounds = BoundEntries::new(
+            copy_bounds(proof_bounds, exec)?,
+            exec.bounds(),
+            exec.storage().budget(),
+        )
+        .map_err(|error| match error {
+            ParityIdentityError::Encode(IdentityEncodeError::DuplicateKey { key }) => {
                 PluginReplayRefusal::DuplicateBoundKey { key }
             }
+            ParityIdentityError::Stopped(stop) => PluginReplayRefusal::stopped(stop, exec),
             // The preimage's other members are decimal strings and a `u32`,
             // so the encoder refuses nothing else.
             _ => PluginReplayRefusal::Fault(InternalFault::new(
@@ -338,7 +349,7 @@ impl PluginReplayContext {
             )),
         })?;
         let obligation =
-            process_provider_obligation(occurrence.node(), occurrence.origin(), &bounds).map_err(
+            process_provider_obligation(occurrence.node(), occurrence.origin(), bounds).map_err(
                 |_| {
                     PluginReplayRefusal::Fault(InternalFault::new(
                         "plugin-replay",
@@ -364,26 +375,62 @@ impl PluginReplayContext {
                 selected_function,
                 occurrence.clone(),
             ),
-            source: ReplaySource::Input(assignments),
+            source: Arc::new(ReplaySource::Input(assignments)),
             invocation: Some(self.invocation.clone()),
             observation: Some(self.observation.clone()),
             source_invocation: Some(self.source_invocation.clone()),
             obligation_identity: obligation.clone(),
             backend: plugin.as_str().to_owned(),
             state_environment: StateEnvironment::new(Vec::new()),
-            accounting_limits: self.accounting_limits,
+            value_limits: self.value_limits,
             stage_limits: self.stage_limits.clone(),
             supplied_limits: None,
             object_environment: None,
-            declared_domains: proof_bounds
-                .iter()
-                .cloned()
+            declared_domains: copy_bounds(proof_bounds, exec)?
+                .into_iter()
                 .map(DeclaredDomain::new)
                 .collect(),
             byte_provision: self.byte_provision.clone(),
             documents: self.documents.clone(),
         })
     }
+}
+
+/// `name` admitted as an identifier under the route's bounds, or `None`
+/// for a name that is no identifier. Every other stop is carried.
+fn identifier(name: &str, exec: &Exec<'_>) -> Result<Option<Identifier>, Stop> {
+    match Identifier::construct(name.to_owned(), exec.bounds(), exec.storage().budget()) {
+        Ok(identifier) => Ok(Some(identifier)),
+        Err(Stop::Semantic(filament_exact::SemanticStop::InvalidIdentifier)) => Ok(None),
+        Err(stop) => Err(stop),
+    }
+}
+
+/// Copy `proof_bounds` under the route's bounds and storage, reserving the
+/// table before it grows.
+fn copy_bounds(
+    proof_bounds: &[ProofBound],
+    exec: &Exec<'_>,
+) -> Result<Vec<ProofBound>, PluginReplayRefusal> {
+    let mut copied = Vec::new();
+    copied.try_reserve_exact(proof_bounds.len()).map_err(|_| {
+        PluginReplayRefusal::stopped(
+            Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: proof_bounds
+                    .len()
+                    .saturating_mul(std::mem::size_of::<ProofBound>()),
+            }),
+            exec,
+        )
+    })?;
+    for bound in proof_bounds {
+        copied.push(
+            bound
+                .checked_copy(exec.bounds(), exec.storage().budget())
+                .map_err(|stop| PluginReplayRefusal::stopped(stop, exec))?,
+        );
+    }
+    Ok(copied)
 }
 
 // The producer owns this package's shape; this projects only its lock and does
@@ -416,7 +463,7 @@ pub enum PluginReplayRefusal {
     /// The occurrence key is neither the `declaration` occurrence of a
     /// checked function declaration nor the occurrence of a requirement
     /// record of the package.
-    #[error("missing_declaration/missing-name: the package holds no function declaration or requirement record at {key}")]
+    #[error("missing_declaration/missing-name: the package holds no function declaration or requirement record at {key:?}")]
     UnknownOccurrence {
         /// The occurrence key.
         key: OccurrenceKey,
@@ -424,7 +471,7 @@ pub enum PluginReplayRefusal {
     /// The item is not a function-contract item: its counterexample cannot
     /// be replayed as a predicate (FR-098 decides only that a Boolean
     /// function returns `true`).
-    #[error("unknown_required_feature/unsupported-feature: the item at {key} is not a function-contract item")]
+    #[error("unknown_required_feature/unsupported-feature: the item at {key:?} is not a function-contract item")]
     NotReplayable {
         /// The occurrence key.
         key: OccurrenceKey,
@@ -464,8 +511,36 @@ pub enum PluginReplayRefusal {
     },
     /// An invariant of the checked package failed: consistent inputs never
     /// reach it. The item settles `failed`.
+    /// The caller cancelled, or its deadline ended the request's build.
+    #[error("the plugin replay request was cancelled: {0:?}")]
+    Cancelled(filament_exact::CancelCause),
+    /// A value or storage bound stopped the request's build. The stop is
+    /// carried as it arose; it is no verdict.
+    #[error("the plugin replay request stopped: {0:?}")]
+    Stopped(Box<StopRecord>),
+    /// An invariant a well-formed request guarantees did not hold.
     #[error("runtime_invariant: plugin replay request: {0:?}")]
     Fault(InternalFault),
+}
+
+impl PluginReplayRefusal {
+    /// A kernel stop building the request: a cancellation is carried as one,
+    /// every other stop as its record. A semantic stop or a failed
+    /// allocation is no route stop: it breaks an established invariant.
+    fn stopped(stop: Stop, exec: &Exec<'_>) -> Self {
+        match stop {
+            Stop::Cancelled { cause } => Self::Cancelled(cause),
+            other => exec.stop_record(other).map_or_else(
+                |_| {
+                    Self::Fault(InternalFault::new(
+                        "plugin-replay",
+                        "request-copies-under-the-route-bounds",
+                    ))
+                },
+                Self::Stopped,
+            ),
+        }
+    }
 }
 
 impl PluginReplayRefusal {
@@ -493,6 +568,8 @@ impl PluginReplayRefusal {
             Self::NotACallItem { .. } => (Code::MissingDeclaration, Some("missing-name")),
             Self::ForeignRun { .. } => (Code::InvalidRequest, None),
             Self::Fault(_) => (Code::RuntimeInvariant, Some("established-invariant-broken")),
+            Self::Cancelled(_) => (Code::Cancelled, None),
+            Self::Stopped(_) => (Code::ResourceExhausted, None),
         };
         OutcomeDiagnostic::new(
             cause,
@@ -524,6 +601,20 @@ impl PluginReplayRefusal {
             | Self::NotACallItem { .. }
             | Self::ForeignRun { .. }
             | Self::Fault(_) => TerminalRecord::failed(request_index, plugin),
+            Self::Cancelled(source) => TerminalRecord::incomplete(
+                request_index,
+                plugin,
+                fsl_replay_base::result::terminal_data::IncompleteCause::Cancelled {
+                    source: *source,
+                },
+            ),
+            Self::Stopped(stop) => TerminalRecord::incomplete(
+                request_index,
+                plugin,
+                fsl_replay_base::result::terminal_data::IncompleteCause::Stopped {
+                    stop: stop.clone(),
+                },
+            ),
         }
     }
 }

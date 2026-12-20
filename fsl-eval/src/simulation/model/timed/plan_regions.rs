@@ -161,31 +161,22 @@ where
             else {
                 continue;
             };
-            let Some(domain) = restrict_native(
-                owner,
-                domain,
-                position,
-                &resets,
-                &invariants,
-                sources,
-                ctx,
-            )?
+            let Some(domain) =
+                restrict_native(owner, domain, position, &resets, &invariants, sources, ctx)?
             else {
                 continue;
             };
             for (alternative, step) in stages[index].iter().enumerate() {
                 for part in step.parts() {
                     let domain = owner.copy_zone(&domain)?;
-                    let Some(before) = restrict_native(
-                        owner, domain, position, &resets, part, sources, ctx,
-                    )?
+                    let Some(before) =
+                        restrict_native(owner, domain, position, &resets, part, sources, ctx)?
                     else {
                         continue;
                     };
                     let post = reset(owner, &resets, step, position, index, alternative)?;
-                    let Some(after) = restrict_native(
-                        owner, before, position, &post, &following, sources, ctx,
-                    )?
+                    let Some(after) =
+                        restrict_native(owner, before, position, &post, &following, sources, ctx)?
                     else {
                         continue;
                     };

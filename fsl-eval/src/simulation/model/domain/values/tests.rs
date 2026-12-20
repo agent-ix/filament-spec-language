@@ -210,7 +210,16 @@ fn copies_preserve_the_original_value() {
     let mut values = Values::new(&ctx);
     let original = Value::Integer(integer("-98765432109876543210", &mut values));
     let copied = values.copied_value(&original).expect("a copy");
-    assert_eq!(format!("{copied:?}"), format!("{original:?}"));
+    // A value's `Debug` names only its kind.
+    assert!(matches!(
+        filament_exact::member_equal(
+            &copied,
+            &original,
+            &bounds,
+            &filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 30),
+        ),
+        filament_exact::Outcome::Completed(true)
+    ));
     let rational = values
         .integral_rational(&Integer::from(9_u64))
         .expect("rational");

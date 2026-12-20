@@ -30,8 +30,8 @@
 //! the request writer's (`fsl_route::deadlock::ModelRefinementItem`).
 
 use crate::model_check::settle::record::ModelCheckRecordExt as _;
-use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_replay_base::proof_result::refinement_values::RetainedRefinementReplayParityExt as _;
 use ix_trace_rs::implements;
@@ -248,21 +248,21 @@ pub fn settle_refinement(
     outcome: RefinementOutcome,
     request: &RefinementReplayRequest<'_, '_>,
     output_owner: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<
     RefinementRecord,
     fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError,
 > {
     let limits = &request.limits;
     let certified = &request.subject;
-    let cancel = request.cancel;
     admit_transfer_context(certified, output_owner)?;
     let (safety, safety_replay) = settle_refinement_safety_retaining(
         outcome.safety,
         limits,
         certified,
         output_owner,
-        cancel,
-        |payload| replay_refinement_trace(request, payload),
+        ctx,
+        |payload, ctx| replay_refinement_trace(request, payload, ctx),
     )?;
     let (liveness, liveness_replay) = match outcome.liveness {
         None => (None, None),
@@ -271,9 +271,10 @@ pub fn settle_refinement(
             None,
         ),
         Some(LivenessHalf::Checked(checked)) => {
-            let (record, source) = settle_liveness(checked, limits, output_owner, |payload| {
-                replay_refinement_trace(request, payload)
-            })?;
+            let (record, source) =
+                settle_liveness(checked, limits, output_owner, ctx, |payload, ctx| {
+                    replay_refinement_trace(request, payload, ctx)
+                })?;
             (Some(record), source)
         }
     };
@@ -299,22 +300,22 @@ pub fn settle_refinement_with_assumption_replay(
     outcome: RefinementOutcome,
     request: &RefinementReplayRequest<'_, '_>,
     output_owner: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<
     RefinementRecord,
     fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError,
 > {
     let limits = &request.limits;
     let certified = &request.subject;
-    let cancel = request.cancel;
     admit_transfer_context(certified, output_owner)?;
     let (safety, safety_replay) = settle_refinement_safety_with_assumption_replay_retaining(
         outcome.safety,
         limits,
         certified,
         output_owner,
-        cancel,
-        |payload| replay_refinement_trace(request, payload),
-        |witness| replay_protocol_assumption_witness(request, witness),
+        ctx,
+        |payload, ctx| replay_refinement_trace(request, payload, ctx),
+        |witness, ctx| replay_protocol_assumption_witness(request, witness, ctx),
     )?;
     let (liveness, liveness_replay) = match outcome.liveness {
         None => (None, None),
@@ -323,9 +324,10 @@ pub fn settle_refinement_with_assumption_replay(
             None,
         ),
         Some(LivenessHalf::Checked(checked)) => {
-            let (record, source) = settle_liveness(checked, limits, output_owner, |payload| {
-                replay_refinement_trace(request, payload)
-            })?;
+            let (record, source) =
+                settle_liveness(checked, limits, output_owner, ctx, |payload, ctx| {
+                    replay_refinement_trace(request, payload, ctx)
+                })?;
             (Some(record), source)
         }
     };
@@ -397,10 +399,12 @@ fn retain_transfer_context(
         fsl_replay_base::proof_result::transfer_context::TransferOwner::Source(
             package.shared_graph(),
         ),
-        claim,
-        &request.concrete.binding,
-        abstract_initial,
-        false,
+        crate::settling::TransferSubject {
+            claim,
+            binding: &request.concrete.binding,
+            abstract_initial,
+            stutter_closure: false,
+        },
         &record.record.value,
         filament_checked::model::capability::Capability::TemporalSatisfaction,
         None,
@@ -449,8 +453,10 @@ fn settle_liveness(
     outcome: ModelCheckOutcome<ConcreteTransition>,
     limits: &ModelCheckLimits,
     output_owner: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
     replay: impl FnOnce(
         &TemporalCounterexample<ConcreteTransition>,
+        &mut EvalContext<'_>,
     ) -> Result<RefinementTraceSettlement, ReplayRefusal>,
 ) -> Result<
     (
@@ -486,7 +492,7 @@ fn settle_liveness(
         ModelCheckOutcome::Violated {
             counterexample: payload,
             ..
-        } => match replay(payload) {
+        } => match replay(payload, ctx) {
             Ok(original) => {
                 let retained = RetainedRefinementTraceSettlement::try_retain(
                     original,
@@ -624,6 +630,7 @@ pub fn settle_refinement_safety(
     outcome: SafetyOutcome,
     request: &RefinementReplayRequest<'_, '_>,
     output_owner: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<
     ModelCheckRecord<ConcreteTransition>,
     fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError,
@@ -633,8 +640,8 @@ pub fn settle_refinement_safety(
         &request.limits,
         &request.subject,
         output_owner,
-        request.cancel,
-        |payload| replay_refinement_trace(request, payload),
+        ctx,
+        |payload, ctx| replay_refinement_trace(request, payload, ctx),
     )?;
     Ok(record)
 }
@@ -646,9 +653,10 @@ fn settle_refinement_safety_retaining(
     limits: &ModelCheckLimits,
     certified: &SimulationCertificateRequest<'_>,
     output_owner: &mut OutputAdmission,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
     replay: impl FnOnce(
         &TemporalCounterexample<ConcreteTransition>,
+        &mut EvalContext<'_>,
     ) -> Result<RefinementTraceSettlement, ReplayRefusal>,
 ) -> Result<
     (
@@ -686,7 +694,7 @@ fn settle_refinement_safety_retaining(
             SettlementBasis::ClosedScope,
         ),
         SafetyOutcome::Holds { certificate, .. } => {
-            match check_simulation_certificate(certified, certificate, limits, cancel) {
+            match check_simulation_certificate(certified, certificate, limits, ctx) {
                 Err(SimulationRefusal::Undeclared {
                     certificate,
                     declared,
@@ -716,7 +724,7 @@ fn settle_refinement_safety_retaining(
         SafetyOutcome::Violated {
             counterexample: payload,
             ..
-        } => match replay(payload) {
+        } => match replay(payload, ctx) {
             Ok(original) => {
                 let retained = RetainedRefinementTraceSettlement::try_retain(
                     original,
@@ -790,6 +798,7 @@ pub fn settle_refinement_safety_with_assumption_replay(
     outcome: SafetyOutcome,
     request: &RefinementReplayRequest<'_, '_>,
     output_owner: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<
     ModelCheckRecord<ConcreteTransition>,
     fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError,
@@ -799,9 +808,9 @@ pub fn settle_refinement_safety_with_assumption_replay(
         &request.limits,
         &request.subject,
         output_owner,
-        request.cancel,
-        |payload| replay_refinement_trace(request, payload),
-        |witness| replay_protocol_assumption_witness(request, witness),
+        ctx,
+        |payload, ctx| replay_refinement_trace(request, payload, ctx),
+        |witness, ctx| replay_protocol_assumption_witness(request, witness, ctx),
     )?;
     Ok(record)
 }
@@ -811,12 +820,14 @@ fn settle_refinement_safety_with_assumption_replay_retaining(
     limits: &ModelCheckLimits,
     certified: &SimulationCertificateRequest<'_>,
     output_owner: &mut OutputAdmission,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
     replay: impl FnOnce(
         &TemporalCounterexample<ConcreteTransition>,
+        &mut EvalContext<'_>,
     ) -> Result<RefinementTraceSettlement, ReplayRefusal>,
     replay_assumption: impl FnOnce(
         &ProtocolAssumptionWitness,
+        &mut EvalContext<'_>,
     ) -> Result<ProtocolAssumptionReplaySettlement, ReplayRefusal>,
 ) -> Result<
     (
@@ -836,12 +847,12 @@ fn settle_refinement_safety_with_assumption_replay_retaining(
                 limits,
                 certified,
                 output_owner,
-                cancel,
+                ctx,
                 replay,
             );
         }
     };
-    let row = match replay_assumption(&witness) {
+    let row = match replay_assumption(&witness, ctx) {
         Ok(ProtocolAssumptionReplaySettlement::Reproduced) => row_inconclusive(
             InconclusiveCause::ProtocolAssumptionNotEstablished(*witness),
         ),

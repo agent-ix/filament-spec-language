@@ -4,9 +4,8 @@
 //! FR-142-AC-26).
 
 use filament_checked::model::semantic_graph::Operator;
-use std::num::NonZeroU64;
 
-use filament_eval::{Evaluation, FamilyOutcome, StopAtStep};
+use filament_eval::{Evaluation, FamilyOutcome};
 use filament_exact::{
     CancelCause, Integer, LimitKind, Outcome, Quantity as ExactQuantity, Rational, Stop, Value,
     ValueType,
@@ -24,7 +23,7 @@ use fsl_semantics::value::Member;
 use ix_trace_rs::trace;
 
 use super::quantity_literals::{package_with, truth};
-use crate::native_scalars::shown;
+use crate::native_scalars::family_text;
 use crate::support::kernel::{self, bounds, built, storage};
 use crate::support::route;
 
@@ -1089,27 +1088,28 @@ fn package_class_conversions_and_compound_operations_match_source() {
     });
 }
 
-/// One route's outcome (its value rendered by [`shown`]), location, and the
-/// stop record's location, depth and step. Frame records are not compared:
-/// a package read from bytes carries no callee identities.
+/// One route's outcome (its value rendered by [`family_text`]), location, and the
+/// stop record's location and frame depth. Frame records are not compared:
+/// a package read from bytes carries no callee identities. The step count
+/// is a build-specific diagnostic (S1) and is not compared either.
 fn record(evaluation: &Evaluation) -> (String, String, String) {
     (
-        shown::family(&evaluation.outcome),
+        family_text(&evaluation.outcome),
         format!("{:?}", evaluation.location),
         format!(
             "{:?}",
             evaluation
                 .stop
                 .as_ref()
-                .map(|stop| (&stop.location, stop.depth, stop.steps))
+                .map(|stop| (&stop.location, stop.depth))
         ),
     )
 }
 
 /// FR-533-AC-23: both routes enter the same shared kernel: under a zero
-/// unit-edge bound and stopped before each dispatch until the call
-/// completes, they return the same stop and stop record, the same location
-/// wherever the bytes route locates it, and no result quantity.
+/// unit-edge bound they return the same stop and stop record at the same
+/// location, and no result quantity; a cancelled handle is the same
+/// cancellation of the call on both routes.
 #[trace("FR-533-AC-23", "TC-1333", "FR-093-AC-46")]
 #[test]
 fn package_class_operations_share_kernel_stops_and_locations() {
@@ -1132,46 +1132,51 @@ fn package_class_operations_share_kernel_stops_and_locations() {
         ] {
             let no_edges = unit_edges(0);
             let source = call(&package, name, &mut route::root(&no_edges));
-            let bytes = call(bare, name, &mut route::root(&no_edges));
-            assert_eq!(record(&bytes), record(&source), "{name}: no unit edge");
+            match bare.call(
+                &QualifiedName::unqualified(name, &bounds(), &storage()).expect("an identifier"),
+                vec![],
+                &ObjectEnvironment::default(),
+                &mut route::root(&no_edges),
+            ) {
+                Ok(bytes) => {
+                    assert_eq!(record(&bytes), record(&source), "{name}: no unit edge");
+                }
+                // Partial: the package route reads the unit graph while it
+                // selects the function, under the caller's bounds, so a zero
+                // unit-edge bound stops it there, before the call; the source
+                // route meets the same stop inside the call.
+                Err(filament_eval::CallFailure::Storage { stop, .. }) => assert!(
+                    matches!(
+                        &source.outcome,
+                        FamilyOutcome::Evaluated(Outcome::Stopped(source_stop))
+                            if *source_stop == stop
+                    ),
+                    "{name}: {stop:?} against {:?}",
+                    source.outcome
+                ),
+                Err(failure) => panic!("{name}: {failure:?}"),
+            }
 
-            let mut step = NonZeroU64::MIN;
-            loop {
-                let stop_at = StopAtStep {
-                    step,
-                    cause: CancelCause::Requested,
-                };
-                let source_bounds = route::bounds();
-                let bare_bounds = route::bounds();
-                let source = call(
-                    &package,
-                    name,
-                    &mut route::root(&source_bounds).stopping_at(stop_at),
+            // A handle cancelled before the call is the call's cancellation
+            // on both routes, before any argument or body work.
+            for route_package in [&package as &dyn CheckedPackageEvaluation, bare] {
+                let cancelled = route::cancelled(CancelCause::Requested);
+                let failure = route_package
+                    .call(
+                        &QualifiedName::unqualified(name, &bounds(), &storage())
+                            .expect("an identifier"),
+                        vec![],
+                        &ObjectEnvironment::default(),
+                        &mut route::root(&cancelled),
+                    )
+                    .expect_err("a cancelled handle stops the call");
+                assert!(
+                    matches!(
+                        failure,
+                        filament_eval::CallFailure::Cancelled(CancelCause::Requested)
+                    ),
+                    "{name}: {failure:?}"
                 );
-                let bytes = call(
-                    bare,
-                    name,
-                    &mut route::root(&bare_bounds).stopping_at(stop_at),
-                );
-                // A dispatch of a node the package carries no body-location
-                // row for (an operand leaf) is located on the source route
-                // only.
-                let (bytes_record, source_record) = (record(&bytes), record(&source));
-                assert_eq!(
-                    (&bytes_record.0, &bytes_record.2),
-                    (&source_record.0, &source_record.2),
-                    "{name}: before {step}"
-                );
-                if bytes_record.1 != "None" {
-                    assert_eq!(bytes_record.1, source_record.1, "{name}: before {step}");
-                }
-                match &source.outcome {
-                    FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled { .. })) => {}
-                    FamilyOutcome::Evaluated(Outcome::Completed(_)) => break,
-                    other => panic!("{name}: before {step}: {other:?}"),
-                }
-                assert!(step.get() < 4096, "{name} completes within 4096 dispatches");
-                step = step.saturating_add(1);
             }
         }
     });
