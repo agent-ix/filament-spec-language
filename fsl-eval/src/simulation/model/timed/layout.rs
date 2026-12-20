@@ -189,7 +189,7 @@ impl TimedSystem<'_, '_> {
         let mut stack = Vec::new();
         reserve(policy, &mut slots, end + 1)?;
         reserve(policy, &mut stack, end + 2)?;
-        stack.push((root, 0_usize, 0_usize, 0_usize));
+        stack.push((&**root, 0_usize, 0_usize, 0_usize));
         let typing = self.system.typing();
         while let Some((value, depth, next, prefix)) = stack.pop() {
             visit(policy)?;

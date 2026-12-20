@@ -1856,13 +1856,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         post: &ModelSimState,
         writes: &[usize],
     ) -> bool {
-        let bits = |state: &ModelSimState, place: &ClockPlace, field: &DeclarationKey| match &**place
-            .stored(state)?
-            .fields
-            .get(field)?
-        {
-            filament_exact::Value::Collection(bits) => Some(bits.elements().len()),
-            _ => None,
+        let bits = |state: &ModelSimState, place: &ClockPlace, field: &DeclarationKey| {
+            match &**place.stored(state)?.fields.get(field)? {
+                filament_exact::Value::Collection(bits) => Some(bits.elements().len()),
+                _ => None,
+            }
         };
         self.places.iter().enumerate().all(|(at, place)| {
             let Some(field) = self
@@ -3422,7 +3420,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
         let mut resets = Vec::new();
         let mut carries =
-            self.written(&vector.receiver, post, &mut resets, (before, after), policy)?;
+            self.written(&vector.receiver, post, &mut resets, (before, after), policy, ctx)?;
         let (whole, unwritten) = (resets.len(), {
             self.matched(
                 &vector.receiver,
@@ -5088,6 +5086,18 @@ fn policy_or<'p, 'a: 'p>(
     }
 }
 
+/// The rational 0, built under the bounds of `ctx`.
+fn zero(ctx: &EvalContext<'_>) -> Result<Rational, ExpansionStop> {
+    Numbers::of(ctx).zero().map_err(ExpansionStop::from_stop)
+}
+
+/// A copy of `value` made under the bounds of `ctx`.
+fn copied(value: &Rational, ctx: &EvalContext<'_>) -> Result<Rational, ExpansionStop> {
+    value
+        .checked_copy(ctx.bounds(), ctx.builder())
+        .map_err(ExpansionStop::from_stop)
+}
+
 /// Whether `cause` is the absent-key undefinedness of an object the state
 /// does not hold.
 fn absent(cause: &UndefinedCause) -> bool {
@@ -5154,7 +5164,7 @@ impl TimedBehaviour {
 /// How a temporal clause reads a timed behaviour (FR-231 "Quiescent states
 /// and the idle tail", "Untimed reading"): a position trace for an untimed
 /// claim, or a time-stamped trace for a claim under the timed profile.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum BehaviourReading {
     /// The positions an ADR-018 claim reads, with the clock valuation part
     /// of each position's state.
