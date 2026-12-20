@@ -309,6 +309,11 @@ fn checked_with_selections(
     selections: &[TemporalClockSelection],
 ) -> Result<CheckedUnit, DocumentFailure> {
     let inputs = &request.inputs;
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        &inputs.cancel,
+    );
+    let route = fsl_replay_spine::route::route_ctx(&bounds, Default::default());
     let parsed = spine::parse_with_context(
         &ParseRequest {
             source: source.identity(),
@@ -325,7 +330,8 @@ fn checked_with_selections(
         &parsed,
         &inputs.packages,
         inputs.limits.spine.model,
-        &inputs.cancel,
+        &bounds,
+        route.builder(),
     )
     .map_err(compiler)?
     .into_value();
@@ -334,7 +340,8 @@ fn checked_with_selections(
         &models,
         &inputs.dependencies,
         inputs.limits.spine,
-        &inputs.cancel,
+        &bounds,
+        route.builder(),
     );
     options.integer_division = inputs.integer_division;
     options.temporal_selections = selections;
