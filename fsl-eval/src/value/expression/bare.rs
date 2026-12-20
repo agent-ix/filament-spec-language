@@ -4138,8 +4138,13 @@ mod tests {
     #[test]
     fn call_matches_the_checked_package_from_admitted_bytes() {
         let source = package();
-        let models = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-            .expect("the package selects no models");
+        let (model_bounds, model_storage) = crate::test_support::context();
+        let models = fsl_model_intake::package_input(
+            std::iter::empty::<&[u8]>(),
+            &model_bounds,
+            &model_storage,
+        )
+        .expect("the package selects no models");
         let read = fsl_package::read_evaluation_package(
             &source,
             fsl_semantics::library::LibraryName::new("bare-call-test").expect("library identity"),
@@ -4257,10 +4262,12 @@ mod tests {
         fsl_package_base::wire_id::write_operand_rows(&mut wire);
         let nested_population_bytes = serde_json::to_vec(&wire).expect("mutated package encodes");
         let emission = std::sync::Arc::new(
-            original
-                .emission()
-                .clone()
-                .with_package_bytes(nested_population_bytes),
+            fsl_package::emit(
+                &source,
+                &fsl_package::EmitRequest::new(emit_limits).through_original_operation(),
+            )
+            .expect("the source package emits again")
+            .with_package_bytes(nested_population_bytes),
         );
         let admitted = fsl_package::read_evaluation_emission(
             &source,
@@ -4331,10 +4338,12 @@ mod tests {
         )
         .expect("the source package emits and admits");
         let emission = std::sync::Arc::new(
-            original
-                .emission()
-                .clone()
-                .with_package_bytes(package.to_vec()),
+            fsl_package::emit(
+                &source,
+                &fsl_package::EmitRequest::new(emit_limits).through_original_operation(),
+            )
+            .expect("the source package emits again")
+            .with_package_bytes(package.to_vec()),
         );
         let admitted = fsl_package::read_evaluation_emission(
             &source,

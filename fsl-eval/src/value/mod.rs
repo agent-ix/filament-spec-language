@@ -260,7 +260,7 @@ mod map_order_tests {
         Value::Integer(Integer::from(value))
     }
 
-    fn map(entries: &[(i64, i64)]) -> filament_exact::MapValue {
+    fn map(entries: &[(i64, i64)]) -> filament_exact::ValueArc<filament_exact::MapValue> {
         let map_type = MapType::new(ValueType::Integer, ValueType::Integer, None)
             .expect("an integer key is scalar");
         let entries = entries
@@ -268,10 +268,7 @@ mod map_order_tests {
             .map(|(key, value)| (integer(*key), integer(*value)))
             .collect();
         match crate::test_support::map(map_type, entries).expect("distinct keys") {
-            Value::Map(map) => {
-                let (bounds, storage) = context();
-                built(map.checked_copy(&bounds, &storage))
-            }
+            Value::Map(map) => map,
             other => panic!("a map value, not {other:?}"),
         }
     }
