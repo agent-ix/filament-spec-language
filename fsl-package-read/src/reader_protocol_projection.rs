@@ -8982,7 +8982,7 @@ mod order_tests {
 mod declared_unit_tests {
     use super::declared_unit_of;
     use filament_contract_model::SelectedExactIdentities;
-    use filament_exact::{NodeKey, PathSegment, UnitId};
+    use filament_exact::{PathSegment, UnitId};
 
     /// The one rule that names a declared unit: with no selected identity row
     /// the unit is the one its own key declares, and no key (a node that is not
