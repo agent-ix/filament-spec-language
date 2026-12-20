@@ -15,7 +15,7 @@ pub(crate) fn emit_selected(
     package: &CheckedPackage,
     selections: &[fsl_package_base::TemporalClockSelection],
     limits: EmitLimits,
-) -> Result<fsl_package_base::Emission, fsl_package_base::EmitRefusal> {
+) -> Result<std::sync::Arc<fsl_package_base::Emission>, fsl_package_base::EmitRefusal> {
     let request = EmitRequest::new(limits).selections(selections);
     if !fsl_package::has_original_source_operation(package) {
         return fsl_package::emit(package, &request);

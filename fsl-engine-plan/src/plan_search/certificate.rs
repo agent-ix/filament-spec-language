@@ -394,8 +394,24 @@ pub(crate) fn write<R, O: PlanOperations<R>>(
         )
         .map_err(|stop| kernel_cause(ctx, stop))?;
         for (step, target, _) in &node.successors {
-            successors.push((step.clone(), position[*target]));
+            successors.push((
+                search
+                    .ops
+                    .copy_step(ctx, step)
+                    .map_err(|stop| search.ops.stop_cause(stop))?,
+                position[*target],
+            ));
         }
+        let parent = match node.parent.as_ref() {
+            Some((parent, step)) => Some((
+                position[*parent],
+                search
+                    .ops
+                    .copy_step(ctx, step)
+                    .map_err(|stop| search.ops.stop_cause(stop))?,
+            )),
+            None => None,
+        };
         entries.push(Entry {
             key,
             state,
@@ -403,10 +419,7 @@ pub(crate) fn write<R, O: PlanOperations<R>>(
             monitors,
             timed_cells: std::mem::take(&mut node.timed_cells),
             weighted_clock_cell: node.weighted_evidence.take(),
-            parent: node
-                .parent
-                .as_ref()
-                .map(|(parent, step)| (position[*parent], step.clone())),
+            parent,
             value,
             successors,
         });

@@ -6,7 +6,9 @@
     reason = "FR-895-AC-57 requires allocation-free latched refusals from fsl_engine_protocol::protocol_analysis::recording: actual RecordingRefusal/PrefixRefusal are 272/288 bytes; historical candidate minima with retained pointer/position/output are 160/176, native PrefixBudget 96. Different large-error origins require separate justification."
 )]
 
-use super::{recording_output_native, recording_output_text, recording_output_vec, PublicationFunds};
+use super::{
+    recording_output_native, recording_output_text, recording_output_vec, PublicationFunds,
+};
 use crate::protocol_analysis::recording::RecordingRefusal;
 use fsl_eval::context::EvalContext;
 use fsl_replay::outcome::RecordingConformanceOutput;

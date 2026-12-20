@@ -5,7 +5,6 @@ use filament_checked::model::capability::{Capability, DeclarationFamily};
 use filament_contract_model::CheckedPackageV2;
 use filament_exact::{Cancel, ValueLimits};
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_engine_protocol::protocol_analysis::realize::RealizabilityRoutePreparation;
 use fsl_engine_protocol::protocol_analysis::{RunBudget, RunLimit};
 use fsl_eval::simulation::protocol::ProtocolRefusal;
@@ -16,6 +15,7 @@ use fsl_replay::settle::protocol_analysis::{
 };
 use fsl_replay::{DeclineCode, IncompleteCause, ProofRefusalCause};
 use fsl_route::Mode;
+use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 
 struct AnalyzerRoutePreparation;

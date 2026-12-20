@@ -5,10 +5,10 @@
 
 use super::{PendingFinishError, SpillStorageError};
 use fsl_eval::context::EvalContext;
-use fsl_eval::simulation::InitialStream as _;
 use fsl_eval::simulation::protocol::{
     MemoryModel, ProtocolState, ProtocolSystem, ProtocolTransition,
 };
+use fsl_eval::simulation::InitialStream as _;
 use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
 use fsl_replay::ModelStep;
 use fsl_replay_base::model_check::spill::{Frontier, Journal, Scratch, SeenSet};

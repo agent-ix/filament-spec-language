@@ -127,7 +127,10 @@ pub(super) fn replay_with_state_limit<R, O: PlanOperations<R>>(
                 }
             }
             if reached {
-                validated_steps.push(step.clone());
+                validated_steps.push(
+                    ops.copy_step(ctx, step)
+                        .map_err(PlanSearchError::rule_stopped)?,
+                );
             }
             reached
         };
@@ -346,7 +349,9 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
                 .map_err(PlanSearchError::rule_stopped)?;
             let delay = fsl_eval::automaton::copy_policy_delay(ops.delay(recorded), ctx)
                 .map_err(storage)?;
-            let prepared = ops.with_delay(&candidate, delay);
+            let prepared = ops
+                .with_delay(ctx, &candidate, delay)
+                .map_err(PlanSearchError::rule_stopped)?;
             if !ops.same_step(&prepared, recorded) {
                 return Err(failed());
             }
