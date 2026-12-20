@@ -456,7 +456,7 @@ fn a_payload_list_that_disagrees_with_the_declaration_is_a_writer_fault() {
         .collect();
     let call = |payloads: &[(String, Vec<NodeKey>)], emitted: &HashMap<NodeKey, CheckedNodeId>| {
         crate::emit::union_member_rows(
-            &declared,
+            declared,
             &sealed,
             payloads
                 .iter()

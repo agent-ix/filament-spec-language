@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use fsl_package_read::source_enum_catalog::*;
 use fsl_package_read::source_enum_catalog::test_support::{locus, node_equal};
-use fsl_package_base::{NativeLedger, SourceEnumCatalogError};
-use fsl_package_base::internal::native_row::NativeRowError;
+use fsl_package_base::NativeLedger;
 use filament_contract_model::{NativeJoinBudget, SelectedExactIdentities};
 use filament_exact::EnumShape;
 use std::sync::Arc;
@@ -20,7 +19,7 @@ mod tests {
     use super::*;
     use filament_contract_model::{
         CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
-        CheckedPackageV2ReadResult, ExactTypeProjectionError,
+        CheckedPackageV2ReadResult,
     };
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use ix_trace_rs::trace;
@@ -110,27 +109,19 @@ mod tests {
         NativeLedger::of(budget).expect("an empty reservation is admitted")
     }
 
-    #[derive(Debug)]
-    enum BuildStop {
-        Adapter(NativeRowError),
-        Join(ExactTypeProjectionError),
-        Catalog(SourceEnumCatalogError),
-        Ledger(filament_exact::Stop),
-    }
-
     fn build(
         fixture: &Fixture,
         budget: &mut NativeJoinBudget,
-    ) -> Result<SourceEnumCatalog, BuildStop> {
+    ) -> Result<SourceEnumCatalog, String> {
         let sources =
             fsl_package_read::source_read::selected_rows::selected_source_enum_rows(&fixture.emission, &mut ledger(budget))
-                .map_err(BuildStop::Adapter)?;
+                .map_err(|error| format!("{error:?}"))?;
         let joined = SelectedExactIdentities::empty()
             .with_source_enum_rows(&fixture.admitted, sources, budget)
-            .map_err(BuildStop::Join)?;
+            .map_err(|error| format!("{error:?}"))?;
         let mut ledger = NativeLedger::of(&*budget)
-            .map_err(|stop| BuildStop::Ledger(stop))?;
-        SourceEnumCatalog::from_joined(&joined, &[], &mut ledger).map_err(BuildStop::Catalog)
+            .map_err(|error| format!("{error:?}"))?;
+        SourceEnumCatalog::from_joined(&joined, &[], &mut ledger).map_err(|error| format!("{error:?}"))
     }
 
     #[trace("TC-1331", "FR-531-AC-50", "FR-531-AC-44")]

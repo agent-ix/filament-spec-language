@@ -607,12 +607,11 @@ fn the_checked_identity_types_spell_the_package_kinds() {
         else {
             panic!("an identity type is a composite");
         };
-        assert_eq!(
+        assert!(
             matches!(
                 key.view().path().last(),
                 Some(filament_exact::PathSegmentView::Text(text)) if text == kind.as_wire()
-            ),
-            true
+            )
         );
         assert_eq!(fsl_semantics::source::step_identity_kind(key), Some(field));
     }

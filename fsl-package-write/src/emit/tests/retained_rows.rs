@@ -646,8 +646,7 @@ fn the_writers_renames_reach_the_rows_it_carries() {
     let clause_key = package.checked().temporal_clauses()[0].identity();
     let formula = package.checked().temporal_clauses()[0]
         .clause()
-        .formula()
-        .clone();
+        .formula();
     let rate =
         filament_exact::Rational::from_parts(&1_i64.into(), &500_i64.into(), &bounds, &storage)
             .unwrap();
@@ -656,7 +655,7 @@ fn the_writers_renames_reach_the_rows_it_carries() {
             .unwrap();
     let wire_plan = MonitorPlanWire {
         clause: clause_key,
-        formula: &formula,
+        formula,
         counter: "counter",
         counter_width_bits: 12,
         max_reading_gap: 3600,

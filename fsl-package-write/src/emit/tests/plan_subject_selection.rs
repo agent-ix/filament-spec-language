@@ -73,7 +73,7 @@ fn rooted(selected: usize) -> Rooted {
         })
         .collect();
     let key = clauses[selected].identity();
-    let formula = clauses[selected].clause().formula().clone();
+    let formula = clauses[selected].clause().formula();
     let rate = {
         let (b, s) = crate::emit::tests::execution();
         filament_exact::Rational::from_parts(&1_i64.into(), &500_i64.into(), &b, &s)
@@ -86,7 +86,7 @@ fn rooted(selected: usize) -> Rooted {
     };
     let wire_plan = MonitorPlanWire {
         clause: key,
-        formula: &formula,
+        formula,
         counter: "counter",
         counter_width_bits: 12,
         max_reading_gap: 3600,

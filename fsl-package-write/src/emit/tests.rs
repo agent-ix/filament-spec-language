@@ -96,10 +96,10 @@ pub(crate) fn model_input<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
 ) -> Result<
     fsl_semantics::model::intake::ModelPackageInput,
-    fsl_model_intake::ReadFailure<fsl_semantics::model::normalize::ModelRefusal>,
+    Box<fsl_model_intake::ReadFailure<fsl_semantics::model::normalize::ModelRefusal>>,
 > {
     let (bounds, storage) = execution();
-    fsl_model_intake::package_input(documents, &bounds, &storage)
+    fsl_model_intake::package_input(documents, &bounds, &storage).map_err(Box::new)
 }
 
 /// Assemble real authored units while preserving their explicit source references.
@@ -1606,8 +1606,6 @@ fn recursion_group_members_are_written_in_ascending_node_id_order() {
 /// and a `bounded_domain` node's semantic type.
 fn rebuilt_dependencies(graph: &WireGraph, node: &Value) -> Vec<Value> {
     fn walk(graph: &WireGraph, term: &Value, found: &mut BTreeSet<NodeKey>) {
-    let (bounds, storage) = crate::emit::tests::execution();
-    let (bounds, storage) = crate::emit::tests::execution();
     let (bounds, storage) = crate::emit::tests::execution();
         match term {
             Value::Object(members) => {
@@ -4707,7 +4705,6 @@ struct AttemptEmission {
 /// [`check_attempt_unit`], then `CheckedPackage::link` and `emit_checked`
 /// with nothing omitted.
 fn emit_attempt_unit(unit: &str, with_sub: bool) -> AttemptEmission {
-    let (bounds, storage) = crate::emit::tests::execution();
     let graph = check_attempt_unit(unit, with_sub)
         .unwrap_or_else(|refusals| panic!("{unit}: the package checks: {refusals:?}"));
     let [protocol] = graph.checked().protocols() else {

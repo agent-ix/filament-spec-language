@@ -840,27 +840,6 @@ fn parallel_flow(parallel: &str) -> String {
     )
 }
 
-fn checked_protocols(
-    protocols: &str,
-) -> Result<fsl_semantics::check::SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
-    let document = model();
-    let packages =
-        crate::emit::tests::model_input([document.as_slice()]).expect("the test model admits");
-    let unit = format!(
-        "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"filament.model.complete/v1\";\n{PROFILES}\
-         model M = \"acme/orders\";\n\
-         function baseline using v(): Boolean pure {{ true }}\n{protocols}"
-    );
-    assemble_with_models(unit.as_bytes(), &packages)
-        .expect("the unit assembles")
-        .check_with_protocol_results(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-}
-
 /// FR-569-AC-11: a source object type is emitted as a source-owned model node.
 #[trace("FR-569-AC-11", "TC-1408")]
 #[test]

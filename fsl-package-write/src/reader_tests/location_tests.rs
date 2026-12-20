@@ -109,7 +109,7 @@ mod tests {
             .unwrap();
         let run = |bounds: &filament_exact::Bounds, storage: &filament_exact::StorageBudget| {
             let mut projection = package
-                .project_function("f", &bounds, &storage)
+                .project_function("f", bounds, storage)
                 .unwrap()
                 .expect("actual native function body");
             let selected = projection

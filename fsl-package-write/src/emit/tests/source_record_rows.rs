@@ -604,7 +604,7 @@ fn bindings_that_disagree_with_the_declaration_are_a_writer_fault() {
     let (declared, bindings, emitted) = guard_inputs(&package);
     let call = |bindings: &[(String, NodeKey)], emitted: &HashMap<NodeKey, CheckedNodeId>| {
         crate::emit::record_member_rows(
-            &declared,
+            declared,
             bindings
                 .iter()
                 .map(|(n, k)| (n.as_str(), k.clone()))

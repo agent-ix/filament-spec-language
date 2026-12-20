@@ -470,7 +470,7 @@ fn a_100000_deep_body_checks_lowers_and_emits_on_a_small_stack() {
                     .body();
                 assert!(body.len() >= DEEP, "{label}: one checked node per level");
                 let semantic = graph.semantic_graph();
-                let semantic_clone = semantic.clone();
+                let semantic_clone = semantic;
                 assert!(
                     semantic.nodes().eq(semantic_clone.nodes()),
                     "{label}: the lowered graph equals its clone"
@@ -483,7 +483,6 @@ fn a_100000_deep_body_checks_lowers_and_emits_on_a_small_stack() {
                     "{label}: the package debug output is nonempty"
                 );
                 assert!(!format!("{body:?}").is_empty());
-                drop(semantic_clone);
                 drop(package);
             })
             .expect("the thread spawns")

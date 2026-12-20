@@ -357,7 +357,7 @@ fn package_protocol_forms_declaration_ordinals_include_templates_branches_and_ca
                 ProtocolNodeKind::Branch | ProtocolNodeKind::Case
             )
         })
-        .map(|control| (emitted_name(&fixture.protocol(), control), control.node()))
+        .map(|control| (emitted_name(fixture.protocol(), control), control.node()))
         .collect::<std::collections::BTreeMap<_, _>>();
     let actual = form
         .controls
@@ -385,7 +385,7 @@ fn package_protocol_forms_declaration_ordinals_include_templates_branches_and_ca
             .iter()
             .map(|control| name(package, &control.node.node_id))
             .collect::<Vec<_>>(),
-        in_process_layout(&fixture.protocol()),
+        in_process_layout(fixture.protocol()),
         "the physical control vector keeps its canonical layout order"
     );
     let done = form
@@ -414,7 +414,7 @@ fn package_protocol_forms_declaration_ordinals_include_templates_branches_and_ca
 #[test]
 fn the_causal_relation_equals_the_checked_clauses_edge_relation() {
     let fixture = fixture();
-    let expected = in_process_pairs(&fixture.protocol());
+    let expected = in_process_pairs(fixture.protocol());
     let derived = derived_pairs(&fixture.admitted);
     let kinds: BTreeSet<InEdge> = derived.iter().map(|pair| pair.4).collect();
     assert_eq!(
@@ -634,7 +634,7 @@ fn a_parallel_joins_only_the_branches_its_join_names() {
     let derived = derived_pairs(&fixture.admitted);
     assert_eq!(
         derived.iter().cloned().collect::<BTreeSet<_>>(),
-        in_process_pairs(&fixture.protocol())
+        in_process_pairs(fixture.protocol())
     );
     let joins: Vec<_> = derived
         .iter()
@@ -715,7 +715,7 @@ fn an_await_after_a_compensation_is_anchored_at_the_forward_effect() {
 
     assert_eq!(
         derived_pairs(package).into_iter().collect::<BTreeSet<_>>(),
-        in_process_pairs(&fixture.protocol()),
+        in_process_pairs(fixture.protocol()),
         "the emitted relation equals the checked clause's own"
     );
 
@@ -793,7 +793,7 @@ fn awaits_after_one_template_and_a_template_without_a_commit_check() {
 
     assert_eq!(
         derived_pairs(package).into_iter().collect::<BTreeSet<_>>(),
-        in_process_pairs(&fixture.protocol())
+        in_process_pairs(fixture.protocol())
     );
     let clause_id = clause(package).node_id.clone();
     let anchored: BTreeSet<_> = causal_relation(package, &clause_id)
