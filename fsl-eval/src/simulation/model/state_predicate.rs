@@ -336,7 +336,12 @@ impl ModelSystem<'_> {
                         further,
                         &mut **walk.ctx(),
                     )
-                    .map_err(|_| stop(BROKEN))?
+                    .map_err(|failure| match failure {
+                        fsl_semantics::model::observation::AdmissionFailure::Stopped(original) => {
+                            stopped(original)
+                        }
+                        _ => stop(BROKEN),
+                    })?
             };
             readings.push(read(evaluation, *over)?);
         }
