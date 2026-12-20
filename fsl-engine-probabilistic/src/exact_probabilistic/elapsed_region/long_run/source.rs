@@ -4,7 +4,7 @@
 //! The graph keeps actual source regions, observations and current draws.
 //! Its construction grants neither a numerical envelope nor a source lock.
 
-use crate::exact_probabilistic::item::{is_positive, Fail, ItemExec, Rewards, Sid};
+use crate::exact_probabilistic::item::{is_positive, ItemExec, Rewards, Sid};
 use crate::exact_probabilistic::Q;
 use std::collections::{BTreeSet, VecDeque};
 use std::rc::Rc;
@@ -315,10 +315,9 @@ impl Source {
     pub fn accepting_components(
         &self,
         item: &crate::exact_probabilistic::item::ItemExec<'_>,
-        cancel: &Cancel,
     ) -> Result<Vec<Vec<usize>>, crate::exact_probabilistic::FairProductError> {
         use crate::exact_probabilistic::fair::{
-            source_fair_components_with_meter, SourceFairObligation,
+            source_fair_components, SourceFairObligation,
         };
         use crate::exact_probabilistic::unbounded::{charge_refinement_work, Graph};
         let graph = Graph::new(&self.product, item)?;
@@ -407,7 +406,7 @@ impl Source {
             }
         }
         let components =
-            source_fair_components_with_meter(&self.product, &obligations, item, cancel)?;
+            source_fair_components(&self.product, &obligations, item)?;
         let mut accepting = Vec::new();
         for component in components {
             let members: BTreeSet<_> = component.iter().copied().collect();
@@ -2453,7 +2452,7 @@ where
         })));
     };
     if !matches!(
-        timed.source().source().clone(),
+        timed.source().source(),
         filament_checked::model::temporal::TimeSourceKind::Dense
     ) {
         return Err(Error::Product(Box::new(ProductRefusal::TimedFormShape {

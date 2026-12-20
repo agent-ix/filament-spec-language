@@ -16,20 +16,14 @@ impl SourceGraph {
         reason = "Borrow the existing source and original accounting owners directly."
     )]
     #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
-    pub fn build_admitted<'i, N: ProbabilityOperations>(
-        system: &'i ModelSystem<'_>,
+    pub fn build_admitted<'s, 'i, N: ProbabilityOperations>(
+        system: &'s ModelSystem<'_>,
         claim: fsl_semantics::source::ClaimRef<'_>,
         limits: &ExactProbLimits,
         item: &'i ItemExec<'i>,
-        storage: &mut u64,
-        storage_bound: u64,
         operations: N,
     ) -> Result<Self, ProductRefusal> {
-        let mut admission = operations.admission(
-            item,
-            storage,
-            storage_bound.min(limits.document.storage_bytes),
-        );
+        let mut admission = operations.admission(item);
         admission
             .poll()
             .map_err(|_| super::super::source_admission_refusal(admission.denied()))?;
@@ -248,7 +242,7 @@ impl SourceGraph {
         max_states: usize,
         max_transitions: usize,
         budget: Budget,
-        item: &'r ItemExec<'r>,
+        item: &'fund ItemExec<'fund>,
         lattice_elapsed: bool,
         working_bytes: Option<Rc<Cell<u64>>>,
         max_working_bytes: u64,

@@ -7,7 +7,7 @@ use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::Weighting;
 use crate::exact_probabilistic::item::{Fail, ItemExec};
 use filament_exact::{Integer, IntegerArithmetic, Rational};
-use fsl_eval::simulation::model::{ModelKeyError, TimedSystem};
+use fsl_eval::simulation::model::TimedSystem;
 use fsl_replay_base::limits::model_check_limits::ExactProbLimits;
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;

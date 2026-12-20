@@ -1277,7 +1277,7 @@ fn general_producer_source_observes_noop_clock_changes_and_qualified_idle<
         }
     }
     let accepting = source
-        .accepting_components(&item, &cancel)
+        .accepting_components(&item)
         .expect("complete physical-region observation covers");
     assert!(!accepting.is_empty());
     assert!(

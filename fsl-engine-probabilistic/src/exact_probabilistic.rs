@@ -322,7 +322,7 @@ pub use unbounded::polling_dense_elimination;
 pub use unbounded::same_action;
 pub use unbounded::{
     avoiding_policy, decide_always, decide_expected_reward, decide_long_run_mdp,
-    decide_long_run_workload, decide_proper_terminal_expectation, decide_reachability,
+    decide_long_run_workload, decide_reachability,
     decide_reachability_threshold, decide_until, decide_until_threshold, ComponentValue,
     ExtRational, GainBias, LongRunResult, UnboundedError, UnboundedObjective, UnboundedOutcome,
     UnboundedResult, ZeroWeightResult,

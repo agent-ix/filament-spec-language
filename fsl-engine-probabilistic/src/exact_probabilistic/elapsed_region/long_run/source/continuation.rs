@@ -25,19 +25,13 @@ impl Source {
         needed: &[bool],
         limits: &crate::exact_probabilistic::ExactProbLimits,
         item: &'i ItemExec<'i>,
-        storage: &mut u64,
-        storage_bound: u64,
         operations: N,
     ) -> Result<bool, Error> {
         if needed.len() != self.positions.len() {
             return Err(ProbabilityDocumentError::MalformedMember("state").into());
         }
         {
-            let mut admission = operations.admission(
-                item,
-                storage,
-                storage_bound.min(limits.document.storage_bytes),
-            );
+            let mut admission = operations.admission(item);
             admission
                 .poll()
                 .map_err(|_| admission.denied())?;
@@ -63,28 +57,18 @@ impl Source {
                 claim,
                 limits,
                 item,
-                storage,
-                storage_bound,
                 operations,
             ) {
                 Ok(source) => source,
                 Err(ProductRefusal::TimedFormShape { .. }) => {
-                    let mut admission = operations.admission(
-                        item,
-                        storage,
-                        storage_bound.min(limits.document.storage_bytes),
-                    );
+                    let mut admission = operations.admission(item);
                     return self.mark_ready_persistent_locks(timed, &mut admission);
                 }
                 Err(error) => return Err(Error::Product(Box::new(error))),
             },
         };
         let source = &*self.continuation.insert(source);
-        let mut admission = operations.admission(
-            item,
-            storage,
-            storage_bound.min(limits.document.storage_bytes),
-        );
+        let mut admission = operations.admission(item);
         let mut changed = false;
         for at in 0..self.positions.len() {
             admission

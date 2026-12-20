@@ -2,7 +2,6 @@
 //! Joint feasibility of every current proposal before endpoint closure.
 
 use crate::exact_probabilistic::route::ProbabilityFunding;
-use fsl_eval::simulation::model::ModelKeyError;
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 use fsl_replay_base::probability_certificate::region_key::types::ClockPlace;
 use fsl_replay_base::product_action::Schedule;

@@ -282,94 +282,6 @@ pub fn decide_reachability(
     decide_reachability_with_blocked(product, target, None, objective, limits, item)
 }
 
-/// Optimize terminal rewards over proper memoryless policies.
-///
-/// Unlike ordinary reachability, this deliberately has no qualitative
-/// zero/one preprocessing: a scheduler that remains forever in a waiting
-/// component is excluded by the proper-policy constraint, not assigned a
-/// value by a reachability boundary.
-pub fn decide_proper_terminal_expectation(
-    product: &ProbProduct,
-    terminal: &[Option<Q>],
-    objective: UnboundedObjective,
-    limits: &ExactProbLimits,
-    item: &ItemExec<'_>,
-) -> Result<UnboundedResult, UnboundedError> {
-    if terminal.len() != product.states.len() || !terminal.iter().any(Option::is_some) {
-        return Err(UnboundedError::InvalidState);
-    }
-    let graph = Graph::with_terminals(product, terminal, item)?;
-    let targets = terminal.iter().map(Option::is_some).collect::<Vec<_>>();
-    let mut policy = graph.almost_sure_policy(&targets)?;
-    if !proper_policy(&graph, &targets, &policy, item)? {
-        return Err(UnboundedError::MissingAction);
-    }
-    let mut iterations = 0_u64;
-    loop {
-        let values = evaluate_policy(&graph, terminal, &policy, Dense::new(limits), item)?;
-        if values
-            .iter()
-            .any(|value| value.max_part_bits() > limits.max_rational_bits)
-        {
-            return Err(UnboundedError::MaxRationalBits);
-        }
-        let mut improvement = None;
-        for state in product.ids() {
-            let index = state.index();
-            if targets[index] {
-                continue;
-            }
-            let current = policy[index].ok_or(UnboundedError::MissingAction)?;
-            let current_value = choice_value(&graph.choices[index][current], &values, item)?;
-            for (candidate, choice) in graph.choices[index].iter().enumerate() {
-                let candidate_value = choice_value(choice, &values, item)?;
-                let better = match objective {
-                    UnboundedObjective::Min => item.lt(&candidate_value, &current_value)?,
-                    UnboundedObjective::Max => item.gt(&candidate_value, &current_value)?,
-                };
-                if !better {
-                    continue;
-                }
-                let mut candidate_policy = policy.clone();
-                candidate_policy[index] = Some(candidate);
-                if proper_policy(&graph, &targets, &candidate_policy, item)? {
-                    improvement = Some((index, candidate));
-                    break;
-                }
-            }
-            if improvement.is_some() {
-                break;
-            }
-        }
-        let Some((state, choice)) = improvement else {
-            return Ok(UnboundedResult {
-                values: values.into_iter().map(ExtRational::Finite).collect(),
-                policy,
-                policy_iterations: iterations,
-            });
-        };
-        if iterations >= limits.max_policy_iterations {
-            return Err(UnboundedError::MaxPolicyIterations);
-        }
-        policy[state] = Some(choice);
-        iterations = iterations.saturating_add(1);
-    }
-}
-
-fn proper_policy(
-    graph: &Graph<'_>,
-    targets: &[bool],
-    policy: &[Option<usize>],
-    item: &ItemExec<'_>,
-) -> Result<bool, UnboundedError> {
-    let transient = targets
-        .iter()
-        .enumerate()
-        .filter_map(|(state, target)| (!target).then_some(state))
-        .collect::<Vec<_>>();
-    Ok(policy_bottom_components(graph, &transient, policy, item)?.is_empty())
-}
-
 /// Decide `A until B`, fixing states where neither predicate holds to zero.
 #[implements("FR-201-AC-15")]
 pub fn decide_until(
@@ -2731,7 +2643,7 @@ pub(super) fn maximal_end_components(
 }
 
 /// Admit one state or edge visit of a refinement pass against the item-wide count.
-pub fn charge_refinement_work(item: &ItemExec<'_>) -> Result<(), UnboundedError> {
+pub(crate) fn charge_refinement_work(item: &ItemExec<'_>) -> Result<(), UnboundedError> {
     item.visit()
         .map_err(|record| UnboundedError::Stopped(record.into()))
 }

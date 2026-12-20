@@ -3,7 +3,7 @@
 
 use filament_exact::{Cancel, ObjectReference};
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_eval::simulation::model::{ModelKeyError, TimedSystem};
+use fsl_eval::simulation::model::{TimedSystem};
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 use fsl_replay_base::probability_certificate::region_key::types::RegionKey;
 use fsl_replay_base::probability_certificate::region_key::types::{

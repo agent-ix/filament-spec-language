@@ -10,7 +10,6 @@ use crate::exact_probabilistic::route::{
     FundedProbability, ProbabilityFunding, ProbabilityOperations,
 };
 use filament_canonical::{Encode, Node, NodeRef, Sink, Writer};
-use filament_exact::Rational;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{DelayClass, ModelSystem, TimedSystem};
 use fsl_foundation::budget::Budget;
@@ -124,14 +123,14 @@ pub struct Analysis {
 
 /// Build the symbolic elapsed product and its complete source continuation.
 #[implements("FR-877-AC-7", "FR-877-AC-8", "FR-877-AC-14")]
-pub fn build<'s, 'a, N: ProbabilityOperations>(
+pub fn build<'s, 'a, 'i, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
     claim: fsl_semantics::source::ClaimRef<'_>,
     limits: &ExactProbLimits,
     region: bool,
     operations: N,
-    item: &'s ItemExec<'s>,
+    item: &'i ItemExec<'i>,
 ) -> Result<(ProbBuild, Option<Analysis>), ProductRefusal> {
     match configured(system, timed, claim, limits, item, Some(region), operations)?
         .run_symbolic()

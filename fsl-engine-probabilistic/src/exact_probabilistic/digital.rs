@@ -34,8 +34,8 @@ use filament_checked::model::task::Workload;
 use filament_checked::model::temporal::BinaryTemporal;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_exact::{
-    Bounds as ValueBounds, Cancel, Identifier, Integer, IntegerArithmetic, ObjectReference,
-    Quantity, Rational, Value, ValueLimits, ValueType,
+    Cancel, Identifier, Integer, IntegerArithmetic, ObjectReference,
+    Quantity, Rational, Value, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_walk::drop_children;
@@ -64,8 +64,7 @@ use fsl_replay_base::product_action::ProbabilityProductKey;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
-use num_integer::Integer as _;
-use num_traits::{ToPrimitive, Zero};
+use num_traits::ToPrimitive;
 use serde_json::{json, Value as JsonValue};
 
 use super::digital_grid;
@@ -77,7 +76,9 @@ use super::route::{
     key_refusal, FundedProbability, KeyFailure, ProbabilityFunding, ProbabilityOperations,
 };
 use super::store::ProductStateStore;
-use super::unbounded::{maximal_end_components_from, same_action, Choice, Graph};
+use super::unbounded::{
+    maximal_end_components_from, same_action, Choice, Graph, UnboundedError,
+};
 use super::window::{
     FractionPhase, FractionRead, FractionWeight, IntervalPhase, Reading, WindowControl,
     WindowMeasure, WindowPayoff, WindowState,
@@ -109,12 +110,12 @@ pub const ELAPSED_REWARD: &str = "qsl_elapsed_time";
 #[implements("FR-940-AC-39")]
 #[implements("FR-877-AC-7", "FR-877-AC-8", "FR-877-AC-14", "FR-877-AC-15")]
 #[implements("FR-498-AC-3")]
-pub(super) fn build<'s, 'a, N: ProbabilityOperations>(
+pub(super) fn build<'s, 'a, 'i, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
     claim: fsl_semantics::source::ClaimRef<'_>,
     limits: &ExactProbLimits,
-    item: &'s ItemExec<'s>,
+    item: &'i ItemExec<'i>,
     decided: Option<bool>,
     operations: N,
 ) -> Result<ProbBuild, ProductRefusal> {
@@ -147,11 +148,11 @@ pub(super) fn build<'s, 'a, N: ProbabilityOperations>(
 /// The probe shares the item's visit count and the symbolic walk's
 /// working-bytes cap, and a stop it hits (cancellation or a limit) is the
 /// build's stop, not a miss.
-fn lattice_undefined<'s, N: ProbabilityOperations>(
+fn lattice_undefined<'s, 'i, N: ProbabilityOperations>(
     system: &'s ModelSystem<'_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
     limits: &ExactProbLimits,
-    item: &'s ItemExec<'s>,
+    item: &'i ItemExec<'i>,
     decided: Option<bool>,
     operations: N,
 ) -> Result<Option<ProbBuild>, ProductRefusal> {
@@ -190,11 +191,11 @@ pub(super) struct StartSeed {
 /// first activating timed state; the ordinary origin route always calls
 /// [`build`] and retains the source's complete initial set.
 #[implements("FR-204-AC-57")]
-pub(super) fn build_with_starts<'s, 'a, N: ProbabilityOperations>(
+pub(super) fn build_with_starts<'s, 'a, 'i, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
     claim: fsl_semantics::source::ClaimRef<'_>,
-    controls: super::ExactProbabilityControls<'_, '_>,
+    controls: super::ExactProbabilityControls<'_, 'i>,
     decided: Option<bool>,
     seed: StartSeed,
     operations: N,
@@ -253,12 +254,12 @@ pub(super) struct WindowKeyProbeOptions {
 /// run both on a small stack. The claim's formula must be
 /// `always[..] eventually[..]` (occurrences 0 and 1).
 #[cfg(feature = "test-support")]
-pub(super) fn probe_window_keys<'s, 'a, N: ProbabilityOperations>(
+pub(super) fn probe_window_keys<'s, 'a, 'i, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
     claim: fsl_semantics::source::ClaimRef<'_>,
     limits: &ExactProbLimits,
-    item: &'s ItemExec<'s>,
+    item: &'i ItemExec<'i>,
     options: WindowKeyProbeOptions,
     operations: N,
 ) -> Result<WindowKeyProbe, ProductRefusal> {
@@ -314,15 +315,15 @@ pub(super) fn probe_window_keys<'s, 'a, N: ProbabilityOperations>(
     "FR-877-AC-17",
     "FR-875-AC-11"
 )]
-fn configured<'s, 'a, 'c, N: ProbabilityOperations>(
+fn configured<'s, 'a, 'c, 'i, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
     claim: fsl_semantics::source::ClaimRef<'c>,
     limits: &ExactProbLimits,
-    item: &'s ItemExec<'s>,
+    item: &'i ItemExec<'i>,
     decided: Option<bool>,
     operations: N,
-) -> Result<Builder<'s, 'a, 'c, 's, N>, ProductRefusal> {
+) -> Result<Builder<'s, 'a, 'c, 'i, N>, ProductRefusal> {
     configured_with_starts(
         system,
         timed,
@@ -344,15 +345,15 @@ fn configured<'s, 'a, 'c, N: ProbabilityOperations>(
     "FR-877-AC-17",
     "FR-204-AC-57"
 )]
-fn configured_with_starts<'s, 'a, 'c, N: ProbabilityOperations>(
+fn configured_with_starts<'s, 'a, 'c, 'i, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
     claim: fsl_semantics::source::ClaimRef<'c>,
-    controls: super::ExactProbabilityControls<'_, 's>,
+    controls: super::ExactProbabilityControls<'_, 'i>,
     decided: Option<bool>,
     seed: StartSeed,
     operations: N,
-) -> Result<Builder<'s, 'a, 'c, 's, N>, ProductRefusal> {
+) -> Result<Builder<'s, 'a, 'c, 'i, N>, ProductRefusal> {
     let super::ExactProbabilityControls { limits, item } = controls;
     let StartSeed {
         states: start_states,
@@ -931,10 +932,6 @@ struct WindowForm<'c> {
     on_each: bool,
     /// `mean of (fraction ...)`: terminal values, not an event.
     mean: bool,
-    /// A timed measure quantile consumes the same amount and activation
-    /// control as its comparison form, but the caller pays its quantile
-    /// transform from the accumulator.
-    quantile: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1094,7 +1091,6 @@ fn window_form<'c>(parts: WindowParts<'c>, item: &ItemExec<'_>) -> Result<Window
         reward: parts.reward,
         on_each: parts.on_each,
         mean: parts.mean,
-        quantile: parts.quantile,
     })
 }
 
@@ -3037,7 +3033,7 @@ fn read_letter(kind: DeadlineKind, phase: DeadlinePhase, truths: &[bool]) -> Dea
     }
 }
 
-struct Builder<'r, 'a, 'c, 'fund, N: ProbabilityOperations> {
+struct Builder<'r, 'a, 'c, 'i, N: ProbabilityOperations> {
     claim: fsl_semantics::source::ClaimRef<'c>,
     system: &'r ModelSystem<'a>,
     timed: TimedSystem<'r, 'a>,
@@ -3061,8 +3057,8 @@ struct Builder<'r, 'a, 'c, 'fund, N: ProbabilityOperations> {
     max_transitions: usize,
     budget: Budget,
     /// The item's bounds, storage, cancellation and visit count.
-    item: &'r ItemExec<'r>,
-    cancel: &'r Cancel,
+    item: &'i ItemExec<'i>,
+    cancel: &'i Cancel,
     locals: SourceMap<Vec<u8>, Rc<Local>>,
     nodes: Vec<Node>,
     index: SourceMap<ProbKey, usize>,
@@ -3097,7 +3093,7 @@ struct Builder<'r, 'a, 'c, 'fund, N: ProbabilityOperations> {
     source_mode: bool,
     source_graph: Option<Rc<elapsed_region::SourceGraph>>,
     working_bytes: Option<Rc<Cell<u64>>>,
-    caller_admission: Option<Rc<RefCell<N::Admission<'fund>>>>,
+    caller_admission: Option<Rc<RefCell<N::Admission<'i>>>>,
     operations: N,
     source_clock_identities: Vec<Vec<u8>>,
     max_working_bytes: u64,
@@ -3148,6 +3144,7 @@ pub(super) fn source_admission_refusal(error: ProbabilityDocumentError) -> Produ
 impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
     #[implements("FR-1042-AC-11", "FR-201-AC-88")]
     fn run(mut self) -> Result<ProbBuild, ProductRefusal> {
+        let item = self.item;
         match self.explore() {
             Ok(initial) => {
                 if self.partial {
@@ -3160,7 +3157,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                         other => other?,
                     };
                     let lower_product =
-                        super::build::lower_completion(&product, omitted, &observed_goals, self.item)?;
+                        super::build::lower_completion(&product, omitted, &observed_goals, item)?;
                     Ok(ProbBuild::Partial {
                         product,
                         lower_product,
@@ -9274,7 +9271,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
     /// takes zero time and whose positive-probability support remains inside
     /// the candidate. A raw edge SCC is insufficient: it mistakes a leaky
     /// cycle for a closed zero-time component.
-    fn zero_delay_components(&self) -> Vec<Vec<usize>> {
+    fn zero_delay_components(&self) -> Result<Vec<Vec<usize>>, ProductRefusal> {
         let count = self.nodes.len();
         let product = ProbProduct {
             states: self.nodes.iter().map(|node| node.key.clone()).collect(),
@@ -9316,7 +9313,12 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             product: &product,
             choices,
         };
-        maximal_end_components_from(&graph, (0..count).collect(), item).unwrap_or_default()
+        maximal_end_components_from(&graph, (0..count).collect(), self.item).map_err(|error| match error {
+            UnboundedError::Stopped(super::item::Stopped(record)) => {
+                ProductRefusal::Stopped(ProductStop::Record(record))
+            }
+            _ => fault("zero-delay-components-are-computed"),
+        })
     }
 
     /// FR-196 "Idle tail of a timed window monitor", items 2 to 6: the
@@ -9472,6 +9474,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                         .state_key(
                             &node.state.model,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &self.item.ctx(),
                         )
                         .map_err(|_| fault("state-key-encodes"))?;
                     let hit = Hit {
@@ -9547,7 +9550,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         let components = if self.partial || self.symbolic_elapsed {
             Vec::new()
         } else {
-            self.zero_delay_components()
+            self.zero_delay_components()?
         };
         for component in components {
             let members: BTreeSet<_> = component.iter().copied().collect();
@@ -9591,6 +9594,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             self.edges = edges;
             self.zero_delay = zero_delay;
         }
+        let zero_q = self.item.zero()?;
         let measure_limit = match &self.form {
             Form::Elapsed {
                 threshold,
@@ -9598,7 +9602,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 event_at_least,
                 ..
             } => Some((
-                if self.item.lt(threshold, &self.item.zero()?)? {
+                if self.item.lt(threshold, &zero_q)? {
                     0
                 } else {
                     self.bound_units(threshold).map_err(|halt| match halt {
@@ -9608,7 +9612,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 },
                 *strict,
                 *event_at_least,
-                self.item.lt(threshold, &self.item.zero()?)?,
+                self.item.lt(threshold, &zero_q)?,
             )),
             _ => None,
         };

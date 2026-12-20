@@ -2,7 +2,6 @@
 //! The source's original collection storage: legacy trees or admitted sorted
 //! vectors. Admission is always borrowed from the caller, never stored here.
 
-use crate::exact_probabilistic::Q;
 use super::*;
 use ix_trace_rs::implements;
 use std::cmp::Ordering;

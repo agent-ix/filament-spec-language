@@ -397,7 +397,7 @@ fn check_original_shares<'model, S: Scenario<'model>>(
     if original_shares {
         assert!(observed_second_a, "the real second A dispatch was checked");
     }
-    let accepting = source.accepting_components(&item, cancel).unwrap();
+    let accepting = source.accepting_components(&item).unwrap();
     let predicate = source
         .product
         .labels

@@ -6,7 +6,7 @@
 //! that a rounded corner does not preserve as literal endpoint ties.
 
 use crate::exact_probabilistic::route::ProbabilityFunding;
-use fsl_eval::simulation::model::{GuardedStep, ModelKeyError, TimedSystem};
+use fsl_eval::simulation::model::{GuardedStep, TimedSystem};
 use fsl_replay_base::probability_certificate::document::vocabulary::{
     ProbabilityDocumentError, ProbabilityDocumentLimit,
 };

@@ -3,7 +3,6 @@
 
 use crate::exact_probabilistic::Q;
 use filament_checked::model::probabilistic::ProbScheduler;
-use filament_exact::Rational;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::ScheduledIdentity;
 use fsl_replay_base::probability_certificate::document::vocabulary::GeneralLongRunControl;

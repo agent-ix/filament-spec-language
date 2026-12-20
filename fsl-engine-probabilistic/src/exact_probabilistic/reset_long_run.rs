@@ -132,8 +132,7 @@ pub struct Source {
 
 struct Admission<'a, 'i> {
     limits: &'a ExactProbLimits,
-    cancel: &'a Cancel,
-    item: &'a super::item::ItemExec<'i>,
+    item: &'i super::item::ItemExec<'i>,
     retained: u64,
 }
 
@@ -205,11 +204,7 @@ fn key<N: ProbabilityOperations>(
     let read =
         system.state_key_bytes_with_budget(state, IdentityLimits::default(), &budget.item.ctx());
     read.map_err(|error| {
-        let mut admission = operations.admission(
-            budget.item,
-            &mut budget.retained,
-            budget.limits.document.storage_bytes,
-        );
+        let mut admission = operations.admission(budget.item);
         BuildError::Document(admission.refusal(error))
     })
 }
@@ -269,13 +264,13 @@ fn insert_point(points: &mut Vec<Q>, value: Q, item: &ItemExec<'_>) -> Result<()
 #[implements("FR-204-AC-42", "FR-204-AC-43", "FR-204-AC-44", "FR-204-AC-45")]
 #[implements("FR-480-AC-22")]
 #[implements("FR-204-AC-48")]
-pub fn source<N: ProbabilityOperations>(
+pub fn source<'i, N: ProbabilityOperations>(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     subject: &filament_checked::model::probabilistic::ModelSubjectRef,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    item: &super::item::ItemExec<'_>,
+    item: &'i super::item::ItemExec<'i>,
     operations: N,
 ) -> BuildResult<Source> {
     if timed.timed_model().is_none() {
@@ -283,7 +278,7 @@ pub fn source<N: ProbabilityOperations>(
         return Err(BuildError::OutsideStage);
     }
     if !matches!(
-        timed.source().source().clone(),
+        timed.source().source(),
         filament_checked::model::temporal::TimeSourceKind::Dense
     ) {
         // dense free delays are required.
@@ -301,7 +296,6 @@ pub fn source<N: ProbabilityOperations>(
     }
     let mut budget = Admission {
         limits,
-        cancel,
         item,
         retained: 0,
     };
@@ -357,11 +351,7 @@ pub fn source<N: ProbabilityOperations>(
         let actions = match read {
             Ok(actions) => actions.map_err(|error| ProductRefusal::UndecidedSuccessor(Box::new(error)))?,
             Err(error) => {
-                let mut admission = operations.admission(
-                    budget.item,
-                    &mut budget.retained,
-                    limits.document.storage_bytes,
-                );
+                let mut admission = operations.admission(budget.item);
                 return Err(BuildError::Document(admission.expansion_refusal(error)));
             }
         };

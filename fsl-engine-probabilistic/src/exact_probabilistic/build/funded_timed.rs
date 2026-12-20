@@ -4,9 +4,9 @@
 use super::*;
 
 #[implements("FR-125-AC-9", "FR-230-AC-78")]
-pub(super) fn build_configured<N: ProbabilityOperations>(
+pub(super) fn build_configured<'i, N: ProbabilityOperations>(
     request: ProductRequest<'_>,
-    item: &ItemExec<'_>,
+    item: &'i ItemExec<'i>,
     cancel: &Cancel,
     key_policy: Option<&KeyPolicy>,
     region: Option<bool>,
@@ -152,7 +152,6 @@ pub(super) fn build_configured<N: ProbabilityOperations>(
         bindings,
         max_states: limits.limits.max_states,
         max_transitions: limits.limits.max_transitions,
-        cancel,
         nodes: Product::default(),
         index: SourceMap::new(false),
         pending_keys: SourceSet::new(false),

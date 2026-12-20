@@ -5,7 +5,6 @@ use crate::exact_probabilistic::{Q, Rewards, Sid, Values};
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
-use filament_exact::Cancel;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
@@ -104,14 +103,13 @@ pub fn expanded_shape(source: &Source) -> Option<(usize, usize)> {
 /// independently derived places/control; it never reconstructs the graph.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-196-AC-25", "FR-204-AC-41", "FR-204-AC-44")]
-pub fn expand(
+pub fn expand<'i>(
     source: &Source,
     held: &[bool],
     binding: Option<ModelInstance>,
     make_key: &mut dyn FnMut(usize, Stage<'_>) -> BuildResult<ProbabilityProductKey>,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
-    item: &crate::exact_probabilistic::item::ItemExec<'_>,
+    item: &'i crate::exact_probabilistic::item::ItemExec<'i>,
 ) -> BuildResult<Expanded> {
     if held.len() != source.states.len() {
         // every actual position needs one held truth.
@@ -119,7 +117,6 @@ pub fn expand(
     }
     let mut budget = Admission {
         limits,
-        cancel,
         item,
         retained: 0,
     };

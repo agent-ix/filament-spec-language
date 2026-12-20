@@ -65,9 +65,9 @@ use crate::model_check::graph::{ProductStateId, RetainedGraph};
     "FR-196-AC-13"
 )]
 #[implements("FR-203-AC-29")]
-pub fn build_product<N: ProbabilityOperations>(
+pub fn build_product<'i, N: ProbabilityOperations>(
     request: ProductRequest<'_>,
-    item: &ItemExec<'_>,
+    item: &'i ItemExec<'i>,
     cancel: &Cancel,
     operations: N,
 ) -> Result<ProbBuild, ProductRefusal> {
@@ -76,9 +76,9 @@ pub fn build_product<N: ProbabilityOperations>(
 
 /// Build a timed product through the region construction for route comparisons.
 #[cfg(feature = "test-support")]
-pub fn build_product_with_region_route<N: ProbabilityOperations>(
+pub fn build_product_with_region_route<'i, N: ProbabilityOperations>(
     request: ProductRequest<'_>,
-    item: &ItemExec<'_>,
+    item: &'i ItemExec<'i>,
     cancel: &Cancel,
     operations: N,
 ) -> Result<ProbBuild, ProductRefusal> {
@@ -96,9 +96,9 @@ pub fn build_product_with_region_route<N: ProbabilityOperations>(
 /// The build spends the item's one state and edge visit count, so a later
 /// reading of the same item spends only what the build left (FR-203).
 #[implements("FR-203-AC-29")]
-pub fn build_retaining_monitor_in_scope<N: ProbabilityOperations>(
+pub fn build_retaining_monitor_in_scope<'i, N: ProbabilityOperations>(
     request: ProductRequest<'_>,
-    item: &ItemExec<'_>,
+    item: &'i ItemExec<'i>,
     cancel: &Cancel,
     operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), ProductRefusal> {
@@ -114,9 +114,9 @@ pub fn build_retaining_monitor_in_scope<N: ProbabilityOperations>(
 /// [`build_retaining_monitor_in_scope`] over a route the caller has already
 /// read (`region`), so that the time-lock search runs once per claim.
 #[implements("FR-203-AC-29")]
-pub fn build_retaining_monitor_routed<N: ProbabilityOperations>(
+pub fn build_retaining_monitor_routed<'i, N: ProbabilityOperations>(
     request: ProductRequest<'_>,
-    item: &ItemExec<'_>,
+    item: &'i ItemExec<'i>,
     region: bool,
     cancel: &Cancel,
     operations: N,
@@ -155,10 +155,10 @@ struct KeyPolicy {
 /// Retain the semantic monitor while every key is built under the item's
 /// bounds and builder storage.
 #[implements("FR-203-AC-29")]
-pub fn build_retaining_monitor_with_budget_in_scope<N: ProbabilityOperations>(
+pub fn build_retaining_monitor_with_budget_in_scope<'i, N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     identity: IdentityLimits,
-    item: &ItemExec<'_>,
+    item: &'i ItemExec<'i>,
     cancel: &Cancel,
     operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), BudgetedProductError> {
@@ -168,10 +168,10 @@ pub fn build_retaining_monitor_with_budget_in_scope<N: ProbabilityOperations>(
 
 /// Exercise the production budgeted builder without changing public requests.
 #[cfg(feature = "test-support")]
-pub fn build_product_with_key_budget<N: ProbabilityOperations>(
+pub fn build_product_with_key_budget<'i, N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     identity: IdentityLimits,
-    item: &ItemExec<'_>,
+    item: &'i ItemExec<'i>,
     cancel: &Cancel,
     operations: N,
 ) -> Result<ProbBuild, BudgetedProductError> {
@@ -661,7 +661,6 @@ struct Builder<'r, 'i, 'c, 'p> {
     bindings: Vec<(Option<ModelInstance>, Option<ObjectReference>)>,
     max_states: usize,
     max_transitions: usize,
-    cancel: &'r Cancel,
     nodes: Product,
     index: SourceMap<ProbKey, usize>,
     /// Distinct new keys already reserved by this expansion's planned edges.
@@ -2148,11 +2147,11 @@ impl Builder<'_, '_, '_, '_> {
 ///
 /// [`ProductRefusal`] when the subject does not admit or is not timed.
 #[cfg(feature = "test-support")]
-pub fn probe_deep_window_keys<N: ProbabilityOperations>(
+pub fn probe_deep_window_keys<'i, N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     depth: usize,
     sorted: bool,
-    item: &ItemExec<'_>,
+    item: &'i ItemExec<'i>,
     cancel: &Cancel,
     operations: N,
 ) -> Result<super::digital::WindowKeyProbe, ProductRefusal> {

@@ -35,19 +35,15 @@ use super::digital;
 
 /// The caller's native operations on each existing probability accounting view.
 ///
-/// A view borrows the item's execution context and cumulative storage. The
-/// caller never substitutes a new visit count or resets the storage prefix.
+/// A view borrows the item's execution context. Its storage is leased from the
+/// item's own storage budget, reserved before it grows and released when the
+/// view drops. The caller never substitutes a new visit count.
 pub trait ProbabilityOperations: Copy {
     /// A native view borrowing one original item scope.
     type Admission<'a>: FundedProbability<'a>;
 
     /// Borrow the original item for one or more native operations.
-    fn admission<'a>(
-        &self,
-        item: &'a super::item::ItemExec<'a>,
-        storage: &'a mut u64,
-        storage_bound: u64,
-    ) -> Self::Admission<'a>;
+    fn admission<'a>(&self, item: &'a super::item::ItemExec<'a>) -> Self::Admission<'a>;
 }
 
 /// A native funding operation was denied. The view retains the first cause;
@@ -92,7 +88,7 @@ pub fn key_refusal<'a>(
 
 /// Native identity operations funded by the caller's original item scope.
 ///
-/// Implementations retain the original item, cumulative storage and first
+/// Implementations retain the original item, storage leases and first
 /// refusal. The producer supplies geometry and physical sums; the caller
 /// supplies their native encoding and copying operations.
 pub trait ProbabilityFunding<'a> {
@@ -110,14 +106,14 @@ pub trait ProbabilityFunding<'a> {
     /// Poll cancellation and the deadline; no count is taken.
     fn poll(&mut self) -> Result<(), FundingDenied>;
 
-    /// Check storage against the cumulative prefix without reserving it.
+    /// Check storage against the item storage budget without reserving it.
     fn check_storage(&mut self, bytes: u64) -> Result<(), FundingDenied>;
 
-    /// Reserve storage against the cumulative prefix.
+    /// Reserve storage from the item storage budget, held until the view drops.
     fn reserve_storage(&mut self, bytes: u64) -> Result<(), FundingDenied>;
 
-    /// Reserve `bytes` of retained or working storage against the cumulative
-    /// prefix, as the exact operations' buffers grow.
+    /// Reserve `bytes` of retained or working storage from the item storage
+    /// budget, as the exact operations' buffers grow.
     fn reserve(&mut self, bytes: usize) -> Result<(), FundingDenied>;
 
     /// Admit the borrowed integer under the item's integer-bit limit before

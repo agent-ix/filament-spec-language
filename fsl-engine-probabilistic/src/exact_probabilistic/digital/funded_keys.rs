@@ -87,15 +87,25 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
         monitor: Option<MonitorState>,
         pending: Option<Pending>,
     ) -> Step<ProbKey> {
-        if self.symbolic_elapsed
-            && (self.timed.live_clocks(&state.model)
-                != u64::try_from(self.caps.len()).unwrap_or(u64::MAX)
-                || self
+        let stale_clocks = self.symbolic_elapsed && {
+            let ctx = self.item.ctx();
+            let live = self
+                .timed
+                .live_clocks(&state.model, &ctx)
+                .map_err(ProductRefusal::Expansion)?;
+            let mut stale = live != u64::try_from(self.caps.len()).unwrap_or(u64::MAX);
+            for place in self.timed.places() {
+                if stale {
+                    break;
+                }
+                stale = !self
                     .timed
-                    .places()
-                    .iter()
-                    .any(|place| !self.timed.live(place, &state.model)))
-        {
+                    .live(place, &state.model, &ctx)
+                    .map_err(ProductRefusal::Expansion)?;
+            }
+            stale
+        };
+        if stale_clocks {
             return Err(ProductRefusal::TimedFormShape {
                 span: self.claim.facts().span(),
                 claim: self.claim.claim().occurrence().cloned(),
@@ -188,6 +198,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
             .state_key(
                 &state.model,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &self.item.ctx(),
             )
             .map_err(|_| fault("certificate-discrete-state-key-encodes"))?;
         let discrete: JsonValue = serde_json::from_slice(&discrete)
@@ -210,8 +221,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
         };
         let unit = json!([
             "declared",
-            fsl_foundation::node_wire::node_key_to_json(self.timed.source().unit_node())
-                .map_err(|_| fault("certificate-time-unit-encodes"))?
+            node_json(self.item, self.timed.source().unit_node())?
         ]);
         let clocks = self
             .timed
@@ -232,10 +242,11 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
                     "model",
                     "object_type",
                     owner.node(),
+                    self.item.bounds(),
+                    self.item.storage(),
                 )
-                .map_err(|_| fault("certificate-clock-type-encodes"))?;
-                let declaring = fsl_foundation::node_wire::node_key_to_json(&declaring)
-                    .map_err(|_| fault("certificate-clock-type-encodes"))?;
+                .map_err(|stop| ProductRefusal::from(self.item.fail(stop)))?;
+                let declaring = node_json(self.item, &declaring)?;
                 let receiver =
                     fsl_eval::simulation::model::reference_canonical_text(place.object())
                         .map_err(|_| fault("certificate-clock-receiver-encodes"))?;
@@ -269,6 +280,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
                     .positions()
                     .then(|| window.remaining(state.deadline.unwrap_or(0)));
                 let (monitor, accumulator) = window_members(
+                    self.item,
                     control,
                     &window.measure,
                     self.window_reward.as_ref(),
@@ -371,23 +383,16 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
             )
             {
                 self.poll()?;
-                let scale = Rational::from_integer(Integer::from(self.base_scale));
-                let true_sum = super::super::window::duration_arithmetic(
-                    filament_exact::RationalArithmetic::Divide(weighted, &scale),
-                    self.item,
-                )?;
-                let total_sum = super::super::window::duration_arithmetic(
-                    filament_exact::RationalArithmetic::Divide(total, &scale),
-                    self.item,
-                )?;
-                let working_bytes = self
-                    .working_bytes
-                    .as_ref()
-                    .ok_or_else(|| fault("legacy-working-storage-exists"))?;
-                let mut used = working_bytes.get();
-                let mut admission =
-                    self.operations
-                        .admission(self.item, &mut used, self.max_working_bytes);
+                let scale = self.item.from_integer(&Integer::from(self.base_scale))?;
+                let true_sum = self
+                    .item
+                    .div(weighted, &scale)?
+                    .ok_or_else(|| fault("certificate-scale-is-positive"))?;
+                let total_sum = self
+                    .item
+                    .div(total, &scale)?
+                    .ok_or_else(|| fault("certificate-scale-is-positive"))?;
+                let mut admission = self.operations.admission(self.item);
                 let result = admission.digital_key_with_delay(
                     input,
                     self.timed.source().unit_node(),
@@ -397,8 +402,6 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
                 )
                 .and_then(|key| self.certificate_metadata_with_budget(key, state, binding_index, pending, &mut admission))
                 .map_err(|error| ProductRefusal::Document(Box::new(admission.refusal(error))));
-                drop(admission);
-                working_bytes.set(used);
                 return result.map_err(Halt::from);
             }
             super::super::product_key::digital(input)
@@ -444,6 +447,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
         }
         self.with_key_budget(|budget| {
             self.certificate_metadata_with_budget(key, state, binding, pending, budget)
+                .map_err(KeyFailure::from)
         })
     }
 
@@ -458,19 +462,10 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
             return apply(&mut *admission)
                 .map_err(|failure| admission_error(key_refusal(&mut *admission, failure)));
         }
-        let working_bytes = self
-            .working_bytes
-            .as_ref()
-            .ok_or_else(|| fault("legacy-working-storage-exists"))?;
-        let mut used = working_bytes.get();
-        let mut admission = self
-            .operations
-            .admission(self.item, &mut used, self.max_working_bytes);
+        let mut admission = self.operations.admission(self.item);
         let result = apply(&mut admission).map_err(|failure| {
             ProductRefusal::Document(Box::new(key_refusal(&mut admission, failure)))
         });
-        drop(admission);
-        working_bytes.set(used);
         result.map_err(Halt::from)
     }
 
