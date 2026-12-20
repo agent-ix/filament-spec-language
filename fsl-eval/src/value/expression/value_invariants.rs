@@ -729,7 +729,8 @@ fn evaluate_values<I: ValueInvariant>(
 #[cfg(test)]
 mod funded_order_tests {
     use super::*;
-    use crate::context::{StorageLimits, StorageSettings};
+    use crate::context::StorageSettings;
+    use filament_eval::StorageLimits;
     use crate::test_support::value_limits;
     use filament_exact::{Bounds, Cancel, Integer, NodeKey, PathSegment};
     use filament_semantic_value::value_path::{ObservationIdentity, ValuePathSubject};

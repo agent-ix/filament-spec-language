@@ -1402,7 +1402,7 @@ mod tests {
     use super::*;
     use crate::context::StorageSettings;
     use filament_eval::StorageLimits;
-    use filament_exact::{Bounds, Cancel, CancelCause, PhysicalStop, ValueLimits};
+    use filament_exact::{Bounds, Cancel, CancelCause, Integer, PhysicalStop, ValueLimits};
     use ix_trace_rs::trace;
 
     fn bound(place: usize, op: ClockOp, value: u64) -> PlaceConstraint {
@@ -1801,9 +1801,17 @@ mod tests {
 
 #[cfg(test)]
 mod fields_read_tests {
-    use super::{fields_read, CheckedClockWritten};
+    use super::{fields_read_in, CallerFunding, CheckedClockWritten};
     use filament_exact::CollectionKind;
     use ix_trace_rs::trace;
+
+    /// The receiver's collection fields `written` carries elements from,
+    /// read under the test route's context.
+    fn fields_read<'w>(written: &'w CheckedClockWritten, read: &mut Vec<&'w str>) {
+        crate::simulation::test_route::with_ctx(|ctx| {
+            fields_read_in(written, read, &mut CallerFunding::new(ctx)).expect("funded read");
+        });
+    }
 
     /// The recursive body [`fields_read`] replaced.
     fn recursive<'w>(written: &'w CheckedClockWritten, read: &mut Vec<&'w str>) {

@@ -810,7 +810,7 @@ pub(super) fn evaluate_activation_at<L: TemporalLetters>(
 mod through_tests {
     use super::*;
     use crate::temporal::testing::{bounds, value_limits, with_context};
-    use filament_exact::{Bounds, Cancel, CancelCause};
+    use filament_exact::{Bounds, Cancel, CancelCause, Integer};
     use ix_trace_rs::trace;
 
     fn rational(numerator: u64, denominator: u64) -> Rational {

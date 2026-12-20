@@ -256,7 +256,8 @@ impl super::s6a::ReferenceEvaluation for ValueFunctionFamily {
 mod family_contract_tests {
     use super::super::s6a::ReferenceEvaluation;
     use super::*;
-    use crate::context::{StorageLimits, StorageSettings};
+    use crate::context::StorageSettings;
+    use filament_eval::StorageLimits;
     use crate::test_support::{context, value_limits};
     use filament_eval::EvalOutcome;
     use filament_exact::{Bounds, Cancel, Outcome, SemanticStop, Stop};

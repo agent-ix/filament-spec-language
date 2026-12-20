@@ -7907,7 +7907,7 @@ mod world;
 
 /// The machine over checked bodies, the one source every test drives.
 #[cfg(test)]
-type CheckedMachine<'a, 'm> = Machine<'a, 'm, CheckedNode<'a>>;
+type CheckedMachine<'a, 'm, 'b> = Machine<'a, 'm, 'b, CheckedNode<'a>>;
 
 #[cfg(test)]
 mod union_case;

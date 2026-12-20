@@ -478,6 +478,7 @@ fn copied_values(values: &[Value], ctx: &EvalContext<'_>) -> Result<Vec<Value>, 
 
 #[cfg(test)]
 mod tests {
+    use filament_exact::Integer;
     use ix_trace_rs::trace;
 
     use super::*;

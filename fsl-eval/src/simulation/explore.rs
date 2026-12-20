@@ -905,7 +905,11 @@ mod packed_queue_tests {
     use std::convert::Infallible;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::{explore, ExplorationLimits, Outcome, PackedPayload, Stats, TransitionSystem};
+    use super::{
+        explore, ExplorationLimits, InitialStream, Outcome, PackedPayload, Plain, Stats,
+        TransitionSystem,
+    };
+    use crate::context::EvalContext;
     use crate::simulation::{Expansion, ExpansionStop};
     use filament_semantic_value::identity_limits::IdentityLimits;
     use ix_trace_rs::trace;

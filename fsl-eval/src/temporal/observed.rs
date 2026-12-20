@@ -1890,6 +1890,7 @@ pub fn descend_positions(
 
 #[cfg(test)]
 mod tests {
+    use filament_eval::FamilyResult;
     use filament_exact::{CheckedInvariantCause, Refusal, SemanticStop, Stop};
     use ix_trace_rs::trace;
 

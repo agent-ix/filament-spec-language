@@ -358,13 +358,11 @@ mod tests {
     #[trace("FR-107-AC-23", "FR-109-AC-17")]
     #[test]
     fn observation_identity_and_source_copies_allocate_only_after_byte_admission() {
-        let node = NodeKey::new(
-            "fixture",
-            vec![filament_exact::PathSegment::Text("site".into())],
-            0,
-        )
-        .unwrap();
-        let origin = Origin::new(Role::new("expression"), 7);
+        let node = crate::test_ids::node_key("site");
+        let (bounds, storage) = crate::test_support::context();
+        let role = filament_exact::Role::construct("expression".to_owned(), &bounds, &storage)
+            .expect("a fixture role is admitted");
+        let origin = Origin::construct(role, 7, &bounds, &storage).expect("a fixture origin");
         let source = RawSourceRef::new("authority", "source.native").unwrap();
         let region = SourceRegionRef::new(&source, 3, 19).unwrap();
         let role_bytes = origin.role().as_str().len() as u64;

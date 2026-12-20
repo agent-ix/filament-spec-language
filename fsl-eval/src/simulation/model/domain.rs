@@ -4063,7 +4063,7 @@ mod tests {
     use super::super::encode::{value_enc, Enc, Typing};
     use super::roomy::{
         self, clock_reference_as_object, composite, composite_values, copy, copy_reference,
-        effective, enumerable_in, environment, finite, interval, member, object_reference, of,
+        effective, enumerable_in, environment, finite, interval, map_size, member, object_reference, of,
         of_bounded, of_with_clocks, sum, unenumerable_paths, Enumerated,
     };
     use super::*;
@@ -5031,7 +5031,7 @@ mod oracle_tests;
 #[cfg(test)]
 mod deep_tests {
     use super::roomy::{
-        clock_reference_paths, composite_values, copy, enumerable_in, environment, finite,
+        clock_reference_paths, composite, composite_values, copy, enumerable_in, environment, finite,
         map_size, map_size_with_clocks, member as union_member, of, unenumerable_paths, Enumerated,
     };
     use super::*;

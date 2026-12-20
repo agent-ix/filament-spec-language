@@ -8300,7 +8300,7 @@ mod staged_tests {
         match stages.split_first() {
             None => Box::new(std::iter::once(state)),
             Some((stage, rest)) => {
-                Box::new(ranged(state, stage).flat_map(move |next| through(next, rest)))
+                Box::new(initial_domain::ranged::ordinary(state, stage).flat_map(move |next| through(next, rest)))
             }
         }
     }

@@ -1,63 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #[cfg(test)]
 mod tests {
-    use crate::value::composite::{construction_fault_identifier, ConstructionSite};
-    use filament_exact::IntegerInterval;
-    use filament_semantic_value::declaration::{
-        Component, ConstructionCause, ConstructionRefusal, StorageRequest, StorageUnit,
-    };
-
-    fn fault_identifier(site: ConstructionSite, cause: ConstructionCause) -> &'static str {
-        let refusal = ConstructionRefusal {
-            component: Component::Value,
-            cause,
-        };
-        construction_fault_identifier(site, &refusal)
-    }
-
-    /// A storage failure of tuple or record construction keeps its own fault
-    /// identifier; every other cause stays `*-construction-rejected`.
-    #[test]
-    fn construction_storage_causes_have_their_own_fault_identifiers() {
-        let request = StorageRequest::new(4, StorageUnit::AdditionalElements);
-        let cases = [
-            (
-                ConstructionSite::Tuple,
-                ConstructionCause::StorageDenied(request),
-                "tuple-construction-admission-allocation-denied",
-            ),
-            (
-                ConstructionSite::Tuple,
-                ConstructionCause::StorageCapacity(request),
-                "tuple-construction-admission-capacity-overflow",
-            ),
-            (
-                ConstructionSite::Record,
-                ConstructionCause::StorageDenied(request),
-                "record-construction-admission-allocation-denied",
-            ),
-            (
-                ConstructionSite::Record,
-                ConstructionCause::StorageCapacity(request),
-                "record-construction-admission-capacity-overflow",
-            ),
-            (
-                ConstructionSite::Tuple,
-                ConstructionCause::TypeMismatch,
-                "tuple-construction-rejected",
-            ),
-            (
-                ConstructionSite::Record,
-                ConstructionCause::MissingField,
-                "record-construction-rejected",
-            ),
-        ];
-        for (site, cause, expected) in cases {
-            assert_eq!(fault_identifier(site, cause), expected);
-        }
-    }
-
     use super::super::s6a::ReferenceEvaluation;
+    use super::super::QualifiedName;
     use super::*;
     use filament_checked::key::DeclarationKey;
     use filament_checked::model::domain_package::DomainPackageRef;

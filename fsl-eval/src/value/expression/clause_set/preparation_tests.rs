@@ -15,7 +15,7 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::declaration::TypeEnvironment;
 use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{PackageDeclarations, SCALAR_LIMITS_UNLIMITED};
+use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{
     admit_observations, AdmittedObservations, AnchorKind, ClauseFacts, ClauseSelection,
@@ -269,7 +269,7 @@ fn clause_result_capacity_precedes_body_and_ready_slots_follow_actual_native_res
             .map(|(name, observed)| (name, observed))
             .collect();
         for stopped in [false, true] {
-            let owner = DiagnosticBudget::new(1_000_000, SCALAR_LIMITS_UNLIMITED, &Cancel::new());
+            let owner = DiagnosticBudget::new(1_000_000, crate::test_support::value_limits(), &Cancel::new());
             let cancel = Cancel::new();
             if stopped {
                 cancel.cancel(CancelCause::Requested);
@@ -326,7 +326,7 @@ fn clause_result_capacity_precedes_body_and_ready_slots_follow_actual_native_res
 #[test]
 fn clause_result_zero_grant_never_debits_an_unproduced_future_slot() {
     fixture(|package, clauses| {
-        let owner = DiagnosticBudget::new(0, SCALAR_LIMITS_UNLIMITED, &Cancel::new());
+        let owner = DiagnosticBudget::new(0, crate::test_support::value_limits(), &Cancel::new());
         let bounds = test_bounds();
         let host = Host::new(package, true, Some(&owner), &bounds);
         let group = [(&clauses[0].0, &clauses[0].1)];

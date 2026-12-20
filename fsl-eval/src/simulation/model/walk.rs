@@ -2447,6 +2447,7 @@ pub(super) fn copied_population_choice(
 #[cfg(test)]
 mod selected_cache_tests {
     use super::walk_of;
+    use crate::context::EvalContext;
     use crate::simulation::sampled::world::{initial, Model, Operation, World};
     use ix_trace_rs::trace;
     use serde_json::json;
