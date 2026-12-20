@@ -69,6 +69,37 @@ impl BoundEntries {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+impl BoundEntries {
+    /// A checked fixture copy of these sorted proof bounds.
+    ///
+    /// ```no_run
+    /// use fsl_replay_base::test_support::prelude::*;
+    /// # let entries: fsl_replay_engine::execute::BoundEntries = todo!();
+    /// let _copy = entries.fixture_copy();
+    /// ```
+    #[track_caller]
+    pub fn fixture_copy(&self) -> Self {
+        use fsl_replay_base::test_support::FixtureContext;
+
+        let context = FixtureContext::new();
+        let mut copied = Vec::new();
+        copied
+            .try_reserve_exact(self.0.len())
+            .unwrap_or_else(|error| panic!("fixture bound entries reserve succeeds: {error}"));
+        for entry in &self.0 {
+            copied.push(
+                entry
+                    .checked_copy(context.bounds(), context.storage())
+                    .unwrap_or_else(|stop| {
+                        panic!("fixture proof bound copies within limits: {stop:?}")
+                    }),
+            );
+        }
+        Self(copied)
+    }
+}
+
 /// What an operand ranges over (ADR-013 O-09's `domain`).
 #[derive(Debug, Eq, PartialEq)]
 pub enum Domain {

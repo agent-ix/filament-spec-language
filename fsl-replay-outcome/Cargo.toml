@@ -9,7 +9,7 @@ description = "Replay operation outcome documents (ADR-039 rank 5)."
 
 [features]
 default = []
-test-support = ["fsl-replay-base/test-support", "fsl-replay-spine/test-support"]
+test-support = ["fsl-replay-base/test-support", "fsl-replay-spine/test-support", "fsl-replay-engine/test-support"]
 filament-extraction = ["fsl-replay-clause/filament-extraction", "fsl-replay-spine/filament-extraction"]
 
 [dependencies]
@@ -44,6 +44,7 @@ filament-specification = { workspace = true }
 jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
 fsl-replay-base = { workspace = true, features = ["test-support"] }
 fsl-replay-spine = { workspace = true, features = ["test-support"] }
+fsl-replay-engine = { workspace = true, features = ["test-support"] }
 
 [lints.rust]
 unsafe_code = "forbid"
