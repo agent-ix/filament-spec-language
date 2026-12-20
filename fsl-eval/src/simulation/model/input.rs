@@ -44,7 +44,10 @@ use filament_checked::model::temporal::{CheckedTemporalClause, FormulaNodeId};
 use filament_contract_model::CheckedNodeId;
 use filament_eval::{CallFailure, Evaluation};
 use crate::context::EvalContext;
-use filament_exact::{EffectiveId, NodeKey, ObjectReference, Value, ValueType};
+use filament_exact::{
+    Bounds, EffectiveId, NodeKey, ObjectReference, Stop, StorageBudget, Value, ValueType,
+};
+use fsl_semantics::model::observation::AdmissionFailure;
 use filament_semantic_value::catalog::InternalFault;
 
 /// Preserve a real poisoned owner as an invariant; never recover its contents.
@@ -626,14 +629,22 @@ impl<'a> ModelCheckInput<'a> {
     /// The original operation anchor and whether its frame has an implementation binding.
     ///
     /// # Errors
-    /// A selected operation whose admitted owner facts cannot be read.
+    /// A selected operation whose admitted owner facts cannot be read, or the
+    /// kernel stop of reading them under `bounds` and `storage`.
     #[implements("FR-940-AC-28")]
     pub fn contract_operation(
         &self,
         declaring: &EffectiveId,
         name: &str,
-    ) -> Result<Option<(NodeKey, bool)>, InternalFault> {
-        let fault = || InternalFault::new("contract-check", "operation-owner-is-admitted");
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<(NodeKey, bool)>, AdmissionFailure> {
+        let fault = || {
+            AdmissionFailure::Fault(InternalFault::new(
+                "contract-check",
+                "operation-owner-is-admitted",
+            ))
+        };
         if let Some(package) = self.source_package() {
             let Some((package, frame)) = std::iter::once(package)
                 .chain(package.dependencies().values().map(std::sync::Arc::as_ref))
@@ -649,8 +660,11 @@ impl<'a> ModelCheckInput<'a> {
                     .object_type_key(declaring)
                     .cloned()
                     .ok_or_else(fault)?,
-                operation: filament_exact::Identifier::new(name)
-                    .map_err(|filament_exact::InvalidIdentifier| fault())?,
+                operation: filament_exact::Identifier::construct(name.to_owned(), bounds, storage)
+                    .map_err(|stop| match stop {
+                        Stop::Semantic(filament_exact::SemanticStop::InvalidIdentifier) => fault(),
+                        stop => AdmissionFailure::Stopped(stop),
+                    })?,
             };
             return Ok(Some((
                 frame.anchor().clone(),
@@ -662,18 +676,23 @@ impl<'a> ModelCheckInput<'a> {
         let bindings = fsl_package_read::analysis_view::AnalysisView::abstraction_bindings(package)
             .map_err(|fsl_package_read::AbstractionBindingRefusal::MalformedNode(_)| fault())?;
         for node in &package.package().resolved_graph().nodes {
-            let Some((context, operation_name)) = package.operation_anchor(&node.node_id) else {
+            let Some((context, operation_name)) =
+                package.operation_anchor(&node.node_id, bounds, storage)?
+            else {
                 continue;
             };
             if operation_name != name {
                 continue;
             }
             let operation = package
-                .protocol_operation(&node.node_id)
+                .protocol_operation(&node.node_id, bounds, storage)
                 .map_err(|failure| match failure {
                     fsl_package_read::BareSelectionFailure::Slot(
                         fsl_package_read::SlotSelectionFailure::Fault(original),
-                    ) => original,
+                    ) => AdmissionFailure::Fault(original),
+                    fsl_package_read::BareSelectionFailure::Slot(
+                        fsl_package_read::SlotSelectionFailure::Stopped(stop),
+                    ) => AdmissionFailure::Stopped(stop),
                     fsl_package_read::BareSelectionFailure::Identity(_)
                     | fsl_package_read::BareSelectionFailure::Equality(_)
                     | fsl_package_read::BareSelectionFailure::NativeJoin(_)
@@ -683,7 +702,7 @@ impl<'a> ModelCheckInput<'a> {
                     | fsl_package_read::BareSelectionFailure::FunctionResultType { .. } => fault(),
                 })?;
             if &operation.declaring == declaring {
-                let anchor = package.node_key(&node.node_id).ok_or_else(fault)?;
+                let anchor = package.node_key(&node.node_id, bounds, storage)?.ok_or_else(fault)?;
                 return Ok(Some((anchor, bindings.binds_frame(context, name))));
             }
         }
@@ -904,7 +923,10 @@ impl PendingClauseForm {
             Self::Read(fsl_package_read::BareClauseRefusal::Pending { fact, node }) => {
                 Some((fact, node))
             }
-            Self::Read(fsl_package_read::BareClauseRefusal::Selection(_))
+            Self::Read(
+                fsl_package_read::BareClauseRefusal::Selection(_)
+                | fsl_package_read::BareClauseRefusal::Stopped(_),
+            )
             | Self::Build(_)
             | Self::Use(_)
             | Self::BudgetUnavailable => None,
