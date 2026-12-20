@@ -340,7 +340,7 @@ fn tc_1252_the_input_arm_packet_round_trips_and_replays() {
             .obligation_identity
             .clone();
         let envelope_source = fsl_replay_base::witness::EnvelopeSource::Input(vec![input(
-            located.parameters[0].1.clone(),
+            located.site.parameters[0].1.clone(),
             value,
         )]);
         let packet = WitnessPacket {
