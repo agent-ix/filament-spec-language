@@ -44,7 +44,7 @@ pub enum NativeProtocolPrefixRefusal {
     ForeignCancellation,
     /// The original route stopped the prefix: a value limit, its storage
     /// bound, a cancellation (with its exact cause) or a physical failure.
-    #[error("native prefix stopped: {stop:?}")]
+    #[error("native prefix stopped")]
     Stopped {
         /// The kernel stop, as it arose.
         stop: filament_exact::Stop,

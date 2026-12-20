@@ -725,3 +725,117 @@ impl HybridTrace {
         self.jumps.len() + 1
     }
 }
+
+impl ExactInterval {
+    /// A copy under the caller's bounds and storage.
+    ///
+    /// # Errors
+    /// The kernel stop copying an end raised.
+    pub fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self {
+            lower: self.lower.checked_copy(bounds, storage)?,
+            upper: self.upper.checked_copy(bounds, storage)?,
+        })
+    }
+}
+
+fn copy_enclosure(
+    enclosure: &[ExactInterval],
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Vec<ExactInterval>, filament_exact::Stop> {
+    let mut copied = Vec::new();
+    copied
+        .try_reserve_exact(enclosure.len())
+        .map_err(|_| filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: enclosure.len().saturating_mul(size_of::<ExactInterval>()),
+        }))?;
+    for interval in enclosure {
+        copied.push(interval.checked_copy(bounds, storage)?);
+    }
+    Ok(copied)
+}
+
+impl TraceBefore {
+    /// A copy under the caller's bounds and storage.
+    ///
+    /// # Errors
+    /// The kernel stop copying a bound raised.
+    pub fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self {
+            time: self.time.checked_copy(bounds, storage)?,
+            enclosure: copy_enclosure(&self.enclosure, bounds, storage)?,
+        })
+    }
+}
+
+impl TraceState {
+    /// A copy under the caller's bounds and storage.
+    ///
+    /// # Errors
+    /// The kernel stop copying a bound raised.
+    pub fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self {
+            mode: self.mode,
+            time: self.time.checked_copy(bounds, storage)?,
+            enclosure: copy_enclosure(&self.enclosure, bounds, storage)?,
+        })
+    }
+}
+
+impl HybridTrace {
+    /// A copy under the caller's bounds and storage.
+    ///
+    /// # Errors
+    /// The kernel stop copying a bound raised.
+    pub fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        let mut jumps = Vec::new();
+        jumps.try_reserve_exact(self.jumps.len()).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: self.jumps.len().saturating_mul(size_of::<TraceJump>()),
+            })
+        })?;
+        for jump in &self.jumps {
+            jumps.push(TraceJump {
+                transition: jump.transition,
+                before: jump
+                    .before
+                    .as_ref()
+                    .map(|before| before.checked_copy(bounds, storage))
+                    .transpose()?,
+                state: jump.state.checked_copy(bounds, storage)?,
+            });
+        }
+        Ok(Self {
+            start: self.start.checked_copy(bounds, storage)?,
+            jumps,
+            delta: self
+                .delta
+                .as_ref()
+                .map(|delta| delta.checked_copy(bounds, storage))
+                .transpose()?,
+            loop_to: self.loop_to,
+            end: self
+                .end
+                .as_ref()
+                .map(|end| end.checked_copy(bounds, storage))
+                .transpose()?,
+        })
+    }
+}

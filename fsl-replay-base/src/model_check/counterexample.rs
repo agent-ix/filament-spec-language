@@ -804,3 +804,179 @@ mod tests {
         assert!(compared >= 32);
     }
 }
+
+/// A bounded copy of a counterexample: every exact value is copied under the
+/// caller's value limits and storage, and every list is reserved before it
+/// grows. The copy is the payload the caller edits (a recomputed kind or a
+/// bound instance) while the original stays as written.
+pub mod copy {
+    use super::{
+        ClosureStutter, CounterexampleKind, Lasso, ModelStep, TemporalCounterexample, TimedPoint,
+        UndefinedEvaluation, UndefinedSite,
+    };
+    use filament_exact::{Bounds, Needed, PhysicalStop, Rational, Stop, StorageBudget};
+    use fsl_eval::simulation::SubjectTransition;
+
+    fn reserved<T>(len: usize) -> Result<Vec<T>, Stop> {
+        let mut list = Vec::new();
+        list.try_reserve_exact(len).map_err(|_| {
+            Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::from_size(
+                    (len as u128).saturating_mul(std::mem::size_of::<T>() as u128),
+                ),
+            })
+        })?;
+        Ok(list)
+    }
+
+    fn rational(
+        value: Option<&Rational>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Rational>, Stop> {
+        value
+            .map(|value| value.checked_copy(bounds, storage))
+            .transpose()
+    }
+
+    fn list<T, U>(
+        items: &[T],
+        bounds: &Bounds,
+        mut copy: impl FnMut(&T) -> Result<U, Stop>,
+    ) -> Result<Vec<U>, Stop> {
+        let mut copied = reserved(items.len())?;
+        for item in items {
+            bounds.poll()?;
+            copied.push(copy(item)?);
+        }
+        Ok(copied)
+    }
+
+    impl UndefinedEvaluation {
+        /// A bounded copy of the evaluation and its site.
+        ///
+        /// # Errors
+        ///
+        /// The kernel stop of a value copy or a reservation.
+        pub fn copy_within(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+            let time = match self.site.time.as_deref() {
+                Some(point) => Some(Box::new(TimedPoint {
+                    stamp: point.stamp.checked_copy(bounds, storage)?,
+                    clocks: list(&point.clocks, bounds, |clock| {
+                        clock.checked_copy(bounds, storage)
+                    })?,
+                })),
+                None => None,
+            };
+            Ok(Self {
+                site: UndefinedSite {
+                    position: self.site.position,
+                    state_key: self.site.state_key.clone(),
+                    locus: self.site.locus.clone(),
+                    transition: self.site.transition.clone(),
+                    time,
+                },
+                cause: self.cause.clone(),
+            })
+        }
+    }
+
+    impl CounterexampleKind {
+        /// A bounded copy of the kind.
+        ///
+        /// # Errors
+        ///
+        /// The kernel stop of a value copy or a reservation.
+        pub fn copy_within(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+            Ok(match self {
+                Self::Formula => Self::Formula,
+                Self::Deadlock => Self::Deadlock,
+                Self::Race(race) => Self::Race(race.clone()),
+                Self::UndefinedEvaluation(undefined) => {
+                    Self::UndefinedEvaluation(undefined.copy_within(bounds, storage)?)
+                }
+                Self::TimeLock => Self::TimeLock,
+                Self::LoopProof(proof) => Self::LoopProof(*proof),
+            })
+        }
+    }
+
+    impl Lasso {
+        /// A bounded copy of the lasso.
+        ///
+        /// # Errors
+        ///
+        /// The kernel stop of the stutter delay's copy.
+        pub fn copy_within(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+            Ok(Self {
+                entry: self.entry,
+                terminal_stutter: self.terminal_stutter,
+                terminal_stutter_delay: rational(
+                    self.terminal_stutter_delay.as_ref(),
+                    bounds,
+                    storage,
+                )?,
+            })
+        }
+    }
+
+    impl<T: Clone> ModelStep<T> {
+        /// A bounded copy of the step.
+        ///
+        /// # Errors
+        ///
+        /// The kernel stop of the delay's copy.
+        pub fn copy_within(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+            Ok(Self {
+                transition: self.transition.clone(),
+                post_state: self.post_state.clone(),
+                delay: rational(self.delay.as_ref(), bounds, storage)?,
+            })
+        }
+    }
+
+    impl ClosureStutter {
+        /// A bounded copy of the closure stutter.
+        ///
+        /// # Errors
+        ///
+        /// The kernel stop of the delay's copy.
+        pub fn copy_within(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+            Ok(Self {
+                site: self.site,
+                post_state: self.post_state.clone(),
+                delay: rational(self.delay.as_ref(), bounds, storage)?,
+            })
+        }
+    }
+
+    impl<T: SubjectTransition> TemporalCounterexample<T> {
+        /// A bounded copy of the counterexample.
+        ///
+        /// # Errors
+        ///
+        /// The kernel stop of a value copy or a reservation.
+        pub fn copy_within(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+            Ok(Self {
+                initial_state: self.initial_state,
+                prefix: list(&self.prefix, bounds, |step| {
+                    step.copy_within(bounds, storage)
+                })?,
+                over_binding: self.over_binding.clone(),
+                fairness: list(&self.fairness, bounds, |member| Ok(member.clone()))?,
+                kind: self.kind.copy_within(bounds, storage)?,
+                lasso: self
+                    .lasso
+                    .as_ref()
+                    .map(|lasso| lasso.copy_within(bounds, storage))
+                    .transpose()?,
+                blocked: list(&self.blocked, bounds, |thread| Ok(thread.clone()))?,
+                refinement: self.refinement.clone(),
+                final_delay: rational(self.final_delay.as_ref(), bounds, storage)?,
+                closure_stutters: list(&self.closure_stutters, bounds, |step| {
+                    step.copy_within(bounds, storage)
+                })?,
+            })
+        }
+    }
+}

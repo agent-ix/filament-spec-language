@@ -1341,17 +1341,17 @@ impl AdmittedModel {
                 .iter()
                 .filter(|entry| entry.is_type())
                 .map(|entry| {
-                    (
+                    Ok((
                         entry.original().clone(),
                         entry
-                            .derivation()
+                            .derivation(exact.bounds(), exact.storage())?
                             .iter()
                             .filter(|fact| fact.rule == crate::model::key::RULE_INHERIT)
                             .filter_map(|fact| fact.inputs.iter().last().cloned())
                             .collect(),
-                    )
+                    ))
                 })
-                .collect(),
+                .collect::<Result<_, Stop>>()?,
             alias: None,
             source_unit: None,
             source_package: None,

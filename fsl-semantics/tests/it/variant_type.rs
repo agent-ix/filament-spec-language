@@ -23,16 +23,15 @@ use fsl_semantics::model::admitted::{AdmittedModelPackage, DeclarationKind};
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, EnumRecord, ValueTypeRef, VariantRecord,
 };
-use fsl_semantics::model::intake::{admit, meaning, read_domain_package};
+use fsl_semantics::model::intake::{admit, meaning};
 use fsl_semantics::model::key::{EffectiveDeclarationPreimage, RULE_QUALIFY};
 use fsl_semantics::model::normalize::{
-    normalize_with_meter, EffectiveView, ModelRefusal, ModelRefusalCause, NormalizeOutcome,
+    EffectiveView, ModelRefusal, ModelRefusalCause, NormalizeOutcome,
 };
 use fsl_semantics::model::refusal::MemberPath;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use fsl_semantics::model::intake::admit_unit;
 
 use crate::model_operations::{
     admit_and_assemble_with_body, config_unit_with_body, config_version_document, empty_frame,
@@ -952,7 +951,9 @@ fn entry_of(
         .next()
         .unwrap_or_else(|| panic!("no effective declaration for {original:?}"));
     assert!(found.next().is_none(), "one effective entry per original");
-    entry.to_entry()
+    entry
+        .to_entry(&crate::kernel::bounds(), &crate::kernel::storage())
+        .expect("the roomy test limits stop nothing")
 }
 
 /// The single phase-2 qualify fact `[original]` and nothing else.
@@ -1037,7 +1038,11 @@ fn cases_differing_in_letter_case_have_distinct_effective_identities() {
     let ids: std::collections::BTreeSet<EffectiveId> = view
         .declarations()
         .iter()
-        .map(|entry| entry.effective_id().clone())
+        .map(|entry| {
+            entry
+                .effective_id(&crate::kernel::bounds(), &crate::kernel::storage())
+                .expect("the roomy test limits stop nothing")
+        })
         .collect();
     assert_eq!(ids.len(), view.declarations().len());
 }

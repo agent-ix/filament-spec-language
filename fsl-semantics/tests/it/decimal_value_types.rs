@@ -7,14 +7,14 @@
 use std::collections::BTreeMap;
 
 use filament_checked::node::NodeKind;
-use filament_exact::{DecimalType, Integer, RoundingMode, ValueType};
+use filament_exact::{DecimalType, RoundingMode, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_forms::build_unit;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, ModelPackageInput, UnitIntakeCause};
+use fsl_semantics::model::intake::{ModelPackageInput, UnitIntakeCause};
 use fsl_semantics::model::observation::{
     admit_current_snapshot, AdmissionFailure, DocumentRef, ObservationLimits,
 };
@@ -112,7 +112,7 @@ impl Checked {
             .expect("Meter has attributes")
             .iter()
             .find(|attribute| attribute.field().name() == field)
-            .map(|attribute| attribute.field().value_type().clone())
+            .map(|attribute| crate::kernel::type_copy(attribute.field().value_type()))
             .unwrap_or_else(|| panic!("{field} is declared"))
     }
 
@@ -124,28 +124,30 @@ impl Checked {
             .declared_by(self.meter())
             .iter()
             .find(|operation| operation.name() == "adjust")
-            .expect("adjust is declared")
-            .clone();
+            .expect("adjust is declared");
         let by = operation
             .parameters()
             .iter()
             .find(|(name, _)| name == "by")
-            .map(|(_, ty)| ty.clone())
+            .map(|(_, ty)| crate::kernel::type_copy(ty))
             .expect("adjust has by");
-        let result = operation.result().cloned().expect("adjust has a result");
+        let result = crate::kernel::type_copy(operation.result().expect("adjust has a result"));
         (by, result)
     }
 }
 
 fn decimal(lo: &str, hi: &str, scale: u64) -> ValueType {
     ValueType::Decimal(
-        DecimalType::new(
-            lo.parse::<Integer>().expect("lo"),
-            hi.parse::<Integer>().expect("hi"),
+        DecimalType::from_bounds(
+            crate::kernel::parse_integer(lo),
+            crate::kernel::parse_integer(hi),
             scale,
             scale,
             RoundingMode::Exact,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
+        .expect("the roomy test limits stop nothing")
         .expect("ordered bounds"),
     )
 }

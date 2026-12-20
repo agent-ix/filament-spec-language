@@ -216,7 +216,9 @@ fn check(shapes: &[Shape]) -> Result<bool, TestCaseError> {
         }
     };
     let declarations = view.declarations();
-    let owned = declarations.to_vec();
+    let owned = declarations
+        .to_vec(&crate::kernel::bounds(), &crate::kernel::storage())
+        .expect("the roomy test limits stop nothing");
 
     prop_assert_eq!(
         declarations.len() as u64,
@@ -233,7 +235,9 @@ fn check(shapes: &[Shape]) -> Result<bool, TestCaseError> {
     for pair in owned.windows(2) {
         prop_assert!(pair[0].effective_id < pair[1].effective_id);
     }
-    prop_assert!(view.validate_order().is_ok());
+    prop_assert!(view
+        .validate_order(&crate::kernel::bounds(), &crate::kernel::storage())
+        .is_ok());
     for (position, entry) in owned.iter().enumerate() {
         prop_assert_eq!(
             &entry.effective_id,
@@ -244,7 +248,11 @@ fn check(shapes: &[Shape]) -> Result<bool, TestCaseError> {
             )
         );
         prop_assert!(entry.preimage.validate_derivation_detail().is_ok());
-        let got = declarations.get(position).map(|found| found.to_entry());
+        let got = declarations.get(position).map(|found| {
+            found
+                .to_entry(&crate::kernel::bounds(), &crate::kernel::storage())
+                .expect("the roomy test limits stop nothing")
+        });
         prop_assert_eq!(got.as_ref(), Some(entry));
     }
     prop_assert!(declarations.get(owned.len()).is_none());
@@ -289,7 +297,8 @@ fn check(shapes: &[Shape]) -> Result<bool, TestCaseError> {
         prop_assert_eq!(declared.original(), &type_key(at));
         prop_assert!(declared.visible());
         let rules: Vec<_> = declared
-            .derivation()
+            .derivation(&crate::kernel::bounds(), &crate::kernel::storage())
+            .expect("the roomy test limits stop nothing")
             .into_iter()
             .map(|fact| (fact.rule, fact.inputs, fact.parent))
             .collect();
@@ -373,7 +382,8 @@ fn check(shapes: &[Shape]) -> Result<bool, TestCaseError> {
                     .map(|(rule, inputs)| (rule, inputs, None)),
             );
             let found: Vec<_> = entry
-                .derivation()
+                .derivation(&crate::kernel::bounds(), &crate::kernel::storage())
+                .expect("the roomy test limits stop nothing")
                 .into_iter()
                 .map(|fact| (fact.rule.identity, fact.inputs, fact.parent))
                 .collect();

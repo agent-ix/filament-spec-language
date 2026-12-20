@@ -173,7 +173,10 @@ fn tc213_retained_map(
     );
     for entry in view.declarations() {
         assert!(admitted_keys.contains(entry.original()));
-        for fact in &entry.derivation() {
+        for fact in &entry
+            .derivation(&crate::kernel::bounds(), &crate::kernel::storage())
+            .expect("the roomy test limits stop nothing")
+        {
             for key in fact.inputs.iter() {
                 assert!(
                     admitted_keys.contains(key),

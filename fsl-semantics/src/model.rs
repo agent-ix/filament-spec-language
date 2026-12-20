@@ -166,7 +166,8 @@ pub mod normalize {
         normalize, normalize_on, normalize_shared, normalize_with_meter,
         EffectiveParameterType, EffectiveView, EmptyRefusals, IntakeLimit, MemberPath, MemberRoot,
         ModelRefusal, ModelRefusalCause, NormalizeOutcome, ObjectUniverse, OfferedSelection,
-        OwnedMemberPath, Refusals, UniverseIdentityError, ViewEntry, ViewPopulation,
+        OwnedMemberPath, Refusals, UniverseIdentityError, ViewEntry, ViewOrderFailure,
+        ViewPopulation,
     };
 }
 /// Admitted object/population environments and retained reference-origin observations.

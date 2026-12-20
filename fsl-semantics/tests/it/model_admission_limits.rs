@@ -24,7 +24,6 @@ fn run(document: &[u8], limits: ModelNormalizationLimits) -> Result<(), Box<Unit
     let built = parse_and_build(&unit);
     crate::kernel::admit_unit(&built.selections().models, &packages, limits)
         .map(|_| ())
-        .map_err(Box::new)
 }
 
 fn with_sequence_maximum(bound: u32) -> ModelNormalizationLimits {

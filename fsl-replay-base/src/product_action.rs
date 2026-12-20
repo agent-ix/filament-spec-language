@@ -582,7 +582,7 @@ fn copy_racers<T>(
 
 /// An owned copy of `identity`: its argument values are copied under the
 /// caller's bounds.
-fn copy_identity(
+pub fn copy_identity(
     identity: &ScheduledIdentity,
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,

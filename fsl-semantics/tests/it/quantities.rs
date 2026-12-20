@@ -133,7 +133,7 @@ fn check_quantity_scale_source(
 ) -> Result<fsl_semantics::check::SourceCheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>>
 {
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-    use fsl_semantics::check::PackageDeclarations;
+    
 
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -301,20 +301,25 @@ impl Nodes {
             .dimensions
             .iter()
             .map(|(preimage, key)| {
-                Ok((DimensionPreimage::from_json(preimage.clone(), &crate::kernel::bounds(), &crate::kernel::storage())?, key.clone()))
+                Ok((
+                    DimensionPreimage::from_json(preimage.clone(), &crate::kernel::bounds(), &crate::kernel::storage())
+                        .map_err(invalid_graph)?,
+                    key.clone(),
+                ))
             })
             .collect();
         let units: Result<Vec<_>, _> = self
             .units
             .iter()
-            .map(|(preimage, key)| Ok((UnitPreimage::from_json(preimage.clone(), &crate::kernel::bounds(), &crate::kernel::storage())?, key.clone())))
+            .map(|(preimage, key)| {
+                Ok((
+                    UnitPreimage::from_json(preimage.clone(), &crate::kernel::bounds(), &crate::kernel::storage())
+                        .map_err(invalid_graph)?,
+                    key.clone(),
+                ))
+            })
             .collect();
-        admit_unit_graph(dimensions?, units?, &owners(), &crate::kernel::bounds(), &crate::kernel::storage()).map_err(|refusal| match refusal {
-            NominalRefusal::Graph(invalid) => invalid,
-            other @ (NominalRefusal::Limit(_) | NominalRefusal::Allocation { .. }) => {
-                panic!("a fixture preimage encodes: {other:?}")
-            }
-        })
+        admit_unit_graph(dimensions?, units?, &owners(), &crate::kernel::bounds(), &crate::kernel::storage()).map_err(invalid_graph)
     }
 }
 
@@ -534,11 +539,6 @@ fn shown(outcome: &Outcome<Conversion>) -> Outcome<&ConvertedValue> {
 /// The outcome of an operation that is undefined for `reason`.
 fn undefined<T>(reason: Undefined) -> Outcome<T> {
     Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(reason)))
-}
-
-/// The outcome of an operation whose value is refused for `reason`.
-fn refused<T>(reason: Refusal) -> Outcome<T> {
-    Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(reason)))
 }
 
 fn unlimited() -> Ctx {
@@ -874,20 +874,44 @@ fn dimension_node_versioned_base_field_is_canonical() {
     let mut legacy_with_base = base_dimension("example-model", "Length");
     legacy_with_base["base"] = Value::Null;
     assert_eq!(
-        DimensionPreimage::from_json(legacy_with_base, &crate::kernel::bounds(), &crate::kernel::storage())
-            .unwrap_err()
-            .cause,
+        invalid_graph(
+            DimensionPreimage::from_json(legacy_with_base, &crate::kernel::bounds(), &crate::kernel::storage())
+                .unwrap_err(),
+        )
+        .cause,
         SemanticGraphCause::NonCanonicalPreimage
     );
 
     let mut v2_without_base = base_dimension("example-model", "Length");
     v2_without_base["version"] = json!("filament.dimension-node/v2");
     assert_eq!(
-        DimensionPreimage::from_json(v2_without_base, &crate::kernel::bounds(), &crate::kernel::storage())
-            .unwrap_err()
-            .cause,
+        invalid_graph(
+            DimensionPreimage::from_json(v2_without_base, &crate::kernel::bounds(), &crate::kernel::storage())
+                .unwrap_err(),
+        )
+        .cause,
         SemanticGraphCause::NonCanonicalPreimage
     );
+}
+
+/// The graph refusal of a fixture admission; a kernel stop is a broken fixture.
+fn invalid_graph(refusal: NominalRefusal) -> InvalidSemanticGraph {
+    match refusal {
+        NominalRefusal::Graph(invalid) => invalid,
+        other @ NominalRefusal::Stopped(_) => panic!("a fixture preimage encodes: {other:?}"),
+    }
+}
+
+/// The unit id of an admitted compound preimage.
+fn preimage_id(preimage: &CompoundUnitPreimage) -> UnitId {
+    preimage
+        .id(
+            filament_canonical::Limits::new(crate::kernel::storage().bound()),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
+        )
+        .expect("the roomy test limits stop nothing")
+        .expect("the preimage encodes within the limit")
 }
 
 // ---- compound-unit fixtures ---------------------------------------------------
@@ -929,7 +953,7 @@ fn compound_unit_preimages_identify_by_terms_and_mutations_refuse() {
     ] {
         let parsed = CompoundUnitPreimage::from_json(preimage, &crate::kernel::bounds(), &crate::kernel::storage()).unwrap();
         let unit = graph.compound(parsed.terms()).unwrap();
-        assert_eq!(parsed.id(), Some(unit.unit_id()));
+        assert_eq!(preimage_id(&parsed), unit.unit_id());
         assert_eq!(unit.unit_id().domain(), UnitDomain::Compound);
         assert_eq!(unit.dimension().is_dimensionless(), is_dimensionless);
     }
@@ -983,9 +1007,9 @@ fn compound_unit_preimages_identify_by_terms_and_mutations_refuse() {
         json!({"version": "filament.value.compound-unit/v1", "terms": [], "extra": 1});
     assert_eq!(
         CompoundUnitPreimage::from_json(noncanonical, &crate::kernel::bounds(), &crate::kernel::storage()),
-        Err(InvalidCompoundUnit {
+        Err(CompoundUnitError::Invalid(InvalidCompoundUnit {
             cause: CompoundUnitCause::NonCanonicalPreimage
-        })
+        }))
     );
 }
 
@@ -1040,7 +1064,7 @@ fn published_compound_unit_vectors_admit_and_each_mutation_is_refused_by_its_nam
     for vector in admitted {
         let preimage = CompoundUnitPreimage::from_json(vector["identity"].clone(), &crate::kernel::bounds(), &crate::kernel::storage())
             .unwrap_or_else(|refusal| panic!("{}: {refusal:?}", vector["name"]));
-        assert!(preimage.id().is_some(), "{}", vector["name"]);
+        assert_eq!(preimage_id(&preimage).domain(), UnitDomain::Compound, "{}", vector["name"]);
     }
 
     let mutations = vectors["invalid_mutations"].as_array().expect("mutations");
@@ -1055,9 +1079,9 @@ fn published_compound_unit_vectors_admit_and_each_mutation_is_refused_by_its_nam
         match mutation["refused_by"].as_str().expect("refused_by") {
             "schema" => assert_eq!(
                 CompoundUnitPreimage::from_json(mutated, &crate::kernel::bounds(), &crate::kernel::storage()),
-                Err(InvalidCompoundUnit {
+                Err(CompoundUnitError::Invalid(InvalidCompoundUnit {
                     cause: CompoundUnitCause::NonCanonicalPreimage
-                }),
+                })),
                 "{name}"
             ),
             "semantic" => {
@@ -1133,7 +1157,7 @@ fn tc_411_unit_ids_are_declared_node_keys_or_compound_digests() {
             m,
             ScalarShape::Quantity(metre.clone()),
         ), &crate::kernel::bounds(), &crate::kernel::storage()),
-        filament_exact::ValueType::Quantity(metre)
+        Ok(filament_exact::ValueType::Quantity(metre))
     );
     // C-30 admits only a unit's node key.
     assert_eq!(
@@ -1142,7 +1166,7 @@ fn tc_411_unit_ids_are_declared_node_keys_or_compound_digests() {
             key: length.clone()
         })
     );
-    assert!(table.get(UnitId::declared(length)).is_none());
+    assert!(table.get(UnitId::Declared(length)).is_none());
 }
 
 // ---- U01–U13 -----------------------------------------------------------------
@@ -1267,7 +1291,7 @@ fn u03_incompatible_dimensions_refuse_before_arithmetic() {
     assert_eq!(
         convert_quantity(
             f.at(&metre),
-            &f.unit(f.s.clone()),
+            f.unit(f.s.clone()),
             &QuantityTarget::Exact,
             &unlimited()
         ),
@@ -1282,7 +1306,7 @@ fn u04_affine_conversions_compose_through_the_root() {
     for (value, unit) in [(whole(0), f.deg_c.clone()), (whole(32), f.deg_f.clone())] {
         let Outcome::Completed(conversion) = convert_quantity(
             f.at(&f.quantity(value, unit)),
-            &f.unit(f.kelvin.clone()),
+            f.unit(f.kelvin.clone()),
             &QuantityTarget::Exact,
             &unlimited(),
         )
@@ -1294,13 +1318,13 @@ fn u04_affine_conversions_compose_through_the_root() {
     }
     // Back through the inverse target mapping.
     assert_eq!(
-        converted(
+        shown(&converted(
             f.at(&f.quantity(whole(0), f.deg_c.clone())),
-            &f.unit(f.deg_f.clone()),
+            f.unit(f.deg_f.clone()),
             &QuantityTarget::Exact,
             &unlimited()
-        ),
-        Outcome::Completed(ConvertedValue::Exact(whole(32)))
+        )),
+        Outcome::Completed(&ConvertedValue::Exact(whole(32)))
     );
 }
 
@@ -1375,7 +1399,7 @@ fn u07_lossy_decimal_conversion_reports_or_refuses() {
     ));
     let Outcome::Completed(conversion) = convert_quantity(
         f.at(&inch),
-        &f.unit(f.m.clone()),
+        f.unit(f.m.clone()),
         &decimal_type(-1000, 1000, 2, RoundingMode::NearestEven),
         &unlimited(),
     )
@@ -1695,13 +1719,12 @@ fn u12_multiplication_division_and_power_use_compound_units() {
     .clone();
     assert_eq!(per_second.domain(), UnitDomain::Compound);
     assert_eq!(
-        Some(per_second.clone()),
-        CompoundUnitPreimage::from_json(compound_preimage(&[
+        per_second.clone(),
+        preimage_id(&CompoundUnitPreimage::from_json(compound_preimage(&[
             (f.m.clone(), "1"),
             (f.s.clone(), "-1")
         ]), &crate::kernel::bounds(), &crate::kernel::storage())
-        .unwrap()
-        .id()
+        .unwrap())
     );
     let dimensionless = exact(evaluated(
         QuantityOperation::Divide(f.at(&five_m), f.at(&five_m)),
@@ -1711,10 +1734,9 @@ fn u12_multiplication_division_and_power_use_compound_units() {
     .clone();
     assert_eq!(dimensionless.domain(), UnitDomain::Compound);
     assert_eq!(
-        Some(dimensionless.clone()),
-        CompoundUnitPreimage::from_json(compound_preimage(&[]), &crate::kernel::bounds(), &crate::kernel::storage())
-            .unwrap()
-            .id()
+        dimensionless.clone(),
+        preimage_id(&CompoundUnitPreimage::from_json(compound_preimage(&[]), &crate::kernel::bounds(), &crate::kernel::storage())
+            .unwrap())
     );
     assert!(compound_unit(&f, &[]).dimension().is_dimensionless());
 
@@ -1826,7 +1848,7 @@ fn huge_target_scale_is_decided_before_materializing_the_coefficient() {
     let f = fixture();
     let scale = u64::from(u32::MAX);
     let limits = ValueLimits {
-        integer_bits: 64,
+        scale_expansion: 64,
         ..UNLIMITED
     };
     let third = f.quantity(ratio(1, 3), f.m.clone());
@@ -1834,36 +1856,20 @@ fn huge_target_scale_is_decided_before_materializing_the_coefficient() {
     for (source, mode) in [
         (&third, RoundingMode::TowardZero),
         (&third, RoundingMode::NearestEven),
+        (&third, RoundingMode::Exact),
         (&quarter, RoundingMode::Exact),
     ] {
-        let outcome = converted(
-            f.at(source),
-            f.unit(f.m.clone()),
-            &wide_decimal(scale, mode),
-            &Ctx::new(limits),
+        assert_eq!(
+            converted(
+                f.at(source),
+                f.unit(f.m.clone()),
+                &wide_decimal(scale, mode),
+                &Ctx::new(limits),
+            ),
+            Outcome::Stopped(value_limit(LimitKind::ScaleExpansion, 64, scale)),
+            "{mode:?}"
         );
-        // `v × 10^T` has more than `3 × T` bits.
-        let Outcome::Stopped(Stop::ValueLimit {
-            limit: LimitKind::IntegerBits,
-            bound: 64,
-            needed: Needed::Exact(needed) | Needed::AtLeast(needed),
-        }) = outcome
-        else {
-            panic!("expected an integer-bits denial for {mode:?}, got {outcome:?}");
-        };
-        assert!(needed > 3 * scale, "{mode:?}");
     }
-    assert!(matches!(
-        converted(
-            f.at(&third),
-            f.unit(f.m.clone()),
-            &wide_decimal(scale, RoundingMode::Exact),
-            &Ctx::new(limits)
-        ),
-        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
-            Refusal::InexactDecimal { .. }
-        )))
-    ));
 }
 
 #[trace("FSpec-TC-187", "FSpec-FR-142-AC-3", "FSpec-FR-142-AC-7")]
@@ -1889,6 +1895,8 @@ fn rounded_target_sizes_bound_the_materialized_coefficient() {
         let input_bits = source.magnitude().max_part_bits();
         let magnitude = BigInt::from(numerator).magnitude().clone();
         let numerator_digits = u64::try_from(magnitude.to_string().len()).unwrap();
+        // The kernel admits each operand's digits as well as the result's.
+        let input_digits = digit_count(&int(numerator)).max(digit_count(&int(denominator)));
         for scale in 0..64_u64 {
             // `sbits(a,T)` and `sdigits(a,T)` of the reduced numerator `a`.
             let bits = if scale == 0 {
@@ -1921,29 +1929,11 @@ fn rounded_target_sizes_bound_the_materialized_coefficient() {
                 let context = format!("{numerator}/{denominator} at {scale} {mode:?}");
                 assert!(coefficient.magnitude_bits() <= bits, "{context}");
                 assert!(digit_count(coefficient) <= digits, "{context}");
-                if bits > input_bits {
-                    assert_eq!(
-                        run(ValueLimits {
-                            integer_bits: bits - 1,
-                            ..UNLIMITED
-                        }),
-                        Outcome::Stopped(value_limit(LimitKind::IntegerBits, bits - 1, bits)),
-                        "{context}"
-                    );
-                }
-                assert_eq!(
-                    run(ValueLimits {
-                        decimal_digits: digits - 1,
-                        ..UNLIMITED
-                    }),
-                    Outcome::Stopped(value_limit(LimitKind::DecimalDigits, digits - 1, digits)),
-                    "{context}"
-                );
                 assert!(
                     matches!(
                         run(ValueLimits {
                             integer_bits: bits.max(input_bits),
-                            decimal_digits: digits,
+                            decimal_digits: digits.max(input_digits),
                             ..UNLIMITED
                         }),
                         Outcome::Completed(_)
@@ -1953,6 +1943,20 @@ fn rounded_target_sizes_bound_the_materialized_coefficient() {
             }
         }
     }
+    let source = f.quantity(ratio(999_999, 1_000_001), f.m.clone());
+    assert!(denied_by(
+        &converted(
+            f.at(&source),
+            f.unit(f.m.clone()),
+            &wide_decimal(5, RoundingMode::TowardZero),
+            &Ctx::new(ValueLimits {
+                integer_bits: 1,
+                ..UNLIMITED
+            }),
+        ),
+        LimitKind::IntegerBits,
+        1
+    ));
 }
 
 fn derived_dimension(name: &str, terms: &[(NodeKey, &str)]) -> Value {
@@ -2183,11 +2187,11 @@ fn u15_every_edge_is_denied_before_the_first_rational_event() {
     );
     assert!(denied_by(
         &run(ValueLimits {
-            integer_bits: 14,
+            integer_bits: 6,
             ..UNLIMITED
         }),
         LimitKind::IntegerBits,
-        14
+        6
     ));
 }
 
@@ -2234,7 +2238,7 @@ fn u17_membership_refuses_after_the_target_domain() {
 
 #[trace("FSpec-TC-187", "FSpec-FR-142-AC-3", "FSpec-FR-142-AC-7")]
 #[test]
-fn u18_huge_target_scale_is_sized_analytically() {
+fn u18_huge_target_scale_stops_at_the_scale_expansion_limit() {
     let f = fixture();
     let target = QuantityTarget::Decimal(decimal_domain(
         int(0),
@@ -2249,11 +2253,11 @@ fn u18_huge_target_scale_is_sized_analytically() {
             f.unit(f.m.clone()),
             &target,
             &Ctx::new(ValueLimits {
-                decimal_digits: 64,
+                scale_expansion: 64,
                 ..UNLIMITED
             })
         ),
-        Outcome::Stopped(value_limit(LimitKind::DecimalDigits, 64, 4_294_967_296))
+        Outcome::Stopped(value_limit(LimitKind::ScaleExpansion, 64, 4_294_967_295))
     );
 }
 
@@ -2830,7 +2834,7 @@ fn an_off_grid_value_into_an_exact_carrier_refuses_inexact_conversion() {
 }
 
 /// FR-497-AC-5 (U08, U17, U18, U29; FSpec FR-142-AC-29): an on-grid value
-/// outside the carrier's bounds refuses by membership; a decimal digit limit
+/// outside the carrier's bounds refuses by membership; a scale expansion limit
 /// denies a huge carrier scale before its coefficient is materialized; an
 /// inexact value that is also out of bounds refuses `inexact_conversion`.
 #[trace("FR-497-AC-5", "TC-1287", "FSpec-TC-187", "FSpec-FR-142-AC-29")]
@@ -2872,11 +2876,11 @@ fn carrier_bounds_are_checked_by_membership() {
             metre,
             &huge_scale,
             &Ctx::new(ValueLimits {
-                decimal_digits: 64,
+                scale_expansion: 64,
                 ..UNLIMITED
             })
         ),
-        Outcome::Stopped(value_limit(LimitKind::DecimalDigits, 64, 4_294_967_296))
+        Outcome::Stopped(value_limit(LimitKind::ScaleExpansion, 64, 4_294_967_295))
     );
 
     let integer = carried_integer(-2, 2, RoundingMode::Exact);

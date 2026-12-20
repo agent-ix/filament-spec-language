@@ -9,7 +9,7 @@
 use filament_exact::{NodeKey, PathSegment};
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::library::{
-    check_migration, resolve_libraries, ImportDeclaration, ImportView, LibraryCause,
+    check_migration, resolve_libraries, ImportDeclaration, ImportView, LibraryCause, LibraryFailure,
     LibraryMigration, LibraryName, LibraryPackage, LibraryRefusal, RefusalClass,
 };
 use ix_trace_rs::trace;
@@ -78,12 +78,14 @@ fn over_l(library: &str) -> LibraryPackage {
 
 /// Assert a library refusal's complete record, code and cause.
 fn assert_library_refusal(
-    outcome: Result<impl std::fmt::Debug, LibraryRefusal>,
+    outcome: Result<impl std::fmt::Debug, LibraryFailure>,
     expected: &LibraryRefusal,
     code: Code,
     cause: LibraryCause,
 ) {
-    let refusal = outcome.unwrap_err();
+    let LibraryFailure::Refused(refusal) = outcome.unwrap_err() else {
+        panic!("a refusal, not a kernel stop")
+    };
     assert_eq!(&refusal, expected);
     assert_eq!((refusal.code(), refusal.cause()), (code, cause));
 }
@@ -92,13 +94,15 @@ fn assert_library_refusal(
 /// classification (FR-087-AC-12): unlike `assert_library_refusal`, this also
 /// asserts `LibraryRefusal::class()` itself.
 fn assert_library_refusal_classified(
-    outcome: Result<impl std::fmt::Debug, LibraryRefusal>,
+    outcome: Result<impl std::fmt::Debug, LibraryFailure>,
     expected: &LibraryRefusal,
     code: Code,
     cause: LibraryCause,
     class: RefusalClass,
 ) {
-    let refusal = outcome.unwrap_err();
+    let LibraryFailure::Refused(refusal) = outcome.unwrap_err() else {
+        panic!("a refusal, not a kernel stop")
+    };
     assert_eq!(&refusal, expected);
     assert_eq!((refusal.code(), refusal.cause()), (code, cause));
     assert_eq!(refusal.class(), class);

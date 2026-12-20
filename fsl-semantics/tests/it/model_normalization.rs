@@ -680,7 +680,8 @@ fn find_member(
                 && entry.original().node == original_identity
         })
         .unwrap_or_else(|| panic!("no member {original_identity} owned by {owner:?} in {view:?}"))
-        .to_entry()
+        .to_entry(&crate::kernel::bounds(), &crate::kernel::storage())
+        .expect("the roomy test limits stop nothing")
 }
 
 fn completed(
@@ -705,7 +706,8 @@ fn find_type(
             entry.owner_effective_type().is_none() && entry.original().node == original_identity
         })
         .unwrap_or_else(|| panic!("no type declaration {original_identity} in {view:?}"))
-        .to_entry()
+        .to_entry(&crate::kernel::bounds(), &crate::kernel::storage())
+        .expect("the roomy test limits stop nothing")
 }
 
 #[trace("FSpec-TC-195", "FSpec-FR-150-AC-1", "FSpec-FR-150-AC-3")]
@@ -2862,7 +2864,8 @@ fn n06_wide_ancestry_with_two_contesting_redefiners_completes() {
                 entry.owner_effective_type().is_none() && entry.original().node == "model.O"
             })
             .unwrap_or_else(|| panic!("no type declaration for model.O in {n_parents}-parent view"))
-            .effective_id()
+            .effective_id(&crate::kernel::bounds(), &crate::kernel::storage())
+            .expect("the roomy test limits stop nothing")
             .clone();
 
         let winner = find_member(&view, &owner_o, "model.O.z");
@@ -2960,14 +2963,18 @@ fn operation_redefinition_is_charged_like_a_field_redefinition() {
         .expect("A contains its direct operation");
     assert_eq!(
         direct
-            .derivation()
+            .derivation(&crate::kernel::bounds(), &crate::kernel::storage())
+            .expect("the roomy test limits stop nothing")
             .iter()
             .map(|fact| fact.rule.identity)
             .collect::<Vec<_>>(),
         vec![RULE_QUALIFY.identity]
     );
     assert_eq!(
-        direct.derivation()[0].inputs,
+        direct
+            .derivation(&crate::kernel::bounds(), &crate::kernel::storage())
+            .expect("the roomy test limits stop nothing")[0]
+            .inputs,
         vec![DeclarationKey::fixture("model.A.op")]
     );
     assert!(direct.visible());
@@ -2985,21 +2992,28 @@ fn operation_redefinition_is_charged_like_a_field_redefinition() {
         .expect("B contains inherited A.op");
     assert_eq!(
         inherited
-            .derivation()
+            .derivation(&crate::kernel::bounds(), &crate::kernel::storage())
+            .expect("the roomy test limits stop nothing")
             .iter()
             .map(|fact| fact.rule.identity)
             .collect::<Vec<_>>(),
         vec![RULE_INHERIT.identity, RULE_REDEFINE.identity]
     );
     assert_eq!(
-        inherited.derivation()[0].inputs,
+        inherited
+            .derivation(&crate::kernel::bounds(), &crate::kernel::storage())
+            .expect("the roomy test limits stop nothing")[0]
+            .inputs,
         vec![
             DeclarationKey::fixture("model.A"),
             DeclarationKey::fixture("model.A.op")
         ]
     );
     assert_eq!(
-        inherited.derivation()[1].inputs,
+        inherited
+            .derivation(&crate::kernel::bounds(), &crate::kernel::storage())
+            .expect("the roomy test limits stop nothing")[1]
+            .inputs,
         vec![
             DeclarationKey::fixture("model.B.op2"),
             DeclarationKey::fixture("model.A.op")
@@ -3016,14 +3030,18 @@ fn operation_redefinition_is_charged_like_a_field_redefinition() {
         .expect("B contains direct B.op2");
     assert_eq!(
         redefining
-            .derivation()
+            .derivation(&crate::kernel::bounds(), &crate::kernel::storage())
+            .expect("the roomy test limits stop nothing")
             .iter()
             .map(|fact| fact.rule.identity)
             .collect::<Vec<_>>(),
         vec![RULE_QUALIFY.identity, RULE_REDEFINE.identity]
     );
     assert_eq!(
-        redefining.derivation()[1].inputs,
+        redefining
+            .derivation(&crate::kernel::bounds(), &crate::kernel::storage())
+            .expect("the roomy test limits stop nothing")[1]
+            .inputs,
         vec![
             DeclarationKey::fixture("model.B.op2"),
             DeclarationKey::fixture("model.A.op")

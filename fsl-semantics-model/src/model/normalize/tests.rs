@@ -181,9 +181,9 @@ fn n10_unsorted_view_refuses_by_the_semantic_check() {
             limits: ModelNormalizationLimits::UNLIMITED,
         },
     };
-    let refusal = view
-        .validate_order()
-        .expect_err("a view whose declarations are no longer ascending must be refused");
+    let Err(ViewOrderFailure::Refused(refusal)) = view.validate_order(&ctx().0, &ctx().1) else {
+        panic!("a view whose declarations are no longer ascending must be refused");
+    };
     assert_eq!(
         refusal.cause,
         ModelRefusalCause::UnsortedView {
@@ -191,7 +191,8 @@ fn n10_unsorted_view_refuses_by_the_semantic_check() {
                 .declarations()
                 .get(1)
                 .expect("two entries")
-                .effective_id(),
+                .effective_id(&ctx().0, &ctx().1)
+                .expect("a held identity"),
         }
     );
     assert_eq!(refusal.code, Code::InvalidModelBinding);
@@ -248,7 +249,14 @@ fn resolving_source_member_types_leaves_every_original_and_identity() {
     let read = |view: &EffectiveView| -> Vec<(DeclarationKey, EffectiveId)> {
         view.declarations()
             .iter()
-            .map(|declaration| (declaration.original().clone(), declaration.effective_id()))
+            .map(|declaration| {
+                (
+                    declaration.original().clone(),
+                    declaration
+                        .effective_id(&ctx().0, &ctx().1)
+                        .expect("an identity within the test bounds"),
+                )
+            })
             .collect()
     };
     let before = read(&view);
@@ -1210,7 +1218,7 @@ fn a_refused_normalization_does_work_bounded_by_the_limit_not_the_package() {
         NormalizeOutcome::Completed(view) => view
             .declarations()
             .iter()
-            .map(|entry| entry.derivation().len())
+            .map(|entry| entry.facts().count())
             .sum::<usize>(),
         other => panic!("the lattice completes within its facts, got {other:?}"),
     };
@@ -1255,17 +1263,31 @@ fn every_inherited_member_links_to_the_same_member_of_the_preceding_type() {
     let facts: usize = view
         .declarations()
         .iter()
-        .map(|entry| entry.derivation().len())
+        .map(|entry| entry.facts().count())
         .sum();
     assert_eq!(facts, 2_661);
     let by_id: HashMap<EffectiveId, ViewEntry> = view
         .declarations()
         .iter()
-        .map(|entry| (entry.effective_id(), entry.to_entry()))
+        .map(|entry| {
+            let (bounds, storage) = ctx();
+            (
+                entry
+                    .effective_id(&bounds, &storage)
+                    .expect("an identity within the test bounds"),
+                entry
+                    .to_entry(&bounds, &storage)
+                    .expect("an entry within the test bounds"),
+            )
+        })
         .collect();
     let root = DeclarationKey::fixture("model.C000");
     let mut inherited = 0;
-    for entry in view.declarations().to_vec() {
+    for entry in view
+        .declarations()
+        .to_vec(&ctx().0, &ctx().1)
+        .expect("entries within the test bounds")
+    {
         let Some(owner) = entry.preimage.owner_effective_type.as_ref() else {
             continue;
         };
