@@ -1,20 +1,44 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
+use filament_exact::{Origin, Rational, StorageClass, ValueLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
+
+/// Bounds and a storage owner generous enough for every test input.
+pub(super) fn limits() -> (Bounds, StorageBudget) {
+    let values = ValueLimits {
+        integer_bits: 1 << 16,
+        decimal_digits: 1 << 16,
+        scale_expansion: 1 << 16,
+        text_input_bytes: 1 << 20,
+        text_scalars: 1 << 20,
+        normalized_scalars: 1 << 20,
+        unit_edges: 1 << 16,
+        value_occurrences: 1 << 24,
+    };
+    (
+        Bounds::new(values, filament_exact::Cancel::new()),
+        StorageBudget::new(StorageClass::Workspace, 1 << 30),
+    )
+}
 
 fn id(name: &str) -> CheckedNodeId {
     serde_json::from_value(json!({ "package": "p", "path": [name], "ordinal": 0 })).unwrap()
 }
 
 /// Joins over the nodes `E` (an equality application), `U` and `V`.
-fn joins() -> (Joins, BTreeMap<&'static str, NodeKey>) {
+fn joins<'b>(
+    bounds: &'b Bounds,
+    storage: &'b StorageBudget,
+) -> (Joins<'b>, BTreeMap<&'static str, NodeKey>) {
     let ids = ["E", "U", "V"].map(id);
     let graph = crate::wire_id::WireGraph::new(ids.iter()).unwrap();
     let mut joins = Joins {
         ids: BTreeMap::new(),
         keys: BTreeMap::new(),
         equality: BTreeSet::from([id("E")]),
+        bounds,
+        storage,
     };
     let mut named = BTreeMap::new();
     for (name, node) in [("E", id("E")), ("U", id("U")), ("V", id("V"))] {
@@ -114,7 +138,8 @@ fn vector() -> Vec<u8> {
 #[trace("FR-531-AC-17", "TC-1331")]
 #[test]
 fn the_vector_rows_encode_to_the_vector_bytes_and_read_back() {
-    let (joins, keys) = joins();
+    let (bounds, storage) = limits();
+    let (joins, keys) = joins(&bounds, &storage);
     let rows = vector_rows(&keys);
     let bytes = rows.encode(&joins).unwrap();
     assert_eq!(
@@ -127,11 +152,16 @@ fn the_vector_rows_encode_to_the_vector_bytes_and_read_back() {
 /// FSpec FR-181's equality type form retains the ClockReference scalar.
 #[test]
 fn a_clock_place_reference_type_roundtrips() {
-    let encoded = value_type(&OriginalKeys, &ValueType::ClockReference)
+    let (bounds, storage) = limits();
+    let keys = OriginalKeys {
+        bounds: &bounds,
+        storage: &storage,
+    };
+    let encoded = value_type(&keys, &ValueType::ClockReference)
         .expect("clock-place reference has an equality-file form");
     assert_eq!(encoded, object(vec![("kind", text("clock_reference"))]));
     assert_eq!(
-        value_type_from(&OriginalKeys, &encoded).expect("typed value type reads back"),
+        value_type_from(&keys, &encoded).expect("typed value type reads back"),
         ValueType::ClockReference
     );
 }
@@ -200,7 +230,8 @@ fn every_value_type(keys: &BTreeMap<&str, NodeKey>) -> Vec<ValueType> {
 #[trace("TC-1331", "FR-531-AC-19")]
 #[test]
 fn original_value_types_round_trip_without_a_graph_key_substitution() {
-    let (_, mut keys) = joins();
+    let (bounds, storage) = limits();
+    let (_, mut keys) = joins(&bounds, &storage);
     keys.insert(
         "U",
         NodeKey::new(
@@ -258,27 +289,33 @@ fn original_value_types_round_trip_without_a_graph_key_substitution() {
         ),
     ]);
     for wanted in types {
-        let wire = OriginalValueType::of(&wanted).expect("the Exact type encodes");
+        let wire =
+            OriginalValueType::of(&wanted, &bounds, &storage).expect("the Exact type encodes");
         let bytes = serde_json::to_vec(&wire).unwrap();
         let read: OriginalValueType = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(read.value().unwrap(), wanted);
+        assert_eq!(read.value(&bounds, &storage).unwrap(), wanted);
         assert_eq!(serde_json::to_vec(&read).unwrap(), bytes);
     }
     let wire = serde_json::to_value(
-        OriginalValueType::of(&ValueType::Composite(keys["V"].clone())).unwrap(),
+        OriginalValueType::of(
+            &ValueType::Composite(keys["V"].clone()),
+            &bounds,
+            &storage,
+        )
+        .unwrap(),
     )
     .unwrap();
     assert_eq!(
         wire["node"],
-        fsl_foundation::node_wire::node_key_to_json(&keys["V"]).unwrap()
+        fsl_foundation::node_wire::node_key_to_json(&keys["V"], &bounds, &storage).unwrap()
     );
     let mut bad = wire;
     bad["node"]["extra"] = json!(true);
     let decoded: OriginalValueType = serde_json::from_value(bad).unwrap();
-    assert!(decoded.value().is_err());
-    let bad: OriginalValueType = serde_json::from_value(json!({"kind":"carried_quantity", "unit":{"kind":"declared", "node": fsl_foundation::node_wire::node_key_to_json(&keys["U"]).unwrap()}, "carrier":{"kind":"decimal","lower":"0","upper":"5","min_scale":"not-a-number","max_scale":4294967295_u64,"rounding":"exact"}})).unwrap();
+    assert!(decoded.value(&bounds, &storage).is_err());
+    let bad: OriginalValueType = serde_json::from_value(json!({"kind":"carried_quantity", "unit":{"kind":"declared", "node": fsl_foundation::node_wire::node_key_to_json(&keys["U"], &bounds, &storage).unwrap()}, "carrier":{"kind":"decimal","lower":"0","upper":"5","min_scale":"not-a-number","max_scale":4294967295_u64,"rounding":"exact"}})).unwrap();
     assert!(
-        bad.value().is_err(),
+        bad.value(&bounds, &storage).is_err(),
         "a malformed scale must not clamp to an accepted type"
     );
 }
@@ -286,6 +323,7 @@ fn original_value_types_round_trip_without_a_graph_key_substitution() {
 #[trace("TC-1331", "FR-531-AC-19", "FR-531-AC-20")]
 #[test]
 fn original_identity_nesting_has_the_same_finite_write_and_read_boundary() {
+    let (bounds, storage) = limits();
     let mut key = NodeKey::new(
         "original",
         vec![filament_exact::PathSegment::Text("leaf".into())],
@@ -300,16 +338,22 @@ fn original_identity_nesting_has_the_same_finite_write_and_read_boundary() {
         )
         .unwrap();
     }
-    let encoded = OriginalNodeKey::of(&key).expect("the documented nesting bound encodes");
-    assert_eq!(encoded.key().unwrap(), key);
-    let value = OriginalValueType::of(&ValueType::Composite(key.clone())).unwrap();
-    assert_eq!(value.value().unwrap(), ValueType::Composite(key.clone()));
+    let encoded = OriginalNodeKey::of(&key, &bounds, &storage).expect("the documented nesting bound encodes");
+    assert_eq!(encoded.key(&bounds, &storage).unwrap(), key);
+    let value =
+        OriginalValueType::of(&ValueType::Composite(key.clone()), &bounds, &storage).unwrap();
+    assert_eq!(
+        value.value(&bounds, &storage).unwrap(),
+        ValueType::Composite(key.clone())
+    );
     let over = NodeKey::new("original", vec![filament_exact::PathSegment::Node(key)], 0).unwrap();
-    assert!(OriginalNodeKey::of(&over).is_err());
-    assert!(OriginalValueType::of(&ValueType::Composite(over.clone())).is_err());
-    let text = fsl_foundation::node_wire::node_key_to_text(&over).unwrap();
+    assert!(OriginalNodeKey::of(&over, &bounds, &storage).is_err());
+    assert!(
+        OriginalValueType::of(&ValueType::Composite(over.clone()), &bounds, &storage).is_err()
+    );
+    let text = fsl_foundation::node_wire::node_key_to_text(&over, &bounds, &storage).unwrap();
     let parsed: OriginalNodeKey = serde_json::from_str(&text).unwrap();
-    assert!(parsed.key().is_err());
+    assert!(parsed.key(&bounds, &storage).is_err());
 }
 
 /// FR-531-AC-17: a row of every fact tag, every value-type tag, every
@@ -319,7 +363,8 @@ fn original_identity_nesting_has_the_same_finite_write_and_read_boundary() {
 #[test]
 fn every_fact_tag_value_type_owner_and_compound_unit_round_trips() {
     use EqualityFactWitness as F;
-    let (joins, keys) = joins();
+    let (bounds, storage) = limits();
+    let (joins, keys) = joins(&bounds, &storage);
     let unit = UnitId::compound(vec![
         (keys["U"].clone(), Integer::from(2_i64)),
         (keys["V"].clone(), Integer::from(-1_i64)),
@@ -413,7 +458,8 @@ fn every_fact_tag_value_type_owner_and_compound_unit_round_trips() {
 #[test]
 fn non_canonical_rationals_and_a_compound_source_unit_are_malformed() {
     use EqualityFactWitness as F;
-    let (joins, keys) = joins();
+    let (bounds, storage) = limits();
+    let (joins, keys) = joins(&bounds, &storage);
     let edge = |scale: CheckedRational| {
         let mut rows = vector_rows(&keys);
         rows.facts = vec![fact_row(
@@ -500,13 +546,17 @@ fn non_canonical_rationals_and_a_compound_source_unit_are_malformed() {
 #[trace("FR-517-AC-22", "TC-1312")]
 #[test]
 fn a_row_naming_a_node_the_package_does_not_hold_is_not_encoded() {
-    let (joins, keys) = joins();
+    let (bounds, storage) = limits();
+    let (joins, keys) = joins(&bounds, &storage);
     let mut rows = vector_rows(&keys);
     let (partial, _) = {
         let mut partial = Joins {
             ids: joins.ids.clone(),
             keys: joins.keys.clone(),
             equality: joins.equality.clone(),
+            bounds: joins.bounds,
+
+            storage: joins.storage,
         };
         partial.ids.remove(&keys["U"]);
         (partial, ())
@@ -525,7 +575,8 @@ fn a_row_naming_a_node_the_package_does_not_hold_is_not_encoded() {
 #[trace("FR-531-AC-18", "TC-1331")]
 #[test]
 fn quantity_and_map_value_types_encode_as_the_spec_states() {
-    let (joins, keys) = joins();
+    let (bounds, storage) = limits();
+    let (joins, keys) = joins(&bounds, &storage);
     let unit = UnitId::declared(keys["U"].clone());
     let quantity = |n: i64, u: &UnitId| {
         Quantity::new(
