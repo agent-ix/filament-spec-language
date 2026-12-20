@@ -146,7 +146,7 @@ impl NotSimulated {
     pub(crate) fn initial(refusal: crate::simulation::protocol::ProtocolRefusal) -> Self {
         match refusal {
             crate::simulation::protocol::ProtocolRefusal::InitialStop(stop)
-                if stop.allocation_requested.is_some() || stop.kernel.is_some() =>
+                if stop.kernel_stop().is_some() || stop.allocation_requested.is_some() =>
             {
                 Self::native_construction(stop)
             }
@@ -154,13 +154,15 @@ impl NotSimulated {
         }
     }
 
-    /// The refusal a stopped native domain construction is. A carried kernel
-    /// stop stays the stop; a physical allocation failure keeps its measured
-    /// size; any other expansion stop is an internal invariant failure.
+    /// Preserve a failure of ordinary native domain construction. A kernel
+    /// stop stays the stop and a physical allocation failure without one keeps
+    /// its bytes; anything else is a no-quota reservation denial, an internal
+    /// invariant failure.
     pub fn native_construction(stop: crate::simulation::ExpansionStop) -> Self {
-        if let Some(stop) = stop.kernel {
-            return Self::Stopped(stop);
-        }
+        let stop = match stop.into_kernel_stop() {
+            Ok(kernel) => return Self::Stopped(kernel),
+            Err(stop) => stop,
+        };
         match stop.allocation_requested {
             Some(requested) => Self::KeyEncoding(EncodingRefusal::Allocation { requested }),
             None => Self::Extent(ClassifyFailure::Fault(
@@ -307,5 +309,26 @@ pub(crate) fn check_requires_bound<R: Root>(
             clock_references: Vec::new(),
         })),
         Err(failure) => Err(NotSimulated::Extent(failure)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use filament_exact::{LimitKind, Needed, Stop};
+    use ix_trace_rs::trace;
+
+    use super::NotSimulated;
+    use crate::simulation::ExpansionStop;
+
+    #[test]
+    #[trace("FR-262-AC-14")]
+    fn native_construction_keeps_a_kernel_stop_as_the_stop() {
+        let kernel = Stop::ValueLimit {
+            limit: LimitKind::LiveOccurrences,
+            bound: 1,
+            needed: Needed::Unrepresentable,
+        };
+        let refusal = NotSimulated::native_construction(ExpansionStop::from_stop(kernel.clone()));
+        assert_eq!(refusal, NotSimulated::Stopped(kernel));
     }
 }

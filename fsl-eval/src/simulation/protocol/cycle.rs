@@ -462,7 +462,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             identity,
         )?;
         self.forget_unread_effect_ordinals(&mut canonical);
-        self.encoded_state_key(&canonical, identity)
+        crate::simulation::key::canonical_state_key(&self.key(&canonical), identity)
     }
 
     /// FR-205-AC-16: drop the occurrence ordinals of every effect node the

@@ -47,6 +47,7 @@ impl ModelSimState {
             .get(cell.key.as_str())?
             .fields
             .get(&cell.field)
+            .map(|value| &**value)
     }
 
     /// This state with `cell` holding `value`; an absent object is left
@@ -75,7 +76,8 @@ impl ModelSystem<'_> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<ModelTransition>, ExpansionStop> {
         let mut walk = walk_of(self, state, None, ctx)?;
-        walk.rows.extend(absent_rows(self, state));
+        let absent = absent_rows(self, state, &walk.ctx())?;
+        walk.rows.extend(absent);
         let mut budget = CandidateCount::new(self.limits.max_candidates);
         let mut found = Vec::new();
         for row in &walk.rows {
@@ -106,7 +108,7 @@ impl ModelSystem<'_> {
             return Ok(None);
         };
         let mut rows: Vec<Row> = rows_of(self, state.state(), ctx)?;
-        rows.extend(absent_rows(self, state));
+        rows.extend(absent_rows(self, state, ctx)?);
         let Some(row) = rows.into_iter().find(|row| row.reference == *object) else {
             return Ok(None);
         };

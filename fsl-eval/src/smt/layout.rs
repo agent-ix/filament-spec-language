@@ -4,7 +4,7 @@
 //! optional field also has a `Bool` presence constant
 //! `s<i>.<object>.<field>.present`.
 
-use filament_exact::{Integer, Value, ValueType};
+use filament_exact::{Bounds, Integer, Stop, StorageBox, StorageBudget, Value, ValueType};
 use std::ops::Not;
 
 use crate::simulation::model::SymbolicSubject;
@@ -45,20 +45,26 @@ pub(crate) enum StateRef {
 }
 
 impl StateRef {
-    /// The terms of `field` of `object` in this state.
+    /// The terms of `field` of `object` in this state, a candidate's
+    /// literals copied under `bounds` and `storage`.
+    ///
+    /// # Errors
+    /// The stop of a copy.
     pub(crate) fn terms(
         &self,
         layout: &StateLayout,
-        object: usize,
-        field: usize,
-    ) -> Option<FieldTerms> {
+        (object, field): (usize, usize),
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<FieldTerms>, Stop> {
         match self {
-            Self::Copy(copy) => layout.terms(copy, object, field),
-            Self::Candidate { base, written } => written
-                .iter()
-                .find(|(at, _)| *at == (object, field))
-                .map(|(_, terms)| terms.clone())
-                .or_else(|| layout.terms(base, object, field)),
+            Self::Copy(copy) => Ok(layout.terms(copy, object, field)),
+            Self::Candidate { base, written } => {
+                match written.iter().find(|(at, _)| *at == (object, field)) {
+                    Some((_, terms)) => terms.checked_copy(bounds, storage).map(Some),
+                    None => Ok(layout.terms(base, object, field)),
+                }
+            }
         }
     }
 }
@@ -69,7 +75,7 @@ pub(crate) enum FieldSort {
     /// `Bool`.
     Bool,
     /// `Int`, with the inclusive range its declared type admits.
-    Int(Option<(Integer, Integer)>),
+    Int(Option<(StorageBox<Integer>, StorageBox<Integer>)>),
 }
 
 /// The name of a value type that has no SMT sort.
@@ -77,20 +83,29 @@ pub(crate) enum FieldSort {
 #[error("{0} has no SMT sort")]
 struct NoSort(&'static str);
 
-/// The sort `value_type` has, or the name of the type that has none.
-fn sort_of(value_type: &ValueType) -> Result<FieldSort, NoSort> {
-    match value_type {
+/// The sort `value_type` has, or the name of the type that has none, its
+/// range's ends held under `bounds` and `storage`.
+///
+/// # Errors
+/// The stop of copying or holding a range end.
+fn sort_of(
+    value_type: &ValueType,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<FieldSort, NoSort>, Stop> {
+    let held = |end: Integer| StorageBox::admitted(end, bounds, storage);
+    Ok(match value_type {
         ValueType::Boolean => Ok(FieldSort::Bool),
         ValueType::Integer => Ok(FieldSort::Int(None)),
         ValueType::Int(interval) => Ok(FieldSort::Int(Some((
-            interval.lower().clone(),
-            interval.upper().clone(),
+            held(interval.lower().checked_copy(bounds, storage)?)?,
+            held(interval.upper().checked_copy(bounds, storage)?)?,
         )))),
         ValueType::Enum(shape) => {
             let count = shape.variants().count();
             Ok(FieldSort::Int(Some((
-                Integer::zero(),
-                Integer::from(count.saturating_sub(1)),
+                held(Integer::zero())?,
+                held(Integer::from(count.saturating_sub(1)))?,
             ))))
         }
         ValueType::Rational(_) => Err(NoSort("a Rational")),
@@ -112,7 +127,7 @@ fn sort_of(value_type: &ValueType) -> Result<FieldSort, NoSort> {
         ValueType::Reference(_) => Err(NoSort("a Reference")),
         ValueType::ClockReference => Err(NoSort("a ClockReference")),
         ValueType::Population(_) => Err(NoSort("a Population")),
-    }
+    })
 }
 
 /// One field of one object.
@@ -156,12 +171,33 @@ impl ObjectLayout {
 
 /// The terms of one field at one copy: the value constant and, for an
 /// optional field, the presence constant.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct FieldTerms {
     /// The value constant.
     pub value: Term,
     /// The presence constant; `None` for a required field.
     pub present: Option<Term>,
+}
+
+impl FieldTerms {
+    /// A copy of the terms under `bounds` and `storage`.
+    ///
+    /// # Errors
+    /// The stop of a copy.
+    pub(crate) fn checked_copy(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        Ok(Self {
+            value: self.value.checked_copy(bounds, storage)?,
+            present: self
+                .present
+                .as_ref()
+                .map(|present| present.checked_copy(bounds, storage))
+                .transpose()?,
+        })
+    }
 }
 
 /// The objects and fields every state copy of a subject declares.
@@ -170,26 +206,39 @@ pub(crate) struct StateLayout {
     objects: Vec<ObjectLayout>,
 }
 
-/// The term a `Value` of a supported sort denotes.
-pub(crate) fn value_term(value: &Value) -> Option<Term> {
-    match value {
+/// The term a `Value` of a supported sort denotes, an integer copied under
+/// `bounds` and `storage`.
+///
+/// # Errors
+/// The stop of a copy.
+pub(crate) fn value_term(
+    value: &Value,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Term>, Stop> {
+    Ok(match value {
         Value::Boolean(value) => Some(Term::literal(*value)),
-        Value::Integer(value) => Some(Term::Int(value.clone())),
+        Value::Integer(value) => Some(Term::Int(value.checked_copy(bounds, storage)?)),
         Value::Enum(member) => Some(Term::int(i64::from(member.rank()))),
         _ => None,
-    }
+    })
 }
 
 impl StateLayout {
-    /// The layout of `subject`'s objects.
+    /// The layout of `subject`'s objects, its ranges held under `bounds` and
+    /// `storage`.
     ///
     /// # Errors
     ///
     /// [`Refusal::FieldSort`] naming the first field, in object and
     /// field order, whose sort has no SMT form;
     /// [`Refusal::ConstantName`] for a name that cannot be
-    /// printed.
-    pub(crate) fn of(subject: &SymbolicSubject<'_>) -> Result<Self, SmtEncodingRefusal> {
+    /// printed; the stop of holding a range.
+    pub(crate) fn of(
+        subject: &SymbolicSubject<'_>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, SmtEncodingRefusal> {
         // Names first, then sorts, in the order of FR-315's refusal table.
         for object in &subject.objects {
             for name in std::iter::once(&object.key).chain(object.fields.iter().map(|f| &f.name)) {
@@ -206,10 +255,12 @@ impl StateLayout {
             let mut fields = Vec::new();
             for field in &object.fields {
                 let sort =
-                    sort_of(&field.value_type).map_err(|NoSort(sort)| Refusal::FieldSort {
-                        object: object.key.clone(),
-                        field: field.name.clone(),
-                        sort,
+                    sort_of(&field.value_type, bounds, storage)?.map_err(|NoSort(sort)| {
+                        Refusal::FieldSort {
+                            object: object.key.clone(),
+                            field: field.name.clone(),
+                            sort,
+                        }
                     })?;
                 fields.push(FieldLayout {
                     name: field.name.clone(),
@@ -261,7 +312,10 @@ impl StateLayout {
 
     /// Declare every constant of `copy`, in ascending (object, field) order;
     /// an optional field's value constant precedes its presence constant.
-    pub(crate) fn declare(&self, copy: &StateCopy, script: &mut Script) {
+    ///
+    /// # Errors
+    /// The stop of the script's reservation.
+    pub(crate) fn declare(&self, copy: &StateCopy, script: &mut Script) -> Result<(), Stop> {
         for object in &self.objects {
             for field in &object.fields {
                 for (suffix, sort) in std::iter::once((
@@ -274,38 +328,51 @@ impl StateLayout {
                 .chain(field.optional.then_some((".present", Sort::Bool)))
                 {
                     if let Term::Const(name) = &Self::constant(copy, object, field, suffix) {
-                        script.declare(name, sort);
+                        script.declare(name, sort)?;
                     }
                 }
             }
         }
+        Ok(())
     }
 
     /// The range assertion of each ranged value constant of `copy`, in
-    /// declaration order.
-    pub(crate) fn ranges(&self, copy: &StateCopy) -> Vec<Term> {
+    /// declaration order, its ends copied under `bounds` and `storage`.
+    ///
+    /// # Errors
+    /// The stop of a copy.
+    pub(crate) fn ranges(
+        &self,
+        copy: &StateCopy,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<Term>, Stop> {
         let mut ranges = Vec::new();
         for object in &self.objects {
             for field in &object.fields {
                 if let FieldSort::Int(Some((lower, upper))) = &field.sort {
-                    ranges.push(Self::constant(copy, object, field, "").within(lower, upper));
+                    let constant = Self::constant(copy, object, field, "");
+                    ranges.push(constant.within(lower, upper, bounds, storage)?);
                 }
             }
         }
-        ranges
+        Ok(ranges)
     }
 
     /// The initial-state predicate on `copy`: some initial state of
-    /// `subject` holds there, field for field.
+    /// `subject` holds there, field for field, its literals copied under
+    /// `bounds` and `storage`.
     ///
     /// # Errors
     ///
     /// [`Refusal::ItemForm`] when an initial value is of no
-    /// supported sort.
+    /// supported sort; the stop of a copy.
     pub(crate) fn initial(
         &self,
         copy: &StateCopy,
         subject: &SymbolicSubject<'_>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Term, SmtEncodingRefusal> {
         let mut states: Vec<Term> = Vec::new();
         for state in &subject.initial {
@@ -317,7 +384,7 @@ impl StateLayout {
                     match value {
                         None => conjuncts.push(present.not()),
                         Some(value) => {
-                            let term = value_term(value).ok_or_else(|| {
+                            let term = value_term(value, bounds, storage)?.ok_or_else(|| {
                                 SmtEncodingRefusal::fault("an initial value of no SMT sort")
                             })?;
                             if field.optional {
@@ -351,7 +418,9 @@ impl StateLayout {
         );
         Some(match (is.present, was.present) {
             (Some(is_present), Some(was_present)) => Term::all([
-                is_present.clone().equal(was_present),
+                self.terms(later, object, field)?
+                    .present?
+                    .equal(was_present),
                 Term::any([is_present.not(), is.value.equal(was.value)]),
             ]),
             _ => is.value.equal(was.value),
@@ -403,15 +472,28 @@ mod carried_quantity_tests {
     #[trace("FR-497-AC-2")]
     #[test]
     fn a_carried_quantity_has_no_sort() {
-        assert_eq!(sort_of(&carried()).err(), Some(NoSort("a CarriedQuantity")));
+        let (bounds, storage) = crate::test_support::context();
+        assert_eq!(
+            sort_of(&carried(), &bounds, &storage)
+                .expect("no stop")
+                .err(),
+            Some(NoSort("a CarriedQuantity"))
+        );
     }
 
     /// FR-230-AC-71: a clock-place reference has no SMT sort; the layout names it.
     #[trace("FR-230-AC-71", "TC-3084")]
     #[test]
     fn a_clock_reference_has_no_sort() {
+        let (bounds, storage) = crate::test_support::context();
         assert_eq!(
-            sort_of(&filament_exact::ValueType::ClockReference).err(),
+            sort_of(
+                &filament_exact::ValueType::ClockReference,
+                &bounds,
+                &storage
+            )
+            .expect("no stop")
+            .err(),
             Some(NoSort("a ClockReference"))
         );
     }

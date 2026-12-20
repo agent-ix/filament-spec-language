@@ -139,19 +139,21 @@ pub(super) fn select(
         {
             let frame = owner
                 .frame_operation(identity, bounds, storage)
-                .map_err(|original| match original {
-                    fsl_package_read::BareSelectionFailure::Slot(
-                        fsl_package_read::SlotSelectionFailure::Fault(original),
-                    ) => ModelBasedTestError::Fault(original),
-                    fsl_package_read::BareSelectionFailure::Slot(
-                        fsl_package_read::SlotSelectionFailure::Stopped(stop),
-                    ) => stop.into(),
-                    original => ModelBasedTestError::PackageValueInput {
-                        node: identity.clone(),
-                        failure: Box::new(super::super::PendingPackageForm::World(Box::new(
-                            original,
-                        ))),
-                    },
+                .map_err(|original| {
+                    if let Some(stop) = crate::value::selection_stop(&original) {
+                        return stop.into();
+                    }
+                    match original {
+                        fsl_package_read::BareSelectionFailure::Slot(
+                            fsl_package_read::SlotSelectionFailure::Fault(original),
+                        ) => ModelBasedTestError::Fault(original),
+                        original => ModelBasedTestError::PackageValueInput {
+                            node: identity.clone(),
+                            failure: Box::new(super::super::PendingPackageForm::World(Box::new(
+                                original,
+                            ))),
+                        },
+                    }
                 })?;
             if input
                 .operations

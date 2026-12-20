@@ -176,8 +176,13 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
             crate::model_subject::atom_stop("hyper-letters", "a-component-has-a-system")
         })?;
         let key = system
-            .canonical_state_key(state)
-            .map_err(|_| AtomStop::Unobservable(stop(BROKEN)))?;
+            .canonical_state_key(state, ctx)
+            .map_err(|error| match error {
+                crate::simulation::StateKeyError::Stopped(stopped) => AtomStop::Stopped(stopped),
+                crate::simulation::StateKeyError::Encoding(_) => {
+                    AtomStop::Unobservable(stop(BROKEN))
+                }
+            })?;
         let known = cache
             .borrow()
             .as_ref()

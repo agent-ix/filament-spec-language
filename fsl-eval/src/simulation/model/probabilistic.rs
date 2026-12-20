@@ -1274,7 +1274,9 @@ impl ModelSystem<'_> {
             };
             let key = match key_policy {
                 Some(policy) => policy.key(self, state.state())?,
-                None => self.canonical_state_key(state).map_err(|_| stop(BROKEN))?,
+                None => self
+                    .canonical_state_key(state, ctx)
+                    .map_err(super::state_key_stop)?,
             };
             return Ok(Err(UndecidedSuccessor {
                 state: key,
@@ -1325,8 +1327,8 @@ impl ModelSystem<'_> {
                     .then(|| match key_policy {
                         Some(policy) => policy.key(self, successor.1.state()),
                         None => self
-                            .canonical_state_key(&successor.1)
-                            .map_err(|_| stop(BROKEN)),
+                            .canonical_state_key(&successor.1, ctx)
+                            .map_err(super::state_key_stop),
                     })
                     .transpose()?;
                 reached.push((key, successor));
@@ -1469,7 +1471,9 @@ impl ModelSystem<'_> {
         }
         let key = match key_policy {
             Some(policy) => policy.key(self, state.state())?,
-            None => self.canonical_state_key(state).map_err(|_| stop(BROKEN))?,
+            None => self
+                .canonical_state_key(state, ctx)
+                .map_err(super::state_key_stop)?,
         };
         for action in &actions {
             for draw in &action.draws {
@@ -1582,7 +1586,9 @@ impl ModelSystem<'_> {
             ctx.bounds().poll().map_err(stopped)?;
             let key = match key_policy {
                 Some(policy) => policy.key(self, post.state())?,
-                None => self.canonical_state_key(post).map_err(|_| stop(BROKEN))?,
+                None => self
+                    .canonical_state_key(post, ctx)
+                    .map_err(super::state_key_stop)?,
             };
             refusal_keys::keep_first_two_in_order(
                 &mut examples,

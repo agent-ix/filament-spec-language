@@ -3236,7 +3236,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             return self.compute_guarded_expansion(state, None, None, ctx);
         };
         self.poll_source_cancel(ctx)?;
-        let Some((key, _)) = self.system.optional_source_key(state) else {
+        let Some((key, _)) = self.system.optional_source_key(state, ctx)? else {
             return self.compute_guarded_expansion(state, None, None, ctx);
         };
         if let Some(found) = memo.find(key, state.anchor(), state) {
@@ -3256,7 +3256,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 state,
                 &steps,
                 candidates.get(),
-            );
+                ctx,
+            )?;
         }
         Ok(steps)
     }
@@ -3293,12 +3294,17 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// The actual candidate count attached to a retained source expansion.
     #[cfg(feature = "test-support")]
     #[implements("FR-226-AC-9")]
-    pub fn task_source_cached_candidates(&self, state: &ModelSimState) -> Option<u64> {
-        let key = self.system.canonical_state_key_ref(state).ok()?;
-        self.task_guarded
-            .as_ref()?
-            .find(key, state.anchor(), state)
-            .map(|entry| entry.candidates)
+    pub fn task_source_cached_candidates(
+        &self,
+        state: &ModelSimState,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<u64>, crate::simulation::StateKeyError> {
+        let key = self.system.canonical_state_key_ref(state, ctx)?;
+        Ok(self
+            .task_guarded
+            .as_ref()
+            .and_then(|memo| memo.find(key, state.anchor(), state))
+            .map(|entry| entry.candidates))
     }
 
     /// Rebuild one admitted native invocation's guard and reset metadata.
@@ -5265,6 +5271,7 @@ impl<L: crate::model_subject::ModelLetters> crate::temporal::TemporalLetters
     fn begin_position(
         &mut self,
         position: crate::temporal::TemporalPosition,
+        _ctx: &EvalContext<'_>,
     ) -> Result<(), crate::temporal::LetterStop> {
         self.letters
             .begin_temporal_position(self.state_at(position), position)

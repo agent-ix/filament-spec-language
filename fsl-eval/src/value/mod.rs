@@ -253,7 +253,7 @@ pub(crate) use expression::{
     bare_post_targets, evaluate_bare_probability_predicate, evaluate_bare_state_graph_predicate,
     evaluate_bare_terminal_predicate, package_constraint_reads, package_guard_reads,
     package_node_reads, package_operation_footprint, package_slot_reads, package_term_reads,
-    source_post_targets, ProjectedClause, StateGraphOver,
+    selection_stop, source_post_targets, ProjectedClause, StateGraphOver,
 };
 pub(crate) use expression::{evaluate_guard_at_claim, evaluate_holds_at_claim};
 pub(crate) use expression::{

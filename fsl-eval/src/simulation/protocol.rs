@@ -4577,17 +4577,18 @@ impl<'a, M: MemoryModel> TransitionSystem for ProtocolSystem<'a, M> {
         &self,
         state: &Self::State,
         identity: IdentityLimits,
-    ) -> Result<crate::simulation::StateKey, EncodingRefusal> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<crate::simulation::StateKey, key::StateKeyError> {
         if self.message_reads.is_none() {
-            return self.encoded_state_key(state, identity);
+            return self.encoded_state_key(state, identity, ctx);
         }
-        crate::simulation::key::canonical_state_key(
+        Ok(crate::simulation::key::canonical_state_key(
             &ProtocolKey {
                 members: self.key_members(state, true),
                 memory: state.memory.clone(),
             },
             identity,
-        )
+        )?)
     }
 
     fn successors(
@@ -4708,7 +4709,8 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
     fn state_key(
         &self,
         state: &Self::State,
-    ) -> Result<(Vec<u8>, crate::simulation::StateKey), EncodingRefusal> {
+        _ctx: &EvalContext<'_>,
+    ) -> Result<(Vec<u8>, crate::simulation::StateKey), key::StateKeyError> {
         let bytes = self.key_bytes(state)?;
         Ok((
             bytes.clone(),
@@ -4719,9 +4721,11 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
     fn canonical_state_key(
         &self,
         state: &Self::State,
-    ) -> Result<crate::simulation::StateKey, EncodingRefusal> {
-        self.key_bytes(state)
-            .map(crate::simulation::StateKey::from_canonical_bytes)
+        _ctx: &EvalContext<'_>,
+    ) -> Result<crate::simulation::StateKey, key::StateKeyError> {
+        Ok(self
+            .key_bytes(state)
+            .map(crate::simulation::StateKey::from_canonical_bytes)?)
     }
 
     /// The position reached by a protocol transition, resolved against this
@@ -4742,14 +4746,15 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
     fn loop_state_key(
         &self,
         state: &Self::State,
-    ) -> Result<crate::simulation::StateKey, EncodingRefusal> {
+        _ctx: &EvalContext<'_>,
+    ) -> Result<crate::simulation::StateKey, key::StateKeyError> {
         // Checked temporal atoms currently have no message- or delivery-index
         // read form; keep the explicit seams for future checked-item reads.
-        self.cycle_key_with_reads(
+        Ok(self.cycle_key_with_reads(
             state,
             self.message_reads.as_ref().unwrap_or(&BTreeSet::new()),
             self.delivery_reads.as_ref().unwrap_or(&BTreeSet::new()),
-        )
+        )?)
     }
 
     fn concrete_cycle_step(
@@ -4766,12 +4771,12 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
         &self,
         state: &Self::State,
         identity: IdentityLimits,
-    ) -> Result<crate::simulation::StateKey, EncodingRefusal> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<crate::simulation::StateKey, key::StateKeyError> {
         match (&self.message_reads, &self.delivery_reads) {
-            (Some(messages), Some(deliveries)) => {
-                self.cycle_key_with_reads_and_identity(state, messages, deliveries, identity)
-            }
-            _ => self.encoded_state_key(state, identity),
+            (Some(messages), Some(deliveries)) => Ok(self
+                .cycle_key_with_reads_and_identity(state, messages, deliveries, identity)?),
+            _ => self.encoded_state_key(state, identity, ctx),
         }
     }
 
