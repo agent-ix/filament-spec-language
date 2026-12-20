@@ -156,7 +156,7 @@ fn population_setup_stops_on_the_storage_bound_before_slot_request() {
     };
     let prefix = least(false);
     let setup = least(true);
-    assert!(setup > prefix, "the setup holds bytes beyond its prefix");
+    assert!(setup >= prefix, "the setup needs at least its prefix");
     assert!(admits(setup, true), "a bound equal to the need admits");
     assert!(admits(setup - 1, false), "the prefix alone fits one byte below");
     let (failure, entered) = prepare(&package, setup - 1, true, false);

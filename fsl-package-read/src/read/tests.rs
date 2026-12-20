@@ -629,7 +629,6 @@ fn a_caller_raised_artifact_bytes_ceiling_admits_a_valid_wire_past_the_default()
     let raised = V2ReadLimits {
         artifact_bytes: bytes.len(),
         read_storage_bytes: 1 << 30,
-        storage: 1 << 30,
         ..V2ReadLimits::fixture()
     };
     match read_under(raised) {
