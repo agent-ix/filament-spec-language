@@ -620,6 +620,13 @@ mod tests {
     use filament_semantic_value::model_transition::ModelTransition;
     use ix_trace_rs::trace;
     use serde_json::json;
+    fn w() -> WireLimits<'static> {
+        WireLimits::new(
+            crate::test_support::fixture_bounds(),
+            crate::test_support::fixture_storage(),
+        )
+    }
+
 
     fn pair(expected: Failure, recomputed: Failure) -> DisagreementCause {
         let member = |failure| {
@@ -635,7 +642,7 @@ mod tests {
     }
 
     fn round_trip(cause: DisagreementCause) -> Value {
-        let text = cause.to_json(None).unwrap();
+        let text = cause.to_json(None, w()).unwrap();
         let CauseWire::Failure {
             expected,
             recomputed,
@@ -643,8 +650,8 @@ mod tests {
         else {
             panic!("refinement disagreement lost")
         };
-        let decoded = FailureObject::pair(*expected, *recomputed).unwrap();
-        assert_eq!(decoded.to_json(None).unwrap(), text);
+        let decoded = FailureObject::pair(*expected, *recomputed, &w()).unwrap();
+        assert_eq!(decoded.to_json(None, w()).unwrap(), text);
         assert!(decoded.proved().is_none() && decoded.replayed().is_none());
         serde_json::from_str(&text).unwrap()
     }
@@ -655,10 +662,7 @@ mod tests {
         let constraint = FairnessConstraint::new(
             FairnessKind::Strong,
             FairnessOperation::new(
-                filament_exact::EffectiveId::new(
-                    None,
-                    filament_exact::OriginalDeclarationKey::new("fixture", "T"),
-                ),
+                crate::test_support::fixture_effective(1),
                 "release".into(),
             ),
             FairnessGranularity::Each,
@@ -675,7 +679,8 @@ mod tests {
         extra["recomputed"]["position"] = json!("2");
         assert!(DisagreementCause::validate_json_shape_for(
             &extra.to_string(),
-            CauseFamily::Refinement
+            CauseFamily::Refinement,
+            w()
         )
         .is_err());
     }
@@ -718,13 +723,13 @@ mod tests {
             json!({"cause":"failure","expected":{"kind":"stutter-changed","position":"2"},"recomputed":{"kind":"no-abstract-match","position":"2"}})
         );
         let accepts = |row: &Value| {
-            DisagreementCause::validate_json_shape_for(&row.to_string(), CauseFamily::Refinement)
+            DisagreementCause::validate_json_shape_for(&row.to_string(), CauseFamily::Refinement, w())
                 .is_ok()
         };
         assert!(accepts(&value));
         for family in [CauseFamily::Other, CauseFamily::Witness] {
             assert!(
-                DisagreementCause::validate_json_shape_for(&value.to_string(), family).is_err()
+                DisagreementCause::validate_json_shape_for(&value.to_string(), family, w()).is_err()
             );
         }
         for bad in [

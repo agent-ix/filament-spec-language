@@ -66,17 +66,33 @@ pub fn function_source_documents(
 
 /// A structural node identity for a test fixture, distinct per `fill`.
 pub fn fixture_node(fill: u8) -> filament_exact::NodeKey {
-    filament_exact::NodeKey::new(
-        "fixture",
-        vec![filament_exact::PathSegment::Text(fill.to_string())],
-        0,
-    )
-    .expect("a fixture node is admissible")
+    fixture_key("fixture", vec![filament_exact::PathSegment::Text(fill.to_string())], 0)
+}
+
+/// A structural node identity under the fixture limits.
+pub fn fixture_key(
+    package: &str,
+    path: Vec<filament_exact::PathSegment>,
+    ordinal: u64,
+) -> filament_exact::NodeKey {
+    let (bounds, storage) = crate::shared_wire::serde_context();
+    filament_exact::NodeKey::construct(package.to_owned(), path, ordinal, bounds, storage)
+        .expect("a fixture node is admissible")
+}
+
+/// An occurrence origin under the fixture limits.
+pub fn fixture_origin(role: &str, ordinal: u64) -> filament_exact::Origin {
+    let (bounds, storage) = crate::shared_wire::serde_context();
+    let role = filament_exact::Role::construct(role.to_owned(), bounds, storage)
+        .expect("a fixture role is admissible");
+    filament_exact::Origin::construct(role, ordinal, bounds, storage)
+        .expect("a fixture origin is admissible")
 }
 
 /// A parameter node's transcript name.
 pub fn pn(node: &filament_exact::NodeKey) -> String {
-    crate::witness_entry_name::witness_entry_name(node).expect("a node spells")
+    let (bounds, storage) = crate::shared_wire::serde_context();
+    crate::witness_entry_name::witness_entry_name(node, bounds, storage).expect("a node spells")
 }
 
 /// The admitted node identity of a checked node reference.
@@ -89,15 +105,23 @@ pub fn adm(reference: &fsl_semantics::check::NodeRef) -> filament_exact::NodeKey
 
 /// A universe identity for a test fixture, distinct per `fill`.
 pub fn fixture_universe(fill: u8) -> filament_exact::UniverseId {
-    filament_exact::UniverseId::new(fixture_node(fill))
+    let (bounds, storage) = crate::shared_wire::serde_context();
+    filament_exact::UniverseId::construct(fixture_node(fill), bounds, storage)
+        .expect("a fixture universe is admissible")
 }
 
 /// An effective declaration identity for a test fixture, distinct per `fill`.
 pub fn fixture_effective(fill: u8) -> filament_exact::EffectiveId {
-    filament_exact::EffectiveId::new(
-        None,
-        filament_exact::OriginalDeclarationKey::new("fixture", format!("node{fill}")),
+    let (bounds, storage) = crate::shared_wire::serde_context();
+    let original = filament_exact::OriginalDeclarationKey::construct(
+        "fixture".to_owned(),
+        format!("node{fill}"),
+        bounds,
+        storage,
     )
+    .expect("a fixture declaration key is admissible");
+    filament_exact::EffectiveId::construct(None, original, bounds, storage)
+        .expect("a fixture effective id is admissible")
 }
 
 /// The invocation document reference of a function replay fixture.
@@ -131,4 +155,84 @@ pub fn recording_result_entry() -> serde_json::Value {
 /// Check an identity fixture against the production form predicate.
 pub fn is_effective_form(form: &serde_json::Value) -> bool {
     crate::identity::is_effective_form(form)
+}
+
+/// The reduced rational `numerator / denominator` under the fixture limits.
+pub fn fixture_rational(numerator: u64, denominator: u64) -> filament_exact::Rational {
+    let (bounds, storage) = crate::shared_wire::serde_context();
+    filament_exact::Rational::from_parts(
+        &filament_exact::Integer::from(numerator),
+        &filament_exact::Integer::from(denominator),
+        bounds,
+        storage,
+    )
+    .expect("a fixture rational is admissible")
+}
+
+/// The shared retained rational `numerator / denominator` under the fixture limits.
+pub fn fixture_boxed_rational(
+    numerator: u64,
+    denominator: u64,
+) -> filament_exact::StorageBox<filament_exact::Rational> {
+    let (bounds, storage) = crate::shared_wire::serde_context();
+    filament_exact::StorageBox::admitted(
+        fixture_rational(numerator, denominator),
+        bounds,
+        storage,
+    )
+    .expect("a fixture rational box is admissible")
+}
+
+/// The value bounds every replay unit-test fixture runs under.
+pub fn fixture_bounds() -> &'static filament_exact::Bounds {
+    &crate::shared_wire::serde_context().0
+}
+
+/// The byte owner every replay unit-test fixture reserves from.
+pub fn fixture_storage() -> &'static filament_exact::StorageBudget {
+    &crate::shared_wire::serde_context().1
+}
+
+/// A lexical identifier under the fixture limits.
+pub fn fixture_identifier(text: &str) -> filament_exact::Identifier {
+    filament_exact::Identifier::construct(text.to_owned(), fixture_bounds(), fixture_storage())
+        .expect("a fixture identifier is admissible")
+}
+
+/// The integer a canonical decimal `text` spells, under the fixture limits.
+pub fn fixture_integer(text: &str) -> filament_exact::Integer {
+    filament_exact::Integer::parse_canonical(text, fixture_bounds(), fixture_storage())
+        .expect("a fixture integer is admissible")
+}
+
+/// An object reference under the fixture limits.
+pub fn fixture_object_reference(
+    universe: filament_exact::UniverseId,
+    object_type: filament_exact::EffectiveId,
+    identity: &str,
+) -> filament_exact::ObjectReference {
+    let object = filament_exact::ObjectId::construct(
+        identity.to_owned(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("a fixture object identity is admissible");
+    filament_exact::ObjectReference::construct(
+        universe,
+        object_type,
+        object,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("a fixture object reference is admissible")
+}
+
+/// A whole-number terminal rational under the fixture limits.
+pub fn fixture_exact(value: i64) -> crate::result::terminal_data::ExactRational {
+    crate::result::terminal_data::ExactRational::new(
+        fixture_rational(value.unsigned_abs(), 1),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("a fixture terminal rational is admissible")
 }

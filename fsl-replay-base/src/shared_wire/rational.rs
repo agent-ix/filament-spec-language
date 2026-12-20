@@ -183,7 +183,9 @@ mod tests {
     use crate::shared_wire::{WireDefect, WireDefectKind};
 
     fn rational(numerator: i64, denominator: i64) -> Rational {
-        super::rational_of(&Integer::from(numerator), &Integer::from(denominator)).expect("nonzero")
+        super::rational_of(&Integer::from(numerator), &Integer::from(denominator))
+            .expect("within the fixture bounds")
+            .expect("nonzero")
     }
 
     // The checked-package v2 `Rational`: `numerator` an `IntegerString`,
@@ -194,12 +196,13 @@ mod tests {
     #[trace("FSpec-FR-331")]
     #[test]
     fn a_rational_object_is_two_canonical_integer_strings() {
+        let (bounds, storage) = super::serde_context();
         let written = json!({"numerator": "-3", "denominator": "2"});
-        assert_eq!(RationalObject::value(&rational(-3, 2)), written);
-        assert_eq!(RationalObject::read(&written), Ok(rational(-3, 2)));
+        assert_eq!(RationalObject::value(&rational(-3, 2), bounds, storage).unwrap(), written);
+        assert_eq!(RationalObject::read(&written, bounds, storage).unwrap(), Ok(rational(-3, 2)));
         let unreduced = json!({"numerator": "2", "denominator": "4"});
         assert_eq!(
-            RationalObject::read_unreduced(&unreduced),
+            RationalObject::read_unreduced(&unreduced, bounds, storage).unwrap(),
             Ok(rational(1, 2))
         );
         let defect = |pointer: &str, kind| {
@@ -209,7 +212,7 @@ mod tests {
             })
         };
         assert_eq!(
-            RationalObject::read(&unreduced),
+            RationalObject::read(&unreduced, bounds, storage).unwrap(),
             defect("", WireDefectKind::Invalid)
         );
         for (value, expected) in [
@@ -243,8 +246,8 @@ mod tests {
                 defect("", WireDefectKind::Invalid),
             ),
         ] {
-            assert_eq!(RationalObject::read_unreduced(&value), expected, "{value}");
-            assert_eq!(RationalObject::read(&value), expected, "{value}");
+            assert_eq!(RationalObject::read_unreduced(&value, bounds, storage).unwrap(), expected, "{value}");
+            assert_eq!(RationalObject::read(&value, bounds, storage).unwrap(), expected, "{value}");
         }
     }
 }

@@ -160,7 +160,7 @@ impl FamilyPayload for FrameCounterexample {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::Identifier;
+
     use fsl_foundation::diagnostic::Code;
     use fsl_foundation::QualifiedName;
 
@@ -277,11 +277,11 @@ mod tests {
     fn frame_operation_displays_as_its_qualified_path() {
         let operation = FrameOperation {
             object: QualifiedName::new(vec![
-                Identifier::new("Config").unwrap(),
-                Identifier::new("ConfigVersion").unwrap(),
+                crate::test_support::fixture_identifier("Config"),
+                crate::test_support::fixture_identifier("ConfigVersion"),
             ])
             .unwrap(),
-            operation: Identifier::new("attemptUpdate").unwrap(),
+            operation: crate::test_support::fixture_identifier("attemptUpdate"),
         };
         assert_eq!(
             operation.to_string(),

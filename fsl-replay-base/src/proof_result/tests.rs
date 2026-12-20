@@ -264,7 +264,7 @@ pub fn source<A>(items: Vec<TerminalStorage<A>>) -> BackendProviderSource<A> {
 #[test]
 fn bounded_semantic_incomplete_terminal_counts_owned_field_bytes() {
     use filament_semantic_value::catalog::projection::{
-        incomplete_fields_with_funding, FieldFormatter, ProjectionFailure,
+        incomplete_fields, FieldFormatter, ProjectionFailure,
     };
     use filament_semantic_value::incomplete::IncompleteCoded;
     use fsl_foundation::semantic_incomplete::SemanticIncomplete;
@@ -295,8 +295,9 @@ fn bounded_semantic_incomplete_terminal_counts_owned_field_bytes() {
             output_bytes: 1_000_000,
         },
     );
-    let fields = incomplete_fields_with_funding(&Cause, &mut |request| {
-        projection_owner.admit_value_funding(request)
+    let (bounds, storage) = crate::shared_wire::serde_context();
+    let fields = incomplete_fields(&Cause, bounds, storage, &mut |bytes| {
+        projection_owner.admit_output_materialization(bytes)
     })
     .expect("the actual fixture owner admits projection")
     .expect("the cause supports projection")
@@ -347,16 +348,15 @@ pub fn verdict_of(decision: crate::statistical::Decision) -> StatisticalVerdict 
     use crate::statistical::{
         Coverage, StatisticalBasis, StatisticalConfidence, StatisticalMethod, StatisticalProvenance,
     };
-    use filament_exact::Integer;
     use filament_semantic_value::selection::DefinitionRef;
 
-    let half = crate::shared_wire::rational_of(&Integer::one(), &Integer::from(2_u64)).unwrap();
+    let half = || crate::test_support::fixture_rational(1, 2);
     StatisticalVerdict {
         decision,
         bound: crate::statistical::VerdictBound {
             form: crate::statistical::ClaimForm::Probability,
             comparison: crate::statistical::BoundComparison::GreaterOrEqual,
-            threshold: half.clone(),
+            threshold: half(),
             level: None,
         },
         estimate: None,
@@ -365,13 +365,13 @@ pub fn verdict_of(decision: crate::statistical::Decision) -> StatisticalVerdict 
         basis: StatisticalBasis {
             method: StatisticalMethod::Okamoto,
             delay_grid_bits: None,
-            confidence: StatisticalConfidence::new(half.clone(), half.clone(), half.clone())
+            confidence: StatisticalConfidence::new(half(), half(), half())
                 .unwrap(),
             samples: 0,
             draws: 0,
             tests: 0,
-            alpha_per_test: half.clone(),
-            beta_per_test: half,
+            alpha_per_test: half(),
+            beta_per_test: half(),
             coverage: Coverage::FiniteSample,
         },
         provenance: StatisticalProvenance {
@@ -484,7 +484,7 @@ fn a_spelled_test_binding_counts_toward_the_reader_bound() {
 #[trace("TC-522", "FR-127-AC-2", "FR-127-AC-9")]
 #[test]
 fn proof_reader_preserves_every_basis_and_required_certification() {
-    let bases = [
+    let bases = || [
         (
             ProofBasis::Checks { success_checks: 0 },
             Category::Inconclusive,
@@ -502,10 +502,12 @@ fn proof_reader_preserves_every_basis_and_required_certification() {
         (Certification::Uncertified, "uncertified"),
         (Certification::Trusted, "trusted"),
     ];
-    for (basis, category) in bases {
-        for (certification, spelling) in certifications {
+    for (certification, spelling) in certifications {
+        for index in 0..bases().len() {
+            let pick = || bases().into_iter().nth(index).expect("in range");
+            let (basis, category) = pick();
             let value = TerminalValue::Proved {
-                basis: basis.clone(),
+                basis: pick().0,
                 certification,
             };
             let source = BackendProviderSource {
@@ -771,13 +773,13 @@ fn retained_replay_bytes_obey_exact_envelope_bound() {
 #[trace("TC-178", "FR-069-AC-4")]
 #[test]
 fn retained_witness_path_cannot_bypass_envelope_bound() {
-    use filament_exact::{Origin, Role, Value};
+    use filament_exact::Value;
     use filament_semantic_value::provenance::OccurrenceKey;
     use filament_semantic_value::value_path::{RuntimeValuePath, ValuePathStep, ValuePathSubject};
 
     let occurrence = OccurrenceKey::new(
         crate::test_support::fixture_node(7),
-        Origin::new(Role::new("expression"), 0),
+        crate::test_support::fixture_origin("expression", 0),
     );
     let record = crate::SeparatingWitnessRecord {
         quantifier: Some(occurrence.clone()),
@@ -841,7 +843,8 @@ fn retained_replay_stop_frames_cannot_bypass_envelope_bound() {
         read_backend_provider_envelope(&provider, limits).unwrap_err(),
         ProofResultRefusal::BoundExceeded(BoundExceeded {
             bound: (base + 1) as u64,
-            actual: (base + 2) as u128,
+            // The 99-byte call-frame callee is counted in full.
+            actual: (base + 99) as u128,
         })
     );
 
@@ -873,7 +876,7 @@ fn retained_replay_stop_frames_cannot_bypass_envelope_bound() {
 #[trace("TC-191", "FR-072-AC-5")]
 #[test]
 fn retained_field_growth_increases_measured_size() {
-    use filament_exact::{Integer, Origin, Role, Value};
+    use filament_exact::{Integer, Value};
     use filament_semantic_value::provenance::OccurrenceKey;
     use filament_semantic_value::value_path::{RuntimeValuePath, ValuePathStep, ValuePathSubject};
 
@@ -901,7 +904,7 @@ fn retained_field_growth_increases_measured_size() {
     fn base_witness() -> crate::SeparatingWitnessRecord {
         let quantifier = OccurrenceKey::new(
             crate::test_support::fixture_node(7),
-            Origin::new(Role::new("q"), 0),
+            crate::test_support::fixture_origin("q", 0),
         );
         crate::SeparatingWitnessRecord {
             quantifier: Some(quantifier.clone()),
@@ -1019,7 +1022,7 @@ fn retained_field_growth_increases_measured_size() {
         ("quantifier role String", |record| {
             record.quantifier = Some(OccurrenceKey::new(
                 crate::test_support::fixture_node(7),
-                Origin::new(Role::new("qq"), 0),
+                crate::test_support::fixture_origin("qq", 0),
             ));
         }),
         ("deciding Integer", |record| {
@@ -1035,7 +1038,7 @@ fn retained_field_growth_increases_measured_size() {
         ("subject role String", |record| {
             record.value_path.subject = ValuePathSubject::Built(OccurrenceKey::new(
                 crate::test_support::fixture_node(7),
-                Origin::new(Role::new("qq"), 0),
+                crate::test_support::fixture_origin("qq", 0),
             ));
         }),
         ("value path Vec", |record| {
@@ -1259,7 +1262,7 @@ fn to_source_refuses_envelopes_from_distinct_source_documents() {
 #[test]
 fn partial_value_bounds_serialize_positive_infinity_and_exploration() {
     let json = serde_json::json!({
-        "lower": ExactRational::new(crate::shared_wire::whole_rational(&1_i64.into()).unwrap()),
+        "lower": crate::test_support::fixture_exact(1),
         "upper": ExactBound::Infinity,
         "exploration": BoundsExploration::Partial,
     });
@@ -1271,10 +1274,10 @@ fn partial_value_bounds_serialize_positive_infinity_and_exploration() {
 #[test]
 fn exact_entry_bindings_use_the_actual_typed_reference_wire_form() {
     let reference = |identity| {
-        ObjectReference::new(
+        crate::test_support::fixture_object_reference(
             crate::test_support::fixture_universe(1),
             crate::test_support::fixture_effective(2),
-            filament_exact::ObjectId::new(identity).unwrap(),
+            identity,
         )
     };
     let mut entry = ExactEntry {
@@ -1282,7 +1285,7 @@ fn exact_entry_bindings_use_the_actual_typed_reference_wire_form() {
         binding: Some(reference("m")),
         instance: Some(reference("é")),
         value: ExactOrBounds::Bounds {
-            lower: ExactRational::new(crate::shared_wire::whole_rational(&1_i64.into()).unwrap()),
+            lower: crate::test_support::fixture_exact(1),
             upper: ExactBound::Infinity,
         },
         extremum: Some(Extremum::Min),

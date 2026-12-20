@@ -620,7 +620,7 @@ mod value_tests {
             package: crate::request::package::ReplayPackage::read(b"{}", 2)
                 .expect("raw claim metadata is readable"),
             function: Some(
-                QualifiedName::new(vec![filament_exact::Identifier::new("f").unwrap()]).unwrap(),
+                QualifiedName::new(vec![crate::test_support::fixture_identifier("f")]).unwrap(),
             ),
             occurrence_key: None,
             source: std::sync::Arc::new(ReplaySource::Input(Vec::new())),
@@ -639,18 +639,35 @@ mod value_tests {
         }))
     }
 
+    fn text(content: &str) -> ScalarOutcome {
+        ScalarOutcome::Value(Box::new(
+            Value::string(
+                content,
+                crate::test_support::fixture_bounds(),
+                crate::test_support::fixture_storage(),
+            )
+            .expect("the fixture text admits"),
+        ))
+    }
+
+    fn limits() -> fsl_foundation::identity_text::WireLimits<'static> {
+        fsl_foundation::identity_text::WireLimits::new(
+            crate::test_support::fixture_bounds(),
+            crate::test_support::fixture_storage(),
+        )
+    }
+
     #[test]
     #[trace("FR-357-AC-10")]
     fn boxed_value_agreement_retains_value_and_counts_content_bytes() {
         // Six UTF-8 bytes per repetition; this is content, not a Box pointer.
-        let outcome = ScalarOutcome::Value(Box::new(Value::String("Aλ雪".repeat(16))));
+        let content = "Aλ雪".repeat(16);
+        let outcome = text(&content);
         assert_eq!(outcome.measured_bytes(), 96);
-        let equal = ScalarOutcome::Value(Box::new(Value::String("Aλ雪".repeat(16))));
-        let unequal = ScalarOutcome::Value(Box::new(Value::String("Aλ雪".repeat(16) + "!")));
-        assert!(outcome.same_as(&equal));
-        assert_eq!(outcome, equal);
-        assert!(!outcome.same_as(&unequal));
-        assert_ne!(outcome, unequal);
+        let equal = text(&content);
+        let unequal = text(&(content.clone() + "!"));
+        assert!(outcome.same_as(&equal, &limits()).unwrap());
+        assert!(!outcome.same_as(&unequal, &limits()).unwrap());
 
         let ScalarOutcome::Value(value) = &outcome else {
             panic!("the fixture must retain a real value");
@@ -661,39 +678,36 @@ mod value_tests {
             panic!("the fixture must retain its function claim");
         };
         let claim_bytes = identity.measured_bytes();
-        let agreement =
-            ScalarAgreement::compare(claim, outcome).expect("equal value contents must agree");
+        let agreement = ScalarAgreement::compare(claim, outcome, &limits())
+            .expect("the comparison is not stopped")
+            .expect("equal value contents must agree");
         assert_eq!(agreement.measured_bytes(), claim_bytes + 96);
         let Some(ScalarOutcome::Value(value)) = agreement.outcome() else {
             panic!("the agreement must retain the exact value");
         };
         assert!(std::ptr::eq(value.as_ref(), original));
-        assert!(matches!(value.as_ref(), Value::String(text) if text == &"Aλ雪".repeat(16)));
-
-        let copied = agreement.clone();
-        assert_eq!(copied.outcome(), agreement.outcome());
-        assert_eq!(copied.measured_bytes(), agreement.measured_bytes());
+        assert!(matches!(value.as_ref(), Value::String(text) if text.as_str() == content));
     }
 
     #[test]
     #[trace("FR-357-AC-10")]
     fn boxed_value_divergence_returns_the_original_unequal_outcome() {
-        let generated = ScalarOutcome::Value(Box::new(Value::String("Aλ雪".repeat(16))));
-        let outcome = ScalarOutcome::Value(Box::new(Value::String("Aλ雪".repeat(16) + "!")));
+        let content = "Aλ雪".repeat(16);
+        let generated = text(&content);
+        let outcome = text(&(content.clone() + "!"));
         let ScalarOutcome::Value(value) = &outcome else {
             panic!("the fixture must retain a real value");
         };
         let original = std::ptr::from_ref(value.as_ref());
-        let returned = ScalarAgreement::compare(function_claim(generated.clone()), outcome)
+        let returned = ScalarAgreement::compare(function_claim(text(&content)), outcome, &limits())
+            .expect("the comparison is not stopped")
             .expect_err("unequal value contents must not construct an agreement");
-        assert_ne!(returned, generated);
+        assert!(!returned.same_as(&generated, &limits()).unwrap());
         assert_eq!(returned.measured_bytes(), 97);
         let ScalarOutcome::Value(value) = returned else {
             panic!("divergence must return its original value");
         };
         assert!(std::ptr::eq(value.as_ref(), original));
-        assert!(
-            matches!(value.as_ref(), Value::String(text) if text == &("Aλ雪".repeat(16) + "!"))
-        );
+        assert!(matches!(value.as_ref(), Value::String(text) if text.as_str() == content.clone() + "!"));
     }
 }

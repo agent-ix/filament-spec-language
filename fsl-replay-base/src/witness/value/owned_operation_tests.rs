@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Qualify retained witness operations, including their redacted formatting.
 
-use filament_exact::{OriginalDeclarationKey, PathSegment};
+use filament_exact::PathSegment;
 use ix_trace_rs::trace;
 
 use super::*;
+use crate::test_support::{fixture_bounds, fixture_storage};
 
 mod expected {
     #[derive(Debug)]
@@ -19,12 +20,11 @@ mod expected {
 }
 
 fn declaration() -> NodeKey {
-    NodeKey::new(
+    crate::test_support::fixture_key(
         "test/witness",
         vec![PathSegment::Text("sensitive-node".into())],
         0,
     )
-    .expect("valid declaration identity")
 }
 
 fn leaves() -> Vec<WitnessValue> {
@@ -55,18 +55,22 @@ fn leaves() -> Vec<WitnessValue> {
                 numerator: 2_i64.into(),
                 denominator: 3_i64.into(),
             },
-            unit: UnitId::compound(Vec::new()),
+            unit: UnitId::Compound(
+                filament_exact::StorageBox::admitted(Vec::new(), fixture_bounds(), fixture_storage())
+                    .expect("an empty compound unit admits"),
+            ),
         },
         WitnessValue::Quantity {
             magnitude: QuantityMagnitude::Decimal {
                 coefficient: 125_i64.into(),
                 scale: 2_i64.into(),
             },
-            unit: UnitId::declared(declaration()),
+            unit: UnitId::Declared(declaration()),
         },
         WitnessValue::Reference {
-            universe: UniverseId::new(declaration()),
-            object_type: EffectiveId::new(None, OriginalDeclarationKey::new("model", "object")),
+            universe: UniverseId::construct(declaration(), fixture_bounds(), fixture_storage())
+                .expect("a universe"),
+            object_type: crate::test_support::fixture_effective(9),
             identity: vec![0, 1, 255],
         },
         WitnessValue::Option(None),
@@ -142,7 +146,19 @@ fn wrap(child: WitnessValue, index: usize) -> (WitnessValue, &'static str, u64) 
 }
 
 fn recursive_copy(value: &WitnessValue) -> WitnessValue {
-    value.with_children(value.children().into_iter().map(recursive_copy).collect())
+    value
+        .with_children(
+            value.children().into_iter().map(recursive_copy).collect(),
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("a fixture copy admits")
+}
+
+fn copy_of(value: &WitnessValue) -> WitnessValue {
+    value
+        .checked_copy(fixture_bounds(), fixture_storage())
+        .expect("a fixture copy admits")
 }
 
 fn assert_redacted_modes(value: &WitnessValue, kind: &'static str, nodes: u64) {
@@ -173,13 +189,13 @@ fn witness_owned_operations_keep_generated_shapes_and_redacted_debug() {
     for (seed, leaf) in leaves().into_iter().enumerate() {
         let mut value = leaf;
         for depth in 0..8 {
-            let copied = value.clone();
+            let copied = copy_of(&value);
             let recursive = recursive_copy(&value);
             assert_eq!(copied, recursive);
             assert_eq!(copied, value);
             assert_eq!(
-                copied.to_value_text().map_err(|error| error.to_string()),
-                value.to_value_text().map_err(|error| error.to_string())
+                copied.to_value_text(fixture_bounds(), fixture_storage()).map_err(|error| error.to_string()),
+                value.to_value_text(fixture_bounds(), fixture_storage()).map_err(|error| error.to_string())
             );
             let (wrapped, kind, added) = wrap(value, seed + depth);
             let nodes = copied.node_count() + added;
@@ -224,7 +240,7 @@ fn witness_actual_mixed_owners_clone_compare_redact_and_release_on_a_small_stack
                 nodes += added;
             }
             assert_eq!(value.node_count(), nodes);
-            let mut copied = value.clone();
+            let mut copied = copy_of(&value);
             assert_eq!(value, copied);
             assert_redacted_modes(&copied, kind, nodes);
             *deepest_mut(&mut copied) = WitnessValue::Integer(256);

@@ -1118,6 +1118,15 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
 
+    fn parse(bytes: &[u8]) -> Result<ProductAction, ProductActionRefusal> {
+        ProductAction::parse(
+            bytes,
+            crate::test_support::fixture_bounds(),
+            crate::test_support::fixture_storage(),
+        )
+        .expect("the fixture bounds do not stop a parse")
+    }
+
     const A: &str = r#"[{"op":"A"},{"o":"1"},[]]"#;
     const B: &str = r#"[{"op":"B"},{"o":"1"},[]]"#;
 
@@ -1131,7 +1140,7 @@ mod tests {
         let text = body(&format!(
             r#"[[[[{A},"2"]],[[{B},{{"rank":"0","steps":"3"}}]]]]"#
         ));
-        let parsed = ProductAction::parse(text.as_bytes()).expect("a class row");
+        let parsed = parse(text.as_bytes()).expect("a class row");
         let ProductAction::FreeDelays(rows) = &parsed else {
             panic!("a free-delay action")
         };
@@ -1148,7 +1157,7 @@ mod tests {
         ] {
             let malformed = body(&format!(r#"[[[[{A},"2"]],[[{B},{class}]]]]"#));
             assert!(
-                ProductAction::parse(malformed.as_bytes()).is_err(),
+                parse(malformed.as_bytes()).is_err(),
                 "{class}"
             );
         }
@@ -1171,11 +1180,11 @@ mod tests {
             r#"["idle-observe"]"#.to_owned(),
             format!(r#"["workload-resolve",{B},"0"]"#),
         ] {
-            let parsed = ProductAction::parse(text.as_bytes()).expect("a canonical body parses");
+            let parsed = parse(text.as_bytes()).expect("a canonical body parses");
             assert_eq!(parsed.to_bytes().expect("it writes"), text.as_bytes());
         }
         let ProductAction::FreeDelays(parsed) =
-            ProductAction::parse(body(&rows).as_bytes()).expect("parses")
+            parse(body(&rows).as_bytes()).expect("parses")
         else {
             panic!("a free-delays body");
         };
@@ -1192,7 +1201,7 @@ mod tests {
     #[trace("TC-631", "FR-196-AC-14")]
     #[test]
     fn malformed_octets_tags_members_and_delays_refuse() {
-        let refused = |text: &str| ProductAction::parse(text.as_bytes()).expect_err(text);
+        let refused = |text: &str| parse(text.as_bytes()).expect_err(text);
         assert_eq!(refused(r#"[ "delay"]"#), ProductActionRefusal::NotCanonical);
         assert_eq!(refused(r#"["delay""#), ProductActionRefusal::NotCanonical);
         assert_eq!(refused(r#"["drawn-timed"]"#), ProductActionRefusal::Shape);

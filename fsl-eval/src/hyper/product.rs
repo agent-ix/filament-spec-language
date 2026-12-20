@@ -191,11 +191,7 @@ fn restore_component(
             ))?
             .map_err(HyperReconstructionError::Stopped),
         ModelComponentReconstruction::CanonicalKey(key) => {
-            Ok(system.restore_state_key_for_reconstruction(
-                key,
-                IdentityLimits::default(),
-                ctx,
-            )?)
+            Ok(system.restore_state_key_for_reconstruction(key, IdentityLimits::default(), ctx)?)
         }
     }
 }
@@ -719,7 +715,7 @@ pub enum BodySense {
 }
 
 /// What [`HyperProduct::new`] reads.
-pub struct HyperInputs<'r, 's, 'b> {
+pub struct HyperInputs<'r, 's> {
     /// The `ModelSystem` of each trace variable's subject, in quantifier
     /// order; two variables of one alias name the same system.
     pub systems: Vec<&'r ModelSystem<'s>>,
@@ -737,9 +733,6 @@ pub struct HyperInputs<'r, 's, 'b> {
     pub matcher: Option<&'r dyn StepMatch>,
     /// FR-184's `max_automaton_states`.
     pub max_automaton_states: u64,
-    /// The route's execution context, which every atom and `μ_U` evaluation
-    /// and the automaton translation run under.
-    pub ctx: &'r mut EvalContext<'b>,
     /// The clause's copy group when the product canonicalises under it
     /// (FR-174): the body's automaton is then built in normal form. Only a
     /// product of the [`BodySense::Negated`] body canonicalises: a possibility
@@ -766,9 +759,11 @@ enum Before {
 }
 
 /// The self-composition of a hyper clause's subjects as a
-/// [`TransitionSystem`] (ADR-023 HC-1).
-pub struct HyperProduct<'r, 's, 'b> {
-    pub(super) joint: Joint<'r, 's, 'b>,
+/// [`TransitionSystem`] (ADR-023 HC-1). It holds no context: every atom and
+/// `μ_U` evaluation and every component expansion runs under the context its
+/// caller passes.
+pub struct HyperProduct<'r, 's> {
+    pub(super) joint: Joint<'r, 's>,
     pub(super) automaton: RefCell<PropertyAutomaton>,
     pub(super) copy_swap: Option<CopySwap>,
     pub(super) key_generators: Vec<Permutation>,
@@ -784,37 +779,40 @@ pub struct HyperProduct<'r, 's, 'b> {
     reads_no_run: bool,
 }
 
-impl<'r, 's, 'b> HyperProduct<'r, 's, 'b> {
-    /// Compact reconstruction metadata for an admitted product state.
+impl<'r, 's> HyperProduct<'r, 's> {
+    /// Compact reconstruction metadata for an admitted product state, its
+    /// components packed under `ctx`.
     pub fn reconstruction_data(
         &self,
         state: &HyperState,
+        ctx: &EvalContext<'_>,
     ) -> Result<HyperReconstruction, HyperReconstructionError> {
-        HyperReconstruction::capture(&self.joint.systems, state, &self.joint.ctx())
+        HyperReconstruction::capture(&self.joint.systems, state, ctx)
     }
 
-    /// Restore an admitted product state without evaluating model successors
-    /// or matching seams again.
+    /// Restore an admitted product state under `ctx` without evaluating model
+    /// successors or matching seams again.
     pub fn restore_reconstruction(
         &self,
         reconstruction: &HyperReconstruction,
+        ctx: &EvalContext<'_>,
     ) -> Result<HyperState, HyperReconstructionError> {
-        reconstruction.restore(&self.joint.systems, &self.automaton(), &self.joint.ctx())
+        reconstruction.restore(&self.joint.systems, &self.automaton(), ctx)
     }
 
     pub(super) fn property_key(&self, property: &Property) -> PropertyKey {
         let state = HyperState::new(Vec::new(), property.clone());
         HyperKey::property_key(&self.joint.systems, &state, &self.automaton.borrow())
     }
-    /// Translate the body, negated or itself as `inputs.sense` says, and bind
-    /// the product to its inputs. The initial states are read by
-    /// [`Self::start`].
+    /// Translate the body, negated or itself as `inputs.sense` says, under
+    /// the cancellation of `ctx`, and bind the product to its inputs. The
+    /// initial states are read by [`Self::start`].
     ///
     /// # Errors
     ///
     /// [`AutomatonError`] when the body has no property automaton, or
     /// `max_automaton_states` admits no state.
-    pub fn new(inputs: HyperInputs<'r, 's, 'b>) -> Result<Self, AutomatonError> {
+    pub fn new(inputs: HyperInputs<'r, 's>, ctx: &EvalContext<'_>) -> Result<Self, AutomatonError> {
         let generators: Vec<Vec<usize>> = inputs
             .copy_swap
             .iter()
@@ -830,13 +828,13 @@ impl<'r, 's, 'b> HyperProduct<'r, 's, 'b> {
                 inputs.profile,
                 inputs.max_automaton_states,
                 symmetry.as_ref(),
-                inputs.ctx.bounds().cancel().clone(),
+                ctx.bounds().cancel().clone(),
             )?,
             BodySense::Itself => translate_itself(
                 inputs.body,
                 inputs.profile,
                 inputs.max_automaton_states,
-                inputs.ctx.bounds().cancel().clone(),
+                ctx.bounds().cancel().clone(),
             )?,
         };
         let start = automaton.initial()?;
@@ -851,7 +849,6 @@ impl<'r, 's, 'b> HyperProduct<'r, 's, 'b> {
                     existential: None,
                 },
                 automaton.atoms().to_vec(),
-                inputs.ctx,
             ),
             automaton: RefCell::new(automaton),
             copy_swap: inputs
@@ -869,21 +866,21 @@ impl<'r, 's, 'b> HyperProduct<'r, 's, 'b> {
         })
     }
 
-    /// Read the initial product states: every tuple of initial states, each
-    /// component from its own subject's list, with the automaton reading joint
-    /// position 0.
+    /// Read the initial product states under `ctx`: every tuple of initial
+    /// states, each component from its own subject's list, with the automaton
+    /// reading joint position 0.
     ///
     /// # Errors
     ///
     /// The stop the exploration engine takes; [`Self::take_halt`] says why.
-    pub fn start(&mut self) -> Result<(), ExpansionStop> {
+    pub fn start(&mut self, ctx: &mut EvalContext<'_>) -> Result<(), ExpansionStop> {
         let lists: Vec<Vec<ModelSimState>> = self
             .joint
             .systems
             .iter()
             .enumerate()
             .map(|(component, system)| {
-                system.try_initial(&mut self.joint.ctx()).map_err(|stop| {
+                system.try_initial(ctx).map_err(|stop| {
                     self.joint
                         .record(HyperProductHalt::Expansion { component, stop })
                 })
@@ -891,13 +888,13 @@ impl<'r, 's, 'b> HyperProduct<'r, 's, 'b> {
             .collect::<Result<_, _>>()?;
         let mut initial = Vec::new();
         for components in cartesian(&lists) {
-            if self.cut(&components)? {
+            if self.cut(&components, ctx)? {
                 self.boundary.set(self.boundary.get().saturating_add(1));
                 continue;
             }
-            let reading = self.joint.reading(&components)?;
+            let reading = self.joint.reading(&components, ctx)?;
             for property in self.step(Before::Start, &reading)? {
-                initial.push(self.created(components.clone(), property)?);
+                initial.push(self.created(components.clone(), property, ctx)?);
             }
         }
         self.initial = initial;
@@ -920,20 +917,22 @@ impl<'r, 's, 'b> HyperProduct<'r, 's, 'b> {
         self.boundary.get()
     }
 
-    /// Whether the state constraint is false at some component of
-    /// `components`; always `false` with none selected.
-    fn cut(&self, components: &[ModelSimState]) -> Result<bool, ExpansionStop> {
+    /// Whether the state constraint, read under `ctx`, is false at some
+    /// component of `components`; always `false` with none selected.
+    fn cut(
+        &self,
+        components: &[ModelSimState],
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<bool, ExpansionStop> {
         let Some(name) = self.constraint else {
             return Ok(false);
         };
         let mut cut = false;
         for (component, (system, state)) in self.joint.systems.iter().zip(components).enumerate() {
-            let value = system
-                .constraint_value(state, name, &mut self.joint.ctx())
-                .map_err(|stop| {
-                    self.joint
-                        .record(HyperProductHalt::Expansion { component, stop })
-                })?;
+            let value = system.constraint_value(state, name, ctx).map_err(|stop| {
+                self.joint
+                    .record(HyperProductHalt::Expansion { component, stop })
+            })?;
             match value {
                 ConstraintValue::Holds => {}
                 ConstraintValue::Boundary => cut = true,
@@ -971,10 +970,11 @@ impl<'r, 's, 'b> HyperProduct<'r, 's, 'b> {
         &self,
         components: Vec<ModelSimState>,
         property: Property,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<HyperState, ExpansionStop> {
         let unknown_successors = self.reads_no_run
             && matches!(property, Property::Dead)
-            && self.unknown_successors(&components)?;
+            && self.unknown_successors(&components, ctx)?;
         Ok(HyperState {
             property_key: Some(Rc::new(self.property_key(&property))),
             components,
@@ -984,18 +984,22 @@ impl<'r, 's, 'b> HyperProduct<'r, 's, 'b> {
     }
 
     /// Whether a contract conjunction of some component of `components` has no
-    /// value or is refused, read once for each joint model state.
-    fn unknown_successors(&self, components: &[ModelSimState]) -> Result<bool, ExpansionStop> {
-        let keys = self.joint.state_keys(components)?;
+    /// value or is refused, read under `ctx` once for each joint model state.
+    fn unknown_successors(
+        &self,
+        components: &[ModelSimState],
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<bool, ExpansionStop> {
+        let keys = self.joint.state_keys(components, ctx)?;
         if let Some(known) = self.no_run_contracts.borrow().get(&keys) {
             return Ok(*known);
         }
         let mut unknown = false;
         for (component, model) in components.iter().enumerate() {
-            self.joint.poll()?;
+            self.joint.poll(ctx)?;
             unknown |= self
                 .joint
-                .stepping(component, model)?
+                .stepping(component, model, ctx)?
                 .contracts
                 .into_iter()
                 .any(|finding| {
@@ -1049,7 +1053,7 @@ impl<'r, 's, 'b> HyperProduct<'r, 's, 'b> {
     }
 }
 
-impl TransitionSystem for HyperProduct<'_, '_, '_> {
+impl TransitionSystem for HyperProduct<'_, '_> {
     type State = HyperState;
     type TransitionId = HyperTransition;
     type Key = HyperKey;
@@ -1092,9 +1096,9 @@ impl TransitionSystem for HyperProduct<'_, '_, '_> {
     fn successors(
         &self,
         state: &HyperState,
-        _ctx: &mut EvalContext<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Expansion<HyperTransition, HyperState, HyperFinding>, ExpansionStop> {
-        self.joint.poll()?;
+        self.joint.poll(ctx)?;
         let before = match &state.property {
             // The first phase ends at this state; nothing follows it.
             Property::Undefined { .. } => {
@@ -1117,7 +1121,7 @@ impl TransitionSystem for HyperProduct<'_, '_, '_> {
         let mut findings = Vec::new();
         let mut options: Vec<Options> = Vec::with_capacity(state.components.len());
         for (component, model) in state.components.iter().enumerate() {
-            let stepping = self.joint.stepping(component, model)?;
+            let stepping = self.joint.stepping(component, model, ctx)?;
             findings.extend(
                 stepping
                     .contracts
@@ -1135,12 +1139,12 @@ impl TransitionSystem for HyperProduct<'_, '_, '_> {
         let mut successors = Vec::new();
         let mut cut = false;
         for (step, posts) in self.joint.joint_steps(&options)? {
-            match self.joint.matched_universal(&step)? {
+            match self.joint.matched_universal(&step, ctx)? {
                 Matched::Fails => continue,
                 Matched::Holds => {}
                 Matched::Undefined { conjunct, cause } => {
                     findings.push(HyperFinding::MatchUndefined {
-                        posts: self.joint.state_keys(&posts)?,
+                        posts: self.joint.state_keys(&posts, ctx)?,
                         step,
                         conjunct,
                         cause,
@@ -1152,13 +1156,13 @@ impl TransitionSystem for HyperProduct<'_, '_, '_> {
                     continue;
                 }
             }
-            if self.cut(&posts)? {
+            if self.cut(&posts, ctx)? {
                 cut = true;
                 continue;
             }
-            let reading = self.joint.reading(&posts)?;
+            let reading = self.joint.reading(&posts, ctx)?;
             for property in self.step(before, &reading)? {
-                successors.push((step.clone(), self.created(posts.clone(), property)?));
+                successors.push((step.clone(), self.created(posts.clone(), property, ctx)?));
             }
         }
         if cut {
