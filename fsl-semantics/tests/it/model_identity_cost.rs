@@ -12,7 +12,7 @@ use filament_checked::model::domain_package::DomainPackageRef;
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationLimitKind};
 use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, ObjectTypeRecord};
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
-use fsl_semantics::model::normalize::{normalize_with_meter, NormalizeOutcome};
+use fsl_semantics::model::normalize::NormalizeOutcome;
 use ix_trace_rs::trace;
 
 /// One object type and its direct supertypes, by node name.

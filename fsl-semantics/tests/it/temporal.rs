@@ -70,3 +70,31 @@ mod timed_declarations;
 mod timed_intervals;
 #[cfg(feature = "test-support")]
 mod timed_model;
+
+/// A checked copy of a rational under the roomy limits.
+pub(crate) fn rat_copy(value: &filament_exact::Rational) -> filament_exact::Rational {
+    kernel::built(value.checked_copy(&kernel::bounds(), &kernel::storage()))
+}
+
+/// A checked copy of a value type under the roomy limits.
+pub(crate) fn type_copy(value: &filament_exact::ValueType) -> filament_exact::ValueType {
+    kernel::built(value.checked_copy(&kernel::bounds(), &kernel::storage()))
+}
+
+/// The text segments of a node key's direct path.
+pub(crate) fn path_texts(key: &filament_exact::NodeKey) -> Vec<&str> {
+    key.view()
+        .path()
+        .map(|segment| match segment {
+            filament_exact::PathSegmentView::Text(text) => text,
+            filament_exact::PathSegmentView::Node(_) => panic!("a text segment: {key:?}"),
+        })
+        .collect()
+}
+
+/// A checked copy of an operation declaration under the roomy limits.
+pub(crate) fn operation_copy(
+    declaration: &filament_checked::model::operation::OperationDeclaration,
+) -> filament_checked::model::operation::OperationDeclaration {
+    kernel::built(declaration.checked_copy(&kernel::bounds(), &kernel::storage()))
+}

@@ -5,14 +5,14 @@
 pub mod automata;
 pub mod ids;
 pub mod model;
+pub mod route;
 pub mod type_form;
+
+#[path = "../../../../fsl-semantics/tests/support/kernel.rs"]
+pub(crate) mod kernel;
 
 #[path = "../../../../tests/support/cargo_artifacts.rs"]
 pub(crate) mod cargo_artifacts;
-
-#[path = "../../../../tests/support/admitted_charge.rs"]
-mod admitted_charge;
-pub(crate) use admitted_charge::admitted_charge_points;
 
 /// A checked package, the admitted domain it selects, the provisioned
 /// snapshot documents and the reference of the initial snapshot: the one
@@ -57,7 +57,7 @@ impl World {
         .expect("S1 parses the unit");
         assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
         let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-        let models = fsl_semantics::model::intake::admit_unit(
+        let models = kernel::admit_unit(
             &built.selections().models,
             packages,
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
@@ -72,7 +72,7 @@ impl World {
             )
         })
         .expect("the operation clauses parse");
-        let assembled = fsl_semantics::check::PackageDeclarations::assemble(
+        let assembled = kernel::assemble(
             parsed.source().reference().clone(),
             "fixture".to_owned(),
             built,

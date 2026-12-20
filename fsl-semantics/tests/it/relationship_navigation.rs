@@ -8,17 +8,14 @@ use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::node::{EndSide, NodeKind};
 use filament_checked::CheckedNode;
 use filament_exact::{
-    CardinalityBound, CollectionKind, CollectionType, EffectiveId, IllTypedCause, Presence,
-    ValueType,
+    CardinalityBound, CollectionKind, EffectiveId, IllTypedCause, Presence, ValueType,
 };
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::FieldRef;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::SourceCheckedGraph;
-use fsl_semantics::check::{
-    AmbiguousMember, CheckCause, MemberCandidate, PackageDeclarations, SemanticCheckRefusal,
-};
+use fsl_semantics::check::{AmbiguousMember, CheckCause, MemberCandidate, SemanticCheckRefusal};
 use fsl_semantics::family::FamilyKind;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{
@@ -376,7 +373,7 @@ pub(crate) fn navigations(graph: &SourceCheckedGraph) -> Vec<(ValueType, Declara
             NodeKind::Navigate {
                 relationship, role, ..
             } => Some((
-                node.value_type().clone(),
+                crate::type_copy(node.value_type()),
                 relationship.clone(),
                 role.clone(),
             )),
@@ -399,7 +396,15 @@ fn assert_navigates(
     let (value_type, relationship, role) = expected(&graph);
     assert_eq!(
         navigations(&graph),
-        vec![(value_type, relationship, role.to_owned()); occurrences],
+        (0..occurrences)
+            .map(|_| {
+                (
+                    crate::type_copy(&value_type),
+                    relationship.clone(),
+                    role.to_owned(),
+                )
+            })
+            .collect::<Vec<_>>(),
         "{body} on M::{owner}"
     );
 }

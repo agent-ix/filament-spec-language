@@ -94,9 +94,16 @@ fn fixture_with(relationships: serde_json::Value) -> Fixture {
             .expect("check model");
     let model = StateModel::new(
         graph.checked().model_selections(),
-        graph.scope().types(),
+        crate::kernel::built(
+            graph
+                .scope()
+                .types()
+                .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+        ),
         &packages,
         ModelNormalizationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("model views");
     let header = json!({"identity": PACKAGE_IDENTITY});
@@ -176,9 +183,13 @@ fn admit(
     objects: Vec<serde_json::Value>,
 ) -> Result<(ModelState, SelectedAnchor), AdmissionFailure> {
     let (selected, provision) = snapshot(fixture, observation, anchor, complete, objects);
-    fixture
-        .model
-        .admit_initial(&provision, &selected, ObservationLimits::default(), &crate::kernel::bounds(), &crate::kernel::storage())
+    fixture.model.admit_initial(
+        &provision,
+        &selected,
+        ObservationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
+    )
 }
 
 fn refused(failure: Option<AdmissionFailure>) -> AdmissionRecord {
@@ -240,7 +251,7 @@ fn an_initial_snapshot_admits_into_typed_objects_and_its_initialization_anchor()
     assert_integer(&a.fields[&field("versionNumber")], 1);
     let b = &objects["b"];
     assert_integer(&b.fields[&field("versionNumber")], 2);
-    let Value::Reference(parent) = &b.fields[&field("parent")] else {
+    let Value::Reference(parent) = &*b.fields[&field("parent")] else {
         panic!("parent holds a reference")
     };
     assert_eq!(parent.object().as_str(), "a");
@@ -339,7 +350,9 @@ fn slots(
                 .objects()
                 .attribute(types, reference, &attribute.identity());
             let value = match slot {
-                Some(FieldValue::Present(value)) => Some(value.clone()),
+                Some(FieldValue::Present(value)) => Some(crate::kernel::built(
+                    value.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+                )),
                 Some(FieldValue::Absent) => None,
                 other => panic!("unexpected slot {other:?}"),
             };
@@ -355,12 +368,23 @@ fn a_states_observation_matches_the_environment_fr106_admits_from_the_same_docum
         snapshot(&fixture, "current", initial_anchor(), true, two_objects());
     let (state, _) = fixture
         .model
-        .admit_initial(&provision, &selected, ObservationLimits::default(), &crate::kernel::bounds(), &crate::kernel::storage())
+        .admit_initial(
+            &provision,
+            &selected,
+            ObservationLimits::default(),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
+        )
         .expect("admits");
     let identity = label("state");
     let observation = fixture
         .model
-        .observation(&state, identity.clone(), &crate::kernel::bounds(), &crate::kernel::storage())
+        .observation(
+            &state,
+            identity.clone(),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
+        )
         .expect("observation");
     assert_eq!(observation.identity, identity);
     assert_eq!(
@@ -431,10 +455,15 @@ fn a_changed_state_observes_its_changed_field() {
         .object_mut(&population_key(), "a")
         .expect("a")
         .fields
-        .insert(field("versionNumber"), integer(5));
+        .insert(field("versionNumber"), boxed(integer(5)));
     let observation = fixture
         .model
-        .observation(&state, label("changed"), &crate::kernel::bounds(), &crate::kernel::storage())
+        .observation(
+            &state,
+            label("changed"),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
+        )
         .expect("observation");
     let (_, universe) = declared_type_universe_for(
         fixture.graph.checked().model_selections(),
@@ -467,7 +496,12 @@ fn a_state_that_lacks_a_required_field_has_no_observation() {
         .fields
         .clear();
     assert!(matches!(
-        fixture.model.observation(&state, label("broken"), &crate::kernel::bounds(), &crate::kernel::storage()),
+        fixture.model.observation(
+            &state,
+            label("broken"),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage()
+        ),
         Err(AdmissionFailure::Fault(_))
     ));
 }
@@ -475,11 +509,13 @@ fn a_state_that_lacks_a_required_field_has_no_observation() {
 fn states_object(version: i64) -> StateObject {
     StateObject {
         type_identity: config_version_key(),
-        fields: BTreeMap::from([(field("versionNumber"), integer(version))]),
+        fields: BTreeMap::from([(field("versionNumber"), boxed(integer(version)))]),
     }
 }
 
-fn frame_objects<'a>(objects: &'a BTreeMap<String, StateObject>) -> Vec<FrameObject<'a, Value>> {
+fn frame_objects<'a>(
+    objects: &'a BTreeMap<String, StateObject>,
+) -> Vec<FrameObject<'a, filament_exact::StorageBox<Value>>> {
     objects
         .iter()
         .map(|(key, object)| FrameObject {
@@ -523,7 +559,7 @@ fn decide(
         &frame,
         &frame_objects(pre),
         &frame_objects(post),
-        |_, pre, post| Ok(same(pre, post)),
+        |_, pre, post| Ok(same(pre.map(|value| &**value), post.map(|value| &**value))),
         &mut |_: FrameCharge| Ok::<(), std::convert::Infallible>(()),
     )
     .map(|delta| (delta.created, delta.deleted))
@@ -653,11 +689,22 @@ fn a_states_observation_navigates_the_relationships_its_snapshot_listed() {
     };
     let (state, _) = fixture
         .model
-        .admit_initial(&provision, &selected, ObservationLimits::default(), &crate::kernel::bounds(), &crate::kernel::storage())
+        .admit_initial(
+            &provision,
+            &selected,
+            ObservationLimits::default(),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
+        )
         .expect("admits");
     let observation = fixture
         .model
-        .observation(&state, label("state"), &crate::kernel::bounds(), &crate::kernel::storage())
+        .observation(
+            &state,
+            label("state"),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
+        )
         .expect("observation");
     let (admitted, _) = admit_current_snapshot(
         fixture.graph.checked().model_selections(),
@@ -757,7 +804,12 @@ fn a_states_observation_navigates_the_relationships_its_snapshot_listed() {
     };
     let next = fixture
         .model
-        .observation(&empty_state, label("next-state"), &crate::kernel::bounds(), &crate::kernel::storage())
+        .observation(
+            &empty_state,
+            label("next-state"),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
+        )
         .expect("the same model observes another state");
     assert!(next.populations.is_empty());
     assert!(next.environment.population_completeness().is_empty());
@@ -768,4 +820,12 @@ fn a_states_observation_navigates_the_relationships_its_snapshot_listed() {
             .state(&relationship),
         ExtentState::Unlisted
     );
+}
+
+fn boxed(value: Value) -> filament_exact::StorageBox<Value> {
+    crate::kernel::built(filament_exact::StorageBox::admitted(
+        value,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
+    ))
 }

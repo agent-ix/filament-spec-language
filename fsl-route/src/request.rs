@@ -1613,25 +1613,21 @@ fn candidates_of(
 
 /// Generous limits shared by the unit tests.
 #[cfg(test)]
-pub(crate) fn tests_limits() -> (&'static Bounds, &'static StorageBudget) {
-    static LIMITS: std::sync::OnceLock<(Bounds, StorageBudget)> = std::sync::OnceLock::new();
-    let limits = LIMITS.get_or_init(|| {
-        let values = filament_exact::ValueLimits {
-            integer_bits: 1 << 16,
-            decimal_digits: 1 << 16,
-            scale_expansion: 1 << 16,
-            text_input_bytes: 1 << 16,
-            text_scalars: 1 << 16,
-            normalized_scalars: 1 << 16,
-            unit_edges: 1 << 16,
-            value_occurrences: 1 << 16,
-        };
-        (
-            Bounds::new(values, filament_exact::Cancel::new()),
-            StorageBudget::new(filament_exact::StorageClass::Workspace, 1 << 34),
-        )
-    });
-    (&limits.0, &limits.1)
+pub(crate) fn tests_limits() -> (Bounds, StorageBudget) {
+    let values = filament_exact::ValueLimits {
+        integer_bits: 1 << 16,
+        decimal_digits: 1 << 16,
+        scale_expansion: 1 << 16,
+        text_input_bytes: 1 << 16,
+        text_scalars: 1 << 16,
+        normalized_scalars: 1 << 16,
+        unit_edges: 1 << 16,
+        value_occurrences: 1 << 16,
+    };
+    (
+        Bounds::new(values, filament_exact::Cancel::new()),
+        StorageBudget::new(filament_exact::StorageClass::Workspace, 1 << 34),
+    )
 }
 
 #[cfg(test)]
@@ -1710,8 +1706,8 @@ mod tests {
             "fixture".to_owned(),
             vec![filament_exact::PathSegment::Text(format!("n{fill}"))],
             0,
-            bounds,
-            storage,
+            &bounds,
+            &storage,
         )
         .expect("a fixture node key is well formed")
     }
@@ -1719,11 +1715,12 @@ mod tests {
     /// The first `expression` occurrence of node 9.
     fn occurrence() -> OccurrenceKey {
         let (bounds, storage) = tests_limits();
-        let role = filament_exact::Role::construct("expression".to_owned(), bounds, storage)
+        let role = filament_exact::Role::construct("expression".to_owned(), &bounds, &storage)
             .expect("a fixture role");
         OccurrenceKey::new(
             node(9),
-            filament_exact::Origin::construct(role, 0, bounds, storage).expect("a fixture origin"),
+            filament_exact::Origin::construct(role, 0, &bounds, &storage)
+                .expect("a fixture origin"),
         )
     }
 
@@ -1832,6 +1829,7 @@ mod tests {
     #[trace("TC-438", "FR-097-AC-3")]
     #[test]
     fn tc_438_a_bounded_request_is_its_own_item() {
+        let limits = tests_limits();
         let mut writer = RequestWriter::new();
         let requirements = claim(&[
             (key(1, &[]), DomainKind::Collection),
@@ -1846,7 +1844,7 @@ mod tests {
                     (key(1, &[]), FiniteBound::cardinality(8)),
                     (key(1, &[0]), depth(3)),
                 ]),
-                crate::request::tests_limits(),
+                (&limits.0, &limits.1),
             )
             .expect("one bound per domain, each of its kind");
         let four = writer
@@ -1857,7 +1855,7 @@ mod tests {
                     (key(1, &[]), FiniteBound::cardinality(4)),
                     (key(1, &[0]), depth(3)),
                 ]),
-                crate::request::tests_limits(),
+                (&limits.0, &limits.1),
             )
             .unwrap();
         let items = writer.finish();
@@ -1898,6 +1896,7 @@ mod tests {
     #[trace("TC-438", "FR-097-AC-9")]
     #[test]
     fn tc_438_each_proof_bound_carries_the_kind_its_bound_variant_pairs_with() {
+        let limits = tests_limits();
         let requirements = claim(&[
             (key(1, &[]), DomainKind::Population),
             (key(2, &[]), DomainKind::Integer),
@@ -1916,15 +1915,15 @@ mod tests {
                         FiniteBound::integer_range(
                             filament_exact::Integer::from(0_i64),
                             filament_exact::Integer::from(1_i64),
-                            crate::request::tests_limits().0,
-                            crate::request::tests_limits().1,
+                            &limits.0,
+                            &limits.1,
                         )
                         .unwrap(),
                     ),
                     (key(3, &[]), depth(2)),
                     (key(4, &[]), FiniteBound::cardinality(5)),
                 ]),
-                crate::request::tests_limits(),
+                (&limits.0, &limits.1),
             )
             .unwrap();
         let items = writer.finish();
@@ -2050,15 +2049,11 @@ mod tests {
                 },
             ),
         ];
+        let limits = tests_limits();
         for (requirements, bounds, expected) in cases {
             let mut writer = RequestWriter::new();
             let refusal = writer
-                .bounded_item(
-                    occurrence(),
-                    &requirements,
-                    bounds,
-                    crate::request::tests_limits(),
-                )
+                .bounded_item(occurrence(), &requirements, bounds, (&limits.0, &limits.1))
                 .expect_err("the bounds refuse");
             assert_eq!(refusal, expected);
             assert_eq!(

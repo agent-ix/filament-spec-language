@@ -1841,8 +1841,6 @@ fn zero_weight_workloads_follow_enabled_operation_weights() {
                 "reset is stepped when enabled alone"
             );
             assert_eq!(
-                reset_steps
-                    .iter()
                 total(reset_steps.iter().map(|step| &step.probability)),
                 ratio(1, 1)
             );

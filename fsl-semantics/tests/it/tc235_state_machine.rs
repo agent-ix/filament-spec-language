@@ -13,7 +13,6 @@ fn lifecycle_state(owner: &str, name: &str) -> Value {
 #[trace("FR-056-AC-33")]
 #[test]
 fn filament_clause_language_admission_retains_loci_and_refuses_legacy_and_foreign_guards() {
-    use fsl_semantics::model::normalize::normalize;
     let original = json!({"source": {
         "sourceIdentity": "ix://test/orders/language-source", "path": "orders.md",
         "startLine": 7, "startColumn": 3,
@@ -1360,7 +1359,8 @@ fn tc1049_view_exposes_machine_scope_and_conformance_by_key() {
     // A second normalization of the package, which no accessor has read: its
     // identities are the baseline for the read view.
     let without_calls = {
-        let (outcome, _) = crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
+        let (outcome, _) =
+            crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
         let NormalizeOutcome::Completed(fresh) = outcome else {
             panic!("normalization must complete");
         };

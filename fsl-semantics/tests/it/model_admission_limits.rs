@@ -8,7 +8,7 @@
 //! members each test varies written into its JSON.
 
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationLimitKind};
-use fsl_semantics::model::intake::{admit_unit, UnitIntakeCause, UnitIntakeRefusal};
+use fsl_semantics::model::intake::{UnitIntakeCause, UnitIntakeRefusal};
 use fsl_semantics::model::normalize::ModelRefusal;
 use fsl_semantics::model::refusal::ModelRefusalCause;
 use ix_trace_rs::trace;

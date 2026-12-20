@@ -11,9 +11,11 @@ use fsl_foundation::diagnostic::Staged;
 
 /// The bodies of the emitted package's semantic nodes.
 fn bodies(emission: &Emission) -> Vec<Value> {
+    let (bounds, storage) = crate::emit::tests::execution();
     let package: Value =
         serde_json::from_slice(emission.package().bytes()).expect("the package bytes are JSON");
-    let graph = WireGraph::of_package_value(&package).expect("the emitted operand graph");
+    let graph = WireGraph::of_package_value(&package, &bounds, &storage)
+        .expect("the emitted operand graph");
     package["semantic_graph"]["nodes"]
         .as_array()
         .expect("a semantic graph of nodes")
@@ -21,7 +23,13 @@ fn bodies(emission: &Emission) -> Vec<Value> {
         .enumerate()
         .map(|(holder, node)| {
             graph
-                .structural_value_in_row(holder, &node["body"])
+                .structural_value_in_row(
+                    holder,
+                    &node["body"],
+                    &filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &filament_exact::Cancel::new(),
+                )
                 .unwrap()
         })
         .collect()
