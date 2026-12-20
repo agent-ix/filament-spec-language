@@ -137,7 +137,7 @@ fn with_models(input: Input, mut run: impl FnMut(&str, ModelSystem<'_>)) {
                     run(route, model);
                 }
                 Input::Product => {
-                    let packages = fsl_model_intake::package_input([include_bytes!(
+                    let packages = crate::simulation::protocol::history::test_kit::package_input([include_bytes!(
                         "../../../../../examples/config-version/model.semantic-ir.json"
                     )
                     .as_slice()])

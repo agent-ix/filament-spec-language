@@ -1374,15 +1374,7 @@ mod tests {
     fn produced_population(owner: &DiagnosticBudget, name: &str) -> NodeKey {
         fsl_semantics::model::key::ModelNodeIdentity::new("pkg", "relation", "population", name)
             .expect("actual native model-node recipe")
-            .try_to_node_key_with(
-                &mut |units| {
-                    owner
-                        .bounds()
-                        .poll()
-                        .map_err(fsl_foundation::budget::BudgetStop::from)
-                },
-                &mut |bytes| owner.retain(u64::try_from(bytes).expect("fixture reservation")),
-            )
+            .to_node_key(owner.bounds(), owner.workspace())
             .expect("same-owner native P-node construction")
     }
 
@@ -1434,7 +1426,7 @@ mod tests {
             );
             let before = owner.usage().retained_bytes;
             assert!(native
-                .promote(Value::Population(filament_exact::PopulationId::new(key)))
+                .promote(crate::simulation::protocol::history::test_kit::population(key))
                 .is_ok());
             later_value_costs.push(owner.usage().retained_bytes - before);
         }
@@ -1449,8 +1441,7 @@ mod tests {
     }
 
     fn population(package: &str, path: &str) -> NodeKey {
-        NodeKey::new(package, vec![PathSegment::Text(path.into())], 3)
-            .expect("supplied native population key")
+        crate::simulation::protocol::history::test_kit::node_key(package, vec![PathSegment::Text(path.into())], 3)
     }
 
     // This supplies explicit native metadata to test its owner/storage API.
@@ -1484,7 +1475,7 @@ mod tests {
                     population: population.clone(),
                     owner: name.clone(),
                     field: FieldRef {
-                        owner: EffectiveId::new(None, OriginalDeclarationKey::new("pkg", "Holder")),
+                        owner: crate::simulation::protocol::history::test_kit::effective_id("pkg", "Holder"),
                         name: name.clone(),
                     },
                 });
@@ -1520,9 +1511,7 @@ mod tests {
             let owner = DiagnosticBudget::new(100_000, limits(), &Cancel::new());
             let mut native = NativeValues::new(&owner);
             assert!(native
-                .promote(Value::Population(filament_exact::PopulationId::new(
-                    population.clone()
-                )))
+                .promote(crate::simulation::protocol::history::test_kit::population(population.clone()))
                 .is_ok());
             let key = if shared {
                 population.clone()

@@ -39,7 +39,7 @@ fn actual_native_first_read_precedes_later_ready_slot_denial_and_cancellation() 
                 .expect("original checked protocol");
             let body = &protocol.obligations().captures()[2].initializer();
             let points =
-                prepare_source_points(source.checked(), &[body], &owner, &mut producers, SESSION)
+                prepare_source_points(source.checked(), &[body], &owner, &mut producers)
                     .unwrap_or_else(|_| panic!("actual original prefrontier point preparation"));
             let observation = ObjectEnvironment::default();
             let native = Source {
@@ -205,7 +205,7 @@ fn native_source_point_port_accepts_original_and_rejects_equal_foreign_authoriti
             let foreign_body = &foreign_protocol.obligations().captures()[1].initializer();
             assert_eq!(body.root().location(), foreign_body.root().location());
             let points =
-                prepare_source_points(source.checked(), &[body], &owner, &mut producers, SESSION)
+                prepare_source_points(source.checked(), &[body], &owner, &mut producers)
                     .unwrap_or_else(|_| panic!("same real source-point preparer and retainer"));
             let observation = ObjectEnvironment::default();
             let result = evaluate_actual_points(
@@ -300,7 +300,7 @@ fn native_source_point_refill_keeps_original_lazy_read_location_and_cause() {
             .map(|capture| capture.initializer())
             .collect();
         let points =
-            prepare_source_points(source.checked(), &bodies, &owner, &mut producers, SESSION)
+            prepare_source_points(source.checked(), &bodies, &owner, &mut producers)
                 .unwrap_or_else(|_| panic!("actual original point table"));
         let over = producers
             .promote(Site::Over, Some(value), origins, &[])
@@ -400,7 +400,6 @@ fn native_source_point_preparation_and_vm_share_exact_retained_bounds() {
                 &[body],
                 &owner,
                 &mut producers,
-                SESSION,
             ) {
                 Ok(points) => evaluate_actual_points(
                     source,
@@ -473,7 +472,6 @@ fn native_local_reference_and_origin_copies_use_the_request_retainer_before_clon
                     &[body],
                     &owner,
                     &mut producers,
-                    SESSION,
                 )?;
                 let input = producers
                     .promote(Site::Over, Some(input), input_origins, &[])
@@ -563,7 +561,7 @@ fn native_clause_point_moves_across_later_true_and_is_discarded_after_native_fal
             .map(|entry| entry.initializer())
             .collect();
         let points =
-            prepare_source_points(source.checked(), &bodies, &owner, &mut producers, SESSION)
+            prepare_source_points(source.checked(), &bodies, &owner, &mut producers)
                 .unwrap_or_else(|_| panic!("the actual native point preparer"));
         let over = producers
             .promote(Site::Over, Some(value), origins, &[])
@@ -735,7 +733,6 @@ fn native_join_point_port_keeps_original_function_authority_and_native_boolean()
         &[],
         &owner,
         &mut producers,
-        SESSION,
     )
     .unwrap_or_else(|_| panic!("same original function point preparer"));
     for (argument, expected) in [(false, true), (true, false)] {
@@ -829,7 +826,6 @@ protocol Named using p over (c: M::Cell) on origin {
         &[],
         &owner,
         &mut producers,
-        SESSION,
     )
     .unwrap_or_else(|_| panic!("actual original family source points"));
     let result = world
@@ -948,7 +944,6 @@ fn unavailable_sequence_request(missing_indices: &[usize]) {
             &[],
             &owner,
             &mut producers,
-            SESSION,
         );
         let points = prepared.unwrap_or_else(|stop| match stop {
             super::native::Stop::Frame(original) => {

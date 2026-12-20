@@ -138,7 +138,6 @@ fn deferred_actual_source_dependency_restores_its_point_after_another_native_inv
             &[first_body, other_body],
             &owner,
             &mut producers,
-            SESSION,
         )
         .unwrap_or_else(|_| panic!("real point owner preparation"));
         let observation = ObjectEnvironment::default();

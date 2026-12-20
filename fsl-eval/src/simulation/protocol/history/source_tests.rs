@@ -35,6 +35,7 @@ pub(super) const LIMITS: ValueLimits = ValueLimits {
 pub(super) const SESSION: SessionLimits = SessionLimits {
     live_occurrences: 4096,
     held: 0,
+    held_frames: 0,
 };
 
 pub(super) fn assert_values_equal(actual: &[Value], expected: &[Value]) {
@@ -51,10 +52,12 @@ pub(super) fn assert_values_equal(actual: &[Value], expected: &[Value]) {
 }
 
 pub(super) fn with_fixture(run: impl FnOnce(&CheckedPackage, Value, ReferenceOrigins)) {
-    let models = fsl_model_intake::package_input([include_bytes!(
-        "../../../../../examples/config-version/model.semantic-ir.json"
+    let (bounds, storage) = super::test_kit::kit();
+    let models = fsl_model_intake::package_input(
+        [include_bytes!("../../../../../examples/config-version/model.semantic-ir.json").as_slice()],
+        &bounds,
+        &storage,
     )
-    .as_slice()])
     .expect("actual selected model");
     let text = r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
@@ -77,6 +80,8 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                     node: "ix://example/config-version/ConfigVersion".to_owned(),
                 },
                 "c1",
+                &bounds,
+                &storage,
             )
             .expect("actual declared object");
         let population = model
@@ -84,8 +89,9 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
             .into_iter()
             .find(|p| p.key.node == "ix://example/config-version/config_history")
             .expect("actual selected population");
-        let population = fsl_semantics::model::key::population_node_key(&population.key)
-            .expect("population identity");
+        let population =
+            fsl_semantics::model::key::population_node_key(&population.key, &bounds, &storage)
+                .expect("population identity");
         run(
             source,
             Value::Reference(reference),
@@ -115,10 +121,13 @@ pub(super) fn with_source(
     .expect("parse");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("authored forms");
+    let (bounds, storage) = super::test_kit::kit();
     let admitted = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
         models,
         ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
     )
     .expect("native model selection");
     let source = CheckedPackage::link(
@@ -128,6 +137,8 @@ pub(super) fn with_source(
             unit,
             admitted,
             Vec::new(),
+            &bounds,
+            &storage,
         )
         .expect("assembly")
         .check(
@@ -139,9 +150,17 @@ pub(super) fn with_source(
     );
     let model = fsl_semantics::model::state::StateModel::new(
         source.model_inputs(),
-        source.checked().scope().types(),
+        crate::test_support::built(
+            source
+                .checked()
+                .scope()
+                .types()
+                .checked_copy(&bounds, &storage),
+        ),
         models,
         ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
     )
     .expect("native model");
     run(&source, &model);

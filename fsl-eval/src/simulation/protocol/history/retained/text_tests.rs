@@ -31,7 +31,7 @@ fn native_text(profile: TextProfile, runtime: bool) -> Text {
     let completed = if runtime {
         text_from_str("e\u{301}", &kind, &bounds, &storage)
     } else {
-        let payload = TextPayload::from_source_literal("e\u{301}", r#""e\u0301""#);
+        let payload = crate::simulation::protocol::history::test_kit::text_payload("e\u{301}", Some(r#""e\u0301""#));
         admit_text(&payload, &kind, &bounds, &storage)
     };
     let Outcome::Completed(text) = completed else {

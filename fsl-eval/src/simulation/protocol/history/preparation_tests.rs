@@ -20,6 +20,7 @@ mod text_equality;
 const SESSION: SessionLimits = SessionLimits {
     live_occurrences: 4096,
     held: 0,
+    held_frames: 0,
 };
 const LIMITS: ValueLimits = ValueLimits {
     integer_bits: 100_000,
@@ -40,7 +41,7 @@ fn with_package(
     run: impl FnOnce(&BarePackage<'_>, &BareWorld, &BareWorld, &ProtocolSlotDescriptor),
 ) {
     super::source_tests::with_fixture(|source, _, _| {
-        let models = fsl_model_intake::package_input([include_bytes!(
+        let models = crate::simulation::protocol::history::test_kit::package_input([include_bytes!(
             "../../../../../examples/config-version/model.semantic-ir.json"
         )
         .as_slice()])
@@ -109,10 +110,11 @@ fn with_bare_owners(
             )
             .expect("an actual native package owner")
     };
+    let kit = super::test_kit::kit();
     let bare = make_owner();
-    let world = bare.world().expect("that owner's original native world");
+    let world = bare.world(&kit.0, &kit.1).expect("that owner's original native world");
     let other = make_owner();
-    let foreign = other.world().expect("a genuinely distinct owner's world");
+    let foreign = other.world(&kit.0, &kit.1).expect("a genuinely distinct owner's world");
     assert!(world.belongs_to(&bare));
     assert!(!foreign.belongs_to(&bare));
     run(&bare, &world, &other, &foreign);
@@ -144,7 +146,7 @@ fn attempt(
     let mut product = None;
     let mut refusal = None;
     let mut build =
-        |_: &mut crate::value::expression::EvalContext<'_>,
+        |_: &mut crate::context::EvalContext<'_>,
          _: SessionLimits,
          admission: &mut dyn DiagnosticValueAdmission| {
             match bare.prepare_protocol_slot_with(
@@ -199,8 +201,9 @@ fn assert_same_product(
         assert_eq!(actual.value_type(), original.value_type());
     }
     assert_eq!(
-        projection.kind(projection.root()),
-        expected.kind(expected.root())
+        format!("{:?}", projection.kind(projection.root())),
+        format!("{:?}", expected.kind(expected.root())),
+        "the paid projection keeps the ordinary root kind"
     );
     let retained_locations: Vec<_> = projection
         .prepared_pre_read_locations()
@@ -218,11 +221,12 @@ fn paid_preparation_uses_real_native_retention_at_exact_storage_bounds() {
     // original selector/projector, independently of the paid construction.
     for capture in [0, 1] {
         with_package(capture, |bare, world, _, descriptor| {
+            let kit = super::test_kit::kit();
             let original_slot = bare
-                .select_protocol_slot(descriptor)
+                .select_protocol_slot(descriptor, &kit.0, &kit.1)
                 .expect("original selected slot");
             let original = bare
-                .project_protocol_slot(&original_slot)
+                .project_protocol_slot(&original_slot, &kit.0, &kit.1)
                 .expect("original native reader");
             assert!(original.prepared_pre_read_locations().is_none());
             let full = attempt(
@@ -275,7 +279,7 @@ fn paid_preparation_authenticates_the_direct_local_root_before_frame_transfer() 
     use fsl_foundation::diagnostic::{DiagnosticEvaluation, DiagnosticFrameError, ProtocolFrame};
     use fsl_semantics::model::object_environment::{ObjectEnvironment, ReferenceOrigins};
 
-    let models = fsl_model_intake::package_input([include_bytes!(
+    let models = crate::simulation::protocol::history::test_kit::package_input([include_bytes!(
         "../../../../../examples/config-version/model.semantic-ir.json"
     )
     .as_slice()])
@@ -304,6 +308,7 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
             )
         };
         with_bare(source, &models, |bare, world, _| {
+            let kit = super::test_kit::kit();
             let prepare = |descriptor: &ProtocolSlotDescriptor| {
                 let full = attempt(
                     bare,
@@ -315,7 +320,7 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                 let (slot, projected) = full.product.as_ref().expect("funded projection");
                 assert_eq!(projected.node_key(projected.root()), Some(slot.root()));
                 let ordinary = bare
-                    .project_protocol_slot(slot)
+                    .project_protocol_slot(slot, &kit.0, &kit.1)
                     .expect("ordinary projection");
                 assert_same_product(&full, slot, &ordinary);
                 (full, ordinary)
@@ -337,7 +342,7 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                 matches!(projection.kind(projection.root()), Some(NodeKind::Local(i)) if *i == source.index())
             );
             let declarations = bare
-                .clock_declaration_table()
+                .clock_declaration_table(&kit.0, &kit.1)
                 .expect("original declarations");
             let evaluate = |selected: &BareSlot, reader: &ReaderProtocolProjection, flag| {
                 let frame = ProtocolFrame {
@@ -443,7 +448,7 @@ fn paid_preparation_retains_the_original_diagnostic_cancellation_source() {
 fn paid_clause_preparation_preserves_actual_named_population_members_at_exact_bounds() {
     use filament_checked::node::NodeKind;
 
-    let models = fsl_model_intake::package_input([include_bytes!(
+    let models = crate::simulation::protocol::history::test_kit::package_input([include_bytes!(
         "../../../../../examples/config-version/model.semantic-ir.json"
     )
     .as_slice()])
@@ -456,14 +461,15 @@ invariant PopulationHasMembers using v on M::ConfigVersion at current {
 }"#;
     super::source_tests::with_source(text, &models, |source, _| {
         with_bare(source, &models, |bare, world, _| {
+            let kit = super::test_kit::kit();
             let declaration = bare
-                .state_clause_declarations()
+                .state_clause_declarations(&kit.0, &kit.1)
                 .expect("actual strict clause declarations")
                 .into_iter()
                 .find(|clause| clause.name == "PopulationHasMembers")
                 .expect("the actual named source invariant");
             let original = bare
-                .project_state_clause(&declaration.identity, &declaration.name)
+                .project_state_clause(&declaration.identity, &declaration.name, &kit.0, &kit.1)
                 .expect("the original native clause reader");
             let native_population = |projection: &ReaderProtocolProjection| {
                 let mut index = 0;
@@ -497,7 +503,7 @@ invariant PopulationHasMembers using v on M::ConfigVersion at current {
                 let mut clause = None;
                 let mut refusal = None;
                 let mut build =
-                    |_: &mut crate::value::expression::EvalContext<'_>,
+                    |_: &mut crate::context::EvalContext<'_>,
                      _: SessionLimits,
                      admission: &mut dyn DiagnosticValueAdmission| {
                         match bare.project_state_clause_with(
@@ -603,7 +609,7 @@ fn paid_clock_place_preparation_keeps_original_place_and_nonempty_selector_slots
     fields.push(scalar);
     let bytes = serde_json::to_vec(&document).expect("the authored native model input");
     let models =
-        fsl_model_intake::package_input([bytes.as_slice()]).expect("actual Clock model intake");
+        crate::simulation::protocol::history::test_kit::package_input([bytes.as_slice()]).expect("actual Clock model intake");
     let text = r#"language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
 profile t = "filament.temporal.complete/v1";
@@ -620,6 +626,7 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
 }"#;
     super::source_tests::with_source(text, &models, |source, _| {
         with_bare(source, &models, |bare, world, _| {
+            let kit = super::test_kit::kit();
             let descriptor = ProtocolSlotDescriptor::new(
                 source
                     .checked()
@@ -632,10 +639,10 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                 Some(0),
             );
             let slot = bare
-                .select_protocol_slot(&descriptor)
+                .select_protocol_slot(&descriptor, &kit.0, &kit.1)
                 .expect("ordinary selected Clock slot");
             let original = bare
-                .project_protocol_slot(&slot)
+                .project_protocol_slot(&slot, &kit.0, &kit.1)
                 .expect("the original native Clock projection");
             let selected_place = |projection: &ReaderProtocolProjection, indexed: bool| {
                 let mut index = 0;
@@ -689,7 +696,7 @@ fn paid_unit_equality_copy_preserves_native_affine_and_compound_tables_at_bounds
     // produce the original admitted decisions; this fixture does not mint them.
     // The control qualifies local UnitTable-copy admission. It does not certify
     // the separate shared EnumMemberIndex ownership boundary or H completion.
-    let models = fsl_model_intake::package_input([include_bytes!(
+    let models = crate::simulation::protocol::history::test_kit::package_input([include_bytes!(
         "../../../../../examples/config-version/model.semantic-ir.json"
     )
     .as_slice()])
@@ -716,6 +723,7 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
 }"#;
     super::source_tests::with_source(text, &models, |source, _| {
         with_bare(source, &models, |bare, world, _| {
+            let kit = super::test_kit::kit();
             for capture in [0, 1] {
                 let descriptor = ProtocolSlotDescriptor::new(
                     source
@@ -729,10 +737,10 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                     Some(capture),
                 );
                 let slot = bare
-                    .select_protocol_slot(&descriptor)
+                    .select_protocol_slot(&descriptor, &kit.0, &kit.1)
                     .expect("ordinary selected unit capture");
                 let original = bare
-                    .project_protocol_slot(&slot)
+                    .project_protocol_slot(&slot, &kit.0, &kit.1)
                     .expect("original native unit equality projection");
                 let equality_nodes = |projection: &ReaderProtocolProjection| {
                     let mut found = Vec::new();
@@ -740,7 +748,7 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                     while let Some(kind) = projection.kind(index) {
                         if let NodeKind::Equality(_, equality, _, _) = kind {
                             assert_eq!(equality.schedule(), EqualitySchedule::Quantity);
-                            found.push(kind.clone());
+                            found.push(format!("{kind:?}"));
                         }
                         index += 1;
                     }
@@ -824,7 +832,7 @@ fn paid_native_text_literal_moves_runtime_payload_and_only_actual_normalized_sto
         panic!("the actual strict package projects its native Text literal");
     }
 
-    let models = fsl_model_intake::package_input([include_bytes!(
+    let models = crate::simulation::protocol::history::test_kit::package_input([include_bytes!(
         "../../../../../examples/config-version/model.semantic-ir.json"
     )
     .as_slice()])
@@ -845,6 +853,7 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
     // invented. H's original produced SourceLiteral values are a separate path.
     super::source_tests::with_source(text, &models, |source, _| {
         with_bare(source, &models, |bare, world, _| {
+            let kit = super::test_kit::kit();
             for capture in [0, 1] {
                 let descriptor = ProtocolSlotDescriptor::new(
                     source
@@ -858,10 +867,10 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                     Some(capture),
                 );
                 let slot = bare
-                    .select_protocol_slot(&descriptor)
+                    .select_protocol_slot(&descriptor, &kit.0, &kit.1)
                     .expect("ordinary Text slot");
                 let original = bare
-                    .project_protocol_slot(&slot)
+                    .project_protocol_slot(&slot, &kit.0, &kit.1)
                     .expect("original Text projection");
                 let expected = projected_text(&original);
                 let full = attempt(
@@ -977,7 +986,7 @@ fn prepared_equality_inputs_keep_original_owner_and_cancellation() {
         (result, owner.usage(), visited, first)
     }
 
-    let models = fsl_model_intake::package_input([include_bytes!(
+    let models = crate::simulation::protocol::history::test_kit::package_input([include_bytes!(
         "../../../../../examples/config-version/model.semantic-ir.json"
     )
     .as_slice()])

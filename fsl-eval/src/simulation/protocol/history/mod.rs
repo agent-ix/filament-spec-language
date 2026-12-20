@@ -53,6 +53,9 @@ mod witness;
 mod source_tests;
 
 #[cfg(test)]
+mod test_kit;
+
+#[cfg(test)]
 mod native_points_tests;
 
 #[cfg(test)]

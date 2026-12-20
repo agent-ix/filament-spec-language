@@ -5,7 +5,7 @@
 
 use std::cell::{Cell, RefCell};
 
-use filament_exact::{Cancel, CancelCause, EffectiveId, OriginalDeclarationKey, Value, ValueType};
+use filament_exact::{Cancel, CancelCause, Value, ValueType};
 use fsl_foundation::budget::{DiagnosticBudget, DiagnosticStop, DiagnosticUsage};
 use fsl_semantics::model::object_environment::ReferenceOrigins;
 use ix_trace_rs::trace;
@@ -28,7 +28,6 @@ struct Query {
 fn attempt(
     system: ProtocolSystem<'_, Sc>,
     retained: u64,
-    work: u64,
     unknown: bool,
     cancelled: bool,
 ) -> Query {
@@ -37,10 +36,7 @@ fn attempt(
     };
     let expected = reference.clone();
     let target = if unknown {
-        EffectiveId::new(
-            None,
-            OriginalDeclarationKey::new("query-fixture", "not-a-declared-object-type"),
-        )
+        super::test_kit::effective_id("query-fixture", "not-a-declared-object-type")
     } else {
         reference.object_type().clone()
     };
@@ -48,22 +44,21 @@ fn attempt(
     // This is ordinary fixture preparation of the SAME actual retained first
     // state/O. It is not a diagnostic fallback, a replacement observation or a
     // claim that the model's whole private parent storage is already funded.
+    let bounds = crate::simulation::test_route::bounds();
+    let mut ctx = crate::simulation::test_route::root(&bounds);
     let state = system
         .model
-        .precheck_observation()
+        .precheck_observation(&ctx)
         .expect("original first-state generation succeeds")
         .expect("native first state");
     drop(
         system
             .model
-            .observation_of(state)
+            .observation_of(state, &mut ctx)
             .expect("original first-state observation"),
     );
     let request = Cancel::new();
-    let _polls = request.count_charges();
-    let mut limits = LIMITS;
-    limits.work_units = work;
-    let owner = DiagnosticBudget::new(retained, limits, &request);
+    let owner = DiagnosticBudget::new(retained, LIMITS, &request);
     if cancelled {
         owner.cancel(CancelCause::Requested);
     }
@@ -127,9 +122,9 @@ fn attempt(
             construct_value: &construct_value,
         },
         &visitor,
+        &mut super::admission::diagnostic_context(&owner),
     );
     let native = model.take_diagnostic_stop();
-    assert_eq!(request.charges(), 0, "no verdict-owner polling");
     assert_eq!(request.tripped(), None);
     Query {
         result,
@@ -155,7 +150,7 @@ fn native_borrowed_query_keeps_source_bare_true_and_genuine_false_distinct_from_
     for unknown in [false, true] {
         super::over_domain_tests::fixture("M::ConfigVersion", |source, package| {
             for actual in [source, package] {
-                let result = attempt(actual, 100_000_000, 10_000_000, unknown, false);
+                let result = attempt(actual, 100_000_000, unknown, false);
                 assert!(result.result.is_ok(), "{:?}", result.result);
                 assert!(result.first.is_none());
                 assert!(result.native.is_none());
@@ -167,13 +162,13 @@ fn native_borrowed_query_keeps_source_bare_true_and_genuine_false_distinct_from_
 
 #[trace("FR-226-AC-13")]
 #[test]
-fn original_native_reference_query_keeps_zero_exact_work_storage_and_cancel_prefixes() {
+fn original_native_reference_query_keeps_zero_exact_storage_and_cancel_prefixes() {
     let mut exact = Vec::new();
     super::over_domain_tests::fixture("M::ConfigVersion", |source, package| {
         for actual in [source, package] {
-            let result = attempt(actual, 100_000_000, 10_000_000, false, false);
+            let result = attempt(actual, 100_000_000, false, false);
             assert!(result.result.is_ok() && result.first.is_none() && result.native.is_none());
-            assert!(result.usage.work_units > 0 && result.usage.retained_bytes > 0);
+            assert!(result.usage.retained_bytes > 0);
             exact.push(result.usage);
         }
     });
@@ -186,7 +181,7 @@ fn original_native_reference_query_keeps_zero_exact_work_storage_and_cancel_pref
         ] {
             super::over_domain_tests::fixture("M::ConfigVersion", |source, package| {
                 let actual = if route == 0 { source } else { package };
-                let result = attempt(actual, bytes, 10_000_000, false, false);
+                let result = attempt(actual, bytes, false, false);
                 let completed =
                     result.result.is_ok() && result.first.is_none() && result.native.is_none();
                 assert_eq!(completed, bytes >= expected.retained_bytes);
@@ -196,27 +191,9 @@ fn original_native_reference_query_keeps_zero_exact_work_storage_and_cancel_pref
                 }
             });
         }
-        for work in [
-            0,
-            expected.work_units - 1,
-            expected.work_units,
-            expected.work_units + 1,
-        ] {
-            super::over_domain_tests::fixture("M::ConfigVersion", |source, package| {
-                let actual = if route == 0 { source } else { package };
-                let result = attempt(actual, 100_000_000, work, false, false);
-                let completed =
-                    result.result.is_ok() && result.first.is_none() && result.native.is_none();
-                assert_eq!(completed, work >= expected.work_units);
-                assert!(result.usage.work_units <= work);
-                if !completed {
-                    assert!(result.first.is_some() || result.native.is_some());
-                }
-            });
-        }
         super::over_domain_tests::fixture("M::ConfigVersion", |source, package| {
             let actual = if route == 0 { source } else { package };
-            let result = attempt(actual, 100_000_000, 10_000_000, false, true);
+            let result = attempt(actual, 100_000_000, false, true);
             assert!(!result.result.is_ok() || result.first.is_some() || result.native.is_some());
             assert_eq!(result.usage.retained_bytes, 0);
         });

@@ -73,7 +73,7 @@ fn with_text_product(mut run: impl FnMut(&str, ModelSystem<'_>)) {
     }
     let bytes = serde_json::to_vec(&document).expect("authored native model document");
     let packages =
-        fsl_model_intake::package_input([bytes.as_slice()]).expect("native model intake");
+        crate::simulation::protocol::history::test_kit::package_input([bytes.as_slice()]).expect("native model intake");
     super::super::source_tests::with_source(
         r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";

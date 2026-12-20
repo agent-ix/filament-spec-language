@@ -10,12 +10,15 @@ use filament_semantic_value::memory::MemoryModelName;
 use ix_trace_rs::trace;
 
 fn compare<M: MemoryModel>(system: ProtocolSystem<'_, M>) {
+    use crate::simulation::explore::InitialStream;
+    let bounds = crate::simulation::test_route::bounds();
+    let mut ctx = crate::simulation::test_route::root(&bounds);
     let system = system.with_cycle_keys(Default::default());
-    let mut state = system.initial_iter().next().unwrap().unwrap();
+    let mut state = system.initial_iter().next_with(&mut ctx).unwrap().unwrap();
     let mut branched = false;
     for _ in 0..8 {
-        let (ordinary, cut) = system.successors_bounded(&state).unwrap();
-        let (keyed, retained_cut) = system.successors_with_transition_keys(&state).unwrap();
+        let (ordinary, cut) = system.successors_bounded(&state, &mut ctx).unwrap();
+        let (keyed, retained_cut) = system.successors_with_transition_keys(&state, &mut ctx).unwrap();
         assert_eq!(cut, retained_cut);
         assert_eq!(ordinary.successors.len(), keyed.successors.len());
         branched |= ordinary.successors.len() > 1;
@@ -28,8 +31,8 @@ fn compare<M: MemoryModel>(system: ProtocolSystem<'_, M>) {
             assert!(previous.is_none_or(|earlier| earlier <= key));
             previous = Some(key);
             assert_eq!(
-                system.state_key(post).unwrap(),
-                system.state_key(next).unwrap()
+                system.state_key(post, &ctx).unwrap(),
+                system.state_key(next, &ctx).unwrap()
             );
         }
         let Some((_, next)) = ordinary.successors.into_iter().next() else {
@@ -46,7 +49,7 @@ fn compare<M: MemoryModel>(system: ProtocolSystem<'_, M>) {
 #[trace("FR-101-AC-1")]
 #[test]
 fn keyed_successors_reuse_ordered_transition_bytes_for_sc_tso_and_ra() {
-    let models = fsl_model_intake::package_input([include_bytes!(
+    let models = crate::simulation::protocol::history::test_kit::package_input([include_bytes!(
         "../../../../../examples/config-version/model.semantic-ir.json"
     )
     .as_slice()])
@@ -80,7 +83,7 @@ protocol Flow using p over (input: Boolean) on origin {
                 crate::model_subject::ProtocolSubject {
                     model: crate::model_subject::ModelSubject {
                         simulation: subject.model.simulation.clone(),
-                        proof_bounds: subject.model.proof_bounds.clone(),
+                        proof_bounds: crate::simulation::protocol::history::test_kit::proof_bounds(&subject.model.proof_bounds),
                     },
                     protocol: subject.protocol.clone(),
                     over: subject.over.clone(),
@@ -93,12 +96,23 @@ protocol Flow using p over (input: Boolean) on origin {
                     .unwrap(),
                 }
             };
-            let model = || ModelSystem::new(subject.model.simulation.clone()).unwrap();
+            let bounds = crate::simulation::test_route::bounds();
+            let mut ctx = crate::simulation::test_route::root(&bounds);
             compare(
-                ProtocolSystem::new(model(), &selected(MemoryModelName::Tso), Tso::new(4)).unwrap(),
+                {
+                    let model =
+                        ModelSystem::new(subject.model.simulation.clone(), &mut ctx).unwrap();
+                    ProtocolSystem::new(model, &selected(MemoryModelName::Tso), Tso::new(4), &mut ctx)
+                        .unwrap()
+                },
             );
             compare(
-                ProtocolSystem::new(model(), &selected(MemoryModelName::Ra), Ra::new(4)).unwrap(),
+                {
+                    let model =
+                        ModelSystem::new(subject.model.simulation.clone(), &mut ctx).unwrap();
+                    ProtocolSystem::new(model, &selected(MemoryModelName::Ra), Ra::new(4), &mut ctx)
+                        .unwrap()
+                },
             );
             compare(source);
             compare(package);

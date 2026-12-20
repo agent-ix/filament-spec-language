@@ -476,16 +476,13 @@ mod tests {
 
     #[trace("FR-226-AC-11", "FR-226-AC-13", "FR-226-AC-16")]
     #[test]
-    fn owned_alternative_copy_preserves_real_retained_work_and_cancel_denials() {
+    fn owned_alternative_copy_preserves_real_retained_and_cancel_denials() {
         fn attempt(
             retained: u64,
-            work: u64,
             cancel: bool,
         ) -> Result<fsl_foundation::budget::DiagnosticUsage, NativeStop> {
             let request = Cancel::new();
-            let mut limits = LIMITS;
-            limits.work_units = work;
-            let owner = DiagnosticBudget::new(retained, limits, &request);
+            let owner = DiagnosticBudget::new(retained, LIMITS, &request);
             let mut producers = Producers::new(&owner);
             if cancel {
                 owner.cancel(filament_exact::CancelCause::Requested);
@@ -498,32 +495,21 @@ mod tests {
             )?;
             Ok(owner.usage())
         }
-        let measured = attempt(10_000_000, 1_000_000, false)
-            .unwrap_or_else(|_| panic!("actual copy measurements"));
+        let measured =
+            attempt(10_000_000, false).unwrap_or_else(|_| panic!("actual copy measurements"));
         let exact = measured.retained_bytes;
         assert!(exact > 0);
         for retained in [exact, exact + 1] {
-            assert!(attempt(retained, 1_000_000, false).is_ok());
+            assert!(attempt(retained, false).is_ok());
         }
         for retained in [0, exact - 1] {
             assert!(matches!(
-                attempt(retained, 1_000_000, false),
+                attempt(retained, false),
                 Err(NativeStop::Projection(ProjectionStop::Owned(_)))
             ));
         }
-        for work in [measured.work_units, measured.work_units + 1] {
-            assert!(attempt(10_000_000, work, false).is_ok());
-        }
         assert!(matches!(
-            attempt(10_000_000, measured.work_units - 1, false),
-            Err(NativeStop::Projection(ProjectionStop::Owned(_)))
-        ));
-        assert!(matches!(
-            attempt(10_000_000, 0, false),
-            Err(NativeStop::Projection(ProjectionStop::Owned(_)))
-        ));
-        assert!(matches!(
-            attempt(10_000_000, 1_000_000, true),
+            attempt(10_000_000, true),
             Err(NativeStop::Projection(ProjectionStop::Owned(_)))
         ));
     }
@@ -564,7 +550,7 @@ protocol Scoped using p over (c: M::Cell) on origin {
             .protocol("Scoped")
             .expect("actual checked protocol");
         let capacities = Capacities::admit(protocol, &[]).expect("original capacities");
-        let program = Program::new(&model, protocol, &capacities).expect("original lowering");
+        let program = Program::new(&model, protocol, &capacities, &crate::simulation::test_route::root(&crate::simulation::test_route::bounds())).expect("original lowering");
         for rest in [Rest::Node(program.root), Rest::Finish, Rest::End] {
             let mut calls = 0usize;
             let actual = program

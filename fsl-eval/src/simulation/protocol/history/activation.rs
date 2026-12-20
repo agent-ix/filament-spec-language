@@ -119,7 +119,7 @@ protocol Concurrent using p over (c: M::Cell) on each (opened: Boolean) {
             .protocol("Concurrent")
             .expect("checked on-each protocol");
         let capacities = Capacities::admit(protocol, &[]).expect("original native capacities");
-        let program = Program::new(&model, protocol, &capacities).expect("original Program");
+        let program = Program::new(&model, protocol, &capacities, &crate::simulation::test_route::root(&crate::simulation::test_route::bounds())).expect("original Program");
         assert!(program.activation.is_some());
         run(&model, &program, &world.package)
     }
@@ -134,20 +134,23 @@ protocol Concurrent using p over (c: M::Cell) on each (opened: Boolean) {
         producers: &mut Producers<'_>,
         trigger: bool,
     ) -> Result<start::Started, ProjectionStop> {
-        let declared = EffectiveId::new(
-            None,
-            OriginalDeclarationKey::new(
-                "test/history-joint-start",
-                "ix://test/history-joint-start/Cell",
-            ),
+        let declared = super::super::test_kit::effective_id(
+            "test/history-joint-start",
+            "ix://test/history-joint-start/Cell",
         );
+        let (bounds, storage) = super::super::test_kit::kit();
         let instances = model
-            .instances(&ValueType::Reference(declared.clone()))
+            .instances(
+                &ValueType::Reference(declared.clone()),
+                &bounds,
+                &storage,
+            )
             .expect("original admitted input instances");
         let instance = instances.first().expect("actual input c");
         let over_value = Value::Reference(
             model
-                .bound_reference(declared, instance)
+                .bound_reference(declared, instance, &bounds, &storage)
+                .expect("the reference fits the fixture bounds")
                 .expect("actual native reference"),
         );
         let protocol = package
@@ -160,7 +163,7 @@ protocol Concurrent using p over (c: M::Cell) on each (opened: Boolean) {
         let evaluation = package
             .evaluate_protocol_slot(
                 body,
-                vec![Some(over_value.clone()), Some(Value::Boolean(trigger))],
+                vec![Some(crate::test_support::copy(&over_value)), Some(Value::Boolean(trigger))],
                 &ObjectEnvironment::default(),
                 &mut ctx,
             )
@@ -284,11 +287,9 @@ protocol Concurrent using p over (c: M::Cell) on each (opened: Boolean) {
     #[test]
     fn joint_start_append_keeps_actual_owner_zero_exact_bound_and_cancel_prefixes() {
         with_program(|model, program, package| {
-            let run = |retained: u64, work: u64, cancelled: bool| {
+            let run = |retained: u64, cancelled: bool| {
                 let request = Cancel::new();
-                let mut limits = LIMITS;
-                limits.work_units = work;
-                let owner = DiagnosticBudget::new(retained, limits, &request);
+                let owner = DiagnosticBudget::new(retained, LIMITS, &request);
                 if cancelled {
                     owner.cancel(filament_exact::CancelCause::Requested);
                 }
@@ -307,24 +308,19 @@ protocol Concurrent using p over (c: M::Cell) on each (opened: Boolean) {
                 })();
                 (result, owner.usage())
             };
-            let (result, measured): (_, DiagnosticUsage) = run(100_000_000, 1_000_000, false);
+            let (result, measured): (_, DiagnosticUsage) = run(100_000_000, false);
             assert!(result.is_ok());
             for retained in [measured.retained_bytes, measured.retained_bytes + 1] {
-                assert!(run(retained, 1_000_000, false).0.is_ok());
+                assert!(run(retained, false).0.is_ok());
             }
             for retained in [0, measured.retained_bytes - 1] {
-                let result = run(retained, 1_000_000, false).0;
+                let result = run(retained, false).0;
                 assert!(
                     matches!(&result, Err(Stop::Projection(ProjectionStop::Owned(_))))
                         || matches!(&result, Err(Stop::Native(native)) if matches!(native.as_ref(), super::super::native::Stop::Projection(ProjectionStop::Owned(_))))
                 );
             }
-            for work in [measured.work_units, measured.work_units + 1] {
-                assert!(run(100_000_000, work, false).0.is_ok());
-            }
-            assert!(run(100_000_000, 0, false).0.is_err());
-            assert!(run(100_000_000, measured.work_units - 1, false).0.is_err());
-            assert!(run(100_000_000, 1_000_000, true).0.is_err());
+            assert!(run(100_000_000, true).0.is_err());
         });
     }
 }

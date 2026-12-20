@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_eval::SessionLimits;
-use filament_exact::{Cancel, LimitKind, Value, ValueType};
+use filament_exact::{Cancel, Value, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticUsage};
 use fsl_foundation::Setting;
@@ -25,6 +25,7 @@ use crate::simulation::{ExpansionStop, Footprint, Location};
 const SESSION: SessionLimits = SessionLimits {
     live_occurrences: 4096,
     held: 0,
+    held_frames: 0,
 };
 const IDENTITY: IdentityLimits = IdentityLimits {
     input_bytes: 1_000_000,
@@ -32,7 +33,6 @@ const IDENTITY: IdentityLimits = IdentityLimits {
 
 fn exercise(
     retained: u64,
-    work: u64,
 ) -> (
     Result<Footprint, DiagnosticFootprintError>,
     DiagnosticUsage,
@@ -55,12 +55,14 @@ fn exercise(
         name: anchored.declaration().name(),
         receiver: pre.context().clone(),
     };
+    let (bounds, storage) = super::test_kit::kit();
     let instances = system
-        .instances(&ValueType::Reference(pre.context().clone()))
+        .instances(&ValueType::Reference(pre.context().clone()), &bounds, &storage)
         .unwrap();
     let instance = instances.first().expect("actual admitted initial instance");
     let receiver = system
-        .bound_reference(pre.context().clone(), instance)
+        .bound_reference(pre.context().clone(), instance, &bounds, &storage)
+        .expect("the receiver identity fits the fixture bounds")
         .unwrap();
     let selected = Arc::new(
         world
@@ -91,10 +93,7 @@ fn exercise(
         writes: BTreeSet::from([Location::AnyField { field }]),
     };
     let request = Cancel::new();
-    let _counting = request.count_charges();
-    let mut limits = system.meter_limits();
-    limits.work_units = work;
-    let owner = DiagnosticBudget::new(retained, limits, &request);
+    let owner = DiagnosticBudget::new(retained, super::source_tests::LIMITS, &request);
     let system = system.for_diagnostics(
         &owner,
         ExpansionLimits {
@@ -135,9 +134,9 @@ fn exercise(
         )
     };
     assert_eq!(
-        request.charges(),
-        0,
-        "static diagnostics never poll/charge the verdict token"
+        request.cause(),
+        None,
+        "static diagnostics never cancel the verdict token"
     );
     let usage = owner.usage();
     let stopped = first.into_inner();
@@ -148,7 +147,7 @@ fn exercise(
 #[test]
 fn original_static_operation_footprints_keep_native_fields_and_membership_at_exact_retained_bound()
 {
-    let (result, usage, stopped, expected) = exercise(1_000_000, 10_000_000);
+    let (result, usage, stopped, expected) = exercise(1_000_000);
     let footprint = result.unwrap_or_else(|error| {
         panic!(
             "preliminary retained-cost measurement stopped: {error:?}; usage={usage:?}; cause={stopped:?}"
@@ -163,7 +162,7 @@ fn original_static_operation_footprints_keep_native_fields_and_membership_at_exa
         usage.retained_bytes,
         usage.retained_bytes + 1,
     ] {
-        let (result, used, stopped, expected) = exercise(bound, 10_000_000);
+        let (result, used, stopped, expected) = exercise(bound);
         if bound < usage.retained_bytes {
             assert!(result.is_err());
             let Some(ProjectionStop::Owned(BudgetStop::Limit(original))) = stopped else {
@@ -172,41 +171,6 @@ fn original_static_operation_footprints_keep_native_fields_and_membership_at_exa
             assert_eq!(original.setting(), Setting::AnalysisRetainedBytes);
             assert_eq!(original.configured_bound(), bound);
             assert!(used.retained_bytes <= bound);
-        } else {
-            assert_eq!(result.unwrap(), expected);
-            assert!(stopped.is_none());
-            assert_eq!(used, usage);
-        }
-    }
-}
-
-#[trace("FR-226-AC-13", "FR-155-AC-2", "FR-155-AC-4")]
-#[test]
-fn original_static_operation_footprints_keep_first_native_work_denial_and_exact_completion() {
-    let (result, usage, stopped, expected) = exercise(1_000_000, 10_000_000);
-    let footprint = result.unwrap_or_else(|error| {
-        panic!(
-            "preliminary work-cost measurement stopped: {error:?}; usage={usage:?}; cause={stopped:?}"
-        )
-    });
-    assert_eq!(footprint, expected);
-    assert!(stopped.is_none());
-    assert!(usage.work_units > 0);
-    for bound in [
-        0,
-        usage.work_units - 1,
-        usage.work_units,
-        usage.work_units + 1,
-    ] {
-        let (result, used, stopped, expected) = exercise(1_000_000, bound);
-        if bound < usage.work_units {
-            assert!(result.is_err());
-            let Some(ProjectionStop::Owned(BudgetStop::Accounting(original))) = stopped else {
-                panic!("original native work denial");
-            };
-            assert_eq!(original.limit_kind, LimitKind::WorkUnits);
-            assert_eq!(original.limit, bound);
-            assert!(used.work_units <= bound);
         } else {
             assert_eq!(result.unwrap(), expected);
             assert!(stopped.is_none());
@@ -250,15 +214,9 @@ fn selection_run(
     }
 
     let request = Cancel::new();
-    let _counting = request.count_charges();
     // A sufficient grant (FR-226-AC-13 "all other grants sufficient"); no
-    // figure is asserted against it. Each strict-package clause projection
-    // builds a caller-funded WireGraph whose map inserts prepay every entry as
-    // a collision at S * (S + T) work. This fixture's largest single prepay is
-    // 382 * (382 + 1134) * 20 = 11_582_240 work units, above a 10M grant.
-    let mut limits = system.meter_limits();
-    limits.work_units = 1_000_000_000;
-    let owner = DiagnosticBudget::new(10_000_000, limits, &request);
+    // figure is asserted against it.
+    let owner = DiagnosticBudget::new(10_000_000, super::source_tests::LIMITS, &request);
     let system = system.for_diagnostics(
         &owner,
         ExpansionLimits {
@@ -287,27 +245,28 @@ fn selection_run(
     };
 
     // Prepared package bodies use the REAL package owner's ORIGINAL world and
-    // the SAME actual constructor Meter/admission, never bare.world() or an
-    // uncharged runtime projection. Authenticated declaration rows are moved.
+    // the SAME constructor admission's bounds and storage, never bare.world()
+    // or a separate runtime projection. Authenticated declaration rows are
+    // moved.
     let mut prepared = Vec::<crate::value::ProjectedClause>::new();
     if let Some((input, bare)) = package {
         assert!(
             system.source_package().is_none(),
             "strict package never falls back to source"
         );
+        let (bounds, storage) = super::test_kit::kit();
         let mut declarations = bare
-            .state_clause_declarations()
+            .state_clause_declarations(&bounds, &storage)
             .expect("actual admitted clause declarations");
-        construct(&mut |meter, _session, budget| {
+        construct(&mut |_ctx, _session, admission| {
             for declaration in declarations.drain(..) {
-                budget.work(1).expect("fixture preparation work fits");
                 let clause = bare
                     .project_state_clause_with(
                         &declaration.identity,
                         &declaration.name,
                         input.refinement_world(),
-                        meter,
-                        budget,
+                        admission.bounds(),
+                        admission.storage(),
                     )
                     .unwrap_or_else(|error| {
                         panic!(
@@ -316,17 +275,6 @@ fn selection_run(
                             first.borrow()
                         )
                     });
-                let bytes = std::mem::size_of::<crate::value::ProjectedClause>();
-                budget.reserve(bytes).expect("actual prepared row fits");
-                let requested = (prepared.len() + 1)
-                    .checked_mul(bytes)
-                    .expect("finite fixture");
-                budget
-                    .permit_allocation(requested)
-                    .expect("actual preparation permission");
-                prepared
-                    .try_reserve_exact(1)
-                    .expect("native prepared row allocation");
                 prepared.push(crate::value::ProjectedClause {
                     declaration,
                     clause,
@@ -402,13 +350,15 @@ fn selection_run(
                 .collect(),
         )
     };
+    let kit = super::test_kit::kit();
     let instances = system
-        .instances(&ValueType::Reference(receiver_type.clone()))
+        .instances(&ValueType::Reference(receiver_type.clone()), &kit.0, &kit.1)
         .expect("actual receiver population");
     assert_eq!(instances.len(), 1);
     let instance = instances.first().expect("actual sole admitted receiver");
     let receiver: ObjectReference = system
-        .bound_reference(receiver_type.clone(), instance)
+        .bound_reference(receiver_type.clone(), instance, &kit.0, &kit.1)
+        .expect("the receiver identity fits the fixture bounds")
         .expect("native receiver identity");
     let operation = OperationRef {
         declaring,
@@ -483,9 +433,9 @@ fn selection_run(
     .expect("the original native static footprint derives");
     assert!(first.borrow().is_none());
     assert_eq!(
-        request.charges(),
-        0,
-        "paid static selection never polls the verdict request"
+        request.cause(),
+        None,
+        "paid static selection never cancels the verdict request"
     );
     let field = DeclarationKey {
         package: model.package.to_owned(),
@@ -576,6 +526,7 @@ fn exercise_selection(
         &bare,
         world.packages(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &mut join_budget,
     )
     .expect("actual package model authority admits");
     let system = world
@@ -609,14 +560,17 @@ fn assert_dispatches_before_posts(
         name: anchor.declaration().name(),
         receiver: ready.context().clone(),
     };
+    let bounds = crate::simulation::test_route::bounds();
+    let mut root = crate::simulation::test_route::root(&bounds);
+    let ctx = &mut root;
     let initial = world::initial(system);
     let (dispatched, applied) = system
-        .apply_compensation(&initial, &operation, &mut system.budget())
+        .apply_compensation(&initial, &operation, &mut system.budget(), ctx)
         .expect("dispatch walk");
     assert!(dispatched);
     assert!(applied.successors.is_empty());
     let calls = system
-        .compensation_dispatches(&initial, &operation)
+        .compensation_dispatches(&initial, &operation, ctx)
         .expect("dispatches");
     assert_eq!(
         calls.len(),
@@ -625,9 +579,9 @@ fn assert_dispatches_before_posts(
     );
     for call in calls {
         let dispatch = system
-            .dispatch_footprint(|pre| system.footprint_selecting(&call, Some(pre)))
+            .dispatch_footprint(|pre| system.footprint_selecting(&call, Some(pre), ctx))
             .expect("dispatch dependencies");
-        let full = system.footprint(&call).expect("application dependencies");
+        let full = system.footprint(&call, ctx).expect("application dependencies");
         let reads = |footprint: &Footprint, name: &str| {
             let node = model.ident(name);
             footprint.reads.iter().any(

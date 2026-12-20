@@ -268,7 +268,7 @@ mod tests {
         let request = Cancel::new();
         let owner = DiagnosticBudget::new(1_000_000, limits(), &request);
         let kind = TextType::new(0, 1, TextProfile::UnicodeScalars).expect("native text type");
-        let source = TextPayload::from_source_literal("a", r#""\u0061""#);
+        let source = crate::simulation::protocol::history::test_kit::text_payload("a", Some(r#""\u0061""#));
         let Outcome::Completed(text) =
             admit_text(&source, &kind, owner.bounds(), owner.workspace())
         else {
@@ -276,10 +276,13 @@ mod tests {
         };
         let values = [
             Value::Text(text),
-            Value::Decimal(Decimal::new(Integer::from(1200_i64), 2)),
-            crate::test_support::option(ValueType::String, Some(Value::String("\n\"\\😀".into()))),
+            Value::Decimal(crate::simulation::protocol::history::test_kit::decimal(1200, 2)),
+            crate::test_support::option(ValueType::String, Some(crate::simulation::protocol::history::test_kit::string("\n\"\\😀"))),
             Value::JsonObject(
-                JsonObject::from_json_text(r#"{"z":1,"a":[2,true]}"#)
+                {
+                    let (bounds, storage) = crate::simulation::protocol::history::test_kit::kit();
+                    JsonObject::from_json_text(r#"{"z":1,"a":[2,true]}"#, &bounds, &storage)
+                }
                     .expect("native admitted JSON object"),
             ),
         ];
@@ -376,7 +379,7 @@ mod tests {
         let message = message();
         let value = crate::test_support::option(
             ValueType::String,
-            Some(Value::String("payload".repeat(16))),
+            Some(crate::simulation::protocol::history::test_kit::string(&"payload".repeat(16))),
         );
         let run = |storage, identity| {
             let owner = DiagnosticBudget::new(storage, limits(), &Cancel::new());
@@ -444,7 +447,7 @@ mod tests {
             panic!("original native Option");
         };
         assert!(
-            matches!(value.payload(), Some(Value::String(text)) if text == &"payload".repeat(16))
+            matches!(value.payload(), Some(Value::String(text)) if text.as_str() == "payload".repeat(16))
         );
     }
 }

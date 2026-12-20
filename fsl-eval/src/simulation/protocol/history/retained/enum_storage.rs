@@ -144,10 +144,10 @@ mod tests {
         );
         let mut retained = LogicalValueRetention::new(&owner);
         retained
-            .retain_enum_members(&index)
+            .walk_atomic(Task::EnumMembers(&index))
             .expect("actual native index input");
         retained
-            .retain_enum_members(&shared)
+            .walk_atomic(Task::EnumMembers(&shared))
             .expect("same native root");
         assert_eq!(
             retained
@@ -158,7 +158,7 @@ mod tests {
             1
         );
         retained
-            .retain_enum_members(&other)
+            .walk_atomic(Task::EnumMembers(&other))
             .expect("independent equal empty index");
         assert_eq!(
             retained
@@ -236,7 +236,7 @@ function same using e(left: Mode, right: Mode): Boolean pure { left = right }
         );
         let mut retained = LogicalValueRetention::new(&owner);
         retained
-            .retain_enum_members(index)
+            .walk_atomic(Task::EnumMembers(index))
             .expect("actual populated native input index");
         assert_eq!(
             ValueArc::strong_count(&names),
@@ -244,7 +244,7 @@ function same using e(left: Mode, right: Mode): Boolean pure { left = right }
             "ledger pins the actual shared member-name allocation once"
         );
         retained
-            .retain_enum_members(index)
+            .walk_atomic(Task::EnumMembers(index))
             .expect("same original enum owner");
         assert_eq!(ValueArc::strong_count(&names), outside + 1);
         assert_eq!(
@@ -280,7 +280,7 @@ function same using e(left: Mode, right: Mode): Boolean pure { left = right }
             &Cancel::new(),
         );
         let mut retained = LogicalValueRetention::new(&owner);
-        let result = retained.retain_enum_members(&index);
+        let result = retained.walk_atomic(Task::EnumMembers(&index));
         owner.cancel(CancelCause::Requested);
         if result.is_err() {
             assert!(

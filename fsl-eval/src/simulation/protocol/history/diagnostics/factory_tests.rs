@@ -598,7 +598,7 @@ fn with_finite_systems(
     assert_eq!(*maximum, "1000");
     *maximum = serde_json::json!("1");
     let bytes = serde_json::to_vec(&data).expect("bounded authored model input");
-    let models = fsl_model_intake::package_input([bytes.as_slice()])
+    let models = crate::simulation::protocol::history::test_kit::package_input([bytes.as_slice()])
         .expect("original native model intake admits the finite fixture");
     super::super::over_domain_tests::fixture_source_with_models(text, &models, run);
 }
@@ -765,7 +765,7 @@ fn package_native_predicate_join_completes_and_preserves_original_undefined_caus
     .expect("original fixture model");
     data["types"][0]["constraints"][1]["operands"]["value"] = serde_json::json!("1");
     let bytes = serde_json::to_vec(&data).unwrap();
-    let models = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+    let models = crate::simulation::protocol::history::test_kit::package_input([bytes.as_slice()]).unwrap();
     for undefined in [false, true] {
         let predicate = if undefined {
             "x and q(1 - 1) >= 0"

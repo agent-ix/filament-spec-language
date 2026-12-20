@@ -11,7 +11,7 @@ use super::super::producer::Producers;
 use super::PreparedDataRoots;
 
 fn with_body(run: impl FnOnce(&filament_checked::CheckedBody)) {
-    let models = fsl_model_intake::package_input([include_bytes!(
+    let models = crate::simulation::protocol::history::test_kit::package_input([include_bytes!(
         "../../../../../../examples/config-version/model.semantic-ir.json"
     )
     .as_slice()])
@@ -294,7 +294,6 @@ fn point_column_preserves_late_child_denial_before_its_parent_slot() {
                 &[],
                 &owner,
                 &mut producers,
-                super::super::source_tests::SESSION,
             )
             .unwrap_or_else(|_| panic!("actual native point preparation"));
             let prepared_bytes = owner.usage().retained_bytes;
@@ -336,7 +335,6 @@ fn point_column_preserves_late_child_denial_before_its_parent_slot() {
                 &[],
                 &owner,
                 &mut producers,
-                super::super::source_tests::SESSION,
             )
             .unwrap_or_else(|_| panic!("same actual point setup fits measured prefix"));
             assert_eq!(owner.usage().retained_bytes, prepared_bytes);

@@ -36,7 +36,7 @@ fn actual_native_unavailable_slot_resolves_without_post_stop_work_or_key_search(
                 .find(|binder| binder.level() == 2)
                 .expect("native flag local slot");
             let points =
-                prepare_source_points(source.checked(), &[body], &owner, &mut producers, SESSION)
+                prepare_source_points(source.checked(), &[body], &owner, &mut producers)
                     .unwrap_or_else(|_| panic!("real source point preparation"));
             producers
                 .retain_node(flag.node())
@@ -107,7 +107,7 @@ fn source_and_strict_bare_function_local_does_not_read_a_shadowed_unavailable_ro
     };
     use fsl_package::{BarePackage, BareSupply, V2ReadLimits};
 
-    let models = fsl_model_intake::package_input([include_bytes!(concat!(
+    let models = crate::simulation::protocol::history::test_kit::package_input([include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../examples/config-version/model.semantic-ir.json"
     ))
@@ -221,7 +221,6 @@ protocol Lazy using p over (input: Boolean) on origin {
                     &[body],
                     &owner,
                     &mut producers,
-                    SESSION,
                 )
                 .unwrap_or_else(|_| panic!("same original point preparation"));
                 let observation = ObjectEnvironment::default();

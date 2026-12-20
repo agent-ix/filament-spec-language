@@ -21,7 +21,7 @@ protocol Named using p over (c: M::ConfigVersion) on origin {
 "#;
 
 pub(super) fn with_source(run: impl FnOnce(&fsl_package::CheckedPackage)) {
-    let models = fsl_model_intake::package_input([include_bytes!(
+    let models = crate::simulation::protocol::history::test_kit::package_input([include_bytes!(
         "../../../../../../../examples/config-version/model.semantic-ir.json"
     )
     .as_slice()])
@@ -39,29 +39,26 @@ pub(super) fn native_family(
         .checker_record()
         .function_identity("refers")
         .expect("actual function");
-    producers
-        .with_copy_inputs(|budget| budget.retain_node_input(&function))
-        .unwrap_or_else(|_| panic!("actual input admission"))
-        .expect("same constructor owner");
     let points = super::super::prepare_source_points(
         source.checked(),
         &[],
         diagnostics.owner,
         &mut producers,
-        SESSION,
     )
     .unwrap_or_else(|_| panic!("original point table"));
-    let original = producers
-        .with_copy_inputs(|budget| {
-            source.evaluate_join_predicate_with_points_diagnostic(
-                &function,
-                Vec::new(),
-                (SESSION, IdentityLimits::default()),
-                diagnostics.owner,
-                (&points, budget),
-            )
-        })
-        .unwrap_or_else(|_| panic!("same actual VM owner"))
+    drop(producers);
+    let original = source
+        .evaluate_join_predicate_with_points_diagnostic(
+            &function,
+            Vec::new(),
+            (
+                &mut super::super::super::admission::diagnostic_context(diagnostics.owner),
+                SESSION,
+                IdentityLimits::default(),
+            ),
+            diagnostics.owner,
+            &points,
+        )
         .expect("actual detecting evaluation");
     assert!(matches!(
         &original,
@@ -84,12 +81,10 @@ pub(super) fn native_family(
     ))
 }
 
-pub(super) fn grant(work: u64) -> DiagnosticGrant {
-    let mut scalar_limits = super::super::super::source_tests::LIMITS;
-    scalar_limits.work_units = work;
+pub(super) fn grant(retained_bytes: u64) -> DiagnosticGrant {
     DiagnosticGrant {
-        retained_bytes: 100_000_000,
-        scalar_limits,
+        retained_bytes,
+        scalar_limits: super::super::super::source_tests::LIMITS,
         max_candidates: 10_000,
     }
 }
@@ -99,12 +94,10 @@ pub(super) fn grant(work: u64) -> DiagnosticGrant {
 fn fresh_native_family_retains_original_box_point_and_unavailable_projection_after_owner_drop() {
     with_source(|source| {
         let request = Cancel::new();
-        let _polls = request.count_charges();
         let grant = grant(100_000_000);
         let owner = grant.budget(&request);
         let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
         let production = native_family(source, &diagnostics);
-        let raw_usage = owner.usage();
         let stream = diagnostics.finish_production(production);
         assert!(!stream.is_complete());
         assert!(stream.has_family_projection_failure());
@@ -115,7 +108,6 @@ fn fresh_native_family_retains_original_box_point_and_unavailable_projection_aft
         assert!(stream.point().is_some());
         assert!(stream.warnings().is_empty());
         assert!(!stream.has_later_preparation_stop());
-        assert!(stream.usage().work_units > raw_usage.work_units);
         let recorded = stream.usage();
         owner.cancel(CancelCause::Deadline);
         drop(diagnostics);
@@ -134,58 +126,10 @@ fn fresh_native_family_retains_original_box_point_and_unavailable_projection_aft
         assert_eq!(cause.catalog_code().cause(), "unsupported-feature");
         assert_eq!(stream.usage(), recorded);
         assert!(stream.try_into_complete::<()>().is_err());
-        assert_eq!(request.charges(), 0);
         assert_eq!(request.tripped(), None);
     });
 }
 
-#[trace("FR-226-AC-13", "FR-226-AC-16")]
-#[test]
-fn fresh_native_family_keeps_semantic_first_stop_when_projection_work_is_denied() {
-    let mut raw_work = None;
-    with_source(|source| {
-        let request = Cancel::new();
-        let grant = grant(100_000_000);
-        let owner = grant.budget(&request);
-        let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
-        let original = native_family(source, &diagnostics);
-        raw_work = Some(owner.usage().work_units);
-        drop(original);
-    });
-    let raw_work = raw_work.expect("actual VM work, not a guessed tariff");
-    with_source(|source| {
-        let request = Cancel::new();
-        let _polls = request.count_charges();
-        let grant = grant(raw_work);
-        let owner = grant.budget(&request);
-        let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
-        let original = native_family(source, &diagnostics);
-        assert_eq!(owner.usage().work_units, raw_work);
-        let stream = diagnostics.finish_production(original);
-        assert!(matches!(
-            stream.native_evaluation(),
-            Some(DiagnosticEvaluation::FamilyRefused {
-                location: Some(_),
-                ..
-            })
-        ));
-        assert!(matches!(&stream.family_projection_failure,
-            Some(super::super::family_projection::FamilyProjectionError::Owner(
-                super::super::super::admission::ProjectionStop::Owned(BudgetStop::Accounting(limit))
-            )) if limit.limit_kind == filament_exact::LimitKind::WorkUnits
-                && limit.limit == raw_work && limit.consumed == raw_work));
-        assert!(
-            stream.budget_stop().is_none(),
-            "the original semantic stop remains first"
-        );
-        assert_eq!(stream.usage().work_units, raw_work);
-        assert!(stream.point().is_some());
-        owner.cancel(CancelCause::Requested);
-        assert!(stream.has_family_projection_failure());
-        assert_eq!(request.charges(), 0);
-        assert_eq!(request.tripped(), None);
-    });
-}
 
 #[trace("FR-226-AC-13", "FR-226-AC-16")]
 #[test]
@@ -218,8 +162,7 @@ fn public_fixed_and_real_source_bare_complete_paths_do_not_invoke_family_project
         }
     });
     let request = Cancel::new();
-    let mut grant = grant(0);
-    grant.retained_bytes = 0;
+    let grant = grant(0);
     let owner = grant.budget(&request);
     owner.cancel(CancelCause::Requested);
     let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
@@ -228,7 +171,6 @@ fn public_fixed_and_real_source_bare_complete_paths_do_not_invoke_family_project
         super::super::super::source_tests::SESSION,
     );
     assert!(!stream.has_family_projection_failure());
-    assert_eq!(stream.usage().work_units, 0);
     assert_eq!(stream.usage().retained_bytes, 0);
     assert!(matches!(
         stream.native_evaluation(),

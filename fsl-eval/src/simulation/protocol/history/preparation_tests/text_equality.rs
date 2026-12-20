@@ -28,7 +28,7 @@ fn boolean(world: &BareWorld, projection: &ReaderProtocolProjection) -> bool {
         crate::value::evaluate_bare_expression(
             world,
             projection,
-            vec![None; projection.frame_slots()],
+            (0..projection.frame_slots()).map(|_| None).collect(),
             ctx,
         )
     })
@@ -53,13 +53,14 @@ fn denial(paid: &Attempt) -> &BudgetStop {
 #[trace("FR-226-AC-13", "FR-940-AC-86")]
 #[test]
 fn paid_text_equality_retains_the_byte_denial_and_cancellation() {
-    let models = fsl_model_intake::package_input([include_bytes!(
+    let models = crate::simulation::protocol::history::test_kit::package_input([include_bytes!(
         "../../../../../../examples/config-version/model.semantic-ir.json"
     )
     .as_slice()])
     .expect("selected model");
     source_tests::with_source(SOURCE, &models, |source, _| {
         with_bare(source, &models, |bare, world, _| {
+            let kit = super::super::test_kit::kit();
             for (capture, expected) in [(0, true), (1, false)] {
                 let descriptor = ProtocolSlotDescriptor::new(
                     source
@@ -72,9 +73,9 @@ fn paid_text_equality_retains_the_byte_denial_and_cancellation() {
                     "captures".to_owned(),
                     Some(capture),
                 );
-                let slot = bare.select_protocol_slot(&descriptor).expect("capture");
+                let slot = bare.select_protocol_slot(&descriptor, &kit.0, &kit.1).expect("capture");
                 let ordinary = bare
-                    .project_protocol_slot(&slot)
+                    .project_protocol_slot(&slot, &kit.0, &kit.1)
                     .expect("ordinary projection");
                 assert_eq!(boolean(world, &ordinary), expected);
                 let run = |bytes, cancel| attempt(bare, world, &descriptor, bytes, cancel);

@@ -11,17 +11,13 @@ use crate::simulation::protocol::Sc;
 fn run(
     system: ProtocolSystem<'_, Sc>,
     bytes: u64,
-    work: u64,
     cancelled: bool,
 ) -> (OwnedDiagnosticStream<()>, usize) {
     let session = system.model.native_protocol_session_policy();
     let request = Cancel::new();
-    let _polls = request.count_charges();
-    let mut limits = super::super::super::source_tests::LIMITS;
-    limits.work_units = work;
     let grant = DiagnosticGrant {
         retained_bytes: bytes,
-        scalar_limits: limits,
+        scalar_limits: super::super::super::source_tests::LIMITS,
         max_candidates: 10_000,
     };
     let owner = grant.budget(&request);
@@ -48,7 +44,6 @@ fn run(
     );
     assert_eq!(output.is_some(), output_calls == 1);
     assert!(output_calls <= 1, "one native output reservation point");
-    assert_eq!(request.charges(), 0, "verdict authority is untouched");
     assert_eq!(request.tripped(), None);
     (stream, output_calls)
 }
@@ -62,7 +57,7 @@ fn public_owned_entry_preserves_real_source_and_bare_complete_and_context_exhaus
         for system in [source, bare] {
             assert!(super::super::super::entry::has_endpoints(&system.program));
             assert!(system.over_values.len() > 0);
-            let (stream, calls) = run(system, 100_000_000, 100_000_000, false);
+            let (stream, calls) = run(system, 100_000_000, false);
             assert!(
                 stream.is_complete(),
                 "actual real native frontier completion; budget={:?}, native={:?}",
@@ -74,7 +69,6 @@ fn public_owned_entry_preserves_real_source_and_bare_complete_and_context_exhaus
             assert!(!stream.has_later_preparation_stop());
             assert!(stream.native_evaluation().is_none());
             assert!(stream.usage().retained_bytes > 0);
-            assert!(stream.usage().work_units > 0);
             assert_eq!(calls, 1);
         }
     });
@@ -85,9 +79,11 @@ fn public_owned_entry_preserves_real_source_and_bare_complete_and_context_exhaus
                 .with_initial_states(std::iter::empty::<(
                     fsl_semantics::model::state::ModelState,
                     fsl_semantics::model::observation::SelectedAnchor,
-                )>())
+                )>(),
+                    &crate::simulation::test_route::root(&crate::simulation::test_route::bounds()),
+                )
                 .expect("actual original explicitly exhausted initial image");
-            let (stream, _) = run(system, 100_000_000, 100_000_000, false);
+            let (stream, _) = run(system, 100_000_000, false);
             assert!(
                 !stream.is_complete(),
                 "no initial state is not an exhausted frontier at O"
@@ -114,7 +110,7 @@ fn public_owned_entry_preserves_actual_owner_denial_with_one_output_loan() {
     for cancelled in [false, true] {
         super::super::factory_tests::with_systems(|source, bare| {
             for system in [source, bare] {
-                let (stream, calls) = run(system, 0, 100_000_000, cancelled);
+                let (stream, calls) = run(system, 0, cancelled);
                 assert!(!stream.is_complete());
                 assert!(stream.warnings().is_empty());
                 assert_eq!(
@@ -159,7 +155,9 @@ fn real_native_availability_survives_a_later_point_projection_denial() {
                 .with_initial_states(std::iter::empty::<(
                     fsl_semantics::model::state::ModelState,
                     fsl_semantics::model::observation::SelectedAnchor,
-                )>())
+                )>(),
+                    &crate::simulation::test_route::root(&crate::simulation::test_route::bounds()),
+                )
                 .expect("original explicitly exhausted initial image");
             let source = system.protocol.is_some();
             let session = system.model.native_protocol_session_policy();

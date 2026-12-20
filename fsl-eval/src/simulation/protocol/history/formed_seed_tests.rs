@@ -67,7 +67,6 @@ fn run(
             &[],
             &owner,
             &mut producers,
-            SESSION,
         )?;
         world
             .package

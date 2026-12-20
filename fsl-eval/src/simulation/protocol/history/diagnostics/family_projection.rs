@@ -188,7 +188,6 @@ mod tests {
     use fsl_foundation::diagnostic::LimitExceeded;
     use ix_trace_rs::trace;
 
-    use super::super::super::producer::Producers;
     use super::super::super::source_tests::LIMITS;
     use super::*;
 
@@ -246,8 +245,7 @@ mod tests {
     fn incomplete_projection_preserves_original_on_each_request_owner_denial() {
         let request = Cancel::new();
         let owner = DiagnosticBudget::new(1_000_000, LIMITS, &request);
-        let mut producers = Producers::new(&owner);
-        assert!(project(incomplete(), &mut producers).is_ok());
+        assert!(project(incomplete(), &owner).is_ok());
         let measured = owner.usage();
         assert!(measured.retained_bytes > 0);
         for storage in [
@@ -257,7 +255,6 @@ mod tests {
             measured.retained_bytes + 1,
         ] {
             let owner = DiagnosticBudget::new(storage, LIMITS, &request);
-            let mut producers = Producers::new(&owner);
             let original = incomplete();
             let DiagnosticEvaluation::FamilyIncomplete {
                 cause,
@@ -272,7 +269,7 @@ mod tests {
                 .cast::<()>();
             let location = location.clone();
             assert!(locus.is_none());
-            match project(original, &mut producers) {
+            match project(original, &owner) {
                 Ok(_) => assert!(storage >= measured.retained_bytes),
                 Err((
                     DiagnosticEvaluation::FamilyIncomplete {
@@ -309,8 +306,7 @@ mod tests {
     fn actual_original_fsl_family_uses_same_request_owner_at_exact_projection_bounds() {
         let request = Cancel::new();
         let owner = DiagnosticBudget::new(1_000_000, LIMITS, &request);
-        let mut producers = Producers::new(&owner);
-        let output = project(original(), &mut producers).unwrap_or_else(|_| {
+        let output = project(original(), &owner).unwrap_or_else(|_| {
             panic!("actual original FSL native hook projects under the real request owner")
         });
         let DiagnosticEvaluation::Stopped {
@@ -336,8 +332,7 @@ mod tests {
             measured.retained_bytes + 1,
         ] {
             let owner = DiagnosticBudget::new(storage, LIMITS, &request);
-            let mut producers = Producers::new(&owner);
-            let result = project(original(), &mut producers);
+            let result = project(original(), &owner);
             assert_eq!(result.is_ok(), storage >= measured.retained_bytes);
             if let Err((
                 DiagnosticEvaluation::FamilyRefused {
@@ -359,10 +354,9 @@ mod tests {
     #[test]
     fn original_family_is_not_replaced_by_projection_cancellation() {
         let owner = DiagnosticBudget::new(1_000_000, LIMITS, &Cancel::new());
-        let mut producers = Producers::new(&owner);
         let original = original();
         owner.cancel(CancelCause::Requested);
-        let stopped = project(original, &mut producers);
+        let stopped = project(original, &owner);
         assert!(matches!(
             stopped,
             Err((
@@ -394,13 +388,12 @@ mod tests {
     #[test]
     fn unavailable_native_projection_retains_original_box_without_legacy_fallback() {
         let owner = DiagnosticBudget::new(1_000_000, LIMITS, &Cancel::new());
-        let mut producers = Producers::new(&owner);
         let original = DiagnosticEvaluation::FamilyRefused {
             cause: Box::new(LegacyCause),
             location: None,
             locus: None,
         };
-        let (original, error) = match project(original, &mut producers) {
+        let (original, error) = match project(original, &owner) {
             Err(original) => original,
             Ok(_) => panic!("legacy capability must remain typed unavailable"),
         };

@@ -189,7 +189,7 @@ fn request_origin_loan_preserves_real_bound_prefixes() {
 }
 
 fn input(blocked: bool) -> (NodeKey, EffectiveId, ReferenceOrigins) {
-    let population = fsl_semantics::model::key::population_node_key(&DeclarationKey {
+    let population = crate::simulation::protocol::history::test_kit::population_node_key(&DeclarationKey {
         package: "fixture/origin-delta".into(),
         node: "ix://fixture/origin-delta/cells".into(),
     })
@@ -490,7 +490,7 @@ fn unknown_backing_empty_locus_node_and_foreign_owner_stop_before_native_factory
             ),
             "node equality cannot confer another budget owner's authority"
         );
-        let unknown = fsl_semantics::model::key::population_node_key(&DeclarationKey {
+        let unknown = crate::simulation::protocol::history::test_kit::population_node_key(&DeclarationKey {
             package: "fixture/origin-delta".into(),
             node: "ix://fixture/origin-delta/unknown".into(),
         })
