@@ -426,7 +426,7 @@ const SESSION_SETTINGS: crate::context::StorageSettings = crate::context::Storag
 /// as the identity's canonical node text under the execution's bounds; a
 /// stop rendering it is returned unchanged.
 fn unknown_callable(identity: &NodeKey, exec: &Exec<'_>) -> CallFailure {
-    match fsl_foundation::node_wire::node_key_to_text(identity, exec.bounds(), exec.builder()) {
+    match identity.to_identity_text(exec.bounds(), exec.builder()) {
         Ok(text) => InputRefusal::UnknownFunction(text.as_str().to_owned()).into(),
         Err(stop) => super::bare::package_stop(stop),
     }
