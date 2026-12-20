@@ -599,7 +599,16 @@ impl CompileRefusal {
                 | Setting::ExtractionSourceBytes
                 | Setting::ExtractionLines
                 // Output admission is a request-level refusal, never a compile one.
-                | Setting::OutputProjectedNodes => {
+                | Setting::OutputProjectedNodes
+                // Kernel value refusals use the typed execution stop record.
+                | Setting::ValueIntegerBits
+                | Setting::ValueDecimalDigits
+                | Setting::ValueScaleExpansion
+                | Setting::ValueTextInputBytes
+                | Setting::ValueTextScalars
+                | Setting::ValueNormalizedScalars
+                | Setting::ValueUnitEdges
+                | Setting::ValueValueOccurrences => {
                     unreachable!(
                         "format, render, export and prepare limits are not compile refusals"
                     )

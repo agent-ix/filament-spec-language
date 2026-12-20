@@ -79,12 +79,16 @@ impl ValueLimitsExt for ValueLimits {
         let mut limits = *self;
         VALUE_SETTINGS
             .into_iter()
-            .filter_map(|setting| value_limit_field(&mut limits, setting).map(|field| (setting, *field)))
+            .filter_map(|setting| {
+                value_limit_field(&mut limits, setting).map(|field| (setting, *field))
+            })
             .collect()
     }
 
     fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
-        value_limit_field(self, setting).map(|field| *field = bound).is_some()
+        value_limit_field(self, setting)
+            .map(|field| *field = bound)
+            .is_some()
     }
 
     fn with_entries(
@@ -1264,10 +1268,26 @@ mod tests {
             ),
             (vec!["value=1"], "value=1", UsageCause::UnknownSetting),
             (vec!["accounting=1"], "accounting=1", UsageCause::UnknownSetting),
-            (vec!["accounting.integer_bits=1"], "accounting.integer_bits=1", UsageCause::UnknownSetting),
-            (vec!["accounting.work_units=1"], "accounting.work_units=1", UsageCause::UnknownSetting),
-            (vec!["accounting.result_units=1"], "accounting.result_units=1", UsageCause::UnknownSetting),
-            (vec!["accounting.projection_bytes=1"], "accounting.projection_bytes=1", UsageCause::UnknownSetting),
+            (
+                vec!["accounting.integer_bits=1"],
+                "accounting.integer_bits=1",
+                UsageCause::UnknownSetting,
+            ),
+            (
+                vec!["accounting.work_units=1"],
+                "accounting.work_units=1",
+                UsageCause::UnknownSetting,
+            ),
+            (
+                vec!["accounting.result_units=1"],
+                "accounting.result_units=1",
+                UsageCause::UnknownSetting,
+            ),
+            (
+                vec!["accounting.projection_bytes=1"],
+                "accounting.projection_bytes=1",
+                UsageCause::UnknownSetting,
+            ),
             (
                 vec!["value.integer_bits=ten"],
                 "value.integer_bits=ten",
@@ -1322,8 +1342,11 @@ mod tests {
             integer_bits: 77,
             ..default_value_limits()
         };
-        let stage_limits = StageLimits::default().with_named("value.text_scalars", 5).unwrap();
-        let effective = CallerLimits::for_request(&stage_limits, base, ReplayLimits::default()).value;
+        let stage_limits = StageLimits::default()
+            .with_named("value.text_scalars", 5)
+            .unwrap();
+        let effective =
+            CallerLimits::for_request(&stage_limits, base, ReplayLimits::default()).value;
         assert_eq!(
             effective,
             ValueLimits {
