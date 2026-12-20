@@ -877,7 +877,7 @@ impl ModelSystem<'_> {
                 let origin = match &mut origins {
                     Some(origins) => Some((
                         &mut **origins,
-                        self.seed_population(&reference, &source, funding)?,
+                        self.seed_population(&reference, source, funding)?,
                     )),
                     None => None,
                 };

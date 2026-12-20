@@ -654,7 +654,7 @@ impl<'a> ModelSystem<'a> {
         (receiver, arguments): (&ObjectReference, &[(String, Value)]),
         ctx: &mut EvalContext<'_>,
     ) -> Result<super::ContractEntryOutcome, ExpansionStop> {
-        let mut walk = match root {
+        let walk = match root {
             Some(root) => {
                 let mut walk = super::walk::walk_with_observation(
                     self,

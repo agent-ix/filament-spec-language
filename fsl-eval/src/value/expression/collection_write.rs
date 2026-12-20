@@ -74,7 +74,7 @@ fn copy_clocks(
         .try_reserve_exact(clocks.len())
         .map_err(|_| super::s6a::separation::allocation_stop::<(ClockId, Rational)>(clocks.len()))?;
     for (clock, constant) in clocks {
-        copied.push((clock.clone(), constant.checked_copy(bounds, storage)?));
+        copied.push((*clock, constant.checked_copy(bounds, storage)?));
     }
     Ok(copied)
 }

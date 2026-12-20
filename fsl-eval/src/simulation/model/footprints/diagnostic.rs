@@ -177,7 +177,7 @@ impl ModelSystem<'_> {
             let operation = PackageOperation {
                 receiver_type,
                 declaring,
-                operation: &application.declaration,
+                operation: application.declaration,
                 arguments: &types,
             };
             let symbolic = match route {
@@ -422,7 +422,7 @@ impl ModelSystem<'_> {
         operation: &OperationRef<'_>,
         receiver: &ObjectReference,
         values: &mut Values<'_>,
-    ) -> Result<&'system Application, FootprintBuildError> {
+    ) -> Result<&'system Application<'system>, FootprintBuildError> {
         if !self
             .types
             .conforms(

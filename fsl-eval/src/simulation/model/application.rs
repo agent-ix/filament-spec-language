@@ -322,7 +322,7 @@ impl<'a> ModelSystem<'a> {
         row: &Row,
         operation: &OperationRef<'_>,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<&Application>, ExpansionStop> {
+    ) -> Result<Option<&Application<'_>>, ExpansionStop> {
         if !self
             .types
             .conforms(
@@ -624,7 +624,7 @@ impl<'a> ModelSystem<'a> {
             .attributed_value_domain(value_type, &objects, &populations)?
             .ok_or_else(|| stop(BROKEN))?;
         for index in 0..walk.diagnostic_domain_len(&domain)? {
-            candidates.charge(&mut **walk.ctx())?;
+            candidates.charge(&mut walk.ctx())?;
             let (value, origins) = walk
                 .chosen_origins(&domain, index)?
                 .ok_or_else(|| stop(BROKEN))?;

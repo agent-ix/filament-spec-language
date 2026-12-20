@@ -135,8 +135,8 @@ pub(super) fn candidate(
         values.required(polled)?;
         if length >= text.min() {
             if rank == 0 {
-                return Ok(admit_text_value(text, &prefix, ctx.bounds(), ctx.builder())
-                    .map_err(ModelKeyExpansionError::from)?);
+                return admit_text_value(text, &prefix, ctx.bounds(), ctx.builder())
+                    .map_err(ModelKeyExpansionError::from);
             }
             rank -= 1;
         }

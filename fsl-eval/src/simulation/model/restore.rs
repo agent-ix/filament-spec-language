@@ -1237,7 +1237,7 @@ impl Restore<'_, '_, '_> {
                         std::sync::Arc::<str>::from(reference.object().as_str()),
                         std::sync::Arc::new(StateObject {
                             type_identity: object_type,
-                            fields: fields,
+                            fields,
                         }),
                     )
                     .is_some()

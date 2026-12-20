@@ -165,7 +165,7 @@ impl ModelSystem<'_> {
                         bound,
                         Vec::new(),
                         Some(&self.reference_bindings),
-                        &mut **walk.ctx(),
+                        &mut walk.ctx(),
                     )
                 }
                 (None, Some(occurrence)) => self.evaluator().evaluate_state_graph_predicate(
@@ -175,7 +175,7 @@ impl ModelSystem<'_> {
                     &walk.observation.environment,
                     bound,
                     Vec::new(),
-                    &mut **walk.ctx(),
+                    &mut walk.ctx(),
                 ),
                 (None, None) => return Err(stop(BROKEN)),
             }
@@ -308,7 +308,7 @@ impl ModelSystem<'_> {
                     bound,
                     further,
                     Some(&self.reference_bindings),
-                    &mut **walk.ctx(),
+                    &mut walk.ctx(),
                 )
                 .map_err(|_| stop(BROKEN))?
             } else if let Some(claim) = predicate.package_claim() {
@@ -323,7 +323,7 @@ impl ModelSystem<'_> {
                         objects: &walk.observation.environment,
                         over: bound,
                         further,
-                        ctx: &mut **walk.ctx(),
+                        ctx: &mut walk.ctx(),
                     })
                     .map_err(|_| stop(BROKEN))?
             } else {
@@ -334,7 +334,7 @@ impl ModelSystem<'_> {
                         &walk.observation.environment,
                         bound,
                         further,
-                        &mut **walk.ctx(),
+                        &mut walk.ctx(),
                     )
                     .map_err(|failure| match failure {
                         fsl_semantics::model::observation::AdmissionFailure::Stopped(original) => {

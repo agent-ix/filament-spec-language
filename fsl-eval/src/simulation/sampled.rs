@@ -717,7 +717,7 @@ fn take_step(
         )?;
         let mut weights = Vec::with_capacity(items.len());
         for item in &items {
-            weights.push(numbers.copy(&item.weight)?);
+            weights.push(numbers.copy(item.weight)?);
         }
         let item = items.get(draws.choose(&weights, ctx)?).ok_or_else(broken)?;
         random.push(item.value.checked_copy(ctx.bounds(), ctx.builder())?);
