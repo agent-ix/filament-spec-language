@@ -55,7 +55,7 @@ fn admitted_equality(
     // them against this package's admitted decision before returning it.
     let rows = equality_rows(emission, budget)?;
     admitted_equality_from(emission, &rows, package, application, occurrence, budget)
-        .map_err(|error| fsl_package_base::NativeJoinFailure::Equality(Box::new(error)))
+        .map_err(|error| fsl_package_base::NativeJoinFailure::Equality(error))
 }
 }
 

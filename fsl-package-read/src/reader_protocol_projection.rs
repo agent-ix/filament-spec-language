@@ -7876,11 +7876,12 @@ pub struct CapturedBodyLocation {
 pub fn reconstructed_body_locations(
     admitted: &CheckedPackageV2,
     function: &CheckedNodeId,
-    work_limit: u64,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<BTreeMap<CheckedNodeId, Vec<CapturedBodyLocation>>, InternalFault> {
     let mut rows: BTreeMap<CheckedNodeId, Vec<CapturedBodyLocation>> = BTreeMap::new();
     let mut cursor = admitted
-        .body_locations(function, work_limit)
+        .body_locations_with_native_budget(function, bounds, storage)
         .map_err(|_| fault("admitted-body-locations-reconstruct"))?;
     let mut previous = Location::root(Origin::Expression);
     while let Some(view) = cursor
@@ -8433,7 +8434,9 @@ pub fn route_types_of(
     id: &CheckedNodeId,
 ) -> Result<RouteTypes, RouteTypesRefusal> {
     let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
-    let index = source_index(admitted, emission, identities, &mut budget)
+    let bounds = budget.bounds().clone();
+    let storage = budget.storage().clone();
+    let index = source_index(admitted, emission, identities, &mut budget, &bounds, &storage)
         .map_err(RouteTypesRefusal::from)?;
     let stopped = |stop| {
         RouteTypesRefusal::Exhausted(fsl_package_base::NativeJoinFailure::Rows(
