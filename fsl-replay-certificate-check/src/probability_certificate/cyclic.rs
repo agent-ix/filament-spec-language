@@ -11,12 +11,14 @@ pub(super) fn admit_acyclic_probabilistic_refutation_subject(
     system: &ModelSystem<'_>,
     limits: &crate::ExactProbLimits,
     cancel: &Cancel,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<bool, ProbabilityDocumentError> {
     native_with_identity(
         system,
         limits,
         cancel,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
+        work,
     )
 }
 
@@ -25,10 +27,8 @@ fn native_with_identity(
     limits: &crate::ExactProbLimits,
     cancel: &Cancel,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<bool, ProbabilityDocumentError> {
-    // A probability item's system hands out meters under the item's one work
-    // allowance, so this reading spends what the item has left (FR-203).
-    let mut meter = system.fresh_meter().with_cancel(cancel.clone());
     let mut storage = 0;
     let graph_limits = ProbabilityDocumentLimits {
         bytes: 0,
@@ -36,45 +36,49 @@ fn native_with_identity(
         states: limits.model.limits.max_states,
         edges: limits.model.limits.max_transitions,
         scalar_bits: limits.max_rational_bits,
-        accounting: system.meter_limits(),
+        state_edge_visits: limits.max_state_edge_visits,
     };
-    let graph = match enumerate_graph(
-        system,
-        None::<&filament_checked::model::probabilistic::CheckedPredicate>,
-        None,
-        None,
-        graph_limits,
-        cancel,
-        identity,
-        &mut meter,
-        &mut storage,
-        false,
-        false,
-    ) {
-        Ok(graph) => graph,
-        Err(ProbabilityDocumentError::Unsupported) => return Ok(false),
-        Err(error) => return Err(error),
-    };
-    for (key, state) in &graph.states {
-        visit(cancel, &mut meter)?;
-        charge(
+    // Inside an item the reading spends the item's visit count (FR-203).
+    let own_bounds = ProbabilityBounds::new(&graph_limits, cancel);
+    ProbabilityCheck::within(work, &own_bounds, |meter| {
+        let graph = match enumerate_graph(
+            system,
+            None::<&filament_checked::model::probabilistic::CheckedPredicate>,
+            None,
+            None,
+            graph_limits,
+            cancel,
+            identity,
+            meter,
             &mut storage,
-            graph_limits.storage_bytes,
-            key.as_bytes()
-                .len()
-                .saturating_mul(3)
-                .saturating_add(std::mem::size_of::<ProbabilityProductKey>().saturating_mul(3)),
-        )?;
-        for edge in state.choices.iter().flatten() {
-            visit(cancel, &mut meter)?;
-            document::check_scalar(&edge.probability, graph_limits)?;
+            false,
+            false,
+        ) {
+            Ok(graph) => graph,
+            Err(ProbabilityDocumentError::Unsupported) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        for (key, state) in &graph.states {
+            visit(cancel, meter)?;
+            charge(
+                &mut storage,
+                graph_limits.storage_bytes,
+                key.as_bytes()
+                    .len()
+                    .saturating_mul(3)
+                    .saturating_add(std::mem::size_of::<ProbabilityProductKey>().saturating_mul(3)),
+            )?;
+            for edge in state.choices.iter().flatten() {
+                visit(cancel, meter)?;
+                document::check_scalar(&edge.probability, graph_limits)?;
+            }
         }
-    }
-    match topological_order(&graph, cancel) {
-        Ok(_) => Ok(true),
-        Err(ExactProbabilityGraphError::Cycle) => Ok(false),
-        Err(error) => Err(error.into()),
-    }
+        match topological_order(&graph, cancel) {
+            Ok(_) => Ok(true),
+            Err(ExactProbabilityGraphError::Cycle) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    })
 }
 
 /// Rebuild a graph using one caller scope for raw identities, complete keys,
@@ -88,7 +92,7 @@ pub(super) fn enumerate_graph<P: StatePredicate>(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     stop_at_target: bool,
     full_key: bool,
@@ -123,7 +127,7 @@ pub(super) fn enumerate_graph_capturing<P: StatePredicate>(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     stop_at_target: bool,
     full_key: bool,
@@ -158,7 +162,7 @@ pub(super) fn enumerate_graph_expanding<P: StatePredicate>(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     stop_at_target: bool,
     full_key: bool,
@@ -175,9 +179,9 @@ pub(super) fn enumerate_graph_expanding<P: StatePredicate>(
             ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
         let encoded = (|| {
             let bytes =
-                system.state_key_bytes_with_budget(state, identity, &mut admission, cancel)?;
+                system.state_key_bytes_with_budget(state, identity, &admission.meter().ctx())?;
             if full_key {
-                model_product_key_with_budget(binding, &bytes, identity, &mut admission, cancel)
+                model_product_key_with_budget(binding, &bytes, identity, &admission.meter().ctx())
             } else {
                 // Private scratch equality labels never escape as FR-196 evidence.
                 Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
@@ -195,6 +199,7 @@ pub(super) fn enumerate_graph_expanding<P: StatePredicate>(
         limits.states,
         limits.edges,
         cancel,
+        meter,
         stop_at_target,
         expand,
         &key_of,
@@ -203,9 +208,8 @@ pub(super) fn enumerate_graph_expanding<P: StatePredicate>(
             let (meter, storage) = &mut *borrowed;
             let mut admission =
                 ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
-            filament_exact::Reservation::reserve(&mut admission, bytes).map_err(|_| {
-                *stopped.borrow_mut() =
-                    Some(admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied));
+            crate::ProbabilityKeyAdmission::reserve(&mut admission, bytes).map_err(|_| {
+                *stopped.borrow_mut() = Some(admission.denied());
                 ExactProbabilityGraphError::ExpansionRefused
             })
         },
@@ -241,7 +245,13 @@ pub(super) fn enumerate_graph_expanding<P: StatePredicate>(
                     return Err(ExactProbabilityGraphError::ExpansionRefused);
                 }
                 drop(borrowed);
-                capture.borrow_mut().insert(key.clone(), state.clone());
+                let copy = system
+                    .clone_state_within(state, identity, meter.bounds(), meter.storage())
+                    .map_err(|error| {
+                        *stopped.borrow_mut() = Some(meter.key_refusal(error));
+                        ExactProbabilityGraphError::ExpansionRefused
+                    })?;
+                capture.borrow_mut().insert(key.clone(), copy);
             }
             visit(cancel, scope.borrow_mut().0).map_err(|error| {
                 *stopped.borrow_mut() = Some(error);
@@ -287,7 +297,7 @@ pub(super) fn enumerate_graph_expanding_bindings<P: StatePredicate>(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     stop_at_target: bool,
     full_key: bool,
@@ -385,11 +395,10 @@ pub(super) fn enumerate<P: StatePredicate>(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     expand: Option<&BTreeSet<ProbabilityProductKey>>,
 ) -> Result<(CheckerGraph, BTreeMap<ProbabilityProductKey, u64>), ProbabilityDocumentError> {
-    let meter = std::cell::RefCell::new(meter);
     let used = std::cell::RefCell::new(storage);
     let mut graph = enumerate_graph_expanding_bindings(
         system,
@@ -399,7 +408,7 @@ pub(super) fn enumerate<P: StatePredicate>(
         limits,
         cancel,
         identity,
-        &mut meter.borrow_mut(),
+        meter,
         &mut used.borrow_mut(),
         false,
         true,
@@ -407,7 +416,7 @@ pub(super) fn enumerate<P: StatePredicate>(
         expand,
     )?;
     for state in graph.states.values() {
-        visit(cancel, &mut meter.borrow_mut())?;
+        visit(cancel, meter)?;
         if !state.choices.is_empty() && state.choices.len() != 1 {
             return Err(ProbabilityDocumentError::Unsupported);
         }
@@ -415,7 +424,7 @@ pub(super) fn enumerate<P: StatePredicate>(
     // Reserve stopped traversal, complete-key copies and analysis storage
     // before retaining them. The shared raw model key owner is separate.
     for (key, state) in &graph.states {
-        visit(cancel, &mut meter.borrow_mut())?;
+        visit(cancel, meter)?;
         charge(
             &mut used.borrow_mut(),
             limits.storage_bytes,
@@ -442,7 +451,7 @@ pub(super) fn enumerate<P: StatePredicate>(
         .collect::<BTreeSet<_>>();
     let mut stopped = BTreeMap::new();
     while let Some(key) = pending.pop_front() {
-        visit(cancel, &mut meter.borrow_mut())?;
+        visit(cancel, meter)?;
         let mut state = graph
             .states
             .remove(&key)
@@ -451,7 +460,7 @@ pub(super) fn enumerate<P: StatePredicate>(
             state.choices.clear();
         }
         for edge in state.choices.iter().flatten() {
-            visit(cancel, &mut meter.borrow_mut())?;
+            visit(cancel, meter)?;
             if seen.insert(edge.target.clone()) {
                 pending.push_back(edge.target.clone());
             }
@@ -459,7 +468,7 @@ pub(super) fn enumerate<P: StatePredicate>(
         stopped.insert(key, state);
     }
     graph.states = stopped;
-    let ranks = analyze(&mut graph, limits, cancel, &mut meter.borrow_mut())?;
+    let ranks = analyze(&mut graph, limits, cancel, meter)?;
     Ok((graph, ranks))
 }
 
@@ -469,7 +478,7 @@ pub(super) fn analyze(
     graph: &mut CheckerGraph,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<BTreeMap<ProbabilityProductKey, u64>, ProbabilityDocumentError> {
     let indexes: std::collections::HashMap<_, _> = graph
         .states
@@ -490,10 +499,10 @@ pub(super) fn analyze(
         if state.choices.len() != 1 {
             return Err(ProbabilityDocumentError::Unsupported);
         }
-        let mut mass = rational(0);
+        let mut mass = meter.integer(0)?;
         for edge in state.choices.iter().flatten() {
             visit(cancel, meter)?;
-            if edge.probability <= rational(0) {
+            if !positive(&edge.probability) {
                 return Err(ProbabilityDocumentError::Malformed);
             }
             document::check_scalar(&edge.probability, limits)?;
@@ -509,7 +518,7 @@ pub(super) fn analyze(
             outgoing[i].push(next);
             reverse[next].push(i);
         }
-        if mass != rational(1) {
+        if mass != meter.integer(1)? {
             return Err(ProbabilityDocumentError::Malformed);
         }
     }
@@ -585,17 +594,10 @@ pub(super) fn analyze(
 
 pub(super) fn visit(
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
     poll_cancel(cancel)?;
-    meter
-        .charge(filament_exact::Charge::new(
-            filament_exact::ChargePoint::CollectionMemberTest,
-        ))
-        .map_err(|incomplete| match cancel.tripped() {
-            Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-            None => ProbabilityDocumentError::Accounting(Box::new(incomplete)),
-        })
+    meter.visit()
 }
 
 #[cfg(test)]
@@ -654,7 +656,7 @@ mod tests {
             states: 100,
             edges: 100,
             scalar_bits: 128,
-            accounting: crate::AccountingLimits::default().0,
+            state_edge_visits: 10_000_000,
         }
     }
 
@@ -665,13 +667,9 @@ mod tests {
         use std::sync::{Arc, OnceLock};
         let live = Cancel::new();
         let _count = live.count_charges();
-        let ranks = analyze(
-            &mut graph(),
-            limits(),
-            &live,
-            &mut filament_exact::Meter::new(limits().accounting).with_cancel(live.clone()),
-        )
-        .unwrap();
+        let live_bounds = ProbabilityBounds::new(&limits(), &live);
+        let live_check = ProbabilityCheck::start(&live_bounds);
+        let ranks = analyze(&mut graph(), limits(), &live, &live_check).unwrap();
         assert_eq!(
             ranks.values().copied().collect::<Vec<_>>(),
             vec![2, 1, 0, 0]
@@ -690,14 +688,10 @@ mod tests {
                     }
                 });
                 slot.set(cancel.clone()).unwrap();
+                let bounds = ProbabilityBounds::new(&limits(), &cancel);
+                let check = ProbabilityCheck::start(&bounds);
                 assert!(
-                    matches!(analyze(
-                        &mut graph(),
-                        limits(),
-                        &cancel,
-                        &mut filament_exact::Meter::new(limits().accounting)
-                            .with_cancel(cancel.clone())
-                    ), Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause),
+                    matches!(analyze(&mut graph(), limits(), &cancel, &check), Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause),
                     "support pass poll {at}/{total}"
                 );
                 assert_eq!(seen.load(Ordering::Relaxed), at);
@@ -707,24 +701,17 @@ mod tests {
 
     #[trace("TC-636", "FR-201-AC-26", "FR-282-AC-19")]
     #[test]
-    fn support_passes_preserve_each_exhausted_work_budget() {
+    fn support_passes_stop_at_the_state_edge_visit_bound() {
         let cancel = Cancel::new();
-        let mut meter = filament_exact::Meter::new(limits().accounting).with_cancel(cancel.clone());
-        analyze(&mut graph(), limits(), &cancel, &mut meter).unwrap();
-        let total = meter.consumed(filament_exact::LimitKind::WorkUnits);
-        assert!(total > 0);
-        for bound in 0..total {
-            let mut accounting = limits().accounting;
-            accounting.work_units = bound;
-            let mut meter = filament_exact::Meter::new(accounting).with_cancel(cancel.clone());
-            let Err(ProbabilityDocumentError::Accounting(incomplete)) =
-                analyze(&mut graph(), limits(), &cancel, &mut meter)
-            else {
-                panic!("support analysis must stop under work budget {bound}/{total}");
-            };
-            assert_eq!(incomplete.limit_kind, filament_exact::LimitKind::WorkUnits);
-            assert_eq!(incomplete.limit, bound);
-            assert!(incomplete.consumed <= bound);
-        }
+        let mut bound = limits();
+        bound.state_edge_visits = 0;
+        let own_bounds = ProbabilityBounds::new(&bound, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let Err(ProbabilityDocumentError::Stopped(record)) =
+            analyze(&mut graph(), bound, &cancel, &own_check)
+        else {
+            panic!("support analysis must stop under a zero visit bound");
+        };
+        assert_eq!(record.setting, Some(MAX_STATE_EDGE_VISITS));
     }
 }

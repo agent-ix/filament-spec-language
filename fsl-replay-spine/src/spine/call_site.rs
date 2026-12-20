@@ -23,7 +23,8 @@ use crate::spine::lifecycle::CheckedUnitExt as _;
 use filament_checked::model::function::CallableFunction;
 use filament_checked::model::operation::CheckedOperationFrame;
 use filament_checked::model::state_clause::CheckedStateClause;
-use filament_exact::{Cancel, Identifier, NodeKey, ValueType};
+use filament_exact::{Identifier, NodeKey, ValueType};
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -67,6 +68,18 @@ impl<'a> CallSiteUnit<'a> {
     }
 }
 
+/// The request inputs a call-site search compiles the unit against: the
+/// domain packages, the dependency input and the request clocks.
+#[derive(Clone, Copy)]
+pub struct CallSiteInputs<'a> {
+    /// The supplied domain packages.
+    pub packages: &'a ModelPackageInput,
+    /// The supplied library dependencies.
+    pub dependencies: &'a DependencyInput,
+    /// The request clocks.
+    pub clocks: &'a spine::RequestClocks,
+}
+
 /// A reusable default parser context for call-site selection.
 ///
 /// Construct one context at each process entry point and reuse it for parses
@@ -93,20 +106,11 @@ impl CallSiteContext {
         &self,
         source: SourceIdentity,
         unit: CallSiteUnit<'_>,
-        packages: &ModelPackageInput,
-        dependencies: &DependencyInput,
-        clocks: &spine::RequestClocks,
+        inputs: CallSiteInputs<'_>,
         selection: &S,
+        exec: &Exec,
     ) -> Result<CallSite<S::Site>, Box<CallSiteRefusal>> {
-        call_site::<W, _>(
-            &self.parser,
-            source,
-            unit,
-            packages,
-            dependencies,
-            clocks,
-            selection,
-        )
+        call_site::<W, _>(&self.parser, source, unit, inputs, selection, exec)
     }
 }
 
@@ -163,6 +167,8 @@ mod sealed {
         pub package_name: &'a LibraryName,
         /// The emitted v2 bytes of every resolved library.
         pub libraries: &'a BTreeMap<LibraryName, EmittedPackage>,
+        /// The caller's route context the location runs under.
+        pub exec: &'a fsl_foundation::exec::Exec<'a>,
     }
 
     /// How a selection locates itself in a compiled package.
@@ -342,11 +348,17 @@ pub fn call_site<W: super::SourceWriter, S: CallSiteSelection>(
     parser: &fsl_cst::ParserContext,
     source: SourceIdentity,
     unit: CallSiteUnit<'_>,
-    packages: &ModelPackageInput,
-    dependencies: &DependencyInput,
-    clocks: &spine::RequestClocks,
+    inputs: CallSiteInputs<'_>,
     selection: &S,
+    exec: &Exec,
 ) -> Result<CallSite<S::Site>, Box<CallSiteRefusal>> {
+    let CallSiteInputs {
+        packages,
+        dependencies,
+        clocks,
+    } = inputs;
+    let cancel = exec.bounds().cancel();
+    let (bounds, storage) = (exec.bounds(), exec.storage().budget());
     let CallSiteUnit {
         package_name,
         path,
@@ -358,7 +370,6 @@ pub fn call_site<W: super::SourceWriter, S: CallSiteSelection>(
             "package-name-is-a-library-name",
         )))
     })?;
-    let cancel = Cancel::new();
     let refusal = |failure| match spine::refusal_or_fault(failure) {
         Ok(refusal) => Box::new(CallSiteRefusal::from(*refusal)),
         Err(fault) => Box::new(CallSiteRefusal::Fault(fault)),
@@ -371,12 +382,12 @@ pub fn call_site<W: super::SourceWriter, S: CallSiteSelection>(
             bytes,
         },
         limits.source,
-        &cancel,
+        cancel,
         parser,
     )
     .map_err(refusal)?
     .into_value();
-    let models = spine::select(&parsed, packages, limits.model, &cancel)
+    let models = spine::select(&parsed, packages, limits.model, bounds, storage)
         .map_err(refusal)?
         .into_value();
     // FR-640: a library clause on a clock compiles under the `clocks` the
@@ -396,18 +407,19 @@ pub fn call_site<W: super::SourceWriter, S: CallSiteSelection>(
                 &models,
                 dependencies,
                 limits,
-                &cancel,
+                bounds,
+                storage,
             )
         },
     )
     .map_err(refusal)?
     .into_value();
     let emitted = if clocks.is_empty() {
-        spine::package::<W>(&checked, limits.package, &cancel)
+        spine::package::<W>(&checked, limits.package, cancel)
     } else {
         let selections = spine::request_package_selections::<W>(clocks, &checked, &[&parsed])
             .map_err(|failure| Box::new(CallSiteRefusal::from(*failure)))?;
-        spine::package_with_temporal_selections::<W>(&checked, &selections, limits.package, &cancel)
+        spine::package_with_temporal_selections::<W>(&checked, &selections, limits.package, cancel)
     }
     .map_err(refusal)?
     .into_value();
@@ -417,7 +429,7 @@ pub fn call_site<W: super::SourceWriter, S: CallSiteSelection>(
             "emitted-package-name-is-a-library-identity",
         )))
     })?;
-    let site = locate_in_checked(&checked, &package_name, selection)?;
+    let site = locate_in_checked(&checked, &package_name, selection, exec)?;
     Ok(CallSite {
         package_id,
         package: emitted.package().bytes().to_vec(),
@@ -436,6 +448,7 @@ pub fn locate_in_checked<S: CallSiteSelection>(
     checked: &spine::CheckedUnit,
     package_name: &str,
     selection: &S,
+    exec: &Exec,
 ) -> Result<S::Site, Box<CallSiteRefusal>> {
     let library_name = LibraryName::new(package_name).map_err(|_| {
         Box::new(CallSiteRefusal::Fault(InternalFault::new(
@@ -447,6 +460,7 @@ pub fn locate_in_checked<S: CallSiteSelection>(
         package: checked.package(),
         package_name: &library_name,
         libraries: checked.shared_library_packages(),
+        exec,
     })
 }
 
@@ -475,7 +489,7 @@ impl sealed::Locate for QualifiedName {
             .functions()
             .callable(segment.as_str())
             .ok_or_else(unknown)?;
-        function_site(unit.package, &callable)
+        function_site(unit.package, &callable, unit.exec)
     }
 }
 
@@ -532,7 +546,7 @@ impl sealed::Locate for ImportedFunctionName {
             library: self.library.clone(),
             package_id,
             package: emitted.bytes().to_vec(),
-            function: function_site(library, &callable)?,
+            function: function_site(library, &callable, unit.exec)?,
         })
     }
 }
@@ -543,6 +557,7 @@ impl sealed::Locate for ImportedFunctionName {
 fn function_site(
     package: &CheckedPackage,
     callable: &CallableFunction<'_>,
+    exec: &Exec,
 ) -> Result<FunctionSite, Box<CallSiteRefusal>> {
     let keys = callable_parameter_keys(package, callable)
         .map_err(|fault| Box::new(CallSiteRefusal::Fault(fault)))?;
@@ -552,7 +567,7 @@ fn function_site(
         .zip(keys.iter().cloned())
         .map(|((name, _value_type), key)| {
             Ok((
-                identifier(name, "declared-parameter-name-is-a-valid-identifier")?,
+                identifier(name, "declared-parameter-name-is-a-valid-identifier", exec)?,
                 key,
             ))
         })
@@ -576,7 +591,14 @@ fn function_site(
     };
     Ok(FunctionSite {
         function: function.clone(),
-        declaration: declaration_occurrence(function.clone()),
+        declaration: declaration_occurrence(function.clone(), exec.bounds(), exec.storage().budget())
+            .map_err(|stop| match stop {
+                filament_exact::Stop::Semantic(_) => Box::new(CallSiteRefusal::Fault(InternalFault::new(
+                    "replay",
+                    "declaration-role-is-a-valid-role",
+                ))),
+                other => stopped(exec, other),
+            })?,
         obligation_identity: ObligationIdentity::new(function, None, 0),
         parameters,
         value_parity,
@@ -608,13 +630,20 @@ impl sealed::Locate for OperationName {
         let selection = graph
             .resolve_operation(&self.model, &self.object, &self.operation)
             .ok_or_else(unknown)?;
-        if graph.operation_is_ambiguous(&selection) {
+        let (bounds, storage) = (unit.exec.bounds(), unit.exec.storage().budget());
+        if graph
+            .operation_is_ambiguous(&selection, bounds, storage)
+            .map_err(|stop| stopped(unit.exec, stop))?
+        {
             return Err(refuse(|selection, package| {
                 CallSiteRefusal::AmbiguousOperation { selection, package }
             }));
         }
-        let (_, frame) = graph.operation_frame(&selection).ok_or_else(unknown)?;
-        operation_site(graph, &self.model, frame)
+        let (_, frame) = graph
+            .operation_frame(&selection, bounds, storage)
+            .map_err(|stop| stopped(unit.exec, stop))?
+            .ok_or_else(unknown)?;
+        operation_site(graph, &self.model, frame, unit.exec)
     }
 }
 
@@ -636,7 +665,7 @@ impl sealed::Locate for ClauseName {
                     package: package_name.clone(),
                 })
             })?;
-        clause_site(clause)
+        clause_site(clause, unit.exec)
     }
 }
 
@@ -693,13 +722,14 @@ fn operation_site(
     graph: &SourceCheckedGraph,
     model: &Identifier,
     frame: &CheckedOperationFrame,
+    exec: &Exec,
 ) -> Result<OperationSite, Box<CallSiteRefusal>> {
     let clauses = graph
         .checked()
         .state_clauses()
         .iter()
         .filter(|clause| clause.operation() == Some(frame.operation()))
-        .map(clause_site)
+        .map(|clause| clause_site(clause, exec))
         .collect::<Result<Vec<_>, Box<CallSiteRefusal>>>()?;
     let frame_node = frame.frame().clone();
     let operation = frame.operation();
@@ -725,6 +755,7 @@ fn operation_site(
             operation: identifier(
                 operation.declaration().name(),
                 "declared-operation-name-is-a-valid-identifier",
+                exec,
             )?,
         },
         anchor: frame.anchor().clone(),
@@ -740,10 +771,10 @@ fn operation_site(
 }
 
 /// `clause`'s declared name, `state_clause` node and `claim` occurrence.
-fn clause_site(clause: &CheckedStateClause) -> Result<ClauseSite, Box<CallSiteRefusal>> {
+fn clause_site(clause: &CheckedStateClause, exec: &Exec) -> Result<ClauseSite, Box<CallSiteRefusal>> {
     let node = clause.identity().clone();
     Ok(ClauseSite {
-        name: identifier(clause.name(), "declared-clause-name-is-a-valid-identifier")?,
+        name: identifier(clause.name(), "declared-clause-name-is-a-valid-identifier", exec)?,
         occurrence: OccurrenceKey::new(node.clone(), clause.claim().clone()),
         node,
     })
@@ -751,10 +782,29 @@ fn clause_site(clause: &CheckedStateClause) -> Result<ClauseSite, Box<CallSiteRe
 
 /// A declared name as an `Identifier`; a checked declaration's name always
 /// is one, so a refusal is the broken `invariant`.
-fn identifier(name: &str, invariant: &'static str) -> Result<Identifier, Box<CallSiteRefusal>> {
-    Identifier::new(name).map_err(|_| {
-        Box::new(CallSiteRefusal::Fault(InternalFault::new(
-            "replay", invariant,
-        )))
-    })
+fn identifier(
+    name: &str,
+    invariant: &'static str,
+    exec: &Exec,
+) -> Result<Identifier, Box<CallSiteRefusal>> {
+    Identifier::construct(name.to_owned(), exec.bounds(), exec.storage().budget()).map_err(
+        |stop| match stop {
+            filament_exact::Stop::Semantic(_) => {
+                Box::new(CallSiteRefusal::Fault(InternalFault::new("replay", invariant)))
+            }
+            other => stopped(exec, other),
+        },
+    )
+}
+
+/// A kernel stop met while locating, carried as the stop record (R7): never
+/// a refusal row or a fault.
+fn stopped(exec: &Exec, stop: filament_exact::Stop) -> Box<CallSiteRefusal> {
+    match exec.stop_record(stop) {
+        Ok(record) => Box::new(CallSiteRefusal::Stopped(record)),
+        Err(_) => Box::new(CallSiteRefusal::Fault(InternalFault::new(
+            "call-site",
+            "semantic-stop-while-locating",
+        ))),
+    }
 }

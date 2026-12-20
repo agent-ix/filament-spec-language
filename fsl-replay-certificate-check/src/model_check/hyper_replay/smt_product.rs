@@ -18,15 +18,16 @@ pub(super) fn admit_instance(
     request: &super::HyperReplayRequest<'_, '_>,
     clause: &filament_checked::model::hyper::CheckedHyperClause,
     systems: &[fsl_eval::simulation::model::ModelSystem<'_>],
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<(), ReplayRefusal> {
-    crate::model_check::replay::poll_cancel(request.cancel)?;
+    crate::model_check::replay::poll_cancel(ctx)?;
     if request.instance.len() != clause.parameters().len() {
         return Err(super::shape_error(
             "SMT instance differs from checked parameter count",
         ));
     }
     for (parameter, (name, key)) in clause.parameters().iter().zip(&request.instance) {
-        crate::model_check::replay::poll_cancel(request.cancel)?;
+        crate::model_check::replay::poll_cancel(ctx)?;
         let slot = clause
             .identity()
             .aliases()
@@ -41,7 +42,7 @@ pub(super) fn admit_instance(
         let listed = systems
             .get(slot)
             .ok_or_else(|| super::shape_error("SMT parameter has no checked subject"))?
-            .hyper_bindable(parameter.object())
+            .hyper_bindable(parameter.object(), ctx.bounds(), ctx.builder())
             .map_err(|refusal| {
                 super::refused(super::ModelTraceRefusal::NotSimulated(Box::new(refusal)))
             })?;
@@ -86,6 +87,7 @@ fn text(value: &str, owner: &mut OutputAdmission) -> Result<String, ReplayRefusa
 pub(super) fn checked_scope(
     subject: &CheckedSubject<'_>,
     owner: &mut OutputAdmission,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<serde_json::Value, ReplayRefusal> {
     let mut initial = BTreeSet::new();
     for document in &subject.binding.initial {
@@ -142,8 +144,33 @@ pub(super) fn checked_scope(
         .admit_work(u64::try_from(bounds.len()).unwrap_or(u64::MAX))
         .map_err(ReplayRefusal::OutputAdmission)?;
     bounds.dedup();
-    project_settlement_scope(&initial, &universes, &packages, &bounds, owner)
-        .map_err(ReplayRefusal::ValueMaterialization)
+    project_settlement_scope(
+        &initial,
+        &universes,
+        &packages,
+        &bounds,
+        owner,
+        ctx.bounds(),
+        ctx.builder(),
+    )
+    .map_err(|error| scope_refusal(ctx, error))
+}
+
+/// The replay refusal of settlement metadata that was not projected: the
+/// owner's denial, the allocator's refusal, or the carried kernel stop.
+pub(super) fn scope_refusal(
+    ctx: &fsl_eval::context::EvalContext<'_>,
+    error: fsl_replay_base::model_check::subject_identity::ScopeProjectionError,
+) -> ReplayRefusal {
+    use fsl_replay_base::model_check::subject_identity::ScopeProjectionError as E;
+    match error {
+        E::Policy(failure) => ReplayRefusal::OutputAdmission(failure),
+        E::Allocation { requested } => {
+            ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested }
+        }
+        E::Capacity { .. } => ReplayRefusal::ReplayMaterializationReservationSizeOverflow,
+        E::Stopped(stop) => crate::model_check::replay::stop_refusal(ctx, stop),
+    }
 }
 
 /// Stop before an unpaid comparison; the canonical order never depends on
@@ -159,7 +186,10 @@ fn order_bounds(
             owner
                 .admit_work(1)
                 .map_err(ReplayRefusal::OutputAdmission)?;
-            if bounds[at - 1] <= bounds[at] {
+            let (earlier, later) = (bounds[at - 1], bounds[at]);
+            if (earlier.domain(), earlier.kind(), earlier.bound())
+                <= (later.domain(), later.kind(), later.bound())
+            {
                 break;
             }
             bounds.swap(at - 1, at);

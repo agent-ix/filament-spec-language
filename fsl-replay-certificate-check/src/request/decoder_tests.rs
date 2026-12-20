@@ -199,7 +199,7 @@ fn tc_185_carries_exactly_o26_members_and_round_trips() {
     assert!(request.obligation_identity() == round_tripped.obligation_identity());
     assert!(request.backend() == round_tripped.backend());
     assert!(request.state_environment() == round_tripped.state_environment());
-    assert!(request.accounting_limits() == round_tripped.accounting_limits());
+    assert!(request.value_limits() == round_tripped.value_limits());
     assert!(request.stage_limits() == round_tripped.stage_limits());
     assert!(request.supplied_limits() == round_tripped.supplied_limits());
     assert!(request.object_environment() == round_tripped.object_environment());
@@ -647,7 +647,7 @@ fn model_graph_source() -> ReplaySource {
         )
         .expect("a fixture key"),
         Vec::new(),
-        wire(1).accounting_limits,
+        wire(1).value_limits,
         Vec::new(),
         fsl_foundation::BackendId::new("test-backend".to_owned()),
         Vec::new(),
@@ -1063,7 +1063,7 @@ fn typed_model_subject_preserves_identity_and_rejects_wire_targets() {
         source: Some(crate::EnvelopeSource::ModelTrace),
         trace_position: Some(None),
         backend: Some("en-1".to_owned()),
-        run_limits: Some(ScalarLimits {
+        run_limits: Some(ValueLimits {
             integer_bits: 0,
             decimal_digits: 0,
             scale_expansion: 0,
@@ -1072,9 +1072,6 @@ fn typed_model_subject_preserves_identity_and_rejects_wire_targets() {
             normalized_scalars: 0,
             unit_edges: 0,
             value_occurrences: 0,
-            work_units: 0,
-            result_units: 0,
-            projection_bytes: 0,
         }),
         declared_domains: Some(Vec::new()),
         family_payload: Some(crate::NoPayload),

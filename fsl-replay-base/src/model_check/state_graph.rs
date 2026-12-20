@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 use crate::identity::{DeclaredDomain, ProfileSelection};
 use filament_checked::model::state_graph::{StateGraphForm, StateGraphFormView};
-use filament_exact::{NodeKey, ObjectReference, ScalarLimits};
+use filament_exact::{NodeKey, ObjectReference, ValueLimits};
 use fsl_eval::simulation::SampleProvenance;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_foundation::BackendId;
@@ -29,7 +29,7 @@ use crate::model_check::subject_identity::SubjectIdentity;
 
 /// A path of the subject's state graph (ADR-022 GX-1): an initial state and
 /// the steps taken from it.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ModelPath {
     /// The index of the path's initial state in the subject's initial list.
     pub initial: u32,
@@ -45,7 +45,7 @@ pub struct ModelPath {
 /// the state at `loop_entry`. A loop that is the one terminal stutter step
 /// (ADR-018 SM-4) has no model step: `loop_entry` is the path's length, the
 /// position of the terminal state.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ModelLasso {
     /// The stem and the loop.
     pub path: ModelPath,
@@ -88,7 +88,7 @@ impl From<&StateGraphForm> for StateGraphPropertyForm {
 
 /// One initial state's HP-5 witness: a lasso on which the body is true and
 /// whose loop is fair, and its source (FR-181).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct LassoWitness {
     /// The lasso.
     pub lasso: ModelLasso,
@@ -154,7 +154,7 @@ impl Serialize for WitnessSource {
 
 /// One initial state's witness: a path ending at a node where the target
 /// holds, and its source.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct GraphWitness {
     /// The path.
     pub path: ModelPath,
@@ -164,7 +164,7 @@ pub struct GraphWitness {
 
 /// The path a state-graph witness records, or a fair temporal product lasso
 /// that FR-181 replays through its own product system (FR-170, GX-1).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum WitnessPath {
     /// A finite path ending at a state where the claim's target holds.
     Path(ModelPath),
@@ -184,7 +184,7 @@ pub enum TrapClosure {
 /// FR-170's typed state-graph evidence. `S` is how each witness path was
 /// found: [`WitnessSource`] as an engine knows it, or [`WitnessSourceWire`]
 /// as an FSpec FR-393 document records it. Replay reads no source.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum GraphEvidence<S = WitnessSource> {
     /// One path for each initial state, with the source of each path.
     Witness {
@@ -244,14 +244,14 @@ impl<S> GraphEvidence<S> {
 /// triple and the subject part, and names no instance; unlike backend and
 /// input replay envelopes it has no replay target or nested transcript/input
 /// source.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct GraphEvidenceEnvelope {
     obligation_identity: ObligationIdentity,
     subject_obligation: ItemObligation<SubjectIdentity>,
     occurrence_key: filament_semantic_value::provenance::OccurrenceKey,
     claim_node: NodeKey,
     profile_selections: Vec<ProfileSelection>,
-    run_limits: ScalarLimits,
+    run_limits: ValueLimits,
     declared_domains: Vec<DeclaredDomain>,
     backend: BackendId,
     family_payload: Vec<u8>,
@@ -268,7 +268,7 @@ impl GraphEvidenceEnvelope {
         occurrence_key: filament_semantic_value::provenance::OccurrenceKey,
         claim_node: NodeKey,
         profile_selections: Vec<ProfileSelection>,
-        run_limits: ScalarLimits,
+        run_limits: ValueLimits,
         declared_domains: Vec<DeclaredDomain>,
         backend: BackendId,
         family_payload: Vec<u8>,
@@ -332,7 +332,7 @@ impl GraphEvidenceEnvelope {
     }
 
     /// The accounting limits of the proving run.
-    pub fn run_limits(&self) -> ScalarLimits {
+    pub fn run_limits(&self) -> ValueLimits {
         self.run_limits
     }
 
@@ -354,7 +354,8 @@ impl GraphEvidenceEnvelope {
 
     pub(crate) fn measured_bytes(&self) -> usize {
         std::mem::size_of_val(self)
-            .saturating_add(self.occurrence_key.to_string().len())
+            .saturating_add(crate::result::node_text_bound(self.occurrence_key.node()))
+            .saturating_add(self.occurrence_key.origin().role().as_str().len() + 40)
             .saturating_add(
                 self.profile_selections
                     .iter()

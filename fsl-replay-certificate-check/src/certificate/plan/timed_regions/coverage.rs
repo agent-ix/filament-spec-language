@@ -10,7 +10,7 @@ use crate::{certificate::zone::Zone, plan_certificate_transport::TimedCertificat
 type Cell = Zone<Integer>;
 
 fn intersection(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
     left: &Cell,
     right: &Cell,
 ) -> Result<Cell, PlanRegionFailure> {
@@ -29,7 +29,7 @@ fn intersection(
 /// Split before discarding the intersection. The opposite of a strict upper
 /// difference is a closed upper bound on the reverse difference.
 pub(in crate::certificate::plan) fn subtract(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
     mut current: Cell,
     removed: &Cell,
     remainder: &mut Vec<Cell>,
@@ -59,7 +59,7 @@ pub(in crate::certificate::plan) fn subtract(
 }
 
 fn covered(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
     cell: &Cell,
     rejects: bool,
     covering: &[(Cell, bool)],
@@ -84,7 +84,7 @@ fn covered(
 }
 
 pub(super) fn valid(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
     derived: &[(Cell, bool)],
     claimed: &[TimedCertificateCell],
 ) -> Result<bool, PlanRegionFailure> {

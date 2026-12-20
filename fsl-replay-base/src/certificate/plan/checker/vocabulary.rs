@@ -4,9 +4,9 @@
 use crate::certificate::subject::vocabulary::CheckedSubject;
 use filament_checked::model::temporal::CheckedTemporalClauseNode as TemporalClauseNode;
 use filament_contract_model::CheckedNodeId;
-use filament_exact::{Cancel, CancelCause, Rational};
+use filament_exact::{CancelCause, Rational};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::simulation::model::{plan_ledger::PlanLedger, ClauseOutcome, SharedClauseOutcome};
+use fsl_eval::simulation::model::{ClauseOutcome, SharedClauseOutcome};
 use fsl_eval::simulation::ExpansionStop;
 use fsl_foundation::budget::Budget;
 use fsl_package_base::CheckedPackage;
@@ -58,8 +58,6 @@ pub enum PlanCertificateCheckFailure {
     Temporal(fsl_eval::temporal::TemporalRefusal),
     /// The original independent checked call or consuming-use preparation.
     NativeUse(fsl_eval::value::TemporalUseFailure),
-    /// Original native numeric capacity/allocation failure, retained whole.
-    NativeCopy(filament_exact::IdentityCopyError<std::convert::Infallible>),
     /// Original model-policy operation failure not reduced to cancellation.
     NativePolicy(fsl_eval::automaton::PolicyStateError),
     /// Original native timed predicate or move stop, retained whole.
@@ -96,6 +94,9 @@ pub enum PlanCertificateCheckStop {
     },
     /// A caller or request deadline cancelled checking.
     Cancelled(CancelCause),
+    /// The kernel stopped the check on a value or storage bound, or a
+    /// physical failure, under the route's bounds.
+    Stopped(filament_exact::Stop),
     /// A contract clause was undefined at this state.
     ContractUndefined {
         /// The clause name.
@@ -138,14 +139,10 @@ pub struct PlanCertificateCheckRequest<'a> {
     pub subject: &'a CheckedSubject<'a>,
     /// The selected original declaration and original policy identities.
     pub selection: &'a PlanCertificateSelection<'a>,
-    /// The active evaluation allowance, including the work spent in search.
-    pub ledger: PlanLedger,
     /// The data-only certificate supplied as evidence to the checker.
     pub transport: PlanCertificateTransport,
     /// Search budget available to certificate re-derivation.
     pub budget: Budget,
-    /// Cancellation handle for checker-owned evaluation.
-    pub cancel: &'a Cancel,
     /// Reported objective value, or `None` when checking infeasibility.
     pub plan_value: Option<&'a Rational>,
 }
@@ -182,7 +179,11 @@ impl<'a> SourcePlanSelection<'a> {
         declaration: &'a CheckedSynthesis,
         policies: &'a [&'a TemporalClauseNode],
     ) -> Self {
-        Self { package, declaration, policies }
+        Self {
+            package,
+            declaration,
+            policies,
+        }
     }
 
     /// Source authority of the already bound identities.

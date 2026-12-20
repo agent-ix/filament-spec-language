@@ -9,20 +9,21 @@ use super::stop::{fault, Halt};
 use crate::certificate::subject::SubjectPackage;
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::temporal::FormulaNodeId;
+use filament_eval::Exec;
 use filament_eval::{
     CallAdmissionFailure, CallAdmissionLocus, CallAdmissionRecord, CallFailure, Evaluation,
     FamilyResult, LiveContext, SessionLimits, StateModelUndefined,
 };
-use filament_exact::{Cancel, EffectiveId, Meter, ObjectReference, Value};
+use filament_exact::{EffectiveId, ObjectReference, Value};
 use filament_semantic_value::admission::AdmissionRecord;
 use filament_semantic_value::catalog::{render_identity, CatalogCode, InternalFault};
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::hyper::{HyperSlot, MatchPart};
 use fsl_eval::simulation::model::{ReferenceBinding, ReferenceBindings};
-use fsl_package_read::bare_term::BareClauseRefusal;
 use fsl_package_read::bare::BarePackage;
 use fsl_package_read::bare_slot::BareSelectionFailure;
+use fsl_package_read::bare_term::BareClauseRefusal;
 use fsl_package_read::protocol_selection::SlotSelectionFailure;
 use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -126,6 +127,7 @@ impl<'a> Context<'a> {
         world: World<'a>,
         object_type: &EffectiveId,
         identity: &[u8],
+        exec: &Exec<'_>,
     ) -> Result<Value, Halt> {
         let component = node
             .location()
@@ -162,18 +164,27 @@ impl<'a> Context<'a> {
                     .get(component)
                     .copied()
                     .ok_or_else(|| fault("component-environment-resolved"))?;
-                let reference = populations.iter().find_map(|population| {
-                    objects
+                let mut found = None;
+                'search: for population in populations {
+                    let members = objects
                         .population_members(&PopulationKey::from_declaration(population))
                         .into_iter()
-                        .flatten()
-                        .find(|reference| {
-                            reference.object().as_str() == identity
-                                && world
-                                    .types()
-                                    .conforms(reference.object_type().clone(), object_type.clone())
-                        })
-                });
+                        .flatten();
+                    for reference in members {
+                        if reference.object().as_str() == identity
+                            && world.types().conforms(
+                                reference.object_type(),
+                                object_type,
+                                exec.bounds(),
+                                exec.builder(),
+                            )?
+                        {
+                            found = Some(reference);
+                            break 'search;
+                        }
+                    }
+                }
+                let reference = found;
                 match reference {
                     Some(reference) => Ok(Value::Reference(reference.clone())),
                     None => Err(Halt::Family(FamilyResult::Undefined(Box::new(
@@ -256,7 +267,7 @@ impl Stack<'_, '_> {
     }
 }
 
-/// Execute the actual selected checked body on the original atom's meter.
+/// Execute the actual selected checked body on the route's execution context.
 #[implements("FR-487-AC-3", "FR-487-AC-9", "FR-487-AC-12")]
 #[implements("FR-487-AC-13")]
 pub(crate) fn evaluate_hyper_atom(
@@ -266,10 +277,10 @@ pub(crate) fn evaluate_hyper_atom(
     slots: Vec<HyperSlot>,
     components: &[&ObjectEnvironment],
     reference_bindings: Option<&[&ReferenceBindings]>,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<Evaluation, CallFailure> {
     // Session live state is exactly the native direct-body setting. No root
-    // FunctionCall or root live-frame charge is introduced.
+    // call or root live-frame admission is introduced.
     let mut live = LiveContext::new(SessionLimits::default().live_occurrences);
     match package {
         SubjectPackage::Source { package, .. } => {
@@ -290,7 +301,7 @@ pub(crate) fn evaluate_hyper_atom(
             Driver::new(
                 World::Source(package.checker_record()),
                 first,
-                meter,
+                exec,
                 &mut live,
                 Some(&context),
             )
@@ -313,10 +324,10 @@ pub(crate) fn evaluate_hyper_atom(
             let claim = OccurrenceKey::new(claim.node().clone(), claim.origin().clone());
             let package = input.package();
             let term = package
-                .project_hyper_holds(&claim, atom.index())
+                .project_hyper_holds(&claim, atom.index(), exec.bounds(), exec.builder())
                 .map_err(|failure| clause_failure(package, failure))?;
             let world = package
-                .world()
+                .world(exec.bounds(), exec.builder())
                 .map_err(|failure| selection_failure(package, failure))?;
             let (context, values) = Context::bind(
                 slots,
@@ -324,7 +335,7 @@ pub(crate) fn evaluate_hyper_atom(
                 term.component_reads(),
                 reference_bindings,
             );
-            Driver::new(World::Bare(&world), first, meter, &mut live, Some(&context))
+            Driver::new(World::Bare(&world), first, exec, &mut live, Some(&context))
                 .cursor_root(
                     BareCursor::root(term.projection()),
                     term.projection().frame_slots(),
@@ -358,8 +369,7 @@ pub(crate) fn evaluate_hyper_match_condition(
     part: MatchPart,
     index: usize,
     arguments: Vec<Value>,
-    meter: &mut Meter,
-    _cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Evaluation, CallFailure> {
     match package {
         SubjectPackage::Source { package, .. } => {
@@ -384,7 +394,7 @@ pub(crate) fn evaluate_hyper_match_condition(
             Driver::new(
                 World::Source(package.checker_record()),
                 &objects,
-                meter,
+                exec,
                 &mut live,
                 Some(&context),
             )
@@ -410,10 +420,10 @@ pub(crate) fn evaluate_hyper_match_condition(
             let claim = OccurrenceKey::new(claim.node().clone(), claim.origin().clone());
             let package = input.package();
             let projection = package
-                .project_hyper_match(&claim, condition)
+                .project_hyper_match(&claim, condition, exec.bounds(), exec.builder())
                 .map_err(|failure| clause_failure(package, failure))?;
             let world = package
-                .world()
+                .world(exec.bounds(), exec.builder())
                 .map_err(|failure| selection_failure(package, failure))?;
             // A step label is a transition identity: the conjunct reads no
             // state and runs over an empty object environment.
@@ -430,7 +440,7 @@ pub(crate) fn evaluate_hyper_match_condition(
             Driver::new(
                 World::Bare(&world),
                 &objects,
-                meter,
+                exec,
                 &mut live,
                 Some(&context),
             )
@@ -478,6 +488,7 @@ fn clause_failure(package: &BarePackage<'_>, failure: BareClauseRefusal) -> Call
     match failure {
         BareClauseRefusal::Selection(failure) => selection_failure(package, failure),
         BareClauseRefusal::Pending { fact, .. } => pending(package, fact),
+        BareClauseRefusal::Stopped(stop) => super::slot_admission::call_stop(0, stop),
     }
 }
 fn selection_failure(package: &BarePackage<'_>, failure: BareSelectionFailure) -> CallFailure {
@@ -518,6 +529,7 @@ fn selection_failure(package: &BarePackage<'_>, failure: BareSelectionFailure) -
                 CallAdmissionLocus::Member { name, index },
             ),
             SlotSelectionFailure::Fault(fault) => CallFailure::Fault(fault),
+            SlotSelectionFailure::Stopped(stop) => super::slot_admission::call_stop(0, stop),
         },
     }
 }

@@ -324,9 +324,12 @@ pub fn variant_type_declarations(
             .filter(|entry| entry.visible())
         {
             match by_key.get(entry.original()).copied() {
-                Some(DomainPackageRecord::Variant(case)) => {
-                    cases.push((entry.effective_id(), case.case.clone()))
-                }
+                Some(DomainPackageRecord::Variant(case)) => cases.push((
+                    entry
+                        .effective_id(bounds, storage)
+                        .map_err(VariantTypeFault::Stopped)?,
+                    case.case.clone(),
+                )),
                 Some(_) | None => return Err(broken(&entry.original().node)),
             }
         }

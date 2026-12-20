@@ -15,7 +15,7 @@ pub use vocabulary::{ChainRefusal, TimedChain, TimedChainBranch, TimedChainState
 
 /// The checker's acceptance of a refuting chain: the only evidence a
 /// `refuted` record of an expected-elapsed claim is built from.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ReproducedTimedChain {
     item: crate::ObligationIdentity,
     value: Rational,

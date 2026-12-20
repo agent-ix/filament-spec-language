@@ -47,16 +47,25 @@ impl UseEmissionBudget {
     pub(crate) fn from_shared(
         state: Arc<Mutex<fsl_package_base::UseEmissionBudgetState>>,
     ) -> Self {
-        let (bounds, storage) = {
-            let held = state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            (held.ledger.bounds().clone(), held.ledger.storage().clone())
-        };
+        let held = state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let budget = Self::from_held(Arc::clone(&state), &held);
+        drop(held);
+        budget
+    }
+
+    /// A handle over `state` for a caller that already holds its lock as
+    /// `held`: the handles are read from `held`, so the lock is never taken
+    /// a second time on this thread.
+    pub(crate) fn from_held(
+        state: Arc<Mutex<fsl_package_base::UseEmissionBudgetState>>,
+        held: &fsl_package_base::UseEmissionBudgetState,
+    ) -> Self {
         Self {
+            bounds: held.ledger.bounds().clone(),
+            storage: held.ledger.storage().clone(),
             state,
-            bounds,
-            storage,
         }
     }
 

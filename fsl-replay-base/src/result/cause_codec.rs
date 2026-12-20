@@ -5,6 +5,8 @@
 use filament_canonical::NodeRef;
 use filament_exact::Value;
 use filament_semantic_value::declaration::EnvironmentFailure;
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::identity_text::WireLimits;
 use fsl_foundation::runtime_value_path_wire::{OccurrenceWire, RuntimeValuePathWire};
 use fsl_foundation::value_wire::{encode_element, validate_element_shape};
 use serde::Serialize;
@@ -20,11 +22,9 @@ pub enum CauseCodecError {
     /// The exact native rational-copy allocator or reservation failure.
     #[error("proof basis integer copy refused: {0:?}")]
     ProofBasisIntegerCopy(filament_exact::IntegerReserveError),
-    /// A typed identity copy retained its original native failure.
-    #[error("proof basis identity copy refused: {0:?}")]
-    ProofBasisIdentityCopy(
-        filament_exact::ValueFundingError<fsl_foundation::budget::OutputAdmissionFailure>,
-    ),
+    /// A typed identity copy stopped under the caller's bounds.
+    #[error("proof basis identity copy stopped: {0:?}")]
+    ProofBasisIdentityCopy(filament_exact::Stop),
     /// The admitted native proof projection could not reserve its storage.
     #[error("proof basis projection could not allocate {requested} bytes")]
     ProofBasisAllocation {
@@ -84,6 +84,9 @@ pub enum CauseCodecError {
     /// Projection's native reserve/initialization failed after owner admission.
     #[error("semantic-incomplete projection could not materialize native output: {0:?}")]
     IncompleteProjectionNative(IncompleteProjectionNativeFailure),
+    /// The kernel stopped the codec under the caller's bounds.
+    #[error("the cause codec stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
     /// A runtime value path reached an output boundary without its request owner.
     #[error("runtime value path output has no request admission owner")]
     OutputAdmissionUnavailable,
@@ -101,11 +104,9 @@ pub enum CauseCodecError {
     /// A shared exact identity decoder refused its typed input or allocation.
     #[error("exact identity read failed: {0}")]
     IdentityRead(filament_exact::node_wire::NodeWireError),
-    /// A shared exact identity comparison retained its native or caller failure.
-    #[error("exact identity comparison failed: {0:?}")]
-    IdentityComparison(
-        filament_exact::ValueFundingError<fsl_foundation::budget::OutputAdmissionFailure>,
-    ),
+    /// A shared exact identity comparison stopped under the caller's bounds.
+    #[error("exact identity comparison stopped: {0:?}")]
+    IdentityComparison(filament_exact::Stop),
     /// A member's membership in its declared type was not decided because
     /// the type environment could not reserve storage (`resource_exhausted`):
     /// never a [`Self::Value`] refusal.
@@ -147,8 +148,23 @@ pub enum IncompleteProjectionNativeFailure {
 
 /// Package-independent shape check for a `/2` deciding element.
 #[doc(hidden)]
-pub fn validate_state_element(node: NodeRef<'_>) -> Result<(), CauseCodecError> {
-    validate_element_shape(node).map_err(|_| CauseCodecError::Shape("deciding_element"))
+pub fn validate_state_element(
+    node: NodeRef<'_>,
+    w: &WireLimits<'_>,
+) -> Result<(), CauseCodecError> {
+    validate_element_shape(node, w).map_err(|error| shape_or_stop(error, "deciding_element"))
+}
+
+/// A shape refusal names `member`; a kernel stop while checking it stays a stop.
+#[doc(hidden)]
+pub fn shape_or_stop(
+    error: fsl_foundation::value_wire::ValueWireError,
+    member: &'static str,
+) -> CauseCodecError {
+    match error {
+        fsl_foundation::value_wire::ValueWireError::Stopped(stop) => CauseCodecError::Stopped(stop),
+        _ => CauseCodecError::Shape(member),
+    }
 }
 
 /// FR-283's `decisive` member of a temporal violation's monitor record and
@@ -170,13 +186,19 @@ pub struct DecisiveWire {
 
 impl DecisiveWire {
     #[doc(hidden)]
-    pub fn of(decisive: &TemporalDecisive) -> Result<Self, CauseCodecError> {
+    pub fn of(
+        decisive: &TemporalDecisive,
+        w: &WireLimits<'_>,
+    ) -> Result<Self, CauseCodecError> {
+        let occurrence = |key: Option<&OccurrenceKey>| {
+            key.map(|key| OccurrenceWire::of(key, w)).transpose()
+        };
         Ok(Self {
-            quantifier: decisive.quantifier.as_ref().map(OccurrenceWire::of),
-            element: encode_element(&decisive.element)?,
+            quantifier: occurrence(decisive.quantifier.as_ref())?,
+            element: encode_element(&decisive.element, w)?,
             index: decisive.index,
-            value_path: RuntimeValuePathWire::of(&decisive.value_path)?,
-            aggregate: decisive.aggregate.as_ref().map(OccurrenceWire::of),
+            value_path: RuntimeValuePathWire::of(&decisive.value_path, w)?,
+            aggregate: occurrence(decisive.aggregate.as_ref())?,
             position: decisive.position,
         })
     }
@@ -184,9 +206,24 @@ impl DecisiveWire {
 
 /// Whether `left` and `right` have the same typed value encoding; a value
 /// with no encoding is the same as nothing.
-pub(super) fn same_encoding(left: &Value, right: &Value) -> bool {
-    matches!(
-        (encode_element(left), encode_element(right)),
-        (Ok(left), Ok(right)) if left.get() == right.get()
-    )
+pub(super) fn same_encoding(
+    left: &Value,
+    right: &Value,
+    w: &WireLimits<'_>,
+) -> Result<bool, filament_exact::Stop> {
+    let encoded = |value| match encode_element(value, w) {
+        Ok(encoded) => Ok(Some(encoded)),
+        Err(fsl_foundation::value_wire::ValueWireError::Stopped(stop)) => Err(stop),
+        Err(_) => Ok(None),
+    };
+    Ok(match (encoded(left)?, encoded(right)?) {
+        (Some(left), Some(right)) => left.get() == right.get(),
+        _ => false,
+    })
+}
+
+impl From<filament_exact::Stop> for CauseCodecError {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }

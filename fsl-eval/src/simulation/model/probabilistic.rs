@@ -24,8 +24,8 @@ use std::collections::BTreeMap;
 use filament_checked::model::probabilistic::CheckedProbabilisticModel;
 use filament_checked::model::task::Workload;
 use filament_exact::{
-    EffectiveId, Identifier, Integer, ObjectReference, Outcome, Quantity, Rational, Stop, Value,
-    ValueType,
+    Bounds, EffectiveId, Identifier, Integer, ObjectReference, Outcome, Quantity, Rational, Stop,
+    StorageBudget, Value, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -720,23 +720,27 @@ impl ModelSystem<'_> {
         identity: filament_semantic_value::identity_limits::IdentityLimits,
         ctx: &EvalContext<'_>,
     ) -> Result<ScheduledIdentity, super::ModelKeyError> {
-        use super::key_budget::KeyPolicy;
-        let scope = super::key_budget::KeyScope::new(identity, ctx);
-        let result = (|| {
-            scope.poll()?;
-            scope.admit(scheduled.operation.len())?;
-            let mut arguments = Vec::new();
-            super::key_budget::reserve(Some(&scope), &mut arguments, scheduled.arguments.len())?;
-            for value in &scheduled.arguments {
-                arguments.push(scope.copy_value(value)?);
-            }
-            Ok(ScheduledIdentity {
-                operation: scheduled.operation.clone(),
-                receiver: scheduled.receiver.clone(),
-                arguments,
-            })
-        })();
-        scope.finish_key(result)
+        clone_scheduled_identity_in(scheduled, identity, ctx)
+    }
+
+    /// [`Self::clone_scheduled_identity_with_budget`] under the caller's
+    /// bounds and a handle on its builder storage, for a caller whose context
+    /// is lent to a running walk.
+    ///
+    /// # Errors
+    /// The caller's original storage, value-limit or cancellation stop.
+    pub fn clone_scheduled_identity_within(
+        &self,
+        scheduled: &ScheduledIdentity,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<ScheduledIdentity, super::ModelKeyError> {
+        clone_scheduled_identity_in(
+            scheduled,
+            identity,
+            &super::key_budget::KeyBounds::new(bounds, storage),
+        )
     }
 
     /// The checked declarations this system reads.
@@ -1962,4 +1966,29 @@ pub fn draw_weights<'w>(
             }
         })
         .collect()
+}
+
+/// Copy `scheduled` under `route`'s bounds and builder storage.
+fn clone_scheduled_identity_in<'a>(
+    scheduled: &ScheduledIdentity,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    route: &impl super::key_budget::KeyRoute<'a>,
+) -> Result<ScheduledIdentity, super::ModelKeyError> {
+    use super::key_budget::KeyPolicy;
+    let scope = super::key_budget::KeyScope::new(identity, route);
+    let result = (|| {
+        scope.poll()?;
+        scope.admit(scheduled.operation.len())?;
+        let mut arguments = Vec::new();
+        super::key_budget::reserve(Some(&scope), &mut arguments, scheduled.arguments.len())?;
+        for value in &scheduled.arguments {
+            arguments.push(scope.copy_value(value)?);
+        }
+        Ok(ScheduledIdentity {
+            operation: scheduled.operation.clone(),
+            receiver: scheduled.receiver.clone(),
+            arguments,
+        })
+    })();
+    scope.finish_key(result)
 }

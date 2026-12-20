@@ -13,6 +13,7 @@ pub(super) fn workload_weight(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     operation: &str,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
     let filament_checked::model::probabilistic::ProbScheduler::Workload(name) = &claim.scheduler()
     else {
@@ -28,12 +29,12 @@ pub(super) fn workload_weight(
         .find(|(weighted, _)| {
             system.operation_text(weighted.declaring().clone(), weighted.name()) == Some(operation)
         })
-        .map(|(_, weight)| weight.clone())
+        .map(|(_, weight)| weight)
         .ok_or(ProbabilityDocumentError::Unsupported)?;
     if weight.is_zero() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    Ok(weight)
+    meter.copy(weight)
 }
 
 /// Under a workload every operation enabled at a reached state must be

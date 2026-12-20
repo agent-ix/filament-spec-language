@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Publicly assembled parameter-domain ownership, beyond the bounded producer.
 
-use core::{convert::Infallible, fmt, marker::PhantomData};
+use core::{fmt, marker::PhantomData};
 
-use filament_exact::UnionMember;
+use filament_exact::{Bounds, Stop, StorageBudget, UnionMember};
 use filament_walk::drop_children;
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
 use ix_trace_rs::implements;
@@ -73,20 +73,25 @@ enum Frame {
     Case(UnionMember),
 }
 
-struct Copier<'a>(PhantomData<&'a ParameterDomain>);
+struct Copier<'a, 'k> {
+    bounds: &'k Bounds,
+    storage: &'k StorageBudget,
+    shown: PhantomData<&'a ParameterDomain>,
+}
 
-impl<'a> Fold for Copier<'a> {
+impl<'a> Fold for Copier<'a, '_> {
     type Node = Shown<'a>;
     type Frame = Frame;
     type Out = Option<Copied>;
-    type Err = Infallible;
+    type Err = Stop;
 
     #[implements("FR-356-AC-14")]
     fn enter(
         &mut self,
         node: Self::Node,
         children: &mut Kids<'_, '_, Self::Node>,
-    ) -> Result<Entered<Frame, Self::Out>, Infallible> {
+    ) -> Result<Entered<Frame, Self::Out>, Stop> {
+        self.bounds.poll()?;
         Ok(match node {
             Shown::Case(member, domains) => {
                 let member = member.clone();
@@ -103,8 +108,26 @@ impl<'a> Fold for Copier<'a> {
             }
             Shown::Domain(domain) => Entered::Done(Some(Copied::Domain(match domain {
                 ParameterDomain::Boolean => ParameterDomain::Boolean,
-                ParameterDomain::Integers(interval) => ParameterDomain::Integers(interval.clone()),
-                ParameterDomain::Values(values) => ParameterDomain::Values(values.clone()),
+                ParameterDomain::Integers(interval) => ParameterDomain::Integers(
+                    interval
+                        .as_ref()
+                        .map(|interval| interval.checked_copy(self.bounds, self.storage))
+                        .transpose()?,
+                ),
+                ParameterDomain::Values(values) => {
+                    let mut copied = Vec::new();
+                    copied.try_reserve_exact(values.len()).map_err(|_| {
+                        Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                            requested_bytes: values
+                                .len()
+                                .saturating_mul(core::mem::size_of::<filament_exact::Value>()),
+                        })
+                    })?;
+                    for value in values {
+                        copied.push(value.checked_copy(self.bounds, self.storage)?);
+                    }
+                    ParameterDomain::Values(copied)
+                }
                 ParameterDomain::Unbounded => ParameterDomain::Unbounded,
                 ParameterDomain::Unsupported(reason) => ParameterDomain::Unsupported(*reason),
                 ParameterDomain::Union(_) => unreachable!("unions open a fold frame"),
@@ -113,7 +136,7 @@ impl<'a> Fold for Copier<'a> {
     }
 
     #[implements("FR-356-AC-14")]
-    fn exit(&mut self, frame: Frame, children: &mut [Self::Out]) -> Result<Self::Out, Infallible> {
+    fn exit(&mut self, frame: Frame, children: &mut [Self::Out]) -> Result<Self::Out, Stop> {
         Ok(Some(match frame {
             Frame::Case(member) => Copied::Case(
                 member,
@@ -138,13 +161,21 @@ impl<'a> Fold for Copier<'a> {
     }
 }
 
-impl Clone for ParameterDomain {
+impl ParameterDomain {
+    /// A copy of the domain under the caller's bounds and storage, on a heap
+    /// fold of any depth.
+    ///
+    /// # Errors
+    /// The kernel stop of a copied interval or value, or of the cancel.
     #[implements("FR-356-AC-14")]
-    fn clone(&self) -> Self {
-        let copied = fold(&mut Copier(PhantomData), Shown::Domain(self))
-            .unwrap_or_else(|error| match error {});
-        match copied {
-            Some(Copied::Domain(domain)) => domain,
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        let mut copier = Copier {
+            bounds,
+            storage,
+            shown: PhantomData,
+        };
+        match fold(&mut copier, Shown::Domain(self))? {
+            Some(Copied::Domain(domain)) => Ok(domain),
             _ => unreachable!("the root of a domain fold is a domain"),
         }
     }

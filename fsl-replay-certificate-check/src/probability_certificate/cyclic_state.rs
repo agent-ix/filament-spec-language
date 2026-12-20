@@ -7,7 +7,6 @@
 use super::cyclic::{analyze, charge, enumerate_graph_capturing, visit, CapturedStates};
 use super::*;
 use ix_trace_rs::implements;
-use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
 
 /// Which closed profile the checked document selects.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -84,7 +83,7 @@ pub(super) fn certificate_graph(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     stage: &mut dyn FnMut(Stage) -> Result<(), ProbabilityDocumentError>,
 ) -> Result<Subject, ProbabilityDocumentError> {
@@ -96,12 +95,10 @@ pub(super) fn certificate_graph(
     if !claim.fairness().is_empty()
         || fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
             != Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
-        || !matches!(
-            TimedSystem::for_subject(system, claim.subject()),
-            Err(TimedSubjectRefusal::NoTimedModel { .. })
-        )
-        || *threshold <= rational(0)
-        || *threshold >= rational(1)
+        || crate::probability_certificate::subject_clock(system, claim, meter)?
+            != crate::probability_certificate::SubjectClock::Untimed
+        || !positive(threshold)
+        || meter.ge(threshold, &meter.integer(1)?)?
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
@@ -135,10 +132,10 @@ pub(super) fn certificate_graph(
         .any(|state| state.choices.len() > 1);
     for state in original.states.values() {
         for choice in &state.choices {
-            let mut mass = rational(0);
+            let mut mass = meter.integer(0)?;
             for edge in choice {
                 visit(cancel, meter)?;
-                if edge.probability <= rational(0) {
+                if !positive(&edge.probability) {
                     return Err(ProbabilityDocumentError::Malformed);
                 }
                 super::document::check_scalar(&edge.probability, limits)?;
@@ -149,7 +146,7 @@ pub(super) fn certificate_graph(
                 )?;
                 super::document::check_scalar(&mass, limits)?;
             }
-            if mass != rational(1) {
+            if mass != meter.integer(1)? {
                 return Err(ProbabilityDocumentError::Malformed);
             }
         }
@@ -178,6 +175,7 @@ pub(super) fn certificate_graph(
             &model,
             state.choices.is_empty(),
             cancel,
+            meter,
             #[cfg(feature = "test-support")]
             &mut |_| {},
         )?;
@@ -288,7 +286,7 @@ pub(super) fn certificate_graph(
         ranks,
         event,
         objective: objective_of(claim.scheduler()),
-        bound: bound.clone(),
+        bound: copy_bound(bound, meter)?,
     })
 }
 
@@ -328,7 +326,7 @@ fn end_components(
     limits: ProbabilityDocumentLimits,
     storage: &mut u64,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Vec<Vec<usize>>, ProbabilityDocumentError> {
     let index: BTreeMap<&ProbabilityProductKey, usize> = states
         .keys()
@@ -357,7 +355,7 @@ fn end_components(
             let mut successors = Vec::with_capacity(choice.len());
             for edge in choice {
                 visit(cancel, meter)?;
-                if edge.probability > rational(0) {
+                if positive(&edge.probability) {
                     successors.push(
                         *index
                             .get(&edge.target)
@@ -440,7 +438,7 @@ fn strongly_connected(
     adjacent: &[Vec<usize>],
     count: usize,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Vec<Vec<usize>>, ProbabilityDocumentError> {
     let mut account = |_| visit(cancel, meter);
     crate::certificate::scc::tarjan_components(set, adjacent, count, &mut account, || {
@@ -454,11 +452,11 @@ pub(super) fn violated_bound(
     bound: &Bound,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Bound, ProbabilityDocumentError> {
     Ok(Bound::AtMost(match bound {
         Bound::AtLeast(threshold) => complement(threshold, limits, cancel, meter)?,
-        Bound::AtMost(threshold) => threshold.clone(),
+        Bound::AtMost(threshold) => meter.copy(threshold)?,
     }))
 }
 
@@ -466,9 +464,9 @@ fn complement(
     value: &Rational,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
-    let one = rational(1);
+    let one = meter.integer(1)?;
     let result = super::document::arithmetic(
         filament_exact::RationalArithmetic::Subtract(&one, value),
         meter,
@@ -484,11 +482,11 @@ fn claim_value(
     violated: &Rational,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
     match bound {
         Bound::AtLeast(_) => complement(violated, limits, cancel, meter),
-        Bound::AtMost(_) => Ok(violated.clone()),
+        Bound::AtMost(_) => meter.copy(violated),
     }
 }
 
@@ -499,7 +497,7 @@ pub(super) fn claim_acceptance(
     bound: &Bound,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let ExactProbabilityCertificateCheck::Accepted(mut accepted) = check else {
         return Ok(check);
@@ -558,7 +556,7 @@ mod tests {
             states: 1024,
             edges: 4096,
             scalar_bits: 128,
-            accounting: crate::AccountingLimits::default().0,
+            state_edge_visits: 10_000_000,
         }
     }
 
@@ -572,16 +570,18 @@ mod tests {
     fn run_with_work(
         states: &BTreeMap<ProbabilityProductKey, CheckerState>,
         storage_bytes: u64,
-        work_units: Option<u64>,
+        visits: Option<u64>,
     ) -> Result<Vec<Vec<usize>>, ProbabilityDocumentError> {
         let mut bound = limits_with(storage_bytes);
-        if let Some(work_units) = work_units {
-            bound.accounting.work_units = work_units;
+        if let Some(visits) = visits {
+            bound.state_edge_visits = visits;
         }
         let cancel = Cancel::new();
-        let mut meter = filament_exact::Meter::new(bound.accounting).with_cancel(cancel.clone());
+        let own_bounds = ProbabilityBounds::new(&bound, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
-        end_components(states, bound, &mut storage, &cancel, &mut meter)
+        end_components(states, bound, &mut storage, &cancel, meter)
     }
 
     /// FR-201-AC-63: storage is charged at its peak once, so a subject with
@@ -606,36 +606,22 @@ mod tests {
         ));
     }
 
-    /// FR-201-AC-63: the metered work of decomposing a line of self-looping
-    /// states is linear in the state count, and the work ceiling stops it
-    /// with the typed accounting cause one unit below the least amount.
+    /// FR-203: the state and edge visit bound stops the decomposition before
+    /// its first visit, naming the setting; an ample bound decomposes it.
     #[test]
-    fn end_component_work_is_linear_in_the_states_and_bounded_by_the_work_ceiling() {
+    fn end_component_visits_stop_at_the_state_edge_visit_bound() {
         let count = 512;
         let states = line(count);
         let storage = end_component_peak(count, 2 * count - 1) as u64;
-        let (mut low, mut high) = (0_u64, 1 << 24);
-        while low < high {
-            let middle = low + (high - low) / 2;
-            if run_with_work(&states, storage, Some(middle)).is_ok() {
-                high = middle;
-            } else {
-                low = middle + 1;
-            }
-        }
-        let least = low;
         assert_eq!(
-            run_with_work(&states, storage, Some(least)).unwrap(),
+            run_with_work(&states, storage, None).unwrap(),
             vec![vec![count - 1]]
         );
         assert!(matches!(
-            run_with_work(&states, storage, Some(least - 1)),
-            Err(ProbabilityDocumentError::Accounting(_))
+            run_with_work(&states, storage, Some(0)),
+            Err(ProbabilityDocumentError::Stopped(record))
+                if record.setting == Some(super::super::MAX_STATE_EDGE_VISITS)
         ));
-        assert!(
-            least < 16 * count as u64,
-            "least work ceiling {least} is not linear in {count} states"
-        );
     }
 
     /// The line splits into one work item per state. Per-item vectors sized

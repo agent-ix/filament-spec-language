@@ -38,10 +38,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::certificate::scc::{fair_component_vertices_with_work, ProductGraph};
 use filament_checked::model::temporal::CaptureSite;
 use filament_checked::model::temporal::CheckedTemporalClause;
-use filament_exact::{Integer, Meter, Rational};
+use filament_exact::{Integer, IntegerArithmetic, StorageBox};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval::automaton::{Atom, AutomatonError, ClockedEdge, Letter, PositionAutomaton, StateId};
+use fsl_eval::automaton::{
+    Atom, AutomatonError, ClockedEdge, Letter, PositionAutomaton, StateId, TimedClaimError,
+};
 use fsl_eval::fairness::{EdgeLabel, Identity};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{states_non_zeno, GuardedStep, ModelSimState, PlaceConstraint};
@@ -49,10 +51,11 @@ use fsl_eval::temporal::{AtomReading, CaptureReading};
 use ix_trace_rs::implements;
 
 use super::{
-    at_edge, at_node, fault, reject, undecided, AcceptanceSet, CertificateLocus, CertificateRule,
+    at_edge, at_node, fault, reject, AcceptanceSet, CertificateLocus, CertificateRule,
     Checker, CheckerFault, ComponentReason, Components, FairnessMember, ProductMark, SilentMove,
     Step, Successor, UNDEFINED_POSITION_STATE,
 };
+use crate::certificate::exact_ops::{self, Route};
 use crate::certificate::zone::Zone;
 
 /// A clause decided on the liveness product, as the checker reads it.
@@ -109,19 +112,47 @@ impl<'c> LiveClaim<'c> {
 
 /// The checker's automaton reads: its state limit stops the check; any
 /// other refusal is a fault of the checker's own.
-fn automaton<T, O>(result: Result<T, AutomatonError>) -> Step<T, O> {
+pub(super) fn automaton<T, O>(result: Result<T, TimedClaimError>) -> Step<T, O> {
     result.map_err(|error| match error {
-        AutomatonError::StateLimit { limit } => super::Halt::Verdict(super::automaton_stop(limit)),
-        AutomatonError::Cancelled(source) => super::Halt::Verdict(
-            super::ZoneCertificateVerdict::Stopped(super::IncompleteCause::Cancelled { source }),
-        ),
-        _ => fault(CheckerFault::Automaton),
+        TimedClaimError::Automaton(AutomatonError::StateLimit { limit }) => {
+            super::Halt::Verdict(super::automaton_stop(limit))
+        }
+        TimedClaimError::Automaton(AutomatonError::Cancelled(cause)) => {
+            super::Halt::Kernel(filament_exact::Stop::Cancelled { cause })
+        }
+        TimedClaimError::Stopped(stop) => super::Halt::Kernel(stop),
+        TimedClaimError::Automaton(_) => fault(CheckerFault::Automaton),
     })
 }
 
-impl<O> Checker<'_, '_, O> {
+impl<O> Checker<'_, '_, '_, '_, O> {
     fn live(&self) -> Step<&LiveClaim<'_>, O> {
         self.live.as_ref().ok_or(fault(CheckerFault::Automaton))
+    }
+
+    /// The automaton edge that keeps `target` with no guard and no reset.
+    fn stay(&self, target: StateId) -> Step<ClockedEdge, O> {
+        let (bounds, storage) = (self.exec.bounds(), self.exec.storage());
+        Ok(ClockedEdge {
+            target,
+            guard: StorageBox::admitted(Vec::new(), bounds, storage)?,
+            resets: StorageBox::admitted(Vec::new(), bounds, storage)?,
+        })
+    }
+
+    /// The clock guard of `read`, its automaton clocks after the `base`
+    /// clock places.
+    fn shifted_guard(&self, read: &ClockedEdge, base: usize) -> Step<Vec<PlaceConstraint>, O> {
+        let mut guard = Vec::new();
+        exact_ops::growth(&mut guard, read.guard.len(), self.exec)?;
+        for constraint in read.guard.iter() {
+            guard.push(PlaceConstraint::new(
+                base + constraint.place(),
+                constraint.op(),
+                exact_ops::copy_rational(constraint.bound(), self.exec)?,
+            ));
+        }
+        Ok(guard)
     }
 
     /// Whether `node` belongs to the admission instance: a product of the
@@ -162,23 +193,13 @@ impl<O> Checker<'_, '_, O> {
     /// automaton's clocks follow the clock places.
     pub(super) fn read_at(&self, zone: &mut Zone, read: &ClockedEdge) -> Step<(), O> {
         let base = self.timed.places().len();
-        let guard: Vec<PlaceConstraint> = read
-            .guard
-            .iter()
-            .map(|constraint| {
-                PlaceConstraint::new(
-                    base + constraint.place(),
-                    constraint.op(),
-                    constraint.bound().clone(),
-                )
-            })
-            .collect();
+        let guard = self.shifted_guard(read, base)?;
         self.constrain(zone, &guard)?;
         if zone.is_empty() {
             return Ok(());
         }
         for &clock in &read.resets {
-            zone.reset(base + 1 + clock, &Integer::zero())?;
+            zone.reset(base + 1 + clock, &Integer::zero(), self.exec)?;
         }
         Ok(())
     }
@@ -188,20 +209,10 @@ impl<O> Checker<'_, '_, O> {
     pub(super) fn read_before(&self, zone: &mut Zone, read: &ClockedEdge) -> Step<(), O> {
         let base = self.timed.places().len();
         for &clock in &read.resets {
-            zone.constrain(base + 1 + clock, 0, &Integer::zero(), false)?;
-            zone.free(base + 1 + clock)?;
+            zone.constrain(base + 1 + clock, 0, &Integer::zero(), false, self.exec)?;
+            zone.free(base + 1 + clock, self.exec)?;
         }
-        let guard: Vec<PlaceConstraint> = read
-            .guard
-            .iter()
-            .map(|constraint| {
-                PlaceConstraint::new(
-                    base + constraint.place(),
-                    constraint.op(),
-                    constraint.bound().clone(),
-                )
-            })
-            .collect();
+        let guard = self.shifted_guard(read, base)?;
         self.constrain(zone, &guard)
     }
 
@@ -232,15 +243,14 @@ impl<O> Checker<'_, '_, O> {
             .instances
             .get(instance)
             .ok_or(fault(CheckerFault::UnreachedNode))?;
-        let limits = self.timed.system().meter_limits();
         let mut letter = Letter::default();
         let when = live.automaton.borrow().when();
         let mut defined = true;
         if let Some(when) = when {
-            match live
-                .letters
-                .activation(binding, state, &mut Meter::new(limits))
-                .or_else(undecided)?
+            match self
+                .exec
+                .eval(|ctx| live.letters.activation(binding, state, ctx))
+                .or_else(|error| super::atom_halt(self.exec, error))?
             {
                 AtomReading::True => letter = letter.with(when),
                 AtomReading::False => {}
@@ -253,10 +263,11 @@ impl<O> Checker<'_, '_, O> {
             CaptureSite::Activations => when.is_none_or(|when| letter.holds(when)),
         };
         if defined && capturing {
-            if let CaptureReading::Undefined { .. } = live
-                .letters
-                .captures(binding, state, &mut Meter::new(limits))
-                .or_else(undecided)?
+            let reading = self
+                .exec
+                .eval(|ctx| live.letters.captures(binding, state, ctx));
+            if let CaptureReading::Undefined { .. } =
+                reading.or_else(|error| super::atom_halt(self.exec, error))?
             {
                 defined = false;
             }
@@ -266,11 +277,10 @@ impl<O> Checker<'_, '_, O> {
             if !defined {
                 break;
             }
-            match live
-                .letters
-                .atom(atom, binding, state, &mut Meter::new(limits))
-                .or_else(undecided)?
-            {
+            let reading = self
+                .exec
+                .eval(|ctx| live.letters.atom(atom, binding, state, ctx));
+            match reading.or_else(|error| super::atom_halt(self.exec, error))? {
                 AtomReading::True => {
                     letter =
                         letter.with(Atom::new(index).map_err(|_| fault(CheckerFault::Automaton))?);
@@ -291,13 +301,22 @@ impl<O> Checker<'_, '_, O> {
         let from = self.state_id(q)?;
         if instance >= live.instances.len() {
             // The admission instance reads no claim: every letter keeps `q`.
-            return Ok(vec![ClockedEdge {
-                target: from,
-                guard: Vec::new(),
-                resets: Vec::new(),
-            }]);
+            let edge = self.stay(from)?;
+            let mut edges = Vec::new();
+            exact_ops::growth(&mut edges, 1, self.exec)?;
+            edges.push(edge);
+            return Ok(edges);
         }
-        automaton(live.automaton.borrow_mut().successors(from, letter))
+        let edges = automaton(live.automaton.borrow_mut().successors(
+            from,
+            letter,
+            self.exec.bounds(),
+            self.exec.storage(),
+        ))?;
+        let mut copied = Vec::new();
+        exact_ops::growth(&mut copied, edges.len(), self.exec)?;
+        copied.extend(edges.iter().cloned());
+        Ok(copied)
     }
 
     /// How the position at `state` is taken from `q`: each target automaton
@@ -314,27 +333,23 @@ impl<O> Checker<'_, '_, O> {
         initial: bool,
     ) -> Step<Vec<(usize, ClockedEdge)>, O> {
         let live = self.live()?;
-        let past = || {
-            vec![(
-                UNDEFINED_POSITION_STATE,
-                ClockedEdge {
-                    target: live.start,
-                    guard: Vec::new(),
-                    resets: Vec::new(),
-                },
-            )]
+        let past = || -> Step<Vec<(usize, ClockedEdge)>, O> {
+            let mut past = Vec::new();
+            exact_ops::growth(&mut past, 1, self.exec)?;
+            past.push((UNDEFINED_POSITION_STATE, self.stay(live.start)?));
+            Ok(past)
         };
         if q == UNDEFINED_POSITION_STATE {
-            return Ok(past());
+            return past();
         }
         let Some(letter) = self.letter(instance, state, initial)? else {
-            return Ok(past());
+            return past();
         };
-        Ok(self
-            .reads(instance, q, letter)?
-            .into_iter()
-            .map(|read| (read.target.index(), read))
-            .collect())
+        let reads = self.reads(instance, q, letter)?;
+        let mut taken = Vec::new();
+        exact_ops::growth(&mut taken, reads.len(), self.exec)?;
+        taken.extend(reads.into_iter().map(|read| (read.target.index(), read)));
+        Ok(taken)
     }
 
     /// The checker's automaton state of index `q`, one it has reached.
@@ -358,11 +373,11 @@ impl<O> Checker<'_, '_, O> {
         // The admission instance is read only when the certificate has one.
         let admission = (0..self.certificate.nodes.len()).any(|node| self.admission(node));
         for instance in 0..live.instances.len() + usize::from(admission) {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             let taken = self.take(instance, live.start.index(), state, true)?;
             for (q, read) in taken {
-                self.charge_live_work(1)?;
-                let mut zero = Zone::zero(self.dim());
+                self.count_live_work(1)?;
+                let mut zero = Zone::zero(self.dim(), self.exec)?;
                 self.read_at(&mut zero, &read)?;
                 if zero.is_empty() {
                     continue;
@@ -396,7 +411,7 @@ impl<O> Checker<'_, '_, O> {
                 .iter()
                 .find(|(place, _)| *place == bound.place())
             {
-                if !clock_op_holds(bound.op(), value, bound.bound()) {
+                if !super::evaluator_clock_op_holds(bound.op(), value, bound.bound(), self.exec)? {
                     return Ok(Vec::new());
                 }
                 continue;
@@ -409,14 +424,19 @@ impl<O> Checker<'_, '_, O> {
             pulled_back.push(PlaceConstraint::new(
                 place,
                 bound.op(),
-                bound.bound().clone(),
+                exact_ops::copy_rational(bound.bound(), self.exec)?,
             ));
         }
-        Ok(step
-            .parts()
-            .iter()
-            .map(|part| part.iter().chain(&pulled_back).cloned().collect())
-            .collect())
+        let mut parts = Vec::new();
+        exact_ops::growth(&mut parts, step.parts().len(), self.exec)?;
+        for part in step.parts() {
+            let mut enabling = exact_ops::copy_place_constraints(part, self.exec)?;
+            let mut pulled = exact_ops::copy_place_constraints(&pulled_back, self.exec)?;
+            exact_ops::growth(&mut enabling, pulled.len(), self.exec)?;
+            enabling.append(&mut pulled);
+            parts.push(enabling);
+        }
+        Ok(parts)
     }
 
     /// The cell constants of `state`: each clock constraint of a
@@ -426,13 +446,13 @@ impl<O> Checker<'_, '_, O> {
         let live = self.live()?;
         let mut atoms = Vec::new();
         for step in self.live_steps(state)? {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             if !live.operations.iter().any(|text| text == step.operation()) {
                 continue;
             }
             for part in self.enabling_parts(&step)? {
                 for constraint in &part {
-                    self.charge_live_work(1)?;
+                    self.count_live_work(1)?;
                     atoms.push((constraint.place() + 1, self.scaled(constraint.bound())?));
                 }
             }
@@ -444,14 +464,14 @@ impl<O> Checker<'_, '_, O> {
 
     /// `zone` split into the cells of `state`.
     fn cells(&self, state: &ModelSimState, zone: &Zone) -> Step<Vec<(Vec<Sign>, Zone)>, O> {
-        let mut pieces = vec![(Vec::new(), zone.clone())];
+        let mut pieces = vec![(Vec::new(), zone.copy(self.exec)?)];
         for atom in &self.atoms(state)? {
             let mut split = Vec::new();
             for (signs, piece) in pieces {
                 for sign in [Sign::Below, Sign::At, Sign::Above] {
-                    self.charge_live_work(1)?;
-                    let mut part = piece.clone();
-                    hold(&mut part, atom, sign)?;
+                    self.count_live_work(1)?;
+                    let mut part = piece.copy(self.exec)?;
+                    hold(&mut part, atom, sign, self.exec)?;
                     if !part.is_empty() {
                         let mut signs = signs.clone();
                         signs.push(sign);
@@ -466,9 +486,9 @@ impl<O> Checker<'_, '_, O> {
 
     /// The zone of `cell` at `state`, over every clock of a node.
     fn cell_zone(&self, state: &ModelSimState, cell: &[Sign]) -> Step<Zone, O> {
-        let mut zone = Zone::universe(self.dim());
+        let mut zone = Zone::universe(self.dim(), self.exec)?;
         for (atom, sign) in self.atoms(state)?.iter().zip(cell) {
-            hold(&mut zone, atom, *sign)?;
+            hold(&mut zone, atom, *sign, self.exec)?;
         }
         Ok(zone)
     }
@@ -480,8 +500,8 @@ impl<O> Checker<'_, '_, O> {
         for atom in &self.atoms(state)? {
             let mut sign = None;
             for candidate in [Sign::Below, Sign::At, Sign::Above] {
-                let mut part = Zone::universe(zone.dim());
-                hold(&mut part, atom, candidate)?;
+                let mut part = Zone::universe(zone.dim(), self.exec)?;
+                hold(&mut part, atom, candidate, self.exec)?;
                 if part.includes(zone)? {
                     sign = Some(candidate);
                 }
@@ -528,7 +548,7 @@ impl<O> Checker<'_, '_, O> {
         let hold = |zone: &mut Zone| -> Step<(), O> {
             self.constrain(zone, &invariants)?;
             if let Some(cell) = cell {
-                super::intersect(zone, cell)?;
+                super::intersect(zone, cell, self.exec)?;
             }
             Ok(())
         };
@@ -547,15 +567,13 @@ impl<O> Checker<'_, '_, O> {
     fn idles_at(&self, state: &ModelSimState) -> Step<bool, O> {
         Ok(match self.timed.tick_period() {
             Some(_) => self.live_steps(state)?.is_empty(),
-            None => self.timed.is_quiescent(state).or_else(undecided)? && self.elapses(state)?,
+            None => self.exec.eval(|ctx| self.timed.is_quiescent(state, ctx)).map_err(|stop| super::timed_halt(stop, self.exec))? && self.elapses(state)?,
         })
     }
 
     #[implements("FR-230-AC-78")]
     fn live_steps(&self, state: &ModelSimState) -> Step<Vec<GuardedStep>, O> {
-        self.timed
-            .guarded_steps(state)
-            .map_err(|stop| super::timed_halt(stop, self.cancel, self.timed))
+        self.exec.eval(|ctx| self.timed.guarded_steps(state, ctx)).map_err(|stop| super::timed_halt(stop, self.exec))
     }
 
     /// FR-240's product successors of node `node`, at `state` with
@@ -569,7 +587,7 @@ impl<O> Checker<'_, '_, O> {
         mark: ProductMark,
         zone: &Zone,
     ) -> Step<Vec<Successor>, O> {
-        let mut zone = zone.clone();
+        let mut zone = zone.copy(self.exec)?;
         self.constrain(&mut zone, &self.invariants(state)?)?;
         let mut found = Vec::new();
         if zone.is_empty() {
@@ -583,14 +601,14 @@ impl<O> Checker<'_, '_, O> {
         let instance = mark.instance;
         if !mark.tail {
             for step in self.live_steps(state)? {
-                self.charge_live_work(1)?;
+                self.count_live_work(1)?;
                 let target = self.invariants(step.post())?;
                 let post_state_key = self.state_key(step.post())?;
                 let tick =
-                    self.timed.tick_of(step.operation()) > Rational::from_integer(Integer::zero());
+                    self.timed.tick_of(step.operation()).is_some_and(exact_ops::is_positive);
                 for (part, constraints) in step.parts().iter().enumerate() {
-                    self.charge_live_work(1)?;
-                    let mut next = zone.clone();
+                    self.count_live_work(1)?;
+                    let mut next = zone.copy(self.exec)?;
                     self.constrain(&mut next, constraints)?;
                     if next.is_empty() {
                         continue;
@@ -602,8 +620,8 @@ impl<O> Checker<'_, '_, O> {
                     }
                     let taken = self.take(instance, q, step.post(), false)?;
                     for (target_q, read) in taken {
-                        self.charge_live_work(1)?;
-                        let mut read_zone = next.clone();
+                        self.count_live_work(1)?;
+                        let mut read_zone = next.copy(self.exec)?;
                         self.read_at(&mut read_zone, &read)?;
                         if read_zone.is_empty() {
                             continue;
@@ -639,11 +657,11 @@ impl<O> Checker<'_, '_, O> {
             }
         }
         if dense && self.elapses(state)? {
-            let mut later = zone.clone();
+            let mut later = zone.copy(self.exec)?;
             later.up();
             self.constrain(&mut later, &self.invariants(state)?)?;
             for (cell, piece) in self.cells(state, &later)? {
-                self.charge_live_work(1)?;
+                self.count_live_work(1)?;
                 if !next_cell(&own, &cell) {
                     continue;
                 }
@@ -675,10 +693,10 @@ impl<O> Checker<'_, '_, O> {
         }
         if dense {
             let z = self.z_clock();
-            let mut reset = zone.clone();
-            reset.constrain(0, z, &self.divergence_bound()?.neg(), false)?;
+            let mut reset = zone.copy(self.exec)?;
+            reset.constrain(0, z, &self.negated(self.divergence_bound()?)?, false, self.exec)?;
             if !reset.is_empty() {
-                reset.reset(z, &Integer::zero())?;
+                reset.reset(z, &Integer::zero(), self.exec)?;
                 if let Some(entered) = self.close(state, reset, &own)? {
                     found.push(Successor {
                         step: None,
@@ -707,8 +725,8 @@ impl<O> Checker<'_, '_, O> {
         if mark.tail || self.idles_at(state)? {
             let taken = self.take(instance, q, state, false)?;
             for (target_q, read) in taken {
-                self.charge_live_work(1)?;
-                let mut read_zone = zone.clone();
+                self.count_live_work(1)?;
+                let mut read_zone = zone.copy(self.exec)?;
                 self.read_at(&mut read_zone, &read)?;
                 if read_zone.is_empty() {
                     continue;
@@ -749,7 +767,7 @@ impl<O> Checker<'_, '_, O> {
             return super::malformed(super::CertificateMember::Components);
         };
         for node in 0..self.certificate.nodes.len() {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             if self.states[node].is_some()
                 && !self.admission(node)
                 && components.numbering[node].is_none()
@@ -758,7 +776,7 @@ impl<O> Checker<'_, '_, O> {
             }
         }
         for (index, edge) in self.certificate.edges.iter().enumerate() {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             if self.covers[index].is_none() {
                 continue;
             }
@@ -786,12 +804,12 @@ impl<O> Checker<'_, '_, O> {
         let mut transitions = Vec::<ModelTransition>::new();
         let mut enabled_by_node = vec![Vec::<usize>::new(); count];
         for (node, enabled) in enabled_by_node.iter_mut().enumerate() {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             if self.states[node].is_none() {
                 continue;
             }
             for step in self.live_steps(self.state(node)?)? {
-                self.charge_live_work(1)?;
+                self.count_live_work(1)?;
                 let transition = step.transition().clone();
                 let index = match transitions.iter().position(|known| known == &transition) {
                     Some(index) => index,
@@ -804,8 +822,8 @@ impl<O> Checker<'_, '_, O> {
                 // the node's zone, as the search reads enabledness.
                 let mut meets = false;
                 for part in self.enabling_parts(&step)? {
-                    self.charge_live_work(1)?;
-                    let mut at = self.certificate.nodes[node].zone.clone();
+                    self.count_live_work(1)?;
+                    let mut at = self.certificate.nodes[node].zone.copy(self.exec)?;
                     self.constrain(&mut at, &part)?;
                     if !at.is_empty() {
                         meets = true;
@@ -830,7 +848,7 @@ impl<O> Checker<'_, '_, O> {
             .collect::<Result<_, _>>()
             .map_err(|_| fault(CheckerFault::Graph))?;
         for (index, edge) in self.certificate.edges.iter().enumerate() {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             if self.covers[index].is_none() || self.admission(edge.from) {
                 continue;
             }
@@ -854,7 +872,7 @@ impl<O> Checker<'_, '_, O> {
         for set in 0..automaton_sets {
             let mut members = Vec::new();
             for (node, vertex) in vertices.iter().enumerate().take(count) {
-                self.charge_live_work(1)?;
+                self.count_live_work(1)?;
                 if self.states[node].is_some()
                     && !self.admission(node)
                     && self.in_set(node, AcceptanceSet::Automaton(set))?
@@ -868,7 +886,7 @@ impl<O> Checker<'_, '_, O> {
         }
         let mut positioned = Vec::new();
         for (node, vertex) in vertices.iter().enumerate().take(count) {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             if self.states[node].is_some()
                 && !self.admission(node)
                 && self.in_set(node, AcceptanceSet::Position)?
@@ -881,7 +899,7 @@ impl<O> Checker<'_, '_, O> {
             .map_err(|_| fault(CheckerFault::Graph))?;
         let mut constraints = Vec::new();
         for (index, fairness) in live.fairness.iter().enumerate() {
-            self.charge_live_work(u64::try_from(transitions.len()).unwrap_or(u64::MAX).max(1))?;
+            self.count_live_work(u64::try_from(transitions.len()).unwrap_or(u64::MAX).max(1))?;
             let operation = live
                 .operations
                 .get(index)
@@ -918,7 +936,7 @@ impl<O> Checker<'_, '_, O> {
             &within,
             &constraints,
             || self.poll(),
-            |count| self.charge_live_work(count),
+            |count| self.count_live_work(count),
             |_| fault(CheckerFault::Graph),
         )?
         .is_empty();
@@ -955,7 +973,7 @@ impl<O> Checker<'_, '_, O> {
                 continue;
             };
             frame.2 += 1;
-            self.charge_live_work(
+            self.count_live_work(
                 u64::try_from(self.certificate.nodes.len())
                     .unwrap_or(u64::MAX)
                     .max(1),
@@ -976,7 +994,7 @@ impl<O> Checker<'_, '_, O> {
                 .collect();
             let mut inside = Vec::new();
             for &edge in members.iter().flat_map(|&node| &self.leaving[node]) {
-                self.charge_live_work(1)?;
+                self.count_live_work(1)?;
                 if self.covers[edge].is_some() && members.contains(&self.certificate.edges[edge].to)
                 {
                     inside.push(edge);
@@ -1037,7 +1055,7 @@ impl<O> Checker<'_, '_, O> {
             .iter()
             .enumerate()
         {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             let numbered = number.is_some();
             if !members.contains(&node) {
                 if numbered {
@@ -1054,7 +1072,7 @@ impl<O> Checker<'_, '_, O> {
             }
         }
         for (index, edge) in self.certificate.edges.iter().enumerate() {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             if self.covers[index].is_none() {
                 continue;
             }
@@ -1124,7 +1142,7 @@ impl<O> Checker<'_, '_, O> {
     /// Whether an edge of `edges` takes `member`.
     fn taken(&self, member: &FairnessMember, edges: &[usize]) -> Step<bool, O> {
         for &edge in edges {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             if let Some(step) = &self.covered(edge)?.step {
                 if self.names(member, step.transition())? {
                     return Ok(true);
@@ -1143,11 +1161,11 @@ impl<O> Checker<'_, '_, O> {
         node: usize,
     ) -> Step<(Vec<GuardedStep>, Zone), O> {
         let state = self.state(node)?;
-        let mut zone = self.certificate.nodes[node].zone.clone();
+        let mut zone = self.certificate.nodes[node].zone.copy(self.exec)?;
         self.constrain(&mut zone, &self.invariants(state)?)?;
         let mut steps = Vec::new();
         for step in self.live_steps(state)? {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             if self.names(member, step.transition())? {
                 steps.push(step);
             }
@@ -1164,8 +1182,8 @@ impl<O> Checker<'_, '_, O> {
             let mut enabled = false;
             for step in &steps {
                 for part in self.enabling_parts(step)? {
-                    self.charge_live_work(1)?;
-                    let mut holds = Zone::universe(zone.dim());
+                    self.count_live_work(1)?;
+                    let mut holds = Zone::universe(zone.dim(), self.exec)?;
                     self.constrain(&mut holds, &part)?;
                     enabled |= holds.includes(&zone)?;
                 }
@@ -1182,8 +1200,8 @@ impl<O> Checker<'_, '_, O> {
         let (steps, zone) = self.member_steps(member, node)?;
         for step in &steps {
             for part in self.enabling_parts(step)? {
-                self.charge_live_work(1)?;
-                let mut at = zone.clone();
+                self.count_live_work(1)?;
+                let mut at = zone.copy(self.exec)?;
                 self.constrain(&mut at, &part)?;
                 if !at.is_empty() {
                     return Ok(true);
@@ -1194,34 +1212,21 @@ impl<O> Checker<'_, '_, O> {
     }
 }
 
-fn clock_op_holds(
-    op: filament_checked::model::task::ClockOp,
-    value: &Rational,
-    bound: &Rational,
-) -> bool {
-    use filament_checked::model::task::ClockOp;
-    match op {
-        ClockOp::Less => value < bound,
-        ClockOp::LessOrEqual => value <= bound,
-        ClockOp::Equal => value == bound,
-        ClockOp::GreaterOrEqual => value >= bound,
-        ClockOp::Greater => value > bound,
-    }
-}
-
 /// Hold `zone` to `atom`'s side `sign`.
 fn hold(
     zone: &mut Zone,
     (clock, value): &CellAtom,
     sign: Sign,
+    exec: &(impl crate::certificate::exact_ops::Route + ?Sized),
 ) -> Result<(), crate::certificate::zone::ZoneError> {
+    let below = || crate::certificate::exact_ops::integer(IntegerArithmetic::Negate(value), exec);
     match sign {
-        Sign::Below => zone.constrain(*clock, 0, value, true),
+        Sign::Below => zone.constrain(*clock, 0, value, true, exec),
         Sign::At => {
-            zone.constrain(*clock, 0, value, false)?;
-            zone.constrain(0, *clock, &value.neg(), false)
+            zone.constrain(*clock, 0, value, false, exec)?;
+            zone.constrain(0, *clock, &below()?, false, exec)
         }
-        Sign::Above => zone.constrain(0, *clock, &value.neg(), true),
+        Sign::Above => zone.constrain(0, *clock, &below()?, true, exec),
     }
 }
 

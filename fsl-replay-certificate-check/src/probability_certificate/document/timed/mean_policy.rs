@@ -21,7 +21,7 @@ pub(in crate::probability_certificate) fn replay(
     witness: &super::super::super::ProbabilisticCounterexample,
     limits: &crate::ExactProbLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
     #[cfg(feature = "test-support")] observe: &mut dyn FnMut(
         super::super::super::ProbabilityWitnessSemanticPhase,
     ),
@@ -41,6 +41,9 @@ pub(in crate::probability_certificate) fn replay(
             Error::Graph(ExactProbabilityGraphError::Cancelled(cause))
         }
         ProbabilityDocumentError::Graph(error) => Error::Graph(error),
+        error @ (ProbabilityDocumentError::Stopped(_)
+        | ProbabilityDocumentError::Kernel(_)
+        | ProbabilityDocumentError::Build(_)) => Error::from(error),
         ProbabilityDocumentError::MalformedMember(member)
         | ProbabilityDocumentError::MissingMember(member) => {
             Error::CertificateRejected(ProbabilityCertificateRejection {
@@ -53,147 +56,139 @@ pub(in crate::probability_certificate) fn replay(
     if !witness.paths.is_empty() || witness.instance.is_some() {
         return Err(Error::Refused);
     }
-    let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
-    let bytes = witness.subsystem.as_ref().ok_or(Error::Refused)?.as_bytes();
-    let bound = super::super::value_bounds::unwrap(bytes, document_limits, cancel)
-        .map_err(map)?
-        .ok_or(Error::Refused)?;
-    if bound.side != super::super::super::SubsystemBoundKind::Lower {
-        return Err(Error::Refused);
-    }
-    let document =
-        read_probability_certificate(&bound.exact, document_limits, cancel).map_err(map)?;
-    if document.identity != witness.item {
-        return Err(Error::Refused);
-    }
-    let timed = TimedSystem::new(system, &claim.subject().alias).map_err(|_| Error::Refused)?;
-    if admission::delays_of(system, claim).map_err(map)?
-        != fsl_eval::simulation::model::DelayClass::Free
-    {
-        return Err(Error::Refused);
-    }
-    let route = admission::certificate_route(system, &timed, claim, document_limits, cancel)
+    let document_limits = ProbabilityDocumentLimits::for_exact(limits);
+    let own_bounds = ProbabilityBounds::new(&document_limits, cancel);
+    ProbabilityCheck::within(work, &own_bounds, |meter| {
+        let bytes = witness.subsystem.as_ref().ok_or(Error::Refused)?.as_bytes();
+        let bound = super::super::value_bounds::unwrap(bytes, document_limits, cancel)
+            .map_err(map)?
+            .ok_or(Error::Refused)?;
+        if bound.side != super::super::super::SubsystemBoundKind::Lower {
+            return Err(Error::Refused);
+        }
+        let document =
+            read_probability_certificate(&bound.exact, document_limits, cancel).map_err(map)?;
+        if document.identity != witness.item {
+            return Err(Error::Refused);
+        }
+        let timed = TimedSystem::new(system, &claim.subject().alias, &meter.ctx())
+            .map_err(|refusal| map(timed_refusal(meter, refusal)))?;
+        if admission::delays_of(system, claim).map_err(map)?
+            != fsl_eval::simulation::model::DelayClass::Free
+        {
+            return Err(Error::Refused);
+        }
+        let route = admission::certificate_route(system, &timed, claim, document_limits, cancel)
+            .map_err(map)?;
+        let scale = certificate_scale(system, &timed, claim, route).map_err(map)?;
+        let objective = document.timed.as_ref().ok_or(Error::Refused)?;
+        if objective.route != route
+            || objective.scale != scale
+            || objective.unit != *timed.source().unit_node()
+            || objective.form != TimedProbabilityForm::ExpectedElapsed
+            || objective.chain.is_some()
+        {
+            return Err(Error::Refused);
+        }
+        let binding = claim_binding(system, claim, meter.bounds(), meter.storage())?;
+        if binding.as_ref().map(|binding| &binding.reference) != witness.binding.as_ref() {
+            return Err(Error::Refused);
+        }
+        let initials = system.try_initial(&mut meter.ctx_mut())?;
+        let [initial] = initials.as_slice() else {
+            return Err(Error::Refused);
+        };
+        // A state either key refuses is not the witness's; a stop is the
+        // check's stop.
+        if !super::same_discrete(system, initial, &witness.initial, meter)?
+            || initial.anchor() != witness.initial.anchor()
+            || initial.reached_by() != witness.initial.reached_by()
+        {
+            return Err(Error::Refused);
+        }
+        let mut storage = 0;
+        let mut offered = Vec::new();
+        for (key, choice) in document.policy.as_ref().ok_or(Error::Refused)? {
+            charge_work(meter, cancel, 1).map_err(map)?;
+            reserve_storage(
+                &mut storage,
+                key.as_bytes().len().saturating_add(std::mem::size_of::<(
+                    ProbabilityProductKey,
+                    ProbabilisticSchedulerChoice,
+                )>()),
+                document_limits,
+            )
+            .map_err(map)?;
+            offered.push((
+                key.clone(),
+                read_scheduler_choice(choice, document_limits, cancel, (meter, &mut storage))
+                    .map_err(map)?,
+            ));
+        }
+        if offered != witness.scheduler {
+            return Err(Error::Refused);
+        }
+        let (checked, key) = verify(
+            system,
+            claim,
+            bytes,
+            document,
+            &timed,
+            &mut mean_bounds::Context {
+                route,
+                scale,
+                relation: ValueRelation::Lower(super::super::super::CertificateRole::Counterpart),
+                limits: document_limits,
+                cancel,
+                meter,
+                storage: &mut storage,
+            },
+        )
         .map_err(map)?;
-    let scale = certificate_scale(system, &timed, claim, route).map_err(map)?;
-    let objective = document.timed.as_ref().ok_or(Error::Refused)?;
-    if objective.route != route
-        || objective.scale != scale
-        || objective.unit != *timed.source().unit_node()
-        || objective.form != TimedProbabilityForm::ExpectedElapsed
-        || objective.chain.is_some()
-    {
-        return Err(Error::Refused);
-    }
-    let binding = claim_binding(system, claim)?;
-    if binding.as_ref().map(|binding| &binding.reference) != witness.binding.as_ref() {
-        return Err(Error::Refused);
-    }
-    let initials = system.try_initial()?;
-    let [initial] = initials.as_slice() else {
-        return Err(Error::Refused);
-    };
-    let identity_limits = filament_semantic_value::identity_limits::IdentityLimits::default();
-    if system
-        .state_key(initial, identity_limits)
-        .map_err(|_| Error::Refused)?
-        .0
-        != system
-            .state_key(&witness.initial, identity_limits)
-            .map_err(|_| Error::Refused)?
-            .0
-        || initial.anchor() != witness.initial.anchor()
-        || initial.reached_by() != witness.initial.reached_by()
-    {
-        return Err(Error::Refused);
-    }
-    let mut meter = document_limits.accounting_meter_in_scope(cancel, work);
-    let mut storage = 0;
-    let mut offered = Vec::new();
-    for (key, choice) in document.policy.as_ref().ok_or(Error::Refused)? {
-        charge_work(&mut meter, cancel, 1).map_err(map)?;
+        if key != witness.initial_key {
+            return Err(Error::Refused);
+        }
+        let ExactProbabilityCertificateCheck::Accepted(accepted) = checked else {
+            return match checked {
+                ExactProbabilityCertificateCheck::Rejected(rejection) => {
+                    Err(Error::CertificateRejected(rejection))
+                }
+                _ => Err(Error::Refused),
+            };
+        };
+        let Some((Bound::AtMost(threshold), _)) = mean_time_query(claim) else {
+            return Err(Error::Refused);
+        };
+        if meter.le(accepted.value(), threshold)? {
+            return Ok(Replay::Parity);
+        }
+        charge_work(meter, cancel, 1).map_err(map)?;
         reserve_storage(
             &mut storage,
-            key.as_bytes().len().saturating_add(std::mem::size_of::<(
-                ProbabilityProductKey,
-                ProbabilisticSchedulerChoice,
-            )>()),
+            bytes
+                .len()
+                .saturating_add(witness.initial_key.as_bytes().len())
+                .saturating_mul(2)
+                .saturating_add(std::mem::size_of::<
+                    super::super::super::ProbabilisticCounterexample,
+                >()),
             document_limits,
         )
         .map_err(map)?;
-        offered.push((
-            key.clone(),
-            read_scheduler_choice(choice, document_limits, cancel, (&mut meter, &mut storage))
-                .map_err(map)?,
-        ));
-    }
-    if offered != witness.scheduler {
-        return Err(Error::Refused);
-    }
-    let (checked, key) = verify(
-        system,
-        claim,
-        bytes,
-        document,
-        &timed,
-        &mut mean_bounds::Context {
-            route,
-            scale,
-            relation: ValueRelation::Lower(super::super::super::CertificateRole::Counterpart),
-            limits: document_limits,
-            cancel,
-            meter: &mut meter,
-            storage: &mut storage,
-        },
-    )
-    .map_err(map)?;
-    if key != witness.initial_key {
-        return Err(Error::Refused);
-    }
-    let ExactProbabilityCertificateCheck::Accepted(accepted) = checked else {
-        return match checked {
-            ExactProbabilityCertificateCheck::Rejected(rejection) => {
-                Err(Error::CertificateRejected(rejection))
-            }
-            _ => Err(Error::Refused),
-        };
-    };
-    let Some((Bound::AtMost(threshold), _)) = mean_time_query(claim) else {
-        return Err(Error::Refused);
-    };
-    if accepted.value() <= &threshold {
-        return Ok(Replay::Parity);
-    }
-    charge_work(&mut meter, cancel, 1).map_err(map)?;
-    reserve_storage(
-        &mut storage,
-        bytes
-            .len()
-            .saturating_add(witness.initial_key.as_bytes().len())
-            .saturating_mul(2)
-            .saturating_add(std::mem::size_of::<
-                super::super::super::ProbabilisticCounterexample,
-            >()),
-        document_limits,
-    )
-    .map_err(map)?;
-    // The decoded offered scheduler was compared with the witness above. Move
-    // that accounted copy; retain every other original witness member.
-    let retained = super::super::super::ProbabilisticCounterexample {
-        item: witness.item.clone(),
-        binding: witness.binding.clone(),
-        instance: witness.instance.clone(),
-        initial: witness.initial.clone(),
-        initial_key: witness.initial_key.clone(),
-        scheduler: offered,
-        paths: witness.paths.clone(),
-        subsystem: witness.subsystem.clone(),
-    };
-    #[cfg(feature = "test-support")]
-    observe(super::super::super::ProbabilityWitnessSemanticPhase::SubsystemFinalPoll);
-    poll(cancel).map_err(map)?;
-    Ok(Replay::Reproduced(Box::new(
-        super::super::super::ReproducedProbabilityWitness::reproduced(retained, one()),
-    )))
+        // The decoded offered scheduler was compared with the witness above. Move
+        // that accounted copy; retain every other original witness member.
+        let mut retained = super::super::super::witness::copy_evidence(witness, system, meter)?;
+        retained.scheduler = offered;
+        #[cfg(feature = "test-support")]
+        observe(super::super::super::ProbabilityWitnessSemanticPhase::SubsystemFinalPoll);
+        poll(cancel).map_err(map)?;
+        Ok(Replay::Reproduced(Box::new(
+            super::super::super::ReproducedProbabilityWitness::reproduced(
+                retained,
+                meter.integer(1)?,
+            ),
+        )))
+    })
 }
 
 #[implements(
@@ -209,7 +204,7 @@ pub(super) fn check(
     bytes: &[u8],
     document: ProbabilityCertificateDocument,
     timed: &TimedSystem<'_, '_>,
-    cx: &mut mean_bounds::Context<'_>,
+    cx: &mut mean_bounds::Context<'_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     verify(system, claim, bytes, document, timed, cx).map(|(check, _)| check)
 }
@@ -227,7 +222,7 @@ fn verify(
     bytes: &[u8],
     document: ProbabilityCertificateDocument,
     timed: &TimedSystem<'_, '_>,
-    cx: &mut mean_bounds::Context<'_>,
+    cx: &mut mean_bounds::Context<'_, '_>,
 ) -> Result<(ExactProbabilityCertificateCheck, ProbabilityProductKey), ProbabilityDocumentError> {
     let mean_bounds::Context {
         route,
@@ -253,7 +248,7 @@ fn verify(
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    if relation.misplaced(&bound) {
+    if relation.misplaced(bound) {
         return Ok((
             super::super::super::misplaced_kind(),
             document
@@ -268,7 +263,7 @@ fn verify(
         .policy
         .as_ref()
         .ok_or(ProbabilityDocumentError::MissingMember("policy"))?;
-    let binding = claim_binding(system, claim)
+    let binding = claim_binding(system, claim, meter.bounds(), meter.storage())
         .map_err(|_| ProbabilityDocumentError::Unsupported)?
         .map(|binding| binding.reference);
     let MeanTimeGraph {
@@ -297,7 +292,7 @@ fn verify(
         charge_work(meter, cancel, 1)?;
         let entry = read_scheduler_choice(bytes, limits, cancel, (meter, storage))?;
         let alternatives = match entry {
-            ProbabilisticSchedulerChoice::Deterministic(action) => vec![(action, one())],
+            ProbabilisticSchedulerChoice::Deterministic(action) => vec![(action, meter.integer(1)?)],
             ProbabilisticSchedulerChoice::Randomized(alternatives) => alternatives,
         };
         let aliases = graph
@@ -341,7 +336,7 @@ fn verify(
     for row in &document.values {
         charge_work(meter, cancel, 1)?;
         check_scalar(&row.value, limits)?;
-        if row.value < zero() {
+        if is_negative(&row.value) {
             return Err(ProbabilityDocumentError::MalformedMember("values"));
         }
         reserve_storage(
@@ -352,7 +347,7 @@ fn verify(
                 .saturating_add(std::mem::size_of::<(ProbabilityProductKey, Rational)>()),
             limits,
         )?;
-        values.insert(row.state.clone(), row.value.clone());
+        values.insert(row.state.clone(), meter.copy(&row.value)?);
     }
     let mut ranks = BTreeMap::new();
     for (key, rank) in &document.ranking {
@@ -389,7 +384,7 @@ fn verify(
         limits,
     )?;
     if initial_goal {
-        if values.get(&initial) != Some(&zero()) {
+        if values.get(&initial) != Some(&meter.integer(0)?) {
             return Ok((
                 rejected(ProbabilityCertificateRule::InequalityFails, initial.clone()),
                 initial,
@@ -420,7 +415,7 @@ fn verify(
         let rank = ranks
             .get(&key)
             .ok_or(ProbabilityDocumentError::MalformedMember("ranking"))?;
-        let mut sum = zero();
+        let mut sum = meter.integer(0)?;
         let mut progress = false;
         for (index, weight) in policy
             .get(&key)
@@ -443,11 +438,11 @@ fn verify(
             }
             for ((edge, cost), goal) in choice.iter().zip(edge_costs).zip(goals) {
                 charge_work(meter, cancel, 1)?;
-                if edge.probability <= zero() {
+                if !is_positive(&edge.probability) {
                     continue;
                 }
                 let (next, next_rank) = if *goal {
-                    (zero(), 0)
+                    (meter.integer(0)?, 0)
                 } else {
                     reserve_storage(
                         storage,
@@ -459,10 +454,11 @@ fn verify(
                     )?;
                     pending.push_back(edge.target.clone());
                     (
-                        values
-                            .get(&edge.target)
-                            .cloned()
-                            .ok_or(ProbabilityDocumentError::MalformedMember("values"))?,
+                        meter.copy(
+                            values
+                                .get(&edge.target)
+                                .ok_or(ProbabilityDocumentError::MalformedMember("values"))?,
+                        )?,
                         *ranks
                             .get(&edge.target)
                             .ok_or(ProbabilityDocumentError::MalformedMember("ranking"))?,
@@ -498,7 +494,7 @@ fn verify(
                 initial,
             ));
         }
-        if value > &sum {
+        if meter.gt(value, &sum)? {
             return Ok((
                 rejected(ProbabilityCertificateRule::InequalityFails, key),
                 initial,
@@ -516,10 +512,11 @@ fn verify(
     if pretarget.len() != values.len() {
         return Err(ProbabilityDocumentError::MalformedMember("values"));
     }
-    let value = values
-        .get(&initial)
-        .ok_or(ProbabilityDocumentError::MalformedMember("values"))?
-        .clone();
+    let value = meter.copy(
+        values
+            .get(&initial)
+            .ok_or(ProbabilityDocumentError::MalformedMember("values"))?,
+    )?;
     poll(cancel)?;
     Ok((
         ExactProbabilityCertificateCheck::Accepted(Box::new(ExactProbabilityAcceptance {
@@ -543,7 +540,7 @@ fn reachable_policy(
     policy: &Policy,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<BTreeSet<ProbabilityProductKey>, ProbabilityDocumentError> {
     let mut reached = BTreeSet::new();
@@ -567,7 +564,7 @@ fn reachable_policy(
                 .ok_or(ProbabilityDocumentError::Malformed)?
             {
                 charge_work(meter, cancel, 1)?;
-                if edge.probability > zero() {
+                if is_positive(&edge.probability) {
                     reserve_storage(
                         storage,
                         edge.target
@@ -601,7 +598,7 @@ fn recurrent_progress(
     accounting: (
         ProbabilityDocumentLimits,
         &Cancel,
-        &mut filament_exact::Meter,
+        &ProbabilityCheck<'_>,
         &mut u64,
     ),
 ) -> Result<(), ProbabilityDocumentError> {
@@ -628,7 +625,7 @@ fn recurrent_progress(
         {
             for edge in &state.choices[*choice] {
                 charge_work(meter, cancel, 1)?;
-                if edge.probability <= zero() {
+                if !is_positive(&edge.probability) {
                     continue;
                 }
                 let to = keys
@@ -674,7 +671,7 @@ fn recurrent_progress(
                 elapsed |= graph.states[key].choices[*choice]
                     .iter()
                     .zip(&costs[key][*choice])
-                    .any(|(edge, cost)| edge.probability > zero() && cost > &zero());
+                    .any(|(edge, cost)| is_positive(&edge.probability) && is_positive(cost));
             }
         }
         if !observation || !elapsed {

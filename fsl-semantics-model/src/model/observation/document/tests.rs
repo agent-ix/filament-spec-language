@@ -15,6 +15,7 @@ use fsl_semantics_value::test_context;
 use ix_trace_rs::trace;
 
 mod collection_elements;
+mod widen;
 
 thread_local! {
     /// One test thread's bounds and storage owner, alive as long as the

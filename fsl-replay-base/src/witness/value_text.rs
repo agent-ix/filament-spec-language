@@ -9,7 +9,8 @@
 //! encodes and decodes on a small native stack, and only the entry's byte
 //! length bounds it.
 
-use filament_exact::NodeKey;
+use filament_exact::{NodeKey, Stop};
+use fsl_foundation::identity_text::WireLimits;
 use ix_trace_rs::implements;
 use std::collections::{HashMap, HashSet};
 
@@ -35,12 +36,26 @@ pub enum BoundedWitnessReadError {
     },
     /// Native converted bytes exceeded the replay reader ceiling.
     Bound(crate::bounds::BoundExceeded),
+    /// The read stopped under the caller's bounds or storage.
+    Stopped(Stop),
 }
 
 /// Why a value text did not encode.
 #[derive(Debug, thiserror::Error)]
-#[error("a witness value does not encode: {0}")]
-pub struct ValueTextError(#[from] CanonicalError);
+pub enum ValueTextError {
+    /// The canonical writer refused the value.
+    #[error("a witness value does not encode: {0}")]
+    Canonical(#[from] CanonicalError),
+    /// The caller's bounds or storage stopped spelling the value.
+    #[error("a witness value spelling stopped: {0:?}")]
+    Stopped(Stop),
+}
+
+impl From<Stop> for ValueTextError {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
 
 /// What is wrong with a witness entry that did not decode (FR-070 "Decode").
 /// It tells the refusals apart without carrying any of the entry's content.
@@ -66,6 +81,30 @@ pub enum EntryFault {
     /// `set` or `bag` elements out of ascending order, or two elements with
     /// equal JCS bytes in a `set` or an `ordered-set`.
     Elements,
+}
+
+/// A witness entry read that either found an [`EntryFault`] or was stopped by
+/// the caller's bounds or storage. A stop is not a fault: the entry is
+/// neither accepted nor judged.
+#[doc(hidden)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum EntryReadError {
+    /// The entry is not a value of its form.
+    Fault(EntryFault),
+    /// The read stopped under the caller's bounds or storage.
+    Stopped(Stop),
+}
+
+impl From<EntryFault> for EntryReadError {
+    fn from(fault: EntryFault) -> Self {
+        Self::Fault(fault)
+    }
+}
+
+impl From<Stop> for EntryReadError {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -94,8 +133,8 @@ enum Task<'v> {
 
 /// A declaration node as value text spells it: the node's compact JSON
 /// object, as a string member.
-fn node_text(node: &NodeKey) -> String {
-    crate::id_text::node_text(node).unwrap_or_default()
+fn node_text(node: &NodeKey, w: &WireLimits<'_>) -> Result<String, Stop> {
+    crate::id_text::node_text(node, w)
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -123,8 +162,8 @@ fn tag(name: &'static str) -> (&'static str, Task<'static>) {
     ("type", Task::Str(name))
 }
 
-fn text_of(value: &Integer) -> Task<'static> {
-    Task::Owned(value.to_string())
+fn text_of(value: &Integer, w: &WireLimits<'_>) -> Result<Task<'static>, Stop> {
+    Ok(Task::Owned(w.integer_text(value)?))
 }
 
 /// One value's shell: the JCS bytes of the value with each child written as
@@ -142,12 +181,13 @@ struct Shell<'v> {
 fn encode_shell<'v>(
     value: &'v WitnessValue,
     order: Option<&[usize]>,
-) -> Result<Shell<'v>, CanonicalError> {
+    w: &WireLimits<'_>,
+) -> Result<Shell<'v>, ValueTextError> {
     let mut bytes = Vec::new();
     let mut children = Vec::new();
     {
         let mut writer = Writer::new(&mut bytes, Limits::new(u64::MAX));
-        let mut tasks = value_steps(value, order);
+        let mut tasks = value_steps(value, order, w)?;
         tasks.reverse();
         while let Some(task) = tasks.pop() {
             match task {
@@ -169,9 +209,9 @@ fn encode_shell<'v>(
                 },
                 Task::Value(child) => {
                     writer.integer(i128::try_from(children.len()).map_err(|_| {
-                        CanonicalError::Internal {
+                        ValueTextError::Canonical(CanonicalError::Internal {
                             invariant: "a value has fewer children than i128 holds",
-                        }
+                        })
                     })?)?;
                     children.push(child);
                 }
@@ -330,7 +370,7 @@ fn compare(
 /// `value`'s JCS bytes in one streaming pass of one writer, children
 /// expanded in place. Sets and bags inside are written in their given order,
 /// so a caller uses this only for a value with none.
-fn encode_flat(value: &WitnessValue) -> Result<Vec<u8>, CanonicalError> {
+fn encode_flat(value: &WitnessValue, w: &WireLimits<'_>) -> Result<Vec<u8>, ValueTextError> {
     let mut bytes = Vec::new();
     {
         let mut writer = Writer::new(&mut bytes, Limits::new(u64::MAX));
@@ -353,7 +393,7 @@ fn encode_flat(value: &WitnessValue) -> Result<Vec<u8>, CanonicalError> {
                         push_in_order(&mut tasks, object(vec![tag("null")], Vec::new()));
                     }
                 },
-                Task::Value(child) => push_in_order(&mut tasks, value_steps(child, None)),
+                Task::Value(child) => push_in_order(&mut tasks, value_steps(child, None, w)?),
             }
         }
         writer.finish()?;
@@ -367,7 +407,10 @@ fn encode_flat(value: &WitnessValue) -> Result<Vec<u8>, CanonicalError> {
 /// its shell is encoded once into pieces that name its children, so no
 /// value's bytes are copied into an ancestor, and the set's elements are
 /// ordered by comparing their finished bytes in place.
-fn encode_pieces(root: &WitnessValue) -> Result<(Vec<Vec<Piece>>, Work), CanonicalError> {
+fn encode_pieces(
+    root: &WitnessValue,
+    w: &WireLimits<'_>,
+) -> Result<(Vec<Vec<Piece>>, Work), ValueTextError> {
     let mut preorder = Vec::new();
     let mut parents = Vec::new();
     let mut pending = vec![(root, usize::MAX)];
@@ -409,7 +452,7 @@ fn encode_pieces(root: &WitnessValue) -> Result<(Vec<Vec<Piece>>, Work), Canonic
             if parent != usize::MAX && !has_set.get(parent).copied().unwrap_or(false) {
                 continue;
             }
-            let bytes = encode_flat(value)?;
+            let bytes = encode_flat(value, w)?;
             work.written = work
                 .written
                 .saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
@@ -436,7 +479,7 @@ fn encode_pieces(root: &WitnessValue) -> Result<(Vec<Vec<Piece>>, Work), Canonic
             }
             _ => None,
         };
-        let shell = encode_shell(value, order.as_deref())?;
+        let shell = encode_shell(value, order.as_deref(), w)?;
         work.written = work
             .written
             .saturating_add(u64::try_from(shell.bytes.len()).unwrap_or(u64::MAX));
@@ -477,8 +520,13 @@ fn with_array<'v>(
 }
 
 /// The steps that write one value.
-fn value_steps<'v>(value: &'v WitnessValue, order: Option<&[usize]>) -> Vec<Task<'v>> {
-    match value {
+fn value_steps<'v>(
+    value: &'v WitnessValue,
+    order: Option<&[usize]>,
+    w: &WireLimits<'_>,
+) -> Result<Vec<Task<'v>>, Stop> {
+    w.bounds.poll()?;
+    Ok(match value {
         WitnessValue::Boolean(flag) => {
             object(vec![tag("boolean"), ("value", Task::Bool(*flag))], vec![])
         }
@@ -487,7 +535,7 @@ fn value_steps<'v>(value: &'v WitnessValue, order: Option<&[usize]>) -> Vec<Task
             vec![],
         ),
         WitnessValue::ExactInteger(number) => {
-            object(vec![tag("integer"), ("value", text_of(number))], vec![])
+            object(vec![tag("integer"), ("value", text_of(number, w)?)], vec![])
         }
         WitnessValue::Enum {
             declaration,
@@ -495,7 +543,7 @@ fn value_steps<'v>(value: &'v WitnessValue, order: Option<&[usize]>) -> Vec<Task
         } => object(
             vec![
                 tag("enum"),
-                ("name", Task::Owned(node_text(declaration))),
+                ("name", Task::Owned(node_text(declaration, w)?)),
                 ("member", Task::Str(member)),
             ],
             vec![],
@@ -523,16 +571,16 @@ fn value_steps<'v>(value: &'v WitnessValue, order: Option<&[usize]>) -> Vec<Task
         } => object(
             vec![
                 tag("rational"),
-                ("numerator", text_of(numerator)),
-                ("denominator", text_of(denominator)),
+                ("numerator", text_of(numerator, w)?),
+                ("denominator", text_of(denominator, w)?),
             ],
             vec![],
         ),
         WitnessValue::Decimal { coefficient, scale } => object(
             vec![
                 tag("decimal"),
-                ("coefficient", text_of(coefficient)),
-                ("scale", text_of(scale)),
+                ("coefficient", text_of(coefficient, w)?),
+                ("scale", text_of(scale, w)?),
             ],
             vec![],
         ),
@@ -554,18 +602,18 @@ fn value_steps<'v>(value: &'v WitnessValue, order: Option<&[usize]>) -> Vec<Task
                     denominator,
                 } => vec![
                     tag("rational"),
-                    ("numerator", text_of(numerator)),
-                    ("denominator", text_of(denominator)),
+                    ("numerator", text_of(numerator, w)?),
+                    ("denominator", text_of(denominator, w)?),
                 ],
                 QuantityMagnitude::Decimal { coefficient, scale } => vec![
                     tag("decimal"),
-                    ("coefficient", text_of(coefficient)),
-                    ("scale", text_of(scale)),
+                    ("coefficient", text_of(coefficient, w)?),
+                    ("scale", text_of(scale, w)?),
                 ],
             };
             members.push((
                 "unit",
-                Task::Owned(crate::id_text::unit_text(unit).unwrap_or_default()),
+                Task::Owned(crate::id_text::unit_text(unit, w)?.unwrap_or_default()),
             ));
             object(members, vec![])
         }
@@ -578,7 +626,7 @@ fn value_steps<'v>(value: &'v WitnessValue, order: Option<&[usize]>) -> Vec<Task
                 tag("reference"),
                 (
                     "universe",
-                    Task::Owned(crate::id_text::universe_text(universe).unwrap_or_default()),
+                    Task::Owned(crate::id_text::universe_text(universe, w)?),
                 ),
                 (
                     "object_type",
@@ -608,7 +656,10 @@ fn value_steps<'v>(value: &'v WitnessValue, order: Option<&[usize]>) -> Vec<Task
             }
             elements.push(Task::EndArray);
             with_array(
-                vec![tag("record"), ("name", Task::Owned(node_text(declaration)))],
+                vec![
+                    tag("record"),
+                    ("name", Task::Owned(node_text(declaration, w)?)),
+                ],
                 "fields",
                 elements,
             )
@@ -617,7 +668,10 @@ fn value_steps<'v>(value: &'v WitnessValue, order: Option<&[usize]>) -> Vec<Task
             declaration,
             components,
         } => with_array(
-            vec![tag("tuple"), ("name", Task::Owned(node_text(declaration)))],
+            vec![
+                tag("tuple"),
+                ("name", Task::Owned(node_text(declaration, w)?)),
+            ],
             "components",
             array(components.iter().collect()),
         ),
@@ -628,7 +682,7 @@ fn value_steps<'v>(value: &'v WitnessValue, order: Option<&[usize]>) -> Vec<Task
         } => with_array(
             vec![
                 tag("union"),
-                ("name", Task::Owned(node_text(declaration))),
+                ("name", Task::Owned(node_text(declaration, w)?)),
                 ("member", Task::Str(member)),
             ],
             "components",
@@ -660,7 +714,7 @@ fn value_steps<'v>(value: &'v WitnessValue, order: Option<&[usize]>) -> Vec<Task
             };
             with_array(vec![tag(name)], "elements", array(ordered))
         }
-    }
+    })
 }
 
 impl WitnessValue {
@@ -668,8 +722,16 @@ impl WitnessValue {
     /// JCS encoding with `%`, `;`, `<` and `>` replaced by `%25`, `%3B`,
     /// `%3C` and `%3E`. Set and bag elements are written ascending by their
     /// own JCS bytes, so equal values always give the same text.
-    pub fn to_value_text(&self) -> Result<String, ValueTextError> {
-        let (arena, _) = encode_pieces(self)?;
+    ///
+    /// # Errors
+    /// The canonical writer's refusal, or the kernel stop of a spelling under
+    /// the caller's `bounds` and `storage`.
+    pub fn to_value_text(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<String, ValueTextError> {
+        let (arena, _) = encode_pieces(self, &WireLimits::new(bounds, storage))?;
         let mut escaped = Vec::new();
         for chunk in Chunks::new(&arena, 0) {
             for byte in chunk {
@@ -683,7 +745,7 @@ impl WitnessValue {
             }
         }
         String::from_utf8(escaped).map_err(|_| {
-            ValueTextError(CanonicalError::Internal {
+            ValueTextError::Canonical(CanonicalError::Internal {
                 invariant: "JCS output is UTF-8",
             })
         })
@@ -692,13 +754,23 @@ impl WitnessValue {
     /// The byte length of [`Self::to_value_text`], counted over the finished
     /// pieces without building the text. A value that does not encode counts
     /// as `usize::MAX`, so the reader bound refuses it.
-    pub fn value_text_len(&self) -> usize {
-        encode_pieces(self).map_or(usize::MAX, |(arena, _)| {
-            Chunks::new(&arena, 0)
+    ///
+    /// # Errors
+    /// The kernel stop of a spelling under the caller's `bounds` and
+    /// `storage`; a stop is never counted as a length.
+    pub fn value_text_len(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<usize, Stop> {
+        match encode_pieces(self, &WireLimits::new(bounds, storage)) {
+            Ok((arena, _)) => Ok(Chunks::new(&arena, 0)
                 .flatten()
                 .map(|byte| if is_escaped(*byte) { 3_usize } else { 1 })
-                .sum()
-        })
+                .sum()),
+            Err(ValueTextError::Canonical(_)) => Ok(usize::MAX),
+            Err(ValueTextError::Stopped(stop)) => Err(stop),
+        }
     }
 
     /// Read the existing typed witness JSON form directly from bytes, using
@@ -708,17 +780,25 @@ impl WitnessValue {
     ///
     /// The original witness entry fault for malformed JSON, an unknown value
     /// form or a collection that violates its canonical ordering.
-    pub fn from_wire_bytes(written: &[u8]) -> Result<Self, EntryFault> {
+    /// The kernel stop of a spelling under the caller's `bounds` and `storage`.
+    pub fn from_wire_bytes(
+        written: &[u8],
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, EntryReadError> {
         Self::from_wire_bytes_bounded(
             written,
             crate::bounds::ReplayLimits {
                 input_bytes: u64::MAX,
             },
+            bounds,
+            storage,
         )
         .map_err(|error| match error {
-            BoundedWitnessReadError::Value(fault) => fault,
-            BoundedWitnessReadError::LocatedValue { fault, .. } => fault,
-            BoundedWitnessReadError::Bound(_) => EntryFault::Json,
+            BoundedWitnessReadError::Value(fault) => EntryReadError::Fault(fault),
+            BoundedWitnessReadError::LocatedValue { fault, .. } => EntryReadError::Fault(fault),
+            BoundedWitnessReadError::Bound(_) => EntryReadError::Fault(EntryFault::Json),
+            BoundedWitnessReadError::Stopped(stop) => EntryReadError::Stopped(stop),
         })
     }
 
@@ -728,6 +808,8 @@ impl WitnessValue {
     pub fn from_wire_bytes_bounded(
         written: &[u8],
         limits: crate::bounds::ReplayLimits,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, BoundedWitnessReadError> {
         use BoundedWitnessReadError::{Bound, Value};
         crate::bounds::BoundExceeded::check(written.len(), limits).map_err(Bound)?;
@@ -749,11 +831,15 @@ impl WitnessValue {
             &mut visit,
             &mut collections,
             &mut record_field_name,
+            &WireLimits::new(bounds, storage),
         )
-        .map_err(|fault| BoundedWitnessReadError::LocatedValue {
-            fault,
-            visit,
-            record_field_name,
+        .map_err(|error| match error {
+            EntryReadError::Fault(fault) => BoundedWitnessReadError::LocatedValue {
+                fault,
+                visit,
+                record_field_name,
+            },
+            EntryReadError::Stopped(stop) => BoundedWitnessReadError::Stopped(stop),
         })?;
         let mut collection = None;
         check_collections_located(&canonical, &mut collection).map_err(
@@ -772,15 +858,19 @@ impl WitnessValue {
     test_support_public!(pub(crate),
     /// The value text `escaped`, read as one value (FR-070 "Decode").
     #[ix_trace_rs::string_edge]
-    fn from_value_text(escaped: &str) -> Result<Self, EntryFault> {
+    fn from_value_text(
+        escaped: &str,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, EntryReadError> {
         let bytes = unescape(escaped)?;
         let document = read(&bytes, u64::MAX).map_err(|_| EntryFault::Json)?;
         let canonical =
             to_vec(&document.root(), Limits::new(u64::MAX)).map_err(|_| EntryFault::Json)?;
         if canonical != bytes {
-            return Err(EntryFault::NotJcs);
+            return Err(EntryFault::NotJcs.into());
         }
-        let value = build(document.root())?;
+        let value = build(document.root(), &WireLimits::new(bounds, storage))?;
         check_collections(&bytes)?;
         Ok(value)
     }
@@ -856,14 +946,24 @@ fn string_member<'d>(members: &[(&str, NodeRef<'d>)], name: &str) -> Result<&'d 
     }
 }
 
-fn integer_member(members: &[(&str, NodeRef<'_>)], name: &str) -> Result<Integer, EntryFault> {
-    string_member(members, name)?
-        .parse::<Integer>()
-        .map_err(|_| EntryFault::Spelling)
+fn integer_member(
+    members: &[(&str, NodeRef<'_>)],
+    name: &str,
+    w: &WireLimits<'_>,
+) -> Result<Integer, EntryReadError> {
+    Ok(w.parse_integer(string_member(members, name)?)?
+        .ok_or(EntryFault::Spelling)?)
 }
 
-fn declaration_member(members: &[(&str, NodeRef<'_>)], name: &str) -> Result<NodeKey, EntryFault> {
-    crate::id_text::node_from_text(string_member(members, name)?).ok_or(EntryFault::Spelling)
+fn declaration_member(
+    members: &[(&str, NodeRef<'_>)],
+    name: &str,
+    w: &WireLimits<'_>,
+) -> Result<NodeKey, EntryReadError> {
+    Ok(
+        crate::id_text::node_from_text(string_member(members, name)?, w)?
+            .ok_or(EntryFault::Spelling)?,
+    )
 }
 
 /// Whether `text` is lowercase hex of exactly `digits` digits.
@@ -884,16 +984,22 @@ fn bits_member(members: &[(&str, NodeRef<'_>)], digits: usize) -> Result<u64, En
 
 /// The rational `numerator`/`denominator` members: reduced, with a positive
 /// denominator.
-fn rational_members(members: &[(&str, NodeRef<'_>)]) -> Result<(Integer, Integer), EntryFault> {
-    let numerator = integer_member(members, "numerator")?;
-    let denominator = integer_member(members, "denominator")?;
-    let reduced = !denominator.is_zero()
-        && !denominator.is_negative()
-        && numerator.gcd(&denominator) == Integer::one();
-    if reduced {
+fn rational_members(
+    members: &[(&str, NodeRef<'_>)],
+    w: &WireLimits<'_>,
+) -> Result<(Integer, Integer), EntryReadError> {
+    let numerator = integer_member(members, "numerator", w)?;
+    let denominator = integer_member(members, "denominator", w)?;
+    if denominator.is_zero() || denominator.is_negative() {
+        return Err(EntryFault::Spelling.into());
+    }
+    // Reduced exactly when the kernel's reduction leaves both parts as given.
+    let reduced =
+        filament_exact::Rational::from_parts(&numerator, &denominator, w.bounds, w.storage)?;
+    if *reduced.numerator() == numerator && *reduced.denominator() == denominator {
         Ok((numerator, denominator))
     } else {
-        Err(EntryFault::Spelling)
+        Err(EntryFault::Spelling.into())
     }
 }
 
@@ -1134,8 +1240,8 @@ fn check_object(
 }
 
 /// The value `root` holds, read on an explicit heap stack.
-fn build(root: NodeRef<'_>) -> Result<WitnessValue, EntryFault> {
-    build_located(root, &mut 0, &mut Vec::new(), &mut None)
+fn build(root: NodeRef<'_>, w: &WireLimits<'_>) -> Result<WitnessValue, EntryReadError> {
+    build_located(root, &mut 0, &mut Vec::new(), &mut None, w)
 }
 
 #[implements("FR-862-AC-13")]
@@ -1144,7 +1250,8 @@ fn build_located(
     location: &mut usize,
     collections: &mut Vec<usize>,
     record_field_name: &mut Option<usize>,
-) -> Result<WitnessValue, EntryFault> {
+    w: &WireLimits<'_>,
+) -> Result<WitnessValue, EntryReadError> {
     let mut pending = vec![Step::Visit(root)];
     let mut values: Vec<WitnessValue> = Vec::new();
     let mut next_visit = 0;
@@ -1160,6 +1267,7 @@ fn build_located(
                     &mut values,
                     *location,
                     record_field_name,
+                    w,
                 )?;
             }
             Step::Option { present } => {
@@ -1238,7 +1346,7 @@ fn build_located(
     }
     match (values.pop(), values.is_empty()) {
         (Some(value), true) => Ok(value),
-        _ => Err(EntryFault::Shape),
+        _ => Err(EntryFault::Shape.into()),
     }
 }
 
@@ -1292,14 +1400,16 @@ fn visit<'d>(
     values: &mut Vec<WitnessValue>,
     location: usize,
     record_field_name: &mut Option<usize>,
-) -> Result<(), EntryFault> {
+    w: &WireLimits<'_>,
+) -> Result<(), EntryReadError> {
+    w.bounds.poll()?;
     let Node::Object(first) = node.node() else {
-        return Err(EntryFault::Shape);
+        return Err(EntryFault::Shape.into());
     };
     // FR-056's closed UUID and Timestamp wire objects carry a `kind`, not a
     // `type`; they are leaves.
     if !first.clone().any(|(name, _)| name == "type") {
-        return visit_native(node, first.clone(), values);
+        return Ok(visit_native(node, first.clone(), values)?);
     }
     let tag = first
         .clone()
@@ -1307,27 +1417,27 @@ fn visit<'d>(
         .map(|(_, tag)| tag)
         .ok_or(EntryFault::Shape)?;
     let Node::String(tag) = tag.node() else {
-        return Err(EntryFault::Shape);
+        return Err(EntryFault::Shape.into());
     };
     let has_unit = first.clone().any(|(name, _)| name == "unit");
     match tag {
         "boolean" => {
             let members = exact_object(node, &["type", "value"])?;
             let Node::Bool(flag) = member(&members, "value")?.node() else {
-                return Err(EntryFault::Shape);
+                return Err(EntryFault::Shape.into());
             };
             values.push(WitnessValue::Boolean(flag));
         }
         "integer" => {
             let members = exact_object(node, &["type", "value"])?;
             values.push(WitnessValue::ExactInteger(integer_member(
-                &members, "value",
+                &members, "value", w,
             )?));
         }
         "enum" => {
             let members = exact_object(node, &["type", "name", "member"])?;
             values.push(WitnessValue::Enum {
-                declaration: declaration_member(&members, "name")?,
+                declaration: declaration_member(&members, "name", w)?,
                 member: string_member(&members, "member")?.to_owned(),
             });
         }
@@ -1351,22 +1461,28 @@ fn visit<'d>(
                 .collect();
             let members = exact_object(node, &names)?;
             let magnitude = if rational {
-                let (numerator, denominator) = rational_members(&members)?;
+                let (numerator, denominator) = rational_members(&members, w)?;
                 QuantityMagnitude::Rational {
                     numerator,
                     denominator,
                 }
             } else {
                 QuantityMagnitude::Decimal {
-                    coefficient: integer_member(&members, "coefficient")?,
-                    scale: integer_member(&members, "scale")?,
+                    coefficient: integer_member(&members, "coefficient", w)?,
+                    scale: integer_member(&members, "scale", w)?,
                 }
             };
             values.push(if has_unit {
                 WitnessValue::Quantity {
                     magnitude,
-                    unit: crate::id_text::unit_from_text(string_member(&members, "unit")?)
-                        .ok_or(EntryFault::Spelling)?,
+                    unit: match crate::id_text::unit_from_text(string_member(&members, "unit")?, w)?
+                        .ok_or(EntryFault::Spelling)?
+                    {
+                        crate::id_text::UnitSpelling::Declared(node) => {
+                            filament_exact::UnitId::Declared(node)
+                        }
+                        crate::id_text::UnitSpelling::Compound(unit) => unit,
+                    },
                 }
             } else {
                 match magnitude {
@@ -1396,12 +1512,15 @@ fn visit<'d>(
         "reference" => {
             let members = exact_object(node, &["type", "universe", "object_type", "identity"])?;
             values.push(WitnessValue::Reference {
-                universe: crate::id_text::universe_from_text(string_member(&members, "universe")?)
-                    .ok_or(EntryFault::Spelling)?,
-                object_type: crate::id_text::effective_from_text(string_member(
-                    &members,
-                    "object_type",
-                )?)
+                universe: crate::id_text::universe_from_text(
+                    string_member(&members, "universe")?,
+                    w,
+                )?
+                .ok_or(EntryFault::Spelling)?,
+                object_type: crate::id_text::effective_from_text(
+                    string_member(&members, "object_type")?,
+                    w,
+                )?
                 .ok_or(EntryFault::Spelling)?,
                 identity: identity_bytes(string_member(&members, "identity")?)?,
             });
@@ -1417,7 +1536,7 @@ fn visit<'d>(
         }
         "record" => {
             let members = exact_object(node, &["type", "name", "fields"])?;
-            let declaration = declaration_member(&members, "name")?;
+            let declaration = declaration_member(&members, "name", w)?;
             let mut fields = Vec::new();
             let mut present = Vec::new();
             for (index, entry) in array_of(member(&members, "fields")?)?
@@ -1449,7 +1568,7 @@ fn visit<'d>(
         }
         "tuple" => {
             let members = exact_object(node, &["type", "name", "components"])?;
-            let declaration = declaration_member(&members, "name")?;
+            let declaration = declaration_member(&members, "name", w)?;
             let components = array_of(member(&members, "components")?)?;
             pending.push(Step::Tuple {
                 declaration,
@@ -1459,7 +1578,7 @@ fn visit<'d>(
         }
         "union" => {
             let members = exact_object(node, &["type", "name", "member", "components"])?;
-            let declaration = declaration_member(&members, "name")?;
+            let declaration = declaration_member(&members, "name", w)?;
             let member_name = string_member(&members, "member")?.to_owned();
             let components = array_of(member(&members, "components")?)?;
             pending.push(Step::Union {
@@ -1485,8 +1604,8 @@ fn visit<'d>(
             });
             pending.extend(elements.into_iter().rev().map(Step::Visit));
         }
-        "null" => return Err(EntryFault::Null),
-        _ => return Err(EntryFault::Shape),
+        "null" => return Err(EntryFault::Null.into()),
+        _ => return Err(EntryFault::Shape.into()),
     }
     Ok(())
 }

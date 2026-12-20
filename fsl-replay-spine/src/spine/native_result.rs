@@ -15,8 +15,6 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 
 
-use crate::limits::AccountingLimits;
-use crate::result::terminal_data::ModelCheckLimit;
 use crate::proof_result::SettlementBasis;
 use crate::shared_wire::LocatedReason;
 use fsl_semantics::model::observation::FrameWitness;
@@ -86,6 +84,9 @@ pub enum NativeRunResultError {
     Canonical(filament_canonical::Error),
     /// A semantic-incomplete result has not reached its owner-funded field boundary.
     IncompleteProjection(fsl_foundation::semantic_incomplete::IncompleteProjectionState),
+    /// The caller's bound, cancel or storage stopped the write; the stop is
+    /// carried, never a defect of the report.
+    Stopped(filament_exact::Stop),
 }
 
 impl core::fmt::Display for NativeRunResultError {
@@ -120,6 +121,7 @@ impl core::fmt::Display for NativeRunResultError {
                 f,
                 "semantic-incomplete projection has not been admitted by its owner: {state:?}",
             ),
+            Self::Stopped(_) => f.write_str("the clause-run result write stopped"),
         }
     }
 }
@@ -224,6 +226,10 @@ pub enum NativeRunReadError {
     /// (FSpec FR-352).
     #[error("invalid member analysis.key: {0}")]
     AnalysisKey(#[source] crate::proof_result::protocol_key::KeyReadError),
+    /// The read stopped under its fixed wire limits; the stop is carried,
+    /// never a defect of the document.
+    #[error("the native run result read stopped under its fixed wire limits")]
+    Stopped(filament_exact::Stop),
 }
 
 impl NativeRunReadError {
@@ -402,12 +408,20 @@ impl ClauseRunRecord {
     pub fn witness(
         &self,
         package: &fsl_package_base::CheckedPackage,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Option<crate::result::SeparatingWitnessRecord>, crate::result::CauseCodecError>
     {
         match (&self.0.witness, &self.1) {
             (Some(witness), Some(bytes)) => {
                 let element = filament_canonical::read(bytes, u64::MAX)?;
-                witness.read_state(package, element.root()).map(Some)
+                witness
+                    .read_state(
+                        package,
+                        element.root(),
+                        fsl_foundation::identity_text::WireLimits::new(bounds, storage),
+                    )
+                    .map(Some)
             }
             _ => Ok(None),
         }
@@ -595,20 +609,6 @@ impl ClauseRunRecord {
         let usage = &self.0.usage.admission;
         (usage.document_bytes, usage.objects, usage.values)
     }
-
-    /// The number of evaluation meter charges admitted.
-    pub fn evaluation_admissions(&self) -> u64 {
-        self.0.usage.evaluation_admissions
-    }
-
-    /// Evaluation counter names and consumed amounts, in catalog order.
-    pub fn evaluation_consumed(&self) -> impl Iterator<Item = (&str, u64)> {
-        self.0
-            .usage
-            .evaluation_consumed
-            .iter()
-            .map(|counter| (counter.kind.as_str(), counter.consumed))
-    }
 }
 
 /// The typed S6a outcome retained by a clause-run document.
@@ -706,6 +706,13 @@ struct CommandErrorRead {
     basis: SettlementBasis,
 }
 
+/// The stored-document reader has no caller route: its identity and value
+/// reads run under the fixed serde wire limits.
+fn reader_wire_limits() -> fsl_foundation::identity_text::WireLimits<'static> {
+    let (bounds, storage) = crate::shared_wire::serde_context();
+    fsl_foundation::identity_text::WireLimits::new(bounds, storage)
+}
+
 fn read_typed<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, NativeRunReadError> {
     let mut decoder = serde_json::Deserializer::from_slice(bytes);
     serde_path_to_error::deserialize(&mut decoder).map_err(|error| {
@@ -743,8 +750,12 @@ fn validate_run_identity(
     if document.package_id.is_none() {
         return Err(invalid("claim", "a claim requires its package_id"));
     }
+    // The stored-document reader has no caller route: the claim key is
+    // built under the fixed serde wire limits, and a stop is carried.
+    let (bounds, storage) = crate::shared_wire::serde_context();
     claim
-        .claim_key()
+        .claim_key(bounds, storage)
+        .map_err(NativeRunReadError::Stopped)?
         .map(Some)
         .ok_or_else(|| invalid("claim", "the occurrence role is `claim`"))
 }
@@ -857,22 +868,9 @@ fn catalog_category(code: &str) -> Option<&'static str> {
     )
 }
 
-/// The setting that raises the limit an `incomplete` outcome names (FSpec
-/// FR-352 "Members"), or `None` for a limit no setting raises.
-fn raising_setting(limit: &str) -> Option<&'static str> {
-    let expansion = ModelCheckLimit::MaxCandidates;
-    if limit == expansion.as_str() {
-        return Some(expansion.setting());
-    }
-    filament_exact::LimitKind::ALL
-        .into_iter()
-        .chain([filament_exact::LimitKind::LiveOccurrences])
-        .find(|counter| AccountingLimits::limit_field(*counter) == limit)
-        .map(AccountingLimits::setting_name)
-}
-
-/// An `incomplete` outcome carries `value` and `setting` exactly when its
-/// limit is one a setting raises.
+/// An `incomplete` outcome names its limit as the last segment of the setting
+/// that raises it, carries `value` only with that setting, and names no
+/// setting for a stop that has none (a deadline or a cancellation).
 #[implements("FR-267-AC-43", "FSpec-FR-352-AC-30")]
 fn validate_limit_outcome(outcome: Option<&Outcome>) -> Result<(), NativeRunReadError> {
     let Some(Outcome::Incomplete {
@@ -884,19 +882,20 @@ fn validate_limit_outcome(outcome: Option<&Outcome>) -> Result<(), NativeRunRead
         return Ok(());
     };
     let invalid = |member, reason| Err(NativeRunReadError::invalid(member, reason));
-    let expected = raising_setting(limit);
-    if setting.as_deref() != expected {
-        return invalid(
-            "disposition.outcome.setting",
-            "setting is the one that raises the limit, absent when none does",
-        );
+    if let Some(setting) = setting.as_deref() {
+        if setting.rsplit('.').next() != Some(limit.as_str()) {
+            return invalid(
+                "disposition.outcome.setting",
+                "setting is the one that raises the limit, absent when none does",
+            );
+        }
     }
     let canonical = value.as_ref().is_some_and(|value| {
         value
             .parse::<u64>()
             .is_ok_and(|bound| bound.to_string() == *value)
     });
-    if value.is_some() != expected.is_some() || (value.is_some() && !canonical) {
+    if (value.is_some() && setting.is_none()) || (value.is_some() && !canonical) {
         return invalid(
             "disposition.outcome.value",
             "value is the bound as a decimal string, present with setting",
@@ -1327,9 +1326,7 @@ mod refusal_locus_tests {
             "format": "native-run-result/2",
             "basis": "unavailable",
             "usage": {
-                "admission": {"document_bytes": 0, "objects": 0, "values": 0},
-                "evaluation_admissions": 0,
-                "evaluation_consumed": []
+                "admission": {"document_bytes": 0, "objects": 0, "values": 0}
             },
             "axes": {
                 "activation": "unavailable",
@@ -2369,7 +2366,8 @@ pub fn read_native_run_result_bounded(
             .element
             .into_inner()
             .map(|node| {
-                crate::result::validate_state_element(node).map_err(NativeRunReadError::Witness)?;
+                crate::result::validate_state_element(node, &reader_wire_limits())
+                    .map_err(NativeRunReadError::Witness)?;
                 budget.canonical(&node).map_err(|_| {
                     budget.copy_failure(
                         "witness.deciding_element",
@@ -2386,7 +2384,10 @@ pub fn read_native_run_result_bounded(
                 )
             };
             let bytes = serde_json::to_vec(ledger).map_err(|error| invalid(error.to_string()))?;
-            super::read_ledger(&bytes).map_err(|error| invalid(error.to_string()))?;
+            let (bounds, storage) = crate::shared_wire::serde_context();
+            super::read_ledger(&bytes, bounds, storage)
+                .map_err(NativeRunReadError::Stopped)?
+                .map_err(|error| invalid(error.to_string()))?;
         }
         if let Some(value) = splice.temporal.into_inner() {
             let record = temporal::decode_native(value, &mut budget)?;
@@ -2426,7 +2427,7 @@ pub fn read_native_run_result_bounded(
             ));
         }
         if let Some(witness) = &document.witness {
-            witness.validate_state()?;
+            witness.validate_state(&reader_wire_limits())?;
         }
         validate_disposition(&document.disposition)?;
         validate_limit_outcome(document.disposition.outcome.as_ref())?;
@@ -2568,6 +2569,7 @@ pub fn temporal_disposition_json(
     >,
     counterexample: Option<serde_json::Value>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    w: fsl_foundation::identity_text::WireLimits<'_>,
 ) -> Result<serde_json::Value, NativeRunResultError> {
     use super::{TemporalUndefinedCause, TemporalVerdict};
     let (category, basis, truth, outcome, temporal) = match result {
@@ -2604,7 +2606,7 @@ pub fn temporal_disposition_json(
                 }
                 _ => {
                     let (wire, outcome) =
-                        temporal::verdict_wire(&verdict, None, Some(output_owner))?;
+                        temporal::verdict_wire(&verdict, None, Some(output_owner), w)?;
                     (
                         category,
                         basis,
@@ -2808,8 +2810,6 @@ pub fn item_run_result_value(
                 objects: usage.objects,
                 values: usage.values,
             },
-            evaluation_admissions: 0,
-            evaluation_consumed: Vec::new(),
         },
         basis,
         package_id: package_id.cloned(),

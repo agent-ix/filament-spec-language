@@ -12,13 +12,14 @@ use std::collections::BTreeMap;
 use filament_canonical::Encode;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::protocol::ProtocolRefusal;
 use fsl_eval::simulation::protocol::ProtocolSystem;
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
-    ExpansionStop, ExplorationLimits, Limit, Outcome, Permutation, Stats, SymmetryGroup,
-    TransitionSystem,
+    ExpansionStop, ExplorationLimits, InitialStream, Limit, Outcome, Permutation, Stats,
+    SymmetryGroup, TransitionSystem,
 };
 use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_replay_base::model_check::fingerprint::{fingerprint, FingerprintOptions};
@@ -144,40 +145,82 @@ pub fn admit_candidate_from_lookup<T>(
     CandidateAdmission::New(materialize())
 }
 
+/// Why a state's reconstruction data could not be captured: an identity
+/// with no canonical encoding, or the route's stop, carried as it is.
+#[derive(Debug, thiserror::Error)]
+pub enum ReconstructionError {
+    /// The state's identity has no canonical encoding.
+    #[error(transparent)]
+    Encoding(#[from] filament_canonical::Error),
+    /// Capturing the state stopped under the route's bounds.
+    #[error("capturing a retained state stopped: {0:?}")]
+    Stopped(ExpansionStop),
+}
+
+/// The reductions a retained exploration runs under: the symmetry group it
+/// quotients by (ADR-021 EI-2, EI-3) and the partial-order choice it expands
+/// each state through, if any (ADR-021 POR-6).
+pub struct Reduction<'r, S: TransitionSystem> {
+    /// The symmetry group; the trivial group keeps every state.
+    pub group: &'r SymmetryGroup,
+    /// The ample-set choice; `None` expands every successor.
+    pub ample: Option<&'r dyn Ample<S>>,
+}
+
 /// A transition system that can retain compact data and restore a state
-/// without re-expanding it.
+/// without re-expanding it. Both run under the route's context.
 pub trait RetainedTransitionSystem: TransitionSystem {
     /// Per-state reconstruction data retained after the live payload drops.
     type Reconstruction: Clone + std::fmt::Debug;
 
     /// Capture reconstruction data while the state is live.
+    ///
+    /// # Errors
+    ///
+    /// [`ReconstructionError`].
     fn reconstruction(
         &self,
         state: &Self::State,
-    ) -> Result<Self::Reconstruction, filament_canonical::Error>;
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self::Reconstruction, ReconstructionError>;
 
     /// Capture reconstruction under the operation's canonical identity allowance.
+    ///
+    /// # Errors
+    ///
+    /// [`ReconstructionError`].
     fn reconstruction_with_identity(
         &self,
         state: &Self::State,
         _identity: IdentityLimits,
-    ) -> Result<Self::Reconstruction, filament_canonical::Error> {
-        self.reconstruction(state)
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self::Reconstruction, ReconstructionError> {
+        self.reconstruction(state, ctx)
     }
 
     /// Restore under the operation's canonical identity allowance.
+    ///
+    /// # Errors
+    ///
+    /// [`StateRebuildError`]; a stop is [`StateRebuildError::Expansion`].
     fn restore_with_identity(
         &self,
         reconstruction: &Self::Reconstruction,
         _identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self::State, StateRebuildError> {
-        self.restore(reconstruction)
+        self.restore(reconstruction, ctx)
     }
 
     /// Rebuild a state from its captured data without calling `successors`.
+    ///
+    /// # Errors
+    ///
+    /// [`StateRebuildError`]; a stop is [`StateRebuildError::Expansion`].
     fn restore(
         &self,
         reconstruction: &Self::Reconstruction,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self::State, StateRebuildError>;
 }
 
@@ -188,8 +231,9 @@ impl RetainedTransitionSystem for ModelSystem<'_> {
     fn reconstruction(
         &self,
         state: &ModelSimState,
-    ) -> Result<Self::Reconstruction, filament_canonical::Error> {
-        self.reconstruction_with_identity(state, IdentityLimits::default())
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self::Reconstruction, ReconstructionError> {
+        self.reconstruction_with_identity(state, IdentityLimits::default(), ctx)
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
@@ -197,19 +241,24 @@ impl RetainedTransitionSystem for ModelSystem<'_> {
         &self,
         state: &ModelSimState,
         identity: IdentityLimits,
-    ) -> Result<Self::Reconstruction, filament_canonical::Error> {
-        if let Some(payload) = self.packed_state(state) {
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self::Reconstruction, ReconstructionError> {
+        if let Some(payload) = self
+            .packed_state(state, ctx)
+            .map_err(ReconstructionError::Stopped)?
+        {
             return Ok(ModelReconstruction::Packed(payload));
         }
-        encode(&self.key(state), identity).map(ModelReconstruction::CanonicalKey)
+        Ok(encode(&self.key(state), identity).map(ModelReconstruction::CanonicalKey)?)
     }
 
     #[implements("FR-101-AC-21")]
     fn restore(
         &self,
         reconstruction: &Self::Reconstruction,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self::State, StateRebuildError> {
-        self.restore_with_identity(reconstruction, IdentityLimits::default())
+        self.restore_with_identity(reconstruction, IdentityLimits::default(), ctx)
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
@@ -217,16 +266,17 @@ impl RetainedTransitionSystem for ModelSystem<'_> {
         &self,
         reconstruction: &Self::Reconstruction,
         identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self::State, StateRebuildError> {
         match reconstruction {
             ModelReconstruction::Packed(payload) => self
-                .restore_packed_state(payload)
+                .restore_packed_state(payload, ctx)
                 .ok_or_else(|| {
                     StateRebuildError::Restore("packed model restore is unavailable".into())
                 })?
-                .map_err(|stop| StateRebuildError::Restore(format!("{:?}", stop.cause))),
+                .map_err(StateRebuildError::Expansion),
             ModelReconstruction::CanonicalKey(key) => self
-                .restore_state_key_for_reconstruction(key, identity)
+                .restore_state_key_for_reconstruction(key, identity, ctx)
                 .map_err(model_restore_error),
         }
     }
@@ -250,24 +300,29 @@ where
     fn reconstruction(
         &self,
         state: &Self::State,
-    ) -> Result<Self::Reconstruction, filament_canonical::Error> {
-        ProtocolSystem::reconstruction(self, state)
+        _ctx: &EvalContext<'_>,
+    ) -> Result<Self::Reconstruction, ReconstructionError> {
+        Ok(ProtocolSystem::reconstruction(self, state)?)
     }
 
     fn restore(
         &self,
         reconstruction: &Self::Reconstruction,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self::State, StateRebuildError> {
-        self.restore_reconstruction(reconstruction)
-            .map_err(|error| StateRebuildError::Restore(error.to_string()))
+        self.restore_reconstruction(reconstruction, ctx)
+            .map_err(model_restore_error)
     }
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn reconstruction_with_identity(
         &self,
         state: &Self::State,
         identity: IdentityLimits,
-    ) -> Result<Self::Reconstruction, filament_canonical::Error> {
-        ProtocolSystem::reconstruction_with_identity(self, state, identity)
+        _ctx: &EvalContext<'_>,
+    ) -> Result<Self::Reconstruction, ReconstructionError> {
+        Ok(ProtocolSystem::reconstruction_with_identity(
+            self, state, identity,
+        )?)
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
@@ -275,8 +330,9 @@ where
         &self,
         reconstruction: &Self::Reconstruction,
         identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self::State, StateRebuildError> {
-        self.restore_reconstruction_with_identity(reconstruction, identity)
+        self.restore_reconstruction_with_identity(reconstruction, identity, ctx)
             .map_err(model_restore_error)
     }
 }
@@ -397,6 +453,7 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
         &self,
         system: &System,
         id: ProductStateId,
+        ctx: &EvalContext<'_>,
     ) -> Result<S, StateRebuildError>
     where
         System:
@@ -409,7 +466,7 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
         if let Some(state) = &node.state {
             return Ok(state.clone());
         }
-        system.restore(&node.reconstruction)
+        system.restore(&node.reconstruction, ctx)
     }
 
     /// An empty graph for a producer that drives its own discovery order and
@@ -599,6 +656,9 @@ pub fn model_restore_error(
         ModelRestoreError::Key(ModelKeyError::Encoding(error)) => {
             StateRebuildError::KeyEncoding(error)
         }
+        ModelRestoreError::Key(ModelKeyError::Stopped(stop)) => {
+            StateRebuildError::Expansion(ExpansionStop::from_stop(stop))
+        }
         other => StateRebuildError::Restore(other.to_string()),
     }
 }
@@ -779,18 +839,22 @@ pub fn retain<S: RetainedTransitionSystem>(
     identity: IdentityLimits,
     max_depth: Option<usize>,
     poll: impl FnMut() -> bool,
+    ctx: &mut EvalContext<'_>,
 ) -> RetainResult<S>
 where
     S::State: Clone,
 {
     retain_reduced(
         system,
-        &SymmetryGroup::default(),
-        None,
+        Reduction {
+            group: &SymmetryGroup::default(),
+            ample: None,
+        },
         limits,
         identity,
         max_depth,
         poll,
+        ctx,
     )
 }
 
@@ -801,18 +865,22 @@ pub fn retain_with_fingerprint<S: RetainedTransitionSystem>(
     config: RetainConfig,
     poll: impl FnMut() -> bool,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    ctx: &mut EvalContext<'_>,
 ) -> RetainResult<S>
 where
     S::State: Clone,
 {
     retain_reduced_admitting_with_accounting(
         system,
-        &SymmetryGroup::default(),
-        None,
+        Reduction {
+            group: &SymmetryGroup::default(),
+            ample: None,
+        },
         config,
         poll,
         |_: &S::State, _: usize| Ok(()),
         accounting,
+        ctx,
     )
 }
 
@@ -825,16 +893,18 @@ fn canonical<S: TransitionSystem>(
     group: &SymmetryGroup,
     state: S::State,
     identity: IdentityLimits,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<(S::State, Permutation), ModelKeyExpansionError> {
     if group.is_trivial() {
         return Ok((state, Permutation::identity()));
     }
-    match system.canonical_with_identity(&state, group, identity) {
+    match system.canonical_with_identity(&state, group, identity, ctx) {
         Some(result) => result,
         None => Err(ModelKeyExpansionError::Expansion(ExpansionStop {
             allocation_requested: None,
             cause: NOT_OFFERED,
             limit: None,
+            kernel: None,
         })),
     }
 }
@@ -853,20 +923,19 @@ fn canonical<S: TransitionSystem>(
 /// As [`retain`].
 pub fn retain_reduced<S: RetainedTransitionSystem>(
     system: &S,
-    group: &SymmetryGroup,
-    ample: Option<&dyn Ample<S>>,
+    reduction: Reduction<'_, S>,
     limits: ExplorationLimits,
     identity: IdentityLimits,
     max_depth: Option<usize>,
     poll: impl FnMut() -> bool,
+    ctx: &mut EvalContext<'_>,
 ) -> RetainResult<S>
 where
     S::State: Clone,
 {
     retain_reduced_admitting(
         system,
-        group,
-        ample,
+        reduction,
         RetainConfig {
             limits,
             identity,
@@ -876,6 +945,7 @@ where
         },
         poll,
         |_: &S::State, _: usize| Ok(()),
+        ctx,
     )
 }
 
@@ -887,28 +957,28 @@ where
 /// As [`retain`].
 pub(super) fn retain_reduced_admitting<S: RetainedTransitionSystem>(
     system: &S,
-    group: &SymmetryGroup,
-    ample: Option<&dyn Ample<S>>,
+    reduction: Reduction<'_, S>,
     config: RetainConfig,
     poll: impl FnMut() -> bool,
     admit: impl FnMut(&S::State, usize) -> Result<(), CatalogCode>,
+    ctx: &mut EvalContext<'_>,
 ) -> RetainResult<S>
 where
     S::State: Clone,
 {
-    retain_reduced_admitting_with_accounting(system, group, ample, config, poll, admit, None)
+    retain_reduced_admitting_with_accounting(system, reduction, config, poll, admit, None, ctx)
 }
 
 /// Retain an admitted graph while preserving actual fingerprint and spill events.
 #[implements("FR-621-AC-37")]
 pub fn retain_reduced_admitting_with_accounting<S: RetainedTransitionSystem>(
     system: &S,
-    group: &SymmetryGroup,
-    ample: Option<&dyn Ample<S>>,
+    reduction: Reduction<'_, S>,
     config: RetainConfig,
     poll: impl FnMut() -> bool,
     admit: impl FnMut(&S::State, usize) -> Result<(), CatalogCode>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    ctx: &mut EvalContext<'_>,
 ) -> RetainResult<S>
 where
     S::State: Clone,
@@ -920,7 +990,9 @@ where
         |state: &S::State| encode(&system.key(state), identity),
         admit,
     );
-    retain_reduced_with_key_with_accounting(system, group, ample, config, 1, hooks, accounting)
+    retain_reduced_with_key_with_accounting(
+        system, reduction, config, 1, hooks, accounting, ctx,
+    )
 }
 
 /// `retain_reduced` with an internal canonical-key provider. The bytes it
@@ -935,11 +1007,11 @@ where
 #[cfg(test)]
 pub(super) fn retain_reduced_with_key<S, Prefetch, Poll, Key, Admit>(
     system: &S,
-    group: &SymmetryGroup,
-    ample: Option<&dyn Ample<S>>,
+    reduction: Reduction<'_, S>,
     config: RetainConfig,
     workers: usize,
     hooks: RetainHooks<S, Prefetch, Poll, Key, Admit>,
+    ctx: &mut EvalContext<'_>,
 ) -> RetainResult<S>
 where
     S: RetainedTransitionSystem,
@@ -949,7 +1021,9 @@ where
     Key: for<'a> Fn(&'a S::State) -> Result<Vec<u8>, filament_canonical::Error>,
     Admit: FnMut(&S::State, usize) -> Result<(), CatalogCode>,
 {
-    retain_reduced_with_key_with_accounting(system, group, ample, config, workers, hooks, None)
+    retain_reduced_with_key_with_accounting(
+        system, reduction, config, workers, hooks, None, ctx,
+    )
 }
 
 /// Retain a product while preserving its actual fingerprint input events across errors.
@@ -957,12 +1031,12 @@ where
 #[implements("FR-126-AC-34")]
 pub fn retain_reduced_with_key_with_accounting<S, Prefetch, Poll, Key, Admit>(
     system: &S,
-    group: &SymmetryGroup,
-    ample: Option<&dyn Ample<S>>,
+    reduction: Reduction<'_, S>,
     config: RetainConfig,
     workers: usize,
     hooks: RetainHooks<S, Prefetch, Poll, Key, Admit>,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    ctx: &mut EvalContext<'_>,
 ) -> RetainResult<S>
 where
     S: RetainedTransitionSystem,
@@ -972,6 +1046,7 @@ where
     Key: for<'a> Fn(&'a S::State) -> Result<Vec<u8>, filament_canonical::Error>,
     Admit: FnMut(&S::State, usize) -> Result<(), CatalogCode>,
 {
+    let Reduction { group, ample } = reduction;
     let RetainHooks {
         mut prefetch,
         mut poll,
@@ -1014,6 +1089,7 @@ where
         &mut graph,
         limits.max_states,
         &mut admit,
+        ctx,
     );
     let mut fingerprint_key_inputs = graph.fingerprint_key_inputs;
     let (mut known, mut scratch) = match seeds.finish(seeded)? {
@@ -1067,7 +1143,7 @@ where
                 .state
                 .take()
                 .expect("frontier state payload is released at expansion");
-            let expansion = match system.successors(&source_state) {
+            let expansion = match system.successors(&source_state, ctx) {
                 Ok(expansion) => expansion,
                 Err(stop) => {
                     break Outcome::Stopped {
@@ -1087,6 +1163,7 @@ where
                 &mut fingerprint_key_inputs,
                 &mut graph.fingerprint_key_inputs,
                 &mut accounting,
+                ctx,
             )? {
                 Ok(successors) => successors,
                 Err(cause) => {
@@ -1145,7 +1222,17 @@ where
                     // so depth is bounded by the number of allocated state records.
                     let parent = graph.edges.len();
                     let reconstruction =
-                        system.reconstruction_with_identity(&state, identity_limits)?;
+                        match system.reconstruction_with_identity(&state, identity_limits, ctx) {
+                            Ok(reconstruction) => reconstruction,
+                            Err(ReconstructionError::Stopped(stop)) => {
+                                break 'run Outcome::Stopped {
+                                    stats: graph.stats(transitions),
+                                    frontier: graph.frontier(source, &mut queue)?,
+                                    cause: stop.cause,
+                                };
+                            }
+                            Err(ReconstructionError::Encoding(error)) => return Err(error.into()),
+                        };
                     let (stored_key, stored_identity) = if fingerprint_options.is_some() {
                         (None, Some(state_identity))
                     } else {
@@ -1227,6 +1314,7 @@ fn canonicalize_successors<S, Key>(
     fingerprint_key_inputs: &mut u64,
     graph_fingerprint_key_inputs: &mut u64,
     accounting: &mut Option<&mut Result<ItemAccounting, AccountingError>>,
+    ctx: &mut EvalContext<'_>,
 ) -> CanonicalSuccessorResult<S>
 where
     S: RetainedTransitionSystem,
@@ -1236,7 +1324,7 @@ where
 {
     let mut successors = Vec::with_capacity(raw.len());
     for (transition, state) in raw {
-        let (state, permutation) = match canonical(system, group, state, identity_limits) {
+        let (state, permutation) = match canonical(system, group, state, identity_limits, ctx) {
             Ok(canonical) => canonical,
             Err(ModelKeyExpansionError::Key(error)) => return Err(RetainError::Key(error)),
             Err(ModelKeyExpansionError::Expansion(stop)) => return Ok(Err(stop.cause)),

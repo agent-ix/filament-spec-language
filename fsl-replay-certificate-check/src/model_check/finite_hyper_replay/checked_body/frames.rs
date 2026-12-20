@@ -3,15 +3,18 @@
 
 use ix_trace_rs::implements;
 
+use filament_eval::Exec;
 use filament_eval::LiveContext;
-use filament_exact::{Charge, ChargePoint, Integer, Meter, Outcome, Value};
+use filament_exact::{evaluate_integer_arithmetic, Integer, IntegerArithmetic, Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
+
+use super::stop::poll_kernel;
 
 /// Storage for one expression or function activation on the checker's task stack.
 pub(super) struct Frame {
     locals: Vec<Option<Value>>,
     provenance: Vec<bool>,
-    live_charge: Option<u64>,
+    live_slot: Option<u64>,
 }
 
 fn fault(invariant: &'static str) -> InternalFault {
@@ -20,48 +23,63 @@ fn fault(invariant: &'static str) -> InternalFault {
 
 impl Frame {
     /// The root activation already admitted by the caller's expression session.
-    /// It contributes no `function.call` charge.
+    /// It opens no call of its own.
     pub(super) fn expression(slots: usize, arguments: Vec<Value>) -> Self {
         let mut locals: Vec<_> = arguments.into_iter().map(Some).collect();
-        locals.resize(slots.max(locals.len()), None);
+        locals.resize_with(slots.max(locals.len()), || None);
         Self {
             provenance: vec![false; locals.len()],
             locals,
-            live_charge: None,
+            live_slot: None,
         }
     }
 
-    /// Open a nested activation, charging the original meter exactly once before
+    /// Open a nested activation, polling the route's context once before
     /// admitting its live occurrences in the original session context.
     #[implements("FR-898-AC-6", "FR-403-AC-12")]
     pub(super) fn call(
         slots: usize,
         arguments: Vec<Value>,
-        meter: &mut Meter,
+        exec: &Exec<'_>,
         live: &mut LiveContext,
     ) -> Outcome<Self> {
-        if let Err(incomplete) = meter.charge(Charge::new(ChargePoint::FunctionCall)) {
-            return Outcome::Incomplete(incomplete);
+        if let Err(stop) = poll_kernel(exec) {
+            return Outcome::Stopped(stop);
         }
-        Self::guard(slots, arguments, live)
+        Self::guard(slots, arguments, exec, live)
     }
 
     /// A selected dispatch precondition opens a frame without making the
-    /// selected body call. Its successful continuation charges that call.
+    /// selected body call.
     pub(super) fn guard(
         slots: usize,
         arguments: Vec<Value>,
+        exec: &Exec<'_>,
         live: &mut LiveContext,
     ) -> Outcome<Self> {
-        let occurrences = arguments
-            .iter()
-            .fold(Integer::one(), |sum, value| sum.add(&value.occ()));
-        let charge = match live.open(&occurrences) {
-            Ok(charge) => charge,
-            Err(incomplete) => return Outcome::Incomplete(incomplete),
+        let (bounds, storage) = (exec.bounds(), exec.builder());
+        let mut occurrences = Integer::one();
+        for value in &arguments {
+            let held = match value.occ(bounds, storage) {
+                Ok(held) => held,
+                Err(stop) => return Outcome::Stopped(stop),
+            };
+            occurrences = match evaluate_integer_arithmetic(
+                IntegerArithmetic::Add(&occurrences, &held),
+                None,
+                bounds,
+                storage,
+            ) {
+                Outcome::Completed(total) => total,
+                Outcome::Stopped(stop) => return Outcome::Stopped(stop),
+            };
+        }
+        let opened = match live.open(&occurrences) {
+            Ok(opened) => opened,
+            Err(stop) => return Outcome::Stopped(stop),
         };
         let mut frame = Self::expression(slots, arguments);
-        frame.live_charge = Some(charge);
+        frame.live_slot = Some(opened);
         Outcome::Completed(frame)
     }
 
@@ -116,8 +134,8 @@ impl Frame {
 
     /// Close this activation in the same live context that admitted it.
     pub(super) fn close(self, live: &mut LiveContext) {
-        if let Some(charge) = self.live_charge {
-            live.close(charge);
+        if let Some(opened) = self.live_slot {
+            live.close(opened);
         }
     }
 }

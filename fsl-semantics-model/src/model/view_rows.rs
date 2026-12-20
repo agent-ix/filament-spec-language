@@ -7,8 +7,9 @@
 //! included. A row holds a handle to its original key, never a copy of it:
 //! its identity is the pair `{owner effective type, original}`, the owner
 //! being the type its segment belongs to, and its position is that identity's
-//! rank. The store builds every row's effective identity once, when it is
-//! built; reading one shares it.
+//! rank. The store keeps the effective identity of each type, built once
+//! when it is built, and no identity per member: a member's identity is read
+//! as the borrowed pair, and built only when a reader asks for an owned one.
 //!
 //! The order is the view's own: segment 0 holds every type in ascending key
 //! order, and segment `1 + t` holds the members of type `t` in ascending key
@@ -19,10 +20,11 @@ use std::sync::Arc;
 
 use crate::model::index::DeclIdx;
 use crate::model::key::{
-    effective_id_of, EffectiveId, Fact, RULE_INHERIT, RULE_QUALIFY, RULE_REDEFINE, RULE_SUBSET,
+    effective_id_of, EffectiveId, RULE_INHERIT, RULE_QUALIFY, RULE_REDEFINE, RULE_SUBSET,
 };
+use crate::model::view_declarations::{FactRef, IdRef, Inputs};
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Bounds, Stop, StorageBudget};
+use filament_exact::{Bounds, PhysicalStop, Stop, StorageBudget, StorageLease};
 
 /// One stored derivation fact. Its ordinal is its position among its row's
 /// facts, and its inputs are read back from its handles.
@@ -152,17 +154,19 @@ pub(crate) struct RowStore {
     keys: Arc<[DeclarationKey]>,
     /// The types, then each type's members.
     segments: Vec<Segment>,
-    /// The effective identity of each row, segment by segment, built once
-    /// when the store is built; reading one shares its storage.
-    identities: Vec<Box<[EffectiveId]>>,
+    /// The effective identity of each type, in the types segment's order.
+    /// A member's identity is its type's and its original, read in place.
+    types: Box<[EffectiveId]>,
+    /// The caller's storage for `types`' slots; each identity holds its own.
+    _types_storage: StorageLease,
     /// Each segment's first position in the view, then the length.
     starts: Vec<usize>,
 }
 
 impl RowStore {
     /// The store of the types segment `types` and `members`, the member
-    /// segment of each type in the types segment's order. Every row's
-    /// effective identity is built here, retained against `storage`.
+    /// segment of each type in the types segment's order. The effective
+    /// identity of every type is built here, retained against `storage`.
     ///
     /// # Errors
     ///
@@ -175,28 +179,26 @@ impl RowStore {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Self, Stop> {
+        let count = types.rows.len();
+        let slot_bytes = count.saturating_mul(std::mem::size_of::<EffectiveId>());
+        let types_storage = storage.reserve(filament_exact::length_amount(slot_bytes))?;
+        let mut identities = Vec::new();
+        identities.try_reserve_exact(count).map_err(|_| {
+            Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: slot_bytes,
+            })
+        })?;
+        for row in types.rows.iter() {
+            identities.push(effective_id_of(
+                None,
+                row.original.key_in(&keys),
+                bounds,
+                storage,
+            )?);
+        }
         let mut segments = Vec::with_capacity(members.len() + 1);
         segments.push(types);
         segments.extend(members);
-        let identify = |segment: &Segment, owner: Option<&EffectiveId>| {
-            let mut held = Vec::with_capacity(segment.rows.len());
-            for row in segment.rows.iter() {
-                held.push(effective_id_of(
-                    owner,
-                    row.original.key_in(&keys),
-                    bounds,
-                    storage,
-                )?);
-            }
-            Ok::<_, Stop>(held.into_boxed_slice())
-        };
-        let mut identities = Vec::with_capacity(segments.len());
-        identities.push(identify(&segments[0], None)?);
-        // Segment `1 + t` holds the members of type `t`.
-        for (segment, members) in segments.iter().enumerate().skip(1) {
-            let held = identify(members, Some(&identities[0][segment - 1]))?;
-            identities.push(held);
-        }
         let mut starts = Vec::with_capacity(segments.len() + 1);
         let mut total = 0;
         starts.push(total);
@@ -207,7 +209,8 @@ impl RowStore {
         Ok(Self {
             keys,
             segments,
-            identities,
+            types: identities.into_boxed_slice(),
+            _types_storage: types_storage,
             starts,
         })
     }
@@ -251,21 +254,12 @@ impl RowStore {
         self.segments[segment].visible(position)
     }
 
-    /// Whether the type at `type_index` is the effective type `owner`, read
-    /// without building an identity. A view's types are all roots.
-    pub(crate) fn type_is(&self, type_index: usize, owner: &EffectiveId) -> bool {
-        let [only] = owner.owner_chain() else {
-            return false;
-        };
-        let original = self.original(0, type_index);
-        only.package() == original.package && only.node() == original.node
-    }
-
     /// The segment holding the members of the effective type `owner`, if the
     /// view has that type.
     pub(crate) fn member_segment(&self, owner: &EffectiveId) -> Option<usize> {
-        (0..self.type_count())
-            .find(|&index| self.type_is(index, owner))
+        self.types
+            .iter()
+            .position(|held| held == owner)
             .map(|index| index + 1)
     }
 
@@ -275,72 +269,69 @@ impl RowStore {
     }
 
     /// The owning type's identity of a row of `segment`; `None` for a type.
-    pub(crate) fn owner(&self, segment: usize) -> Option<EffectiveId> {
-        segment
-            .checked_sub(1)
-            .map(|owner| self.identities[0][owner].clone())
+    pub(crate) fn owner(&self, segment: usize) -> Option<&EffectiveId> {
+        segment.checked_sub(1).map(|owner| &self.types[owner])
     }
 
-    /// The effective identity of the row at `position` of `segment`.
-    pub(crate) fn effective_id(&self, segment: usize, position: usize) -> EffectiveId {
-        self.identities[segment][position].clone()
+    /// The effective identity of the row at `position` of `segment`, read
+    /// in place: a type's is held, a member's is its type's and its original.
+    pub(crate) fn id_ref(&self, segment: usize, position: usize) -> IdRef<'_> {
+        match self.owner(segment) {
+            None => IdRef::Held(&self.types[position]),
+            Some(owner) => IdRef::Row {
+                owner: Some(owner),
+                original: self.original(segment, position),
+            },
+        }
     }
 
-    pub(crate) fn derivation(&self, segment: usize, position: usize) -> Vec<Fact> {
+    /// The derivation facts of the row at `position` of `segment`, read in
+    /// place.
+    pub(crate) fn facts(
+        &self,
+        segment: usize,
+        position: usize,
+    ) -> impl Iterator<Item = FactRef<'_>> + '_ {
         let original = self.original(segment, position);
         self.segments[segment]
             .facts_of(position)
             .iter()
             .enumerate()
-            .map(|(ordinal, fact)| self.fact(segment, original, ordinal, *fact))
-            .collect()
+            .map(move |(ordinal, fact)| self.fact(segment, original, ordinal, *fact))
     }
 
-    fn fact(
-        &self,
+    fn fact<'s>(
+        &'s self,
         segment: usize,
-        original: &DeclarationKey,
+        original: &'s DeclarationKey,
         ordinal: usize,
         fact: StoredFact,
-    ) -> Fact {
+    ) -> FactRef<'s> {
         let (rule, inputs, parent) = match fact {
-            StoredFact::Qualify => (RULE_QUALIFY, vec![original.clone()], None),
+            StoredFact::Qualify => (&RULE_QUALIFY, Inputs::One(original), None),
             StoredFact::Inherit { parent, position } => {
                 // A type links the parent type's row; a member links the
                 // parent type's member row, and names the parent type first.
                 let linked = if segment == 0 { 0 } else { 1 + parent };
                 let inputs = if segment == 0 {
-                    vec![self.original(linked, position).clone()]
+                    Inputs::One(self.original(linked, position))
                 } else {
-                    vec![
-                        self.original(0, parent).clone(),
-                        self.original(linked, position).clone(),
-                    ]
+                    Inputs::Two(self.original(0, parent), self.original(linked, position))
                 };
-                (
-                    RULE_INHERIT,
-                    inputs,
-                    Some(self.effective_id(linked, position)),
-                )
+                (&RULE_INHERIT, inputs, Some(self.id_ref(linked, position)))
             }
             StoredFact::Redefine { redefining, target } => (
-                RULE_REDEFINE,
-                vec![
-                    redefining.key_in(&self.keys).clone(),
-                    target.key_in(&self.keys).clone(),
-                ],
+                &RULE_REDEFINE,
+                Inputs::Two(redefining.key_in(&self.keys), target.key_in(&self.keys)),
                 None,
             ),
             StoredFact::Subset { subsetting, target } => (
-                RULE_SUBSET,
-                vec![
-                    subsetting.key_in(&self.keys).clone(),
-                    target.key_in(&self.keys).clone(),
-                ],
+                &RULE_SUBSET,
+                Inputs::Two(subsetting.key_in(&self.keys), target.key_in(&self.keys)),
                 None,
             ),
         };
-        Fact {
+        FactRef {
             ordinal,
             rule,
             inputs,

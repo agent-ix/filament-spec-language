@@ -4,10 +4,11 @@
 #[cfg(test)]
 mod causal_assignment;
 
+use crate::probability_certificate::ProbabilityCheck;
 use std::collections::BTreeSet;
 
 use filament_checked::model::task::ClockOp;
-use filament_exact::{Cancel, Integer, Meter, Rational};
+use filament_exact::{Cancel, Integer, Rational};
 use fsl_eval::simulation::model::{ClockValuation, GuardedStep, PlaceConstraint, TimedSystem};
 use ix_trace_rs::implements;
 
@@ -31,14 +32,14 @@ fn zone_error(_: ZoneError) -> Error {
 }
 
 /// No budget is restarted at a cell, draw, post, region or graph boundary.
-pub(super) struct Budget<'a> {
+pub(super) struct Budget<'a, 'c> {
     pub(super) limits: ProbabilityDocumentLimits,
     pub(super) cancel: &'a Cancel,
-    pub(super) meter: &'a mut Meter,
+    pub(super) meter: &'a ProbabilityCheck<'c>,
     pub(super) storage: &'a mut u64,
 }
 
-impl Budget<'_> {
+impl Budget<'_, '_> {
     pub(super) fn work(&mut self, amount: usize) -> Result<(), Error> {
         crate::probability_certificate::document::timed::charge_work(
             self.meter,
@@ -69,8 +70,7 @@ impl Budget<'_> {
         timed
             .initial_with_budget(
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &mut admission,
-                self.cancel,
+                &admission.meter().ctx(),
             )
             .map_err(|error| admission.expansion_refusal(error))
     }
@@ -92,33 +92,32 @@ impl Budget<'_> {
             .clone_state_with_budget(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &mut admission,
-                self.cancel,
+                &admission.meter().ctx(),
             )
             .map_err(|error| admission.refusal(error))
     }
 
     #[implements("FR-204-AC-45")]
-    pub(super) fn rational_copy(
-        &mut self,
-        timed: &TimedSystem<'_, '_>,
-        value: &Rational,
-    ) -> Result<Rational, Error> {
-        let mut admission = crate::ProbabilityKeyAdmission::new(
-            self.meter,
-            self.storage,
-            self.limits.storage_bytes,
-            self.cancel,
-        );
-        timed
-            .system()
-            .clone_rational_with_budget(
-                value,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &mut admission,
-                self.cancel,
-            )
-            .map_err(|error| admission.refusal(error))
+    pub(super) fn rational_copy(&mut self, value: &Rational) -> Result<Rational, Error> {
+        self.meter.copy(value)
+    }
+
+    /// `-value`, under the check's bounds.
+    pub(super) fn negate(&self, value: &Integer) -> Result<Integer, Error> {
+        self.meter
+            .integer_arithmetic(filament_exact::IntegerArithmetic::Negate(value))
+    }
+
+    /// `left + right`, under the check's bounds.
+    pub(super) fn plus(&self, left: &Integer, right: &Integer) -> Result<Integer, Error> {
+        self.meter
+            .integer_arithmetic(filament_exact::IntegerArithmetic::Add(left, right))
+    }
+
+    /// `left - right`, under the check's bounds.
+    pub(super) fn minus(&self, left: &Integer, right: &Integer) -> Result<Integer, Error> {
+        self.meter
+            .integer_arithmetic(filament_exact::IntegerArithmetic::Subtract(left, right))
     }
 
     #[implements("FR-204-AC-45")]
@@ -138,8 +137,7 @@ impl Budget<'_> {
             .clone_guarded_step_with_budget(
                 step,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &mut admission,
-                self.cancel,
+                &admission.meter().ctx(),
             )
             .map_err(|error| admission.refusal(error))
     }
@@ -153,7 +151,7 @@ impl Budget<'_> {
             self.cancel,
         );
         region
-            .clone_with_budget(&mut admission, self.cancel)
+            .clone_with_budget(&admission.meter().ctx())
             .map_err(|error| admission.refusal(error))
     }
 
@@ -165,7 +163,7 @@ impl Budget<'_> {
             self.limits.storage_bytes,
             self.cancel,
         );
-        zone.clone_with_budget(&mut admission, self.cancel)
+        zone.clone_with_budget(admission.meter())
             .map_err(|error| admission.refusal(error))
     }
 
@@ -178,16 +176,29 @@ impl Budget<'_> {
         value: &Integer,
         strict: bool,
     ) -> Result<(), Error> {
+        use fsl_eval::simulation::model::ModelKeyError;
+        const SHAPE: &str = "zone shape";
         self.work(1)?;
         self.integer(value)?;
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        let meter = admission.meter();
         zone.constrain_with(
             left,
             right,
-            value,
-            strict,
-            |zone| self.zone_copy(zone),
-            zone_error,
+            (value, strict),
+            |zone| zone.clone_with_budget(meter),
+            |_| ModelKeyError::Unsupported(SHAPE),
+            meter,
         )
+        .map_err(|error| match error {
+            ModelKeyError::Unsupported(SHAPE) => unavailable(),
+            other => admission.refusal(other),
+        })
     }
 
     #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
@@ -198,8 +209,7 @@ impl Budget<'_> {
             self.limits.storage_bytes,
             self.cancel,
         );
-        Zone::universe_with_budget(dim, &mut admission, self.cancel)
-            .map_err(|error| admission.refusal(error))
+        Zone::universe_with_budget(dim, admission.meter()).map_err(|error| admission.refusal(error))
     }
 
     #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
@@ -214,7 +224,7 @@ impl Budget<'_> {
             self.limits.storage_bytes,
             self.cancel,
         );
-        Zone::universe_with_signed_origins_with_budget(dim, source_end, &mut admission, self.cancel)
+        Zone::universe_with_signed_origins_with_budget(dim, source_end, admission.meter())
             .map_err(|error| admission.refusal(error))
     }
 
@@ -226,7 +236,7 @@ impl Budget<'_> {
             self.limits.storage_bytes,
             self.cancel,
         );
-        zone.reindex_with_budget(clocks, &mut admission, self.cancel)
+        zone.reindex_with_budget(clocks, admission.meter())
             .map_err(|error| admission.refusal(error))?
             .map_err(zone_error)
     }
@@ -239,7 +249,7 @@ impl Budget<'_> {
             self.limits.storage_bytes,
             self.cancel,
         );
-        zone.nonempty_closed_hull(&mut admission, self.cancel)
+        zone.nonempty_closed_hull(admission.meter())
             .map_err(|error| admission.refusal(error))
     }
 
@@ -256,7 +266,7 @@ impl Budget<'_> {
             self.limits.storage_bytes,
             self.cancel,
         );
-        zone.bound_with_budget(left, right, &mut admission, self.cancel)
+        zone.bound_with_budget(left, right, admission.meter())
             .map_err(|error| admission.refusal(error))?
             .map_err(zone_error)
     }
@@ -272,8 +282,8 @@ impl Budget<'_> {
         let result = {
             let scope = crate::probability_certificate::ModelKeyScope::new(
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &mut admission,
-                self.cancel,
+                admission.meter().bounds(),
+                admission.meter().storage(),
             );
             scope.vector(capacity)
         };
@@ -319,8 +329,8 @@ impl Budget<'_> {
         let result = {
             let scope = crate::probability_certificate::ModelKeyScope::new(
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &mut admission,
-                self.cancel,
+                admission.meter().bounds(),
+                admission.meter().storage(),
             );
             (|| {
                 scope.work(source.len())?;
@@ -358,11 +368,12 @@ impl Budget<'_> {
             .invariants_with_budget(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &mut admission,
-                self.cancel,
+                &mut admission.meter().ctx_mut(),
             )
             .map_err(|error| admission.refusal(error))?
-            .map_err(super::reset_long_run::timed_stop)
+            .map_err(|stop| {
+                crate::probability_certificate::document::timed::timed_stop_error(self.meter, stop)
+            })
     }
 
     #[implements("FR-204-AC-45")]
@@ -381,11 +392,12 @@ impl Budget<'_> {
             .is_urgent_with_budget(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &mut admission,
-                self.cancel,
+                &mut admission.meter().ctx_mut(),
             )
             .map_err(|error| admission.refusal(error))?
-            .map_err(super::reset_long_run::timed_stop)
+            .map_err(|stop| {
+                crate::probability_certificate::document::timed::timed_stop_error(self.meter, stop)
+            })
     }
 
     #[implements("FR-204-AC-45")]
@@ -404,11 +416,12 @@ impl Budget<'_> {
             .is_quiescent_with_budget(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &mut admission,
-                self.cancel,
+                &mut admission.meter().ctx_mut(),
             )
             .map_err(|error| admission.refusal(error))?
-            .map_err(super::reset_long_run::timed_stop)
+            .map_err(|stop| {
+                crate::probability_certificate::document::timed::timed_stop_error(self.meter, stop)
+            })
     }
 
     #[implements("FR-204-AC-45")]
@@ -429,8 +442,7 @@ impl Budget<'_> {
                 place,
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &mut admission,
-                self.cancel,
+                &admission.meter().ctx(),
             )
             .map_err(|error| admission.refusal(error))
     }
@@ -473,22 +485,22 @@ impl Budget<'_> {
         let scaled = crate::probability_certificate::document::arithmetic(
             filament_exact::RationalArithmetic::Multiply(
                 physical,
-                &Rational::from_integer(Integer::from(scale)),
+                &self.meter.from_integer(&Integer::from(scale))?,
             ),
             self.meter,
             self.cancel,
         )?;
         crate::probability_certificate::document::check_scalar(&scaled, self.limits)?;
-        if scaled.denominator() != &Integer::from(1_u64) {
+        if !scaled.is_integer() {
             return Err(unavailable());
         }
-        Ok(scaled.numerator().clone())
+        self.meter.copy_integer(scaled.numerator())
     }
 }
 
 /// A current age before the race, or after zero-time tied operations.
 /// Fixed values are integral on the independently established full LCD.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub(super) enum Age {
     /// The current object does not hold this authenticated clock place.
     Inactive,
@@ -502,7 +514,7 @@ pub(super) enum Age {
 
 impl Age {
     #[implements("FR-204-AC-45")]
-    fn fork(&self, budget: &mut Budget<'_>) -> Result<Self, Error> {
+    fn fork(&self, budget: &mut Budget<'_, '_>) -> Result<Self, Error> {
         budget.work(1)?;
         Ok(match self {
             Self::Inactive => Self::Inactive,
@@ -513,47 +525,14 @@ impl Age {
     }
 
     #[implements("FR-204-AC-45")]
-    fn copy_integer(value: &Integer, budget: &mut Budget<'_>) -> Result<Integer, Error> {
-        use fsl_eval::simulation::model::ModelKeyError;
+    fn copy_integer(value: &Integer, budget: &mut Budget<'_, '_>) -> Result<Integer, Error> {
         budget.integer(value)?;
-        let mut admission = crate::ProbabilityKeyAdmission::new(
-            budget.meter,
-            budget.storage,
-            budget.limits.storage_bytes,
-            budget.cancel,
-        );
-        let result = {
-            let scope = crate::probability_certificate::ModelKeyScope::new(
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &mut admission,
-                budget.cancel,
-            );
-            (|| {
-                scope.integer(value)?;
-                let footprint = value.copy_footprint();
-                scope.work(
-                    footprint
-                        .limbs
-                        .checked_add(1)
-                        .ok_or(ModelKeyError::SizeOverflow)?,
-                )?;
-                scope.reserve(footprint.bytes)?;
-                value.try_clone().map_err(|error| match error {
-                    filament_exact::IntegerCopyError::Allocation { requested } => {
-                        ModelKeyError::Encoding(
-                            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
-                        )
-                    }
-                })
-            })()
-        };
-        result.map_err(|error| admission.refusal(error))
+        budget.meter.copy_integer(value)
     }
 }
 
 /// One nonnegative-clock DBM. Old origins and all proposal timestamps use
 /// the same finite shift. It is never exposed as producer-supplied evidence.
-#[derive(Clone)]
 pub(super) struct LawCell {
     relation: Zone,
     shift: u64,
@@ -588,7 +567,7 @@ impl LawCell {
         caps: &[u64],
         slot_count: usize,
         racers: usize,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<(Self, Vec<Age>), Error> {
         Self::new_with_origins(region, live_slots, caps, slot_count, racers, false, budget)
     }
@@ -607,7 +586,7 @@ impl LawCell {
         caps: &[u64],
         slot_count: usize,
         racers: usize,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<(Self, Vec<Age>), Error> {
         Self::new_with_origins(region, live_slots, caps, slot_count, racers, true, budget)
     }
@@ -625,7 +604,7 @@ impl LawCell {
         slot_count: usize,
         racers: usize,
         preserve_saturated: bool,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<(Self, Vec<Age>), Error> {
         budget.work(caps.len())?;
         budget.retain(caps.len().saturating_mul(128))?;
@@ -668,7 +647,8 @@ impl LawCell {
             original_tie: Vec::new(),
             source_ages: Vec::new(),
         };
-        let mut ages = vec![Age::Inactive; slot_count];
+        let mut ages = budget.vector(slot_count)?;
+        ages.resize_with(slot_count, || Age::Inactive);
         let mut next = 1;
         for ((slot, place), cap) in live_slots.iter().zip(&places).zip(caps) {
             budget.work(1)?;
@@ -694,7 +674,13 @@ impl LawCell {
                     let upper = shift.checked_sub(integer).ok_or_else(unavailable)?;
                     let lower = upper.checked_sub(1).ok_or_else(unavailable)?;
                     cell.bound(origin, 0, &Integer::from(upper), true, budget)?;
-                    cell.bound(0, origin, &Integer::from(lower).neg(), true, budget)?;
+                    cell.bound(
+                        0,
+                        origin,
+                        &budget.negate(&Integer::from(lower))?,
+                        true,
+                        budget,
+                    )?;
                     Age::Origin(origin)
                 }
             };
@@ -741,7 +727,7 @@ impl LawCell {
                 )?;
             }
         }
-        let shift_value = Integer::from(shift).neg();
+        let shift_value = budget.negate(&Integer::from(shift))?;
         cell.bound(0, winner, &shift_value, false, budget)?;
         for proposal in cell.proposals.clone() {
             cell.bound(0, proposal, &shift_value, false, budget)?;
@@ -757,7 +743,7 @@ impl LawCell {
         right: usize,
         value: &Integer,
         strict: bool,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<(), Error> {
         budget.constrain(&mut self.relation, left, right, value, strict)
     }
@@ -766,30 +752,43 @@ impl LawCell {
         &mut self,
         clock: usize,
         value: &Integer,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<(), Error> {
         self.bound(clock, 0, value, false, budget)?;
-        self.bound(0, clock, &value.neg(), false, budget)
+        self.bound(0, clock, &budget.negate(value)?, false, budget)
     }
 
     fn fraction_order(
         &mut self,
         left: &FractionOrigin,
         right: &FractionOrigin,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<(), Error> {
-        let value = Integer::from(left.integer)
-            .sub(&Integer::from(right.integer))
-            .add(&left.offset)
-            .sub(&right.offset);
+        let value = budget.minus(
+            &budget.plus(
+                &budget.minus(&Integer::from(left.integer), &Integer::from(right.integer))?,
+                &left.offset,
+            )?,
+            &right.offset,
+        )?;
         match left.class.cmp(&right.class) {
             std::cmp::Ordering::Less => self.bound(right.origin, left.origin, &value, true, budget),
-            std::cmp::Ordering::Greater => {
-                self.bound(left.origin, right.origin, &value.neg(), true, budget)
-            }
+            std::cmp::Ordering::Greater => self.bound(
+                left.origin,
+                right.origin,
+                &budget.negate(&value)?,
+                true,
+                budget,
+            ),
             std::cmp::Ordering::Equal => {
                 self.bound(right.origin, left.origin, &value, false, budget)?;
-                self.bound(left.origin, right.origin, &value.neg(), false, budget)
+                self.bound(
+                    left.origin,
+                    right.origin,
+                    &budget.negate(&value)?,
+                    false,
+                    budget,
+                )
             }
         }
     }
@@ -805,7 +804,7 @@ impl LawCell {
         live_caps: &[u64],
         ages: &[Age],
         commit_bound: u64,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<bool, Error> {
         self.region_at(
             None,
@@ -833,7 +832,7 @@ impl LawCell {
         live_caps: &[u64],
         ages: &[Age],
         timer_bound: u64,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<bool, Error> {
         let timestamp = match racer {
             Some(racer) => *self.proposals.get(racer).ok_or_else(unavailable)?,
@@ -863,7 +862,7 @@ impl LawCell {
                 (
                     ages.get(*live_slots.get(coordinate).ok_or_else(unavailable)?)
                         .ok_or_else(unavailable)?
-                        .clone(),
+                        .fork(budget)?,
                     Integer::from(0_u64),
                 )
             };
@@ -873,7 +872,7 @@ impl LawCell {
                         timestamp,
                         &age,
                         ClockOp::Equal,
-                        &Integer::from(value).add(&offset),
+                        &budget.plus(&Integer::from(value), &offset)?,
                         budget,
                     )? {
                         return Ok(false);
@@ -881,13 +880,13 @@ impl LawCell {
                     (value, 0)
                 }
                 ClockPlace::Open { integer, class } => {
-                    let lower = Integer::from(integer).add(&offset);
+                    let lower = budget.plus(&Integer::from(integer), &offset)?;
                     if !self.age_constraint(timestamp, &age, ClockOp::Greater, &lower, budget)?
                         || !self.age_constraint(
                             timestamp,
                             &age,
                             ClockOp::Less,
-                            &lower.add(&Integer::from(1_u64)),
+                            &budget.plus(&lower, &Integer::from(1_u64))?,
                             budget,
                         )?
                     {
@@ -900,7 +899,10 @@ impl LawCell {
                         timestamp,
                         &age,
                         ClockOp::Greater,
-                        &Integer::from(cap.checked_sub(1).ok_or_else(unavailable)?).add(&offset),
+                        &budget.plus(
+                            &Integer::from(cap.checked_sub(1).ok_or_else(unavailable)?),
+                            &offset,
+                        )?,
                         budget,
                     )? {
                         return Ok(false);
@@ -942,7 +944,7 @@ impl LawCell {
         left: usize,
         right: usize,
         ordering: std::cmp::Ordering,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<bool, Error> {
         let left = *self.proposals.get(left).ok_or_else(unavailable)?;
         let right = *self.proposals.get(right).ok_or_else(unavailable)?;
@@ -962,7 +964,7 @@ impl LawCell {
         &self,
         other: &Self,
         racer: usize,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<bool, Error> {
         if self.shift != other.shift
             || self.proposals != other.proposals
@@ -1000,10 +1002,9 @@ impl LawCell {
             return Ok(true);
         }
         let zero = Integer::from(0_u64);
-        Ok(
-            budget.bound(&combined.relation, proposal, second)? == Some((zero.clone(), false))
-                && budget.bound(&combined.relation, second, proposal)? == Some((zero, false)),
-        )
+        Ok(budget.bound(&combined.relation, proposal, second)?
+            == Some((budget.meter.copy_integer(&zero)?, false))
+            && budget.bound(&combined.relation, second, proposal)? == Some((zero, false)))
     }
 
     /// The entire public vector is fixed before a free assignment cell is selected.
@@ -1012,9 +1013,9 @@ impl LawCell {
         &mut self,
         racer: usize,
         ticks: u64,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<(), Error> {
-        let timestamp = Integer::from(self.shift).add(&Integer::from(ticks));
+        let timestamp = budget.plus(&Integer::from(self.shift), &Integer::from(ticks))?;
         let proposal = *self.proposals.get(racer).ok_or_else(unavailable)?;
         self.equal_constant(proposal, &timestamp, budget)
     }
@@ -1022,7 +1023,11 @@ impl LawCell {
     /// Keep every original identity, including nonwinning proposals. Equal
     /// rounded endpoints never cause this label to be recomputed.
     #[implements("FR-921-AC-33", "FSpec-FR-725-AC-18")]
-    pub(super) fn minimum(&mut self, tied: &[usize], budget: &mut Budget<'_>) -> Result<(), Error> {
+    pub(super) fn minimum(
+        &mut self,
+        tied: &[usize],
+        budget: &mut Budget<'_, '_>,
+    ) -> Result<(), Error> {
         if !self.original_tie.is_empty()
             || tied.is_empty()
             || tied.windows(2).any(|pair| pair[0] >= pair[1])
@@ -1049,16 +1054,18 @@ impl LawCell {
         right: usize,
         op: ClockOp,
         value: &Integer,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<(), Error> {
         match op {
             ClockOp::Less => self.bound(left, right, value, true, budget),
             ClockOp::LessOrEqual => self.bound(left, right, value, false, budget),
-            ClockOp::Greater => self.bound(right, left, &value.neg(), true, budget),
-            ClockOp::GreaterOrEqual => self.bound(right, left, &value.neg(), false, budget),
+            ClockOp::Greater => self.bound(right, left, &budget.negate(value)?, true, budget),
+            ClockOp::GreaterOrEqual => {
+                self.bound(right, left, &budget.negate(value)?, false, budget)
+            }
             ClockOp::Equal => {
                 self.bound(left, right, value, false, budget)?;
-                self.bound(right, left, &value.neg(), false, budget)
+                self.bound(right, left, &budget.negate(value)?, false, budget)
             }
         }
     }
@@ -1069,7 +1076,7 @@ impl LawCell {
         age: &Age,
         op: ClockOp,
         value: &Integer,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<bool, Error> {
         match age {
             Age::Origin(origin) => {
@@ -1092,7 +1099,7 @@ impl LawCell {
         ages: &[Age],
         constraints: &[PlaceConstraint],
         scale: u64,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<bool, Error> {
         let timestamp = self.timestamp(racer)?;
         for constraint in constraints {
@@ -1119,7 +1126,7 @@ impl LawCell {
         atom: &PlaceConstraint,
         op: ClockOp,
         scale: u64,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<bool, Error> {
         budget.work(1)?;
         let age = ages.get(atom.place()).ok_or_else(unavailable)?;
@@ -1135,7 +1142,7 @@ impl LawCell {
         &mut self,
         place: ClockPlace,
         bound: u64,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<bool, Error> {
         let origin = Integer::from(self.shift);
         match place {
@@ -1180,7 +1187,7 @@ impl LawCell {
         ages: &[Age],
         atom: &PlaceConstraint,
         scale: u64,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<Vec<(bool, Self)>, Error> {
         let mut original = self;
         Self::split_atom_with(
@@ -1203,7 +1210,7 @@ impl LawCell {
         ages: &[Age],
         atom: &PlaceConstraint,
         scale: u64,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<Vec<(bool, Self)>, Error> {
         let mut original = Some(self);
         Self::split_atom_with(
@@ -1230,8 +1237,8 @@ impl LawCell {
         ages: &[Age],
         atom: &PlaceConstraint,
         scale: u64,
-        budget: &mut Budget<'_>,
-        mut branch: impl FnMut(&mut C, bool, &mut Budget<'_>) -> Result<Self, Error>,
+        budget: &mut Budget<'_, '_>,
+        mut branch: impl FnMut(&mut C, bool, &mut Budget<'_, '_>) -> Result<Self, Error>,
     ) -> Result<Vec<(bool, Self)>, Error> {
         let negative: &[ClockOp] = match atom.op() {
             ClockOp::Less => &[ClockOp::GreaterOrEqual],
@@ -1268,7 +1275,7 @@ impl LawCell {
         &self,
         left: &Age,
         right: &Age,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<Vec<(bool, Self)>, Error> {
         let mut result = budget.vector(3)?;
         for (truth, op) in [
@@ -1299,7 +1306,7 @@ impl LawCell {
         &mut self,
         left: &Age,
         right: &Age,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<bool, Error> {
         budget.work(1)?;
         self.age_comparison(left, right, ClockOp::Equal, budget)
@@ -1317,7 +1324,7 @@ impl LawCell {
         left: &Age,
         right: &Age,
         op: ClockOp,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<bool, Error> {
         match (left, right) {
             (Age::Origin(left), Age::Origin(right)) => {
@@ -1348,7 +1355,7 @@ impl LawCell {
     #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
     pub(super) fn close_lawful(
         &self,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<Option<ClosedCell>, Error> {
         budget.work(1)?;
         if self.relation.is_empty() || self.original_tie.is_empty() {
@@ -1388,7 +1395,7 @@ impl LawCell {
         live_slots: &[usize],
         live_caps: &[u64],
         slot_count: usize,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<bool, Error> {
         if self.relation.is_empty() {
             return Ok(false);
@@ -1423,7 +1430,7 @@ impl LawCell {
         &self,
         ready: &ClockValuation,
         scale: u64,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<bool, Error> {
         self.contains_ready_projection(ready, None, scale, budget)
     }
@@ -1441,7 +1448,7 @@ impl LawCell {
         ready: &ClockValuation,
         elapsed: &Rational,
         scale: u64,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<bool, Error> {
         self.contains_ready_projection(ready, Some(elapsed), scale, budget)
     }
@@ -1452,7 +1459,7 @@ impl LawCell {
         ready: &ClockValuation,
         elapsed: Option<&Rational>,
         scale: u64,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<bool, Error> {
         let Some(fixed) = self.ready_projection(ready, elapsed, scale, budget)? else {
             return Ok(false);
@@ -1469,7 +1476,7 @@ impl LawCell {
         ready: &ClockValuation,
         elapsed: Option<&Rational>,
         scale: u64,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<Option<Vec<(usize, Rational)>>, Error> {
         budget.work(1)?;
         if self.relation.is_empty()
@@ -1491,9 +1498,9 @@ impl LawCell {
         let capacity = first_proposal
             .checked_add(usize::from(elapsed.is_some()))
             .ok_or(Error::KeySizeOverflow)?;
-        let zero = Rational::from_integer(Integer::from(0_u64));
-        let scale = Rational::from_integer(Integer::from(scale));
-        let shift = Rational::from_integer(Integer::from(self.shift));
+        let zero = budget.meter.integer(0)?;
+        let scale = budget.meter.from_integer(&Integer::from(scale))?;
+        let shift = budget.meter.from_integer(&Integer::from(self.shift))?;
         crate::probability_certificate::document::check_scalar(&scale, budget.limits)?;
         crate::probability_certificate::document::check_scalar(&shift, budget.limits)?;
         let mut fixed = budget.vector(capacity)?;
@@ -1525,7 +1532,9 @@ impl LawCell {
                     fixed_origins += 1;
                 }
                 Age::Above(lower) => {
-                    let lower = Rational::from_integer(Age::copy_integer(lower, budget)?);
+                    let lower = budget
+                        .meter
+                        .from_integer(&Age::copy_integer(lower, budget)?)?;
                     let difference = Self::membership_arithmetic(
                         filament_exact::RationalArithmetic::Subtract(&scaled, &lower),
                         budget,
@@ -1562,7 +1571,7 @@ impl LawCell {
     pub(super) fn contains_ready_with_projection(
         &self,
         fixed: &[(usize, Rational)],
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<bool, Error> {
         budget.work(1)?;
         if self.relation.is_empty() {
@@ -1575,7 +1584,7 @@ impl LawCell {
     fn contains_projection_bounds(
         &self,
         fixed: &[(usize, Rational)],
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<bool, Error> {
         for (left, left_value) in fixed {
             for (right, right_value) in fixed {
@@ -1587,7 +1596,7 @@ impl LawCell {
                     filament_exact::RationalArithmetic::Subtract(left_value, right_value),
                     budget,
                 )?;
-                let bound = Rational::from_integer(bound);
+                let bound = budget.meter.from_integer(&bound)?;
                 let slack = Self::membership_arithmetic(
                     filament_exact::RationalArithmetic::Subtract(&difference, &bound),
                     budget,
@@ -1604,7 +1613,7 @@ impl LawCell {
 
     fn membership_arithmetic(
         operation: filament_exact::RationalArithmetic<'_>,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<Rational, Error> {
         let value = crate::probability_certificate::document::arithmetic(
             operation,
@@ -1622,14 +1631,14 @@ impl LawCell {
         &self,
         elapsed: &Rational,
         scale: u64,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<bool, Error> {
         budget.work(1)?;
         if self.relation.is_empty() || self.original_tie.is_empty() || scale == 0 {
             return Ok(false);
         }
         let shift = Integer::from(self.shift);
-        let negative_shift = shift.neg();
+        let negative_shift = budget.negate(&shift)?;
         let first_proposal = self.proposals.first().copied().unwrap_or(self.winner);
         for origin in 1..first_proposal {
             let upper = budget.bound(&self.relation, origin, 0)?;
@@ -1654,15 +1663,20 @@ impl LawCell {
         }
         let mut zero = budget.vector(self.source_ages.len())?;
         budget.work(self.source_ages.len())?;
-        zero.resize(
-            self.source_ages.len(),
-            Rational::from_integer(Integer::from(0_u64)),
-        );
-        self.contains_ready_fire(&ClockValuation::new(zero), elapsed, scale, budget)
+        for _ in 0..self.source_ages.len() {
+            zero.push(budget.meter.integer(0)?);
+        }
+        self.contains_ready_fire(
+            &ClockValuation::new(zero, budget.meter.bounds(), budget.meter.storage())
+                .map_err(|stop| budget.meter.stop_error(stop))?,
+            elapsed,
+            scale,
+            budget,
+        )
     }
 
     #[implements("FR-204-AC-45")]
-    pub(super) fn fork_ages(ages: &[Age], budget: &mut Budget<'_>) -> Result<Vec<Age>, Error> {
+    pub(super) fn fork_ages(ages: &[Age], budget: &mut Budget<'_, '_>) -> Result<Vec<Age>, Error> {
         let mut copied = budget.vector(ages.len())?;
         for age in ages {
             copied.push(age.fork(budget)?);
@@ -1678,7 +1692,7 @@ impl LawCell {
         known: &[Rational],
         old_error: &Rational,
         eta: &Rational,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<Option<Vec<Rational>>, Error> {
         causal_assignment::assignment(self, endpoint, known, old_error, eta, budget)
     }
@@ -1714,7 +1728,7 @@ pub(super) fn post_ages(
     before: &[Age],
     step: &GuardedStep,
     scale: u64,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<Age>, Error> {
     if pre_live.len() != before.len() || timed.places().len() != before.len() {
         return Err(unavailable());
@@ -1754,7 +1768,7 @@ pub(super) fn post_ages(
 impl LawCell {
     // Methods for the existing independent LawCell owner.
     #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FR-204-AC-45")]
-    pub(super) fn fork(&self, budget: &mut Budget<'_>) -> Result<Self, Error> {
+    pub(super) fn fork(&self, budget: &mut Budget<'_, '_>) -> Result<Self, Error> {
         Ok(Self {
             relation: budget.zone_copy(&self.relation)?,
             shift: self.shift,
@@ -1780,7 +1794,7 @@ impl LawCell {
         ready: &super::Frame,
         destination: &super::Frame,
         deadline: bool,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<bool, Error> {
         let live_slots = &ready.live_slots;
         let before = &ready.corner;
@@ -1798,10 +1812,17 @@ impl LawCell {
         };
         for (index, (slot, coordinate)) in live_slots.iter().zip(before).enumerate() {
             if let Age::Origin(origin) = ages.get(*slot).ok_or_else(unavailable)? {
-                let value = Integer::from(self.shift).sub(&Integer::from(*coordinate));
+                let value =
+                    budget.minus(&Integer::from(self.shift), &Integer::from(*coordinate))?;
                 budget.integer(&value)?;
                 budget.constrain(&mut closed.relation, *origin, 0, &value, false)?;
-                budget.constrain(&mut closed.relation, 0, *origin, &value.neg(), false)?;
+                budget.constrain(
+                    &mut closed.relation,
+                    0,
+                    *origin,
+                    &budget.negate(&value)?,
+                    false,
+                )?;
                 if target[index] != ClockPlace::Saturated {
                     let image = Integer::from(after[index]);
                     budget.constrain(&mut closed.relation, self.winner, *origin, &image, false)?;
@@ -1809,7 +1830,7 @@ impl LawCell {
                         &mut closed.relation,
                         *origin,
                         self.winner,
-                        &image.neg(),
+                        &budget.negate(&image)?,
                         false,
                     )?;
                 }
@@ -1820,11 +1841,19 @@ impl LawCell {
             }
         }
         if deadline || target.last() != Some(&ClockPlace::Saturated) {
-            let value = Integer::from(self.shift)
-                .add(&Integer::from(*after.last().ok_or_else(unavailable)?));
+            let value = budget.plus(
+                &Integer::from(self.shift),
+                &Integer::from(*after.last().ok_or_else(unavailable)?),
+            )?;
             budget.integer(&value)?;
             budget.constrain(&mut closed.relation, self.winner, 0, &value, false)?;
-            budget.constrain(&mut closed.relation, 0, self.winner, &value.neg(), false)?;
+            budget.constrain(
+                &mut closed.relation,
+                0,
+                self.winner,
+                &budget.negate(&value)?,
+                false,
+            )?;
         }
         Ok(!closed.relation.is_empty())
     }

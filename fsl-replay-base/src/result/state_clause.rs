@@ -11,13 +11,13 @@
 //! `clause_node` and `occurrence_key` (ADR-017 PF-4, G-2). The replay reads it in
 //! `crate::execute` (`replay_state_clause`).
 
-use crate::witness_payload::FamilyPayload;
 use crate::result::SeparatingWitnessRecord;
+use crate::witness_payload::FamilyPayload;
 use fsl_semantics::model::observation::ClauseSelectionInput;
 
 /// FR-122: the state-clause counterexample payload (FR-070-AC-5). Every
 /// member is typed; none is a `String`-keyed map.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct StateClauseCounterexample {
     /// The observation, by the clause's kind: `PreCall` for a
     /// precondition, `Invocation` for a postcondition, `Current` for an

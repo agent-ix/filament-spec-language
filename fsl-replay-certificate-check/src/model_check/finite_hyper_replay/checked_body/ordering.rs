@@ -32,8 +32,8 @@ impl Position {
     }
 }
 
-/// Whether an applied node charges the meter: an ordering part decides
-/// without charging (FR-397 "Ordering parts").
+/// Whether an applied node is evaluated standalone: an ordering part decides
+/// without its own evaluation (FR-397 "Ordering parts").
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Application {
     Standalone,

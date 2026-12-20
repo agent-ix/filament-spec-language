@@ -2,7 +2,6 @@
 //! Formula's native Clone/Debug contract against the prior recursive form.
 
 use super::{Formula, LogicOp, Window};
-use filament_exact::Rational;
 use ix_trace_rs::trace;
 use std::fmt;
 
@@ -99,9 +98,9 @@ fn recursive_copy(node: &Formula) -> Formula {
 
 fn window(level: usize) -> Window {
     Window {
-        lower: Rational::from_integer((-17_i64).into()),
+        lower: crate::hybrid_replay::check::q(-17),
         lower_open: level.is_multiple_of(2),
-        upper: (!level.is_multiple_of(3)).then(|| Rational::from_integer(31_i64.into())),
+        upper: (!level.is_multiple_of(3)).then(|| crate::hybrid_replay::check::q(31)),
         upper_open: !level.is_multiple_of(2),
     }
 }

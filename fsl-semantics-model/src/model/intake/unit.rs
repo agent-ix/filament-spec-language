@@ -829,7 +829,10 @@ fn selected_exact_rows(
                 .or_insert_with(Vec::new)
                 .push(entry);
         } else {
-            type_identities.insert(entry.original().clone(), entry.effective_id());
+            type_identities.insert(
+                entry.original().clone(),
+                entry.effective_id(bounds, storage)?,
+            );
         }
     }
 

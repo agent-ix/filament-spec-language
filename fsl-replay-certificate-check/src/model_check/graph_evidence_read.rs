@@ -5,34 +5,35 @@
 //! its initial states and whether it is timed. Nothing here is taken from the
 //! route that produced the document.
 
-use fsl_replay_base::outcome::locus::WireLocusExt as _;
 use filament_checked::model::state_graph::PredicateRole;
 use filament_exact::{EffectiveId, ValueType};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{
     ModelSystem, ModelTerminalDeclaration, PackageModelInput, TerminalWhen,
 };
-use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
+use fsl_replay_base::outcome::locus::WireLocusExt as _;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
 use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::counterexample::ModelStep;
+use crate::model_check::replay::stop_refusal;
 use crate::model_check::state_graph::{
     GraphEvidence, GraphUndefined, ModelLasso, ModelPath, TrapClosure, WitnessPath,
     WitnessSourceWire,
 };
 use crate::outcome::WireLocus;
+use crate::shared_wire::RationalObject;
+use crate::spine::{ModelBindingRead, ModelStepRead, ModelTransitionRead};
+use crate::written_operation::OperationIdentities;
 use fsl_replay_base::model_check::graph_evidence::{
     GraphArm, GraphEvidenceDocument, GraphInstanceDocument, GraphUndefinedDocument,
     GraphWitnessDocument, ModelPathDocument, PredicateLetter,
 };
-use crate::shared_wire::RationalObject;
-use crate::spine::{ModelBindingRead, ModelStepRead, ModelTransitionRead};
-use crate::written_operation::OperationIdentities;
 
 /// A refusal of the evidence document, naming the member at `pointer`.
 pub(super) fn invalid(pointer: impl Into<String>) -> ReplayRefusal {
@@ -71,8 +72,13 @@ pub(super) enum OccurrenceTable<'a> {
 }
 
 /// The subject a document is read against.
-pub(super) struct EvidenceSubject<'a, 'p> {
+pub(super) struct EvidenceSubject<'a, 'p, 'c> {
     pub(super) system: &'a ModelSystem<'p>,
+    /// The route's context: its bounds and storage bound every value the
+    /// reading builds, and a stop it meets is recorded against it.
+    pub(super) ctx: &'a EvalContext<'c>,
+    /// How many initial states the subject's system has.
+    pub(super) initial_count: usize,
     pub(super) form: EvidenceForm,
     /// The claim's occurrence: an `undefined` locus naming it names no
     /// expression.
@@ -87,7 +93,7 @@ pub(super) struct EvidenceSubject<'a, 'p> {
     pub(super) operations: OperationIdentities,
 }
 
-impl EvidenceSubject<'_, '_> {
+impl EvidenceSubject<'_, '_, '_> {
     /// `transition` with its operation restored to the declaration identity
     /// text of the subject's operation its URI names.
     #[implements("FR-120-AC-40")]
@@ -117,7 +123,7 @@ impl EvidenceSubject<'_, '_> {
 )]
 pub(super) fn read_graph_evidence(
     document: &[u8],
-    subject: &EvidenceSubject<'_, '_>,
+    subject: &EvidenceSubject<'_, '_, '_>,
 ) -> Result<GraphEvidence<WitnessSourceWire>, ReplayRefusal> {
     let document = decode(document)?;
     let over = instance(&document.instance, subject)?;
@@ -243,19 +249,24 @@ fn bound(
     key: &Value,
     object: &EffectiveId,
     pointer: &str,
-    subject: &EvidenceSubject<'_, '_>,
+    subject: &EvidenceSubject<'_, '_, '_>,
 ) -> Result<ModelInstance, ReplayRefusal> {
     let read: ModelBindingRead =
         serde_json::from_value(key.clone()).map_err(|_| invalid(pointer))?;
-    let reference = read.typed();
+    let ctx = subject.ctx;
+    let reference = read
+        .typed(ctx.bounds(), ctx.builder())
+        .map_err(|stop| stop_refusal(ctx, stop))?;
     let admitted = super::replay::claim_instances_for_replay(
         subject.system,
         &ValueType::Reference(object.clone()),
+        ctx,
     )?;
     for candidate in admitted.as_slice() {
         let written = subject
             .system
-            .written_reference(object.clone(), candidate)
+            .written_reference(object.clone(), candidate, ctx.bounds(), ctx.builder())
+            .map_err(|stop| stop_refusal(ctx, stop))?
             .map_err(ReplayRefusal::Fault)?;
         if written == reference {
             return Ok(candidate.clone());
@@ -269,7 +280,7 @@ fn bound(
 /// one with several the list in declaration order.
 fn instance(
     written: &GraphInstanceDocument,
-    subject: &EvidenceSubject<'_, '_>,
+    subject: &EvidenceSubject<'_, '_, '_>,
 ) -> Result<Vec<ModelInstance>, ReplayRefusal> {
     let refused = || invalid("/instance");
     match (subject.parameters.as_slice(), written) {
@@ -316,7 +327,7 @@ fn instance(
 fn step(
     written: &ModelStepRead,
     pointer: &str,
-    subject: &EvidenceSubject<'_, '_>,
+    subject: &EvidenceSubject<'_, '_, '_>,
 ) -> Result<ModelStep, ReplayRefusal> {
     if written.kind.is_none() {
         return Err(invalid(format!("{pointer}/type")));
@@ -327,12 +338,14 @@ fn step(
     if written.delay.is_some() != subject.timed {
         return Err(invalid(format!("{pointer}/delay")));
     }
-    let delay = written
-        .delay
-        .as_ref()
-        .map(RationalObject::read)
-        .transpose()
-        .map_err(|_| invalid(format!("{pointer}/delay")))?;
+    let delay = match written.delay.as_ref() {
+        None => None,
+        Some(delay) => Some(
+            RationalObject::read(delay, subject.ctx.bounds(), subject.ctx.builder())
+                .map_err(|stop| stop_refusal(subject.ctx, stop))?
+                .map_err(|_| invalid(format!("{pointer}/delay")))?,
+        ),
+    };
     Ok(ModelStep {
         transition: subject.restore(transition, &format!("{pointer}/transition"))?,
         post_state: written.post_state.clone().into_key(),
@@ -343,7 +356,7 @@ fn step(
 fn steps(
     written: &[ModelStepRead],
     pointer: &str,
-    subject: &EvidenceSubject<'_, '_>,
+    subject: &EvidenceSubject<'_, '_, '_>,
 ) -> Result<Vec<ModelStep>, ReplayRefusal> {
     written
         .iter()
@@ -356,18 +369,11 @@ fn steps(
 fn path(
     written: &ModelPathDocument,
     pointer: &str,
-    subject: &EvidenceSubject<'_, '_>,
+    subject: &EvidenceSubject<'_, '_, '_>,
 ) -> Result<ModelPath, ReplayRefusal> {
     let member = format!("{pointer}/initial");
     let initial = decimal(&written.initial, &member)?;
-    let count = u64::try_from(
-        subject
-            .system
-            .try_initial()
-            .map_err(crate::model_check::replay::native_construction)?
-            .len(),
-    )
-    .map_err(|_| invalid(&member))?;
+    let count = u64::try_from(subject.initial_count).map_err(|_| invalid(&member))?;
     if initial >= count {
         return Err(invalid(member));
     }
@@ -382,15 +388,9 @@ fn path(
 #[implements("FR-170-AC-12")]
 fn witnesses(
     written: &[GraphWitnessDocument],
-    subject: &EvidenceSubject<'_, '_>,
+    subject: &EvidenceSubject<'_, '_, '_>,
 ) -> Result<Vec<(WitnessPath, WitnessSourceWire)>, ReplayRefusal> {
-    if written.len()
-        != subject
-            .system
-            .try_initial()
-            .map_err(crate::model_check::replay::native_construction)?
-            .len()
-    {
+    if written.len() != subject.initial_count {
         return Err(invalid("/paths"));
     }
     let lasso = matches!(
@@ -464,7 +464,7 @@ fn role(letter: PredicateLetter, form: EvidenceForm) -> Option<PredicateRole> {
 fn undefined(
     written: &GraphUndefinedDocument,
     stem_steps: usize,
-    subject: &EvidenceSubject<'_, '_>,
+    subject: &EvidenceSubject<'_, '_, '_>,
 ) -> Result<GraphUndefined, ReplayRefusal> {
     let at = &written.at;
     if u64::try_from(stem_steps).ok() != Some(at.position) {
@@ -500,7 +500,7 @@ fn undefined(
     let locus = if at.locus == WireLocus::of(subject.claim) {
         None
     } else {
-        Some(location_of(&at.locus, subject).ok_or_else(|| invalid("/undefined/where/locus"))?)
+        Some(location_of(&at.locus, subject)?.ok_or_else(|| invalid("/undefined/where/locus"))?)
     };
     Ok(GraphUndefined {
         predicate,
@@ -514,65 +514,79 @@ fn undefined(
 /// The expression location whose occurrence `locus` names.
 fn location_of(
     locus: &WireLocus,
-    subject: &EvidenceSubject<'_, '_>,
-) -> Option<filament_semantic_value::location::ExpressionLocation> {
+    subject: &EvidenceSubject<'_, '_, '_>,
+) -> Result<Option<filament_semantic_value::location::ExpressionLocation>, ReplayRefusal> {
+    let ctx = subject.ctx;
     match subject.occurrences {
-        OccurrenceTable::Source(package) => package
+        OccurrenceTable::Source(package) => Ok(package
             .checker_record()
-            .occurrences()
+            .occurrences(ctx.bounds(), ctx.builder())
+            .map_err(|stop| stop_refusal(ctx, stop))?
             .find(|(node, origin, _)| {
                 WireLocus::of(&OccurrenceKey::new(node.clone(), origin.clone())) == *locus
             })
-            .map(|(_, _, location)| location.clone()),
-        OccurrenceTable::Package(input) => {
-            let at = |projection: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection| {
-                projection
-                    .located_applications()
-                    .find(|(_, occurrence)| WireLocus::of(occurrence) == *locus)
-                    .map(|(location, _)| location.clone())
-                    .or_else(|| {
-                        let root = projection.root();
-                        let occurrence = projection.occurrence(root)?;
-                        (WireLocus::of(occurrence) == *locus)
-                            .then(|| projection.location(root).cloned())
-                            .flatten()
-                    })
-            };
-            for role in [PredicateRole::From, PredicateRole::Target] {
-                // A claim with no written predicate for the role has none.
-                let Ok(predicate) = input
-                    .package()
-                    .project_state_graph_predicate(subject.claim, role)
-                else {
-                    continue;
-                };
-                if let Some(found) = at(predicate.projection()) {
-                    return Some(found);
-                }
-            }
-            for entry in input.state_clauses() {
-                let body = input
-                    .package()
-                    .project_state_clause(&entry.identity, &entry.name)
-                    .ok()?;
-                if let Some(found) = at(body.projection()) {
-                    return Some(found);
-                }
-            }
-            let lent = input.input();
-            lent.terminals
-                .as_ref()
-                .ok()?
-                .iter()
-                .find_map(|terminal| match terminal.declaration {
-                    ModelTerminalDeclaration::When(TerminalWhen::Package(predicate)) => {
-                        at(predicate.projection())
-                    }
-                    ModelTerminalDeclaration::When(TerminalWhen::Source(_))
-                    | ModelTerminalDeclaration::Any => None,
+            .map(|(_, _, location)| location.clone())),
+        OccurrenceTable::Package(input) => Ok(package_location_of(locus, subject, input, ctx)),
+    }
+}
+
+/// The package route's expression location whose occurrence `locus`
+/// names: a claim predicate's, a state clause body's or a terminal's.
+fn package_location_of(
+    locus: &WireLocus,
+    subject: &EvidenceSubject<'_, '_, '_>,
+    input: &fsl_eval::simulation::model::PackageModelInput<'_>,
+    ctx: &EvalContext<'_>,
+) -> Option<filament_semantic_value::location::ExpressionLocation> {
+    let at =
+        |projection: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection| {
+            projection
+                .located_applications()
+                .find(|(_, occurrence)| WireLocus::of(occurrence) == *locus)
+                .map(|(location, _)| location.clone())
+                .or_else(|| {
+                    let root = projection.root();
+                    let occurrence = projection.occurrence(root)?;
+                    (WireLocus::of(occurrence) == *locus)
+                        .then(|| projection.location(root).cloned())
+                        .flatten()
                 })
+        };
+    for role in [PredicateRole::From, PredicateRole::Target] {
+        // A claim with no written predicate for the role has none.
+        let Ok(predicate) = input.package().project_state_graph_predicate(
+            subject.claim,
+            role,
+            ctx.bounds(),
+            ctx.builder(),
+        ) else {
+            continue;
+        };
+        if let Some(found) = at(predicate.projection()) {
+            return Some(found);
         }
     }
+    for entry in input.state_clauses() {
+        let body = input
+            .package()
+            .project_state_clause(&entry.identity, &entry.name, ctx.bounds(), ctx.builder())
+            .ok()?;
+        if let Some(found) = at(body.projection()) {
+            return Some(found);
+        }
+    }
+    let lent = input.input();
+    lent.terminals
+        .as_ref()
+        .ok()?
+        .iter()
+        .find_map(|terminal| match terminal.declaration {
+            ModelTerminalDeclaration::When(TerminalWhen::Package(predicate)) => {
+                at(predicate.projection())
+            }
+            ModelTerminalDeclaration::When(TerminalWhen::Source(_))
+            | ModelTerminalDeclaration::Any => None,
+        })
 }
 
 /// How an item settled, for the rules on its `evidence` member.

@@ -4,19 +4,17 @@
 //! handle only when it is about one; a `Stop` here is a broken fixture.
 
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::operation::OperationDeclaration;
 use filament_exact::{
-    Bounds, Cancel, CardinalityBound, CollectionKind, CollectionType, Decimal, EffectiveId,
-    EnumMember, Identifier, Integer, IntegerInterval, NodeKey, ObjectId, ObjectReference,
-    OriginalDeclarationKey, PathSegment, Rational, Stop, StorageBudget, StorageClass, UniverseId,
+    Bounds, Cancel, CardinalityBound, CollectionKind, CollectionType, Decimal, EnumMember, Integer,
+    IntegerInterval, NodeKey, PathSegment, Rational, Stop, StorageBox, StorageBudget, StorageClass,
     ValueLimits, ValueType, VariantId,
 };
-use filament_semantic_value::declaration::{
-    Admission, CompositeDeclaration, ObjectTypeDeclaration, TypeEnvironment, TypeEnvironmentLimits,
-};
+use filament_semantic_value::declaration::TypeEnvironment;
 use fsl_foundation::selection::ModelSelection;
 use fsl_semantics::check::{AssemblyLimits, AssemblyRefusal, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord};
+use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::intake::{
     ModelPackageDocument, ModelPackageInput, SelectedModels, UnitIntakeRefusal,
 };
@@ -49,10 +47,6 @@ pub(crate) fn storage() -> StorageBudget {
 /// The value a fixture builds under the roomy limits.
 pub(crate) fn built<T>(result: Result<T, Stop>) -> T {
     result.expect("the roomy test limits stop nothing")
-}
-
-pub(crate) fn identifier(text: impl Into<String>) -> Result<Identifier, Stop> {
-    Identifier::construct(text.into(), &bounds(), &storage())
 }
 
 pub(crate) fn node_key(
@@ -95,8 +89,9 @@ pub(crate) fn admit_unit(
     selections: &[ModelSelection],
     packages: &ModelPackageInput,
     limits: ModelNormalizationLimits,
-) -> Result<SelectedModels, UnitIntakeRefusal> {
+) -> Result<SelectedModels, Box<UnitIntakeRefusal>> {
     fsl_semantics::model::intake::admit_unit(selections, packages, limits, &bounds(), &storage())
+        .map_err(Box::new)
 }
 
 pub(crate) fn assemble(
@@ -138,13 +133,6 @@ pub(crate) fn assemble_units(
     )
 }
 
-pub(crate) fn normalize(
-    domain_package: &DomainPackage,
-    limits: ModelNormalizationLimits,
-) -> NormalizeOutcome {
-    fsl_semantics::model::normalize::normalize(domain_package, limits, &bounds(), &storage())
-}
-
 pub(crate) fn normalize_with_meter(
     domain_package: &DomainPackage,
     limits: ModelNormalizationLimits,
@@ -158,18 +146,6 @@ pub(crate) fn normalize_with_meter(
         &bounds(),
         &storage(),
     )
-}
-
-pub(crate) fn read_records(
-    package_identity: &str,
-    document: &ModelPackageDocument,
-) -> Result<Vec<DomainPackageRecord>, Vec<ModelRefusal>> {
-    built(fsl_semantics::model::intake::read_records(
-        package_identity,
-        document,
-        &bounds(),
-        &storage(),
-    ))
 }
 
 pub(crate) fn read_domain_package(
@@ -188,7 +164,7 @@ pub(crate) fn admit_units(
     selections_by_unit: &[&[ModelSelection]],
     packages: &ModelPackageInput,
     limits: ModelNormalizationLimits,
-) -> Result<SelectedModels, UnitIntakeRefusal> {
+) -> Result<SelectedModels, Box<UnitIntakeRefusal>> {
     fsl_semantics::model::intake::admit_units(
         selections_by_unit,
         packages,
@@ -196,52 +172,7 @@ pub(crate) fn admit_units(
         &bounds(),
         &storage(),
     )
-}
-
-pub(crate) fn original_key(
-    package: impl Into<String>,
-    node: impl Into<String>,
-) -> OriginalDeclarationKey {
-    built(OriginalDeclarationKey::construct(
-        package.into(),
-        node.into(),
-        &bounds(),
-        &storage(),
-    ))
-}
-
-pub(crate) fn effective_id(
-    owner: Option<&EffectiveId>,
-    original: OriginalDeclarationKey,
-) -> EffectiveId {
-    built(EffectiveId::construct(
-        owner,
-        original,
-        &bounds(),
-        &storage(),
-    ))
-}
-
-pub(crate) fn universe_id(root_type: NodeKey) -> UniverseId {
-    built(UniverseId::construct(root_type, &bounds(), &storage()))
-}
-
-pub(crate) fn object_id(identity: impl Into<String>) -> Result<ObjectId, Stop> {
-    ObjectId::construct(identity.into(), &bounds(), &storage())
-}
-
-pub(crate) fn object_reference(
-    universe: UniverseId,
-    object_type: EffectiveId,
-    object: ObjectId,
-) -> ObjectReference {
-    built(ObjectReference::construct(
-        universe,
-        object_type,
-        object,
-        &bounds(),
-        &storage(),
-    ))
+    .map_err(Box::new)
 }
 
 pub(crate) fn variant_id(owner: NodeKey, case: impl Into<String>) -> Result<VariantId, Stop> {
@@ -261,19 +192,6 @@ pub(crate) fn decimal(coefficient: Integer, scale: u32) -> Decimal {
     ))
 }
 
-pub(crate) fn type_environment(
-    composites: impl IntoIterator<Item = CompositeDeclaration>,
-    object_types: impl IntoIterator<Item = ObjectTypeDeclaration>,
-) -> Admission<TypeEnvironment> {
-    TypeEnvironment::bounded(
-        composites,
-        object_types,
-        TypeEnvironmentLimits::default(),
-        &bounds(),
-        &storage(),
-    )
-}
-
 /// The canonical decimal spelling of an integer.
 pub(crate) fn integer_text(value: &Integer) -> String {
     built(value.to_decimal_text(&bounds(), &storage())).to_string()
@@ -291,4 +209,24 @@ pub(crate) fn rational_text(value: &Rational) -> String {
         integer_text(value.numerator()),
         integer_text(value.denominator())
     )
+}
+
+/// A shared payload admitted under the roomy limits.
+pub(crate) fn boxed<T>(value: T) -> StorageBox<T> {
+    built(StorageBox::admitted(value, &bounds(), &storage()))
+}
+
+/// A checked type copied under the roomy limits.
+pub(crate) fn type_copy(value_type: &ValueType) -> ValueType {
+    built(value_type.checked_copy(&bounds(), &storage()))
+}
+
+/// An admitted type environment copied under the roomy limits.
+pub(crate) fn environment_copy(types: &TypeEnvironment) -> TypeEnvironment {
+    built(types.checked_copy(&bounds(), &storage()))
+}
+
+/// An admitted operation declaration copied under the roomy limits.
+pub(crate) fn operation_copy(declaration: &OperationDeclaration) -> OperationDeclaration {
+    built(declaration.checked_copy(&bounds(), &storage()))
 }

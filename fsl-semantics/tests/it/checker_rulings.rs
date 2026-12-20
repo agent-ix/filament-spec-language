@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::node::{NodeKind, Visit};
-use filament_exact::{CardinalityBound, CollectionKind, CollectionType, NodeKey, ValueType};
+use filament_exact::{CardinalityBound, CollectionKind, NodeKey, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::SourceCheckedGraph;
@@ -578,7 +578,7 @@ fn a_population_only_lowers_to_collection_only() {
             else {
                 panic!("filter predicate narrows an integer literal");
             };
-            assert_eq!(expected.to_string(), "2");
+            assert_eq!(crate::kernel::integer_text(expected), "2");
             let selected = application_at(graph, selected, "filament.op.record.project");
             let Some(fsl_semantics::value::Member::Field { name, .. }) =
                 selected.operation.member()

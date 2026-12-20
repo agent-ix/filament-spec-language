@@ -11,7 +11,7 @@ use crate::model_check::counterexample::{Lasso, UndefinedSite};
 use filament_exact::NodeKey;
 
 fn rational(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator))
+    crate::shared_wire::rational_of(&Integer::from(numerator), &Integer::from(denominator))
         .expect("a nonzero denominator")
 }
 

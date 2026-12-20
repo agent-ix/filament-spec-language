@@ -157,18 +157,26 @@ pub(super) enum World<'a> {
 }
 impl<'a> World<'a> {
     #[implements("FR-359-AC-1", "FR-359-AC-2")]
-    pub(super) fn record_slot(self, declaration: &NodeKey, field: &RecordField) -> Option<usize> {
+    pub(super) fn record_slot(
+        self,
+        declaration: &NodeKey,
+        field: &RecordField,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<usize>, filament_exact::Stop> {
         match self {
-            Self::Source(graph) => graph.checked().scope().record_slot(declaration, field),
+            Self::Source(graph) => Ok(graph.checked().scope().record_slot(declaration, field)),
             Self::Bare(world) => {
-                let CompositeShape::Record(fields) =
-                    world.types().composite(declaration.clone())?.shape()
+                let Some(CompositeShape::Record(fields)) = world
+                    .types()
+                    .composite(declaration, bounds, storage)?
+                    .map(|declared| declared.shape())
                 else {
-                    return None;
+                    return Ok(None);
                 };
-                fields
+                Ok(fields
                     .iter()
-                    .position(|candidate| candidate.name() == field.name())
+                    .position(|candidate| candidate.name() == field.name()))
             }
         }
     }

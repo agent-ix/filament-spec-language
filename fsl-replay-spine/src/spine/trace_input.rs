@@ -15,7 +15,7 @@ use super::SAMPLE_AUTHORITY;
 
 /// FR-330 Inputs: the observations a temporal clause is run over, each a
 /// snapshot named by its labels (FR-106).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum TraceInput {
     /// A finite trace: a closed trace under a bounded profile, a finite
     /// prefix under the infinite-trace profile.
@@ -56,7 +56,7 @@ pub enum TraceInput {
         through: Option<Rational>,
         /// The time binding asserted by an in-process caller; request-file
         /// traces instead take the binding from their authenticated clock row.
-        binding: Option<TraceBinding>,
+        binding: Option<Box<TraceBinding>>,
     },
     /// A lasso: `prefix`, then `repeat` forever. Its last position re-enters
     /// the first position of `repeat`.
@@ -88,7 +88,7 @@ pub enum TraceInput {
 }
 
 /// One snapshot or sample at an exact rational time stamp (FR-642).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct TimedObservation {
     /// The position's admitted observation.
     pub document: DocumentRef,

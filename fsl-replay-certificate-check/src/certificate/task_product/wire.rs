@@ -8,8 +8,9 @@
 //! certificate's `malformed` rule at the `task_product` member. It checks
 //! wire shape only; recomputing the product is the checker's work.
 
+use crate::certificate::exact_ops::Route;
 use filament_canonical::Limits;
-use filament_exact::{Integer, Rational};
+use filament_exact::{Integer, Rational, Stop};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
 use ix_trace_rs::implements;
@@ -139,13 +140,21 @@ pub(crate) fn count(value: &Value, pointer: &str) -> Result<u64, TaskProductShap
     }
 }
 
-pub(crate) fn integer(value: &Value, pointer: &str) -> Result<Integer, TaskProductShapeRefusal> {
+/// The canonical decimal integer `value`, read under the route; a kernel
+/// stop is returned unchanged in the outer result.
+pub(crate) fn integer(
+    value: &Value,
+    pointer: &str,
+    route: &(impl Route + ?Sized),
+) -> Result<Result<Integer, TaskProductShapeRefusal>, Stop> {
     let Some(spelling) = value.as_str() else {
-        return refuse(pointer, TaskProductShapeReason::WrongKind);
+        return Ok(refuse(pointer, TaskProductShapeReason::WrongKind));
     };
-    spelling
-        .parse()
-        .or_else(|_| refuse(pointer, TaskProductShapeReason::NotCanonical))
+    match Integer::parse_canonical(spelling, route.bounds(), route.storage()) {
+        Ok(integer) => Ok(Ok(integer)),
+        Err(Stop::Semantic(_)) => Ok(refuse(pointer, TaskProductShapeReason::NotCanonical)),
+        Err(stop) => Err(stop),
+    }
 }
 
 /// Whether two source transitions have one wire spelling. The FR-331 wire
@@ -167,9 +176,20 @@ pub(crate) fn same_source_transition(left: &ModelTransition, right: &ModelTransi
     }
 }
 
-pub(crate) fn rational(value: &Value, pointer: &str) -> Result<Rational, TaskProductShapeRefusal> {
-    object(value, pointer, &RationalObject::MEMBERS, &[])?;
-    RationalObject::read(value).map_err(|defect| shared_defect(pointer, defect))
+/// The rational object `value`, read under the route; a kernel stop is
+/// returned unchanged in the outer result.
+pub(crate) fn rational(
+    value: &Value,
+    pointer: &str,
+    route: &(impl Route + ?Sized),
+) -> Result<Result<Rational, TaskProductShapeRefusal>, Stop> {
+    if let Err(refusal) = object(value, pointer, &RationalObject::MEMBERS, &[]) {
+        return Ok(Err(refusal));
+    }
+    Ok(
+        RationalObject::read(value, route.bounds(), route.storage())?
+            .map_err(|defect| shared_defect(pointer, defect)),
+    )
 }
 
 fn enumerated<T: Copy>(
@@ -434,16 +454,21 @@ pub fn task_product_from_wire_with_references(
 ///
 /// # Errors
 ///
-/// [`TaskProductShapeRefusal`] naming the first offence.
+/// [`TaskProductShapeRefusal`] naming the first offence, inside; outside,
+/// the kernel stop of the fixed wire limits this context-free reader reads
+/// under, unchanged.
 #[implements("FSpec-FR-418-AC-11", "FSpec-FR-418-AC-14")]
 pub fn task_product_from_wire(
     value: &Value,
-) -> Result<TaskProductCertificate, TaskProductShapeRefusal> {
-    read_with(
-        value,
-        &mut WireResources::legacy(Into::into),
-        |_, value, pointer| read_task_transition_template(value, pointer),
-    )
+) -> Result<Result<TaskProductCertificate, TaskProductShapeRefusal>, Stop> {
+    let mut resources = WireResources::legacy(Into::into);
+    let read = read_with(value, &mut resources, |_, value, pointer| {
+        read_task_transition_template(value, pointer)
+    });
+    match resources.held_stop() {
+        Some(stop) => Err(stop),
+        None => Ok(read),
+    }
 }
 
 #[implements("FSpec-FR-418-AC-11", "FSpec-FR-418-AC-14", "FR-277-AC-13")]
@@ -469,7 +494,7 @@ fn read_with<E: From<TaskProductShapeRefusal>>(
         ],
         &[],
     )?;
-    resources.work("/abstraction", TaskProductCertificate::ABSTRACTION.len())?;
+    resources.poll("/abstraction")?;
     if member(map, "abstraction").as_str() != Some(TaskProductCertificate::ABSTRACTION) {
         return refuse("/abstraction", TaskProductShapeReason::UnknownVariant).map_err(Into::into);
     }
@@ -577,16 +602,21 @@ fn read_with<E: From<TaskProductShapeRefusal>>(
 ///
 /// # Errors
 ///
-/// [`TaskProductWireError`] when a source transition has no spelling.
+/// [`TaskProductWireError`] when a source transition has no spelling,
+/// inside; outside, the kernel stop of the fixed wire limits this
+/// context-free writer writes under, unchanged.
 #[implements("FSpec-FR-418-AC-11")]
 pub fn task_product_to_wire(
     certificate: &TaskProductCertificate,
-) -> Result<Value, TaskProductWireError> {
-    write_with(
-        certificate,
-        &mut WireResources::legacy(|_| TaskProductWireError),
-        |_, template, _| template.to_wire(),
-    )
+) -> Result<Result<Value, TaskProductWireError>, Stop> {
+    let mut resources = WireResources::legacy(|_| TaskProductWireError);
+    let written = write_with(certificate, &mut resources, |_, template, _| {
+        template.to_wire()
+    });
+    match resources.held_stop() {
+        Some(stop) => Err(stop),
+        None => Ok(written),
+    }
 }
 
 #[implements("FSpec-FR-418-AC-11", "FR-277-AC-13")]
@@ -602,7 +632,7 @@ fn write_with<E>(
     let mut queue_bounds = resources.vec(certificate.queue_bounds.len(), "/queue_bounds")?;
     for (index, row) in certificate.queue_bounds.iter().enumerate() {
         let at = resources.child("/queue_bounds", index)?;
-        resources.work(&at, 1)?;
+        resources.poll(&at)?;
         let mut map = Map::new();
         resources.put_text(&mut map, "arrival", row.arrival.as_str(), &at)?;
         for (name, value) in [
@@ -622,7 +652,7 @@ fn write_with<E>(
     let mut clock_ceilings = resources.vec(certificate.clock_ceilings.len(), "/clock_ceilings")?;
     for (index, row) in certificate.clock_ceilings.iter().enumerate() {
         let at = resources.child("/clock_ceilings", index)?;
-        resources.work(&at, 1)?;
+        resources.poll(&at)?;
         let mut map = Map::new();
         resources.put_text(&mut map, "clock", &row.clock, &at)?;
         resources.put_integer(&mut map, "maximum", &row.maximum, &at)?;
@@ -634,7 +664,7 @@ fn write_with<E>(
     )?;
     for (index, row) in certificate.diagonal_constraints.iter().enumerate() {
         let at = resources.child("/diagonal_constraints", index)?;
-        resources.work(&at, 1)?;
+        resources.poll(&at)?;
         let mut map = Map::new();
         resources.put_integer(&mut map, "constant", &row.constant, &at)?;
         resources.put_text(&mut map, "left", &row.left, &at)?;
@@ -645,7 +675,7 @@ fn write_with<E>(
     let mut subtractions = resources.vec(certificate.subtractions.len(), "/subtractions")?;
     for (index, row) in certificate.subtractions.iter().enumerate() {
         let at = resources.child("/subtractions", index)?;
-        resources.work(&at, 1)?;
+        resources.poll(&at)?;
         let mut map = Map::new();
         resources.put_text(&mut map, "clock", &row.clock, &at)?;
         resources.put_integer(&mut map, "constant", &row.constant, &at)?;
@@ -820,7 +850,7 @@ fn read_positive_integer<E: From<TaskProductShapeRefusal>>(
     resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
 ) -> Result<Integer, E> {
     let value = resources.integer(value, pointer)?;
-    resources.work(pointer, 1)?;
+    resources.poll(pointer)?;
     if value.is_zero() || value.is_negative() {
         return refuse(pointer, TaskProductShapeReason::NotCanonical).map_err(Into::into);
     }

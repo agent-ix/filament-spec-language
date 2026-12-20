@@ -63,10 +63,12 @@ fn fixture(test: impl FnOnce(&fsl_package::CheckedPackage, &fsl_package::BareWor
 fn admitted_forms_match_source_names_variants_ranks_and_canonical_arguments() {
     fixture(|checked, world| {
         let scope = checked.checker_record().scope();
-        let source = Forms::new(scope.types(), checked.checked().scope().enums());
+        let bounds = crate::route::test_bounds();
+        let exec = crate::route::route_exec(&bounds);
+        let source = Forms::new(scope.types(), checked.checked().scope().enums(), &exec);
         let mut joins = NativeJoinBudget::new(100_000, 100_000);
         let budget = std::cell::RefCell::new(Some(&mut joins));
-        let admitted = Forms::from_admitted(world.types(), world.source_enums(), &budget);
+        let admitted = Forms::from_admitted(world.types(), world.source_enums(), &budget, &exec);
         for (name, cases) in [
             ("Status", &["DONE", "READY"][..]),
             ("Level", &["LOW", "MID", "HIGH"][..]),
@@ -142,9 +144,12 @@ fn enum_lookup_preserves_exact_and_unpaid_native_metadata() {
             .shape();
         let probe = |work, storage| {
             let mut joins = NativeJoinBudget::new(work, storage);
+            let bounds = crate::route::test_bounds();
+            let exec = crate::route::route_exec(&bounds);
             let result = {
                 let budget = std::cell::RefCell::new(Some(&mut joins));
-                let forms = Forms::from_admitted(world.types(), world.source_enums(), &budget);
+                let forms =
+                    Forms::from_admitted(world.types(), world.source_enums(), &budget, &exec);
                 forms.has_form_scoped(&ValueType::Enum(shape.clone()))
             };
             (result, joins)
@@ -188,7 +193,9 @@ fn enum_lookup_preserves_exact_and_unpaid_native_metadata() {
 fn permission_is_required_only_for_requested_enum_forms() {
     fixture(|checked, world| {
         let budget = std::cell::RefCell::new(None);
-        let forms = Forms::from_admitted(world.types(), world.source_enums(), &budget);
+        let bounds = crate::route::test_bounds();
+        let exec = crate::route::route_exec(&bounds);
+        let forms = Forms::from_admitted(world.types(), world.source_enums(), &budget, &exec);
         assert!(forms.has_form_scoped(&ValueType::Boolean).unwrap());
         let shape = checked
             .checker_record()
