@@ -90,7 +90,10 @@ fn constructs_within(bare: &BarePackage<'_>, bytes: u64) -> Result<(), Stop> {
         .map(|model| assert_constructed(&model))
         .map_err(original_stop);
     drop(original);
-    assert_eq!(owner.live(), 0, "every byte returns to the caller's owner");
+    assert!(
+        crate::support::released(&owner),
+        "every byte returns to the caller's owner"
+    );
     result
 }
 

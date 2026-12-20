@@ -39,7 +39,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
 use crate::support::kernel::{self, bounds, built, storage};
-use crate::support::route;
+use crate::support::{released, route};
 
 fn key(label: &str) -> NodeKey {
     crate::support::ids::node_key(label.as_bytes())
@@ -610,7 +610,7 @@ fn r10_record_construction_holds_its_bytes_on_the_callers_owner() {
     let held = roomy.live();
     assert!(held > 0, "the record holds its slots on the caller's owner");
     drop(value);
-    assert_eq!(roomy.live(), 0);
+    assert!(released(&roomy), "dropping the record releases its bytes");
 
     // Construction also holds transient bytes, so the fewest bytes it
     // completes under are at least the bytes the record keeps.
@@ -637,13 +637,13 @@ fn r10_record_construction_holds_its_bytes_on_the_callers_owner() {
         run(&route::bounds(), &exact),
         Outcome::Completed(_)
     ));
-    assert_eq!(exact.live(), 0);
+    assert!(released(&exact));
     let short = route::builder(needed - 1);
     assert!(matches!(
         run(&route::bounds(), &short),
         Outcome::Stopped(Stop::Physical(_))
     ));
-    assert_eq!(short.live(), 0);
+    assert!(released(&short));
     assert!(matches!(
         run(&route::cancelled(CancelCause::Requested), &roomy),
         Outcome::Stopped(Stop::Cancelled {
