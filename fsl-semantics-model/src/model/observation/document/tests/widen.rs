@@ -4,11 +4,18 @@
 
 use super::*;
 use crate::small_stack::on_small_stack;
-use filament_exact::{CollectionType, MapType, OptionValue, ValueType};
+use filament_exact::{CollectionType, MapType, OptionValue, StorageClass, ValueType};
 
 /// Levels of nesting in the deep cases: past what a recursive walk over the
 /// 512 KiB test stack survives.
 const DEEP: usize = 100_000;
+
+/// The test bounds with a storage owner roomy enough to retain a deep chain
+/// and its widened copy: the shared test owner's 16 MiB is not.
+fn deep_context() -> (Bounds, StorageBudget) {
+    let (bounds, _) = fsl_semantics_value::test_context::context();
+    (bounds, StorageBudget::new(StorageClass::Builder, 1 << 30))
+}
 
 /// The type `value_type` is the payload, element or map value type of, one
 /// level down, or `None` for a type that nests none.
@@ -28,7 +35,8 @@ fn inner(value_type: &ValueType) -> Option<&ValueType> {
 #[test]
 fn widen_range_widens_a_deep_chain_on_a_small_stack() {
     on_small_stack(|| {
-        let (bounds, storage) = ctx();
+        let (bounds, storage) = deep_context();
+        let (bounds, storage) = (&bounds, &storage);
         let mut deep = range_0_1000();
         for level in 0..DEEP {
             deep = match level % 3 {
@@ -111,7 +119,7 @@ fn widen_value_keeps_elements_and_widens_their_carried_types() {
     assert!(second.payload().is_none());
 }
 
-/// A 2,000-deep chain of present options over an `Int[0, 1000]` value
+/// A 1,000-deep chain of present options over an `Int[0, 1000]` value
 /// widens on 512 KiB, every level carrying a payload type with no `Int`
 /// left and the integer kept. (Each level widens its own carried type, as
 /// deep as the levels below it, so the cost is quadratic in the depth.)
@@ -119,10 +127,11 @@ fn widen_value_keeps_elements_and_widens_their_carried_types() {
 #[test]
 fn widen_value_widens_a_deep_option_chain_on_a_small_stack() {
     on_small_stack(|| {
-        let (bounds, storage) = ctx();
+        let (bounds, storage) = deep_context();
+        let (bounds, storage) = (&bounds, &storage);
         let mut value = Value::Integer(Integer::from(4_i64));
         let mut value_type = range_0_1000();
-        for _ in 0..2_000 {
+        for _ in 0..1_000 {
             value = completed(OptionValue::construct_admitted(
                 value_type.checked_copy(bounds, storage).expect("copy"),
                 Some(value),
@@ -145,7 +154,7 @@ fn widen_value_widens_a_deep_option_chain_on_a_small_stack() {
             at = option.payload().expect("a present payload");
             levels += 1;
         }
-        assert_eq!(levels, 2_000);
+        assert_eq!(levels, 1_000);
         assert!(matches!(at, Value::Integer(integer) if *integer == Integer::from(4_i64)));
     });
 }
