@@ -278,12 +278,12 @@ pub(crate) fn objects(
         .unwrap()
         .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("the universe has an identity");
-    let present = ObjectReference::new(
+    let present = crate::object_reference(
         universe.clone(),
         a.clone(),
-        ObjectId::new("present").unwrap(),
+        crate::object_id("present"),
     );
-    let absent = ObjectReference::new(universe, a, ObjectId::new("absent").unwrap());
+    let absent = crate::object_reference(universe, a, crate::object_id("absent"));
     let world = [present.clone(), absent.clone()]
         .into_iter()
         .map(|reference| {

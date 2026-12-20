@@ -359,7 +359,7 @@ impl Subject {
         )
         .expect("universe derives")
         .expect("the type is declared");
-        ObjectReference::new(universe, effective, ObjectId::new(object).expect("an id"))
+        crate::object_reference(universe, effective, crate::object_id(object))
     }
 
     fn system<'s>(

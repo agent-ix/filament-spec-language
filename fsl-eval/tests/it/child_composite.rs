@@ -120,15 +120,15 @@ fn an_indexed_reference_chain_evaluates_in_its_selected_component() {
         .expect("ConfigVersion's object declaration")
         .key();
     let universe = crate::support::ids::universe_id([0x31]);
-    let first = ObjectReference::new(
+    let first = crate::object_reference(
         universe.clone(),
         ledger_type.clone(),
-        ObjectId::new("n1").expect("object key"),
+        crate::object_id("n1"),
     );
-    let second = ObjectReference::new(
+    let second = crate::object_reference(
         universe,
         ledger_type,
-        ObjectId::new("n2").expect("object key"),
+        crate::object_id("n2"),
     );
     let environment = |linked: bool, second_level: i64| {
         let next = if linked {

@@ -176,7 +176,7 @@ fn universe() -> UniverseId {
 }
 
 fn receiver_reference(receiver_type: EffectiveId, identity: &str) -> ObjectReference {
-    ObjectReference::new(universe(), receiver_type, ObjectId::new(identity).unwrap())
+    crate::object_reference(universe(), receiver_type, crate::object_id(identity))
 }
 
 fn objects(receiver_type: EffectiveId, identity: &str) -> ObjectEnvironment {

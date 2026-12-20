@@ -76,7 +76,6 @@ fn completed(output: ProtocolSlotEvaluation) -> Value {
             outcome: FamilyOutcome::Evaluated(Outcome::Completed(value)),
             ..
         },
-        _,
     ) = output
     else {
         panic!("expected a completed protocol expression: {output:?}");

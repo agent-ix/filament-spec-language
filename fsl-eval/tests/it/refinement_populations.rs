@@ -89,7 +89,7 @@ impl World {
         )
         .expect("the universe derives")
         .expect("the type is declared");
-        ObjectReference::new(universe, effective, ObjectId::new(object).expect("an id"))
+        crate::object_reference(universe, effective, crate::object_id(object))
     }
 
     /// The state with the ring `r` at `head` holding `size` items, and the

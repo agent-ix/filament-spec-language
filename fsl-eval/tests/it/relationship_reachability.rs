@@ -294,10 +294,10 @@ impl Orders {
     }
 
     fn at(&self, type_name: &str, object: &str) -> ObjectReference {
-        ObjectReference::new(
+        crate::object_reference(
             crate::support::ids::universe_id([9]),
             self.id(type_name),
-            ObjectId::new(object.to_owned()).expect("a nonempty object id"),
+            crate::object_id(object.to_owned()),
         )
     }
 

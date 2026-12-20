@@ -75,10 +75,10 @@ fn package(object_types: Vec<ObjectTypeDeclaration>) -> (CheckedPackage, TypeEnv
 }
 
 fn reference(label: &str, object: &str) -> ObjectReference {
-    ObjectReference::new(
+    crate::object_reference(
         crate::support::ids::universe_id([0x42]),
         effective(label),
-        ObjectId::new(object).unwrap(),
+        crate::object_id(object),
     )
 }
 

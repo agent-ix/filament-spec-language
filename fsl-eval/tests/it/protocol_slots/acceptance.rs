@@ -2,6 +2,7 @@
 //! TC-1070's E and L protocols, evaluated through their emitted identities.
 
 use crate::support::route;
+use crate::RouteCopy as _;
 use super::*;
 use filament_exact::{CardinalityBound, CollectionKind, CollectionType, FieldValue, LimitKind, NodeKey, ObjectId, ObjectReference, ValueType};
 use filament_semantic_value::admission::ObservationAdmission;
@@ -273,13 +274,13 @@ fn other_reference(
         package: model::PACKAGE.to_owned(),
         node: model::id("Other"),
     };
-    ObjectReference::new(
+    crate::object_reference(
         view.object_universe_of(&declaration)
             .unwrap()
             .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
             .unwrap(),
         view.type_identities()[&declaration].clone(),
-        ObjectId::new(key).unwrap(),
+        crate::object_id(key),
     )
 }
 
@@ -327,7 +328,7 @@ fn ep_receipt_and_bundle(package: &CheckedPackage, refs: [&ObjectReference; 4]) 
             vec![
                 ("total", FieldValue::Present(int(5))),
                 ("peer", FieldValue::Present(other())),
-                ("bundle", FieldValue::Present(bundle.clone())),
+                ("bundle", FieldValue::Present(bundle.route_copy())),
             ],
             &route::bounds(),
             &route::builder(route::STORAGE_BYTES),
@@ -517,7 +518,7 @@ fn nested_reference_provenance_drives_the_named_population_admission() {
             ),
             &ep_supply(
                 &package,
-                receipt.clone(),
+                receipt.route_copy(),
                 references.clone(),
                 Some(&observation),
             ),
@@ -824,7 +825,7 @@ fn nested_population_closure_uses_object_fields_then_relationship_ends() {
                     "registration_captures",
                     Some(0),
                 ),
-                &ep_supply(&package, receipt.clone(), refs.clone(), Some(observation)),
+                &ep_supply(&package, receipt.route_copy(), refs.clone(), Some(observation)),
                 meter,
             )
         };
@@ -934,13 +935,13 @@ fn root_reference_occurrence_requires_the_exact_nodes_declaration() {
         package: model::PACKAGE.to_owned(),
         node: model::id("Node"),
     };
-    let reference = ObjectReference::new(
+    let reference = crate::object_reference(
         view.object_universe_of(&declaration)
             .unwrap()
             .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
             .unwrap(),
         view.type_identities()[&declaration].clone(),
-        ObjectId::new("n5").unwrap(),
+        crate::object_id("n5"),
     );
     let observation = ep_observation(&package, &view, None, true);
     let slot = slot(&package, "Pipeline", "Got", "related.from", Some(0));
@@ -1005,14 +1006,14 @@ fn observation_authority_is_bound_to_one_checked_package_instance() {
             package: model::PACKAGE.to_owned(),
             node: model::id("Node"),
         };
-        ObjectReference::new(
+        crate::object_reference(
             second_view
                 .object_universe_of(&declaration)
                 .unwrap()
                 .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
                 .unwrap(),
             second_view.type_identities()[&declaration].clone(),
-            ObjectId::new("n5").unwrap(),
+            crate::object_id("n5"),
         )
     };
     let meter_bounds = route::bounds();
@@ -1046,7 +1047,6 @@ fn completed(result: ProtocolSlotEvaluation) -> Value {
                 outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(value)),
                 ..
             },
-            _,
         ) => value,
         other => panic!("expected completed slot value, got {other:?}"),
     }
@@ -1127,10 +1127,10 @@ fn observation_with_document<'a>(
         package: model::PACKAGE.to_owned(),
         node: model::id("Node"),
     };
-    let reference = ObjectReference::new(
+    let reference = crate::object_reference(
         view.object_universe_of(&key).unwrap().identity(&route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
         view.type_identities()[&key].clone(),
-        ObjectId::new(keys[0]).unwrap(),
+        crate::object_id(keys[0]),
     );
     let domain_bytes = serde_json::to_vec(domain_document).unwrap();
     let packages = fsl_model_intake::package_input([domain_bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
@@ -1287,10 +1287,10 @@ fn related_indexes_follow_the_emitted_record_order() {
     let (package, view) = fixture_from_source(&source);
     assert_reader_admits(&package);
     let (_observation, n5) = observation(&package, &view);
-    let n9 = ObjectReference::new(
+    let n9 = crate::object_reference(
         n5.universe().clone(),
         n5.object_type().clone(),
-        ObjectId::new("n9").unwrap(),
+        crate::object_id("n9"),
     );
     let (observation_with_n9, _) = observation_with_objects(&package, &view, &["n5", "n9"], true);
     for (index, member, name, reference) in [
@@ -1989,10 +1989,10 @@ fn reference_admission_refusals_leave_the_shared_meter_available() {
     let (package, view) = fixture_with_view();
     let (observation, reference) = observation(&package, &view);
     let capture = slot(&package, "Refunds", "Refunds", "captures", Some(0));
-    let ghost = ObjectReference::new(
+    let ghost = crate::object_reference(
         reference.universe().clone(),
         reference.object_type().clone(),
-        ObjectId::new("ghost").unwrap(),
+        crate::object_id("ghost"),
     );
     let foreign_document = serde_json::to_string(&document())
         .unwrap()
@@ -2005,14 +2005,14 @@ fn reference_admission_refusals_leave_the_shared_meter_available() {
         package: "test/foreign".to_owned(),
         node: "ix://test/foreign/Node".to_owned(),
     };
-    let foreign = ObjectReference::new(
+    let foreign = crate::object_reference(
         foreign_view
             .object_universe_of(&foreign_key)
             .unwrap()
             .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
             .unwrap(),
         foreign_view.type_identities()[&foreign_key].clone(),
-        ObjectId::new("n5").unwrap(),
+        crate::object_id("n5"),
     );
     assert_ne!(foreign.universe(), reference.universe());
     let meter_bounds = route::bounds();
@@ -2344,10 +2344,10 @@ fn reader_backed_protocol_slot_uses_retained_view_and_preserves_refusal_evidence
         int(5)
     );
 
-    let ghost = ObjectReference::new(
+    let ghost = crate::object_reference(
         reference.universe().clone(),
         reference.object_type().clone(),
-        ObjectId::new("ghost").unwrap(),
+        crate::object_id("ghost"),
     );
     let foreign_document = serde_json::to_string(&document())
         .unwrap()
@@ -2360,14 +2360,14 @@ fn reader_backed_protocol_slot_uses_retained_view_and_preserves_refusal_evidence
         package: "test/foreign".to_owned(),
         node: "ix://test/foreign/Node".to_owned(),
     };
-    let foreign = ObjectReference::new(
+    let foreign = crate::object_reference(
         foreign_model_view
             .object_universe_of(&foreign_key)
             .unwrap()
             .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
             .unwrap(),
         foreign_model_view.type_identities()[&foreign_key].clone(),
-        ObjectId::new("n5").unwrap(),
+        crate::object_id("n5"),
     );
     assert_ne!(foreign.universe(), reference.universe());
 
@@ -2449,7 +2449,7 @@ fn parity_slots(package: &CheckedPackage) -> Vec<ParitySlot<'_>> {
             owner,
             member,
             index,
-            values: Box::new(move |_| values.clone()),
+            values: Box::new(move |_| values.route_copy()),
             observed: false,
             expected: Some(expected),
         }
@@ -2482,7 +2482,7 @@ fn parity_slots(package: &CheckedPackage) -> Vec<ParitySlot<'_>> {
             "activation.guard",
             None,
             vec![("opened", tick)],
-            t.clone(),
+            t.route_copy(),
         ),
         observed(
             "protocol capture",
@@ -2530,7 +2530,7 @@ fn parity_slots(package: &CheckedPackage) -> Vec<ParitySlot<'_>> {
             "activation_captures",
             Some(0),
             vec![(trigger, flag(package, true))],
-            t.clone(),
+            t.route_copy(),
         ));
         slots.push(on(
             "trigger guard",
@@ -2539,7 +2539,7 @@ fn parity_slots(package: &CheckedPackage) -> Vec<ParitySlot<'_>> {
             "trigger.guard",
             None,
             vec![(trigger, flag(package, false)), (target, int(5))],
-            t.clone(),
+            t.route_copy(),
         ));
         slots.push(on(
             "retry relation",
@@ -2551,9 +2551,9 @@ fn parity_slots(package: &CheckedPackage) -> Vec<ParitySlot<'_>> {
                 (earlier, attempt(package, 0)),
                 (later, attempt(package, 1)),
                 (target, int(5)),
-                (activated, f.clone()),
+                (activated, f.route_copy()),
             ],
-            t.clone(),
+            t.route_copy(),
         ));
         slots.push(on(
             "recovery predicate",
@@ -2564,9 +2564,9 @@ fn parity_slots(package: &CheckedPackage) -> Vec<ParitySlot<'_>> {
             vec![
                 (recovered, receipt(package, 5)),
                 (target, int(5)),
-                (activated, f.clone()),
+                (activated, f.route_copy()),
             ],
-            t.clone(),
+            t.route_copy(),
         ));
     }
     slots.push(on(
@@ -2576,7 +2576,7 @@ fn parity_slots(package: &CheckedPackage) -> Vec<ParitySlot<'_>> {
         "constraint",
         None,
         vec![("order", int(5))],
-        t.clone(),
+        t.route_copy(),
     ));
     slots.push(on(
         "commit constraint",
@@ -2585,7 +2585,7 @@ fn parity_slots(package: &CheckedPackage) -> Vec<ParitySlot<'_>> {
         "constraint",
         None,
         vec![("committed", flag(package, true))],
-        t.clone(),
+        t.route_copy(),
     ));
     slots.push(on(
         "finish constraint",
@@ -2594,7 +2594,7 @@ fn parity_slots(package: &CheckedPackage) -> Vec<ParitySlot<'_>> {
         "constraint",
         None,
         vec![],
-        t.clone(),
+        t.route_copy(),
     ));
     slots.push(observed(
         "related from",
@@ -2617,7 +2617,7 @@ fn parity_slots(package: &CheckedPackage) -> Vec<ParitySlot<'_>> {
         "visible",
         Some(0),
         vec![("got", flag(package, true))],
-        t.clone(),
+        t.route_copy(),
     ));
     slots.push(on(
         "choice guard no",
@@ -2727,13 +2727,13 @@ fn reader_backed_tc1070_slots_match_the_checked_view_for_supported_roots() {
         let checked_supply = supply(
             &package,
             spec.protocol,
-            values.clone(),
+            values.route_copy(),
             spec.observed.then_some(&checked_observation),
         );
         let reader_supply = supply(
             &package,
             spec.protocol,
-            values.clone(),
+            values.route_copy(),
             spec.observed.then_some(&reader_observation),
         );
         let label = format!("{} ({}.{})", spec.name, spec.owner, spec.member);
@@ -2993,13 +2993,13 @@ fn reader_parity_matches_every_tc1070_slot_result_and_stop() {
         let checked_supply = supply(
             &package,
             spec.protocol,
-            values.clone(),
+            values.route_copy(),
             spec.observed.then_some(&checked_observation),
         );
         let reader_supply = supply(
             &package,
             spec.protocol,
-            values.clone(),
+            values.route_copy(),
             spec.observed.then_some(&reader_observation),
         );
         let checked_meter_bounds = route::bounds();
@@ -3080,7 +3080,7 @@ fn reader_parity_matches_every_tc1070_slot_result_and_stop() {
         // TC-1070's retry relation short-circuits after the first false
         // comparison. Both views retain that result and its shorter log.
         if spec.name == "retry relation" {
-            let mut short_values = values.clone();
+            let mut short_values = values.route_copy();
             let earlier = if spec.owner == "Refund" {
                 "earlier"
             } else {
@@ -3385,7 +3385,7 @@ fn reader_backed_projection_preserves_nested_option_and_collection_value_types()
     let values = || {
         ep_supply(
             &package,
-            receipt.clone(),
+            receipt.route_copy(),
             references.clone(),
             Some(&observation),
         )
@@ -3406,7 +3406,7 @@ fn reader_backed_projection_preserves_nested_option_and_collection_value_types()
     let reader_values = || {
         ep_supply(
             &package,
-            receipt.clone(),
+            receipt.route_copy(),
             references.clone(),
             Some(&reader_observation),
         )
@@ -3859,10 +3859,10 @@ fn foreign_reference_in_a_non_reference_binder_omits_the_required_universe() {
         .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
         .unwrap();
     assert_ne!(&foreign_universe, peer.universe());
-    let foreign_peer = ObjectReference::new(
+    let foreign_peer = crate::object_reference(
         foreign_universe.clone(),
         peer.object_type().clone(),
-        ObjectId::new("ghost").unwrap(),
+        crate::object_id("ghost"),
     );
     let receipt = ep_receipt(&package, [&foreign_peer, &nested, &optional, &sequence]);
     let refs = vec![ProtocolReferenceOccurrence {
@@ -4097,13 +4097,13 @@ fn recursive_required_populations_follow_walk_order_before_dangling_checks() {
         package: model::PACKAGE.to_owned(),
         node: model::id("Node"),
     };
-    let root = ObjectReference::new(
+    let root = crate::object_reference(
         view.object_universe_of(&declaration)
             .expect("Node universe")
             .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect("Node identity"),
         view.type_identities()[&declaration].clone(),
-        ObjectId::new("n5").expect("n5 identity"),
+        crate::object_id("n5"),
     );
     let selected = DocumentRef {
         authority: "test".to_owned(),
@@ -4254,10 +4254,10 @@ fn a_seed_population_without_a_row_is_a_missing_required_artifact() {
     ] {
         let (observation, reference) =
             observation_with_row(&package, &evaluation_view, &view, &["n5"], row);
-        let ghost = ObjectReference::new(
+        let ghost = crate::object_reference(
             reference.universe().clone(),
             reference.object_type().clone(),
-            ObjectId::new("ghost").unwrap(),
+            crate::object_id("ghost"),
         );
         let meter_bounds = route::bounds();
         let mut meter = route::root(&meter_bounds);
@@ -4358,7 +4358,7 @@ fn unrelated_incomplete_population_does_not_change_a_successful_slot() {
                 &selected,
                 &ep_supply(
                     &package,
-                    receipt.clone(),
+                    receipt.route_copy(),
                     references.clone(),
                     Some(observation),
                 ),
@@ -5028,7 +5028,6 @@ fn assert_guard_true_on_both_routes(source: &str, expected: &str) {
                 )),
                 ..
             },
-            _,
         ))
     );
     assert!(

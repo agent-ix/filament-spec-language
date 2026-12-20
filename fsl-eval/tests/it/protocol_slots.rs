@@ -2,6 +2,7 @@
 //! FR-390: evaluate a checked expression selected from an emitted protocol node.
 
 use crate::support::route;
+use crate::RouteCopy as _;
 use filament_checked::key::DeclarationKey;
 use filament_eval::{CallAdmissionFailure, CallAdmissionLocus, CallFailure, FamilyOutcome};
 use filament_exact::{Outcome, Value, ValueType};
@@ -1171,7 +1172,6 @@ fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes(
                 outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(value)),
                 ..
             },
-            _,
         ) => value,
         other => panic!("the capture returns its frozen value: {other:?}"),
     };
@@ -1195,7 +1195,7 @@ fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes(
                     ),
                     (
                         binder("saved"),
-                        protocol_value(SuppliedValue::Value(saved.clone())),
+                        protocol_value(SuppliedValue::Value(saved.route_copy())),
                     ),
                 ],
                 observation: None,
@@ -1263,7 +1263,7 @@ fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes(
                     ),
                     (
                         binder("saved"),
-                        protocol_value(SuppliedValue::Value(saved.clone())),
+                        protocol_value(SuppliedValue::Value(saved.route_copy())),
                     ),
                     (
                         binder("activated"),

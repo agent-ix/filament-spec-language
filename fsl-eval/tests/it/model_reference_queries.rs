@@ -364,10 +364,10 @@ fn object_reference(
     type_identity: &EffectiveId,
     object: &str,
 ) -> ObjectReference {
-    ObjectReference::new(
+    crate::object_reference(
         universe.clone(),
         type_identity.clone(),
-        ObjectId::new(object).unwrap(),
+        crate::object_id(object),
     )
 }
 
@@ -2495,10 +2495,10 @@ fn lookup_expression_foreign_universe_is_foreign_universe_after_one_work_unit() 
     ];
     let expression = lookup(target, AbsenceMode::Undefined);
 
-    let foreign_reference = ObjectReference::new(
+    let foreign_reference = crate::object_reference(
         foreign_universe_id(),
         scenario.b.clone(),
-        ObjectId::new("b1").unwrap(),
+        crate::object_id("b1"),
     );
     let object_world = ObjectEnvironment::new(
         ObjectClosure::new(
@@ -2576,10 +2576,10 @@ fn lookup_expression_absent_identity_in_a_foreign_universe_is_refused_not_absent
         ("r", ValueType::Reference(scenario.a.clone())),
     ];
 
-    let foreign_reference = ObjectReference::new(
+    let foreign_reference = crate::object_reference(
         foreign_universe_id(),
         scenario.a.clone(),
-        ObjectId::new("zz9-never-admitted").unwrap(),
+        crate::object_id("zz9-never-admitted"),
     );
     let object_world = ObjectEnvironment::new(
         ObjectClosure::new(
@@ -4391,10 +4391,10 @@ fn a_foreign_universe_lookup_builds_a_record_with_both_universes() {
         ("p", ValueType::Population(Some(3))),
         ("r", ValueType::Reference(scenario.b.clone())),
     ];
-    let foreign_reference = ObjectReference::new(
+    let foreign_reference = crate::object_reference(
         foreign_universe_id(),
         scenario.b.clone(),
-        ObjectId::new("b1").unwrap(),
+        crate::object_id("b1"),
     );
     let object_world = ObjectEnvironment::new(
         ObjectClosure::new(

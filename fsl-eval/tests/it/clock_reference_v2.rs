@@ -2328,10 +2328,10 @@ fn clock_reference_set_aggregators_use_the_canonical_member_order() {
     )
     .expect("Call universe resolves")
     .expect("Call is selected");
-    let receiver = ObjectReference::new(
+    let receiver = crate::object_reference(
         call_universe,
         call_type,
-        filament_exact::ObjectId::new("c1").expect("receiver id"),
+        crate::object_id("c1"),
     );
     let [refinement] = package.checked().refinements() else {
         panic!("one refinement");

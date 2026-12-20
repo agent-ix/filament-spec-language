@@ -86,7 +86,7 @@ fn evaluate_row_outcome(
     .expect("the universe derives")
     .expect("the type is declared");
     let receiver =
-        ObjectReference::new(universe, effective, ObjectId::new(receiver).expect("an id"));
+        crate::object_reference(universe, effective, crate::object_id(receiver));
     let observed = StateModel::new(
         package.model_inputs(),
         graph.scope().types(),

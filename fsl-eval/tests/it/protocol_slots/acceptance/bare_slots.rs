@@ -3,6 +3,7 @@
 //! alone returns the in-process route's value and charge log.
 
 use crate::support::route;
+use crate::RouteCopy as _;
 use super::tc1070::model;
 use super::*;
 use filament_eval::{CallAdmissionLocus, CallFailure};
@@ -125,7 +126,7 @@ fn the_bare_route_returns_the_source_value_and_charge_log_for_every_unobserved_s
         let wanted = slot(&package, spec.protocol, spec.owner, spec.member, spec.index);
         let on_bytes = bytes_slot(v2, spec.protocol, spec.owner, &wanted);
         let values = (spec.values)(None);
-        let given = supply(&package, spec.protocol, values.clone(), None);
+        let given = supply(&package, spec.protocol, values.route_copy(), None);
         let bytes_values = values
             .iter()
             .map(|(name, value)| {
@@ -179,7 +180,7 @@ fn the_bare_route_returns_the_source_value_and_charge_log_for_every_unobserved_s
             assert_value_eq!(completed(bytes.unwrap()), *expected, "bare slot value");
         }
         if !values.is_empty() {
-            let mut wrong_values = values.clone();
+            let mut wrong_values = values.route_copy();
             wrong_values[0].1 = if matches!(wrong_values[0].1, Value::Boolean(_)) {
                 int(0)
             } else {
@@ -445,7 +446,7 @@ fn records_with_option_and_collection_members_project_on_the_bytes_route() {
         let items = crate::admitted(
             CollectionType::new(
                 CollectionKind::Sequence,
-                tally.clone(),
+                tally.route_copy(),
                 Some(CardinalityBound::new(0, 3).expect("bound")),
             ),
             vec![int(1), int(2)],
@@ -453,7 +454,7 @@ fn records_with_option_and_collection_members_project_on_the_bytes_route() {
         let maybe = crate::admitted(
             CollectionType::new(
                 CollectionKind::Sequence,
-                tally.clone(),
+                tally.route_copy(),
                 Some(CardinalityBound::new(0, 3).expect("bound")),
             ),
             vec![int(3)],
@@ -461,11 +462,11 @@ fn records_with_option_and_collection_members_project_on_the_bytes_route() {
         let options = crate::admitted(
             CollectionType::new(
                 CollectionKind::Sequence,
-                ValueType::Option(std::sync::Arc::new(tally.clone())),
+                ValueType::Option(std::sync::Arc::new(tally.route_copy())),
                 Some(CardinalityBound::new(0, 3).expect("bound")),
             ),
             vec![
-                filament_exact::OptionValue::present(tally.clone(), int(1)).expect("some tally"),
+                filament_exact::OptionValue::present(tally.route_copy(), int(1)).expect("some tally"),
                 filament_exact::OptionValue::none(tally),
             ],
         );
@@ -494,7 +495,7 @@ fn records_with_option_and_collection_members_project_on_the_bytes_route() {
                 find("Receipt"),
                 vec![
                     ("total", FieldValue::Present(int(5))),
-                    ("bag", FieldValue::Present(bag.clone())),
+                    ("bag", FieldValue::Present(bag.route_copy())),
                 ],
                 &route::bounds(),
                 &route::builder(route::STORAGE_BYTES),
@@ -521,7 +522,7 @@ fn records_with_option_and_collection_members_project_on_the_bytes_route() {
         &supply(
             &package,
             "Refunds",
-            vec![("forward", source_receipt.clone())],
+            vec![("forward", source_receipt.route_copy())],
             None,
         ),
         &mut source_meter,
@@ -626,7 +627,7 @@ fn original_model_field_keys_define_one_value_across_both_environments() {
         Some(1),
     );
     let on_bytes = bytes_slot(v2, "Refunds", "Refund", &wanted);
-    let given = supply(&package, "Refunds", vec![("forward", value.clone())], None);
+    let given = supply(&package, "Refunds", vec![("forward", value.route_copy())], None);
     let source_meter_bounds = route::bounds();
     let mut source_meter = route::root(&source_meter_bounds);
     let source = package.evaluate_protocol_slot(&wanted, &given, &mut source_meter);
@@ -1048,7 +1049,7 @@ fn a_repeat_guard_takes_the_decision_origin_of_the_source_route() {
             "{member}"
         );
         let values = vec![("got", flag(&package, true))];
-        let given = supply(&package, "Pipeline", values.clone(), None);
+        let given = supply(&package, "Pipeline", values.route_copy(), None);
         let bytes_given = supply(
             &package,
             "Pipeline",
@@ -1372,7 +1373,7 @@ fn a_bare_supply_is_examined_in_binder_level_order() {
     assert!(low > high);
     let duplicated = |keys: &[&NodeKey]| {
         let mut given = ProtocolSupply {
-            binders: call.given.binders.clone(),
+            binders: call.given.binders.route_copy(),
             observation: None,
         };
         for key in keys {
@@ -1450,7 +1451,7 @@ fn three_bare_calls_over_one_meter_sum_and_maximise_as_the_source_route_does() {
         let wanted = slot(&package, spec.protocol, spec.owner, spec.member, spec.index);
         let on_bytes = bytes_slot(v2, spec.protocol, spec.owner, &wanted);
         let values = (spec.values)(None);
-        let given = supply(&package, spec.protocol, values.clone(), None);
+        let given = supply(&package, spec.protocol, values.route_copy(), None);
         let bytes_given = supply(
             &package,
             spec.protocol,
@@ -1580,7 +1581,7 @@ fn nothing_before_the_run_charges_and_a_refusal_leaves_the_meter_unchanged() {
     assert!(matches!(refused, Err(CallFailure::Admission(_))));
     // Refused at supply admission: a missing member.
     let mut short = ProtocolSupply {
-        binders: call.given.binders.clone(),
+        binders: call.given.binders.route_copy(),
         observation: None,
     };
     short.binders.pop();
@@ -1756,7 +1757,7 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
             other => panic!("the routes admit differently: {other:?}"),
         }
         let given =
-            |observation| ep_supply(&package, receipt.clone(), references.clone(), observation);
+            |observation| ep_supply(&package, receipt.route_copy(), references.clone(), observation);
         let source_meter_bounds = route::bounds();
         let mut source_meter = route::root(&source_meter_bounds);
         let source =
@@ -1809,7 +1810,7 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
         let mut supplied = references.clone();
         supplied[0].population = population;
         let given =
-            |observation| ep_supply(&package, receipt.clone(), supplied.clone(), observation);
+            |observation| ep_supply(&package, receipt.route_copy(), supplied.clone(), observation);
         let source_meter_bounds = route::bounds();
         let mut source_meter = route::root(&source_meter_bounds);
         let source =
@@ -1950,7 +1951,7 @@ fn an_observation_belongs_to_the_bare_package_value_that_admitted_it() {
     let own = routes.bare();
     let other = routes.bare();
     let observation = admit(&own);
-    let given = |observation| ep_supply(&package, receipt.clone(), references.clone(), observation);
+    let given = |observation| ep_supply(&package, receipt.route_copy(), references.clone(), observation);
     let meter_bounds = route::bounds();
     let mut meter = route::root(&meter_bounds);
     assert_value_eq!(
@@ -1988,14 +1989,14 @@ fn an_observation_belongs_to_the_bare_package_value_that_admitted_it() {
             package: "test/orders-copy".to_owned(),
             node: model::id("Other").replace(model::PACKAGE, "test/orders-copy"),
         };
-        ObjectReference::new(
+        crate::object_reference(
             copy_view
                 .object_universe_of(&declaration)
                 .unwrap()
                 .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
                 .unwrap(),
             copy_view.type_identities()[&declaration].clone(),
-            ObjectId::new(key).unwrap(),
+            crate::object_id(key),
         )
     };
     let copy_receipt = ep_receipt(
@@ -2027,7 +2028,7 @@ fn an_observation_belongs_to_the_bare_package_value_that_admitted_it() {
     let supplied = |target: &CheckedPackage, observation| {
         ep_supply(
             target,
-            copy_receipt.clone(),
+            copy_receipt.route_copy(),
             references.clone(),
             observation,
         )

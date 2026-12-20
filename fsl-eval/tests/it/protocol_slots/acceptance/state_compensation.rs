@@ -5,6 +5,7 @@
 //! `Refund` and `Partial` templates.
 
 use crate::support::route;
+use crate::RouteCopy as _;
 use super::*;
 
 use ix_trace_rs::implements;
@@ -235,7 +236,7 @@ fn registration_capture_is_a_pure_function_of_its_supply() {
         vec![
             ("earlier", attempt(&package, 0)),
             ("later", attempt(&package, 1)),
-            ("target", first.clone()),
+            ("target", first.route_copy()),
             ("activated", Value::Boolean(false)),
         ],
         &mut meter,

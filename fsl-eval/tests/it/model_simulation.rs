@@ -439,7 +439,7 @@ impl World {
         )
         .expect("universe derives")
         .expect("Counter is declared");
-        ObjectReference::new(universe, effective, ObjectId::new(object).expect("an id"))
+        crate::object_reference(universe, effective, crate::object_id(object))
     }
 }
 

@@ -12,6 +12,7 @@
 //! test.
 
 use crate::support::route;
+use crate::RouteCopy as _;
 use filament_semantic_value::checking::CheckMode;
 
 use filament_eval::CallFailure;
@@ -195,7 +196,7 @@ fn one_less_than_the_event_sequence_denies_its_next_event_and_exact_admits() {
         let (admitted, run) = call(
             &package,
             "seq",
-            vec![argument.clone()],
+            vec![argument.route_copy()],
             limits(exact),
             Cancel::new(),
         );
@@ -211,7 +212,7 @@ fn one_less_than_the_event_sequence_denies_its_next_event_and_exact_admits() {
             let (result, run) = call(
                 &package,
                 "seq",
-                vec![argument.clone()],
+                vec![argument.route_copy()],
                 limits(denied),
                 Cancel::new(),
             );
@@ -278,7 +279,7 @@ fn the_admission_budget_is_cumulative_across_arguments() {
     let (admitted, run) = call(
         &package,
         "pair",
-        arguments.clone(),
+        arguments.route_copy(),
         limits(total),
         Cancel::new(),
     );
@@ -342,7 +343,7 @@ fn a_handle_cancelled_before_admission_stops_it_with_its_original_cause() {
         let (result, run) = call(
             &package,
             "seq",
-            vec![argument.clone()],
+            vec![argument.route_copy()],
             SuppliedLimits::default(),
             cancel,
         );
@@ -503,7 +504,7 @@ fn a_numeric_collection_is_admitted_under_a_and_bounded_by_b() {
         let mut run = SuppliedRun::new(limits, route::bounds(), route::builder(route::STORAGE_BYTES)).expect("the run");
         package.call_supplied(
             &name("digits"),
-            vec![argument.clone()],
+            vec![argument.route_copy()],
             &ObjectEnvironment::default(),
             &mut meter,
             &mut run,
