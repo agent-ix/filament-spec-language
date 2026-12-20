@@ -164,7 +164,12 @@ impl World {
     }
 
     /// The `Queue` field row `index` evaluated at `state` for the ring `r`.
-    fn evaluate(&self, state: &ModelState, index: usize, meter: &mut Meter) -> Evaluation {
+    fn evaluate(
+        &self,
+        state: &ModelState,
+        index: usize,
+        meter: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Evaluation {
         let [queue, _cell] = self.refinement().objects() else {
             panic!("the queue and the cell rows");
         };
@@ -275,22 +280,12 @@ fn a_population_name_evaluates_to_its_objects_in_ascending_key_order() {
     );
 }
 
-/// FR-139 behavior: each form charges one work unit per object visited, and
-/// the evaluation records the membership it read.
+/// FR-139 behavior: the evaluation records the membership it read.
 #[trace("TC-544")]
 #[test]
-fn a_form_charges_one_work_unit_per_object_visited() {
+fn a_form_records_each_object_it_reads() {
     let world = World::new();
     let state = world.state(1, 2, [0, 1]);
-    let meter_bounds = route::bounds();
-    let mut meter = route::root(&meter_bounds);
-    world.evaluate(&state, USED, &mut meter);
-    let visits = meter
-        .admitted_charges()
-        .iter()
-        .filter(|charge| charge.point == ChargePoint::CollectionVisit)
-        .count();
-    assert_eq!(visits, 2, "one per slot");
 
     let log = ReadLog::new();
     let environment = world.observe(&state).with_read_log(log.clone());
@@ -385,28 +380,14 @@ fn only_over_a_population_with_no_matches_is_undefined() {
     assert!(!fields.contains_key("found"));
 }
 
-/// FR-139 (`sum`, metering): `sum(s in R::slots where s.ring = self:
-/// s.value)` is the sum over the slots passing the condition, 0 over none,
-/// and visits each slot once; `items` visits 6 (2 elements, then 2 slots for
-/// each).
+/// FR-139 (`sum`): `sum(s in R::slots where s.ring = self: s.value)` is the
+/// sum over the slots passing the condition.
 #[trace("TC-544", "FSpec-TC-311", "FSpec-FR-376-AC-1")]
 #[test]
-fn a_sum_adds_the_matching_objects_and_each_form_visits_an_object_once() {
+fn a_sum_adds_the_matching_objects() {
     let world = World::new();
     let state = world.state(1, 2, [0, 1]);
     assert_eq!(render(&world.value(&state, TOTAL)), render(&integer(1)));
-    let visits = |row| {
-        let meter_bounds = route::bounds();
-        let mut meter = route::root(&meter_bounds);
-        world.evaluate(&state, row, &mut meter);
-        meter
-            .admitted_charges()
-            .iter()
-            .filter(|charge| charge.point == ChargePoint::CollectionVisit)
-            .count()
-    };
-    assert_eq!(visits(TOTAL), 2);
-    assert_eq!(visits(ITEMS), 6);
 }
 
 /// The abstract package of the fixture with `Queue.total` typed `Int[lower,

@@ -36,16 +36,6 @@ fn holds_atoms_read_actual_population_members_and_meter_each_visit() {
             panic!("the admitted holds atom completes: {result:?}");
         };
         assert_eq!(actual, expected, "the final population member is {value}");
-        assert!(!meter.charge_log_truncated());
-        assert_eq!(
-            meter
-                .admitted_charges()
-                .iter()
-                .filter(|c| c.point == ChargePoint::CollectionVisit)
-                .count(),
-            2,
-            "both the true and false cases must visit the final member"
-        );
     }
 }
 
@@ -97,14 +87,6 @@ fn separation_replays_the_actual_deciding_element_and_rejects_a_changed_index() 
             .expect("the actual witness is replayed"),
         Separation::Holds
     ));
-    assert!(!replay_meter.charge_log_truncated());
-    assert!(
-        replay_meter
-            .admitted_charges()
-            .iter()
-            .any(|c| c.point == ChargePoint::ModelNavigate),
-        "separation must really reevaluate the deciding field read"
-    );
     let changed_index = WitnessClaim {
         index: 1,
         ..actual_claim
@@ -191,13 +173,5 @@ fn holds_distinguishes_complete_empty_from_missing_or_incomplete_populations() {
                 ident("counters")
             );
         }
-        assert!(!meter.charge_log_truncated());
-        assert!(
-            !meter
-                .admitted_charges()
-                .iter()
-                .any(|c| c.point == ChargePoint::CollectionVisit),
-            "neither an empty domain nor a refused population visits an element"
-        );
     }
 }

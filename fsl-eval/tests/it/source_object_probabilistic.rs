@@ -16,7 +16,7 @@ use fsl_package::{
 };
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_units_with_cancel, ModelPackageInput};
+use fsl_semantics::model::intake::{admit_units, ModelPackageInput};
 use ix_trace_rs::trace;
 use std::collections::BTreeMap;
 
@@ -58,11 +58,12 @@ fn checked_units(package: &str, units: &[(&str, &str)]) -> CheckedPackage {
         .iter()
         .map(|(_, unit)| unit.selections().models.as_slice())
         .collect();
-    let selected = admit_units_with_cancel(
+    let selected = admit_units(
         &selections,
         &packages(),
         ModelNormalizationLimits::default(),
-        &filament_exact::Cancel::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("empty selected models admit");
     let mut declarations = PackageDeclarations::assemble_units(

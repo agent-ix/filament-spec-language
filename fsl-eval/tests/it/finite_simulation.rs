@@ -144,8 +144,10 @@ impl TransitionSystem for EdgeGraph {
 
     type InitialError = std::convert::Infallible;
 
-    fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-        self.initial.iter().cloned().map(Ok)
+    fn initial_iter(
+        &self,
+    ) -> impl fsl_eval::simulation::explore::InitialStream<Self::State, Self::InitialError> + '_ {
+        fsl_eval::simulation::explore::Plain(self.initial.iter().cloned().map(Ok))
     }
 
     fn key(&self, state: &String) -> String {
@@ -155,6 +157,7 @@ impl TransitionSystem for EdgeGraph {
     fn successors(
         &self,
         state: &String,
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<Expansion<Transition, String, String>, ExpansionStop> {
         if let Some((_, cause)) = self.stops.iter().find(|(at, _)| at == state) {
             return Err(ExpansionStop {
@@ -180,7 +183,11 @@ impl TransitionSystem for EdgeGraph {
         })
     }
 
-    fn state_findings(&self, state: &String) -> Option<Result<Vec<String>, ExpansionStop>> {
+    fn state_findings(
+        &self,
+        state: &String,
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Option<Result<Vec<String>, ExpansionStop>> {
         let found: Vec<String> = self
             .stopped_findings
             .iter()
@@ -221,15 +228,21 @@ impl TransitionSystem for EnvelopeGraph {
 
     type InitialError = std::convert::Infallible;
 
-    fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-        std::iter::once(Ok(0))
+    fn initial_iter(
+        &self,
+    ) -> impl fsl_eval::simulation::explore::InitialStream<Self::State, Self::InitialError> + '_ {
+        fsl_eval::simulation::explore::Plain(std::iter::once(Ok(0)))
     }
 
     fn key(&self, state: &usize) -> Document {
         self.states[*state].clone()
     }
 
-    fn successors(&self, state: &usize) -> Result<Expansion<Transition, usize, ()>, ExpansionStop> {
+    fn successors(
+        &self,
+        state: &usize,
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Result<Expansion<Transition, usize, ()>, ExpansionStop> {
         Ok(Expansion {
             successors: self
                 .edges
@@ -269,16 +282,22 @@ impl TransitionSystem for RecordingSystem {
 
     type InitialError = std::convert::Infallible;
 
-    fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-        self.calls.set(self.calls.get() + 1);
-        std::iter::once(Ok(()))
+    fn initial_iter(
+        &self,
+    ) -> impl fsl_eval::simulation::explore::InitialStream<Self::State, Self::InitialError> + '_ {
+        fsl_eval::simulation::explore::Plain(self.calls.set(self.calls.get() + 1);
+        std::iter::once(Ok(())))
     }
 
     fn key(&self, _state: &()) {
         self.calls.set(self.calls.get() + 1);
     }
 
-    fn successors(&self, _state: &()) -> Result<Expansion<Transition, (), ()>, ExpansionStop> {
+    fn successors(
+        &self,
+        _state: &(),
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Result<Expansion<Transition, (), ()>, ExpansionStop> {
         self.calls.set(self.calls.get() + 1);
         Ok(no_successors())
     }
@@ -299,15 +318,21 @@ impl TransitionSystem for BigIntKeyGraph {
 
     type InitialError = std::convert::Infallible;
 
-    fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-        std::iter::once(Ok(()))
+    fn initial_iter(
+        &self,
+    ) -> impl fsl_eval::simulation::explore::InitialStream<Self::State, Self::InitialError> + '_ {
+        fsl_eval::simulation::explore::Plain(std::iter::once(Ok(())))
     }
 
     fn key(&self, _state: &()) -> u64 {
         self.key
     }
 
-    fn successors(&self, _state: &()) -> Result<Expansion<Transition, (), ()>, ExpansionStop> {
+    fn successors(
+        &self,
+        _state: &(),
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Result<Expansion<Transition, (), ()>, ExpansionStop> {
         Ok(no_successors())
     }
 }

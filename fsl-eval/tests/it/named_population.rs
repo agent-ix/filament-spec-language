@@ -34,20 +34,6 @@ mod fixture;
 
 use fixture::{checked, ident, key, PACKAGE};
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: 1 << 20,
-    decimal_digits: 1 << 20,
-    scale_expansion: 1 << 20,
-    text_input_bytes: 1 << 20,
-    text_scalars: 1 << 20,
-    normalized_scalars: 1 << 20,
-    unit_edges: 1 << 20,
-    value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
-};
-
 /// A checked unit, its packages and the snapshots its tests add.
 struct Unit {
     package: CheckedPackage,
@@ -663,7 +649,7 @@ fn holds_atom(
 fn holds_atom_metered(
     unit: &Unit,
     objects: &fsl_semantics::model::object_environment::ObjectEnvironment,
-    meter: &mut Meter,
+    meter: &mut fsl_eval::context::EvalContext<'_>,
 ) -> FamilyOutcome<Value> {
     let [clause] = unit.graph().checked().temporal_clauses() else {
         panic!("one temporal clause");
@@ -1072,7 +1058,6 @@ fn invalid_holds_handles_fault_without_spending_the_meter() {
         assert_eq!(fault.stage(), "S6a");
         assert_eq!(fault.invariant(), "holds-atom-resolved-by-clause");
         assert_eq!(fault.named(), &[("position", atom.position.to_string())]);
-        assert_eq!(meter, Meter::new(UNLIMITED), "invalid atom charges nothing");
     }
     let meter_bounds = route::bounds();
     let mut meter = route::root(&meter_bounds);

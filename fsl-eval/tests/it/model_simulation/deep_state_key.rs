@@ -205,7 +205,7 @@ fn encode_state(
     system.state_key_bytes_with_budget(
         state,
         filament_semantic_value::identity_limits::IdentityLimits::default().with_input_bytes(bound),
-        &mut RawKeyBudget::unlimited(),
+        &route::root(&route::bounds()),
     )
 }
 
