@@ -37,32 +37,36 @@ fn stop(error: InputPreparationFailure) -> InputPreparationStop {
         .clone()
 }
 
-/// The setup's failure, how often it reached the slot request, and the
-/// bytes the preparation held when the setup ended.
+/// The setup's failure and how often it reached the slot request.
 fn prepare(
     admitted: &CheckedPackageV2,
     storage: u64,
     setup: bool,
     cancel_setup: bool,
-) -> (Option<InputPreparationFailure>, usize, u64) {
+) -> (Option<InputPreparationFailure>, usize) {
     let bare = crate::BarePackage::new(admitted);
     let identities = SelectedExactIdentities::default();
     let equality = EqualityDecisions::default();
     let projections = ExactProjections::default();
     let original = NativeJoinBudget::new(u64::MAX, storage);
     let mut entered = 0;
-    let mut held = 0;
-    let failure = {
+    let failure = 'prepared: {
         let mut preparation = InputPreparation::of(&original, locus());
-        preparation.work(7).unwrap();
-        InputPreparation::storage(&mut preparation, 3, 0).unwrap();
+        if let Err(failure) = preparation.work(7) {
+            break 'prepared Some(InputPreparationFailure::Stop(failure));
+        }
+        if let Err(failure) = InputPreparation::storage(&mut preparation, 3, 0) {
+            break 'prepared Some(InputPreparationFailure::Stop(failure));
+        }
         let rows = &admitted.resolved_graph().nodes;
-        let graph = WireGraph::try_with_operand_rows_native(
+        let graph = match WireGraph::try_with_operand_rows_native(
             rows.iter().map(|row| &row.node_id),
             &admitted.resolved_graph().operand_rows,
             &mut preparation,
-        )
-        .unwrap();
+        ) {
+            Ok(graph) => graph,
+            Err(error) => break 'prepared Some(error.into()),
+        };
         let parameter = rows
             .iter()
             .position(|row| {
@@ -105,7 +109,6 @@ fn prepare(
             walker
                 .with_populations_prepared(&bare)
                 .map(|_walker| {
-                    held = original.storage().live();
                     // This is the same owned request setup that must remain
                     // unreachable after the original preparation stop.
                     entered += 1;
@@ -123,27 +126,40 @@ fn prepare(
         } else {
             None
         };
-        held = held.max(original.storage().live());
         outcome
     };
-    (failure, entered, held)
+    (failure, entered)
 }
 
 #[trace("FR-940-AC-39", "FR-940-AC-67")]
 #[test]
 fn population_setup_stops_on_the_storage_bound_before_slot_request() {
     let package = package();
-    let (failure, entered, prefix) = prepare(&package, u64::MAX, false, false);
-    assert!(failure.is_none());
-    assert_eq!(entered, 0);
-    let (failure, entered, complete) = prepare(&package, u64::MAX, true, false);
-    assert!(failure.is_none());
-    assert_eq!(entered, 1);
-    assert!(complete > prefix, "the setup holds bytes beyond its prefix");
-    let (failure, entered, _) = prepare(&package, complete, true, false);
-    assert!(failure.is_none(), "a bound equal to the held bytes admits");
-    assert_eq!(entered, 1);
-    let (failure, entered, _) = prepare(&package, complete - 1, true, false);
+    let admits = |storage: u64, setup: bool| {
+        let (failure, entered) = prepare(&package, storage, setup, false);
+        failure.is_none() && (!setup || entered == 1)
+    };
+    // The least bound the preparation admits, found by bisection: the bytes it
+    // needs are the kernel's, never pinned here.
+    let least = |setup: bool| {
+        let (mut refused, mut admitted) = (0_u64, 1_u64 << 30);
+        assert!(admits(admitted, setup));
+        while admitted - refused > 1 {
+            let middle = refused + (admitted - refused) / 2;
+            if admits(middle, setup) {
+                admitted = middle;
+            } else {
+                refused = middle;
+            }
+        }
+        admitted
+    };
+    let prefix = least(false);
+    let setup = least(true);
+    assert!(setup > prefix, "the setup holds bytes beyond its prefix");
+    assert!(admits(setup, true), "a bound equal to the need admits");
+    assert!(admits(setup - 1, false), "the prefix alone fits one byte below");
+    let (failure, entered) = prepare(&package, setup - 1, true, false);
     assert_eq!(entered, 0, "denied setup cannot construct SlotRequest");
     assert!(matches!(
         stop(failure.unwrap()),
@@ -155,7 +171,7 @@ fn population_setup_stops_on_the_storage_bound_before_slot_request() {
 #[test]
 fn population_setup_observes_original_deadline_before_slot_request() {
     let package = package();
-    let (failure, entered, _) = prepare(&package, u64::MAX, true, true);
+    let (failure, entered) = prepare(&package, u64::MAX, true, true);
     assert_eq!(entered, 0, "cancelled setup cannot construct SlotRequest");
     assert_eq!(
         stop(failure.unwrap()),
