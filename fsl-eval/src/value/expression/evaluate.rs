@@ -2909,19 +2909,16 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         if let Some(provenance) = trail.provenance(&Value::Collection(ValueArc::clone(collection)))
         {
             return Some(FoundProvenance::Recorded(provenance));
-        }} or die 3;
-s{        Some(Provenance::built(trail.observation.clone(), occurrence))
-    }}{        Some(FoundProvenance::Built(Provenance::built(
-            trail.observation.clone(),
-            occurrence,
-        )))
-    }
+        }
         let occurrence = self
             .world
             .graph()
             .and_then(|graph| occurrence_at(graph, node.location()?, None))
             .or_else(|| node.occurrence())?;
-        Some(Provenance::built(trail.observation.clone(), occurrence))
+        Some(FoundProvenance::Built(Provenance::built(
+            trail.observation.clone(),
+            occurrence,
+        )))
     }
 
     /// Converts a stop to an `Evaluation`. A kernel `CheckedInvariant` is an
