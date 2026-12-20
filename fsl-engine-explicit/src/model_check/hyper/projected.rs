@@ -5,6 +5,7 @@
 //! has: the skipped and visible moves, the search horizon, the counterexample
 //! of kind `Projected` and the three-valued confirmation of a rejecting state.
 
+use fsl_eval::context::EvalContext;
 use fsl_eval::hyper::{ComponentStep, HyperTransition, ParameterBinding};
 use fsl_eval::temporal::{evaluate_projected_prefix, TemporalOutcome};
 use fsl_replay_base::model_check::hyper_counterexample::{
@@ -17,7 +18,6 @@ use super::{
     fault, stopped, tree_path, widen, InstanceRun, Positions, ProductStateId, RetainedEdge, Run,
     Totals,
 };
-use crate::model_check::exec;
 use crate::model_check::refusal::ModelCheckRefusal;
 
 impl<'a> Run<'_, 'a> {
@@ -25,16 +25,17 @@ impl<'a> Run<'_, 'a> {
     /// phase's rejecting monitor states, undefined evaluations and refused
     /// `match`es. A run in which no instance finds one holds, or reaches its
     /// search horizon with no counterexample of at most `max_depth` moves.
-    pub(super) fn decide_projected(
+    pub(super) fn decide_projected<'b>(
         &self,
         instances: &[Vec<ParameterBinding>],
         totals: Totals,
+        ctx: &mut EvalContext<'b>,
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
         self.each_instance(
             instances,
             totals,
-            |instance, totals| self.projected_instance(instance, totals),
-            |explored, totals| {
+            |instance, totals, ctx| self.projected_instance(instance, totals, ctx),
+            |explored, totals, ctx| {
                 if let Some(options) = self.request.fingerprint {
                     return Ok(HyperOutcome::FingerprintComplete {
                         fingerprint_bits: options.bits.get(),
@@ -44,25 +45,27 @@ impl<'a> Run<'_, 'a> {
                     });
                 }
                 Ok(HyperOutcome::Holds {
-                    certificates: self.certificates(explored)?,
+                    certificates: self.certificates(explored, ctx)?,
                     stats: totals.stats(),
                 })
             },
+            ctx,
         )
     }
 
     /// One instance of an HP-6 item.
-    fn projected_instance<'x>(
+    fn projected_instance<'x, 'b>(
         &'x self,
         instance: &'x [ParameterBinding],
         totals: &mut Totals,
-    ) -> Result<InstanceRun<'x, 'a>, ModelCheckRefusal> {
+        ctx: &'x mut EvalContext<'b>,
+    ) -> Result<InstanceRun<'x, 'a, 'b>, ModelCheckRefusal> {
         let horizon = self.request.max_depth;
-        let run = match self.explore(instance, horizon, totals)? {
+        let run = match self.explore(instance, horizon, totals, ctx)? {
             Ok(run) => run,
             Err(outcome) => return Ok((None, Some(outcome))),
         };
-        let outcome = match self.first_phase(&run, totals)? {
+        let outcome = match self.first_phase(&run, totals, ctx)? {
             Some((_, hit)) => Some(Self::finding(hit, totals)?),
             None => match horizon {
                 Some(depth) if run.bounded => Some(HyperOutcome::BoundReached {
@@ -78,7 +81,7 @@ impl<'a> Run<'_, 'a> {
 
     /// Whether `transition` is a skip move: a component takes a skipped step.
     /// A visible move takes none.
-    fn is_skip_move(run: &super::Explored<'_, '_>, transition: &HyperTransition) -> bool {
+    fn is_skip_move(run: &super::Explored<'_, '_, '_>, transition: &HyperTransition) -> bool {
         transition.0.iter().enumerate().any(|(component, step)| {
             matches!(step, ComponentStep::Model(taken) if run.product.skipped(component, taken))
         })
@@ -89,7 +92,7 @@ impl<'a> Run<'_, 'a> {
     /// move enters a projected position (PA-2).
     pub(super) fn position_of(
         &self,
-        run: &super::Explored<'_, '_>,
+        run: &super::Explored<'_, '_, '_>,
         edges: &[&RetainedEdge<HyperTransition>],
     ) -> u64 {
         if self.projected {
@@ -110,7 +113,7 @@ impl<'a> Run<'_, 'a> {
 
     /// The mark of `component`'s step in the move `transition`.
     pub(super) fn mark(
-        run: &super::Explored<'_, '_>,
+        run: &super::Explored<'_, '_, '_>,
         component: usize,
         transition: &HyperTransition,
     ) -> StepMark {
@@ -128,12 +131,13 @@ impl<'a> Run<'_, 'a> {
     /// value limit.
     pub(super) fn confirmed_rejection(
         &self,
-        run: &super::Explored<'_, '_>,
+        run: &super::Explored<'_, '_, '_>,
         at: ProductStateId,
         totals: &Totals,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<(), HyperOutcome>, ModelCheckRefusal> {
         let (root, path) = tree_path(&run.graph, at);
-        let mut retained = vec![run.state_at(root)?];
+        let mut retained = vec![run.state_at(root, ctx)?];
         // Projected position 0 is the initial state; each later one is the
         // state a visible move entered (PA-2).
         for edge in &path {
@@ -142,7 +146,7 @@ impl<'a> Run<'_, 'a> {
                 .transition(edge)
                 .ok_or_else(|| fault("a-retained-edge-has-a-transition"))?;
             if !Self::is_skip_move(run, transition) {
-                retained.push(run.state_at(edge.target)?);
+                retained.push(run.state_at(edge.target, ctx)?);
             }
         }
         let sequence: Vec<_> = retained.iter().collect();
@@ -152,14 +156,12 @@ impl<'a> Run<'_, 'a> {
             instance: run.instance,
             sequence,
         };
-        let bounds = exec::bounds(self.request.value, self.cancel);
-        let mut eval = self.request.evaluator_clause.exec(&bounds);
         let outcome =
-            evaluate_projected_prefix(self.request.evaluator_clause, len, &mut letters, &mut eval)
+            evaluate_projected_prefix(self.request.evaluator_clause, len, &mut letters, ctx)
                 .map_err(|_| fault("the-evaluator-reads-the-projected-prefix"))?;
         match outcome {
             TemporalOutcome::Violated { .. } => Ok(Ok(())),
-            TemporalOutcome::Incomplete(record) => Ok(Err(self.record_stop(&record, totals)?)),
+            TemporalOutcome::Incomplete(record) => Ok(Err(Self::record_stop(record, totals))),
             TemporalOutcome::WindowLimitReached(_) => Ok(Err(stopped(
                 IncompleteCause::ResourceExhausted,
                 None,
@@ -176,13 +178,14 @@ impl<'a> Run<'_, 'a> {
     /// projected position the visible steps reach.
     pub(super) fn projected_counterexample(
         &self,
-        run: &super::Explored<'_, '_>,
+        run: &super::Explored<'_, '_, '_>,
         at: ProductStateId,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<HyperCounterexample, ModelCheckRefusal> {
         let (root, path) = tree_path(&run.graph, at);
         let trace_position = self.position_of(run, &path);
-        let lifted = self.lift(run, root, &path)?;
-        let traces = self.traces(run, &lifted, None, None, true)?;
+        let lifted = self.lift(run, root, &path, ctx)?;
+        let traces = self.traces(run, &lifted, None, None, true, ctx)?;
         Ok(HyperCounterexample {
             kind: HyperCounterexampleKind::Projected,
             instance: Self::instance_of(run.instance),

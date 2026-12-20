@@ -11,9 +11,9 @@ use fsl_eval::hyper::{
     closed_state_key, horizon, judge_closed_tuple, ClosedExecution, ClosedInputs, ClosedLocus,
     ClosedUndefined, ClosedVerdict,
 };
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_eval::simulation::{ExpansionStop, StateKey, TransitionSystem};
-use fsl_foundation::diagnostic::EncodingRefusal;
+use fsl_eval::simulation::{ExpansionStop, StateKey, StateKeyError, TransitionSystem};
 use ix_trace_rs::implements;
 
 /// An invariant of the closed reading broke.
@@ -62,12 +62,13 @@ fn read_closed_undefined(
     inputs: &ClosedInputs<'_>,
     systems: &[&ModelSystem<'_>],
     executions: &[&ClosedExecution],
+    ctx: &mut EvalContext<'_>,
 ) -> ClosedRead {
-    match judge_closed_tuple(inputs, executions) {
+    match judge_closed_tuple(inputs, executions, ctx) {
         // A contract at a position before the `match` or atom with no value
         // is read first (UE-4).
         ClosedVerdict::Undefined(found) => {
-            return match read_contracts(inputs, systems, executions, Some(found.position)) {
+            return match read_contracts(inputs, systems, executions, Some(found.position), ctx) {
                 ClosedRead::Clear => ClosedRead::Undefined(found),
                 earlier => earlier,
             };
@@ -76,14 +77,15 @@ fn read_closed_undefined(
             return ClosedRead::Unmatched;
         }
         stopped @ (ClosedVerdict::MatchUndetermined { .. }
-        | ClosedVerdict::Incomplete { .. }
+        | ClosedVerdict::Stopped { .. }
+        | ClosedVerdict::Incomplete(_)
         | ClosedVerdict::FamilyIncomplete(_)
         | ClosedVerdict::FamilyIncompleteShared(_)
         | ClosedVerdict::NativeConstruction(_)
         | ClosedVerdict::Fault(_)) => return ClosedRead::Stopped(stopped),
         ClosedVerdict::Holds | ClosedVerdict::Violated { .. } => {}
     }
-    read_contracts(inputs, systems, executions, None)
+    read_contracts(inputs, systems, executions, None, ctx)
 }
 );
 
@@ -110,6 +112,7 @@ fn read_contracts(
     systems: &[&ModelSystem<'_>],
     executions: &[&ClosedExecution],
     before: Option<u64>,
+    ctx: &mut EvalContext<'_>,
 ) -> ClosedRead {
     let clause = inputs.clause;
     let evaluator_clause = clause;
@@ -138,7 +141,7 @@ fn read_contracts(
                 let Some(system) = systems.get(component) else {
                     return ClosedRead::Stopped(closed_fault("a-component-has-a-system"));
                 };
-                let expansion = match system.successors(state) {
+                let expansion = match system.successors(state, ctx) {
                     Ok(expansion) => expansion,
                     Err(stop) => return ClosedRead::Expansion { component, stop },
                 };
@@ -170,16 +173,18 @@ fn read_contracts(
 ///
 /// # Errors
 ///
-/// [`EncodingRefusal`] when the state has no canonical key.
+/// [`StateKeyError`] when the state has no canonical key, or a kernel bound
+/// stopped its encoding.
 #[implements("FR-173-AC-7")]
 pub(crate) fn closed_found_state_key(
     system: &ModelSystem<'_>,
     clause: &CheckedHyperClause,
     execution: &ClosedExecution,
     found: &ClosedUndefined,
-) -> Result<Option<StateKey>, EncodingRefusal> {
+    ctx: &EvalContext<'_>,
+) -> Result<Option<StateKey>, StateKeyError> {
     let Some(index) = found.state else {
-        return closed_state_key(system, clause, execution, found.position);
+        return closed_state_key(system, clause, execution, found.position, ctx);
     };
     let Some(state) = execution.states.get(index) else {
         return Ok(None);
@@ -188,6 +193,7 @@ pub(crate) fn closed_found_state_key(
         .state_key(
             state,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            ctx,
         )
         .map(|(_, key)| Some(key))
 }

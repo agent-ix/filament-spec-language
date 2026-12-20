@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::hyper::HyperForm;
 use fsl_eval::automaton::PropertyAutomaton;
+use fsl_eval::context::EvalContext;
 use fsl_eval::fairness::{Analysis, Constraint, EdgeLabel, Graph, Identity, Outcome, Strength};
 use fsl_eval::hyper::{ComponentStep, HyperFinding, HyperTransition, Property};
 use fsl_eval::simulation::model::ModelSystem;
@@ -23,7 +24,8 @@ use super::{fault, Explored, ModelCheckRefusal, ProductStateId, Run};
 impl<'a> Run<'_, 'a> {
     pub(super) fn certificates(
         &self,
-        explored: &[Explored<'_, '_>],
+        explored: &[Explored<'_, '_, '_>],
+        ctx: &EvalContext<'_>,
     ) -> Result<
         Vec<fsl_replay_base::model_check::outcome::ProductClosureCertificate>,
         ModelCheckRefusal,
@@ -47,7 +49,7 @@ impl<'a> Run<'_, 'a> {
                     .iter()
                     .enumerate()
                     .map(|(index, member)| {
-                        let state = run.state_at(ProductStateId(index))?;
+                        let state = run.state_at(ProductStateId(index), ctx)?;
                         let key = (self.encode_product_key)(
                             &run.product.key(&state),
                             self.request.limits.identity,

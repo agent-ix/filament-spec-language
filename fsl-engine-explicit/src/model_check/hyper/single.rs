@@ -49,7 +49,8 @@ use fsl_foundation::budget::OutputAdmission;
 
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Cancel, ValueLimits};
+use filament_exact::{Cancel, Stop};
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::fairness::{
@@ -72,7 +73,7 @@ use fsl_replay_base::model_check::counterexample::{
 use fsl_replay_base::model_check::existential_outcome::{
     ExistentialInstanceOutcome, ExistentialOutcome,
 };
-use fsl_replay_base::model_check::limits::{value_bound, DEFAULT_WITNESS_SEED};
+use fsl_replay_base::model_check::limits::DEFAULT_WITNESS_SEED;
 use fsl_replay_base::model_check::outcome::{ProductStateKey, RunStats};
 use fsl_replay_base::model_check::state_graph::{
     LassoWitness, ModelLasso, ModelPath, OpenCause, WitnessSource,
@@ -88,7 +89,7 @@ use super::{
     fault, instances, retain_with_fingerprint, tree_path, widen, FairModel, HyperGraph, Positions,
     ProductStateId, RetainedEdge, Totals, BOUND_POSITIONS,
 };
-use crate::model_check::check::not_simulated;
+use crate::model_check::check::{key_refusal, not_simulated, stopped_refusal};
 use crate::model_check::exec;
 use crate::model_check::fair_walk::fairness_constraints;
 use crate::model_check::refusal::HyperRefusal;
@@ -120,8 +121,49 @@ pub struct SingleExistentialRequest<'a> {
     pub max_depth: Option<usize>,
     /// Phase 0's seed; `None` runs under [`DEFAULT_WITNESS_SEED`].
     pub seed: Option<u64>,
-    /// The value limits of each atom and each candidate's body.
-    pub value: ValueLimits,
+}
+
+/// `steps`, copied under the route's bounds and storage.
+fn copy_steps(steps: &[ModelStep], ctx: &EvalContext<'_>) -> Result<Vec<ModelStep>, Stop> {
+    let mut copied = Vec::with_capacity(steps.len());
+    for step in steps {
+        copied.push(step.copy_within(ctx.bounds(), ctx.builder())?);
+    }
+    Ok(copied)
+}
+
+/// `path`, copied under the route's bounds and storage.
+fn copy_path(path: &ModelPath, ctx: &EvalContext<'_>) -> Result<ModelPath, Stop> {
+    Ok(ModelPath {
+        initial: path.initial,
+        steps: copy_steps(&path.steps, ctx)?,
+    })
+}
+
+/// `witness`, copied under the route's bounds and storage.
+fn copy_witness(witness: &LassoWitness, ctx: &EvalContext<'_>) -> Result<LassoWitness, Stop> {
+    Ok(LassoWitness {
+        lasso: ModelLasso {
+            path: copy_path(&witness.lasso.path, ctx)?,
+            loop_entry: witness.lasso.loop_entry,
+        },
+        source: witness.source.clone(),
+    })
+}
+
+/// A witness for every initial state, copied, or `None` when one is missing.
+fn copy_witnesses(
+    witnesses: &[Option<LassoWitness>],
+    ctx: &EvalContext<'_>,
+) -> Result<Option<Vec<LassoWitness>>, ModelCheckRefusal> {
+    let mut copied = Vec::with_capacity(witnesses.len());
+    for witness in witnesses {
+        let Some(witness) = witness else {
+            return Ok(None);
+        };
+        copied.push(copy_witness(witness, ctx).map_err(stopped_refusal)?);
+    }
+    Ok(Some(copied))
 }
 
 /// What one HP-5 run returns.
@@ -150,9 +192,9 @@ pub struct SingleExistentialRun {
 pub fn check_single_existential(
     request: SingleExistentialRequest<'_>,
     output_owner: &mut OutputAdmission,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
-    check_single_existential_capturing(request, output_owner, cancel, None)
+    check_single_existential_capturing(request, output_owner, None, ctx)
 }
 
 #[implements("FR-621-AC-37", "FR-173-AC-6")]
@@ -160,9 +202,10 @@ pub fn check_single_existential(
 pub fn check_single_existential_capturing(
     request: SingleExistentialRequest<'_>,
     output_owner: &mut OutputAdmission,
-    cancel: &Cancel,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
+    let cancel = ctx.bounds().cancel();
     super::super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let clause = request.clause;
     if !matches!(clause.form(), Some(HyperForm::SingleExistential)) {
@@ -173,7 +216,6 @@ pub fn check_single_existential_capturing(
     }
     let seed = request.seed.unwrap_or(DEFAULT_WITNESS_SEED);
     let budgets = Budgets {
-        value: request.subject.simulation.limits.value,
         max_candidates: request.subject.simulation.limits.expansion.max_candidates,
     };
     let no_initial = request.subject.simulation.initial.is_empty();
@@ -183,14 +225,18 @@ pub fn check_single_existential_capturing(
         }
         .into());
     };
-    let system =
-        ModelSystem::for_hyper_alias(request.subject.simulation.clone(), clause, alias.as_str())
-            .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
-    check_model_bounds(&system, BOUND_POSITIONS).map_err(not_simulated)?;
+    let system = ModelSystem::for_hyper_alias(
+        request.subject.simulation.clone(),
+        clause,
+        alias.as_str(),
+        ctx,
+    )
+    .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
+    check_model_bounds(&system, BOUND_POSITIONS, ctx).map_err(not_simulated)?;
     // An empty claim lists no instance; the run then carries none and its
     // consumer settles the typed outcome from the subject (FR-125-AC-13).
     let bindings =
-        instances(clause, std::slice::from_ref(&system), &|_| Ok(0))?.unwrap_or_default();
+        instances(clause, std::slice::from_ref(&system), &|_| Ok(0), ctx)?.unwrap_or_default();
     if no_initial {
         return Ok(SingleExistentialRun {
             phase0_started: false,
@@ -216,7 +262,7 @@ pub fn check_single_existential_capturing(
             seed,
             budgets,
             output_owner,
-            cancel,
+            ctx,
         );
     }
     let mut run = Run {
@@ -230,7 +276,7 @@ pub fn check_single_existential_capturing(
         phase0_started: false,
         accounting: accounting.map(RefCell::new),
     };
-    run.decide(&bindings)
+    run.decide(&bindings, ctx)
 }
 
 /// The instance a result names: each parameter and its key.
@@ -270,28 +316,32 @@ struct Walked {
 }
 
 /// How an instance's exploration ended.
-struct Product<'x, 'a> {
-    product: HyperProduct<'x, 'a>,
+struct Product<'x, 'a, 'b> {
+    product: HyperProduct<'x, 'a, 'b>,
     graph: HyperGraph,
     fingerprint_key_inputs: u64,
     /// Whether the search horizon cut the exploration short.
     horizon_cut: bool,
 }
 
-impl Product<'_, '_> {
-    fn state_at(&self, id: ProductStateId) -> Result<HyperState, ModelCheckRefusal> {
+impl Product<'_, '_, '_> {
+    fn state_at(
+        &self,
+        id: ProductStateId,
+        ctx: &EvalContext<'_>,
+    ) -> Result<HyperState, ModelCheckRefusal> {
         self.graph
-            .state_at(&self.product, id)
+            .state_at(&self.product, id, ctx)
             .map_err(|error| error.model_refusal(IdentityLimits::default()))
     }
 }
 
 /// The exploration of one instance: its product, or why it has none.
-enum Explored<'x, 'a> {
+enum Explored<'x, 'a, 'b> {
     /// The run stopped before it had a graph.
     Halted(RunEnd),
     /// The retained product and how its exploration ended.
-    Product(Box<Product<'x, 'a>>, RunEnd),
+    Product(Box<Product<'x, 'a, 'b>>, RunEnd),
 }
 
 /// An initial state's part of the product: what is reachable from its product
@@ -307,9 +357,9 @@ struct Part {
 }
 
 /// One instance's decision under way.
-struct Decision<'d, 'r, 'x, 'a, 'capture> {
+struct Decision<'d, 'r, 'x, 'a, 'b, 'capture> {
     run: &'d Run<'r, 'a, 'capture>,
-    product: &'d Product<'x, 'a>,
+    product: &'d Product<'x, 'a, 'b>,
     end: &'d RunEnd,
     /// The product states the run did not fully expand, with the reason.
     open: BTreeMap<ProductStateId, OpenCause>,
@@ -333,11 +383,12 @@ struct Run<'r, 'a, 'capture> {
 
 impl<'a> Run<'_, 'a, '_> {
     #[implements("FR-181-AC-1")]
-    fn decide(
+    fn decide<'b>(
         &mut self,
         bindings: &[Vec<ParameterBinding>],
+        ctx: &mut EvalContext<'b>,
     ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
-        let sampled = match self.sample(bindings)? {
+        let sampled = match self.sample(bindings, ctx)? {
             Ok(sampled) => sampled,
             Err(halt) => {
                 // Phase 0 stopped before any exploration: nothing is decided.
@@ -368,36 +419,38 @@ impl<'a> Run<'_, 'a, '_> {
         let mut instances = Vec::with_capacity(bindings.len());
         for (binding, sampled) in bindings.iter().zip(sampled) {
             let mut mine = Totals::default();
-            let explored = self.explore(binding, &mut totals, &mut mine)?;
+            // QSL-4942 context gap: the product lends `ctx` for its life, and
+            // every reading of the explored product needs it again.
+            let explored = self.explore(binding, &mut totals, &mut mine, ctx)?;
             let outcome = match &explored {
-                Explored::Halted(end) => Self::undecided(&sampled.witnesses, retained_end(end)?),
+                Explored::Halted(end) => {
+                    Self::undecided(&sampled.witnesses, retained_end(end)?, ctx)?
+                }
                 Explored::Product(product, end) => {
-                    let initials = self
-                        .system
-                        .try_initial()
-                        .map_err(|stop| {
+                    let mut initials = Vec::new();
+                    for state in self.system.try_initial(ctx).map_err(|stop| {
+                        if stop.kernel_stop().is_some() {
+                            ModelCheckRefusal::StateUnobservable(stop)
+                        } else {
                             not_simulated(fsl_eval::simulation::NotSimulated::native_construction(
                                 stop,
                             ))
-                        })?
-                        .iter()
-                        .map(|state| {
-                            self.system
-                                .state_key(state, IdentityLimits::default())
-                                .map(|(bytes, _)| {
-                                    fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
-                                })
-                                .map_err(ModelCheckRefusal::Encoding)
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
+                        }
+                    })? {
+                        let (bytes, _) = self
+                            .system
+                            .state_key(&state, IdentityLimits::default(), ctx)
+                            .map_err(key_refusal)?;
+                        initials.push(fsl_eval::simulation::StateKey::from_canonical_bytes(bytes));
+                    }
                     Decision {
                         run: self,
                         product,
                         end,
-                        open: Self::open_states(product)?,
+                        open: Self::open_states(product, ctx)?,
                         initials,
                     }
-                    .decide(&sampled.witnesses)?
+                    .decide(&sampled.witnesses, ctx)?
                 }
             };
             let certificate = if matches!(outcome, ExistentialOutcome::Witnessed { .. }) {
@@ -410,15 +463,15 @@ impl<'a> Run<'_, 'a, '_> {
                     .iter()
                     .enumerate()
                     .map(|(index, member)| {
-                        let state = product.state_at(ProductStateId(index))?;
+                        let state = product.state_at(ProductStateId(index), ctx)?;
                         let key = match &member.key {
                             Some(bytes) => {
                                 fsl_eval::simulation::StateKey::from_canonical_bytes(bytes.clone())
                             }
                             None => product
                                 .product
-                                .encoded_state_key(&state, IdentityLimits::default())
-                                .map_err(ModelCheckRefusal::Encoding)?,
+                                .encoded_state_key(&state, IdentityLimits::default(), ctx)
+                                .map_err(key_refusal)?,
                         };
                         let key = ProductStateKey(key);
                         Ok((key, state.property, member.findings.clone()))
@@ -477,6 +530,7 @@ impl<'a> Run<'_, 'a, '_> {
     fn sample(
         &mut self,
         bindings: &[Vec<ParameterBinding>],
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Vec<Sampled>, Halt>, ModelCheckRefusal> {
         let count = self.request.subject.simulation.initial.len();
         let samples = self.request.limits.witness_samples;
@@ -499,17 +553,17 @@ impl<'a> Run<'_, 'a, '_> {
         // instance that has no witness yet for this initial state.
         for _ in bindings {
             all.push(Sampled {
-                witnesses: vec![None; count],
+                witnesses: (0..count).map(|_| None).collect(),
                 stopped: 0,
             });
         }
         for initial in 0..count {
             for walk in 0..samples {
-                if let Some(halt) = cancelled(self.cancel) {
+                if let Some(halt) = cancelled(ctx) {
                     return Ok(Err(halt));
                 }
                 let trace = trace_index(initial, samples, walk)?;
-                let walked = match self.walk(&sampler, initial, trace)? {
+                let walked = match self.walk(&sampler, initial, trace, ctx)? {
                     Ok(walked) => walked,
                     Err(halt) => return Ok(Err(halt)),
                 };
@@ -525,7 +579,7 @@ impl<'a> Run<'_, 'a, '_> {
                         pending = true;
                         continue;
                     };
-                    match self.witness(binding, initial, candidate)? {
+                    match self.witness(binding, initial, candidate, ctx)? {
                         Ok(Some(witness)) => {
                             if let Some(slot) = sampled.witnesses.get_mut(initial) {
                                 *slot = Some(witness);
@@ -549,6 +603,7 @@ impl<'a> Run<'_, 'a, '_> {
         sampler: &filament_semantic_value::selection::DefinitionRef,
         initial: usize,
         trace: u64,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Walked, Halt>, ModelCheckRefusal> {
         let limits = &self.request.limits;
         let horizon = self.request.max_depth;
@@ -565,27 +620,31 @@ impl<'a> Run<'_, 'a, '_> {
                 });
             }
         }
-        let walked = fsl_eval::simulation::model::sample_model_walk(
+        // The walk holds the route context; the end test polls the same
+        // cancellation handle and reads the key the walk already encoded.
+        let cancel = ctx.bounds().cancel();
+        let walked = fsl_eval::simulation::model::sample_model_walk_keyed(
             &self.system,
             initial,
-            BOUND_POSITIONS,
-            sampler,
-            self.seed,
-            trace,
-            step_ceiling(limits, horizon),
-            Some(&self.walks),
-            |state| {
-                if let Some(halt) = cancelled(self.cancel) {
-                    stop = Some(Ok(halt));
-                    return true;
-                }
-                let key = match self.system.state_key(state, IdentityLimits::default()) {
-                    Ok((key, _)) => key,
-                    Err(refusal) => {
-                        stop = Some(Err(ModelCheckRefusal::Encoding(refusal)));
+            fsl_eval::simulation::model::ModelWalkSettings {
+                position_limit: BOUND_POSITIONS,
+                sampler,
+                seed: self.seed,
+                trace,
+                max_steps: step_ceiling(limits, horizon),
+            },
+            &self.walks,
+            |state, key| {
+                if cancel.poll() {
+                    if let Some(source) = cancel.cause() {
+                        stop = Some(Ok(Halt {
+                            cause: IncompleteCause::Cancelled { source },
+                            limit: None,
+                        }));
                         return true;
                     }
-                };
+                }
+                let key = key.as_bytes().to_vec();
                 let position = states.len();
                 if let Some(entry) = seen.get(&key) {
                     revisit = Some(*entry);
@@ -595,16 +654,25 @@ impl<'a> Run<'_, 'a, '_> {
                 states.push(state.clone());
                 false
             },
+            ctx,
         );
         if let Some(stop) = stop {
             return stop.map(Err);
         }
-        let trace = walked.map_err(|refusal| match refusal {
-            fsl_eval::simulation::NotSimulated::KeyEncoding(refusal) => {
-                ModelCheckRefusal::Encoding(refusal)
+        let trace = match walked {
+            Ok(trace) => trace,
+            Err(fsl_eval::simulation::NotSimulated::KeyEncoding(refusal)) => {
+                return Err(ModelCheckRefusal::Encoding(refusal))
             }
-            _ => fault("phase-zero-walk-samples"),
-        })?;
+            // A bound or an interruption of the walk stops phase 0.
+            Err(fsl_eval::simulation::NotSimulated::Stopped(stop)) => {
+                return match exec::record(ctx, stop) {
+                    Ok(record) => Ok(Err(halt_of(record))),
+                    Err(other) => Err(stopped_refusal(other)),
+                };
+            }
+            Err(_) => return Err(fault("phase-zero-walk-samples")),
+        };
         let provenance = trace
             .provenance
             .ok_or_else(|| fault("sampled-trace-has-provenance"))?;
@@ -643,6 +711,7 @@ impl<'a> Run<'_, 'a, '_> {
         instance: &[ParameterBinding],
         initial: usize,
         candidate: &Candidate,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Option<LassoWitness>, Halt>, ModelCheckRefusal> {
         let entry = candidate.entry;
         let length = candidate.states.len();
@@ -651,9 +720,9 @@ impl<'a> Run<'_, 'a, '_> {
         };
         let mut enabled: Vec<Vec<ModelTransition>> = Vec::with_capacity(loop_steps.len());
         for state in candidate.states.get(entry..).into_iter().flatten() {
-            let expansion = match self.walks.successors(&self.system, state) {
+            let expansion = match self.walks.successors(&self.system, state, ctx) {
                 Ok(expansion) => expansion,
-                Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
+                Err(stop) => return expansion_stop(stop, self.budgets, ctx).map(Err),
             };
             // A contract conjunction with no value, or undecided, leaves what
             // the state enables unknown: the loop is not shown fair.
@@ -684,8 +753,6 @@ impl<'a> Run<'_, 'a, '_> {
             instance,
             sequence: hyper.iter().collect(),
         };
-        let bounds = exec::bounds(self.request.value, self.cancel);
-        let mut eval = self.request.evaluator_clause.exec(&bounds);
         let component = ComponentTrace::Lasso {
             prefix: widen(entry),
             loop_len: widen(length - entry),
@@ -694,7 +761,7 @@ impl<'a> Run<'_, 'a, '_> {
             self.request.evaluator_clause,
             &[component],
             &mut letters,
-            &mut eval,
+            ctx,
         )
         .map_err(|_| fault("the-evaluator-reads-the-candidate"))?;
         match outcome {
@@ -702,9 +769,9 @@ impl<'a> Run<'_, 'a, '_> {
             TemporalOutcome::Violated { .. } | TemporalOutcome::Undefined(_) => {
                 return Ok(Ok(None))
             }
-            TemporalOutcome::Incomplete(record) => return Ok(Err(halt_of(&record))),
+            TemporalOutcome::Incomplete(record) => return Ok(Err(halt_of(record))),
             TemporalOutcome::WindowLimitReached(_) => {
-                return Ok(Err(cancelled(self.cancel).unwrap_or(Halt {
+                return Ok(Err(cancelled(ctx).unwrap_or(Halt {
                     cause: IncompleteCause::ResourceExhausted,
                     limit: None,
                 })));
@@ -712,11 +779,22 @@ impl<'a> Run<'_, 'a, '_> {
             _ => return Err(fault("the-evaluator-reads-the-candidate-on-a-lasso")),
         }
         let entry = u32::try_from(entry).map_err(|_| fault("loop-entry-fits-u32"))?;
+        // The candidate is drawn once and tested for every instance: each
+        // witness takes its own checked copy of the steps.
+        let steps = match copy_steps(&candidate.steps, ctx) {
+            Ok(steps) => steps,
+            Err(stop) => {
+                return match exec::record(ctx, stop) {
+                    Ok(record) => Ok(Err(halt_of(record))),
+                    Err(other) => Err(stopped_refusal(other)),
+                }
+            }
+        };
         Ok(Ok(Some(LassoWitness {
             lasso: ModelLasso {
                 path: ModelPath {
                     initial: u32::try_from(initial).map_err(|_| fault("initial-index-fits-u32"))?,
-                    steps: candidate.steps.clone(),
+                    steps,
                 },
                 loop_entry: entry,
             },
@@ -785,13 +863,16 @@ impl<'a> Run<'_, 'a, '_> {
     /// its counts to `shared` and to `mine`.
     #[implements("FR-126-AC-34")]
     #[implements("FR-181-AC-16")]
-    fn explore<'x>(
+    fn explore<'x, 'b>(
         &'x self,
         instance: &'x [ParameterBinding],
         shared: &mut Totals,
         mine: &mut Totals,
-    ) -> Result<Explored<'x, 'a>, ModelCheckRefusal> {
+        ctx: &'x mut EvalContext<'b>,
+    ) -> Result<Explored<'x, 'a, 'b>, ModelCheckRefusal> {
         let limits = &self.request.limits;
+        // QSL-4942 context gap: the product holds `ctx` for its whole life,
+        // while its retained exploration and halt reading need it again.
         let built = HyperProduct::new(HyperInputs {
             systems: vec![&self.system],
             instance,
@@ -801,8 +882,7 @@ impl<'a> Run<'_, 'a, '_> {
             letters: self.request.letters,
             matcher: None,
             max_automaton_states: limits.max_automaton_states,
-            value: self.request.value,
-            cancel: self.cancel,
+            ctx,
             copy_swap: None,
             key_generators: Vec::new(),
             constraint: None,
@@ -815,24 +895,13 @@ impl<'a> Run<'_, 'a, '_> {
                         .into_end(&mut self.output_owner.borrow_mut())?,
                 ))
             }
-            Err(fsl_eval::automaton::AutomatonError::ValueLimit { limit_kind, limit }) => {
-                return Ok(Explored::Halted(
-                    stopped(
-                        ModelCheckLimit::ValueLimit {
-                            counter: limit_kind,
-                        },
-                        limit,
-                    )
-                    .into_end(&mut self.output_owner.borrow_mut())?,
-                ))
-            }
             Err(fsl_eval::automaton::AutomatonError::Cancelled(_)) => {
                 return Ok(Explored::Halted(self.cancelled_end(None)?))
             }
             Err(other) => return Err(HyperRefusal::Automaton(other).into()),
         };
         if product.start().is_err() {
-            return Ok(Explored::Halted(self.halt_end(&product)?));
+            return Ok(Explored::Halted(self.halt_end(&product, ctx)?));
         }
         let spent = limits.limits;
         let mut accounting = self.accounting.as_ref().map(RefCell::borrow_mut);
@@ -867,6 +936,7 @@ impl<'a> Run<'_, 'a, '_> {
                 self.cancel.poll() && self.cancel.cause().is_some()
             },
             accounting.as_mut().map(|capture| &mut ***capture),
+            ctx,
         )
         .map_err(|error| error.model_refusal(IdentityLimits::default()))?;
         let transitions = match &exploration.outcome {
@@ -909,7 +979,7 @@ impl<'a> Run<'_, 'a, '_> {
                 )
             }
             Outcome::Cancelled { .. } => (self.cancelled_end(None)?, false),
-            Outcome::Stopped { .. } => (self.halt_end(&product)?, false),
+            Outcome::Stopped { .. } => (self.halt_end(&product, ctx)?, false),
         };
         let end = end
             .try_into_shared(&mut self.output_owner.borrow_mut())
@@ -952,17 +1022,25 @@ impl<'a> Run<'_, 'a, '_> {
     }
 
     /// The end a product's recorded halt settles.
-    fn halt_end(&self, product: &HyperProduct<'_, '_>) -> Result<RunEnd, ModelCheckRefusal> {
+    fn halt_end(
+        &self,
+        product: &HyperProduct<'_, '_, '_>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<RunEnd, ModelCheckRefusal> {
         use fsl_eval::hyper::HyperProductHalt as ProductHalt;
         let halt = product
             .take_halt()
             .ok_or_else(|| fault("a-stopped-expansion-recorded-its-halt"))?;
         let halt = match halt {
-            ProductHalt::Expansion { stop, .. } => expansion_stop(&stop, self.budgets)?,
-            ProductHalt::ValueLimit(counter) => stopped(
-                ModelCheckLimit::ValueLimit { counter },
-                value_bound(&self.request.value, counter),
-            ),
+            ProductHalt::Expansion { stop, .. } => expansion_stop(stop, self.budgets, ctx)?,
+            // A bound or an interruption is the route's own stop record.
+            ProductHalt::Stopped(stop)
+            | ProductHalt::Atom(fsl_eval::model_subject::AtomStop::Stopped(stop)) => {
+                match exec::record(ctx, stop) {
+                    Ok(record) => halt_of(record),
+                    Err(other) => return Err(stopped_refusal(other)),
+                }
+            }
             ProductHalt::Cancelled(source) => Halt {
                 cause: IncompleteCause::Cancelled { source },
                 limit: None,
@@ -973,7 +1051,7 @@ impl<'a> Run<'_, 'a, '_> {
             },
             ProductHalt::Automaton(limit) => stopped(ModelCheckLimit::MaxAutomatonStates, limit),
             ProductHalt::AutomatonKey(error) => return Err(HyperRefusal::Automaton(error).into()),
-            ProductHalt::Atom(stop) => return Err(super::atom_halt(stop)),
+            ProductHalt::Atom(stop) => return Err(super::atom_halt(stop, ctx)),
             ProductHalt::Encoding(refusal) => return Err(ModelCheckRefusal::Encoding(refusal)),
             ProductHalt::Fault(internal) => return Err(ModelCheckRefusal::Fault(internal)),
             ProductHalt::WitnessSet(_) => return Err(fault("a-single-trace-has-no-witness-set")),
@@ -986,12 +1064,13 @@ impl<'a> Run<'_, 'a, '_> {
 
     /// The product states the run did not fully expand (ADR-022 GM-6).
     fn open_states(
-        product: &Product<'_, '_>,
+        product: &Product<'_, '_, '_>,
+        ctx: &EvalContext<'_>,
     ) -> Result<BTreeMap<ProductStateId, OpenCause>, ModelCheckRefusal> {
         let mut open = BTreeMap::new();
         for (index, state) in product.graph.states().iter().enumerate() {
             let id = ProductStateId(index);
-            if matches!(product.state_at(id)?.property, Property::Undefined { .. }) {
+            if matches!(product.state_at(id, ctx)?.property, Property::Undefined { .. }) {
                 // The first position it reads is undefined: nothing follows.
                 continue;
             }
@@ -1016,35 +1095,50 @@ impl<'a> Run<'_, 'a, '_> {
     /// The outcome of a run that has no graph to decide from: a witness for
     /// every initial state, sampled, is not checked for well-definedness;
     /// anything else decides nothing.
-    fn undecided(witnesses: &[Option<LassoWitness>], end: RunEnd) -> ExistentialOutcome {
+    fn undecided(
+        witnesses: &[Option<LassoWitness>],
+        end: RunEnd,
+        ctx: &EvalContext<'_>,
+    ) -> Result<ExistentialOutcome, ModelCheckRefusal> {
         let open = BTreeSet::new();
-        match witnesses.iter().cloned().collect::<Option<Vec<_>>>() {
+        // The sampled witnesses stay on the instance too: the outcome takes
+        // its own checked copy.
+        Ok(match copy_witnesses(witnesses, ctx)? {
             Some(lassos) if !lassos.is_empty() => {
                 ExistentialOutcome::WitnessedUnchecked { lassos, end, open }
             }
             _ => ExistentialOutcome::NoDecision { end, open },
-        }
+        })
     }
 }
 
-impl<'a> Decision<'_, '_, '_, 'a, '_> {
+impl<'a> Decision<'_, '_, '_, 'a, '_, '_> {
     /// Decide the instance (FR-181 Outcomes).
     #[implements("FR-181-AC-13")]
     fn decide(
         &self,
         sampled: &[Option<LassoWitness>],
+        ctx: &EvalContext<'_>,
     ) -> Result<ExistentialOutcome, ModelCheckRefusal> {
         let graph = &self.product.graph;
         let count = self.initials.len();
-        let mut wanted: Vec<Option<LassoWitness>> = (0..count)
-            .map(|initial| sampled.get(initial).cloned().flatten())
-            .collect();
+        // The sampled witnesses stay on the instance: the decision works on
+        // its own checked copies.
+        let mut wanted: Vec<Option<LassoWitness>> = Vec::with_capacity(count);
+        for initial in 0..count {
+            wanted.push(match sampled.get(initial) {
+                Some(Some(witness)) => {
+                    Some(copy_witness(witness, ctx).map_err(stopped_refusal)?)
+                }
+                _ => None,
+            });
+        }
         // The first trap, in subject order, and the rank in discovery order
         // it takes: the first product state of its initial state. An
         // undefined letter at that very state comes first: a position's
         // letter is read before the automaton steps on it (ADR-018 UE-4).
         let mut trap: Option<(usize, usize)> = None;
-        let fair = self.fair_model()?;
+        let fair = self.fair_model(ctx)?;
         let analyses = if wanted.iter().any(Option::is_none) {
             match self.analyses(&fair)? {
                 Ok(analyses) => analyses,
@@ -1062,13 +1156,13 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
             if slot.is_some() {
                 continue;
             }
-            let part = self.part(initial)?;
-            match self.lasso(&fair, &analyses, &part, initial)? {
+            let part = self.part(initial, ctx)?;
+            match self.lasso(&fair, &analyses, &part, initial, ctx)? {
                 Ok(Some(witness)) => *slot = Some(witness),
                 Ok(None) => {
                     let mut closed = !part.roots.is_empty();
                     for id in &part.members {
-                        if !self.closed_for_trap(*id)? {
+                        if !self.closed_for_trap(*id, ctx)? {
                             closed = false;
                             break;
                         }
@@ -1092,7 +1186,7 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
         let mut undefined = None;
         for (index, state) in graph.states().iter().enumerate() {
             if matches!(
-                self.product.state_at(ProductStateId(index))?.property,
+                self.product.state_at(ProductStateId(index), ctx)?.property,
                 Property::Undefined { .. }
             ) || Self::undefined_contract_of(&state.findings).is_some()
             {
@@ -1101,8 +1195,8 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
             }
         }
         match (undefined, trap) {
-            (Some(at), Some((_, rank))) if at <= rank => self.undefined(ProductStateId(at)),
-            (Some(at), None) => self.undefined(ProductStateId(at)),
+            (Some(at), Some((_, rank))) if at <= rank => self.undefined(ProductStateId(at), ctx),
+            (Some(at), None) => self.undefined(ProductStateId(at), ctx),
             (_, Some((initial, _))) => {
                 if let Some(options) = self.run.request.fingerprint {
                     Ok(ExistentialOutcome::FingerprintComplete {
@@ -1154,27 +1248,28 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
     fn model_state_key(
         &self,
         id: ProductStateId,
+        ctx: &EvalContext<'_>,
     ) -> Result<fsl_eval::simulation::StateKey, ModelCheckRefusal> {
-        let rebuilt = self.product.state_at(id)?;
+        let rebuilt = self.product.state_at(id, ctx)?;
         let state = rebuilt
             .components
             .first()
             .ok_or_else(|| fault("a-product-state-has-its-component"))?;
         self.run
             .system
-            .state_key(state, IdentityLimits::default())
+            .state_key(state, IdentityLimits::default(), ctx)
             .map(|(bytes, _)| fsl_eval::simulation::StateKey::from_canonical_bytes(bytes))
-            .map_err(ModelCheckRefusal::Encoding)
+            .map_err(key_refusal)
     }
 
     /// `initial`'s part of the product: what is reachable from the product
     /// states whose model state is that initial state's.
-    fn part(&self, initial: usize) -> Result<Part, ModelCheckRefusal> {
+    fn part(&self, initial: usize, ctx: &EvalContext<'_>) -> Result<Part, ModelCheckRefusal> {
         let graph = &self.product.graph;
         let state_key = self.initials.get(initial);
         let mut roots = Vec::new();
         for root in graph.initial() {
-            if Some(&self.model_state_key(*root)?) == state_key {
+            if Some(&self.model_state_key(*root, ctx)?) == state_key {
                 roots.push(*root);
             }
         }
@@ -1225,7 +1320,7 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
     /// acceptance sets. A body whose automaton has none (a safety body) accepts
     /// every run that has no bad prefix: the states the automaton still has a
     /// run in, so the `Dead` states the product keeps for UE-1 accept nothing.
-    fn fair_model(&self) -> Result<FairModel, ModelCheckRefusal> {
+    fn fair_model(&self, ctx: &EvalContext<'_>) -> Result<FairModel, ModelCheckRefusal> {
         let graph = &self.product.graph;
         let mut seen: BTreeSet<&ModelTransition> = BTreeSet::new();
         for edge in graph.edges() {
@@ -1296,7 +1391,7 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
         let accepting = |set: Option<usize>| -> Result<Vec<Vertex>, ModelCheckRefusal> {
             let mut members = Vec::new();
             for (index, _) in graph.states().iter().enumerate() {
-                let state = self.product.state_at(ProductStateId(index))?;
+                let state = self.product.state_at(ProductStateId(index), ctx)?;
                 let accepts = match (&state.property, set) {
                     (Property::After(at), Some(set)) => automaton.is_accepting_in(set, *at),
                     (Property::After(_), None) => true,
@@ -1383,6 +1478,7 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
         analyses: &[Analysis],
         part: &Part,
         initial: usize,
+        ctx: &EvalContext<'_>,
     ) -> Result<Result<Option<LassoWitness>, RunEnd>, ModelCheckRefusal> {
         let graph = &self.product.graph;
         let rank: BTreeMap<usize, usize> = part
@@ -1437,10 +1533,10 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
                     matches!(transition.0.as_slice(), [ComponentStep::Stutter])
                 })
         });
-        let mut steps = self.model_steps(&stem)?;
+        let mut steps = self.model_steps(&stem, ctx)?;
         let loop_entry = steps.len();
         if !terminal {
-            steps.extend(self.model_steps(&loop_path)?);
+            steps.extend(self.model_steps(&loop_path, ctx)?);
         }
         Ok(Ok(Some(LassoWitness {
             lasso: ModelLasso {
@@ -1460,6 +1556,7 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
     fn model_steps(
         &self,
         edges: &[&RetainedEdge<HyperTransition>],
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<ModelStep>, ModelCheckRefusal> {
         let mut steps = Vec::with_capacity(edges.len());
         for edge in edges {
@@ -1471,7 +1568,7 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
             match transition.0.as_slice() {
                 [ComponentStep::Model(transition)] => steps.push(ModelStep {
                     transition: transition.clone(),
-                    post_state: self.model_state_key(edge.target)?,
+                    post_state: self.model_state_key(edge.target, ctx)?,
                     delay: None,
                 }),
                 [ComponentStep::Stutter] => {}
@@ -1488,12 +1585,16 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
     /// without is never read as a disabled step (ADR-018 UE-6). It stays
     /// open for `Witnessed`, which also needs every letter beyond it.
     #[implements("FR-181-AC-13")]
-    fn closed_for_trap(&self, id: ProductStateId) -> Result<bool, ModelCheckRefusal> {
+    fn closed_for_trap(
+        &self,
+        id: ProductStateId,
+        ctx: &EvalContext<'_>,
+    ) -> Result<bool, ModelCheckRefusal> {
         Ok(match self.open.get(&id) {
             None => true,
             Some(OpenCause::UndecidedSuccessor) => false,
             Some(_) => {
-                let state = self.product.state_at(id)?;
+                let state = self.product.state_at(id, ctx)?;
                 state.property == Property::Dead && !state.has_unknown_successors()
             }
         })
@@ -1502,12 +1603,16 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
     /// The `Undefined` outcome for the product state `at`, whose letter has no
     /// value (ADR-023 HV-8): the canonical breadth-first path to it, `where`
     /// naming its position, and the evaluator's cause.
-    fn undefined(&self, at: ProductStateId) -> Result<ExistentialOutcome, ModelCheckRefusal> {
+    fn undefined(
+        &self,
+        at: ProductStateId,
+        ctx: &EvalContext<'_>,
+    ) -> Result<ExistentialOutcome, ModelCheckRefusal> {
         let graph = &self.product.graph;
         let Some(node) = graph.state(at) else {
             return Err(fault("an-undefined-state-is-retained"));
         };
-        let state = self.product.state_at(at)?;
+        let state = self.product.state_at(at, ctx)?;
         let (locus, transition, cause) = match &state.property {
             Property::Undefined { atom, cause, .. } => (
                 UndefinedLocus::Atom(
@@ -1530,21 +1635,23 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
             }
         };
         let (root, path) = tree_path(graph, at);
-        let steps = self.model_steps(&path)?;
+        let steps = self.model_steps(&path, ctx)?;
         // A stutter step follows a terminal state, which reads its letter once.
         if steps.len() != path.len() {
             return Err(fault("an-undefined-letter-is-reached-by-model-steps"));
         }
-        let initial = self.initial_of(&self.model_state_key(root)?)?;
+        let initial = self.initial_of(&self.model_state_key(root, ctx)?)?;
+        let position = widen(steps.len());
+        let state_key = self.model_state_key(at, ctx)?;
         Ok(ExistentialOutcome::Undefined {
             stem: ModelPath {
                 initial: u32::try_from(initial).map_err(|_| fault("initial-index-fits-u32"))?,
-                steps: steps.clone(),
+                steps,
             },
             undefined: UndefinedEvaluation {
                 site: UndefinedSite {
-                    position: widen(steps.len()),
-                    state_key: self.model_state_key(at)?,
+                    position,
+                    state_key,
                     locus,
                     transition,
                     time: None,
@@ -1576,7 +1683,7 @@ impl fsl_eval::hyper::StepMatch for Unmatched {
         &self,
         _instance: &[ParameterBinding],
         _steps: &[fsl_eval::hyper::StepLabel<'_>],
-        _exec: &mut filament_eval::Exec<'_>,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<fsl_eval::hyper::MatchReading, fsl_eval::hyper::MatchIncomplete> {
         Ok(fsl_eval::hyper::MatchReading::Holds)
     }
@@ -1585,7 +1692,7 @@ impl fsl_eval::hyper::StepMatch for Unmatched {
         &self,
         _instance: &[ParameterBinding],
         _steps: &[fsl_eval::hyper::StepLabel<'_>],
-        _exec: &mut filament_eval::Exec<'_>,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<fsl_eval::hyper::MatchReading, fsl_eval::hyper::MatchIncomplete> {
         Ok(fsl_eval::hyper::MatchReading::Holds)
     }
@@ -1604,7 +1711,7 @@ fn decide_closed(
     seed: u64,
     budgets: Budgets,
     output_owner: &mut OutputAdmission,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
     use fsl_eval::hyper::{
         closed_executions, horizon, judge_closed_tuple, ClosedInputs, ClosedStop, ClosedVerdict,
@@ -1618,7 +1725,7 @@ fn decide_closed(
         depth,
         limits.limits.max_states,
         &std::collections::BTreeSet::new(),
-        cancel,
+        ctx,
     ) {
         Ok(executions) => executions,
         Err(ClosedStop::Undefined { prefix, contract }) => {
@@ -1639,17 +1746,18 @@ fn decide_closed(
                 .ok_or_else(|| fault("a-closed-prefix-has-a-state"))
                 .and_then(|state| {
                     system
-                        .state_key(state, IdentityLimits::default())
-                        .map_err(ModelCheckRefusal::Encoding)
+                        .state_key(state, IdentityLimits::default(), ctx)
+                        .map_err(key_refusal)
                 })?;
             stats.depth = depth;
+            let position = widen(steps.len());
             let stem = ModelPath {
                 initial: u32::try_from(prefix.initial).map_err(|_| fault("an-initial-fits-u32"))?,
-                steps: steps.clone(),
+                steps,
             };
             let undefined = UndefinedEvaluation {
                 site: UndefinedSite {
-                    position: widen(steps.len()),
+                    position,
                     state_key,
                     locus: UndefinedLocus::Contract(contract.clause),
                     transition: contract.guard_of,
@@ -1657,22 +1765,27 @@ fn decide_closed(
                 },
                 cause: contract.cause,
             };
+            // Every instance names the same refutation: each takes its own
+            // checked copy.
+            let mut instances = Vec::with_capacity(bindings.len());
+            for binding in bindings {
+                instances.push(ExistentialInstanceOutcome {
+                    certificate: None,
+                    instance: named(binding),
+                    outcome: ExistentialOutcome::Undefined {
+                        stem: copy_path(&stem, ctx).map_err(stopped_refusal)?,
+                        undefined: undefined
+                            .copy_within(ctx.bounds(), ctx.builder())
+                            .map_err(stopped_refusal)?,
+                    },
+                    sampled: Vec::new(),
+                    walks_stopped: 0,
+                    stats,
+                });
+            }
             return Ok(SingleExistentialRun {
                 phase0_started: false,
-                instances: bindings
-                    .iter()
-                    .map(|binding| ExistentialInstanceOutcome {
-                        certificate: None,
-                        instance: named(binding),
-                        outcome: ExistentialOutcome::Undefined {
-                            stem: stem.clone(),
-                            undefined: undefined.clone(),
-                        },
-                        sampled: Vec::new(),
-                        walks_stopped: 0,
-                        stats,
-                    })
-                    .collect(),
+                instances,
                 seed,
             });
         }
@@ -1684,12 +1797,10 @@ fn decide_closed(
                     BTreeSet::from([OpenCause::UndecidedSuccessor]),
                 ),
                 ClosedStop::Encoding(refusal) => return Err(ModelCheckRefusal::Encoding(refusal)),
-                ClosedStop::Cancelled => (
-                    cancelled(cancel)
-                        .ok_or_else(|| fault("a-cancelled-run-has-a-cause"))?
-                        .into_end(output_owner)?,
-                    BTreeSet::new(),
-                ),
+                ClosedStop::Cancelled(stop) => match exec::record(ctx, stop) {
+                    Ok(record) => (halt_of(record).into_end(output_owner)?, BTreeSet::new()),
+                    Err(other) => return Err(stopped_refusal(other)),
+                },
                 ClosedStop::Executions { limit } => (
                     RunEnd::Stopped {
                         cause: IncompleteCause::ResourceExhausted,
@@ -1701,7 +1812,7 @@ fn decide_closed(
                     BTreeSet::new(),
                 ),
                 ClosedStop::Expansion(stop) => (
-                    expansion_stop(&stop, budgets)?.into_end(output_owner)?,
+                    expansion_stop(stop, budgets, ctx)?.into_end(output_owner)?,
                     BTreeSet::new(),
                 ),
             };
@@ -1738,11 +1849,13 @@ fn decide_closed(
     stats.product_states = widen(executions.len());
     stats.depth = depth;
     let initials = system
-        .try_initial()
+        .try_initial(ctx)
         .map_err(|stop| {
-            not_simulated(fsl_eval::simulation::NotSimulated::native_construction(
-                stop,
-            ))
+            if stop.kernel_stop().is_some() {
+                ModelCheckRefusal::StateUnobservable(stop)
+            } else {
+                not_simulated(fsl_eval::simulation::NotSimulated::native_construction(stop))
+            }
         })?
         .len();
     let matcher = Unmatched;
@@ -1753,8 +1866,6 @@ fn decide_closed(
             instance: binding,
             letters: request.letters,
             matcher: &matcher,
-            value: request.value,
-            cancel,
         };
         let mut paths = Vec::with_capacity(initials);
         let mut trapped = None;
@@ -1766,7 +1877,7 @@ fn decide_closed(
                 .iter()
                 .filter(|candidate| candidate.initial == initial)
             {
-                match judge_closed_tuple(&inputs, &[execution]) {
+                match judge_closed_tuple(&inputs, &[execution], ctx) {
                     ClosedVerdict::Holds => {
                         witness = Some(execution);
                         break;
@@ -1784,8 +1895,9 @@ fn decide_closed(
                             evaluator_clause,
                             execution,
                             found.position,
+                            ctx,
                         )
-                        .map_err(ModelCheckRefusal::Encoding)?
+                        .map_err(key_refusal)?
                         .ok_or_else(|| fault("an-undefined-position-is-a-state"))?;
                         undefined = Some((
                             ModelPath {
@@ -1832,23 +1944,22 @@ fn decide_closed(
                     }
                     // A reading that stopped settles no witness: the search is
                     // incomplete, never a trap.
-                    ClosedVerdict::Incomplete {
-                        limit: counter,
-                        cancelled,
-                        ..
-                    } => {
-                        stopped = Some(match cancelled {
-                            Some(source) => RunEnd::Stopped {
-                                cause: IncompleteCause::Cancelled { source },
-                                limit: None,
-                            },
-                            None => RunEnd::Stopped {
-                                cause: IncompleteCause::ResourceExhausted,
-                                limit: Some(ReachedLimit {
-                                    limit: ModelCheckLimit::ValueLimit { counter },
-                                    value: value_bound(&request.value, counter),
-                                }),
-                            },
+                    ClosedVerdict::Incomplete(record) => {
+                        let halt = halt_of(record);
+                        stopped = Some(RunEnd::Stopped {
+                            cause: halt.cause,
+                            limit: halt.limit,
+                        });
+                        break 'initials;
+                    }
+                    ClosedVerdict::Stopped { stop, .. } => {
+                        let halt = match exec::record(ctx, stop) {
+                            Ok(record) => halt_of(record),
+                            Err(other) => return Err(stopped_refusal(other)),
+                        };
+                        stopped = Some(RunEnd::Stopped {
+                            cause: halt.cause,
+                            limit: halt.limit,
                         });
                         break 'initials;
                     }
