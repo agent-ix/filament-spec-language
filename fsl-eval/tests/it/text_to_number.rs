@@ -2,13 +2,14 @@
 //! QSL-2241 / FSpec FR-478: checked text-to-number conversion at evaluation.
 
 use filament_checked::model::domain_package::DomainPackageRef;
-use filament_eval::{Evaluation, FamilyOutcome};
+use filament_eval::{CallFailure, Evaluation, FamilyOutcome};
 use filament_exact::{
     admit_text, Bounds, IeeeFlag, Integer, LimitKind, Outcome, Rational, Refusal, RoundingMode,
     SemanticStop, Stop, TextPayload, TextProfile, TextType, Undefined, Value, ValueLimits,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::loss::ValueLoss;
+use filament_semantic_value::supplied_stop::{SuppliedCause, SuppliedPhase};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
@@ -401,17 +402,38 @@ fn conversion_reads_input_then_target_and_stops_at_a_value_bound() {
     let string_float = call(&package, "convert_string_float", string("0.1"));
     assert!(matches!(completed(&string_float), Value::Float(_)));
 
-    for (name, value, limits, limit, bound) in [
+    // A text argument is admitted under the caller's bounds, so an input
+    // longer than the input-byte bound stops at its admission, before the
+    // conversion reads it.
+    for (name, value) in [
         (
             "convert_integer",
             text_value("42", TextProfile::UnicodeScalars),
-            ValueLimits {
-                text_input_bytes: 1,
-                ..route::LIMITS
-            },
-            LimitKind::TextInputBytes,
-            1,
         ),
+        ("convert_string_integer", string("42")),
+    ] {
+        let bounded = route::bounds_of(ValueLimits {
+            text_input_bytes: 1,
+            ..route::LIMITS
+        });
+        let call = package.call(
+            &QualifiedName::unqualified(name, &bounds(), &storage())
+                .expect("function name is an identifier"),
+            vec![value],
+            &ObjectEnvironment::default(),
+            &mut route::root(&bounded),
+        );
+        assert!(
+            matches!(
+                &call,
+                Err(CallFailure::Supplied(stop))
+                    if matches!(stop.context.phase, SuppliedPhase::Admission)
+                        && matches!(stop.cause, SuppliedCause::Limit(_))
+            ),
+            "{name}: {call:?}"
+        );
+    }
+    for (name, value, limits, limit, bound) in [
         (
             "convert_decimal",
             text_value("1.555", TextProfile::UnicodeScalars),

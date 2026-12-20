@@ -977,13 +977,13 @@ fn each_ordering_operand_is_evaluated_exactly_once() {
 }
 
 /// Compiles `function f using v(p: Float64[nearest-even], q: ..): <result>
-/// pure { <body> }` and evaluates it at `p` and `q` under `route_bounds`, returning
-/// the outcome and the IEEE flags it recorded.
+/// pure { <body> }` and evaluates it at `p` and `q` under the roomy fixture
+/// bounds, cancelled before dispatch `stop_at` when given, returning the outcome and the IEEE flags it recorded.
 fn at_operands(
     result: &str,
     body: &str,
     (p, q): (u64, u64),
-    route_bounds: &filament_exact::Bounds,
+    stop_at: Option<std::num::NonZeroU64>,
 ) -> (Outcome<Value>, Vec<IeeeFlag>) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!(
@@ -1020,6 +1020,7 @@ fn at_operands(
             )
             .unwrap_or_else(|refusal| panic!("{body}: {refusal:?}")),
     );
+    let call_bounds = route::bounds();
     let evaluation = package
         .call(
             &QualifiedName::unqualified("f", &bounds(), &storage()).expect("f is an identifier"),
@@ -1028,7 +1029,13 @@ fn at_operands(
                 Value::Float(IeeeValue::binary64(q)),
             ],
             &ObjectEnvironment::default(),
-            &mut route::root(route_bounds),
+            &mut match stop_at {
+                Some(step) => route::root(&call_bounds).stopping_at(filament_eval::StopAtStep {
+                    step,
+                    cause: filament_exact::CancelCause::Requested,
+                }),
+                None => route::root(&call_bounds),
+            },
         )
         .expect("the call runs");
     let losses: Vec<ValueLoss> = evaluation
@@ -1045,8 +1052,8 @@ fn at_operands(
 /// FR-397-AC-26: each ordering over parameters and over computed square
 /// roots returns the IEEE ordering, and a NaN operand makes it false. A
 /// square root of a negative operand records one `invalid` flag per
-/// evaluation, so the flags count how often each operand is computed. A
-/// cancelled route stops the ordering with the cancellation.
+// evaluation, so the flags count how often each operand is computed. A
+/// caller cancellation before the first dispatch stops the ordering with it.
 #[trace("TC-1091", "FR-397-AC-26")]
 #[test]
 fn an_ordering_computes_each_operand_once_and_stops_when_cancelled() {
@@ -1055,7 +1062,7 @@ fn an_ordering_computes_each_operand_once_and_stops_when_cancelled() {
     const NEGATIVE_FOUR: u64 = 0xc010_0000_0000_0000;
     const QNAN: u64 = 0x7ff8_0000_0000_0000;
     let root = |operand: &str| format!("{IEEE}sqrt({operand})");
-    let at = |body: &str, p, q| at_operands("Boolean", body, (p, q), &route::bounds());
+    let at = |body: &str, p, q| at_operands("Boolean", body, (p, q), None);
     for (operator, expected) in [("<", true), ("<=", true), (">", false), (">=", false)] {
         let parameters = format!("p {operator} q");
         let roots = format!("{} {operator} {}", root("p"), root("q"));
@@ -1081,7 +1088,7 @@ fn an_ordering_computes_each_operand_once_and_stops_when_cancelled() {
             "Boolean",
             &roots,
             (FOUR, NINE),
-            &route::cancelled(filament_exact::CancelCause::Requested),
+            Some(std::num::NonZeroU64::MIN),
         );
         assert!(
             matches!(

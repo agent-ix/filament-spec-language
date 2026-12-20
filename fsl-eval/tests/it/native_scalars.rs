@@ -27,6 +27,7 @@ use crate::support::route;
 
 mod collections;
 mod operations;
+pub(crate) mod shown;
 mod text;
 
 fn try_package(functions: &str) -> Result<CheckedPackage, Vec<SemanticCheckRefusal>> {
@@ -397,8 +398,12 @@ fn json_object_equality_and_literals() {
     }
 }
 
+/// A call's outcome with its value rendered by [`shown`], or its refusal.
 fn debug_of(result: &Result<Outcome<Value>, CallFailure>) -> String {
-    format!("{result:?}")
+    match result {
+        Ok(outcome) => shown::outcome(outcome),
+        Err(refusal) => format!("{refusal:?}"),
+    }
 }
 
 /// `entry` over `arguments` on the source route and on the package route over

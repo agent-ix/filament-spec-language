@@ -9,10 +9,10 @@
 use filament_eval::CallFailure;
 use filament_eval::FamilyOutcome;
 use filament_exact::{Bounds, Integer, LimitKind, Outcome, SemanticStop, Stop, Value, ValueLimits};
-use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::loss::ValueLoss;
+use filament_semantic_value::supplied_stop::{SuppliedCause, SuppliedPhase};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
@@ -246,17 +246,19 @@ fn product(mode: &str) -> CheckedPackage {
 /// type. Both modes return `(3,0)` with no loss (the discarded digits `00`
 /// are no rounding step); the multiplication amount is `bits(100) + bits(3)
 /// = 9` on the retained operand, not `3` on the normalized `(1,0)`, so an
-/// 8-bit integer bound stops it.
+/// 8-bit integer bound stops it. The bounded kernel counts the retained
+/// scale 2 against the target scale 0 as a scale-expansion amount of 2
+/// (FR-418), so both runs admit it.
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-3", "FSpec-FR-140-AC-8")]
 #[test]
 fn d26_a_member_literal_multiplies_at_its_retained_representation() {
     for mode in ["toward-zero", "exact"] {
         let package = product(mode);
-        let run = call(&package, vec![], &limits(9, 4, 0));
+        let run = call(&package, vec![], &limits(9, 4, 2));
         assert_eq!(run.decimal(), (int(3), 0), "{mode}");
         assert!(run.losses.is_empty(), "{mode}: {:?}", run.losses);
 
-        let narrow = call(&package, vec![], &limits(8, 4, 0));
+        let narrow = call(&package, vec![], &limits(8, 4, 2));
         assert_eq!(narrow.stop(), (LimitKind::IntegerBits, 8), "{mode}");
     }
 }
@@ -361,17 +363,25 @@ fn d19_maximum_scale_boundary_has_no_source_or_call_form() {
         "function f using v(candidate: {ty}): {ty} pure {{ candidate }}\n"
     ))
     .expect("the parameter type itself is admitted");
-    assert!(matches!(
-        package.call(
-            &QualifiedName::unqualified("f", &bounds(), &storage()).expect("f is an identifier"),
-            vec![Value::Decimal(kernel::decimal(int(1), 0))],
-            &ObjectEnvironment::default(),
-            &mut route::root(&route::bounds()),
+    let refused = package.call(
+        &QualifiedName::unqualified("f", &bounds(), &storage()).expect("f is an identifier"),
+        vec![Value::Decimal(kernel::decimal(int(1), 0))],
+        &ObjectEnvironment::default(),
+        &mut route::root(&route::bounds()),
+    );
+    // Membership in the maximal scale needs a scale expansion of 2^32 - 1,
+    // past the caller's bound, so admission stops at that bound before it
+    // decides membership.
+    assert!(
+        matches!(
+            &refused,
+            Err(CallFailure::Supplied(stop))
+                if matches!(stop.context.phase, SuppliedPhase::Admission)
+                    && stop.context.parameter == Some(0)
+                    && matches!(stop.cause, SuppliedCause::Limit(_))
         ),
-        Err(CallFailure::Input(InputRefusal::WrongValueKind {
-            parameter: 0
-        }))
-    ));
+        "{refused:?}"
+    );
 }
 
 const P: &str =

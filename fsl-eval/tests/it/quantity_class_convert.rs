@@ -24,6 +24,7 @@ use fsl_semantics::value::Member;
 use ix_trace_rs::trace;
 
 use super::quantity_literals::{package_with, truth};
+use crate::native_scalars::shown;
 use crate::support::kernel::{self, bounds, built, storage};
 use crate::support::route;
 
@@ -1088,19 +1089,27 @@ fn package_class_conversions_and_compound_operations_match_source() {
     });
 }
 
-/// One route's outcome, location and stop record, in their debug forms.
+/// One route's outcome (its value rendered by [`shown`]), location, and the
+/// stop record's location, depth and step. Frame records are not compared:
+/// a package read from bytes carries no callee identities.
 fn record(evaluation: &Evaluation) -> (String, String, String) {
     (
-        format!("{:?}", evaluation.outcome),
+        shown::family(&evaluation.outcome),
         format!("{:?}", evaluation.location),
-        format!("{:?}", evaluation.stop),
+        format!(
+            "{:?}",
+            evaluation
+                .stop
+                .as_ref()
+                .map(|stop| (&stop.location, stop.depth, stop.steps))
+        ),
     )
 }
 
 /// FR-533-AC-23: both routes enter the same shared kernel: under a zero
 /// unit-edge bound and stopped before each dispatch until the call
-/// completes, they return the same stop, location and stop record, and no
-/// result quantity.
+/// completes, they return the same stop and stop record, the same location
+/// wherever the bytes route locates it, and no result quantity.
 #[trace("FR-533-AC-23", "TC-1333", "FR-093-AC-46")]
 #[test]
 fn package_class_operations_share_kernel_stops_and_locations() {
@@ -1144,7 +1153,18 @@ fn package_class_operations_share_kernel_stops_and_locations() {
                     name,
                     &mut route::root(&bare_bounds).stopping_at(stop_at),
                 );
-                assert_eq!(record(&bytes), record(&source), "{name}: before {step}");
+                // A dispatch of a node the package carries no body-location
+                // row for (an operand leaf) is located on the source route
+                // only.
+                let (bytes_record, source_record) = (record(&bytes), record(&source));
+                assert_eq!(
+                    (&bytes_record.0, &bytes_record.2),
+                    (&source_record.0, &source_record.2),
+                    "{name}: before {step}"
+                );
+                if bytes_record.1 != "None" {
+                    assert_eq!(bytes_record.1, source_record.1, "{name}: before {step}");
+                }
                 match &source.outcome {
                     FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled { .. })) => {}
                     FamilyOutcome::Evaluated(Outcome::Completed(_)) => break,

@@ -5,7 +5,9 @@
 //! owned `filament_exact` operation, and stop with the named bound when a
 //! configured value bound or the caller's cancellation is reached.
 
-use filament_eval::FamilyOutcome;
+use std::num::NonZeroU64;
+
+use filament_eval::{FamilyOutcome, StopAtStep};
 use filament_exact::{
     compare_ieee, Bounds, CancelCause, IeeeComparison, IeeeFlag, IeeeFlags, IeeeValue, Integer,
     LimitKind, Outcome, Refusal, SemanticStop, Stop, Undefined, Value, ValueLimits,
@@ -13,6 +15,7 @@ use filament_exact::{
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::loss::ValueLoss;
+use fsl_eval::context::EvalContext;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
@@ -20,6 +23,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::{admit_ieee_profile, DefinitionRole};
 use ix_trace_rs::trace;
 
+use crate::native_scalars::shown;
 use crate::support::kernel::{self, bounds, built, storage};
 use crate::support::route;
 
@@ -41,13 +45,41 @@ fn integer_bits(integer_bits: u64) -> Bounds {
 /// Checks `function f using v(<params>): <result> pure { <body> }` and
 /// evaluates it at `arguments` under `call_bounds`.
 fn run(params: &str, result: &str, body: &str, arguments: Vec<Value>, call_bounds: &Bounds) -> Run {
+    run_in(
+        params,
+        result,
+        body,
+        arguments,
+        &mut route::root(call_bounds),
+    )
+}
+
+/// `run` under the roomy fixture bounds, cancelled by the caller before its
+/// first dispatch: the call is admitted and its first node stops.
+fn cancelled(params: &str, result: &str, body: &str, arguments: Vec<Value>) -> Run {
+    let call_bounds = route::bounds();
+    let mut ctx = route::root(&call_bounds).stopping_at(StopAtStep {
+        step: NonZeroU64::MIN,
+        cause: CancelCause::Requested,
+    });
+    run_in(params, result, body, arguments, &mut ctx)
+}
+
+/// `run` under `ctx`.
+fn run_in(
+    params: &str,
+    result: &str,
+    body: &str,
+    arguments: Vec<Value>,
+    ctx: &mut EvalContext<'_>,
+) -> Run {
     let package = checked(params, result, body);
     let evaluation = package
         .call(
             &QualifiedName::unqualified("f", &bounds(), &storage()).expect("f is an identifier"),
             arguments,
             &ObjectEnvironment::default(),
-            &mut route::root(call_bounds),
+            ctx,
         )
         .expect("the call runs");
     let located = evaluation.location.is_some();
@@ -125,7 +157,7 @@ fn f64v(bits: u64) -> Value {
 
 /// `Value` has no equality; outcomes compare by their rendering.
 fn same(actual: &Outcome<Value>, expected: Outcome<Value>) {
-    assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
+    assert_eq!(shown::outcome(actual), shown::outcome(&expected));
 }
 
 /// The run stopped at the integer-bit bound `bound`, located, with no value.
@@ -282,8 +314,8 @@ fn source_float_negation_is_total_for_each_rounding_profile() {
     }
 }
 
-/// F33: negation completes with the negated value, and under a cancelled
-/// handle stops with the caller's cancellation and no value.
+/// F33: negation completes with the negated value, and when the caller
+/// cancels before its first dispatch stops with the caller's cancellation and no value.
 #[trace("FSpec-TC-193", "FR-397-AC-27")]
 #[test]
 fn f33_ieee_negation_stops_when_the_caller_cancels() {
@@ -291,13 +323,7 @@ fn f33_ieee_negation_stops_when_the_caller_cancels() {
     same(&complete.outcome, Outcome::Completed(f32v(0xbf80_0000)));
     assert!(complete.flags.is_empty());
 
-    let cancelled = run(
-        &format!("a: {F32}"),
-        F32,
-        "-a",
-        vec![f32v(0x3f80_0000)],
-        &route::cancelled(CancelCause::Requested),
-    );
+    let cancelled = cancelled(&format!("a: {F32}"), F32, "-a", vec![f32v(0x3f80_0000)]);
     assert_cancelled(&cancelled);
     assert!(cancelled.flags.is_empty());
 }
@@ -729,7 +755,8 @@ fn ac17_conversion_into_a_float_gives_the_published_bits() {
 /// FR-397-AC-28 (F17): a standalone numeric equality returns what the owned
 /// `compare_ieee` returns over the same operands: `qn = one` and
 /// `numericEqual(qn, one)` are false, `qn != one` is true and `one = one` is
-/// true, at both widths; a cancelled handle stops the comparison.
+/// true, at both widths; a caller cancellation before the first dispatch
+/// stops the comparison.
 #[trace("TC-1091", "FR-397-AC-28")]
 #[test]
 fn f17_standalone_numeric_equality_evaluates_as_compare_ieee() {
@@ -781,13 +808,7 @@ fn f17_standalone_numeric_equality_evaluates_as_compare_ieee() {
             &roomy(&params, "Boolean", "one = one", args()).outcome,
             Outcome::Completed(Value::Boolean(true)),
         );
-        assert_cancelled(&run(
-            &params,
-            "Boolean",
-            "qn = one",
-            args(),
-            &route::cancelled(CancelCause::Requested),
-        ));
+        assert_cancelled(&cancelled(&params, "Boolean", "qn = one", args()));
     }
 }
 
