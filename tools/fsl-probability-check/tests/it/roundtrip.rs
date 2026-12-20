@@ -166,14 +166,13 @@ fn proof_source_request(
             expansion: ExpansionLimits {
                 max_candidates: 100_000,
             },
-            meter: fsl_replay::AccountingLimits::default().0,
             emit: limits.package.emit(),
         },
     };
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: simulation.limits.meter.work_units,
-            output_bytes: simulation.limits.meter.projection_bytes,
+            work_units: u64::MAX,
+            output_bytes: simulation.limits.emit.output_bytes,
         },
     );
     let subject = super::bounded::checker(package, &simulation);
@@ -208,7 +207,7 @@ fn proof_source_request(
         states: 100,
         edges: 1000,
         scalar_bits: 128,
-        accounting: fsl_replay::AccountingLimits::default().0,
+        state_edge_visits: fsl_replay::ExactProbLimits::default().max_state_edge_visits,
     };
     let written = if matches!(
         claim.form(),
@@ -299,58 +298,57 @@ fn source_request(source: &str, item: &ObligationIdentity, certificate: String) 
 
 #[trace("TC-764", "FR-282-AC-12", "FR-201-AC-11")]
 #[test]
-fn cancelling_at_every_observed_document_graph_and_arithmetic_poll_returns_no_acceptance() {
+fn a_cancelled_or_visit_bounded_check_returns_no_acceptance() {
     use filament_exact::CancelCause;
     use fsl_replay::ExactProbabilityCertificateCheck;
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::{Arc, OnceLock};
 
     proof_request_with(CLAIM, |subject, claims, item, bytes, limits| {
-        let check = |cancel: &Cancel| subject.check_document(claims, item, bytes, limits, cancel);
-        let live = Cancel::new();
-        let _counting = live.count_charges();
-        assert!(matches!(
-            check(&live).unwrap(),
-            ExactProbabilityCertificateCheck::Accepted(_)
-        ));
-        let total = live.charges();
-        assert!(total > 0);
-        // Every poll is cancelled in turn, so the work is quadratic in the poll count
-        // (about 77k polls over a 22 KB certificate document); the polls are striped
-        // across workers so the exhaustive check stays minutes, not half an hour.
-        let workers: u32 = 8;
-        std::thread::scope(|scope| {
-            for worker in 0..workers {
-                let check = &check;
-                scope.spawn(move || {
-                    for cause in [CancelCause::Requested, CancelCause::Deadline] {
-                        for at in (1 + worker..=total).step_by(workers as usize) {
-                            let slot = Arc::new(OnceLock::<Cancel>::new());
-                            let weak = Arc::downgrade(&slot);
-                            let seen = Arc::new(AtomicU32::new(0));
-                            let observed = Arc::clone(&seen);
-                            let cancel = Cancel::observing(move || {
-                                if observed.fetch_add(1, Ordering::Relaxed) + 1 == at {
-                                    weak.upgrade().unwrap().get().unwrap().cancel(cause);
-                                }
-                            });
-                            slot.set(cancel.clone()).unwrap();
-                            assert!(
-                                matches!(
-                                    check(&cancel),
-                                    Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause
-                                ),
-                                "poll {at}/{total}"
-                            );
-                            assert!(
-                                seen.load(Ordering::Relaxed) >= at,
-                                "the bounded key owner may poll again while unwinding cancellation"
-                            );
-                        }
-                    }
-                });
+        let check = |cancel: &Cancel, limits: ProbabilityDocumentLimits| {
+            subject.check_document(claims, item, bytes, limits, cancel)
+        };
+        let accepts = |visits: u64| {
+            let limits = ProbabilityDocumentLimits {
+                state_edge_visits: visits,
+                ..limits
+            };
+            matches!(
+                check(&Cancel::new(), limits),
+                Ok(ExactProbabilityCertificateCheck::Accepted(_))
+            )
+        };
+        assert!(accepts(limits.state_edge_visits));
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            let cancel = Cancel::new();
+            cancel.cancel(cause);
+            let result = check(&cancel, limits);
+            assert!(
+                matches!(&result, Err(error) if super::bounded::cancel_cause_of(error) == Some(cause)),
+                "{cause:?}: {result:?}"
+            );
+        }
+        // The least visit bound the check accepts under; one visit fewer is a
+        // search-limit stop naming the setting, never an acceptance.
+        assert!(!accepts(0));
+        let (mut low, mut high) = (0, limits.state_edge_visits);
+        while low + 1 < high {
+            let middle = low + (high - low) / 2;
+            if accepts(middle) {
+                high = middle;
+            } else {
+                low = middle;
             }
-        });
+        }
+        let short = ProbabilityDocumentLimits {
+            state_edge_visits: high - 1,
+            ..limits
+        };
+        match check(&Cancel::new(), short) {
+            Err(ProbabilityDocumentError::Stopped(record)) => {
+                assert_eq!(record.setting, Some("exact_prob.max_state_edge_visits"));
+                assert_eq!(record.bound, Some(high - 1));
+            }
+            other => panic!("one visit short of {high} must stop: {other:?}"),
+        }
     });
 }
 
@@ -939,8 +937,7 @@ fn child_limits_and_cancellation_produce_no_truth_value() {
         "s1.input_bytes",
         "s1.tokens",
         "s1.nodes",
-        "accounting.result_units",
-        "accounting.work_units",
+        "exact_prob.max_state_edge_visits",
     ] {
         let mut request = original.clone();
         request["limits"]["stages"][setting] = json!(0);
@@ -1082,7 +1079,7 @@ fn decoder_limits() -> ProbabilityDocumentLimits {
         states: 100,
         edges: 1000,
         scalar_bits: 128,
-        accounting: fsl_replay::AccountingLimits::default().0,
+        state_edge_visits: fsl_replay::ExactProbLimits::default().max_state_edge_visits,
     }
 }
 

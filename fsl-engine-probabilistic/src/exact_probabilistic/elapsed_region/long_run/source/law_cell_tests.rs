@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
+use crate::exact_probabilistic::item::fixture;
+use filament_exact::Cancel;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
-use filament_exact::Cancel;
 use fsl_replay_base::probability_certificate::region_key::types::ClockPlace;
 use ix_trace_rs::trace;
 
@@ -29,14 +30,12 @@ fn general_native_proposal_relation_does_not_allocate_its_configured_scalar_ceil
     let windows = [Region::of(&[2], &[ClockPlace::Integer(1)]).unwrap()];
     let mut retained = None;
     for scalar_bits in [64, 1 << 20] {
-        let cancel = Cancel::new();
-        let mut meter = crate::exact_probabilistic::unbounded::default_refinement_meter(&cancel);
-        let mut storage = 91;
-        let mut admission =
-            scenario
-                .operations()
-                .admission(&mut meter, &mut storage, 4096, &cancel);
+        let item = fixture::shared(Cancel::new());
+        let mut admission = scenario.operations().admission(item);
         assert!(!has_distinct_proposals(&ready, &windows, scalar_bits, &mut admission).unwrap());
+        // The view's leases are released when it drops, so the storage the
+        // relation holds is read while the view is alive.
+        let storage = item.storage().live();
         drop(admission);
         if let Some(previous) = retained {
             assert_eq!(storage, previous);

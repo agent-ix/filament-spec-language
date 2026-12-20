@@ -2,9 +2,11 @@
 //! Private producer assertions supplied with genuine upper-owned native operations.
 
 use super::*;
+use crate::exact_probabilistic::elapsed_region::scenario_support::{limited, stop_cause, storage_bound};
+use crate::exact_probabilistic::item::fixture;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
-use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind, WorkScope};
+use filament_exact::{Cancel, CancelCause};
 use ix_trace_rs::trace;
 
 type Admission<'a, O> = <O as ProbabilityOperations>::Admission<'a>;
@@ -36,16 +38,10 @@ fn edge_index_set_orders_deduplicates_and_queries_through_original_admission<
 >(
     scenario: &mut S,
 ) {
-    let work = WorkScope::new(scenario.scalar_limits());
-    let cancel = Cancel::new();
-    let mut meter = work.meter();
-    let mut storage = 23;
+    let item = fixture::shared(Cancel::new());
     let mut indices = SourceSet::new(true);
     {
-        let mut admission =
-            scenario
-                .operations()
-                .admission(&mut meter, &mut storage, 1 << 20, &cancel);
+        let mut admission = scenario.operations().admission(item);
         for index in [9, 2, 5] {
             assert_eq!(insert(&mut indices, index, &mut admission).unwrap(), None);
         }
@@ -56,13 +52,9 @@ fn edge_index_set_orders_deduplicates_and_queries_through_original_admission<
     };
     let pointer = records.as_ptr();
     let capacity = records.capacity();
-    let before = storage;
-    let spent = work.consumed_work();
     {
-        let mut admission =
-            scenario
-                .operations()
-                .admission(&mut meter, &mut storage, before, &cancel);
+        let mut admission = scenario.operations().admission(item);
+        let before = item.storage().live();
         assert_eq!(insert(&mut indices, 5, &mut admission).unwrap(), Some(()));
         assert!(indices
             .get_by(&9, &mut |left, right| {
@@ -84,20 +76,17 @@ fn edge_index_set_orders_deduplicates_and_queries_through_original_admission<
             })
             .unwrap()
             .is_none());
+        assert_eq!(
+            item.storage().live(),
+            before,
+            "duplicate and borrowed queries request no new backing storage"
+        );
     }
     let SourceMap::Admitted(records) = &indices else {
         unreachable!();
     };
     assert_eq!((records.as_ptr(), records.capacity()), (pointer, capacity));
     assert_eq!(indices.keys().copied().collect::<Vec<_>>(), vec![2, 5, 9]);
-    assert_eq!(
-        storage, before,
-        "duplicate and borrowed queries request no new backing storage"
-    );
-    assert!(
-        work.consumed_work() > spent,
-        "the actual caller pays native comparisons/replacement"
-    );
 }
 
 #[trace("FR-196-AC-30", "FR-204-AC-45")]
@@ -107,16 +96,10 @@ fn edge_index_set_growth_denies_before_mutation_without_refunding_prefix<
 >(
     scenario: &mut S,
 ) {
-    let work = WorkScope::new(scenario.scalar_limits());
-    let cancel = Cancel::new();
-    let mut meter = work.meter();
-    let mut storage = 17;
+    let item = fixture::shared(Cancel::new());
     let mut indices = SourceSet::new(true);
     {
-        let mut admission =
-            scenario
-                .operations()
-                .admission(&mut meter, &mut storage, 1 << 20, &cancel);
+        let mut admission = scenario.operations().admission(item);
         insert(&mut indices, 0, &mut admission).unwrap();
         loop {
             let SourceMap::Admitted(records) = &indices else {
@@ -134,22 +117,21 @@ fn edge_index_set_growth_denies_before_mutation_without_refunding_prefix<
     };
     let before_keys = indices.keys().copied().collect::<Vec<_>>();
     let (pointer, capacity) = (records.as_ptr(), records.capacity());
-    let before = storage;
-    let bound = before + u64::try_from(std::mem::size_of::<(usize, ())>()).unwrap();
-    let mut admission = scenario
-        .operations()
-        .admission(&mut meter, &mut storage, bound, &cancel);
+    // The growth is funded by an item whose storage holds one element and no
+    // more: the doubling a full set needs exceeds it.
+    let bound = u64::try_from(std::mem::size_of::<(usize, ())>()).unwrap();
+    let limited = limited(bound, Cancel::new());
+    let before = limited.storage().live();
+    let mut admission = scenario.operations().admission(limited);
     assert!(matches!(insert(&mut indices, capacity, &mut admission),
-            Err(Error::Document(ProbabilityDocumentError::Limit {
-                limit: ProbabilityDocumentLimit::StorageBytes, bound: actual, ..
-            })) if actual == bound));
+            Err(Error::Document(ref error)) if storage_bound(error) == Some(bound)));
+    assert_eq!(limited.storage().live(), before);
     drop(admission);
     let SourceMap::Admitted(records) = &indices else {
         unreachable!();
     };
     assert_eq!((records.as_ptr(), records.capacity()), (pointer, capacity));
     assert_eq!(indices.keys().copied().collect::<Vec<_>>(), before_keys);
-    assert_eq!(storage, before);
 }
 
 #[trace("FR-196-AC-30", "FR-204-AC-45")]
@@ -159,56 +141,28 @@ fn edge_index_set_preserves_concrete_owner_first_work_storage_and_deadline_cause
 >(
     scenario: &mut S,
 ) {
-    for case in 0..3 {
-        let mut limits = scenario.scalar_limits();
+    for case in 0..2 {
+        // Storage is exhausted in every case; cancel precedes reserve.
+        let item = limited(17, Cancel::new());
         if case == 1 {
-            limits.work_units = 3;
+            item.cancel().cancel(CancelCause::Deadline);
+            item.cancel().cancel(CancelCause::Requested);
         }
-        let work = WorkScope::new(limits);
-        if case == 1 {
-            work.meter()
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(3_u64)))
-                .unwrap();
-        }
-        let cancel = Cancel::new();
-        if case == 2 {
-            cancel.cancel(CancelCause::Deadline);
-            cancel.cancel(CancelCause::Requested);
-        }
-        let mut meter = work.meter();
-        let mut storage = 17;
-        // Storage is exhausted in every case; native work/cancel precedes reserve.
-        let mut admission = scenario
-            .operations()
-            .admission(&mut meter, &mut storage, 17, &cancel);
+        let before = item.storage().live();
+        let mut admission = scenario.operations().admission(item);
         let mut indices = SourceSet::new(true);
         match (case, insert(&mut indices, 7, &mut admission)) {
-            (
-                0,
-                Err(Error::Document(ProbabilityDocumentError::Limit {
-                    limit: ProbabilityDocumentLimit::StorageBytes,
-                    bound: 17,
-                    ..
-                })),
-            ) => {}
-            (1, Err(Error::Document(ProbabilityDocumentError::Accounting(error)))) => {
-                assert_eq!(error.limit_kind, LimitKind::WorkUnits)
-            }
-            (
-                2,
-                Err(Error::Document(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))),
-            ) => {}
+            (0, Err(Error::Document(ref error))) if storage_bound(error) == Some(17) => {}
+            (1, Err(Error::Document(ref error)))
+                if stop_cause(error) == Some(fsl_foundation::stop_record::StopCause::Deadline) => {}
             (_, other) => panic!("native first cause changed: {other:?}"),
         }
         let SourceMap::Admitted(records) = &indices else {
             unreachable!();
         };
         assert_eq!((records.len(), records.capacity()), (0, 0));
+        assert_eq!(item.storage().live(), before);
         drop(admission);
-        assert_eq!(storage, 17);
-        if case == 1 {
-            assert_eq!(work.consumed_work(), 3);
-        }
     }
 }
 pub(super) fn run_scenario<'model, S: Scenario<'model>>(name: &str, scenario: &mut S) -> bool {

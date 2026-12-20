@@ -333,11 +333,13 @@ pub(super) fn source_collection_work<'fund>(
         return Ok(());
     };
     let mut admission = admission.borrow_mut();
-    let units = units
-        .and_then(|units| u64::try_from(units).ok())
-        .ok_or_else(|| admission_error(admission.refusal(ModelKeyError::SizeOverflow)))?;
+    if units.is_none() {
+        return Err(admission_error(
+            admission.refusal(ModelKeyError::SizeOverflow),
+        ));
+    }
     admission
-        .work(units)
+        .poll()
         .map_err(|_| admission_denied(&mut *admission))
 }
 
@@ -408,7 +410,7 @@ pub(super) fn reserve_source_queue_capacity<'fund, T>(
     {
         let mut admission = admission.borrow_mut();
         admission
-            .work(1)
+            .poll()
             .map_err(|_| admission_denied(&mut *admission))?;
     }
     let mut reserve = |bytes: Option<usize>| -> Step<()> {
@@ -417,7 +419,7 @@ pub(super) fn reserve_source_queue_capacity<'fund, T>(
             .and_then(|bytes| u64::try_from(bytes).ok())
             .ok_or_else(|| admission_error(admission.refusal(ModelKeyError::SizeOverflow)))?;
         admission
-            .work(bytes)
+            .poll()
             .map_err(|_| admission_denied(&mut *admission))?;
         admission
             .reserve_storage(bytes)

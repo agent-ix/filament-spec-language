@@ -30,42 +30,95 @@ use fsl_eval::simulation::model::{
     RouteConditions, TimedSystem,
 };
 use ix_trace_rs::implements;
-use num_traits::Zero;
 
 use super::digital;
 
 /// The caller's native operations on each existing probability accounting view.
 ///
-/// A view borrows the supplied meter, cumulative storage and cancellation. The
-/// caller never substitutes a new work allowance or resets the storage prefix.
+/// A view borrows the item's execution context. Its storage is leased from the
+/// item's own storage budget, reserved before it grows and released when the
+/// view drops. The caller never substitutes a new visit count.
 pub trait ProbabilityOperations: Copy {
-    /// A native view borrowing one original caller scope.
+    /// A native view borrowing one original item scope.
     type Admission<'a>: FundedProbability<'a>;
 
-    /// Borrow the original scope for one or more native operations.
-    fn admission<'a>(
-        &self,
-        meter: &'a mut filament_exact::Meter,
-        storage: &'a mut u64,
-        storage_bound: u64,
-        cancel: &'a Cancel,
-    ) -> Self::Admission<'a>;
+    /// Borrow the original item for one or more native operations.
+    fn admission<'a>(&self, item: &'a super::item::ItemExec<'a>) -> Self::Admission<'a>;
 }
 
-/// Native identity operations funded by the caller's original probability scope.
+/// A native funding operation was denied. The view retains the first cause;
+/// [`ProbabilityFunding::refusal`] recovers it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FundingDenied;
+
+/// The failure of a key operation run on a funded view: the view denied it and
+/// recorded the cause, or the operation failed on its own terms.
+#[derive(Debug)]
+pub enum KeyFailure {
+    /// A funding operation was denied; [`ProbabilityFunding::denied`] has the
+    /// recorded cause.
+    Denied,
+    /// The operation's own refusal or stop.
+    Key(ModelKeyError),
+}
+
+impl From<ModelKeyError> for KeyFailure {
+    fn from(error: ModelKeyError) -> Self {
+        Self::Key(error)
+    }
+}
+
+impl From<FundingDenied> for KeyFailure {
+    fn from(_: FundingDenied) -> Self {
+        Self::Denied
+    }
+}
+
+/// The refusal a key `failure` is on `view`: the recorded cause of a denial,
+/// or the view's reading of the operation's own error.
+pub fn key_refusal<'a>(
+    view: &mut (impl ProbabilityFunding<'a> + ?Sized),
+    failure: KeyFailure,
+) -> fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError {
+    match failure {
+        KeyFailure::Denied => view.denied(),
+        KeyFailure::Key(error) => view.refusal(error),
+    }
+}
+
+/// Native identity operations funded by the caller's original item scope.
 ///
-/// Implementations retain the original meter, cumulative storage, cancellation
-/// handle and first refusal. The producer supplies geometry and physical sums;
-/// the caller supplies their native encoding and copying operations.
-pub trait ProbabilityFunding<'a>: fsl_eval::simulation::model::ModelRestoreBudget {
-    /// The original cancellation handle, independent of this mutable borrow.
-    fn cancel(&self) -> &'a Cancel;
+/// Implementations retain the original item, storage leases and first
+/// refusal. The producer supplies geometry and physical sums; the caller
+/// supplies their native encoding and copying operations.
+pub trait ProbabilityFunding<'a> {
+    /// The item this view borrows, independent of this mutable borrow.
+    fn item(&self) -> &'a super::item::ItemExec<'a>;
 
-    /// Check storage against the cumulative prefix without reserving it.
-    fn check_storage(&mut self, bytes: u64) -> Result<(), filament_exact::ReservationDenied>;
+    /// The original cancellation handle.
+    fn cancel(&self) -> &'a Cancel {
+        self.item().cancel()
+    }
 
-    /// Reserve storage against the cumulative prefix.
-    fn reserve_storage(&mut self, bytes: u64) -> Result<(), filament_exact::ReservationDenied>;
+    /// Admit one state or edge visit against the item-wide count.
+    fn visit(&mut self) -> Result<(), FundingDenied>;
+
+    /// Poll cancellation and the deadline; no count is taken.
+    fn poll(&mut self) -> Result<(), FundingDenied>;
+
+    /// Check storage against the item storage budget without reserving it.
+    fn check_storage(&mut self, bytes: u64) -> Result<(), FundingDenied>;
+
+    /// Reserve storage from the item storage budget, held until the view drops.
+    fn reserve_storage(&mut self, bytes: u64) -> Result<(), FundingDenied>;
+
+    /// Reserve `bytes` of retained or working storage from the item storage
+    /// budget, as the exact operations' buffers grow.
+    fn reserve(&mut self, bytes: usize) -> Result<(), FundingDenied>;
+
+    /// Admit the borrowed integer under the item's integer-bit limit before
+    /// it is inspected or rendered.
+    fn integer(&mut self, value: &filament_exact::Integer) -> Result<(), FundingDenied>;
 
     /// Read canonical identity bytes under the same caller admission.
     fn read_identity(
@@ -108,6 +161,12 @@ pub trait ProbabilityFunding<'a>: fsl_eval::simulation::model::ModelRestoreBudge
         identity: IdentityLimits,
         cancel: &Cancel,
     ) -> Result<fsl_replay_base::product_action::ProbabilityProductKey, ModelKeyError>;
+
+    /// The refusal the first denied funding operation recorded: a stop keeps
+    /// its record, so a cancellation or deadline is never read as a verdict.
+    fn denied(
+        &mut self,
+    ) -> fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 
     /// Recover the original refusal, including the first admission denial.
     fn refusal(
@@ -175,7 +234,7 @@ pub fn conditions(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
-    cancel: &Cancel,
+    item: &super::item::ItemExec<'_>,
 ) -> Result<Option<RouteConditions>, fsl_eval::simulation::ExpansionStop> {
     let Some(delays) = delay_class(system, claim) else {
         return Ok(None);
@@ -183,7 +242,7 @@ pub fn conditions(
     let (form, takes_event_maximum) = claim_form(claim);
     let read_from = match claim.activation().is_each() {
         false => match elapsed_from(claim) {
-            Some(from) if !holds_at_every_initial(system, timed, claim, from, cancel)? => {
+            Some(from) if !holds_at_every_initial(system, timed, claim, from, item)? => {
                 ReadFrom::Later
             }
             _ => ReadFrom::Origin,
@@ -267,15 +326,15 @@ fn delay_class_in(
     mut admission: Option<&mut dyn ProbabilityFunding<'_>>,
 ) -> Result<Option<DelayClass>, super::ProductRefusal> {
     if let Some(admission) = admission.as_deref_mut() {
-        admission.work(1).map_err(|_| {
-            super::digital::source_admission_refusal(admission.refusal(ModelKeyError::Denied))
+        admission.poll().map_err(|_| {
+            super::digital::source_admission_refusal(admission.denied())
         })?;
     }
     let mut given = BTreeSet::new();
     for delay in system.input().probabilistic.delays() {
         if let Some(admission) = admission.as_deref_mut() {
-            admission.work(1).map_err(|_| {
-                super::digital::source_admission_refusal(admission.refusal(ModelKeyError::Denied))
+            admission.poll().map_err(|_| {
+                super::digital::source_admission_refusal(admission.denied())
             })?;
         }
         let operation = delay.operation();
@@ -290,34 +349,25 @@ fn delay_class_in(
         }
         let text = match admission.as_deref_mut() {
             Some(admission) => {
-                let cancel = admission.cancel();
-                system
-                    .operation_text_with_budget(
-                        operation.declaring(),
-                        operation.name(),
-                        IdentityLimits::default(),
-                        admission,
-                        cancel,
-                    )
-                    .map_err(|error| {
-                        super::digital::source_admission_refusal(admission.refusal(error))
-                    })?
+                // The context borrow ends before a refusal is recovered, which
+                // may borrow it again.
+                let read = system.operation_text_with_budget(
+                    operation.declaring(),
+                    operation.name(),
+                    IdentityLimits::default(),
+                    &admission.item().ctx(),
+                );
+                read.map_err(|error| {
+                    super::digital::source_admission_refusal(admission.refusal(error))
+                })?
             }
             None => system.operation_text(operation.declaring().clone(), operation.name()),
         };
         if let Some(text) = text {
             if let Some(admission) = admission.as_deref_mut() {
-                let work = u64::try_from(given.len().saturating_add(1))
-                    .unwrap_or(u64::MAX)
-                    .saturating_mul(
-                        u64::try_from(text.len())
-                            .unwrap_or(u64::MAX)
-                            .saturating_add(17),
-                    )
-                    .saturating_mul(2);
-                admission.work(work).map_err(|_| {
+                admission.poll().map_err(|_| {
                     super::digital::source_admission_refusal(
-                        admission.refusal(ModelKeyError::Denied),
+                        admission.denied(),
                     )
                 })?;
                 if given.contains(text) {
@@ -332,7 +382,7 @@ fn delay_class_in(
                     .reserve_storage(u64::try_from(node).unwrap_or(u64::MAX))
                     .map_err(|_| {
                         super::digital::source_admission_refusal(
-                            admission.refusal(ModelKeyError::Denied),
+                            admission.denied(),
                         )
                     })?;
             }
@@ -344,26 +394,18 @@ fn delay_class_in(
     }
     let operations = match admission.as_deref_mut() {
         Some(admission) => {
-            let cancel = admission.cancel();
-            system
-                .operations_with_budget(IdentityLimits::default(), admission, cancel)
-                .map_err(|error| {
-                    super::digital::source_admission_refusal(admission.refusal(error))
-                })?
+            let read = system
+                .operations_with_budget(IdentityLimits::default(), &admission.item().ctx());
+            read.map_err(|error| {
+                super::digital::source_admission_refusal(admission.refusal(error))
+            })?
         }
         None => system.operations(),
     };
     for (_, _, text) in operations {
         if let Some(admission) = admission.as_deref_mut() {
-            let work = u64::try_from(given.len().saturating_add(1))
-                .unwrap_or(u64::MAX)
-                .saturating_mul(
-                    u64::try_from(text.len())
-                        .unwrap_or(u64::MAX)
-                        .saturating_add(1),
-                );
-            admission.work(work).map_err(|_| {
-                super::digital::source_admission_refusal(admission.refusal(ModelKeyError::Denied))
+            admission.poll().map_err(|_| {
+                super::digital::source_admission_refusal(admission.denied())
             })?;
         }
         if !given.contains(text) {
@@ -453,7 +495,7 @@ pub(super) fn event_shape(formula: &CheckedTemporalFormula) -> Option<(ClaimForm
         Some(CheckedInterval::Timed(interval)) if interval.upper().is_some() => {
             // A window opening later has no plain-deadline tail (FR-196): the
             // table reads it as one window the region process builds.
-            Some(if interval.lower().numerator().as_big().is_zero() {
+            Some(if interval.lower().is_zero() {
                 ClaimForm::DeadlineEvent
             } else {
                 ClaimForm::SingleWindow
@@ -579,12 +621,14 @@ fn window_combination(formula: &CheckedTemporalFormula) -> bool {
 /// discrete steps; any other, a timed window included, does not.
 fn untimed_or_other(formula: &CheckedTemporalFormula) -> ClaimForm {
     let nodes = formula.formula().nodes();
-    let interval = |node: &FormulaNode| match node {
-        FormulaNode::Unary { interval, .. } | FormulaNode::Binary { interval, .. } => {
-            interval.clone()
+    fn interval(node: &FormulaNode) -> Option<&CheckedInterval> {
+        match node {
+            FormulaNode::Unary { interval, .. } | FormulaNode::Binary { interval, .. } => {
+                interval.as_ref()
+            }
+            _ => None,
         }
-        _ => None,
-    };
+    }
     let step_bounded = nodes
         .iter()
         .filter_map(interval)
@@ -625,7 +669,7 @@ fn holds_at_every_initial(
     timed: &TimedSystem<'_, '_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
     from: &CheckedPredicate,
-    cancel: &Cancel,
+    item: &super::item::ItemExec<'_>,
 ) -> Result<bool, fsl_eval::simulation::ExpansionStop> {
     let bindings = match &claim.over() {
         None => vec![None],
@@ -633,12 +677,18 @@ fn holds_at_every_initial(
             let ValueType::Reference(object) = over.1 else {
                 return Ok(false);
             };
-            let Ok(instances) = system.instances(over.1) else {
+            let Ok(instances) = system.instances(over.1, item.bounds(), item.storage()) else {
                 return Ok(false);
             };
             let mut bindings = Vec::with_capacity(instances.len());
             for instance in instances {
-                let Ok(reference) = system.written_reference(object.clone(), &instance) else {
+                let reference = system.written_reference(
+                    object.clone(),
+                    &instance,
+                    item.bounds(),
+                    item.storage(),
+                )?;
+                let Ok(reference) = reference else {
                     return Ok(false);
                 };
                 bindings.push(Some(reference));
@@ -646,18 +696,22 @@ fn holds_at_every_initial(
             bindings
         }
     };
-    for initial in timed.initial()? {
+    let initials = timed.initial(&item.ctx())?;
+    for initial in initials {
         for binding in &bindings {
-            match system.state_predicates_with_cancel(
+            let reading = system.state_predicates(
                 initial.discrete(),
                 &[(from, binding.as_ref())],
-                cancel,
-            ) {
+                &mut item.ctx_mut(),
+            );
+            match reading {
                 Ok(readings)
                     if !readings
                         .iter()
                         .any(|reading| matches!(reading, PredicateReading::False)) => {}
-                Err(stop) if stop.allocation_requested.is_some() => return Err(stop),
+                Err(stop) if stop.allocation_requested.is_some() || stop.kernel.is_some() => {
+                    return Err(stop)
+                }
                 _ => return Ok(false),
             }
         }

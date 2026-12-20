@@ -2,6 +2,8 @@
 //! Original Ready shares for automatic PM-2 dispatch.
 
 use super::*;
+use crate::exact_probabilistic::item::Fail;
+use crate::exact_probabilistic::Q;
 use filament_checked::model::task::Workload;
 use filament_exact::RationalArithmetic;
 
@@ -13,15 +15,19 @@ use filament_exact::RationalArithmetic;
 /// converts a strictly positive original count, returning the caller's typed
 /// error for zero or overflow. Every scalar operation uses that same caller.
 /// The zero fallback repeats the immutable lookup instead of staging metadata.
+/// The constants `0` and `1` are admitted against the item.
 #[implements("FR-204-AC-20", "FR-204-AC-45", "FSpec-FR-725-AC-20")]
-pub(in crate::exact_probabilistic) fn original_ready_probabilities<C, E>(
+pub(in crate::exact_probabilistic) fn original_ready_probabilities<C, E: From<Fail>>(
     context: &mut C,
-    probabilities: &mut [Rational],
-    mut lookup: impl FnMut(&mut C, usize) -> Result<Option<(Rational, usize)>, E>,
-    mut count: impl FnMut(&mut C, usize) -> Result<Rational, E>,
-    mut arithmetic: impl FnMut(&mut C, RationalArithmetic<'_>) -> Result<Rational, E>,
+    probabilities: &mut [Q],
+    mut lookup: impl FnMut(&mut C, usize) -> Result<Option<(Q, usize)>, E>,
+    mut count: impl FnMut(&mut C, usize) -> Result<Q, E>,
+    mut arithmetic: impl FnMut(&mut C, RationalArithmetic<'_>) -> Result<Q, E>,
+    item: &ItemExec<'_>,
 ) -> Result<(), E> {
-    let mut total = zero();
+    let zero = item.zero()?;
+    let one = item.one()?;
+    let mut total = zero.clone();
     for (index, probability) in probabilities.iter_mut().enumerate() {
         *probability = match lookup(context, index)? {
             Some((weight, identities)) => {
@@ -30,7 +36,7 @@ pub(in crate::exact_probabilistic) fn original_ready_probabilities<C, E>(
                 total = arithmetic(context, RationalArithmetic::Add(&total, &share))?;
                 share
             }
-            None => zero(),
+            None => zero.clone(),
         };
     }
     if total.is_zero() {
@@ -38,12 +44,11 @@ pub(in crate::exact_probabilistic) fn original_ready_probabilities<C, E>(
             *probability = match lookup(context, index)? {
                 Some((_, identities)) => {
                     let denominator = count(context, identities)?;
-                    let share =
-                        arithmetic(context, RationalArithmetic::Divide(&one(), &denominator))?;
+                    let share = arithmetic(context, RationalArithmetic::Divide(&one, &denominator))?;
                     total = arithmetic(context, RationalArithmetic::Add(&total, &share))?;
                     share
                 }
-                None => zero(),
+                None => zero.clone(),
             };
         }
     }
@@ -76,27 +81,14 @@ where
         if !left.task_releases().is_empty() || !right.task_releases().is_empty() {
             return Ok(None);
         }
-        let left_key = self
-            .system
-            .state_key_bytes_with_budget(
-                left.post(),
-                IdentityLimits::default(),
-                &mut self.admission,
-                self.cancel,
-            )
-            .map_err(|error| Error::Document(self.admission.refusal(error)))?;
-        let right_key = self
-            .system
-            .state_key_bytes_with_budget(
-                right.post(),
-                IdentityLimits::default(),
-                &mut self.admission,
-                self.cancel,
-            )
-            .map_err(|error| Error::Document(self.admission.refusal(error)))?;
-        self.work(
-            u64::try_from(left_key.len().saturating_add(right_key.len())).unwrap_or(u64::MAX),
-        )?;
+        let system = self.system;
+        let left_key = self.keyed(|ctx| {
+            system.state_key_bytes_with_budget(left.post(), IdentityLimits::default(), ctx)
+        })?;
+        let right_key = self.keyed(|ctx| {
+            system.state_key_bytes_with_budget(right.post(), IdentityLimits::default(), ctx)
+        })?;
+        self.poll()?;
         if left_key != right_key {
             return Ok(Some(false));
         }
@@ -112,18 +104,7 @@ where
         let places = geometry.region.places();
         let timed = self.timed;
         for (slot, place) in timed.places().iter().enumerate() {
-            self.work(
-                u64::try_from(
-                    left.resets()
-                        .len()
-                        .saturating_add(right.resets().len())
-                        .saturating_add(left.carries().len())
-                        .saturating_add(right.carries().len())
-                        .saturating_add(geometry.live.len())
-                        .saturating_add(1),
-                )
-                .unwrap_or(u64::MAX),
-            )?;
+            self.poll()?;
             let live = admitted_live(self.timed, place, left.post(), &mut self.admission)?;
             if live != admitted_live(self.timed, place, right.post(), &mut self.admission)? {
                 return Ok(Some(false));
@@ -189,10 +170,11 @@ where
                     };
                     match coordinate(from) {
                         Some(fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Integer(ticks)) => {
-                            let factor = Rational::from_integer(Integer::from(self.scale));
+                            let factor = self.item().from_integer(&Integer::from(self.scale))?;
                             let scaled =
                                 self.arithmetic(RationalArithmetic::Multiply(value, &factor))?;
-                            scaled == Rational::from_integer(Integer::from(*ticks))
+                            let expected = self.item().from_integer(&Integer::from(*ticks))?;
+                            *scaled == *expected
                         }
                         Some(fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Open { .. }) => false,
                         Some(fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Saturated) | None => return Ok(None),
@@ -223,7 +205,7 @@ where
         let urgent = admitted_urgent(self.timed, &model, &mut self.admission)?;
         let idle = !has_given && admitted_quiescent(self.timed, &model, &mut self.admission)?;
         for window in windows.iter() {
-            self.work(1)?;
+            self.poll()?;
             if self.given_operation(&window.identity.operation)? {
                 continue;
             }
@@ -249,19 +231,18 @@ where
 
     #[implements("FR-204-AC-20", "FR-204-AC-45", "FSpec-FR-725-AC-20")]
     fn given_operation(&mut self, operation: &str) -> Result<bool, Error> {
-        for declaration in self.system.input().probabilistic.delays() {
-            self.work(1)?;
+        let system = self.system;
+        for declaration in system.input().probabilistic.delays() {
+            self.poll()?;
             let named = declaration.operation();
-            let text = self
-                .system
-                .operation_text_with_budget(
+            let text = self.keyed(|ctx| {
+                system.operation_text_with_budget(
                     named.declaring(),
                     named.name(),
                     IdentityLimits::default(),
-                    &mut self.admission,
-                    self.cancel,
+                    ctx,
                 )
-                .map_err(|error| Error::Document(self.admission.refusal(error)))?;
+            })?;
             if text == Some(operation) {
                 return Ok(true);
             }
@@ -277,7 +258,7 @@ where
         fire: &ProbabilityProductKey,
         remaining: &[Schedule],
         laws: &[Law<E>],
-    ) -> Result<Option<Vec<Rational>>, Error> {
+    ) -> Result<Option<Vec<Q>>, Error> {
         let ProbScheduler::Workload(name) = &self.claim.scheduler() else {
             return Ok(None);
         };
@@ -298,7 +279,7 @@ where
         let windows = self.current_windows(ready)?;
         let mut eligible = Self::retained_buffer(&mut self.admission, windows.len())?;
         for (index, window) in windows.iter().enumerate() {
-            self.work(1)?;
+            self.poll()?;
             let declared = self.given_operation(&window.identity.operation)?;
             let GeneralLongRunControl::Fire { given, .. } =
                 &self.source.positions[original].control
@@ -331,15 +312,17 @@ where
         remaining: &[Schedule],
         laws: &[Law<E>],
         eligible: impl Clone + ExactSizeIterator<Item = &'window planner::Window>,
-    ) -> Result<Vec<Rational>, Error> {
+    ) -> Result<Vec<Q>, Error> {
         let mut weights = Self::retained_buffer(&mut self.admission, remaining.len())?;
         Self::collection_work(&mut self.admission, Some(remaining.len()))?;
-        weights.resize_with(remaining.len(), zero);
+        let zero = self.zero.clone();
+        weights.resize_with(remaining.len(), || zero.clone());
+        let item = self.item();
         original_ready_probabilities(
             self,
             &mut weights,
             |builder, index| {
-                builder.work(1)?;
+                builder.poll()?;
                 let schedule = remaining
                     .get(index)
                     .ok_or(ProbabilityDocumentError::MalformedMember("state"))?;
@@ -350,38 +333,25 @@ where
                     .clone()
                     .find(|window| window.schedule == law.schedule)
                     .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
-                builder.work(u64::try_from(eligible.len()).unwrap_or(u64::MAX))?;
+                builder.poll()?;
                 let count = eligible
                     .clone()
                     .filter(|candidate| candidate.identity.operation == window.identity.operation)
                     .count();
                 let mut weight = None;
                 for (operation, value) in workload.operations() {
-                    builder.work(1)?;
-                    let text = builder
-                        .system
-                        .operation_text_with_budget(
+                    builder.poll()?;
+                    let system = builder.system;
+                    let text = builder.keyed(|ctx| {
+                        system.operation_text_with_budget(
                             operation.declaring(),
                             operation.name(),
                             IdentityLimits::default(),
-                            &mut builder.admission,
-                            builder.cancel,
+                            ctx,
                         )
-                        .map_err(|error| Error::Document(builder.admission.refusal(error)))?;
+                    })?;
                     if text == Some(window.identity.operation.as_str()) {
-                        weight = Some(
-                            builder
-                                .system
-                                .clone_rational_with_budget(
-                                    value,
-                                    IdentityLimits::default(),
-                                    &mut builder.admission,
-                                    builder.cancel,
-                                )
-                                .map_err(|error| {
-                                    Error::Document(builder.admission.refusal(error))
-                                })?,
-                        );
+                        weight = Some(builder.item().copy(value)?);
                         break;
                     }
                 }
@@ -395,14 +365,14 @@ where
                 let count = Integer::from(
                     u64::try_from(count).map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?,
                 );
-                fsl_eval::simulation::model::ModelKeyBudget::integer(
-                    &mut builder.admission,
-                    &count,
-                )
-                .map_err(|_| Error::Document(builder.admission.refusal(ModelKeyError::Denied)))?;
-                Ok(Rational::from_integer(count))
+                builder
+                    .admission
+                    .integer(&count)
+                    .map_err(|_| Error::Document(builder.admission.denied()))?;
+                Ok(builder.item().from_integer(&count)?)
             },
             |builder, operation| builder.arithmetic(operation),
+            item,
         )?;
         Ok(weights)
     }

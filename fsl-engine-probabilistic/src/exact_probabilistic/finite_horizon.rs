@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-197: exact backward induction for the bounded acyclic product.
 
+use crate::exact_probabilistic::Q;
+use std::cmp::Ordering;
 use std::collections::{BTreeSet, VecDeque};
 
-use filament_exact::{Identifier, Integer, Rational, Value};
-use num_bigint::BigInt;
-use num_integer::Integer as _;
-use num_traits::Zero as _;
+use filament_exact::{
+    Identifier, Integer, IntegerArithmetic, Rational, StorageBox, StorageLease, Value,
+};
 
-use super::rows::Evaluation;
+use super::item::{is_negative, is_positive, Fail, ItemExec};
+use super::rows::{Evaluation, RowsError};
 use super::unbounded::{
     maximal_end_components_from, policy_iteration, Choice, Dense, Graph, PolicyBudget,
     UnboundedError, UnboundedObjective,
@@ -16,7 +18,6 @@ use super::unbounded::{
 use super::{
     ExactProbLimits, MonitorVerdict, ProbEdge, ProbProduct, ProbStateId, ProductAction, ProductKind,
 };
-use filament_exact::{Cancel, CancelCause};
 use fsl_eval::probabilistic::MonitorState;
 use filament_checked::model::probabilistic::Bound;
 use ix_trace_rs::implements;
@@ -34,16 +35,19 @@ pub enum FhObjective {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Dyadic {
     /// The signed integer multiple.
-    pub mantissa: BigInt,
+    pub mantissa: StorageBox<Integer>,
     /// The power-of-two denominator.
     pub exponent: u32,
 }
 
 impl Dyadic {
     /// The exact rational denoted by this dyadic endpoint.
-    pub fn rational(&self) -> Rational {
-        Rational::from_integer(Integer::from_big(self.mantissa.clone()))
-            .divided_by_power_of_two(u64::from(self.exponent))
+    ///
+    /// # Errors
+    /// [`FhError::Stopped`] when the item stops.
+    pub fn rational(&self, item: &ItemExec<'_>) -> Result<Q, FhError> {
+        let denominator = power_of_two(self.exponent, item)?;
+        Ok(item.ratio(&self.mantissa, &denominator)?)
     }
 }
 
@@ -53,7 +57,7 @@ pub enum FhResult {
     /// Exact rational values, one per product state.
     Exact {
         /// Values in product discovery order.
-        values: Vec<Rational>,
+        values: Vec<Q>,
         /// The selected action-group index for each state, when it has a
         /// choice, then the row choice selected at each row of each
         /// `FreeDelays` state (FR-204; [`super::free_delays_choice`]).
@@ -82,8 +86,12 @@ pub enum FhResult {
 }
 
 /// Why the graph cannot be evaluated as a finite-horizon product.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum FhError {
+    /// The item stopped at a count, a value or storage bound, its deadline or
+    /// a cancellation. A stop is never a verdict.
+    #[error(transparent)]
+    Stopped(super::item::Stopped),
     /// A product state or edge refers outside the state vector.
     #[error("the probabilistic product contains an invalid state reference")]
     InvalidState,
@@ -108,9 +116,15 @@ pub enum FhError {
     /// (`certificate_check.max_working_bytes`): a limit stop, not a cycle.
     #[error("the dense exact linear system exceeds the working-storage limit")]
     MaxWorkingBytes,
-    /// The run was cancelled during a dense solve.
-    #[error("the exact solve was cancelled")]
-    Cancelled(CancelCause),
+    /// An exact value exceeded the caller's rational size bound
+    /// (`max_rational_bits`).
+    #[error("an exact value exceeds the rational size bound")]
+    RationalBits {
+        /// The bound, in bits.
+        bound: u64,
+        /// The larger of the value's numerator and denominator sizes, in bits.
+        actual: u64,
+    },
 }
 
 /// Decide a bounded formula event on an already-built product (FR-197).
@@ -126,13 +140,13 @@ pub fn decide_bounded_event(
     product: &ProbProduct,
     bound: &Bound,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
+    item: &ItemExec<'_>,
 ) -> Result<FhResult, FhError> {
     let mut terminal = vec![None; product.states.len()];
     for (state, verdict) in &product.decided {
         let value = match verdict {
-            MonitorVerdict::Accept => rational_one(),
-            MonitorVerdict::Reject => rational_zero(),
+            MonitorVerdict::Accept => item.one()?,
+            MonitorVerdict::Reject => item.zero()?,
         };
         *terminal
             .get_mut(state.index())
@@ -151,7 +165,8 @@ pub fn decide_bounded_event(
         limits.precision_bits,
         limits.max_precision_bits,
         limits.max_policy_iterations,
-        Dense::new(limits, cancel),
+        Dense::new(limits),
+        item,
     )
 }
 
@@ -165,10 +180,10 @@ pub fn decide_bounded_event(
 /// As [`decide_bounded_event`].
 pub fn decide_terminal_values(
     product: &ProbProduct,
-    terminal: &[Option<Rational>],
+    terminal: &[Option<Q>],
     bound: &Bound,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
+    item: &ItemExec<'_>,
 ) -> Result<FhResult, FhError> {
     let (objective, threshold) = match bound {
         Bound::AtLeast(threshold) => (FhObjective::Min, threshold),
@@ -183,7 +198,8 @@ pub fn decide_terminal_values(
         limits.precision_bits,
         limits.max_precision_bits,
         limits.max_policy_iterations,
-        Dense::new(limits, cancel),
+        Dense::new(limits),
+        item,
     )
 }
 
@@ -202,15 +218,20 @@ pub fn decide_terminal_values(
 /// # Errors
 /// Returns [`FhError`] for malformed or cyclic products, or inconsistent
 /// precision limits.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "backward induction carries independent rational and precision bounds"
+)]
 #[implements("FR-197-AC-1", "FR-197-AC-2", "FR-197-AC-3", "FR-197-AC-4")]
 pub fn backward_induction(
     product: &ProbProduct,
-    terminal: &[Option<Rational>],
+    terminal: &[Option<Q>],
     objective: FhObjective,
     threshold: &Rational,
     max_rational_bits: u64,
     precision_bits: u32,
     max_precision_bits: u32,
+    item: &ItemExec<'_>,
 ) -> Result<FhResult, FhError> {
     backward_induction_with_policy_limit(
         product,
@@ -221,7 +242,8 @@ pub fn backward_induction(
         precision_bits,
         max_precision_bits,
         u64::MAX,
-        Dense::unlimited(&Cancel::new()),
+        Dense::unlimited(),
+        item,
     )
 }
 
@@ -232,14 +254,15 @@ pub fn backward_induction(
 #[implements("FR-197-AC-4", "FR-203-AC-23")]
 fn backward_induction_with_policy_limit(
     product: &ProbProduct,
-    terminal: &[Option<Rational>],
+    terminal: &[Option<Q>],
     objective: FhObjective,
     threshold: &Rational,
     max_rational_bits: u64,
     precision_bits: u32,
     max_precision_bits: u32,
     max_policy_iterations: u64,
-    dense: Dense<'_>,
+    dense: Dense,
+    item: &ItemExec<'_>,
 ) -> Result<FhResult, FhError> {
     if terminal.len() != product.states.len()
         || precision_bits == 0
@@ -247,7 +270,7 @@ fn backward_induction_with_policy_limit(
     {
         return Err(FhError::InvalidPrecision);
     }
-    let evaluation = Evaluation::of(product).map_err(|_| FhError::InvalidProbability)?;
+    let evaluation = Evaluation::of(product, item)?;
     let terminal = evaluation.extend(terminal).ok_or(FhError::InvalidState)?;
     if let Some(result) = collapse_zero_time_components(
         &evaluation.product,
@@ -256,6 +279,7 @@ fn backward_induction_with_policy_limit(
         max_rational_bits,
         max_policy_iterations,
         dense,
+        item,
     )? {
         return Ok(FhResult::Exact {
             values: evaluation.restrict(result.0),
@@ -269,6 +293,7 @@ fn backward_induction_with_policy_limit(
         threshold,
         max_rational_bits,
         (precision_bits, max_precision_bits),
+        item,
     )?;
     Ok(match result {
         FhResult::Exact { values, policy } => FhResult::Exact {
@@ -297,17 +322,18 @@ fn backward_induction_with_policy_limit(
 /// Every component state has the same value: the optimal exact expectation of
 /// an exit action after the scheduler uses internal zero-time actions to reach
 /// its chosen exit. A component without an exit is a terminal time-lock.
-type ComponentPolicy = (Vec<Rational>, Vec<Option<usize>>);
+type ComponentPolicy = (Vec<Q>, Vec<Option<usize>>);
 
 fn collapse_zero_time_components(
     product: &ProbProduct,
-    terminal: &[Option<Rational>],
+    terminal: &[Option<Q>],
     objective: FhObjective,
     max_rational_bits: u64,
     max_policy_iterations: u64,
-    dense: Dense<'_>,
+    dense: Dense,
+    item: &ItemExec<'_>,
 ) -> Result<Option<ComponentPolicy>, FhError> {
-    let graph = Graph::with_terminals(product, terminal).map_err(|error| match error {
+    let graph = Graph::with_terminals(product, terminal, item).map_err(|error| match error {
         UnboundedError::InvalidState => FhError::InvalidState,
         UnboundedError::MissingAction => FhError::MissingAction,
         _ => FhError::InvalidProbability,
@@ -349,8 +375,9 @@ fn collapse_zero_time_components(
             .collect(),
     };
     let all_states = (0..product.states.len()).collect::<BTreeSet<_>>();
-    let mut found: Vec<Vec<usize>> = maximal_end_components_from(&zero_graph, all_states.clone())
-        .map_err(|_| FhError::InvalidState)?;
+    let mut found: Vec<Vec<usize>> =
+        maximal_end_components_from(&zero_graph, all_states.clone(), item)
+            .map_err(policy_failure)?;
     // FR-924: a maximal end component over all actions is progressive when
     // every clock entry of its key is reset, crossed or capped by it. A bounded
     // event over a timed product keeps its deadline clock in the state; that
@@ -376,7 +403,7 @@ fn collapse_zero_time_components(
     });
     if has_deadline {
         found.extend(
-            maximal_end_components_from(&graph, all_states).map_err(|_| FhError::InvalidState)?,
+            maximal_end_components_from(&graph, all_states, item).map_err(policy_failure)?,
         );
     }
     // A zero-time end component is an end component of the full graph, and
@@ -419,7 +446,7 @@ fn collapse_zero_time_components(
         // the zero-time end components collected. Every policy is then proper,
         // so its linear system is regular and `UnboundedError::Singular`
         // cannot arise.
-        let graph = Graph::with_terminals(product, terminal).map_err(|error| match error {
+        let graph = Graph::with_terminals(product, terminal, item).map_err(|error| match error {
             UnboundedError::InvalidState => FhError::InvalidState,
             UnboundedError::MissingAction => FhError::MissingAction,
             _ => FhError::InvalidProbability,
@@ -442,8 +469,8 @@ fn collapse_zero_time_components(
                 max_iterations: max_policy_iterations,
                 max_rational_bits,
                 dense,
-                shared: None,
             },
+            item,
         )
         .map_err(policy_failure)?;
         return Ok(Some((values, policy)));
@@ -453,6 +480,7 @@ fn collapse_zero_time_components(
         terminal,
         objective,
         max_rational_bits,
+        item,
         component_of: vec![None; product.states.len()],
         components: components.clone(),
         values: vec![None; product.states.len()],
@@ -484,6 +512,7 @@ fn collapse_zero_time_components(
                     max_policy_iterations,
                     dense,
                     &components,
+                    item,
                 )
                 .map(Some);
             }
@@ -508,10 +537,7 @@ fn policy_failure(error: UnboundedError) -> FhError {
         }
         UnboundedError::MaxPolicyIterations => FhError::PolicyIterationLimit,
         UnboundedError::MaxWorkingBytes => FhError::MaxWorkingBytes,
-        UnboundedError::Cancelled(cause) => FhError::Cancelled(cause),
-        // Accounting belongs to the fraction-bias entry, not this legacy
-        // unbounded reachability policy evaluator; neither stop can arise here.
-        UnboundedError::WorkLimit | UnboundedError::Accounting(_) => FhError::InvalidState,
+        UnboundedError::Stopped(stopped) => FhError::Stopped(stopped),
         UnboundedError::Singular
         | UnboundedError::MissingReward
         | UnboundedError::ZeroWeightComponent => FhError::Cycle,
@@ -520,7 +546,7 @@ fn policy_failure(error: UnboundedError) -> FhError {
 
 /// FR-196's activated reset process and the terminal value of each of its
 /// states.
-pub type ResetProcess = (ProbProduct, Vec<Option<Rational>>);
+pub type ResetProcess = (ProbProduct, Vec<Option<Q>>);
 
 /// Build FR-196's reset process from a timed prefix graph. A state with no
 /// positive-probability path to activation resets directly to the initial
@@ -530,9 +556,13 @@ pub type ResetProcess = (ProbProduct, Vec<Option<Rational>>);
 #[implements("FR-196-AC-16", "FR-204-AC-39")]
 pub fn build_reset_process(
     prefix: &ProbProduct,
-    active: &[(ProbStateId, Rational)],
+    active: &[(ProbStateId, Q)],
+    item: &ItemExec<'_>,
 ) -> Result<Option<ResetProcess>, FhError> {
     let count = prefix.states.len();
+    let zero = item.zero()?;
+    let one = item.one()?;
+    let no_rewards = item.boxed(Vec::new())?;
     let Some((_, _, initial_id)) = prefix.initial.first() else {
         return Err(FhError::InvalidState);
     };
@@ -546,7 +576,7 @@ pub fn build_reset_process(
     let mut reaches_activation = vec![false; count];
     let mut reverse = vec![Vec::new(); count];
     for edge in &prefix.edges {
-        if edge.probability > rational_zero() {
+        if is_positive(&edge.probability) {
             reverse
                 .get_mut(edge.to.index())
                 .ok_or(FhError::InvalidState)?
@@ -604,18 +634,18 @@ pub fn build_reset_process(
                 action: None,
                 draw: None,
                 to: *initial_id,
-                probability: rational_one(),
-                elapsed: rational_zero(),
-                rewards: Vec::new(),
+                probability: one.clone(),
+                elapsed: zero.clone(),
+                rewards: no_rewards.clone(),
             });
     }
     product.edges = by_state.into_iter().flatten().collect();
     let waiting = (0..count)
         .filter(|state| !active_ids.contains(state))
         .collect::<BTreeSet<_>>();
-    let graph = Graph::new(&product).map_err(policy_failure)?;
+    let graph = Graph::new(&product, item).map_err(policy_failure)?;
     let components =
-        super::unbounded::maximal_end_components_from(&graph, waiting).map_err(policy_failure)?;
+        maximal_end_components_from(&graph, waiting, item).map_err(policy_failure)?;
     for component in components {
         for state in component {
             if reset_at.contains(&state) {
@@ -637,9 +667,9 @@ pub fn build_reset_process(
                     action: None,
                     draw: None,
                     to: *initial_id,
-                    probability: rational_one(),
-                    elapsed: rational_zero(),
-                    rewards: Vec::new(),
+                    probability: one.clone(),
+                    elapsed: zero.clone(),
+                    rewards: no_rewards.clone(),
                 });
             product.edges = by_state.into_iter().flatten().collect();
             reset_at.insert(state);
@@ -665,46 +695,50 @@ pub fn build_reset_process(
 #[implements("FR-196-AC-16", "FR-204-AC-39")]
 pub fn decide_reset_process(
     product: &ProbProduct,
-    terminal: &[Option<Rational>],
+    terminal: &[Option<Q>],
     objective: UnboundedObjective,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
-) -> Result<(Vec<Rational>, Vec<Option<usize>>), UnboundedError> {
+    item: &ItemExec<'_>,
+) -> Result<(Vec<Q>, Vec<Option<usize>>), UnboundedError> {
     if terminal.len() != product.states.len() {
         return Err(UnboundedError::InvalidState);
     }
-    let mut scale = BigInt::from(1_u8);
+    let one = item.one()?;
+    let mut scale = Integer::one();
     for value in terminal.iter().flatten() {
-        if value < &rational_zero() || value > &rational_one() {
+        if is_negative(value) || item.gt(value, &one)? {
             return Err(UnboundedError::InvalidState);
         }
-        scale = scale.lcm(value.denominator().as_big());
-        if scale.bits() > limits.max_rational_bits {
+        scale = lcm(&scale, value.denominator(), item)?;
+        if scale.magnitude_bits() > limits.max_rational_bits {
             return Err(UnboundedError::MaxRationalBits);
         }
     }
-    let reward_name =
-        Identifier::new("qsl3680_reset_payoff").map_err(|_| UnboundedError::MissingReward)?;
+    let reward_name = item.kernel(Identifier::construct(
+        "qsl3680_reset_payoff".to_owned(),
+        item.bounds(),
+        item.storage(),
+    ))?;
     let target = terminal.iter().map(Option::is_some).collect::<Vec<_>>();
     let mut reward_product = product.clone();
+    // The solve reads only the payoff reward, so each edge carries it alone.
     for edge in &mut reward_product.edges {
-        let payoff = terminal
-            .get(edge.to.index())
-            .and_then(Option::as_ref)
-            .map(|value| {
-                let scaled = value.numerator().as_big() * (&scale / value.denominator().as_big());
+        let payoff = match terminal.get(edge.to.index()).and_then(Option::as_ref) {
+            Some(value) => {
+                let (factor, _) = item.floor_div_mod(&scale, value.denominator())?;
+                let scaled = item.integer_arithmetic(IntegerArithmetic::Multiply(
+                    value.numerator(),
+                    &factor,
+                ))?;
                 if objective == UnboundedObjective::Max {
-                    &scale - scaled
+                    item.integer_arithmetic(IntegerArithmetic::Subtract(&scale, &scaled))?
                 } else {
                     scaled
                 }
-            })
-            .unwrap_or_else(|| BigInt::from(0_u8));
-        edge.rewards.retain(|(name, _)| name != &reward_name);
-        edge.rewards.push((
-            reward_name.clone(),
-            Value::Integer(Integer::from_big(payoff)),
-        ));
+            }
+            None => Integer::zero(),
+        };
+        edge.rewards = item.boxed(vec![(reward_name.clone(), Value::Integer(payoff))])?;
     }
     let solved = super::decide_expected_reward(
         &reward_product,
@@ -712,30 +746,47 @@ pub fn decide_reset_process(
         reward_name.as_str(),
         UnboundedObjective::Min,
         limits,
-        cancel,
+        item,
     )?;
-    let denominator = Integer::from_big(scale);
-    let values = solved
-        .values
-        .iter()
-        .enumerate()
-        .map(|(index, result)| {
-            if let Some(Some(post)) = terminal.get(index) {
-                return Ok(post.clone());
-            }
-            let super::ExtRational::Finite(reward) = result else {
-                return Err(UnboundedError::InvalidState);
-            };
-            let scaled = reward
-                .div(&Rational::from_integer(denominator.clone()))
-                .ok_or(UnboundedError::InvalidState)?;
-            Ok(match objective {
-                UnboundedObjective::Min => scaled,
-                UnboundedObjective::Max => rational_one().sub(&scaled),
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let denominator = item.from_integer(&scale)?;
+    let mut values = Vec::with_capacity(solved.values.len());
+    for (index, result) in solved.values.iter().enumerate() {
+        if let Some(Some(post)) = terminal.get(index) {
+            values.push(post.clone());
+            continue;
+        }
+        let super::ExtRational::Finite(reward) = result else {
+            return Err(UnboundedError::InvalidState);
+        };
+        let scaled = item
+            .div(reward, &denominator)?
+            .ok_or(UnboundedError::InvalidState)?;
+        values.push(match objective {
+            UnboundedObjective::Min => scaled,
+            UnboundedObjective::Max => item.sub(&one, &scaled)?,
+        });
+    }
     Ok((values, solved.policy))
+}
+
+/// The greatest common divisor of two positive integers, by Euclid's
+/// algorithm over the item's floor division.
+fn gcd(left: &Integer, right: &Integer, item: &ItemExec<'_>) -> Result<Integer, Fail> {
+    let mut left = item.copy_integer(left)?;
+    let mut right = item.copy_integer(right)?;
+    while !right.is_zero() {
+        let (_, remainder) = item.floor_div_mod(&left, &right)?;
+        left = right;
+        right = remainder;
+    }
+    Ok(left)
+}
+
+/// The least common multiple of two positive integers.
+fn lcm(left: &Integer, right: &Integer, item: &ItemExec<'_>) -> Result<Integer, Fail> {
+    let divisor = gcd(left, right, item)?;
+    let (quotient, _) = item.floor_div_mod(left, &divisor)?;
+    item.integer_arithmetic(IntegerArithmetic::Multiply(&quotient, right))
 }
 
 /// Decide the graph in which every end component is one state, by policy
@@ -747,17 +798,23 @@ pub fn decide_reset_process(
 /// a zero-delay cycle outside the components is solved together with them.
 /// No closed class remains: each is inside a component, and every collapsed
 /// action leaves with positive probability, so every policy is proper.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The collapsed solve takes the product, its components, the objective and the item together."
+)]
 fn solve_collapsed(
     product: &ProbProduct,
-    terminal: &[Option<Rational>],
+    terminal: &[Option<Q>],
     objective: FhObjective,
     max_rational_bits: u64,
     max_policy_iterations: u64,
-    dense: Dense<'_>,
+    dense: Dense,
     components: &[Vec<usize>],
+    item: &ItemExec<'_>,
 ) -> Result<ComponentPolicy, FhError> {
     let count = product.states.len();
-    let graph = Graph::with_terminals(product, terminal).map_err(policy_failure)?;
+    let zero = item.zero()?;
+    let graph = Graph::with_terminals(product, terminal, item).map_err(policy_failure)?;
     let mut representative: Vec<usize> = (0..count).collect();
     let mut component_of = vec![None; count];
     for (index, members) in components.iter().enumerate() {
@@ -827,7 +884,7 @@ fn solve_collapsed(
         let locked = component_of.get(state).copied().flatten().is_some()
             && collapsed.choices.get(state).is_some_and(Vec::is_empty);
         if absorbed || locked {
-            *fixed.get_mut(state).ok_or(FhError::InvalidState)? = Some(rational_zero());
+            *fixed.get_mut(state).ok_or(FhError::InvalidState)? = Some(zero.clone());
         }
     }
     let policy = fixed
@@ -848,8 +905,8 @@ fn solve_collapsed(
             max_iterations: max_policy_iterations,
             max_rational_bits,
             dense,
-            shared: None,
         },
+        item,
     )
     .map_err(policy_failure)?;
     let mut values = Vec::with_capacity(count);
@@ -875,7 +932,7 @@ fn solve_collapsed(
             .copied()
             .ok_or(FhError::InvalidState)?;
         *policy.get_mut(exit_state).ok_or(FhError::InvalidState)? = Some(exit_choice);
-        expand_zero_time_component_policy(product, members, exit_state, &mut policy)?;
+        expand_zero_time_component_policy(product, members, exit_state, &mut policy, item)?;
     }
     Ok((values, policy))
 }
@@ -917,20 +974,21 @@ fn has_cycle(graph: &Graph<'_>) -> Result<bool, FhError> {
     Ok(visited != count)
 }
 
-struct ZeroTimeSolver<'p> {
+struct ZeroTimeSolver<'p, 'i, 'a> {
     product: &'p ProbProduct,
-    terminal: &'p [Option<Rational>],
+    terminal: &'p [Option<Q>],
     objective: FhObjective,
     max_rational_bits: u64,
+    item: &'i ItemExec<'a>,
     component_of: Vec<Option<usize>>,
     components: Vec<Vec<usize>>,
-    values: Vec<Option<Rational>>,
+    values: Vec<Option<Q>>,
     policy: Vec<Option<usize>>,
     visiting: Vec<bool>,
     solved_components: Vec<bool>,
 }
 
-impl<'p> ZeroTimeSolver<'p> {
+impl<'p> ZeroTimeSolver<'p, '_, '_> {
     /// The value of `state`: its expectation under the objective's best
     /// choice, or its component's best exit for a member of a zero-time end
     /// component.
@@ -942,7 +1000,7 @@ impl<'p> ZeroTimeSolver<'p> {
     /// length is decided in constant native stack. Every state is read, every
     /// value stored and every error raised in the order of the depth-first
     /// recursion over those steps.
-    fn value(&mut self, state: usize) -> Result<Rational, FhError> {
+    fn value(&mut self, state: usize) -> Result<Q, FhError> {
         let mut calls = vec![ZeroTimeCall::Value {
             state,
             started: false,
@@ -1051,13 +1109,13 @@ impl<'p> ZeroTimeSolver<'p> {
                     *next += 1;
                     return Ok(Resumed::Call(ZeroTimeCall::Expectation {
                         edges,
-                        mass: rational_zero(),
-                        value: rational_zero(),
+                        mass: self.item.zero()?,
+                        value: self.item.zero()?,
                         next: 0,
                     }));
                 }
                 let (choice, value) = self
-                    .extreme(std::mem::take(candidates))
+                    .extreme(std::mem::take(candidates))?
                     .ok_or(FhError::InvalidState)?;
                 if let Some(slot) = self.policy.get_mut(state) {
                     *slot = Some(choice);
@@ -1073,23 +1131,21 @@ impl<'p> ZeroTimeSolver<'p> {
                 if let (Some(Returned::Value(successor)), Some(edge)) =
                     (returned, next.checked_sub(1).and_then(|at| edges.get(at)))
                 {
-                    *value = value.add(&edge.probability.mul(&successor));
+                    let term = self.item.mul(&edge.probability, &successor)?;
+                    *value = self.item.add(value, &term)?;
                 }
                 if let Some(edge) = edges.get(*next) {
-                    *mass = mass.add(&edge.probability);
+                    *mass = self.item.add(mass, &edge.probability)?;
                     *next += 1;
                     return Ok(Resumed::Call(ZeroTimeCall::Value {
                         state: edge.to.index(),
                         started: false,
                     }));
                 }
-                if *mass != rational_one() {
+                if !is_one(mass) {
                     return Err(FhError::InvalidProbability);
                 }
-                Ok(Resumed::Return(Returned::Value(std::mem::replace(
-                    value,
-                    rational_zero(),
-                ))))
+                Ok(Resumed::Return(Returned::Value(value.clone())))
             }
             ZeroTimeCall::Component {
                 component,
@@ -1128,10 +1184,12 @@ impl<'p> ZeroTimeSolver<'p> {
                         .get(member.checked_sub(1).ok_or(FhError::InvalidState)?)
                         .copied()
                         .ok_or(FhError::InvalidState)?;
-                    let denominator = rational_one().sub(&internal_mass);
+                    let one = self.item.one()?;
+                    let denominator = self.item.sub(&one, &internal_mass)?;
                     if !denominator.is_zero() {
-                        let value = exit_value
-                            .div(&denominator)
+                        let value = self
+                            .item
+                            .div(&exit_value, &denominator)?
                             .ok_or(FhError::InvalidProbability)?;
                         if !rational_fits(&value, self.max_rational_bits) {
                             return Err(FhError::InvalidProbability);
@@ -1154,8 +1212,8 @@ impl<'p> ZeroTimeSolver<'p> {
                             .collect();
                         return Ok(Resumed::Call(ZeroTimeCall::Exit {
                             edges,
-                            outside: rational_zero(),
-                            internal: rational_zero(),
+                            outside: self.item.zero()?,
+                            internal: self.item.zero()?,
                             next: 0,
                         }));
                     }
@@ -1179,7 +1237,8 @@ impl<'p> ZeroTimeSolver<'p> {
                 if let (Some(Returned::Value(successor)), Some((edge, _))) =
                     (returned, next.checked_sub(1).and_then(|at| edges.get(at)))
                 {
-                    *outside = outside.add(&edge.probability.mul(&successor));
+                    let term = self.item.mul(&edge.probability, &successor)?;
+                    *outside = self.item.add(outside, &term)?;
                 }
                 while let Some(&(edge, member)) = edges.get(*next) {
                     *next += 1;
@@ -1187,7 +1246,7 @@ impl<'p> ZeroTimeSolver<'p> {
                         continue;
                     }
                     if member {
-                        *internal = internal.add(&edge.probability);
+                        *internal = self.item.add(internal, &edge.probability)?;
                     } else {
                         return Ok(Resumed::Call(ZeroTimeCall::Value {
                             state: edge.to.index(),
@@ -1196,8 +1255,8 @@ impl<'p> ZeroTimeSolver<'p> {
                     }
                 }
                 Ok(Resumed::Return(Returned::Exit(
-                    std::mem::replace(outside, rational_zero()),
-                    std::mem::replace(internal, rational_zero()),
+                    outside.clone(),
+                    internal.clone(),
                 )))
             }
         }
@@ -1205,11 +1264,11 @@ impl<'p> ZeroTimeSolver<'p> {
 
     /// The choices of `state`, grouped by action.
     fn groups(&self, state: usize) -> Result<Vec<Vec<&'p ProbEdge>>, FhError> {
-        action_groups(self.product, ProbStateId(state))
+        action_groups(self.product, ProbStateId(state), self.item)
     }
 
     /// Store `value` as the value of the ordinary state `state`.
-    fn ordinary_decided(&mut self, state: usize, value: Rational) -> Result<Resumed<'p>, FhError> {
+    fn ordinary_decided(&mut self, state: usize, value: Q) -> Result<Resumed<'p>, FhError> {
         if !rational_fits(&value, self.max_rational_bits) {
             return Err(FhError::InvalidProbability);
         }
@@ -1228,17 +1287,20 @@ impl<'p> ZeroTimeSolver<'p> {
         &mut self,
         component: usize,
         members: &[usize],
-        exits: Vec<(usize, usize, Rational)>,
+        exits: Vec<(usize, usize, Q)>,
     ) -> Result<(), FhError> {
-        let best = match self.objective {
-            FhObjective::Min => exits.iter().min_by(|left, right| left.2.cmp(&right.2)),
-            FhObjective::Max => exits.iter().max_by(|left, right| left.2.cmp(&right.2)),
-        }
-        .cloned();
-        let value = best
-            .as_ref()
-            .map(|exit| exit.2.clone())
-            .unwrap_or_else(rational_zero);
+        let best = extreme(
+            self.objective,
+            exits
+                .into_iter()
+                .map(|(state, choice, value)| ((state, choice), value))
+                .collect(),
+            self.item,
+        )?;
+        let value = match &best {
+            Some((_, value)) => value.clone(),
+            None => self.item.zero()?,
+        };
         for state in members {
             if let Some(slot) = self.values.get_mut(*state) {
                 *slot = Some(value.clone());
@@ -1247,11 +1309,17 @@ impl<'p> ZeroTimeSolver<'p> {
                 *slot = false;
             }
         }
-        if let Some((exit_state, exit_choice, _)) = best {
+        if let Some(((exit_state, exit_choice), _)) = best {
             if let Some(slot) = self.policy.get_mut(exit_state) {
                 *slot = Some(exit_choice);
             }
-            expand_zero_time_component_policy(self.product, members, exit_state, &mut self.policy)?;
+            expand_zero_time_component_policy(
+                self.product,
+                members,
+                exit_state,
+                &mut self.policy,
+                self.item,
+            )?;
         }
         if let Some(slot) = self.solved_components.get_mut(component) {
             *slot = true;
@@ -1259,16 +1327,35 @@ impl<'p> ZeroTimeSolver<'p> {
         Ok(())
     }
 
-    fn extreme(&self, candidates: Vec<(usize, Rational)>) -> Option<(usize, Rational)> {
-        match self.objective {
-            FhObjective::Min => candidates
-                .into_iter()
-                .min_by(|left, right| left.1.cmp(&right.1)),
-            FhObjective::Max => candidates
-                .into_iter()
-                .max_by(|left, right| left.1.cmp(&right.1)),
+    fn extreme(&self, candidates: Vec<(usize, Q)>) -> Result<Option<(usize, Q)>, FhError> {
+        extreme(self.objective, candidates, self.item)
+    }
+}
+
+/// The candidate with the least (`Min`) or greatest (`Max`) value. Among equal
+/// values `Min` keeps the first and `Max` the last.
+fn extreme<T>(
+    objective: FhObjective,
+    candidates: Vec<(T, Q)>,
+    item: &ItemExec<'_>,
+) -> Result<Option<(T, Q)>, FhError> {
+    let mut best: Option<(T, Q)> = None;
+    for candidate in candidates {
+        let replace = match &best {
+            None => true,
+            Some((_, current)) => {
+                let order = item.cmp(&candidate.1, current)?;
+                match objective {
+                    FhObjective::Min => order == Ordering::Less,
+                    FhObjective::Max => order != Ordering::Less,
+                }
+            }
+        };
+        if replace {
+            best = Some(candidate);
         }
     }
+    Ok(best)
 }
 
 /// One open call of [`ZeroTimeSolver::value`]'s depth-first evaluation.
@@ -1281,15 +1368,15 @@ enum ZeroTimeCall<'p> {
     Ordinary {
         state: usize,
         groups: Option<Vec<Vec<&'p ProbEdge>>>,
-        candidates: Vec<(usize, Rational)>,
+        candidates: Vec<(usize, Q)>,
         next: usize,
     },
     /// One choice's expectation: its edges, the mass and value summed so
     /// far, and the next edge.
     Expectation {
         edges: Vec<&'p ProbEdge>,
-        mass: Rational,
-        value: Rational,
+        mass: Q,
+        value: Q,
         next: usize,
     },
     /// A zero-time end component: its members (and as a set) once opened,
@@ -1298,7 +1385,7 @@ enum ZeroTimeCall<'p> {
     Component {
         component: usize,
         members: Option<(Vec<usize>, BTreeSet<usize>)>,
-        exits: Vec<(usize, usize, Rational)>,
+        exits: Vec<(usize, usize, Q)>,
         member: usize,
         groups: Vec<Vec<&'p ProbEdge>>,
         choice: usize,
@@ -1308,8 +1395,8 @@ enum ZeroTimeCall<'p> {
     /// next edge.
     Exit {
         edges: Vec<(&'p ProbEdge, bool)>,
-        outside: Rational,
-        internal: Rational,
+        outside: Q,
+        internal: Q,
         next: usize,
     },
 }
@@ -1317,11 +1404,11 @@ enum ZeroTimeCall<'p> {
 /// What a finished [`ZeroTimeCall`] hands to the call that made it.
 enum Returned {
     /// A state's or a choice's value.
-    Value(Rational),
+    Value(Q),
     /// A component is solved; its members' values are stored.
     Done,
     /// An exit's value leaving the component and its mass staying in it.
-    Exit(Rational, Rational),
+    Exit(Q, Q),
 }
 
 /// What resuming a [`ZeroTimeCall`] decided.
@@ -1342,6 +1429,7 @@ fn expand_zero_time_component_policy(
     component: &[usize],
     owner: usize,
     policy: &mut [Option<usize>],
+    item: &ItemExec<'_>,
 ) -> Result<(), FhError> {
     let members = component.iter().copied().collect::<BTreeSet<_>>();
     let mut distance = vec![None; product.states.len()];
@@ -1352,7 +1440,7 @@ fn expand_zero_time_component_policy(
             if distance.get(*state).copied().flatten().is_some() {
                 continue;
             }
-            let groups = action_groups(product, ProbStateId(*state))?;
+            let groups = action_groups(product, ProbStateId(*state), item)?;
             let nearest = groups
                 .iter()
                 .filter(|edges| {
@@ -1386,7 +1474,7 @@ fn expand_zero_time_component_policy(
             .copied()
             .flatten()
             .ok_or(FhError::InvalidState)?;
-        let groups = action_groups(product, ProbStateId(*state))?;
+        let groups = action_groups(product, ProbStateId(*state), item)?;
         let selected = groups
             .iter()
             .position(|edges| {
@@ -1408,230 +1496,68 @@ fn expand_zero_time_component_policy(
     Ok(())
 }
 
-/// An exact bounded-measure pass stopped under its actual caller scope.
-#[derive(Debug)]
-pub enum QualifiedFhError {
-    Graph(FhError),
-    Accounting(Box<filament_exact::Incomplete>),
-    Storage { bound: u64, actual: u64 },
-    RationalBits { bound: u64, actual: u64 },
-}
-struct Arithmetic<'a> {
-    meter: Option<&'a mut filament_exact::Meter>,
-    storage: Option<(&'a mut u64, u64)>,
-    failure: Option<QualifiedFhError>,
-}
-impl Arithmetic<'_> {
-    fn plain() -> Self {
-        Self {
-            meter: None,
-            storage: None,
-            failure: None,
-        }
-    }
-    fn failed(&mut self, error: QualifiedFhError) -> FhError {
-        self.failure = Some(error);
-        FhError::InvalidState
-    }
-    fn visit(&mut self) -> Result<(), FhError> {
-        if let Some(meter) = self.meter.as_mut() {
-            if let Err(error) = meter.charge(
-                filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                    .work(Integer::one()),
-            ) {
-                return Err(self.failed(QualifiedFhError::Accounting(Box::new(error))));
-            }
-        }
-        Ok(())
-    }
-    fn reserve(&mut self, bytes: usize) -> Result<(), FhError> {
-        if let Some((used, bound)) = self.storage.as_mut() {
-            let actual = (**used)
-                .checked_add(u64::try_from(bytes).map_err(|_| FhError::InvalidState)?)
-                .ok_or(FhError::InvalidState)?;
-            if actual > *bound {
-                let bound = *bound;
-                return Err(self.failed(QualifiedFhError::Storage { bound, actual }));
-            }
-            **used = actual;
-        }
-        Ok(())
-    }
-    fn storage_used(&self) -> Option<u64> {
-        self.storage.as_ref().map(|(used, _)| **used)
-    }
-    fn release_to(&mut self, checkpoint: Option<u64>) {
-        if let (Some((used, _)), Some(checkpoint)) = (self.storage.as_mut(), checkpoint) {
-            **used = checkpoint;
-        }
-    }
-    fn retain(&mut self, value: &Rational) -> Result<(), FhError> {
-        self.reserve(
-            usize::try_from(
-                value
-                    .numerator()
-                    .magnitude_bits()
-                    .saturating_add(value.denominator().magnitude_bits())
-                    .div_ceil(8),
-            )
-            .map_err(|_| FhError::InvalidState)?,
-        )
-    }
-    fn arithmetic(
-        &mut self,
-        operation: filament_exact::RationalArithmetic<'_>,
-    ) -> Result<Rational, FhError> {
-        // Operands and the result coexist during this operation. Their scratch
-        // storage is released on return; only exact_pass retains stored values.
-        let checkpoint = self.storage_used();
-        match &operation {
-            filament_exact::RationalArithmetic::Add(a, b)
-            | filament_exact::RationalArithmetic::Multiply(a, b)
-            | filament_exact::RationalArithmetic::Subtract(a, b)
-            | filament_exact::RationalArithmetic::Divide(a, b) => {
-                self.retain(a)?;
-                self.retain(b)?;
-            }
-            filament_exact::RationalArithmetic::Negate(a) => self.retain(a)?,
-        }
-        let value = if let Some(meter) = self.meter.as_mut() {
-            match filament_exact::evaluate_rational_arithmetic(operation, None, meter) {
-                filament_exact::Outcome::Completed(value) => value,
-                filament_exact::Outcome::Incomplete(error) => {
-                    return Err(self.failed(QualifiedFhError::Accounting(Box::new(error))));
-                }
-                filament_exact::Outcome::Undefined(_) | filament_exact::Outcome::Refused(_) => {
-                    return Err(FhError::InvalidProbability);
-                }
-            }
-        } else {
-            match operation {
-                filament_exact::RationalArithmetic::Add(a, b) => a.add(b),
-                filament_exact::RationalArithmetic::Multiply(a, b) => a.mul(b),
-                filament_exact::RationalArithmetic::Subtract(a, b) => a.sub(b),
-                filament_exact::RationalArithmetic::Negate(a) => a.neg(),
-                filament_exact::RationalArithmetic::Divide(a, b) => {
-                    a.div(b).ok_or(FhError::InvalidProbability)?
-                }
-            }
-        };
-        self.retain(&value)?;
-        self.release_to(checkpoint);
-        Ok(value)
-    }
-    fn prefer(
-        &mut self,
-        objective: FhObjective,
-        value: &Rational,
-        current: &Rational,
-    ) -> Result<bool, FhError> {
-        if let Some(meter) = self.meter.as_mut() {
-            let operator = match objective {
-                FhObjective::Min => filament_exact::OrderingOperator::Less,
-                FhObjective::Max => filament_exact::OrderingOperator::Greater,
-            };
-            match filament_exact::order_numbers(
-                operator,
-                filament_exact::OrderedOperands::Rationals(value, current),
-                meter,
-            ) {
-                filament_exact::Outcome::Completed(value) => Ok(value),
-                filament_exact::Outcome::Incomplete(error) => {
-                    Err(self.failed(QualifiedFhError::Accounting(Box::new(error))))
-                }
-                filament_exact::Outcome::Undefined(_) | filament_exact::Outcome::Refused(_) => {
-                    Err(FhError::InvalidProbability)
-                }
-            }
-        } else {
-            Ok(match objective {
-                FhObjective::Min => value < current,
-                FhObjective::Max => value > current,
-            })
-        }
-    }
-}
-
-/// Run the shared exact pass for an untimed acyclic measure product, retaining
-/// the caller's cumulative numeric and working-storage scope through every sum.
+/// Run the shared exact pass for an untimed acyclic measure product under the
+/// item's bounds: every sum is admitted against the item's value bounds, and
+/// every state and edge visit counts against the item-wide visit bound.
+///
+/// # Errors
+/// [`FhError::RationalBits`] when a value exceeds `max_rational_bits`;
+/// [`FhError::Stopped`] when the item stops; otherwise as
+/// [`decide_bounded_event`].
 #[implements("FR-197-AC-4")]
 pub fn decide_measure_exact(
     product: &ProbProduct,
-    terminal: &[Option<Rational>],
+    terminal: &[Option<Q>],
     objective: FhObjective,
     max_rational_bits: u64,
-    meter: &mut filament_exact::Meter,
-    storage: &mut u64,
-    storage_bound: u64,
-) -> Result<FhResult, QualifiedFhError> {
+    item: &ItemExec<'_>,
+) -> Result<FhResult, FhError> {
     if terminal.len() != product.states.len() {
-        return Err(QualifiedFhError::Graph(FhError::InvalidState));
+        return Err(FhError::InvalidState);
     }
-    let mut operations = Arithmetic {
-        meter: Some(meter),
-        storage: Some((storage, storage_bound)),
-        failure: None,
-    };
-    let result = (|| {
-        let order = topological_order(product, &mut operations)?;
-        exact_pass(
-            product,
-            terminal,
-            objective,
-            &order,
-            max_rational_bits,
-            &mut operations,
-        )
-    })();
-    match result {
-        Ok(Some(exact)) => Ok(FhResult::Exact {
-            values: exact.values,
-            policy: exact.policy,
-        }),
-        Ok(None) => Err(operations
-            .failure
-            .unwrap_or(QualifiedFhError::Graph(FhError::InvalidState))),
-        Err(error) => Err(operations.failure.unwrap_or(QualifiedFhError::Graph(error))),
-    }
+    let (order, _lease) = topological_order(product, item)?;
+    let exact = exact_pass(product, terminal, objective, &order, max_rational_bits, item)?;
+    Ok(FhResult::Exact {
+        values: exact.values,
+        policy: exact.policy,
+    })
 }
 
 #[implements("FR-197-AC-4", "FR-203-AC-23")]
 fn induction(
     product: &ProbProduct,
-    terminal: &[Option<Rational>],
+    terminal: &[Option<Q>],
     objective: FhObjective,
     threshold: &Rational,
     max_rational_bits: u64,
     (precision_bits, max_precision_bits): (u32, u32),
+    item: &ItemExec<'_>,
 ) -> Result<FhResult, FhError> {
-    let mut operations = Arithmetic::plain();
-    let order = topological_order(product, &mut operations)?;
-    let exact = exact_pass(
-        product,
-        terminal,
-        objective,
-        &order,
-        max_rational_bits,
-        &mut operations,
-    )?;
-    if let Some(exact) = exact {
-        return Ok(FhResult::Exact {
-            values: exact.values,
-            policy: exact.policy,
-        });
+    let (order, _lease) = topological_order(product, item)?;
+    // An exact value over the rational size bound is not an error here: the
+    // pass is redone in outward-rounded dyadic intervals.
+    match exact_pass(product, terminal, objective, &order, max_rational_bits, item) {
+        Ok(exact) => {
+            return Ok(FhResult::Exact {
+                values: exact.values,
+                policy: exact.policy,
+            });
+        }
+        Err(FhError::RationalBits { .. }) => {}
+        Err(error) => return Err(error),
     }
 
     let mut bits = precision_bits;
     loop {
-        let intervals = interval_pass(product, terminal, objective, &order, bits)?;
+        let intervals = interval_pass(product, terminal, objective, &order, bits, item)?;
         let mut ambiguous = false;
         for (_, _, initial) in &product.initial {
             let index = initial.index();
             let lower = intervals.lower.get(index).ok_or(FhError::InvalidState)?;
             let upper = intervals.upper.get(index).ok_or(FhError::InvalidState)?;
-            let lower_value = lower.rational();
-            let upper_value = upper.rational();
-            if lower_value <= *threshold && *threshold <= upper_value {
+            let lower_value = lower.rational(item)?;
+            let upper_value = upper.rational(item)?;
+            if item.le(&lower_value, threshold)? && item.le(threshold, &upper_value)? {
                 ambiguous = true;
                 break;
             }
@@ -1656,7 +1582,7 @@ fn induction(
 }
 
 struct ExactValues {
-    values: Vec<Rational>,
+    values: Vec<Q>,
     policy: Vec<Option<usize>>,
 }
 
@@ -1668,88 +1594,99 @@ struct IntervalValues {
 
 fn exact_pass(
     product: &ProbProduct,
-    terminal: &[Option<Rational>],
+    terminal: &[Option<Q>],
     objective: FhObjective,
     order: &[ProbStateId],
     max_rational_bits: u64,
-    operations: &mut Arithmetic<'_>,
-) -> Result<Option<ExactValues>, FhError> {
-    operations.reserve(
+    item: &ItemExec<'_>,
+) -> Result<ExactValues, FhError> {
+    // The vectors are leased while the pass fills them; each stored value is
+    // its own lease, held until its last owner drops.
+    let _lease = reserve(
+        item,
         product
             .states
             .len()
-            .saturating_mul(std::mem::size_of::<Rational>() + std::mem::size_of::<Option<usize>>()),
+            .saturating_mul(std::mem::size_of::<Q>() + std::mem::size_of::<Option<usize>>()),
     )?;
-    let zero = rational_zero();
-    let mut values = vec![zero; product.states.len()];
+    let mut values = vec![item.zero()?; product.states.len()];
     let mut policy = vec![None; product.states.len()];
     for state in order.iter().rev().copied() {
-        operations.visit()?;
+        item.visit()?;
         let index = state.index();
-        if let Some(value) = &terminal[index] {
-            if !rational_fits(value, max_rational_bits) {
-                operations.failure = Some(QualifiedFhError::RationalBits {
-                    bound: max_rational_bits,
-                    actual: value
-                        .numerator()
-                        .magnitude_bits()
-                        .max(value.denominator().magnitude_bits()),
-                });
-                return Ok(None);
-            }
-            operations.retain(value)?;
-            values[index] = value.clone();
+        if let Some(value) = terminal.get(index).ok_or(FhError::InvalidState)? {
+            check_fits(value, max_rational_bits)?;
+            *values.get_mut(index).ok_or(FhError::InvalidState)? = value.clone();
             continue;
         }
-        let choices = action_groups(product, state)?;
+        let choices = action_groups(product, state, item)?;
         if choices.is_empty() {
             return Err(FhError::MissingAction);
         }
-        let mut selected: Option<(usize, Rational)> = None;
+        let mut selected: Option<(usize, Q)> = None;
         for (choice_index, edges) in choices.iter().enumerate() {
-            let checkpoint = operations.storage_used();
-            if let Some((_, current)) = &selected {
-                operations.retain(current)?;
-            }
-            let value = weighted_value(edges, &values, operations)?;
-            // Both candidate values remain live through selection.
-            operations.retain(&value)?;
+            let value = weighted_value(edges, &values, item)?;
             let replace = match selected.as_ref() {
                 None => true,
-                Some((_, current)) => operations.prefer(objective, &value, current)?,
+                Some((_, current)) => prefer(objective, &value, current, item)?,
             };
             if replace {
                 selected = Some((choice_index, value));
             }
-            operations.release_to(checkpoint);
         }
         let (choice_index, value) = selected.ok_or(FhError::MissingAction)?;
-        if !rational_fits(&value, max_rational_bits) {
-            operations.failure = Some(QualifiedFhError::RationalBits {
-                bound: max_rational_bits,
-                actual: value
-                    .numerator()
-                    .magnitude_bits()
-                    .max(value.denominator().magnitude_bits()),
-            });
-            return Ok(None);
-        }
-        operations.retain(&value)?;
-        values[index] = value;
-        policy[index] = Some(choice_index);
+        check_fits(&value, max_rational_bits)?;
+        *values.get_mut(index).ok_or(FhError::InvalidState)? = value;
+        *policy.get_mut(index).ok_or(FhError::InvalidState)? = Some(choice_index);
     }
-    Ok(Some(ExactValues { values, policy }))
+    Ok(ExactValues { values, policy })
+}
+
+/// Whether `value` is strictly better than `current` under `objective`.
+fn prefer(
+    objective: FhObjective,
+    value: &Rational,
+    current: &Rational,
+    item: &ItemExec<'_>,
+) -> Result<bool, FhError> {
+    Ok(match objective {
+        FhObjective::Min => item.lt(value, current)?,
+        FhObjective::Max => item.gt(value, current)?,
+    })
+}
+
+/// [`FhError::RationalBits`] when `value` is over `bound` bits.
+fn check_fits(value: &Rational, bound: u64) -> Result<(), FhError> {
+    if rational_fits(value, bound) {
+        return Ok(());
+    }
+    Err(FhError::RationalBits {
+        bound,
+        actual: value
+            .numerator()
+            .magnitude_bits()
+            .max(value.denominator().magnitude_bits()),
+    })
+}
+
+/// Reserve `bytes` of the item's builder storage until the lease drops.
+fn reserve(item: &ItemExec<'_>, bytes: usize) -> Result<StorageLease, FhError> {
+    let bytes = u64::try_from(bytes).map_err(|_| FhError::InvalidState)?;
+    Ok(item.kernel(item.storage().reserve(bytes))?)
 }
 
 fn interval_pass(
     product: &ProbProduct,
-    terminal: &[Option<Rational>],
+    terminal: &[Option<Q>],
     objective: FhObjective,
     order: &[ProbStateId],
     bits: u32,
+    item: &ItemExec<'_>,
 ) -> Result<IntervalValues, FhError> {
+    // Every endpoint of one pass has the exponent `bits`, so endpoints order
+    // exactly as their mantissas do.
     let zero = Dyadic {
-        mantissa: BigInt::zero(),
+        mantissa: item.boxed(Integer::zero())?,
         exponent: bits,
     };
     let mut lower = vec![zero.clone(); product.states.len()];
@@ -1757,18 +1694,19 @@ fn interval_pass(
     let mut policy = vec![None; product.states.len()];
     for state in order.iter().rev().copied() {
         let index = state.index();
-        if let Some(value) = &terminal[index] {
-            lower[index] = round(value, bits, false)?;
-            upper[index] = round(value, bits, true)?;
+        if let Some(value) = terminal.get(index).ok_or(FhError::InvalidState)? {
+            *lower.get_mut(index).ok_or(FhError::InvalidState)? = round(value, bits, false, item)?;
+            *upper.get_mut(index).ok_or(FhError::InvalidState)? = round(value, bits, true, item)?;
             continue;
         }
-        let choices = action_groups(product, state)?;
+        let choices = action_groups(product, state, item)?;
         if choices.is_empty() {
             return Err(FhError::MissingAction);
         }
         let mut action_values = Vec::with_capacity(choices.len());
         for edges in &choices {
-            let (choice_lower, choice_upper) = weighted_interval(edges, &lower, &upper, bits)?;
+            let (choice_lower, choice_upper) =
+                weighted_interval(edges, &lower, &upper, bits, item)?;
             action_values.push((choice_lower, choice_upper));
         }
         let (first_lower, first_upper) = action_values.first().ok_or(FhError::MissingAction)?;
@@ -1776,24 +1714,24 @@ fn interval_pass(
         for (candidate_lower, candidate_upper) in action_values.iter().skip(1) {
             match objective {
                 FhObjective::Min => {
-                    if candidate_lower.rational() < value_lower.rational() {
+                    if candidate_lower.mantissa < value_lower.mantissa {
                         value_lower = candidate_lower.clone();
                     }
-                    if candidate_upper.rational() < value_upper.rational() {
+                    if candidate_upper.mantissa < value_upper.mantissa {
                         value_upper = candidate_upper.clone();
                     }
                 }
                 FhObjective::Max => {
-                    if candidate_lower.rational() > value_lower.rational() {
+                    if candidate_lower.mantissa > value_lower.mantissa {
                         value_lower = candidate_lower.clone();
                     }
-                    if candidate_upper.rational() > value_upper.rational() {
+                    if candidate_upper.mantissa > value_upper.mantissa {
                         value_upper = candidate_upper.clone();
                     }
                 }
             }
         }
-        policy[index] =
+        *policy.get_mut(index).ok_or(FhError::InvalidState)? =
             action_values.iter().enumerate().find_map(
                 |(candidate, (candidate_lower, candidate_upper))| {
                     let proven_optimal = action_values.iter().enumerate().all(
@@ -1803,10 +1741,10 @@ fn interval_pass(
                             }
                             match objective {
                                 FhObjective::Min => {
-                                    candidate_upper.rational() <= other_lower.rational()
+                                    candidate_upper.mantissa <= other_lower.mantissa
                                 }
                                 FhObjective::Max => {
-                                    candidate_lower.rational() >= other_upper.rational()
+                                    candidate_lower.mantissa >= other_upper.mantissa
                                 }
                             }
                         },
@@ -1814,8 +1752,8 @@ fn interval_pass(
                     proven_optimal.then_some(candidate)
                 },
             );
-        lower[index] = value_lower;
-        upper[index] = value_upper;
+        *lower.get_mut(index).ok_or(FhError::InvalidState)? = value_lower;
+        *upper.get_mut(index).ok_or(FhError::InvalidState)? = value_upper;
     }
     Ok(IntervalValues {
         lower,
@@ -1824,12 +1762,13 @@ fn interval_pass(
     })
 }
 
+/// The states in topological order, with the lease on the order's storage.
 fn topological_order(
     product: &ProbProduct,
-    operations: &mut Arithmetic<'_>,
-) -> Result<Vec<ProbStateId>, FhError> {
-    let checkpoint = operations.storage_used();
-    operations.reserve(
+    item: &ItemExec<'_>,
+) -> Result<(Vec<ProbStateId>, StorageLease), FhError> {
+    let mut lease = reserve(
+        item,
         product
             .states
             .len()
@@ -1838,7 +1777,7 @@ fn topological_order(
     let state_count = product.states.len();
     let mut indegree = vec![0_usize; state_count];
     for edge in &product.edges {
-        operations.visit()?;
+        item.visit()?;
         if edge.from.index() >= state_count || edge.to.index() >= state_count {
             return Err(FhError::InvalidState);
         }
@@ -1848,17 +1787,17 @@ fn topological_order(
     }
     let mut ready = VecDeque::new();
     for (index, degree) in indegree.iter().enumerate() {
-        operations.visit()?;
+        item.visit()?;
         if *degree == 0 {
             ready.push_back(ProbStateId(index));
         }
     }
     let mut order = Vec::with_capacity(state_count);
     while let Some(state) = ready.pop_front() {
-        operations.visit()?;
+        item.visit()?;
         order.push(state);
         for edge in product.outgoing(state) {
-            operations.visit()?;
+            item.visit()?;
             let degree = indegree
                 .get_mut(edge.to.index())
                 .ok_or(FhError::InvalidState)?;
@@ -1878,19 +1817,19 @@ fn topological_order(
     }
     drop(indegree);
     drop(ready);
-    operations.release_to(checkpoint);
-    operations.reserve(
-        order
-            .capacity()
-            .saturating_mul(std::mem::size_of::<ProbStateId>()),
-    )?;
-    Ok(order)
+    // Only the order outlives the pass that built it.
+    let order_bytes = order
+        .capacity()
+        .saturating_mul(std::mem::size_of::<ProbStateId>());
+    item.kernel(lease.resize(u64::try_from(order_bytes).map_err(|_| FhError::InvalidState)?))?;
+    Ok((order, lease))
 }
 
-fn action_groups(
-    product: &ProbProduct,
+fn action_groups<'p>(
+    product: &'p ProbProduct,
     state: ProbStateId,
-) -> Result<Vec<Vec<&ProbEdge>>, FhError> {
+    item: &ItemExec<'_>,
+) -> Result<Vec<Vec<&'p ProbEdge>>, FhError> {
     let edges = product.outgoing(state);
     if edges.iter().any(|edge| edge.from != state) {
         return Err(FhError::InvalidState);
@@ -1904,7 +1843,7 @@ fn action_groups(
     }
     let mut groups: Vec<(ProductAction, Vec<&ProbEdge>)> = Vec::new();
     for edge in edges {
-        if edge.probability < rational_zero() {
+        if is_negative(&edge.probability) {
             return Err(FhError::InvalidProbability);
         }
         match groups
@@ -1916,7 +1855,7 @@ fn action_groups(
         }
     }
     for (_, group) in &groups {
-        validate_probability_mass(group, &mut Arithmetic::plain())?;
+        validate_probability_mass(group, item)?;
     }
     Ok(groups.into_iter().map(|(_, edges)| edges).collect())
 }
@@ -1947,21 +1886,14 @@ fn action_equal(left: &ProductAction, right: &ProductAction) -> bool {
     }
 }
 
-fn weighted_value(
-    edges: &[&ProbEdge],
-    values: &[Rational],
-    operations: &mut Arithmetic<'_>,
-) -> Result<Rational, FhError> {
-    validate_probability_mass(edges, operations)?;
-    let mut sum = rational_zero();
+fn weighted_value(edges: &[&ProbEdge], values: &[Q], item: &ItemExec<'_>) -> Result<Q, FhError> {
+    validate_probability_mass(edges, item)?;
+    let mut sum = item.zero()?;
     for edge in edges {
-        operations.visit()?;
+        item.visit()?;
         let value = values.get(edge.to.index()).ok_or(FhError::InvalidState)?;
-        let term = operations.arithmetic(filament_exact::RationalArithmetic::Multiply(
-            &edge.probability,
-            value,
-        ))?;
-        sum = operations.arithmetic(filament_exact::RationalArithmetic::Add(&sum, &term))?;
+        let term = item.mul(&edge.probability, value)?;
+        sum = item.add(&sum, &term)?;
     }
     Ok(sum)
 }
@@ -1971,190 +1903,253 @@ fn weighted_interval(
     lower: &[Dyadic],
     upper: &[Dyadic],
     bits: u32,
+    item: &ItemExec<'_>,
 ) -> Result<(Dyadic, Dyadic), FhError> {
-    validate_probability_mass(edges, &mut Arithmetic::plain())?;
-    let scale = Rational::from_integer(Integer::one().shifted_left(u64::from(bits)));
-    let (lower_sum, upper_sum) = edges.iter().try_fold(
-        (rational_zero(), rational_zero()),
-        |(lower_sum, upper_sum), edge| {
-            let edge_lower = lower.get(edge.to.index()).ok_or(FhError::InvalidState)?;
-            let edge_upper = upper.get(edge.to.index()).ok_or(FhError::InvalidState)?;
-            Ok::<_, FhError>((
-                lower_sum.add(&edge.probability.mul(&edge_lower.rational())),
-                upper_sum.add(&edge.probability.mul(&edge_upper.rational())),
-            ))
-        },
-    )?;
-    let lower_scaled = lower_sum.mul(&scale);
-    let upper_scaled = upper_sum.mul(&scale);
+    validate_probability_mass(edges, item)?;
+    let scale = item.from_integer(&power_of_two(bits, item)?)?;
+    let mut lower_sum = item.zero()?;
+    let mut upper_sum = item.zero()?;
+    for edge in edges {
+        let edge_lower = lower.get(edge.to.index()).ok_or(FhError::InvalidState)?;
+        let edge_upper = upper.get(edge.to.index()).ok_or(FhError::InvalidState)?;
+        let edge_lower = edge_lower.rational(item)?;
+        let lower_term = item.mul(&edge.probability, &edge_lower)?;
+        lower_sum = item.add(&lower_sum, &lower_term)?;
+        let edge_upper = edge_upper.rational(item)?;
+        let upper_term = item.mul(&edge.probability, &edge_upper)?;
+        upper_sum = item.add(&upper_sum, &upper_term)?;
+    }
+    let lower_scaled = item.mul(&lower_sum, &scale)?;
+    let upper_scaled = item.mul(&upper_sum, &scale)?;
     Ok((
-        round_scaled(&lower_scaled, bits, false)?,
-        round_scaled(&upper_scaled, bits, true)?,
+        round_scaled(&lower_scaled, bits, false, item)?,
+        round_scaled(&upper_scaled, bits, true, item)?,
     ))
 }
 
-fn validate_probability_mass(
-    edges: &[&ProbEdge],
-    operations: &mut Arithmetic<'_>,
-) -> Result<(), FhError> {
-    let mut total = rational_zero();
+fn validate_probability_mass(edges: &[&ProbEdge], item: &ItemExec<'_>) -> Result<(), FhError> {
+    let mut total = item.zero()?;
     for edge in edges {
-        operations.visit()?;
-        if edge.probability < rational_zero() {
+        item.visit()?;
+        if is_negative(&edge.probability) {
             return Err(FhError::InvalidProbability);
         }
-        total = operations.arithmetic(filament_exact::RationalArithmetic::Add(
-            &total,
-            &edge.probability,
-        ))?;
+        total = item.add(&total, &edge.probability)?;
     }
-    if total != rational_one() {
+    if !is_one(&total) {
         return Err(FhError::InvalidProbability);
     }
     Ok(())
 }
 
-pub fn round(value: &Rational, bits: u32, upward: bool) -> Result<Dyadic, FhError> {
-    let scale = BigInt::from(1_u8) << bits;
-    let numerator = value.numerator().as_big() * &scale;
-    let denominator = value.denominator().as_big();
-    let mantissa = if upward {
-        numerator.div_ceil(denominator)
-    } else {
-        numerator.div_floor(denominator)
-    };
-    Ok(Dyadic {
-        mantissa,
-        exponent: bits,
-    })
+/// `2^bits`.
+fn power_of_two(bits: u32, item: &ItemExec<'_>) -> Result<Integer, FhError> {
+    let two = item.integer(2)?;
+    let power = item.kernel(two.pow(
+        &Integer::from(u64::from(bits)),
+        item.bounds(),
+        item.storage(),
+    ))?;
+    Ok(item.copy_integer(power.numerator())?)
 }
 
-fn round_scaled(value: &Rational, bits: u32, upward: bool) -> Result<Dyadic, FhError> {
-    let numerator = value.numerator().as_big();
-    let denominator = value.denominator().as_big();
-    let mantissa = if upward {
-        numerator.div_ceil(denominator)
+/// The endpoint of `value` at `2^-bits`, rounded toward positive infinity when
+/// `upward` and toward negative infinity otherwise.
+///
+/// # Errors
+/// [`FhError::Stopped`] when the item stops.
+pub fn round(
+    value: &Rational,
+    bits: u32,
+    upward: bool,
+    item: &ItemExec<'_>,
+) -> Result<Dyadic, FhError> {
+    let scale = power_of_two(bits, item)?;
+    let scaled = item.integer_arithmetic(IntegerArithmetic::Multiply(value.numerator(), &scale))?;
+    quotient_endpoint(&scaled, value.denominator(), bits, upward, item)
+}
+
+/// As [`round`], for a `value` already multiplied by `2^bits`.
+fn round_scaled(
+    value: &Rational,
+    bits: u32,
+    upward: bool,
+    item: &ItemExec<'_>,
+) -> Result<Dyadic, FhError> {
+    quotient_endpoint(value.numerator(), value.denominator(), bits, upward, item)
+}
+
+/// The floor or ceiling of `numerator / denominator` as the mantissa at
+/// exponent `bits`.
+fn quotient_endpoint(
+    numerator: &Integer,
+    denominator: &Integer,
+    bits: u32,
+    upward: bool,
+    item: &ItemExec<'_>,
+) -> Result<Dyadic, FhError> {
+    let (floor, remainder) = item.floor_div_mod(numerator, denominator)?;
+    let mantissa = if upward && !remainder.is_zero() {
+        item.integer_arithmetic(IntegerArithmetic::Add(&floor, &Integer::one()))?
     } else {
-        numerator.div_floor(denominator)
+        floor
     };
     Ok(Dyadic {
-        mantissa,
+        mantissa: item.boxed(mantissa)?,
         exponent: bits,
     })
 }
 
 pub(super) fn rational_fits(value: &Rational, max_bits: u64) -> bool {
-    value.numerator().as_big().bits() <= max_bits && value.denominator().as_big().bits() <= max_bits
+    value.numerator().magnitude_bits() <= max_bits
+        && value.denominator().magnitude_bits() <= max_bits
 }
 
-fn rational_zero() -> Rational {
-    Rational::from_integer(Integer::zero())
-}
-
-fn rational_one() -> Rational {
-    Rational::from_integer(Integer::one())
+/// Whether `value` is exactly one.
+pub(super) fn is_one(value: &Rational) -> bool {
+    value.is_integer() && *value.numerator() == Integer::one()
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::item::{fixture, Rewards};
     use super::*;
+    use filament_exact::Cancel;
     use ix_trace_rs::trace;
 
-    fn rational(numerator: i64, denominator: i64) -> Rational {
-        Rational::new(Integer::from(numerator), Integer::from(denominator))
-            .expect("nonzero denominator")
+    /// A shared item and the constants every product edge carries.
+    struct Kit {
+        item: &'static ItemExec<'static>,
+        no_rewards: Rewards,
     }
 
-    fn product() -> ProbProduct {
-        let key = |model| super::super::ProbKey {
-            binding: None,
-            activation_binding: None,
-            model: vec![model],
-            monitor: None,
-            accumulator: None,
-            pending: None,
-            certificate_state: None,
-        };
-        ProbProduct {
-            states: vec![key(0), key(1), key(2)],
-            kind: ProductKind::Dtmc,
-            edges: vec![
-                ProbEdge {
-                    from: ProbStateId(0),
-                    choice: ProductAction::TerminalStutter,
-                    action: None,
-                    draw: None,
-                    to: ProbStateId(1),
-                    probability: rational(1, 3),
-                    elapsed: Rational::from_integer(0_i64.into()),
-                    rewards: Vec::new(),
-                },
-                ProbEdge {
-                    from: ProbStateId(0),
-                    choice: ProductAction::TerminalStutter,
-                    action: None,
-                    draw: None,
-                    to: ProbStateId(2),
-                    probability: rational(2, 3),
-                    elapsed: Rational::from_integer(0_i64.into()),
-                    rewards: Vec::new(),
-                },
-            ],
-            initial: vec![(0, None, ProbStateId(0))],
-            decided: Vec::new(),
-            labels: vec![Vec::new(); 3],
-            fairness_operations: Vec::new(),
-            fairness: Vec::new(),
+    impl Kit {
+        fn new() -> Self {
+            let item = fixture::shared(Cancel::new());
+            Self {
+                item,
+                no_rewards: item.boxed(Vec::new()).expect("an empty reward list"),
+            }
         }
-    }
 
-    fn scheduler_product() -> ProbProduct {
-        let key = |model| super::super::ProbKey {
-            binding: None,
-            activation_binding: None,
-            model: vec![model],
-            monitor: None,
-            accumulator: None,
-            pending: None,
-            certificate_state: None,
-        };
-        let target_one = key(1);
-        let target_zero = key(2);
-        ProbProduct {
-            states: vec![key(0), target_one.clone(), target_zero.clone()],
-            kind: ProductKind::Mdp,
-            edges: vec![
-                ProbEdge {
-                    from: ProbStateId(0),
-                    choice: ProductAction::PostState(Box::new(target_one)),
-                    action: None,
-                    draw: None,
-                    to: ProbStateId(1),
-                    probability: rational(1, 1),
-                    elapsed: Rational::from_integer(0_i64.into()),
-                    rewards: Vec::new(),
-                },
-                ProbEdge {
-                    from: ProbStateId(0),
-                    choice: ProductAction::PostState(Box::new(target_zero)),
-                    action: None,
-                    draw: None,
-                    to: ProbStateId(2),
-                    probability: rational(1, 1),
-                    elapsed: Rational::from_integer(0_i64.into()),
-                    rewards: Vec::new(),
-                },
-            ],
-            initial: vec![(0, None, ProbStateId(0))],
-            decided: Vec::new(),
-            labels: vec![Vec::new(); 3],
-            fairness_operations: Vec::new(),
-            fairness: Vec::new(),
+        fn rational(&self, numerator: i64, denominator: i64) -> Q {
+            self.item
+                .small(numerator, denominator)
+                .expect("nonzero denominator")
+        }
+
+        /// The kernel rational a claim bound carries.
+        fn bound_value(&self, numerator: i64, denominator: i64) -> Rational {
+            self.item
+                .kernel(Rational::from_parts(
+                    &Integer::from(numerator),
+                    &Integer::from(denominator),
+                    self.item.bounds(),
+                    self.item.storage(),
+                ))
+                .expect("nonzero denominator")
+        }
+
+        fn edge(
+            &self,
+            from: usize,
+            choice: ProductAction,
+            to: usize,
+            probability: Q,
+            elapsed: Q,
+        ) -> ProbEdge {
+            ProbEdge {
+                from: ProbStateId(from),
+                choice,
+                action: None,
+                draw: None,
+                to: ProbStateId(to),
+                probability,
+                elapsed,
+                rewards: self.no_rewards.clone(),
+            }
+        }
+
+        fn product(&self) -> ProbProduct {
+            let key = |model| super::super::ProbKey {
+                binding: None,
+                activation_binding: None,
+                model: vec![model],
+                monitor: None,
+                accumulator: None,
+                pending: None,
+                certificate_state: None,
+            };
+            ProbProduct {
+                states: vec![key(0), key(1), key(2)],
+                kind: ProductKind::Dtmc,
+                edges: vec![
+                    self.edge(
+                        0,
+                        ProductAction::TerminalStutter,
+                        1,
+                        self.rational(1, 3),
+                        self.rational(0, 1),
+                    ),
+                    self.edge(
+                        0,
+                        ProductAction::TerminalStutter,
+                        2,
+                        self.rational(2, 3),
+                        self.rational(0, 1),
+                    ),
+                ],
+                initial: vec![(0, None, ProbStateId(0))],
+                decided: Vec::new(),
+                labels: vec![Vec::new(); 3],
+                fairness_operations: Vec::new(),
+                fairness: Vec::new(),
+            }
+        }
+
+        fn scheduler_product(&self) -> ProbProduct {
+            let key = |model| super::super::ProbKey {
+                binding: None,
+                activation_binding: None,
+                model: vec![model],
+                monitor: None,
+                accumulator: None,
+                pending: None,
+                certificate_state: None,
+            };
+            let target_one = key(1);
+            let target_zero = key(2);
+            ProbProduct {
+                states: vec![key(0), target_one.clone(), target_zero.clone()],
+                kind: ProductKind::Mdp,
+                edges: vec![
+                    self.edge(
+                        0,
+                        ProductAction::PostState(Box::new(target_one)),
+                        1,
+                        self.rational(1, 1),
+                        self.rational(0, 1),
+                    ),
+                    self.edge(
+                        0,
+                        ProductAction::PostState(Box::new(target_zero)),
+                        2,
+                        self.rational(1, 1),
+                        self.rational(0, 1),
+                    ),
+                ],
+                initial: vec![(0, None, ProbStateId(0))],
+                decided: Vec::new(),
+                labels: vec![Vec::new(); 3],
+                fairness_operations: Vec::new(),
+                fairness: Vec::new(),
+            }
         }
     }
 
     #[test]
     fn zero_time_mec_collapses_to_the_objectives_best_exit() {
+        let kit = Kit::new();
         let key = |model| super::super::ProbKey {
             binding: None,
             activation_binding: None,
@@ -2170,36 +2165,27 @@ mod tests {
             states: vec![key(0), one.clone(), zero.clone()],
             kind: ProductKind::Mdp,
             edges: vec![
-                ProbEdge {
-                    from: ProbStateId(0),
-                    choice: ProductAction::PostState(Box::new(key(0))),
-                    action: None,
-                    draw: None,
-                    to: ProbStateId(0),
-                    probability: rational(1, 1),
-                    elapsed: rational(0, 1),
-                    rewards: Vec::new(),
-                },
-                ProbEdge {
-                    from: ProbStateId(0),
-                    choice: ProductAction::PostState(Box::new(one)),
-                    action: None,
-                    draw: None,
-                    to: ProbStateId(1),
-                    probability: rational(1, 1),
-                    elapsed: rational(0, 1),
-                    rewards: Vec::new(),
-                },
-                ProbEdge {
-                    from: ProbStateId(0),
-                    choice: ProductAction::PostState(Box::new(zero)),
-                    action: None,
-                    draw: None,
-                    to: ProbStateId(2),
-                    probability: rational(1, 1),
-                    elapsed: rational(0, 1),
-                    rewards: Vec::new(),
-                },
+                kit.edge(
+                    0,
+                    ProductAction::PostState(Box::new(key(0))),
+                    0,
+                    kit.rational(1, 1),
+                    kit.rational(0, 1),
+                ),
+                kit.edge(
+                    0,
+                    ProductAction::PostState(Box::new(one)),
+                    1,
+                    kit.rational(1, 1),
+                    kit.rational(0, 1),
+                ),
+                kit.edge(
+                    0,
+                    ProductAction::PostState(Box::new(zero)),
+                    2,
+                    kit.rational(1, 1),
+                    kit.rational(0, 1),
+                ),
             ],
             initial: vec![(0, None, ProbStateId(0))],
             decided: vec![
@@ -2213,30 +2199,31 @@ mod tests {
         let limits = ExactProbLimits::default();
         let minimum = decide_bounded_event(
             &product,
-            &Bound::AtLeast(rational(1, 2)),
+            &Bound::AtLeast(kit.bound_value(1, 2)),
             &limits,
-            &Cancel::new(),
+            kit.item,
         )
         .expect("zero-time MEC min exit is finite");
         let maximum = decide_bounded_event(
             &product,
-            &Bound::AtMost(rational(1, 2)),
+            &Bound::AtMost(kit.bound_value(1, 2)),
             &limits,
-            &Cancel::new(),
+            kit.item,
         )
         .expect("zero-time MEC max exit is finite");
         assert!(matches!(
             minimum,
-            FhResult::Exact { values, .. } if values[0] == rational(0, 1)
+            FhResult::Exact { values, .. } if values[0] == kit.rational(0, 1)
         ));
         assert!(matches!(
             maximum,
-            FhResult::Exact { values, .. } if values[0] == rational(1, 1)
+            FhResult::Exact { values, .. } if values[0] == kit.rational(1, 1)
         ));
     }
 
     #[test]
     fn zero_time_mec_policy_takes_the_canonical_shortest_path_to_its_exit() {
+        let kit = Kit::new();
         let key = |model| super::super::ProbKey {
             binding: None,
             activation_binding: None,
@@ -2250,46 +2237,34 @@ mod tests {
             states: vec![key(0), key(1), key(2), key(3)],
             kind: ProductKind::Mdp,
             edges: vec![
-                ProbEdge {
-                    from: ProbStateId(0),
-                    choice: ProductAction::PostState(Box::new(key(1))),
-                    action: None,
-                    draw: None,
-                    to: ProbStateId(1),
-                    probability: rational(1, 1),
-                    elapsed: rational(0, 1),
-                    rewards: Vec::new(),
-                },
-                ProbEdge {
-                    from: ProbStateId(1),
-                    choice: ProductAction::PostState(Box::new(key(1))),
-                    action: None,
-                    draw: None,
-                    to: ProbStateId(1),
-                    probability: rational(1, 1),
-                    elapsed: rational(0, 1),
-                    rewards: Vec::new(),
-                },
-                ProbEdge {
-                    from: ProbStateId(1),
-                    choice: ProductAction::PostState(Box::new(key(2))),
-                    action: None,
-                    draw: None,
-                    to: ProbStateId(2),
-                    probability: rational(1, 1),
-                    elapsed: rational(0, 1),
-                    rewards: Vec::new(),
-                },
-                ProbEdge {
-                    from: ProbStateId(2),
-                    choice: ProductAction::PostState(Box::new(key(3))),
-                    action: None,
-                    draw: None,
-                    to: ProbStateId(3),
-                    probability: rational(1, 1),
-                    elapsed: rational(0, 1),
-                    rewards: Vec::new(),
-                },
+                kit.edge(
+                    0,
+                    ProductAction::PostState(Box::new(key(1))),
+                    1,
+                    kit.rational(1, 1),
+                    kit.rational(0, 1),
+                ),
+                kit.edge(
+                    1,
+                    ProductAction::PostState(Box::new(key(1))),
+                    1,
+                    kit.rational(1, 1),
+                    kit.rational(0, 1),
+                ),
+                kit.edge(
+                    1,
+                    ProductAction::PostState(Box::new(key(2))),
+                    2,
+                    kit.rational(1, 1),
+                    kit.rational(0, 1),
+                ),
+                kit.edge(
+                    2,
+                    ProductAction::PostState(Box::new(key(3))),
+                    3,
+                    kit.rational(1, 1),
+                    kit.rational(0, 1),
+                ),
             ],
             initial: vec![(0, None, ProbStateId(0))],
             decided: Vec::new(),
@@ -2299,7 +2274,7 @@ mod tests {
         };
         let mut policy = vec![None; product.states.len()];
         policy[2] = Some(0);
-        expand_zero_time_component_policy(&product, &[0, 1, 2], 2, &mut policy)
+        expand_zero_time_component_policy(&product, &[0, 1, 2], 2, &mut policy, kit.item)
             .expect("every MEC state has a shortest route to the selected exit");
         assert_eq!(policy[0], Some(0));
         assert_eq!(policy[1], Some(1));
@@ -2310,47 +2285,52 @@ mod tests {
     #[trace("TC-632")]
     #[test]
     fn computes_the_exact_weighted_value() {
+        let kit = Kit::new();
         let result = backward_induction(
-            &product(),
-            &[None, Some(rational(1, 1)), Some(rational(0, 1))],
+            &kit.product(),
+            &[None, Some(kit.rational(1, 1)), Some(kit.rational(0, 1))],
             FhObjective::Min,
-            &rational(1, 3),
+            &kit.rational(1, 3),
             128,
             8,
             64,
+            kit.item,
         )
         .expect("valid finite product");
 
         let FhResult::Exact { values, .. } = result else {
             panic!("small rational result should remain exact");
         };
-        assert_eq!(values[0], rational(1, 3));
+        assert_eq!(values[0], kit.rational(1, 3));
     }
 
     /// Trace: TC-632
     #[trace("TC-632")]
     #[test]
     fn records_the_extremal_action_in_canonical_order() {
-        let product = scheduler_product();
-        let terminal = [None, Some(rational(1, 1)), Some(rational(0, 1))];
+        let kit = Kit::new();
+        let product = kit.scheduler_product();
+        let terminal = [None, Some(kit.rational(1, 1)), Some(kit.rational(0, 1))];
         let minimum = backward_induction(
             &product,
             &terminal,
             FhObjective::Min,
-            &rational(1, 2),
+            &kit.rational(1, 2),
             128,
             8,
             64,
+            kit.item,
         )
         .expect("valid finite product");
         let maximum = backward_induction(
             &product,
             &terminal,
             FhObjective::Max,
-            &rational(1, 2),
+            &kit.rational(1, 2),
             128,
             8,
             64,
+            kit.item,
         )
         .expect("valid finite product");
         assert!(matches!(minimum, FhResult::Exact { ref policy, .. } if policy[0] == Some(1)));
@@ -2364,23 +2344,25 @@ mod tests {
     #[trace("TC-632")]
     #[test]
     fn policy_iteration_bound_is_a_limit_stop_not_a_cycle() {
-        let mut looping = product();
+        let kit = Kit::new();
+        let mut looping = kit.product();
         looping.kind = ProductKind::Mdp;
         looping.edges[0].to = ProbStateId(0);
-        looping.edges[0].probability = rational(1, 2);
+        looping.edges[0].probability = kit.rational(1, 2);
         looping.edges[1].to = ProbStateId(1);
-        looping.edges[1].probability = rational(1, 2);
-        let terminal = [None, Some(rational(1, 1)), Some(rational(0, 1))];
+        looping.edges[1].probability = kit.rational(1, 2);
+        let terminal = [None, Some(kit.rational(1, 1)), Some(kit.rational(0, 1))];
         let result = backward_induction_with_policy_limit(
             &looping,
             &terminal,
             FhObjective::Min,
-            &rational(1, 2),
+            &kit.rational(1, 2),
             64,
             4,
             8,
             0,
-            Dense::unlimited(&Cancel::new()),
+            Dense::unlimited(),
+            kit.item,
         );
         assert_eq!(result.err(), Some(FhError::PolicyIterationLimit));
     }
@@ -2389,22 +2371,27 @@ mod tests {
     #[trace("TC-632", "FR-197-AC-4")]
     #[test]
     fn precision_budget_contains_an_exact_threshold() {
+        let kit = Kit::new();
         let result = backward_induction(
-            &product(),
-            &[None, Some(rational(1, 1)), Some(rational(0, 1))],
+            &kit.product(),
+            &[None, Some(kit.rational(1, 1)), Some(kit.rational(0, 1))],
             FhObjective::Min,
-            &rational(1, 3),
+            &kit.rational(1, 3),
             0,
             4,
             8,
+            kit.item,
         )
         .expect("valid finite product");
 
         let FhResult::PrecisionBudget { lower, upper } = result else {
             panic!("exact threshold remains inside every outward interval");
         };
-        assert!(lower[0].rational() <= rational(1, 3));
-        assert!(rational(1, 3) <= upper[0].rational());
+        let third = kit.rational(1, 3);
+        let lower = lower[0].rational(kit.item).expect("the lower end");
+        let upper = upper[0].rational(kit.item).expect("the upper end");
+        assert!(kit.item.le(&lower, &third).expect("comparable"));
+        assert!(kit.item.le(&third, &upper).expect("comparable"));
     }
 
     /// A collapsed outward interval still cannot decide equality after the
@@ -2412,21 +2399,24 @@ mod tests {
     #[trace("TC-632", "FR-197-AC-4")]
     #[test]
     fn collapsed_interval_at_threshold_remains_incomplete_after_rational_overflow() {
-        let half = rational(1, 2);
+        let kit = Kit::new();
+        let half = kit.rational(1, 2);
         let result = backward_induction(
-            &product(),
+            &kit.product(),
             &[None, Some(half.clone()), Some(half.clone())],
             FhObjective::Min,
             &half,
             1,
             1,
             1,
+            kit.item,
         )
         .expect("valid finite product");
         assert!(matches!(
             result,
             FhResult::PrecisionBudget { ref lower, ref upper }
-                if lower[0].rational() == half && upper[0].rational() == half
+                if lower[0].rational(kit.item).is_ok_and(|value| value == half)
+                    && upper[0].rational(kit.item).is_ok_and(|value| value == half)
         ));
     }
 
@@ -2450,7 +2440,7 @@ mod tests {
     /// `Q` stays with 1/4, accepts with 1/2, rejects with 1/4. `a` and `b`
     /// swap at zero delay; `a` exits by `E` (stay 1/2, `s` 1/4, accept 1/4) and
     /// `b` exits by `F` (stay 1/2, reject 1/2).
-    fn leaky_cycle_beside_an_end_component() -> ProbProduct {
+    fn leaky_cycle_beside_an_end_component(kit: &Kit) -> ProbProduct {
         let key = |model| super::super::ProbKey {
             binding: None,
             activation_binding: None,
@@ -2463,16 +2453,13 @@ mod tests {
         let mut edges = Vec::new();
         let mut action = |from: usize, name: u8, targets: &[(usize, i64, i64)]| {
             for (to, numerator, denominator) in targets {
-                edges.push(ProbEdge {
-                    from: ProbStateId(from),
-                    choice: ProductAction::PostState(Box::new(key(100 + name))),
-                    action: None,
-                    draw: None,
-                    to: ProbStateId(*to),
-                    probability: rational(*numerator, *denominator),
-                    elapsed: rational(0, 1),
-                    rewards: Vec::new(),
-                });
+                edges.push(kit.edge(
+                    from,
+                    ProductAction::PostState(Box::new(key(100 + name))),
+                    *to,
+                    kit.rational(*numerator, *denominator),
+                    kit.rational(0, 1),
+                ));
             }
         };
         action(0, 0, &[(0, 1, 2), (1, 1, 4), (4, 1, 4)]);
@@ -2494,19 +2481,27 @@ mod tests {
     }
 
     fn settle_leaky_cycle_beside_an_end_component(
+        kit: &Kit,
         objective: FhObjective,
-    ) -> (Vec<Rational>, Vec<Option<usize>>) {
-        let terminal = [None, None, None, Some(rational(1, 1)), Some(rational(0, 1))];
+    ) -> (Vec<Q>, Vec<Option<usize>>) {
+        let terminal = [
+            None,
+            None,
+            None,
+            Some(kit.rational(1, 1)),
+            Some(kit.rational(0, 1)),
+        ];
         let result = backward_induction_with_policy_limit(
-            &leaky_cycle_beside_an_end_component(),
+            &leaky_cycle_beside_an_end_component(kit),
             &terminal,
             objective,
-            &rational(1, 2),
+            &kit.rational(1, 2),
             64,
             4,
             8,
             10_000,
-            Dense::unlimited(&Cancel::new()),
+            Dense::unlimited(),
+            kit.item,
         );
         match result {
             Ok(FhResult::Exact { values, policy }) => (values, policy),
@@ -2523,27 +2518,30 @@ mod tests {
     #[trace("TC-2175", "FR-204-AC-16")]
     #[test]
     fn zero_delay_cycle_outside_an_end_component_is_decided_with_it() {
-        let (values, policy) = settle_leaky_cycle_beside_an_end_component(FhObjective::Max);
+        let kit = Kit::new();
+        let (values, policy) =
+            settle_leaky_cycle_beside_an_end_component(&kit, FhObjective::Max);
         assert_eq!(
             values,
             [
-                rational(2, 3),
-                rational(5, 6),
-                rational(5, 6),
-                rational(1, 1),
-                rational(0, 1)
+                kit.rational(2, 3),
+                kit.rational(5, 6),
+                kit.rational(5, 6),
+                kit.rational(1, 1),
+                kit.rational(0, 1)
             ]
         );
         assert_eq!(policy, [Some(1), Some(1), Some(0), None, None]);
-        let (values, policy) = settle_leaky_cycle_beside_an_end_component(FhObjective::Min);
+        let (values, policy) =
+            settle_leaky_cycle_beside_an_end_component(&kit, FhObjective::Min);
         assert_eq!(
             values,
             [
-                rational(0, 1),
-                rational(0, 1),
-                rational(0, 1),
-                rational(1, 1),
-                rational(0, 1)
+                kit.rational(0, 1),
+                kit.rational(0, 1),
+                kit.rational(0, 1),
+                kit.rational(1, 1),
+                kit.rational(0, 1)
             ]
         );
         assert_eq!(policy, [Some(0), Some(0), Some(1), None, None]);
@@ -2552,3 +2550,27 @@ mod tests {
 
 #[cfg(test)]
 mod zero_time_tests;
+
+impl From<Fail> for FhError {
+    fn from(fail: Fail) -> Self {
+        match fail {
+            Fail::Stopped(record) => Self::Stopped(record.into()),
+            Fail::Kernel(_) => Self::InvalidState,
+        }
+    }
+}
+
+impl From<Box<fsl_foundation::stop_record::StopRecord>> for FhError {
+    fn from(record: Box<fsl_foundation::stop_record::StopRecord>) -> Self {
+        Self::Stopped(record.into())
+    }
+}
+
+impl From<RowsError> for FhError {
+    fn from(error: RowsError) -> Self {
+        match error {
+            RowsError::Malformed => Self::InvalidProbability,
+            RowsError::Failed(fail) => fail.into(),
+        }
+    }
+}

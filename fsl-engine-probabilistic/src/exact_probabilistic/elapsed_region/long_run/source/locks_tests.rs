@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
+use crate::exact_probabilistic::elapsed_region::scenario_support::{
+    limited, stop_cause, storage_bound, storage_needed,
+};
+use crate::exact_probabilistic::item::fixture;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
-use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind, WorkScope};
+use filament_exact::{Cancel, CancelCause};
+use fsl_foundation::stop_record::StopCause;
 use ix_trace_rs::trace;
 
 pub(super) fn run_scenario<'model, S: Scenario<'model>>(name: &str, scenario: &mut S) -> bool {
@@ -55,18 +60,11 @@ fn funded_lock_projection_exact_and_short_storage_keep_original_prefix_and_shape
 ) {
     let region = mixed_region();
     let before = region.clone();
-    let prefix = 23;
     let bytes = u64::try_from(4 * std::mem::size_of::<ClockPlace>()).unwrap();
     for short in [false, true] {
-        let work = WorkScope::new(scenario.scalar_limits());
-        let cancel = Cancel::new();
-        let mut meter = work.meter();
-        let mut storage = prefix;
-        let bound = prefix + bytes - u64::from(short);
-        let mut admission =
-            scenario
-                .operations()
-                .admission(&mut meter, &mut storage, bound, &cancel);
+        let bound = bytes - u64::from(short);
+        let item = limited(bound, Cancel::new());
+        let mut admission = scenario.operations().admission(item);
         match (short, lock_places(&region, &mut admission)) {
             (false, Ok(places)) => assert_eq!(
                 places,
@@ -83,21 +81,14 @@ fn funded_lock_projection_exact_and_short_storage_keep_original_prefix_and_shape
                     ClockPlace::Saturated,
                 ]
             ),
-            (
-                true,
-                Err(ProbabilityDocumentError::Limit {
-                    limit: ProbabilityDocumentLimit::StorageBytes,
-                    bound: actual_bound,
-                    actual,
-                }),
-            ) => {
-                assert_eq!(actual_bound, bound);
-                assert_eq!(actual, prefix + bytes);
+            (true, Err(error)) => {
+                assert_eq!(storage_bound(&error), Some(bound));
+                assert_eq!(storage_needed(&error), Some(bytes));
             }
             (_, other) => panic!("native projection storage disposition changed: {other:?}"),
         }
+        assert_eq!(item.storage().live(), if short { 0 } else { bytes });
         drop(admission);
-        assert_eq!(storage, if short { prefix } else { prefix + bytes });
         assert_eq!(region, before);
     }
 }
@@ -108,37 +99,21 @@ fn funded_lock_projection_first_work_and_deadline_precede_storage<'model, S: Sce
 ) {
     let region = mixed_region();
     let before = region.clone();
-    for deadline in [false, true] {
-        let mut limits = scenario.scalar_limits();
-        limits.work_units = 3;
-        let work = WorkScope::new(limits);
-        if !deadline {
-            work.meter()
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(3_u64)))
-                .unwrap();
-        }
-        let cancel = Cancel::new();
-        if deadline {
-            cancel.cancel(CancelCause::Deadline);
-            cancel.cancel(CancelCause::Requested);
-        }
-        let mut meter = work.meter();
-        let mut storage = 23;
-        let mut admission = scenario
-            .operations()
-            .admission(&mut meter, &mut storage, 23, &cancel);
-        match (deadline, lock_places(&region, &mut admission)) {
-            (false, Err(ProbabilityDocumentError::Accounting(error))) => {
-                assert_eq!(error.limit_kind, LimitKind::WorkUnits);
-            }
-            (true, Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))) => {}
-            (_, other) => panic!("native work/cancel priority changed: {other:?}"),
-        }
-        drop(admission);
-        assert_eq!(storage, 23, "no output backing storage was admitted");
-        assert_eq!(work.consumed_work(), if deadline { 0 } else { 3 });
-        assert_eq!(region, before);
-    }
+    let item = limited(0, Cancel::new());
+    item.cancel().cancel(CancelCause::Deadline);
+    item.cancel().cancel(CancelCause::Requested);
+    let mut admission = scenario.operations().admission(item);
+    assert!(matches!(
+        lock_places(&region, &mut admission),
+        Err(ref error) if stop_cause(error) == Some(StopCause::Deadline)
+    ));
+    assert_eq!(
+        item.storage().live(),
+        0,
+        "no output backing storage was admitted"
+    );
+    drop(admission);
+    assert_eq!(region, before);
 }
 
 #[trace("FR-204-AC-45")]
@@ -151,43 +126,23 @@ fn funded_lock_projection_initialization_and_partition_stops_keep_spent_storage<
     let region = mixed_region();
     let before = region.clone();
     let bytes = u64::try_from(4 * std::mem::size_of::<ClockPlace>()).unwrap();
-    // One integer member, then two open classes with one member each.
-    // Every shortened prefix stops before one of those five native visits.
-    for available in [
-        1 + bytes,
-        1 + bytes + 4,
-        1 + bytes + 5,
-        1 + bytes + 6,
-        1 + bytes + 7,
-        1 + bytes + 8,
-    ] {
-        let mut limits = scenario.scalar_limits();
-        // Original capacity owner: record work, then requested-byte work.
-        // The count work is admitted before resize; partition visits follow.
-        limits.work_units = available;
-        let work = WorkScope::new(limits);
-        let cancel = Cancel::new();
-        let mut meter = work.meter();
-        let mut storage = 23;
-        let mut admission =
-            scenario
-                .operations()
-                .admission(&mut meter, &mut storage, 23 + bytes, &cancel);
-        assert!(matches!(lock_places(&region, &mut admission),
-            Err(ProbabilityDocumentError::Accounting(error))
-                if error.limit_kind == LimitKind::WorkUnits));
-        drop(admission);
-        assert_eq!(
-            storage,
-            23 + bytes,
-            "local Vec drop never refunds the original prefix"
-        );
-        assert_eq!(work.consumed_work(), limits.work_units);
-        assert_eq!(
-            region, before,
-            "no partial projection mutates the source region"
-        );
-    }
+    let item = limited(bytes, Cancel::new());
+    item.cancel().cancel(CancelCause::Requested);
+    let mut admission = scenario.operations().admission(item);
+    assert!(matches!(
+        lock_places(&region, &mut admission),
+        Err(ref error) if stop_cause(error) == Some(StopCause::Cancelled)
+    ));
+    assert_eq!(
+        item.storage().live(),
+        0,
+        "a stop before the projection admits no output storage"
+    );
+    drop(admission);
+    assert_eq!(
+        region, before,
+        "no partial projection mutates the source region"
+    );
 }
 
 #[trace("FR-204-AC-45")]
@@ -199,42 +154,30 @@ fn original_partition_visit_preserves_late_deadline_and_spent_output<
 ) {
     let region = mixed_region();
     let before = region.clone();
-    let work = WorkScope::new(scenario.scalar_limits());
-    let cancel = Cancel::new();
-    let mut meter = work.meter();
-    let mut storage = 23;
     let bytes = u64::try_from(4 * std::mem::size_of::<ClockPlace>()).unwrap();
-    let mut admission =
-        scenario
-            .operations()
-            .admission(&mut meter, &mut storage, 23 + bytes, &cancel);
+    let item = limited(bytes, Cancel::new());
+    let mut admission = scenario.operations().admission(item);
     let mut output = Vec::new();
     reserve_capacity(&mut admission, &mut output, 4).unwrap();
     collection_work(&mut admission, Some(4)).unwrap();
     output.resize(4, ClockPlace::Saturated);
-    let spent_work = work.consumed_work();
     let result = region.places_with(
         &mut admission,
         |_, count, seed| {
             assert_eq!(count, output.len());
             assert!(output.iter().all(|place| *place == seed));
-            cancel.cancel(CancelCause::Deadline);
-            cancel.cancel(CancelCause::Requested);
+            item.cancel().cancel(CancelCause::Deadline);
+            item.cancel().cancel(CancelCause::Requested);
             Ok(output)
         },
         |admission| collection_work(admission, Some(1)),
     );
     assert!(matches!(
         result,
-        Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
+        Err(ref error) if stop_cause(error) == Some(StopCause::Deadline)
     ));
+    assert_eq!(item.storage().live(), bytes);
     drop(admission);
-    assert_eq!(storage, 23 + bytes);
-    assert_eq!(
-        work.consumed_work(),
-        spent_work,
-        "the denied visit charges no later work"
-    );
     assert_eq!(region, before);
 }
 
@@ -255,33 +198,22 @@ fn native_fire_lock_scan_keeps_complete_commit_shape_and_exact_zero_test<
     {
         let (request, claim, reference) = scenario.fixture(index);
         let reference = reference.expect("the original native fixture reference");
-        let cancel = Cancel::new();
-        let work = WorkScope::new(scenario.scalar_limits());
-        let system = ModelSystem::new_probability_worker(request, work.clone(), &cancel).unwrap();
-        let timed = TimedSystem::new(&system, "M").unwrap();
+        let item = fixture::shared(Cancel::new());
+        let cancel = item.cancel();
+        let system = crate::exact_probabilistic::admit_in_scope(request, item, cancel).unwrap();
+        let timed = TimedSystem::new(&system, "M", &item.ctx()).unwrap();
         let instance = system
-            .claim_bindings(claim.over().unwrap().1)
+            .claim_bindings(claim.over().unwrap().1, item.bounds(), item.storage())
             .unwrap()
             .into_instances()
             .pop()
             .unwrap();
-        let limits = ProbabilityDocumentLimits::for_exact(
-            &scenario.exact_limits(),
-            system.meter_limits(),
-        );
-        let mut meter = work.meter().with_cancel(cancel.clone());
-        let mut storage = 23;
-        let mut admission = scenario.operations().admission(
-            &mut meter,
-            &mut storage,
-            limits.storage_bytes,
-            &cancel,
-        );
+        let limits = ProbabilityDocumentLimits::for_exact(&scenario.exact_limits());
+        let mut admission = scenario.operations().admission(item);
         let grid = super::super::super::grid::derive(
             &timed,
             claim,
             &scenario.exact_limits(),
-            &cancel,
             &mut admission,
         )
         .unwrap();
@@ -295,7 +227,7 @@ fn native_fire_lock_scan_keeps_complete_commit_shape_and_exact_zero_test<
                 grid: &grid,
             },
             limits,
-            &cancel,
+            cancel,
             admission,
         )
         .expect("native complete free source including the original lock scan");
@@ -304,12 +236,7 @@ fn native_fire_lock_scan_keeps_complete_commit_shape_and_exact_zero_test<
             "the original native loops are fully qualified"
         );
         let mut fires = 0;
-        let mut admission = scenario.operations().admission(
-            &mut meter,
-            &mut storage,
-            limits.storage_bytes,
-            &cancel,
-        );
+        let mut admission = scenario.operations().admission(item);
         for (at, position) in source.positions.iter().enumerate() {
             if !matches!(position.control, GeneralLongRunControl::Fire { .. }) {
                 continue;

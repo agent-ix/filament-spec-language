@@ -150,7 +150,6 @@ pub(super) fn rational_roots(
 #[cfg(test)]
 mod tests {
     use filament_exact::Cancel;
-    use fsl_replay::HybridReplayMeter;
     use ix_trace_rs::trace;
 
     use super::*;
@@ -163,13 +162,7 @@ mod tests {
     #[test]
     fn coast_guard_crossing_is_three_and_roots_remain_partial() {
         let cancel = Cancel::new();
-        let mut meter = HybridReplayMeter::new(11);
-        meter.consumed = 7;
-        let resources = Resources {
-            meter: &mut meter,
-            cancel: &cancel,
-            deadline: None,
-        };
+        let resources = Resources::new(&cancel, None);
         let solution = integrate(&[number(-1)], &number(8), &resources).expect("integrate");
         let shifted = add(&solution, &[number(-5)], &resources).expect("subtract guard");
         assert_eq!(
@@ -188,10 +181,6 @@ mod tests {
         assert_eq!(
             rational_roots(&[], &resources).expect("zero polynomial"),
             Some(vec![number(0)])
-        );
-        assert_eq!(
-            resources.meter.consumed, 7,
-            "internal coefficient arithmetic spends no extra expression unit"
         );
     }
 }

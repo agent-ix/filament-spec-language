@@ -2,8 +2,8 @@
 //! Original model-source locks attached only to actual Ready positions.
 
 use super::*;
+use crate::exact_probabilistic::item::ItemExec;
 use crate::exact_probabilistic::route::ProbabilityOperations;
-use filament_exact::WorkScope;
 
 impl Source {
     /// Fill a missing continuation domain with independently established model
@@ -17,41 +17,24 @@ impl Source {
         reason = "Borrow the existing physical source, grid and original caller accounting owners."
     )]
     #[implements("FR-204-AC-44", "FR-204-AC-45", "FR-921-AC-33")]
-    pub fn mark_ready_source_locks<N: ProbabilityOperations>(
+    pub fn mark_ready_source_locks<'i, N: ProbabilityOperations>(
         &mut self,
         timed: &TimedSystem<'_, '_>,
         claim: fsl_semantics::source::ClaimRef<'_>,
         grid: &super::super::Grid,
         needed: &[bool],
         limits: &crate::exact_probabilistic::ExactProbLimits,
-        work: &WorkScope,
-        storage: &mut u64,
-        storage_bound: u64,
-        cancel: &Cancel,
+        item: &'i ItemExec<'i>,
         operations: N,
     ) -> Result<bool, Error> {
         if needed.len() != self.positions.len() {
             return Err(ProbabilityDocumentError::MalformedMember("state").into());
         }
         {
-            let mut meter = work.meter();
-            let mut admission = operations.admission(
-                &mut meter,
-                storage,
-                storage_bound.min(limits.document.storage_bytes),
-                cancel,
-            );
+            let mut admission = operations.admission(item);
             admission
-                .work(
-                    u64::try_from(self.positions.len())
-                        .unwrap_or(u64::MAX)
-                        .saturating_mul(
-                            u64::try_from(self.product.decided.len())
-                                .unwrap_or(u64::MAX)
-                                .saturating_add(1),
-                        ),
-                )
-                .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+                .poll()
+                .map_err(|_| admission.denied())?;
         }
         let ready = |at: usize| {
             needed[at]
@@ -73,43 +56,24 @@ impl Source {
                 timed.system(),
                 claim,
                 limits,
-                work,
-                storage,
-                storage_bound,
-                cancel,
+                item,
                 operations,
             ) {
                 Ok(source) => source,
                 Err(ProductRefusal::TimedFormShape { .. }) => {
-                    let mut meter = work.meter();
-                    let mut admission = operations.admission(
-                        &mut meter,
-                        storage,
-                        storage_bound.min(limits.document.storage_bytes),
-                        cancel,
-                    );
+                    let mut admission = operations.admission(item);
                     return self.mark_ready_persistent_locks(timed, &mut admission);
                 }
                 Err(error) => return Err(Error::Product(Box::new(error))),
             },
         };
         let source = &*self.continuation.insert(source);
-        let mut meter = work.meter();
-        let mut admission = operations.admission(
-            &mut meter,
-            storage,
-            storage_bound.min(limits.document.storage_bytes),
-            cancel,
-        );
+        let mut admission = operations.admission(item);
         let mut changed = false;
         for at in 0..self.positions.len() {
             admission
-                .work(
-                    u64::try_from(self.product.decided.len())
-                        .unwrap_or(u64::MAX)
-                        .saturating_add(1),
-                )
-                .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+                .poll()
+                .map_err(|_| admission.denied())?;
             let position = &self.positions[at];
             if !needed[at]
                 || !matches!(position.control, GeneralLongRunControl::Ready { .. })
@@ -152,16 +116,8 @@ impl Source {
         }
         if changed {
             admission
-                .work(
-                    u64::try_from(self.dead.len())
-                        .unwrap_or(u64::MAX)
-                        .saturating_mul(
-                            u64::try_from(self.product.decided.len())
-                                .unwrap_or(u64::MAX)
-                                .saturating_add(1),
-                        ),
-                )
-                .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+                .poll()
+                .map_err(|_| admission.denied())?;
             let decided = &self.product.decided;
             self.dead
                 .retain(|state| !decided.iter().any(|(known, _)| known == state));

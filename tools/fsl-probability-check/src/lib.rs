@@ -244,14 +244,14 @@ fn check<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Value, String
         expansion: ExpansionLimits {
             max_candidates: request.limits.expansion,
         },
-        scalar: caller.accounting.0,
+        scalar: caller.value,
         document: ProbabilityDocumentLimits {
             bytes: request.limits.bytes,
             storage_bytes: request.limits.storage_bytes,
             states: request.limits.states,
             edges: request.limits.edges,
             scalar_bits: request.limits.scalar_bits,
-            accounting: caller.accounting.0,
+            state_edge_visits: caller.engines.exact_prob.max_state_edge_visits,
         },
     };
     let role = if request.claim_side {
@@ -485,7 +485,14 @@ fn check_undefined<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Val
                 .map(|reference| (reference, bytes.clone()))
         })
         .collect();
-    let scalar = caller.accounting.0;
+    let bounds = filament_exact::Bounds::new(caller.value, cancel.clone());
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits {
+            pending_bytes: request.limits.storage_bytes,
+            builder_bytes: request.limits.storage_bytes,
+        },
+    );
     let simulation = ModelSimulationRequest {
         input: ModelCheckInput::source(checked.package()),
         packages: &packages,
@@ -498,7 +505,6 @@ fn check_undefined<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Val
             expansion: ExpansionLimits {
                 max_candidates: request.limits.expansion,
             },
-            meter: scalar,
             emit: spine_limits.package.emit(),
         },
     };
@@ -513,13 +519,13 @@ fn check_undefined<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Val
             expansion: ExpansionLimits {
                 max_candidates: request.limits.expansion,
             },
-            meter: scalar,
             emit: spine_limits.package.emit(),
         },
     };
-    let checker = ProbabilityCheckSubject::from_checked(checked.package(), checker_input, cancel)
-        .map_err(|error| format!("probability checker subject refused: {error:?}"))?;
-    let system = ModelSystem::new_with_cancel(simulation, cancel)
+    let checker =
+        ProbabilityCheckSubject::from_checked(checked.package(), checker_input, &mut ctx)
+            .map_err(|error| format!("probability checker subject refused: {error:?}"))?;
+    let system = ModelSystem::new(simulation, &mut ctx)
         .map_err(|error| format!("probability subject refused: {error:?}"))?;
     let graph = checked.package().checker_record();
     let claims = graph.checked().probabilistic_model().claims();
@@ -529,7 +535,7 @@ fn check_undefined<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Val
         states: request.limits.states,
         edges: request.limits.edges,
         scalar_bits: request.limits.scalar_bits,
-        accounting: scalar,
+        state_edge_visits: caller.engines.exact_prob.max_state_edge_visits,
     };
     let outcome = checker
         .on_each_outcome(
@@ -691,7 +697,9 @@ fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
     let status = match &error {
         ProbabilitySourceError::Document(Document::Subject(failure)) => match failure.as_ref() {
             AdmissionFailure::Refused(_) => "refused",
-            AdmissionFailure::Incomplete(_) | AdmissionFailure::Fault(_) => "stopped",
+            AdmissionFailure::Incomplete(_)
+            | AdmissionFailure::Stopped(_)
+            | AdmissionFailure::Fault(_) => "stopped",
         },
         // FR-201 "Instancing outcomes": refusals of the entry, not stops.
         ProbabilitySourceError::Document(Document::Graph(
@@ -769,7 +777,8 @@ fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
             | Document::KeyDenied
             | Document::Limit { .. }
             | Document::Cancelled(_)
-            | Document::Accounting(_)
+            | Document::Stopped(_)
+            | Document::Kernel(_)
             | Document::IntegerText { .. }
             | Document::Graph(_)
             | Document::Build(_)
@@ -813,10 +822,9 @@ fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
             byte_length,
             ..
         } => Some(json!({"setting":"s1.input_bytes", "bound":byte_bound, "actual":byte_length})),
-        ProbabilitySourceError::Document(Document::Accounting(incomplete)) => Some(json!({
-            "setting":fsl_replay::AccountingLimits::setting_of(incomplete.limit_kind)
-                .map_or("evaluation.live_occurrences", |setting| setting.name()),
-            "bound":incomplete.limit, "consumed":incomplete.consumed, "next_charge":incomplete.next_charge.to_string(),
+        ProbabilitySourceError::Document(Document::Stopped(record)) => Some(json!({
+            "setting":record.setting, "bound":record.bound,
+            "needed":record.needed.map(|needed| format!("{:?}", needed.amount)),
         })),
         ProbabilitySourceError::Document(Document::IntegerText {
             bit_bound,
@@ -1089,6 +1097,12 @@ mod tests {
                     "observation-admission",
                     "missing-authority",
                 )),
+                "stopped",
+            ),
+            (
+                AdmissionFailure::Stopped(filament_exact::Stop::Cancelled {
+                    cause: CancelCause::Requested,
+                }),
                 "stopped",
             ),
         ] {

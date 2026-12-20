@@ -20,9 +20,9 @@ use std::time::{Duration, Instant};
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use fsl_replay::{
     check_hybrid_certificate_for, read_hybrid_certificate, BoundDimension, HybridAnswer, HybridBox,
-    HybridCertificateExpect, HybridCertificateOutcome, HybridCertificateRule, HybridProofCoverage,
-    HybridReplayMeter, HybridSolveRequest, SolverCoverage, SolverHorizon, SolverMethod,
-    SolverOutcome, SolverResult, SolverStop,
+    HybridCertificateExpect, HybridCertificateOutcome, HybridCertificateRule, HybridCheckBounds,
+    HybridCheckLimits, HybridProofCoverage, HybridSolveRequest, SolverCoverage, SolverHorizon,
+    SolverMethod, SolverOutcome, SolverResult, SolverStop,
 };
 use fsl_semantics::check::{HybridActivation, HybridClock, HybridHorizon};
 use serde_json::Value;
@@ -33,8 +33,19 @@ use crate::model_kernel::{Reader, Stop};
 use crate::options::Settings;
 use crate::wire::{self, HybridReferenceWireStep};
 
-/// The work units the reader and the solver's own certificate checks may spend.
-const WORK_UNITS: u64 = 1 << 60;
+/// The bounds of the solver's own certificate checks: no count limit, only
+/// the request's cancellation handle.
+pub(crate) fn check_bounds(cancel: &Cancel) -> HybridCheckBounds {
+    HybridCheckBounds::new(
+        HybridCheckLimits {
+            max_boxes: u64::MAX,
+            max_constraints: u64::MAX,
+            max_witnesses: u64::MAX,
+            max_coefficient_bits: u64::MAX,
+        },
+        cancel.clone(),
+    )
+}
 
 /// Why a run ended without an answer of its own.
 #[derive(Debug)]
@@ -166,11 +177,9 @@ pub(crate) fn cancelled(cause: CancelCause, cancel: &Cancel) -> HybridAnswer {
 /// Solve `request`, starting its original wall-clock window after preparation.
 #[implements("FR-1019-AC-1", "FR-1019-AC-2", "FR-1019-AC-6")]
 pub(crate) fn solve(request: &HybridSolveRequest<'_>, cancel: &Cancel) -> HybridAnswer {
-    let mut meter = HybridReplayMeter::new(WORK_UNITS);
     let mut reader = match Reader::with_functions(
         request.input.functions(),
         request.input.model(),
-        &mut meter,
         cancel,
         None,
     ) {
@@ -338,8 +347,8 @@ impl<'a> Run<'a, '_> {
         }
     }
 
-    /// Check `value` as `expect`'s form against the claim with the solver's
-    /// own meter; `None` when the reader refuses it.
+    /// Check `value` as `expect`'s form against the claim under the solver's
+    /// own bounds; `None` when the reader refuses it.
     pub(crate) fn check(
         &self,
         expect: HybridCertificateExpect<'_>,
@@ -347,8 +356,8 @@ impl<'a> Run<'a, '_> {
         coverage: Option<&HybridProofCoverage>,
     ) -> Option<HybridCertificateOutcome> {
         let certificate = read_hybrid_certificate(self.req.input.model(), expect, value).ok()?;
-        let mut meter = HybridReplayMeter::new(WORK_UNITS).with_cancel(self.cancel);
-        check_hybrid_certificate_for(self.req.input, &certificate, coverage, None, &mut meter).ok()
+        let bounds = check_bounds(self.cancel);
+        check_hybrid_certificate_for(self.req.input, &certificate, coverage, None, &bounds).ok()
     }
 
     /// The claim rule of `flowpipe` for a sub-box of the initial states:

@@ -4,6 +4,8 @@
 //! The graph keeps actual source regions, observations and current draws.
 //! Its construction grants neither a numerical envelope nor a source lock.
 
+use crate::exact_probabilistic::item::{is_positive, ItemExec, Rewards, Sid};
+use crate::exact_probabilistic::Q;
 use std::collections::{BTreeSet, VecDeque};
 use std::rc::Rc;
 
@@ -13,17 +15,13 @@ use filament_checked::model::probabilistic::CheckedPredicate;
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::model::probabilistic::Weighting;
-use filament_exact::{
-    Cancel, Integer, IntegerDecimalBudget, ObjectReference, Rational, Value,
-};
+use filament_exact::{Cancel, Integer, ObjectReference, Rational, Value};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::model_subject::ModelInstance;
-#[cfg(feature = "test-support")]
-use fsl_eval::simulation::model::ModelKeyBudget;
 use fsl_eval::simulation::model::{
-    ClockValuation, ModelKeyError, ModelSimState, ModelSystem, PredicateReading,
-    TimedState, TimedStop, TimedSystem,
+    ClockValuation, ModelKeyError, ModelSimState, ModelSystem, PredicateReading, TimedState,
+    TimedStop, TimedSystem,
 };
 use fsl_replay_base::probability_certificate::document::vocabulary::GeneralLongRunControl;
 use fsl_replay_base::probability_certificate::document::vocabulary::{
@@ -76,10 +74,10 @@ fn admitted_invariants<'fund>(
     state: &ModelSimState,
     admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<Vec<fsl_eval::simulation::model::PlaceConstraint>, Error> {
-    let cancel = admission.cancel();
-    Ok(timed
-        .invariants_with_budget(state, IdentityLimits::default(), admission, cancel)
-        .map_err(|error| Error::Document(admission.refusal(error)))??)
+    let item = admission.item();
+    let result =
+        timed.invariants_with_budget(state, IdentityLimits::default(), &mut item.ctx_mut());
+    Ok(result.map_err(|error| Error::Document(admission.refusal(error)))??)
 }
 
 #[implements("FR-204-AC-45")]
@@ -88,10 +86,10 @@ fn admitted_urgent<'fund>(
     state: &ModelSimState,
     admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<bool, Error> {
-    let cancel = admission.cancel();
-    Ok(timed
-        .is_urgent_with_budget(state, IdentityLimits::default(), admission, cancel)
-        .map_err(|error| Error::Document(admission.refusal(error)))??)
+    let item = admission.item();
+    let result =
+        timed.is_urgent_with_budget(state, IdentityLimits::default(), &mut item.ctx_mut());
+    Ok(result.map_err(|error| Error::Document(admission.refusal(error)))??)
 }
 
 #[implements("FR-204-AC-45")]
@@ -100,10 +98,10 @@ fn admitted_quiescent<'fund>(
     state: &ModelSimState,
     admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<bool, Error> {
-    let cancel = admission.cancel();
-    Ok(timed
-        .is_quiescent_with_budget(state, IdentityLimits::default(), admission, cancel)
-        .map_err(|error| Error::Document(admission.refusal(error)))??)
+    let item = admission.item();
+    let result =
+        timed.is_quiescent_with_budget(state, IdentityLimits::default(), &mut item.ctx_mut());
+    Ok(result.map_err(|error| Error::Document(admission.refusal(error)))??)
 }
 
 #[implements("FR-204-AC-45")]
@@ -113,21 +111,31 @@ fn admitted_live<'fund>(
     state: &ModelSimState,
     admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<bool, Error> {
-    let cancel = admission.cancel();
-    timed
-        .live_with_budget(place, state, IdentityLimits::default(), admission, cancel)
-        .map_err(|error| Error::Document(admission.refusal(error)))
+    let item = admission.item();
+    let result = timed.live_with_budget(place, state, IdentityLimits::default(), &item.ctx());
+    result.map_err(|error| Error::Document(admission.refusal(error)))
+}
+
+/// Why a requested-layout growth was not granted.
+enum Capacity {
+    /// The caller's view denied it and recorded the cause.
+    Denied,
+    /// The size or allocation failed on its own terms.
+    Key(ModelKeyError),
 }
 
 #[implements("FR-204-AC-45")]
 fn capacity_request<'fund>(
     admission: &mut impl ProbabilityFunding<'fund>,
     bytes: Option<usize>,
-) -> Result<(), ModelKeyError> {
-    let bytes = bytes.ok_or(ModelKeyError::SizeOverflow)?;
-    let units = u64::try_from(bytes).map_err(|_| ModelKeyError::SizeOverflow)?;
-    admission.work(units).map_err(|_| ModelKeyError::Denied)?;
-    admission.reserve(bytes).map_err(|_| ModelKeyError::Denied)
+) -> Result<(), Capacity> {
+    let bytes = bytes.ok_or(Capacity::Key(ModelKeyError::SizeOverflow))?;
+    let bytes =
+        u64::try_from(bytes).map_err(|_| Capacity::Key(ModelKeyError::SizeOverflow))?;
+    admission.poll().map_err(|_| Capacity::Denied)?;
+    admission
+        .reserve_storage(bytes)
+        .map_err(|_| Capacity::Denied)
 }
 
 #[implements("FR-204-AC-45")]
@@ -137,15 +145,18 @@ pub fn reserve_capacity<'fund, T>(
     additional: usize,
 ) -> Result<(), ProbabilityDocumentError> {
     admission
-        .work(1)
-        .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+        .poll()
+        .map_err(|_| admission.denied())?;
     let mut reserve = |bytes| capacity_request(admission, bytes);
     let result = super::super::super::reserve_source_capacity_with(
         values,
         additional,
-        &mut Some((&mut reserve, &mut |error| error)),
+        &mut Some((&mut reserve, &mut Capacity::Key)),
     );
-    result.map_err(|error| admission.refusal(error))
+    result.map_err(|error| match error {
+        Capacity::Denied => admission.denied(),
+        Capacity::Key(error) => admission.refusal(error),
+    })
 }
 
 #[implements("FR-204-AC-45")]
@@ -153,12 +164,10 @@ pub fn collection_work<'fund>(
     admission: &mut impl ProbabilityFunding<'fund>,
     units: Option<usize>,
 ) -> Result<(), ProbabilityDocumentError> {
-    let units = units
-        .and_then(|units| u64::try_from(units).ok())
-        .ok_or_else(|| admission.refusal(ModelKeyError::SizeOverflow))?;
+    units.ok_or_else(|| admission.refusal(ModelKeyError::SizeOverflow))?;
     admission
-        .work(units)
-        .map_err(|_| admission.refusal(ModelKeyError::Denied))
+        .poll()
+        .map_err(|_| admission.denied())
 }
 
 /// Original timed subject and its already-derived source grid.
@@ -219,12 +228,8 @@ impl Source {
         admission: &mut impl ProbabilityFunding<'fund>,
     ) -> Result<bool, Error> {
         admission
-            .work(
-                u64::try_from(self.physical_locks.len())
-                    .unwrap_or(u64::MAX)
-                    .saturating_add(1),
-            )
-            .map_err(|_| Error::Document(admission.refusal(ModelKeyError::Denied)))?;
+            .poll()
+            .map_err(|_| Error::Document(admission.denied()))?;
         Ok(self.physical_locks.contains(&state) && self.waiting_end_position(state, admission)?)
     }
 
@@ -237,8 +242,8 @@ impl Source {
     ) -> Result<bool, Error> {
         let mut visit = || {
             admission
-                .work(1)
-                .map_err(|_| Error::Document(admission.refusal(ModelKeyError::Denied)))
+                .poll()
+                .map_err(|_| Error::Document(admission.denied()))
         };
         visit()?;
         let position = self
@@ -291,7 +296,7 @@ impl Source {
         for edge in self.product.edges.iter().filter(|edge| {
             edge.from == state
                 && super::super::super::super::unbounded::same_action(&edge.choice, choice)
-                && edge.probability > zero()
+                && is_positive(&edge.probability)
         }) {
             let identity = match &self.positions.get(edge.to.index())?.control {
                 GeneralLongRunControl::Operation { identity, .. } => identity.as_ref(),
@@ -309,14 +314,13 @@ impl Source {
     #[implements("FR-924-AC-10", "FR-204-AC-45", "FSpec-FR-725-AC-16")]
     pub fn accepting_components(
         &self,
-        meter: &mut filament_exact::Meter,
-        cancel: &Cancel,
+        item: &crate::exact_probabilistic::item::ItemExec<'_>,
     ) -> Result<Vec<Vec<usize>>, crate::exact_probabilistic::FairProductError> {
         use crate::exact_probabilistic::fair::{
-            source_fair_components_with_meter, SourceFairObligation,
+            source_fair_components, SourceFairObligation,
         };
         use crate::exact_probabilistic::unbounded::{charge_refinement_work, Graph};
-        let graph = Graph::new(&self.product)?;
+        let graph = Graph::new(&self.product, item)?;
         let actual_observation = |edge: &ProbEdge| {
             matches!(
                 self.positions[edge.from.index()].control,
@@ -324,11 +328,11 @@ impl Source {
             ) || matches!(edge.choice, ProductAction::IdleObserve)
         };
         for (index, edge) in self.product.edges.iter().enumerate() {
-            charge_refinement_work(meter, cancel)?;
+            charge_refinement_work(item)?;
             if self
                 .observations
                 .get_by(&index, &mut |left, right| {
-                    charge_refinement_work(meter, cancel)?;
+                    charge_refinement_work(item)?;
                     Ok::<_, crate::exact_probabilistic::unbounded::UnboundedError>(left.cmp(right))
                 })?
                 .is_some()
@@ -339,7 +343,7 @@ impl Source {
         }
         let mut obligations = Vec::new();
         for constraint in &self.product.fairness {
-            charge_refinement_work(meter, cancel)?;
+            charge_refinement_work(item)?;
             let operation = self
                 .product
                 .fairness_operations
@@ -352,7 +356,7 @@ impl Source {
             if !whole {
                 for enabled in &self.enabled {
                     for identity in enabled {
-                        charge_refinement_work(meter, cancel)?;
+                        charge_refinement_work(item)?;
                         if identity.operation() == operation.text {
                             identities.insert(identity);
                         }
@@ -372,10 +376,10 @@ impl Source {
                 let mut enabled = Vec::new();
                 let mut fired = Vec::new();
                 for state in self.product.ids() {
-                    charge_refinement_work(meter, cancel)?;
+                    charge_refinement_work(item)?;
                     let mut active = false;
                     for identity in &self.enabled[state.index()] {
-                        charge_refinement_work(meter, cancel)?;
+                        charge_refinement_work(item)?;
                         active |= matches(identity);
                     }
                     enabled.push(Some(active));
@@ -387,7 +391,7 @@ impl Source {
                     for choice in &graph.choices[state.index()] {
                         let mut observed = false;
                         for edge in &choice.edges {
-                            charge_refinement_work(meter, cancel)?;
+                            charge_refinement_work(item)?;
                             observed |= actual_observation(edge);
                         }
                         actions.push(selected && observed);
@@ -402,7 +406,7 @@ impl Source {
             }
         }
         let components =
-            source_fair_components_with_meter(&self.product, &obligations, meter, cancel)?;
+            source_fair_components(&self.product, &obligations, item)?;
         let mut accepting = Vec::new();
         for component in components {
             let members: BTreeSet<_> = component.iter().copied().collect();
@@ -412,15 +416,15 @@ impl Source {
                 for choice in &graph.choices[*state] {
                     let mut internal = true;
                     for edge in &choice.edges {
-                        charge_refinement_work(meter, cancel)?;
+                        charge_refinement_work(item)?;
                         internal &= members.contains(&edge.to.index());
                     }
                     if !internal {
                         continue;
                     }
                     for edge in &choice.edges {
-                        charge_refinement_work(meter, cancel)?;
-                        elapsed |= edge.elapsed > zero();
+                        charge_refinement_work(item)?;
+                        elapsed |= is_positive(&edge.elapsed);
                         observed |= actual_observation(edge);
                     }
                 }
@@ -481,7 +485,7 @@ struct Law<E = ()> {
 struct Draw<E = ()> {
     transition: ModelTransition,
     random: Vec<Value>,
-    probability: Rational,
+    probability: Q,
     posts: Vec<Position>,
     effect: E,
 }
@@ -500,6 +504,10 @@ struct Builder<'b, 's, 'm, A, K> {
     cancel: &'b Cancel,
     admission: A,
     key: K,
+    /// The item's retained constants: `1`, `0` and an empty reward row.
+    one: Q,
+    zero: Q,
+    no_rewards: Rewards,
     source: Source,
     known: SourceMap<Vec<u8>, usize>,
     pending: VecDeque<usize>,
@@ -516,7 +524,7 @@ where
     #[implements("FR-196-AC-30", "FR-204-AC-45", "FSpec-FR-725-AC-20")]
     fn expand_pending(&mut self) -> Result<(), Error> {
         while let Some(at) = self.pending.pop_front() {
-            self.work(1)?;
+            self.visit()?;
             let start = self.source.product.edges.len();
             match &self.source.positions[at].control {
                 GeneralLongRunControl::Ready { .. } => self.expand_ready(at)?,
@@ -548,18 +556,67 @@ where
         Ok(())
     }
 
+    /// The item every exact operation of this builder runs under.
+    fn item(&self) -> &'a ItemExec<'a> {
+        self.admission.item()
+    }
+
+    /// Run a key-owner operation under the item's context; the funded view
+    /// owns the refusal.
+    fn keyed<T>(
+        &mut self,
+        run: impl FnOnce(&fsl_eval::context::EvalContext<'_>) -> Result<T, ModelKeyError>,
+    ) -> Result<T, Error> {
+        let item = self.item();
+        let result = run(&item.ctx());
+        result.map_err(|error| Error::Document(self.admission.refusal(error)))
+    }
+
+    /// The owned `one`, `zero` and an empty reward row of a fresh edge.
+    fn constants(&self) -> (Q, Q, Rewards) {
+        (
+            self.one.clone(),
+            self.zero.clone(),
+            self.no_rewards.clone(),
+        )
+    }
+
+    /// Whether the physical state breaks an invariant.
+    fn broken_invariant(&mut self, state: &TimedState) -> Result<bool, Error> {
+        let item = self.item();
+        let result = self.timed.broken_invariant(state, &mut item.ctx_mut());
+        Ok(result?.is_some())
+    }
+
+    /// A budgeted copy of `identity`, retained against the item's storage.
+    fn identity_box(
+        &mut self,
+        identity: &fsl_eval::simulation::model::ScheduledIdentity,
+    ) -> Result<Sid, Error> {
+        let copy = self.identity(identity)?;
+        Ok(self.item().boxed(copy)?)
+    }
+
     #[implements("FR-203-AC-29", "FR-204-AC-45")]
-    fn work(&mut self, units: u64) -> Result<(), Error> {
+    fn poll(&mut self) -> Result<(), Error> {
         self.admission
-            .work(units)
-            .map_err(|_| Error::Document(self.admission.refusal(ModelKeyError::Denied)))
+            .poll()
+            .map_err(|_| Error::Document(self.admission.denied()))
+    }
+
+    /// Admit one state or edge against the item-wide visit count.
+    #[implements("FR-203-AC-13", "FR-204-AC-45")]
+    fn visit(&mut self) -> Result<(), Error> {
+        self.admission
+            .visit()
+            .map_err(|_| Error::Document(self.admission.denied()))
     }
 
     #[implements("FR-203-AC-29", "FR-204-AC-45")]
     fn reserve(&mut self, bytes: usize) -> Result<(), Error> {
         self.admission
-            .reserve(bytes)
-            .map_err(|_| Error::Document(self.admission.refusal(ModelKeyError::Denied)))
+            .reserve_storage(super::super::storage_bytes(bytes))
+            .map_err(|_| Error::Document(self.admission.denied()))
     }
 
     #[implements("FR-204-AC-45")]
@@ -578,15 +635,18 @@ where
         additional: usize,
     ) -> Result<(), Error> {
         admission
-            .work(1)
-            .map_err(|_| Error::Document(admission.refusal(ModelKeyError::Denied)))?;
+            .poll()
+            .map_err(|_| Error::Document(admission.denied()))?;
         let mut reserve = |bytes| capacity_request(admission, bytes);
         let result = super::super::super::reserve_source_queue_capacity_with(
             values,
             additional,
-            &mut Some((&mut reserve, &mut |error| error)),
+            &mut Some((&mut reserve, &mut Capacity::Key)),
         );
-        result.map_err(|error| Error::Document(admission.refusal(error)))
+        result.map_err(|error| match error {
+            Capacity::Denied => Error::Document(admission.denied()),
+            Capacity::Key(error) => Error::Document(admission.refusal(error)),
+        })
     }
 
     #[implements("FR-204-AC-45")]
@@ -633,16 +693,13 @@ where
     }
 
     #[implements("FR-204-AC-45")]
-    fn copy_schedule(
-        schedule: &Schedule,
-        admission: &mut A,
-        cancel: &Cancel,
-    ) -> Result<Schedule, Error> {
+    fn copy_schedule(schedule: &Schedule, admission: &mut A) -> Result<Schedule, Error> {
+        let item = admission.item();
         Schedule::read_canonical_with_budget(
             schedule.as_bytes(),
             IdentityLimits::default(),
-            admission,
-            cancel,
+            item.bounds(),
+            item.storage(),
         )
         .map_err(|error| Error::Document(admission.refusal(error)))
     }
@@ -706,8 +763,8 @@ where
         };
         Self::collection_work(admission, Some(1))?;
         admission
-            .reserve(std::mem::size_of::<ProbKey>())
-            .map_err(|_| Error::Document(admission.refusal(ModelKeyError::Denied)))?;
+            .reserve_storage(super::super::storage_bytes(std::mem::size_of::<ProbKey>()))
+            .map_err(|_| Error::Document(admission.denied()))?;
         // The native Box allocator is unchanged; this grants its known layout
         // after the original field construction, without allocator recovery.
         Ok(Box::new(copied))
@@ -725,7 +782,7 @@ where
 
     #[implements("FR-196-AC-28", "FR-204-AC-45")]
     fn intern(&mut self, position: Position) -> Result<usize, Error> {
-        self.work(1)?;
+        self.poll()?;
         let key = (self.key)(&position, &mut self.admission)?;
         if let Some(id) = Self::known_id(&self.known, &mut self.admission, key.as_bytes())? {
             return Ok(id);
@@ -788,6 +845,7 @@ where
         if next > self.limits.edges {
             return Err(self.ceiling(ProbabilityDocumentLimit::Edges, self.limits.edges, next));
         }
+        self.visit()?;
         Self::reserve_capacity(&mut self.admission, &mut self.source.product.edges, 1)?;
         let to = self.intern(target)?;
         let index = self.source.product.edges.len();
@@ -819,6 +877,19 @@ where
         ))
     }
 
+    /// The arguments an observation reads with: the activation's instance for
+    /// an `on each` claim, none otherwise.
+    fn observe_arguments(&mut self, phase: Option<ActivationPhase>) -> Result<Vec<Value>, Error> {
+        match (self.claim.activation().is_each(), self.activation, phase) {
+            (false, None, None) => Ok(Vec::new()),
+            (true, Some(instance), Some(_)) => {
+                self.reserve(std::mem::size_of::<Value>())?;
+                Ok(vec![Value::Reference(instance.clone())])
+            }
+            _ => Err(ProbabilityDocumentError::ObjectiveMismatch.into()),
+        }
+    }
+
     #[implements(
         "FR-196-AC-15",
         "FR-196-AC-30",
@@ -831,26 +902,22 @@ where
         state: &TimedState,
         phase: Option<ActivationPhase>,
     ) -> Result<(Option<ActivationPhase>, bool), Error> {
-        self.work(1)?;
-        let arguments = match (self.claim.activation().is_each(), self.activation, phase) {
-            (false, None, None) => Vec::new(),
-            (true, Some(instance), Some(_)) => {
-                self.reserve(std::mem::size_of::<Value>())?;
-                vec![Value::Reference(instance.clone())]
-            }
-            _ => return Err(ProbabilityDocumentError::ObjectiveMismatch.into()),
-        };
+        self.poll()?;
+        let arguments = self.observe_arguments(phase)?;
         let mut next = phase;
         if phase == Some(ActivationPhase::Waiting) {
             let active = match self.claim.claim().activation().guard() {
                 None => true,
                 Some(guard) => {
-                    self.work(1)?;
-                    let mut readings = self.system.state_predicates_bound_with_cancel(
+                    self.poll()?;
+                    let guard_arguments = self.observe_arguments(phase)?;
+                    let item = self.item();
+                    let readings = self.system.state_predicates_bound(
                         state.discrete(),
-                        &[(guard, self.binding, arguments.clone())],
-                        self.cancel,
-                    )?;
+                        &[(guard, self.binding, guard_arguments)],
+                        &mut item.ctx_mut(),
+                    );
+                    let mut readings = readings?;
                     match readings
                         .pop()
                         .ok_or(ProbabilityDocumentError::MalformedMember(
@@ -862,7 +929,9 @@ where
                             return Err(ProbabilityDocumentError::UndefinedPredicate(cause).into())
                         }
                         PredicateReading::Refused(cause) => {
-                            return Err(Error::Product(Box::new(ProductRefusal::PredicateShared(cause))))
+                            return Err(Error::Product(Box::new(ProductRefusal::PredicateShared(
+                                cause,
+                            ))))
                         }
                     }
                 }
@@ -872,23 +941,28 @@ where
             }
             next = Some(ActivationPhase::Active);
         }
-        let readings = self.timed.claim_readings_bound_with_cancel(
+        let item = self.item();
+        let readings = self.timed.claim_readings_bound(
             state,
             &[(self.predicate, self.binding, arguments)],
-            self.cancel,
-        )?;
-        match readings.first() {
-            Some(reading) => match reading.at(state.clocks()) {
-                PredicateReading::True => Ok((next, true)),
-                PredicateReading::False => Ok((next, false)),
-                PredicateReading::Undefined { cause, .. } => {
-                    Err(ProbabilityDocumentError::UndefinedPredicate(cause).into())
-                }
-                PredicateReading::Refused(outcome) => {
-                    Err(Error::Product(Box::new(ProductRefusal::PredicateShared(outcome))))
-                }
-            },
-            None => Err(ProbabilityDocumentError::MalformedMember("predicate_states").into()),
+            &mut item.ctx_mut(),
+        );
+        let readings = readings?;
+        let reading = match readings.first() {
+            Some(reading) => reading.at(state.clocks(), &item.ctx()),
+            None => {
+                return Err(ProbabilityDocumentError::MalformedMember("predicate_states").into())
+            }
+        };
+        match self.item().kernel(reading)? {
+            PredicateReading::True => Ok((next, true)),
+            PredicateReading::False => Ok((next, false)),
+            PredicateReading::Undefined { cause, .. } => {
+                Err(ProbabilityDocumentError::UndefinedPredicate(cause).into())
+            }
+            PredicateReading::Refused(outcome) => Err(Error::Product(Box::new(
+                ProductRefusal::PredicateShared(outcome),
+            ))),
         }
     }
 
@@ -897,9 +971,9 @@ where
         &mut self,
         from: usize,
         target: Position,
-        elapsed: Rational,
+        elapsed: Q,
         actual: bool,
-        identity: Option<fsl_eval::simulation::model::ScheduledIdentity>,
+        identity: Option<Sid>,
     ) -> Result<(), Error> {
         let key = (self.key)(&target, &mut self.admission)?;
         let action = ProductAction::PostState(Self::copy_post_key(
@@ -907,24 +981,40 @@ where
             key,
             &mut self.admission,
         )?);
+        let (one, _, rewards) = self.constants();
         self.edge(target, actual, |to| ProbEdge {
             from: ProbStateId(from),
             to,
             choice: action,
             action: identity,
             draw: None,
-            probability: one(),
+            probability: one,
             elapsed,
-            rewards: Vec::new(),
+            rewards,
         })
     }
-}
 
-fn one() -> Rational {
-    Rational::from_integer(Integer::from(1_u64))
-}
-fn zero() -> Rational {
-    Rational::from_integer(Integer::from(0_u64))
+    /// An edge of probability one with no operation, draw or reward.
+    fn certain_edge(
+        &mut self,
+        at: usize,
+        target: Position,
+        actual: bool,
+        choice: ProductAction,
+        elapsed: Q,
+    ) -> Result<(), Error> {
+        let (one, _, rewards) = self.constants();
+        self.edge(target, actual, |to| ProbEdge {
+            from: ProbStateId(at),
+            to,
+            choice,
+            action: None,
+            draw: None,
+            probability: one,
+            elapsed,
+            rewards,
+        })
+    }
 }
 
 impl<'b, 's, 'm, 'a, A, K> Builder<'b, 's, 'm, A, K>
@@ -961,19 +1051,14 @@ where
         laws: &[Law<E>],
         complete_only: bool,
     ) -> Result<(), Error> {
+        let system = self.system;
         for law in laws {
             if complete_only && !self.has_complete_draws(law)? {
                 continue;
             }
-            let selected = self
-                .system
-                .clone_transition_with_budget(
-                    &law.selected,
-                    IdentityLimits::default(),
-                    &mut self.admission,
-                    self.cancel,
-                )
-                .map_err(|error| Error::Document(self.admission.refusal(error)))?;
+            let selected = self.keyed(|ctx| {
+                system.clone_transition_with_budget(&law.selected, IdentityLimits::default(), ctx)
+            })?;
             Self::reserve_capacity(&mut self.admission, &mut self.source.enabled[at], 1)?;
             self.source.enabled[at].push(selected);
         }
@@ -983,7 +1068,7 @@ where
     #[implements("FR-196-AC-25", "FR-204-AC-45")]
     fn has_complete_draws<E>(&mut self, law: &Law<E>) -> Result<bool, Error> {
         for draw in &law.draws {
-            self.work(1)?;
+            self.poll()?;
             if draw.posts.is_empty() {
                 return Ok(false);
             }
@@ -999,16 +1084,7 @@ where
     ) -> Result<Option<usize>, Error> {
         for due in remaining {
             for (index, law) in laws.iter().enumerate() {
-                self.work(
-                    u64::try_from(
-                        due.as_bytes()
-                            .len()
-                            .min(law.schedule.as_bytes().len())
-                            .checked_add(1)
-                            .ok_or(ProbabilityDocumentError::KeySizeOverflow)?,
-                    )
-                    .map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?,
-                )?;
+                self.poll()?;
                 if due == &law.schedule && self.has_complete_draws(law)? {
                     return Ok(Some(index));
                 }
@@ -1019,18 +1095,15 @@ where
 
     #[implements("FR-196-AC-25", "FR-204-AC-45")]
     fn selected(&mut self, at: usize) -> Result<ModelTransition, Error> {
+        let system = self.system;
         let selected = self.source.positions[at]
             .selected
             .as_ref()
             .ok_or(ProbabilityDocumentError::MalformedMember("state"))?;
-        self.system
-            .clone_transition_with_budget(
-                selected,
-                IdentityLimits::default(),
-                &mut self.admission,
-                self.cancel,
-            )
-            .map_err(|error| Error::Document(self.admission.refusal(error)))
+        let item = self.admission.item();
+        let copied =
+            system.clone_transition_with_budget(selected, IdentityLimits::default(), &item.ctx());
+        copied.map_err(|error| Error::Document(self.admission.refusal(error)))
     }
 
     #[implements("FR-196-AC-25", "FR-204-AC-45")]
@@ -1038,21 +1111,15 @@ where
         &mut self,
         identity: &fsl_eval::simulation::model::ScheduledIdentity,
     ) -> Result<fsl_eval::simulation::model::ScheduledIdentity, Error> {
-        self.system
-            .clone_scheduled_identity_with_budget(
-                identity,
-                IdentityLimits::default(),
-                &mut self.admission,
-                self.cancel,
-            )
-            .map_err(|error| Error::Document(self.admission.refusal(error)))
+        let system = self.system;
+        self.keyed(|ctx| {
+            system.clone_scheduled_identity_with_budget(identity, IdentityLimits::default(), ctx)
+        })
     }
 
     #[implements("FR-196-AC-25", "FR-204-AC-45")]
     fn copied_values(&mut self, values: &[Value]) -> Result<Vec<Value>, Error> {
-        self.work(
-            u64::try_from(values.len()).map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?,
-        )?;
+        self.poll()?;
         let bytes = values
             .len()
             .checked_mul(std::mem::size_of::<Value>())
@@ -1064,31 +1131,24 @@ where
                 fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: bytes },
             )
         })?;
+        let item = self.item();
         for value in values {
-            copied.push(
-                self.system
-                    .clone_value_with_budget(
-                        value,
-                        IdentityLimits::default(),
-                        &mut self.admission,
-                        self.cancel,
-                    )
-                    .map_err(|error| Error::Document(self.admission.refusal(error)))?,
-            );
+            copied.push(item.kernel(value.checked_copy(item.bounds(), item.storage()))?);
         }
         Ok(copied)
     }
 
+    /// The drawn values retained once, shared by every edge that carries them.
     #[implements("FR-196-AC-25", "FR-204-AC-45")]
-    fn copied_probability(&mut self, value: &Rational) -> Result<Rational, Error> {
-        self.system
-            .clone_rational_with_budget(
-                value,
-                IdentityLimits::default(),
-                &mut self.admission,
-                self.cancel,
-            )
-            .map_err(|error| Error::Document(self.admission.refusal(error)))
+    fn copied_values_box(&mut self, values: &[Value]) -> Result<crate::exact_probabilistic::Values, Error> {
+        let copied = self.copied_values(values)?;
+        Ok(self.item().boxed(copied)?)
+    }
+
+    #[implements("FR-196-AC-25", "FR-204-AC-45")]
+    fn copied_probability(&mut self, value: &Rational) -> Result<Q, Error> {
+        self.poll()?;
+        Ok(self.item().copy(value)?)
     }
 
     #[implements("FR-196-AC-30", "FR-196-AC-31", "FR-204-AC-10", "FR-204-AC-11")]
@@ -1110,7 +1170,9 @@ where
             )? {
                 let geometry = self.cloned_geometry(at)?;
                 let held = self.source.positions[at].control.held();
-                self.edge(
+                let zero = self.zero.clone();
+                self.certain_edge(
+                    at,
                     Position {
                         model: Rc::clone(&self.source.positions[at].model),
                         geometry,
@@ -1121,16 +1183,8 @@ where
                         pending: None,
                     },
                     false,
-                    |to| ProbEdge {
-                        from: ProbStateId(at),
-                        to,
-                        choice: ProductAction::EnterIdleTail,
-                        action: None,
-                        draw: None,
-                        probability: one(),
-                        elapsed: zero(),
-                        rewards: Vec::new(),
-                    },
+                    ProductAction::EnterIdleTail,
+                    zero,
                 )?;
             }
         } else {
@@ -1160,16 +1214,8 @@ where
                     selected: None,
                     pending: None,
                 };
-                self.edge(target, false, |to| ProbEdge {
-                    from: ProbStateId(at),
-                    to,
-                    choice: ProductAction::EnterIdleTail,
-                    action: None,
-                    draw: None,
-                    probability: one(),
-                    elapsed: zero(),
-                    rewards: Vec::new(),
-                })?;
+                let zero = self.zero.clone();
+                self.certain_edge(at, target, false, ProductAction::EnterIdleTail, zero)?;
             }
             for tie in self.complete_free_ties(at)? {
                 let geometry = self.cloned_geometry(at)?;
@@ -1189,7 +1235,8 @@ where
                     selected: None,
                     pending: None,
                 };
-                self.post_action(at, target, zero(), false, None)?;
+                let zero = self.zero.clone();
+                self.post_action(at, target, zero, false, None)?;
             }
         } else if self.source.positions[at].tail == DigitalTail::IdleDelayed {
             self.idle_observe(at)?;
@@ -1302,32 +1349,23 @@ where
             for draw in &law.draws {
                 let geometry = self.cloned_geometry(at)?;
                 let physical_pre = self.key_at(at)?;
-                let identity = Schedule::read_canonical_with_budget(
-                    law.schedule.as_bytes(),
-                    IdentityLimits::default(),
-                    &mut self.admission,
-                    self.cancel,
-                )
-                .map_err(|error| Error::Document(self.admission.refusal(error)))?;
-                let pending = self
-                    .system
-                    .pending_schedule_key_bytes_with_budget(
+                let identity = Self::copy_schedule(&law.schedule, &mut self.admission)?;
+                let system = self.system;
+                let pending = self.keyed(|ctx| {
+                    system.pending_schedule_key_bytes_with_budget(
                         law.schedule.as_bytes(),
                         &draw.random,
                         IdentityLimits::default(),
-                        &mut self.admission,
-                        self.cancel,
+                        ctx,
                     )
-                    .map_err(|error| Error::Document(self.admission.refusal(error)))?;
-                let selected = self
-                    .system
-                    .clone_transition_with_budget(
+                })?;
+                let selected = self.keyed(|ctx| {
+                    system.clone_transition_with_budget(
                         &law.selected,
                         IdentityLimits::default(),
-                        &mut self.admission,
-                        self.cancel,
+                        ctx,
                     )
-                    .map_err(|error| Error::Document(self.admission.refusal(error)))?;
+                })?;
                 let target = Position {
                     model: Rc::clone(&self.source.positions[at].model),
                     geometry,
@@ -1342,7 +1380,7 @@ where
                     pending: Some((self.copied_values(&draw.random)?, pending)),
                 };
                 let choice = ProductAction::Identity(
-                    self.identity(&representative.unwrap_or(law).identity)?,
+                    self.identity_box(&representative.unwrap_or(law).identity)?,
                 );
                 let probability = if let Some(weights) = &weights {
                     self.arithmetic(filament_exact::RationalArithmetic::Multiply(
@@ -1352,7 +1390,8 @@ where
                 } else {
                     self.copied_probability(&draw.probability)?
                 };
-                let random = self.copied_values(&draw.random)?;
+                let random = self.copied_values_box(&draw.random)?;
+                let (_, zero, rewards) = self.constants();
                 self.edge(target, false, |to| ProbEdge {
                     from: ProbStateId(at),
                     to,
@@ -1360,8 +1399,8 @@ where
                     action: None,
                     draw: Some(random),
                     probability,
-                    elapsed: zero(),
-                    rewards: Vec::new(),
+                    elapsed: zero,
+                    rewards,
                 })?;
             }
         }
@@ -1446,16 +1485,15 @@ where
             .find(|law| law.selected == selected)
             .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
         for draw in std::mem::take(&mut law.draws) {
-            let pending = self
-                .system
-                .pending_schedule_key_bytes_with_budget(
+            let system = self.system;
+            let pending = self.keyed(|ctx| {
+                system.pending_schedule_key_bytes_with_budget(
                     law.schedule.as_bytes(),
                     &draw.random,
                     IdentityLimits::default(),
-                    &mut self.admission,
-                    self.cancel,
+                    ctx,
                 )
-                .map_err(|error| Error::Document(self.admission.refusal(error)))?;
+            })?;
             if pending != expected {
                 continue;
             }
@@ -1480,18 +1518,15 @@ where
                                 Self::retained_buffer(&mut self.admission, remaining.len())?;
                             Self::collection_work(&mut self.admission, Some(remaining.len()))?;
                             for schedule in &remaining {
-                                copied.push(Self::copy_schedule(
-                                    schedule,
-                                    &mut self.admission,
-                                    self.cancel,
-                                )?);
+                                copied.push(Self::copy_schedule(schedule, &mut self.admission)?);
                             }
                             copied
                         },
                     };
                 }
-                let identity = self.identity(&law.identity)?;
-                self.post_action(at, post, zero(), true, Some(identity))?;
+                let identity = self.identity_box(&law.identity)?;
+                let zero = self.zero.clone();
+                self.post_action(at, post, zero, true, Some(identity))?;
             }
             return Ok(());
         }
@@ -1639,19 +1674,19 @@ where
             Vec<fsl_eval::simulation::model::Action>,
         ) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        self.work(1)?;
+        self.poll()?;
         let physical = self.representative_of(model, geometry)?;
-        let expansion = self
-            .timed
-            .guarded_expansion_with_budget(
-                physical.discrete(),
-                IdentityLimits::default(),
-                &mut self.admission,
-                self.cancel,
-            )
-            .map_err(|error| Error::Document(self.admission.refusal(error)))??;
+        let item = self.item();
+        let expansion = self.timed.guarded_expansion_with_budget(
+            physical.discrete(),
+            IdentityLimits::default(),
+            &mut item.ctx_mut(),
+        );
+        let expansion =
+            expansion.map_err(|error| Error::Document(self.admission.refusal(error)))??;
         if let Some(finding) = expansion.undefined {
-            return Err(Error::Timed(self.timed.undefined_stop(finding)));
+            let stop = self.timed.undefined_stop(finding, &item.ctx());
+            return Err(Error::Timed(stop));
         }
         if let Some(finding) = expansion.refused {
             if let Some(cause) = self.cancel.tripped() {
@@ -1665,18 +1700,22 @@ where
                     ),
                 )))
             })?;
-            return Err(Error::Product(Box::new(ProductRefusal::PredicateShared(outcome))));
+            return Err(Error::Product(Box::new(ProductRefusal::PredicateShared(
+                outcome,
+            ))));
         }
-        let actions = self
-            .timed
-            .actions_with_budget(
-                physical.discrete(),
-                IdentityLimits::default(),
-                &mut self.admission,
-                self.cancel,
-            )
+        let actions = self.timed.actions_with_budget(
+            physical.discrete(),
+            IdentityLimits::default(),
+            &mut item.ctx_mut(),
+        );
+        let actions = actions
             .map_err(|error| Error::Document(self.admission.expansion_refusal(error)))?
-            .map_err(|error| Error::Product(Box::new(ProductRefusal::UndecidedSuccessor(Box::new(error)))))?;
+            .map_err(|error| {
+                Error::Product(Box::new(ProductRefusal::UndecidedSuccessor(Box::new(
+                    error,
+                ))))
+            })?;
         consume(self, &physical, &expansion.steps, actions)
     }
 
@@ -1737,9 +1776,9 @@ where
         use super::super::super::super::reset_long_run::{data_prefix, selected_draw};
         let mut selected = BTreeSet::new();
         for step in steps {
-            self.work(1)?;
+            self.poll()?;
             if !action.draws.iter().any(|draw| {
-                draw.probability > zero() && data_prefix(step.transition(), &draw.transition)
+                is_positive(&draw.probability) && data_prefix(step.transition(), &draw.transition)
             }) {
                 continue;
             }
@@ -1751,36 +1790,57 @@ where
             selected.insert(identity);
         }
         for selected in selected {
-            let bytes = self
-                .system
-                .scheduled_transition_key_bytes_with_budget(
+            let system = self.system;
+            let bytes = self.keyed(|ctx| {
+                system.scheduled_transition_key_bytes_with_budget(
                     &selected,
                     IdentityLimits::default(),
-                    &mut self.admission,
-                    self.cancel,
+                    ctx,
                 )
-                .map_err(|error| Error::Document(self.admission.refusal(error)))?;
+            })?;
+            let item = self.item();
             let schedule = Schedule::read_canonical_with_budget(
                 &bytes,
                 IdentityLimits::default(),
-                &mut self.admission,
-                self.cancel,
+                item.bounds(),
+                item.storage(),
             )
             .map_err(|error| Error::Document(self.admission.refusal(error)))?;
             let mut draws = Vec::new();
             let mut any_post = false;
-            for draw in action.draws.iter().filter(|draw| draw.probability > zero()) {
-                self.work(1)?;
+            for draw in action
+                .draws
+                .iter()
+                .filter(|draw| is_positive(&draw.probability))
+            {
+                self.poll()?;
                 let full = selected_draw(self.system, &draw.transition, &selected)?;
                 let mut posts = Vec::new();
                 let mut distinct = SourceSet::new(true);
                 let mut physical_classes = Self::retained_buffer(&mut self.admission, steps.len())?;
                 for step in steps.iter().filter(|step| step.transition() == &full) {
-                    self.work(1)?;
-                    if !step.parts().iter().any(|part| {
-                        part.iter()
-                            .all(|constraint| constraint.holds(physical.clocks()))
-                    }) {
+                    self.poll()?;
+                    let mut holds = false;
+                    for part in step.parts() {
+                        let mut all = true;
+                        for constraint in part {
+                            let item = self.item();
+                            let met = item.kernel(constraint.holds(
+                                physical.clocks(),
+                                item.bounds(),
+                                item.storage(),
+                            ))?;
+                            if !met {
+                                all = false;
+                                break;
+                            }
+                        }
+                        if all {
+                            holds = true;
+                            break;
+                        }
+                    }
+                    if !holds {
                         continue;
                     }
                     let post_geometry = if geometry.region.caps().len() > geometry.live.len() {
@@ -1802,7 +1862,7 @@ where
                     }
                     .ok_or(ProbabilityDocumentError::MalformedMember("clocks"))?;
                     let post = self.representative_of(step.post(), &post_geometry)?;
-                    if self.timed.broken_invariant(&post)?.is_some() {
+                    if self.broken_invariant(&post)? {
                         continue;
                     }
                     if matches!(use_, LawUse::Potential)
@@ -1820,17 +1880,15 @@ where
                     // must not activate the claim or evaluate P. The
                     // reached Operation observes it before emitting an
                     // actual post edge.
+                    let model = self.keyed(|ctx| {
+                        system.clone_state_with_budget(
+                            step.post(),
+                            IdentityLimits::default(),
+                            ctx,
+                        )
+                    })?;
                     let position = Position {
-                        model: Rc::new(
-                            self.system
-                                .clone_state_with_budget(
-                                    step.post(),
-                                    IdentityLimits::default(),
-                                    &mut self.admission,
-                                    self.cancel,
-                                )
-                                .map_err(|error| Error::Document(self.admission.refusal(error)))?,
-                        ),
+                        model: Rc::new(model),
                         geometry: post_geometry,
                         phase,
                         control: GeneralLongRunControl::Ready { held: false },
@@ -1928,13 +1986,13 @@ where
             Vec<&fsl_eval::simulation::model::GuardedStep>,
         )>,
     ) -> Result<(), Error> {
-        self.work(1)?;
+        self.poll()?;
         if matches!(self.claim.scheduler(), ProbScheduler::Workload(_)) {
             for draw in &mut law.draws {
                 let classes = &mut draw.effect.1;
                 let mut retained = 0;
                 for at in 0..classes.len() {
-                    self.work(1)?;
+                    self.poll()?;
                     let step = classes[at];
                     if self.physical_class_is_distinct(geometry, &classes[..retained], step)? {
                         classes[retained] = step;
@@ -1974,42 +2032,27 @@ where
         random: &[Value],
         classes: Option<&[&fsl_eval::simulation::model::GuardedStep]>,
     ) -> Result<(), Error> {
-        let raw = self
-            .system
-            .state_key_bytes_with_budget(
+        let system = self.system;
+        let raw = self.keyed(|ctx| {
+            system.state_key_bytes_with_budget(
                 physical.discrete(),
                 IdentityLimits::default(),
-                &mut self.admission,
-                self.cancel,
+                ctx,
             )
-            .map_err(|error| Error::Document(self.admission.refusal(error)))?;
+        })?;
         let examples = if let Some(classes) = classes {
             let mut examples = Self::retained_buffer(&mut self.admission, classes.len())?;
             for step in classes {
-                let bytes = self
-                    .system
-                    .state_key_bytes_with_budget(
+                let bytes = self.keyed(|ctx| {
+                    system.state_key_bytes_with_budget(
                         step.post(),
                         IdentityLimits::default(),
-                        &mut self.admission,
-                        self.cancel,
+                        ctx,
                     )
-                    .map_err(|error| Error::Document(self.admission.refusal(error)))?;
-                self.work(
-                    u64::try_from(
-                        examples
-                            .iter()
-                            .map(|key: &fsl_eval::simulation::StateKey| {
-                                key.as_bytes().len().saturating_add(bytes.len())
-                            })
-                            .sum::<usize>()
-                            .saturating_mul(2)
-                            .saturating_add(examples.len()),
-                    )
-                    .unwrap_or(u64::MAX),
-                )?;
+                })?;
+                self.poll()?;
                 self.reserve(bytes.len().saturating_add(2 * std::mem::size_of::<usize>()))?;
-                self.work(u64::try_from(bytes.len()).unwrap_or(u64::MAX))?;
+                self.poll()?;
                 let key = fsl_eval::simulation::StateKey::from_canonical_bytes(bytes);
                 if examples.contains(&key) {
                     // This diagnostic owner carries model-state examples.
@@ -2029,28 +2072,25 @@ where
         } else {
             Vec::new()
         };
-        Err(Error::Product(Box::new(ProductRefusal::NotMarkov(Box::new(
-            fsl_eval::simulation::model::NotMarkov {
+        let transition_copy = self.identity(identity)?;
+        let drawn_transition = self.keyed(|ctx| {
+            system.clone_transition_with_budget(transition, IdentityLimits::default(), ctx)
+        })?;
+        let random = self.copied_values(random)?;
+        Err(Error::Product(Box::new(ProductRefusal::NotMarkov(
+            Box::new(fsl_eval::simulation::model::NotMarkov {
                 state: fsl_eval::simulation::StateKey::from_canonical_bytes(raw),
-                transition: self.identity(identity)?,
-                drawn_transition: self
-                    .system
-                    .clone_transition_with_budget(
-                        transition,
-                        IdentityLimits::default(),
-                        &mut self.admission,
-                        self.cancel,
-                    )
-                    .map_err(|error| Error::Document(self.admission.refusal(error)))?,
-                random: self.copied_values(random)?,
+                transition: transition_copy,
+                drawn_transition,
+                random,
                 post_states: match classes {
                     Some(classes) => u64::try_from(classes.len())
                         .map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?,
                     None => 0,
                 },
                 post_state_examples: examples,
-            },
-        )))))
+            }),
+        ))))
     }
 }
 
@@ -2067,12 +2107,7 @@ where
         if bytes == usize::MAX {
             return Err(ProbabilityDocumentError::KeySizeOverflow.into());
         }
-        let work = cells
-            .checked_add(old.live.len())
-            .and_then(|count| count.checked_add(old.corner.len()))
-            .and_then(|count| u64::try_from(count).ok())
-            .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
-        self.work(work)?;
+        self.poll()?;
         self.reserve(bytes)?;
         let old = &self.source.positions[at].geometry;
         Ok(Geometry {
@@ -2137,18 +2172,10 @@ where
             selected: None,
             pending: None,
         };
+        let zero = self.zero.clone();
         match action {
-            Some(action) => self.edge(target, false, |to| ProbEdge {
-                from: ProbStateId(at),
-                to,
-                choice: action,
-                action: None,
-                draw: None,
-                probability: one(),
-                elapsed: zero(),
-                rewards: Vec::new(),
-            }),
-            None => self.post_action(at, target, zero(), false, None),
+            Some(action) => self.certain_edge(at, target, false, action, zero),
+            None => self.post_action(at, target, zero, false, None),
         }
     }
 
@@ -2160,7 +2187,7 @@ where
     ) -> Result<TimedState, Error> {
         let count = self.timed.places().len();
         let dimensions = geometry.region.caps().len();
-        self.work(u64::try_from(dimensions).unwrap_or(u64::MAX))?;
+        self.poll()?;
         let ranks = u64::try_from(geometry.corner.len())
             .ok()
             .and_then(|value| value.checked_add(1))
@@ -2174,7 +2201,7 @@ where
             return Err(ProbabilityDocumentError::KeySizeOverflow.into());
         }
         let bytes = count
-            .checked_mul(std::mem::size_of::<Rational>())
+            .checked_mul(std::mem::size_of::<Q>())
             .and_then(|bytes| {
                 dimensions
                     .checked_mul(
@@ -2186,7 +2213,11 @@ where
             })
             .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
         self.reserve(bytes)?;
-        let mut values = vec![zero(); count];
+        let item = self.item();
+        let mut values = Vec::with_capacity(count);
+        for _ in 0..count {
+            values.push(item.kernel(self.zero.checked_copy(item.bounds(), item.storage()))?);
+        }
         for (slot, (numerator, denominator)) in
             geometry.live.iter().zip(geometry.region.representative())
         {
@@ -2198,27 +2229,33 @@ where
             for integer in [&numerator, &denominator, &scale] {
                 self.admission
                     .integer(integer)
-                    .map_err(|_| Error::Document(self.admission.refusal(ModelKeyError::Denied)))?;
+                    .map_err(|_| Error::Document(self.admission.denied()))?;
             }
-            let base = Rational::new(numerator, denominator)
-                .map_err(|_| ProbabilityDocumentError::MalformedMember("clocks"))?;
-            let scale = Rational::from_integer(scale);
-            let value =
-                self.arithmetic(filament_exact::RationalArithmetic::Divide(&base, &scale))?;
+            if denominator.is_zero() {
+                return Err(ProbabilityDocumentError::MalformedMember("clocks").into());
+            }
+            // (n / d) / scale = n / (d * scale), the one reduction.
+            let divisor = item.integer_arithmetic(filament_exact::IntegerArithmetic::Multiply(
+                &denominator,
+                &scale,
+            ))?;
+            let value = item.kernel(Rational::from_parts(
+                &numerator,
+                &divisor,
+                item.bounds(),
+                item.storage(),
+            ))?;
+            super::check_scalar(value.max_part_bits(), self.limits.scalar_bits)?;
             *values
                 .get_mut(*slot)
                 .ok_or(ProbabilityDocumentError::MalformedMember("clocks"))? = value;
         }
-        let model = self
-            .system
-            .clone_state_with_budget(
-                model,
-                IdentityLimits::default(),
-                &mut self.admission,
-                self.cancel,
-            )
-            .map_err(|error| Error::Document(self.admission.refusal(error)))?;
-        Ok(TimedState::new(model, ClockValuation::new(values)))
+        let system = self.system;
+        let model = self.keyed(|ctx| {
+            system.clone_state_with_budget(model, IdentityLimits::default(), ctx)
+        })?;
+        let valuation = item.kernel(ClockValuation::new(values, item.bounds(), item.storage()))?;
+        Ok(TimedState::new(model, valuation))
     }
 
     #[implements("FR-922-AC-13", "FR-196-AC-30")]
@@ -2234,7 +2271,7 @@ where
         geometry.corner = corner;
         let model = Rc::clone(&self.source.positions[at].model);
         let physical = self.representative_of(&model, &geometry)?;
-        if self.timed.broken_invariant(&physical)?.is_some() {
+        if self.broken_invariant(&physical)? {
             return Ok(());
         }
         let held = self.source.positions[at].control.held();
@@ -2255,25 +2292,20 @@ where
             pending: None,
         };
         if unit {
-            let elapsed = one()
-                .div(&Rational::from_integer(Integer::from(self.scale)))
+            let scale = self.item().from_integer(&Integer::from(self.scale))?;
+            let elapsed = self
+                .item()
+                .div(&self.one, &scale)?
                 .ok_or(ProbabilityDocumentError::MalformedMember("scale"))?;
-            self.edge(target, false, |to| ProbEdge {
-                from: ProbStateId(at),
-                to,
-                choice: if old_tail == DigitalTail::Running {
-                    ProductAction::UnitDelay
-                } else {
-                    ProductAction::IdleDelay
-                },
-                action: None,
-                draw: None,
-                probability: one(),
-                elapsed,
-                rewards: Vec::new(),
-            })
+            let choice = if old_tail == DigitalTail::Running {
+                ProductAction::UnitDelay
+            } else {
+                ProductAction::IdleDelay
+            };
+            self.certain_edge(at, target, false, choice, elapsed)
         } else {
-            self.post_action(at, target, zero(), false, None)
+            let zero = self.zero.clone();
+            self.post_action(at, target, zero, false, None)
         }
     }
 
@@ -2325,7 +2357,9 @@ where
         let model = Rc::clone(&self.source.positions[at].model);
         let physical = self.representative_of(&model, &geometry)?;
         let (phase, held) = self.observe(&physical, self.source.positions[at].phase)?;
-        self.edge(
+        let zero = self.zero.clone();
+        self.certain_edge(
+            at,
             Position {
                 model,
                 geometry,
@@ -2336,16 +2370,8 @@ where
                 pending: None,
             },
             true,
-            |to| ProbEdge {
-                from: ProbStateId(at),
-                to,
-                choice: ProductAction::IdleObserve,
-                action: None,
-                draw: None,
-                probability: one(),
-                elapsed: zero(),
-                rewards: Vec::new(),
-            },
+            ProductAction::IdleObserve,
+            zero,
         )
     }
 
@@ -2370,7 +2396,9 @@ where
         let geometry = self.cloned_geometry(ready)?;
         let model = Rc::clone(&self.source.positions[ready].model);
         let original = self.representative_of(&model, &geometry)?;
-        if self.timed.time_lock_attained(&original)? != Some(true) {
+        let item = self.item();
+        let locked = self.timed.time_lock_attained(&original, &mut item.ctx_mut());
+        if locked? != Some(true) {
             return Ok(false);
         }
         let model = Rc::clone(&self.source.positions[at].model);
@@ -2424,7 +2452,7 @@ where
         })));
     };
     if !matches!(
-        timed.source().source().clone(),
+        timed.source().source(),
         filament_checked::model::temporal::TimeSourceKind::Dense
     ) {
         return Err(Error::Product(Box::new(ProductRefusal::TimedFormShape {
@@ -2473,6 +2501,10 @@ where
         physical_locks: Vec::new(),
         continuation: None,
     };
+    let item = admission.item();
+    let one = item.one()?;
+    let zero = item.zero()?;
+    let no_rewards = item.boxed(Vec::new())?;
     let mut builder = Builder {
         system,
         timed,
@@ -2487,17 +2519,19 @@ where
         cancel,
         admission,
         key,
+        one,
+        zero,
+        no_rewards,
         source,
         known: SourceMap::new(true),
         pending: VecDeque::new(),
         windows: Vec::new(),
     };
-    let initial_states = timed
-        .initial_with_budget(IdentityLimits::default(), &mut builder.admission, cancel)
+    let initial_states = timed.initial_with_budget(IdentityLimits::default(), &item.ctx());
+    let initial_states = initial_states
         .map_err(|error| Error::Document(builder.admission.expansion_refusal(error)))?;
     for (ordinal, initial) in initial_states.into_iter().enumerate() {
-        builder.work(1)?;
-        builder.work(u64::try_from(timed.places().len()).unwrap_or(u64::MAX))?;
+        builder.visit()?;
         builder.reserve(
             timed
                 .places()
@@ -2533,8 +2567,7 @@ where
                 ),
         )?;
         let live_caps = live.iter().map(|at| caps[*at]).collect::<Vec<_>>();
-        let places =
-            vec![
+        let places = vec![
                 fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Integer(0);
                 live.len()
             ];
@@ -2599,7 +2632,6 @@ pub fn every_free_native<'b, 's, 'm, 'a, A: FundedProbability<'a>>(
         subject.activation,
         IdentityLimits::default(),
         &mut admission,
-        cancel,
     )?;
     every_free(subject, limits, cancel, admission, |position, budget| {
         keys.key(timed, position, budget, cancel)
@@ -2641,4 +2673,10 @@ pub(super) fn run_scenario<
         || continuation::run_scenario(name, scenario)
         || workload::run_scenario(name, scenario)
         || planner_buffer_tests::run_scenario(name, scenario)
+}
+
+impl From<crate::exact_probabilistic::item::Fail> for Error {
+    fn from(fail: crate::exact_probabilistic::item::Fail) -> Self {
+        Self::Product(Box::new(fail.into()))
+    }
 }

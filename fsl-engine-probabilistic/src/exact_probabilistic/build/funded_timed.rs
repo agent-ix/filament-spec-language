@@ -4,11 +4,11 @@
 use super::*;
 
 #[implements("FR-125-AC-9", "FR-230-AC-78")]
-pub(super) fn build_configured<N: ProbabilityOperations>(
+pub(super) fn build_configured<'i, N: ProbabilityOperations>(
     request: ProductRequest<'_>,
-    work: WorkScope,
+    item: &'i ItemExec<'i>,
     cancel: &Cancel,
-    key_policy: Option<&KeyPolicy<'_>>,
+    key_policy: Option<&KeyPolicy>,
     region: Option<bool>,
     operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), BudgetedProductError> {
@@ -20,9 +20,10 @@ pub(super) fn build_configured<N: ProbabilityOperations>(
     let limits_all = limits;
     let limits = limits_all.model;
     let probabilistic = subject.simulation.input.probabilistic;
-    let automaton_meter = work.meter().with_cancel(cancel.clone());
-    let system = admit_in_scope(subject.simulation, work, cancel)?;
-    match TimedSystem::for_subject(&system, claim.subject()) {
+
+    let system = admit_in_scope(subject.simulation, item, cancel)?;
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx());
+    match timed {
         Ok(timed) => {
             if key_policy.is_some() {
                 return Err(
@@ -34,7 +35,7 @@ pub(super) fn build_configured<N: ProbabilityOperations>(
                 timed,
                 claim,
                 &limits_all,
-                cancel,
+                item,
                 region,
                 operations,
             )
@@ -71,11 +72,12 @@ pub(super) fn build_configured<N: ProbabilityOperations>(
         filament_checked::model::probabilistic::ProbScheduler::Every => (ProductKind::Mdp, None),
     };
     let (plan, reads) =
-        Plan::of(claim, limits.max_automaton_states, automaton_meter).map_err(|fault| {
+        Plan::of(claim, limits.max_automaton_states, item).map_err(|fault| {
             plan_refusal(
                 fault,
                 claim.claim().occurrence(),
                 fsl_semantics::check::timed_form_member_path(claim.claim()),
+                item,
             )
         })?;
     let bindings = match &claim.over() {
@@ -90,13 +92,19 @@ pub(super) fn build_configured<N: ProbabilityOperations>(
             // is settled by the caller before this build reads a product,
             // so only the instances of a non-empty claim are read here.
             system
-                .claim_bindings(over.1)
+                .claim_bindings(over.1, item.bounds(), item.storage())
                 .map_err(ProductRefusal::NotSimulated)?
                 .into_instances()
                 .into_iter()
                 .map(|instance| {
                     let reference = system
-                        .written_reference(object.clone(), &instance)
+                        .written_reference(
+                            object.clone(),
+                            &instance,
+                            item.bounds(),
+                            item.storage(),
+                        )
+                        .map_err(|stop| kernel_stop_refusal(item, stop))?
                         .map_err(ProductRefusal::Internal)?;
                     Ok((Some(instance), Some(reference)))
                 })
@@ -139,12 +147,11 @@ pub(super) fn build_configured<N: ProbabilityOperations>(
             } => Some(*horizon),
             _ => None,
         },
-        measure_meter: system.fresh_meter().with_cancel(cancel.clone()),
+        item,
         reads,
         bindings,
         max_states: limits.limits.max_states,
         max_transitions: limits.limits.max_transitions,
-        cancel,
         nodes: Product::default(),
         index: SourceMap::new(false),
         pending_keys: SourceSet::new(false),
@@ -168,6 +175,7 @@ pub(super) fn build_configured<N: ProbabilityOperations>(
         fairness: claim.fairness().to_vec(),
         partial: false,
         omitted: Vec::new(),
+        key_lease: std::cell::RefCell::new(None),
     };
     builder.run()
 }

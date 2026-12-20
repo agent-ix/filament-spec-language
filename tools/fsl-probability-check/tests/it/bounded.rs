@@ -185,54 +185,16 @@ pub(super) fn request_with(
     request_with_mode(source, snapshot, exact, domain, false)
 }
 
-pub(super) fn request_with_accounting(
+pub(super) fn request_with_mode(
     source: &str,
     snapshot: &[u8],
     exact: ExactProbLimits,
     domain: &[u8],
-    accounting: filament_exact::ScalarLimits,
     kernel: bool,
 ) -> (Option<Value>, AnalysisSettlement) {
-    let (mut requests, settlement) =
-        requests_with_accounting(source, snapshot, exact, domain, accounting, kernel);
+    let (mut requests, settlement) = requests_with_mode(source, snapshot, exact, domain, kernel);
     let first = (!requests.is_empty()).then(|| requests.remove(0));
     (first, settlement)
-}
-
-pub(super) fn requests_with_accounting(
-    source: &str,
-    snapshot: &[u8],
-    exact: ExactProbLimits,
-    domain: &[u8],
-    accounting: filament_exact::ScalarLimits,
-    kernel: bool,
-) -> (Vec<Value>, AnalysisSettlement) {
-    requests_for(
-        source,
-        snapshot,
-        exact,
-        domain,
-        kernel,
-        Offering::Certificates(None),
-        accounting,
-    )
-}
-
-fn request_with_mode(
-    source: &str,
-    snapshot: &[u8],
-    exact: ExactProbLimits,
-    domain: &[u8],
-    kernel: bool,
-) -> (Option<Value>, AnalysisSettlement) {
-    request_with_accounting(
-        source,
-        snapshot,
-        exact,
-        domain,
-        fsl_replay::AccountingLimits::default().0,
-        kernel,
-    )
 }
 
 /// One checker request for the settled record's certificate document and, for a
@@ -251,7 +213,6 @@ pub(super) fn requests_with_mode(
         domain,
         kernel,
         Offering::Certificates(None),
-        fsl_replay::AccountingLimits::default().0,
     )
 }
 
@@ -270,7 +231,6 @@ pub(super) fn refutation_request(
         domain,
         false,
         Offering::Counterexample(None),
-        fsl_replay::AccountingLimits::default().0,
     );
     (requests.pop(), settlement)
 }
@@ -297,7 +257,6 @@ pub(super) fn refutation_offering(
         domain,
         false,
         Offering::Counterexample(Some(offered)),
-        fsl_replay::AccountingLimits::default().0,
     )
 }
 
@@ -318,7 +277,6 @@ pub(super) fn requests_offering(
         domain,
         false,
         Offering::Certificates(Some(offered)),
-        fsl_replay::AccountingLimits::default().0,
     )
 }
 
@@ -329,7 +287,6 @@ fn requests_for(
     domain: &[u8],
     kernel: bool,
     offering: Offering<'_>,
-    accounting: filament_exact::ScalarLimits,
 ) -> (Vec<Value>, AnalysisSettlement) {
     let identity = SourceIdentity::new("test", "bounded-certificate-source");
     let limits = SpineLimits::default();
@@ -387,11 +344,13 @@ fn requests_for(
             expansion: ExpansionLimits {
                 max_candidates: 100_000,
             },
-            meter: accounting,
             emit: limits.package.emit(),
         },
     };
-    let system = fsl_eval::simulation::model::ModelSystem::new(simulation.clone()).unwrap();
+    let system = with_route(&cancel, |ctx| {
+        fsl_eval::simulation::model::ModelSystem::new(simulation.clone(), ctx)
+    })
+    .unwrap();
     let subject = checker(package, &simulation);
     let binding = claim_binding(&system, claim).unwrap();
     if let Some(over) = claim.over() {
@@ -420,8 +379,8 @@ fn requests_for(
     };
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: request.subject.simulation.limits.meter.work_units,
-            output_bytes: request.subject.simulation.limits.meter.projection_bytes,
+            work_units: u64::MAX,
+            output_bytes: request.subject.simulation.limits.emit.output_bytes,
         },
     );
     let counterexample = matches!(offering, Offering::Counterexample(_));
@@ -511,8 +470,15 @@ fn requests_for(
                     probe.has_reached(phase),
                     "the clock witness reaches the final replay poll"
                 );
+                let stop_cause = match cause {
+                    filament_exact::CancelCause::Requested => {
+                        fsl_foundation::stop_record::StopCause::Cancelled
+                    }
+                    _ => fsl_foundation::stop_record::StopCause::Deadline,
+                };
                 assert!(
-                    matches!(stopped, Err(fsl_replay::ProbabilityWitnessError::Graph(fsl_replay::ExactProbabilityGraphError::Cancelled(found))) if found == cause),
+                    matches!(&stopped, Err(fsl_replay::ProbabilityWitnessError::Stopped(record)) if record.cause == stop_cause)
+                        || matches!(&stopped, Err(fsl_replay::ProbabilityWitnessError::Graph(fsl_replay::ExactProbabilityGraphError::Cancelled(found))) if *found == cause),
                     "cancellation at the final replay poll yields no token: {stopped:?}"
                 );
             }
@@ -763,8 +729,46 @@ pub(super) fn document_limits(request: &Value) -> fsl_replay::ProbabilityDocumen
         states: usize::try_from(request["limits"]["states"].as_u64().unwrap()).unwrap(),
         edges: usize::try_from(request["limits"]["edges"].as_u64().unwrap()).unwrap(),
         scalar_bits: request["limits"]["scalar_bits"].as_u64().unwrap(),
-        accounting: fsl_replay::AccountingLimits::default().0,
+        state_edge_visits: fsl_replay::ExactProbLimits::default().max_state_edge_visits,
     }
+}
+
+/// The cancellation cause a checker refusal carries: the retained cause, or
+/// the `cancelled` or `deadline` stop record the kernel route reports.
+pub(super) fn cancel_cause_of(
+    error: &fsl_replay::ProbabilityDocumentError,
+) -> Option<filament_exact::CancelCause> {
+    use filament_exact::CancelCause;
+    use fsl_foundation::stop_record::StopCause;
+    match error {
+        fsl_replay::ProbabilityDocumentError::Cancelled(cause) => Some(*cause),
+        fsl_replay::ProbabilityDocumentError::Stopped(record) => match record.cause {
+            StopCause::Cancelled => Some(CancelCause::Requested),
+            StopCause::Deadline => Some(CancelCause::Deadline),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Run `body` over a route context under the default value limits and
+/// `cancel`, the context a checker subject or model system is admitted in.
+pub(super) fn with_route<R>(
+    cancel: &Cancel,
+    body: impl FnOnce(&mut fsl_eval::context::EvalContext<'_>) -> R,
+) -> R {
+    let bounds = filament_exact::Bounds::new(
+        fsl_replay::CallerLimits::default().value,
+        cancel.clone(),
+    );
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits {
+            pending_bytes: 1 << 28,
+            builder_bytes: 1 << 28,
+        },
+    );
+    body(&mut ctx)
 }
 
 pub(super) fn check_kernel_document(
@@ -783,22 +787,6 @@ pub(super) fn check_kernel_document(
 pub(super) fn check_request_document(
     request: &Value,
     mode: Option<filament_semantic_value::checking::CheckMode>,
-    cancel: &Cancel,
-) -> Result<fsl_replay::ExactProbabilityCertificateCheck, fsl_replay::ProbabilityDocumentError> {
-    check_request_document_with_accounting(
-        request,
-        mode,
-        fsl_replay::AccountingLimits::default().0,
-        cancel,
-    )
-}
-
-/// Check a document with the same explicit scalar limits on its original
-/// simulation and independent document reconstruction.
-pub(super) fn check_request_document_with_accounting(
-    request: &Value,
-    mode: Option<filament_semantic_value::checking::CheckMode>,
-    accounting: filament_exact::ScalarLimits,
     cancel: &Cancel,
 ) -> Result<fsl_replay::ExactProbabilityCertificateCheck, fsl_replay::ProbabilityDocumentError> {
     let domain: Vec<u8> = serde_json::from_value(request["documents"][0].clone()).unwrap();
@@ -855,7 +843,6 @@ pub(super) fn check_request_document_with_accounting(
             expansion: ExpansionLimits {
                 max_candidates: request["limits"]["expansion"].as_u64().unwrap(),
             },
-            meter: accounting,
             emit: stages.package.emit(),
         },
     };
@@ -866,10 +853,7 @@ pub(super) fn check_request_document_with_accounting(
         claims,
         &item,
         request["certificate"].as_str().unwrap().as_bytes(),
-        fsl_replay::ProbabilityDocumentLimits {
-            accounting,
-            ..document_limits(request)
-        },
+        document_limits(request),
         cancel,
     )
 }
@@ -879,17 +863,19 @@ pub(super) fn checker<'p>(
     package: &'p fsl_package::CheckedPackage,
     simulation: &ModelSimulationRequest<'p>,
 ) -> fsl_replay::ProbabilityCheckSubject<'p> {
-    fsl_replay::ProbabilityCheckSubject::from_checked(
-        package,
-        fsl_replay::ProbabilitySubjectInput {
-            packages: simulation.packages,
-            snapshots: simulation.snapshots,
-            initial: simulation.initial.clone(),
-            universes: simulation.universes.clone(),
-            limits: simulation.limits,
-        },
-        &Cancel::new(),
-    )
+    with_route(&Cancel::new(), |ctx| {
+        fsl_replay::ProbabilityCheckSubject::from_checked(
+            package,
+            fsl_replay::ProbabilitySubjectInput {
+                packages: simulation.packages,
+                snapshots: simulation.snapshots,
+                initial: simulation.initial.clone(),
+                universes: simulation.universes.clone(),
+                limits: simulation.limits,
+            },
+            ctx,
+        )
+    })
     .expect("the checker subject admits")
 }
 
@@ -1101,7 +1087,7 @@ fn bounded_deliver_exact_minimum_maximum_and_workload_cross_the_process_boundary
             states: usize::try_from(stronger["limits"]["states"].as_u64().unwrap()).unwrap(),
             edges: usize::try_from(stronger["limits"]["edges"].as_u64().unwrap()).unwrap(),
             scalar_bits: stronger["limits"]["scalar_bits"].as_u64().unwrap(),
-            accounting: fsl_replay::AccountingLimits::default().0,
+            state_edge_visits: fsl_replay::ExactProbLimits::default().max_state_edge_visits,
         };
         let cancel = Cancel::new();
         let mut doc = fsl_replay::read_probability_certificate(
@@ -1733,7 +1719,7 @@ fn replace_source_and_rebind_with_mode(
         states: usize::try_from(request["limits"]["states"].as_u64().unwrap()).unwrap(),
         edges: usize::try_from(request["limits"]["edges"].as_u64().unwrap()).unwrap(),
         scalar_bits: request["limits"]["scalar_bits"].as_u64().unwrap(),
-        accounting: fsl_replay::AccountingLimits::default().0,
+        state_edge_visits: fsl_replay::ExactProbLimits::default().max_state_edge_visits,
     };
     let cancel = Cancel::new();
     let mut proof = fsl_replay::read_probability_proof_document(
@@ -1801,11 +1787,13 @@ fn replace_source_and_rebind_with_mode(
                 expansion: ExpansionLimits {
                     max_candidates: request["limits"]["expansion"].as_u64().unwrap(),
                 },
-                meter: limits.accounting,
                 emit: SpineLimits::default().package.emit(),
             },
         };
-        let system = fsl_eval::simulation::model::ModelSystem::new(simulation).unwrap();
+        let system = with_route(&cancel, |ctx| {
+            fsl_eval::simulation::model::ModelSystem::new(simulation, ctx)
+        })
+        .unwrap();
         let binding = claim_binding(&system, claim).unwrap().unwrap();
         let previous_context = monitor_context(previous_claim, Some(&binding.reference)).unwrap();
         let context = monitor_context(claim, Some(&binding.reference)).unwrap();
@@ -1972,11 +1960,7 @@ fn value_bounds_documents_are_accepted_by_the_separate_checker_under_the_request
         max_rational_bits: 4,
         ..ExactProbLimits::default()
     };
-    let scalar_bits = fsl_replay::ProbabilityDocumentLimits::for_interval(
-        &exact,
-        fsl_replay::AccountingLimits::default().0,
-    )
-    .scalar_bits;
+    let scalar_bits = fsl_replay::ProbabilityDocumentLimits::for_interval(&exact).scalar_bits;
     let (mut requests, settlement) = requests_with_mode(
         &always_source("Even", ">=", "0.75", 2),
         SNAPSHOT,

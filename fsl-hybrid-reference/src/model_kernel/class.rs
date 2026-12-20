@@ -136,7 +136,6 @@ impl<'g> Classifier<'g> {
             resources.poll()?;
             match task {
                 Task::Term(term, locus) => {
-                    resources.unit()?;
                     let mut children: Vec<&HybridTerm> = Vec::new();
                     match term {
                         HybridTerm::Constant(_)
@@ -191,7 +190,6 @@ impl<'g> Classifier<'g> {
                     frame,
                     mut locus,
                 } => {
-                    resources.unit()?;
                     if let Some(last) = locus.body.last_mut() {
                         last.1 = node.id().index();
                     }

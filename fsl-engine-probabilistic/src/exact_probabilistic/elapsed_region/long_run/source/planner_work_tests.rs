@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::super::*;
 use super::*;
+use crate::exact_probabilistic::elapsed_region::scenario_support::stop_cause;
+use crate::exact_probabilistic::item::fixture;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
-use filament_exact::{LimitKind, WorkScope};
+use filament_exact::Cancel;
+use fsl_foundation::stop_record::StopCause;
 use fsl_replay_base::probability_certificate::region_key::types::ClockPlace;
 use ix_trace_rs::trace;
 
@@ -30,30 +33,24 @@ fn native_infeasible_plan_uses_borrowed_inputs_and_keeps_real_copy_work_stops<
 ) {
     let (request, claim, reference) = scenario.fixture(0);
     let reference = reference.expect("the original native fixture reference");
-    let cancel = Cancel::new();
-    let work = WorkScope::new(scenario.scalar_limits());
-    let system = ModelSystem::new_probability_worker(request, work.clone(), &cancel).unwrap();
+    let item = fixture::shared(Cancel::new());
+    let cancel = item.cancel();
+    let system = crate::exact_probabilistic::admit_in_scope(request, item, cancel).unwrap();
     let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
         panic!("native delay fraction")
     };
-    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
     let instance = system
-        .claim_bindings(claim.over().unwrap().1)
+        .claim_bindings(claim.over().unwrap().1, item.bounds(), item.storage())
         .unwrap()
         .into_instances()
         .pop()
         .unwrap();
     let exact_limits = scenario.exact_limits();
-    let limits = ProbabilityDocumentLimits::for_exact(&exact_limits, system.meter_limits());
-    let mut meter = work.meter();
-    let mut storage = 23;
-    let mut admission =
-        scenario
-            .operations()
-            .admission(&mut meter, &mut storage, limits.storage_bytes, &cancel);
+    let limits = ProbabilityDocumentLimits::for_exact(&exact_limits);
+    let mut admission = scenario.operations().admission(item);
     let grid =
-        super::super::super::grid::derive(&timed, claim, &exact_limits, &cancel, &mut admission)
-            .unwrap();
+        super::super::super::grid::derive(&timed, claim, &exact_limits, &mut admission).unwrap();
     let keys = key::NativeKeys::new(
         &timed,
         (&grid.caps, grid.scale),
@@ -61,11 +58,10 @@ fn native_infeasible_plan_uses_borrowed_inputs_and_keeps_real_copy_work_stops<
         None,
         IdentityLimits::default(),
         &mut admission,
-        &cancel,
     )
     .unwrap();
     let initial = timed
-        .initial_with_budget(IdentityLimits::default(), &mut admission, &cancel)
+        .initial_with_budget(IdentityLimits::default(), &item.ctx())
         .unwrap()
         .remove(0);
     let mut live = Vec::new();
@@ -106,11 +102,14 @@ fn native_infeasible_plan_uses_borrowed_inputs_and_keeps_real_copy_work_stops<
         caps: &grid.caps,
         scale: grid.scale,
         limits,
-        cancel: &cancel,
+        cancel,
         admission,
         key: |position: &Position, budget: &mut Admission<'_, S::Operations>| {
-            keys.key(&timed, position, budget, &cancel)
+            keys.key(&timed, position, budget, cancel)
         },
+        one: item.one().unwrap(),
+        zero: item.zero().unwrap(),
+        no_rewards: item.boxed(Vec::new()).unwrap(),
         source,
         known: SourceMap::new(true),
         pending: VecDeque::new(),
@@ -186,41 +185,36 @@ fn native_infeasible_plan_uses_borrowed_inputs_and_keeps_real_copy_work_stops<
         .collect::<Vec<_>>();
     assert_eq!(tied.iter().filter(|due| **due).count(), 1);
     let early_tied = tied.iter().map(|due| !due).collect::<Vec<_>>();
-    let before_copy = work.consumed_work();
     let copied = Builder::<Admission<'_, S::Operations>, NativeKey<S::Operations>>::copy_schedule(
         &windows[0].schedule,
         &mut builder.admission,
-        &cancel,
     )
     .unwrap();
     drop(copied);
-    let copy_work = work.consumed_work() - before_copy;
-    assert!(copy_work > 1);
-    let available = scenario.scalar_limits().work_units - work.consumed_work();
-    assert!(available > copy_work);
-    builder.work(available - (copy_work - 1)).unwrap();
     let original_positions = builder.source.positions.len();
     assert!(builder
         .complete_assignment(root, &geometry, &views, &tied, &[])
         .expect("a semantic impossible plan does not copy discarded control payloads")
         .is_none());
     assert_eq!(builder.source.positions.len(), original_positions);
+    item.cancel().cancel(filament_exact::CancelCause::Requested);
     assert!(
         matches!(
             builder.complete_assignment(root, &early_geometry, &views, &early_tied, &[]),
-            Err(Error::Document(ProbabilityDocumentError::Accounting(error)))
-                if error.limit_kind == LimitKind::WorkUnits
+            Err(Error::Document(ref error))
+                if matches!(stop_cause(error), Some(StopCause::Cancelled | StopCause::Deadline))
         ),
         "a feasible original plan's remaining resource stop is an error, never an empty candidate"
     );
     assert!(
         matches!(
             Builder::<Admission<'_, S::Operations>, NativeKey<S::Operations>>::copy_schedule(
-                &windows[0].schedule, &mut builder.admission, &cancel,
+                &windows[0].schedule,
+                &mut builder.admission,
             ),
-            Err(Error::Document(ProbabilityDocumentError::Accounting(error)))
-                if error.limit_kind == LimitKind::WorkUnits
+            Err(Error::Document(ref error))
+                if matches!(stop_cause(error), Some(StopCause::Cancelled | StopCause::Deadline))
         ),
-        "a remaining real native copy still propagates its actual work stop"
+        "a remaining real native copy still propagates the actual cancellation"
     );
 }

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The producer's three-stage causal expansion of actual reset positions.
 
+use crate::exact_probabilistic::{Q, Rewards, Sid, Values};
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
-use filament_exact::{Cancel, Integer, Meter, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
@@ -44,7 +44,7 @@ pub enum Stage<'a> {
     Lock {
         held: bool,
         source: &'a ProbabilityProductKey,
-        delay: &'a Rational,
+        delay: &'a Q,
     },
 }
 
@@ -103,14 +103,13 @@ pub fn expanded_shape(source: &Source) -> Option<(usize, usize)> {
 /// independently derived places/control; it never reconstructs the graph.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-196-AC-25", "FR-204-AC-41", "FR-204-AC-44")]
-pub fn expand(
+pub fn expand<'i>(
     source: &Source,
     held: &[bool],
     binding: Option<ModelInstance>,
     make_key: &mut dyn FnMut(usize, Stage<'_>) -> BuildResult<ProbabilityProductKey>,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
-    meter: &mut Meter,
+    item: &'i crate::exact_probabilistic::item::ItemExec<'i>,
 ) -> BuildResult<Expanded> {
     if held.len() != source.states.len() {
         // every actual position needs one held truth.
@@ -118,10 +117,12 @@ pub fn expand(
     }
     let mut budget = Admission {
         limits,
-        cancel,
-        meter,
+        item,
         retained: 0,
     };
+    let zero = item.zero()?;
+    let one = item.one()?;
+    let no_rewards = item.boxed(Vec::new())?;
     let mut product = ProbProduct {
         states: Vec::new(),
         kind: ProductKind::Mdp,
@@ -217,13 +218,15 @@ pub fn expand(
                     ProductAction::PostState(Box::new(product.states[boundary.index()].clone()));
                 edge(
                     &mut product,
-                    root,
-                    boundary,
+                    EdgeEnds { from: root, to: boundary },
                     select,
-                    one(),
-                    elapsed,
-                    None,
-                    None,
+                    EdgeLabel {
+                        probability: one.clone(),
+                        elapsed,
+                        action: None,
+                        draw: None,
+                        rewards: no_rewards.clone(),
+                    },
                     &mut budget,
                 )?;
                 for draw in &choice.draws {
@@ -246,13 +249,15 @@ pub fn expand(
                     )?;
                     edge(
                         &mut product,
-                        boundary,
-                        pending,
+                        EdgeEnds { from: boundary, to: pending },
                         ProductAction::Identity(choice.identity.clone()),
-                        draw.probability.clone(),
-                        zero(),
-                        Some(choice.identity.clone()),
-                        Some(draw.random.clone()),
+                        EdgeLabel {
+                            probability: draw.probability.clone(),
+                            elapsed: zero.clone(),
+                            action: Some(choice.identity.clone()),
+                            draw: Some(draw.random.clone()),
+                            rewards: no_rewards.clone(),
+                        },
                         &mut budget,
                     )?;
                     for target in &draw.posts {
@@ -262,13 +267,15 @@ pub fn expand(
                         ));
                         edge(
                             &mut product,
-                            pending,
-                            post,
+                            EdgeEnds { from: pending, to: post },
                             select,
-                            one(),
-                            zero(),
-                            None,
-                            None,
+                            EdgeLabel {
+                                probability: one.clone(),
+                                elapsed: zero.clone(),
+                                action: None,
+                                draw: None,
+                                rewards: no_rewards.clone(),
+                            },
                             &mut budget,
                         )?;
                     }
@@ -295,13 +302,15 @@ pub fn expand(
             let select = ProductAction::PostState(Box::new(product.states[lock.index()].clone()));
             edge(
                 &mut product,
-                root,
-                lock,
+                EdgeEnds { from: root, to: lock },
                 select,
-                one(),
-                delay.clone(),
-                None,
-                None,
+                EdgeLabel {
+                    probability: one.clone(),
+                    elapsed: delay.clone(),
+                    action: None,
+                    draw: None,
+                    rewards: no_rewards.clone(),
+                },
                 &mut budget,
             )?;
         }
@@ -328,7 +337,7 @@ fn admit(
     key: ProbabilityProductKey,
     binding: Option<ModelInstance>,
     held: bool,
-    budget: &mut Admission<'_>,
+    budget: &mut Admission<'_, '_>,
 ) -> BuildResult<ProbStateId> {
     let count = u64::try_from(product.states.len())
         .unwrap_or(u64::MAX)
@@ -356,19 +365,37 @@ fn admit(
     Ok(id)
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The two product states an edge joins.
+struct EdgeEnds {
+    from: ProbStateId,
+    to: ProbStateId,
+}
+
+/// What a product edge carries besides its endpoints and choice.
+struct EdgeLabel {
+    probability: Q,
+    elapsed: Q,
+    action: Option<Sid>,
+    draw: Option<Values>,
+    rewards: Rewards,
+}
+
 #[implements("FR-204-AC-45")]
 fn edge(
     product: &mut ProbProduct,
-    from: ProbStateId,
-    to: ProbStateId,
+    ends: EdgeEnds,
     choice: ProductAction,
-    probability: Rational,
-    elapsed: Rational,
-    action: Option<fsl_eval::simulation::model::ScheduledIdentity>,
-    draw: Option<Vec<filament_exact::Value>>,
-    budget: &mut Admission<'_>,
+    label: EdgeLabel,
+    budget: &mut Admission<'_, '_>,
 ) -> BuildResult<()> {
+    let EdgeEnds { from, to } = ends;
+    let EdgeLabel {
+        probability,
+        elapsed,
+        action,
+        draw,
+        rewards,
+    } = label;
     let count = u64::try_from(product.edges.len())
         .unwrap_or(u64::MAX)
         .saturating_add(1);
@@ -389,14 +416,7 @@ fn edge(
         to,
         probability,
         elapsed,
-        rewards: Vec::new(),
+        rewards,
     });
     Ok(())
-}
-
-fn zero() -> Rational {
-    Rational::from_integer(Integer::zero())
-}
-fn one() -> Rational {
-    Rational::from_integer(Integer::one())
 }

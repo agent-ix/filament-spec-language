@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Private producer assertions supplied with genuine upper-owned native operations.
 
+use super::super::tests::{fraction, one, zero};
 use super::*;
+use crate::exact_probabilistic::item::fixture;
+use crate::exact_probabilistic::Q;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
 use ix_trace_rs::trace;
@@ -13,8 +16,7 @@ fn native_workload_ties_keep_original_ready_shares_and_one_automatic_row<
 >(
     scenario: &mut S,
 ) {
-    let sixth = Rational::new(1_u64.into(), 6_u64.into()).unwrap();
-    check_original_shares(scenario, 0, false, true, [sixth.clone(), sixth]);
+    check_original_shares(scenario, 0, false, true, [fraction(1, 6), fraction(1, 6)]);
 }
 
 #[trace("FR-921-AC-33", "FSpec-FR-725-AC-13")]
@@ -24,8 +26,7 @@ fn native_workload_point_proposals_and_open_free_choices_have_distinct_objective
 >(
     scenario: &mut S,
 ) {
-    let half = Rational::new(1_u64.into(), 2_u64.into()).unwrap();
-    check_original_shares(scenario, 0, false, false, [half.clone(), half]);
+    check_original_shares(scenario, 0, false, false, [fraction(1, 2), fraction(1, 2)]);
     check_original_shares(scenario, 1, true, false, [zero(), one()]);
 }
 
@@ -38,26 +39,19 @@ fn native_source_result<'model, S: Scenario<'model>>(
     index: usize,
 ) -> Result<Source, Error> {
     let (request, claim, reference) = scenario.fixture(index);
-    let original = ModelSystem::new(request).expect("the system admits");
-    let cancel = Cancel::new();
-    let work = filament_exact::WorkScope::new(original.meter_limits());
-    let system = original
-        .scoped_probability_worker(work.clone(), &cancel)
-        .unwrap();
-    let timed = TimedSystem::new(&system, "M").unwrap();
+    let item = fixture::shared(Cancel::new());
+    let cancel = item.cancel();
+    let original = ModelSystem::new(request, &mut item.ctx_mut()).expect("the system admits");
+    let system = original.probability_worker(&mut item.ctx_mut()).unwrap();
+    let timed = TimedSystem::new(&system, "M", &item.ctx()).unwrap();
     let limits = scenario.exact_limits();
-    let document = ProbabilityDocumentLimits::for_exact(&limits, system.meter_limits());
-    let mut meter = work.meter();
-    let mut storage = 0;
-    let mut admission =
-        scenario
-            .operations()
-            .admission(&mut meter, &mut storage, document.storage_bytes, &cancel);
+    let document = ProbabilityDocumentLimits::for_exact(&limits);
+    let mut admission = scenario.operations().admission(item);
     let grid =
-        super::super::super::grid::derive(&timed, claim, &limits, &cancel, &mut admission).unwrap();
+        super::super::super::grid::derive(&timed, claim, &limits, &mut admission).unwrap();
     let instance = claim.over().map(|over| {
         system
-            .claim_bindings(over.1)
+            .claim_bindings(over.1, item.bounds(), item.storage())
             .unwrap()
             .into_instances()
             .pop()
@@ -76,13 +70,9 @@ fn native_source_result<'model, S: Scenario<'model>>(
             grid: &grid,
         },
         document,
-        &cancel,
+        cancel,
         admission,
     )
-}
-
-fn fraction(numerator: u64, denominator: u64) -> Rational {
-    Rational::new(numerator.into(), denominator.into()).unwrap()
 }
 
 #[trace("FR-204-AC-20", "FR-204-AC-21", "FSpec-FR-725-AC-20")]
@@ -174,6 +164,7 @@ fn native_zero_pm2_keeps_ready_counts_unit_parity_and_b_last_one_sixth<
             );
             let mut first_a = 0;
             let mut first_b = 0;
+            let arithmetic = fixture::shared(Cancel::new());
             let mut b_last = zero();
             let mut first_probabilities = Vec::new();
             for edge in source.product.outgoing(ProbStateId(fire)) {
@@ -215,7 +206,10 @@ fn native_zero_pm2_keeps_ready_counts_unit_parity_and_b_last_one_sixth<
                             .operation()
                             .contains("Call/b"));
                         assert_eq!(final_edges[0].probability, one());
-                        b_last = b_last.add(&edge.probability.mul(&next.probability));
+                        let share = arithmetic
+                            .mul(&edge.probability, &next.probability)
+                            .unwrap();
+                        b_last = arithmetic.add(&b_last, &share).unwrap();
                     } else {
                         second_b += 1;
                         assert!(selected.operation().contains("Call/b"));
@@ -226,7 +220,16 @@ fn native_zero_pm2_keeps_ready_counts_unit_parity_and_b_last_one_sixth<
             }
             assert_eq!((first_a, first_b), (2, 1));
             assert_eq!(b_last, fraction(1, 6));
-            first_probabilities.sort();
+            // PORT-JUDGEMENT: the kernel rational has no total order, so the
+            // pairs sort by the discriminant and then by numerator and
+            // denominator. The order only has to be the same on both sources;
+            // the two lists are compared for equality afterwards.
+            first_probabilities.sort_by(|(left_a, left), (right_a, right)| {
+                left_a
+                    .cmp(right_a)
+                    .then_with(|| left.numerator().cmp(right.numerator()))
+                    .then_with(|| left.denominator().cmp(right.denominator()))
+            });
             distributions.push(first_probabilities);
         }
         assert_eq!(
@@ -318,33 +321,26 @@ fn check_original_shares<'model, S: Scenario<'model>>(
     index: usize,
     residual: bool,
     original_shares: bool,
-    values: [Rational; 2],
+    values: [Q; 2],
 ) {
     let (request, claim, reference) = scenario.fixture(index);
     let reference = reference.expect("the original source binding is supplied");
-    let original = ModelSystem::new(request).expect("the system admits");
-    let cancel = Cancel::new();
-    let work = filament_exact::WorkScope::new(original.meter_limits());
-    let system = original
-        .scoped_probability_worker(work.clone(), &cancel)
-        .unwrap();
-    let timed = TimedSystem::new(&system, "M").unwrap();
+    let item = fixture::shared(Cancel::new());
+    let cancel = item.cancel();
+    let original = ModelSystem::new(request, &mut item.ctx_mut()).expect("the system admits");
+    let system = original.probability_worker(&mut item.ctx_mut()).unwrap();
+    let timed = TimedSystem::new(&system, "M", &item.ctx()).unwrap();
     let instance = system
-        .claim_bindings(claim.over().unwrap().1)
+        .claim_bindings(claim.over().unwrap().1, item.bounds(), item.storage())
         .unwrap()
         .into_instances()
         .pop()
         .unwrap();
     let limits = scenario.exact_limits();
-    let document = ProbabilityDocumentLimits::for_exact(&limits, system.meter_limits());
-    let mut meter = work.meter();
-    let mut storage = 0;
-    let mut admission =
-        scenario
-            .operations()
-            .admission(&mut meter, &mut storage, document.storage_bytes, &cancel);
+    let document = ProbabilityDocumentLimits::for_exact(&limits);
+    let mut admission = scenario.operations().admission(item);
     let grid =
-        super::super::super::grid::derive(&timed, claim, &limits, &cancel, &mut admission).unwrap();
+        super::super::super::grid::derive(&timed, claim, &limits, &mut admission).unwrap();
     let source = every_free_native(
         Subject {
             timed: &timed,
@@ -355,7 +351,7 @@ fn check_original_shares<'model, S: Scenario<'model>>(
             grid: &grid,
         },
         document,
-        &cancel,
+        cancel,
         admission,
     )
     .unwrap();
@@ -367,8 +363,8 @@ fn check_original_shares<'model, S: Scenario<'model>>(
         source.dead.is_empty(),
         "every original source position has its continuation"
     );
-    let graph = crate::exact_probabilistic::Graph::new(&source.product).unwrap();
-    let third = Rational::new(1_u64.into(), 3_u64.into()).unwrap();
+    let graph = crate::exact_probabilistic::Graph::new(&source.product, item).unwrap();
+    let third = fraction(1, 3);
     let mut observed_second_a = false;
     for (at, position) in source.positions.iter().enumerate() {
         if !matches!(
@@ -402,7 +398,7 @@ fn check_original_shares<'model, S: Scenario<'model>>(
     if original_shares {
         assert!(observed_second_a, "the real second A dispatch was checked");
     }
-    let accepting = source.accepting_components(&mut meter, &cancel).unwrap();
+    let accepting = source.accepting_components(item).unwrap();
     let predicate = source
         .product
         .labels
@@ -422,8 +418,7 @@ fn check_original_shares<'model, S: Scenario<'model>>(
             &accepting,
             objective,
             &limits,
-            &cancel,
-            &mut meter,
+            item,
         )
         .unwrap();
         assert_eq!(

@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Private producer assertions supplied with genuine upper-owned native operations.
 
+use super::super::tests::{funded, interrupted, storage_stop, storage_stop_at};
 use super::*;
+use crate::exact_probabilistic::item::{fixture, ItemExec};
 use crate::exact_probabilistic::private_scenarios::Scenario;
+use fsl_foundation::stop_record::StopCause;
 use ix_trace_rs::trace;
 
 #[allow(
@@ -17,38 +20,30 @@ fn with_source<'model, S: Scenario<'model>>(
         fsl_semantics::source::ClaimRef<'_>,
         &super::super::super::Grid,
         &mut Source,
-        &WorkScope,
-        &Cancel,
+        &'static ItemExec<'static>,
         &crate::exact_probabilistic::ExactProbLimits,
-        &mut u64,
         S::Operations,
     ),
 ) {
     let (request, claim, reference) = scenario.fixture(index);
     let reference = reference.expect("the original source binding is supplied");
     let operations = scenario.operations();
-    let original = ModelSystem::new(request).expect("the system admits");
-    let work = WorkScope::new(original.meter_limits());
-    let cancel = Cancel::new();
-    let system = original
-        .scoped_probability_worker(work.clone(), &cancel)
-        .unwrap();
-    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+    let item = fixture::shared(Cancel::new());
+    let cancel = item.cancel();
+    let original = ModelSystem::new(request, &mut item.ctx_mut()).expect("the system admits");
+    let system = original.probability_worker(&mut item.ctx_mut()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
     let mut limits = scenario.exact_limits();
     limits.document.storage_bytes = 1 << 28;
-    let document = ProbabilityDocumentLimits::for_exact(&limits, system.meter_limits());
+    let document = ProbabilityDocumentLimits::for_exact(&limits);
     let instance = system
-        .claim_bindings(claim.over().unwrap().1)
+        .claim_bindings(claim.over().unwrap().1, item.bounds(), item.storage())
         .unwrap()
         .into_instances()
         .pop()
         .unwrap();
-    let mut meter = work.meter();
-    let mut storage = 0;
-    let mut admission =
-        operations.admission(&mut meter, &mut storage, document.storage_bytes, &cancel);
-    let grid =
-        super::super::super::grid::derive(&timed, claim, &limits, &cancel, &mut admission).unwrap();
+    let mut admission = operations.admission(item);
+    let grid = super::super::super::grid::derive(&timed, claim, &limits, &mut admission).unwrap();
     let mut source = super::super::every_free_native(
         super::super::Subject {
             timed: &timed,
@@ -59,7 +54,7 @@ fn with_source<'model, S: Scenario<'model>>(
             grid: &grid,
         },
         document,
-        &cancel,
+        cancel,
         admission,
     )
     .unwrap();
@@ -68,10 +63,8 @@ fn with_source<'model, S: Scenario<'model>>(
         claim,
         &grid,
         &mut source,
-        &work,
-        &cancel,
+        item,
         &limits,
-        &mut storage,
         operations,
     );
 }
@@ -86,7 +79,7 @@ fn general_actual_ready_bounded_positive_zeno_source_gets_only_original_ready_lo
     with_source(
         scenario,
         0,
-        |timed, claim, grid, source, work, cancel, limits, storage, operations| {
+        |timed, claim, grid, source, item, limits, operations| {
             let root = source.product.initial[0].2;
             let old = source
                 .product
@@ -112,10 +105,7 @@ fn general_actual_ready_bounded_positive_zeno_source_gets_only_original_ready_lo
                     grid,
                     &needed,
                     limits,
-                    work,
-                    storage,
-                    limits.document.storage_bytes,
-                    cancel,
+                    item,
                     operations
                 )
                 .unwrap());
@@ -154,15 +144,9 @@ fn a_persistent_lock_needs_its_tightest_bound_attained<'model, S: Scenario<'mode
         with_source(
             scenario,
             index,
-            |timed, _claim, _grid, source, work, cancel, limits, storage, operations| {
+            |timed, _claim, _grid, source, item, _limits, operations| {
                 let root = source.product.initial[0].2;
-                let mut meter = work.meter();
-                let mut admission = operations.admission(
-                    &mut meter,
-                    storage,
-                    limits.document.storage_bytes,
-                    cancel,
-                );
+                let mut admission = operations.admission(item);
                 source
                     .mark_ready_persistent_locks(timed, &mut admission)
                     .unwrap();
@@ -191,15 +175,9 @@ fn a_persistent_lock_needs_every_clocks_tightest_bound_attained<'model, S: Scena
         with_source(
             scenario,
             index,
-            |timed, _claim, _grid, source, work, cancel, limits, storage, operations| {
+            |timed, _claim, _grid, source, item, _limits, operations| {
                 let root = source.product.initial[0].2;
-                let mut meter = work.meter();
-                let mut admission = operations.admission(
-                    &mut meter,
-                    storage,
-                    limits.document.storage_bytes,
-                    cancel,
-                );
+                let mut admission = operations.admission(item);
                 source
                     .mark_ready_persistent_locks(timed, &mut admission)
                     .unwrap();
@@ -227,7 +205,7 @@ fn general_actual_ready_source_with_positive_reset_divergence_is_not_a_lock<
     with_source(
         scenario,
         0,
-        |timed, claim, grid, source, work, cancel, limits, storage, operations| {
+        |timed, claim, grid, source, item, limits, operations| {
             let root = source.product.initial[0].2;
             let needed = vec![true; source.product.states.len()];
             source
@@ -237,10 +215,7 @@ fn general_actual_ready_source_with_positive_reset_divergence_is_not_a_lock<
                     grid,
                     &needed,
                     limits,
-                    work,
-                    storage,
-                    limits.document.storage_bytes,
-                    cancel,
+                    item,
                     operations,
                 )
                 .unwrap();
@@ -266,7 +241,7 @@ fn general_ready_retry_keeps_its_probability_zero_divergent_continuation<
     with_source(
         scenario,
         0,
-        |timed, claim, grid, source, work, cancel, limits, storage, operations| {
+        |timed, claim, grid, source, item, limits, operations| {
             let root = source.product.initial[0].2;
             assert!(!source
                 .product
@@ -281,10 +256,7 @@ fn general_ready_retry_keeps_its_probability_zero_divergent_continuation<
                     grid,
                     &needed,
                     limits,
-                    work,
-                    storage,
-                    limits.document.storage_bytes,
-                    cancel,
+                    item,
                     operations,
                 )
                 .unwrap();
@@ -312,49 +284,52 @@ fn general_ready_source_qualification_keeps_original_spent_storage_and_late_canc
         with_source(
             scenario,
             index,
-            |timed, claim, grid, source, work, cancel, limits, storage, operations| {
-                let paid = *storage;
+            |timed, claim, grid, source, item, limits, operations| {
+                // PORT-JUDGEMENT: the old `paid` was the cumulative storage
+                // counter, which the allowance of the funded view was set to.
+                // It is the live bytes of the item now, and the storage-bound
+                // case runs over an item that holds `paid` and is bounded at
+                // it, so the first request the qualification makes is denied.
+                let paid = item.storage().live();
                 let decisions = source.product.decided.len();
                 let needed = vec![true; source.product.states.len()];
                 if cancelled {
-                    cancel.cancel(filament_exact::CancelCause::Deadline);
+                    item.cancel().cancel(filament_exact::CancelCause::Deadline);
                 }
-                if exhausted {
-                    let remaining = timed
-                        .system()
-                        .meter_limits()
-                        .work_units
-                        .checked_sub(work.consumed_work())
-                        .unwrap();
-                    work.meter()
-                        .charge(
-                            filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                                .work(filament_exact::Integer::from(remaining)),
-                        )
-                        .unwrap();
-                }
+                let tight = funded(limits, Cancel::new(), paid, paid);
+                let exhausted_item = fixture::shared_with(Cancel::new(), 0, 1 << 20);
+                let funded_item = if exhausted {
+                    exhausted_item
+                } else if cancelled {
+                    item
+                } else {
+                    tight.item
+                };
+                let before = funded_item.storage().live();
                 let result = source.mark_ready_source_locks(
-                    timed, claim, grid, &needed, limits, work, storage, paid, cancel, operations,
+                    timed,
+                    claim,
+                    grid,
+                    &needed,
+                    limits,
+                    funded_item,
+                    operations,
                 );
                 if cancelled {
                     assert!(matches!(
                         result,
-                        Err(Error::Document(ProbabilityDocumentError::Cancelled(
-                            filament_exact::CancelCause::Deadline
-                        )))
+                        Err(ref error) if interrupted(error, StopCause::Deadline)
                     ));
                 } else if exhausted {
-                    assert!(matches!(
-                        result,
-                        Err(Error::Document(ProbabilityDocumentError::Accounting(_)))
-                    ));
+                    assert!(matches!(result, Err(Error::Product(_))));
                 } else {
-                    assert!(matches!(result, Err(Error::Product(error)) if matches!(error.as_ref(), ProductRefusal::Stopped(
-                        crate::exact_probabilistic::ProductStop::Limit {
-                            limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::CertificateMaxWorkingBytes, value,
-                        }) if *value == paid)));
+                    assert!(
+                        matches!(result, Err(Error::Product(error)) if matches!(error.as_ref(), ProductRefusal::Stopped(
+                        crate::exact_probabilistic::ProductStop::Record(record)
+                        ) if record.cause == StopCause::StorageLimit && record.bound == Some(paid)))
+                    );
                 }
-                assert_eq!(*storage, paid);
+                assert_eq!(funded_item.storage().live(), before);
                 assert_eq!(source.product.decided.len(), decisions);
                 assert!(source.continuation.is_none());
             },
@@ -369,62 +344,48 @@ fn general_persistent_masks_keep_spent_storage_and_first_work_or_deadline<
 >(
     scenario: &mut S,
 ) {
-    use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind};
+    use filament_exact::CancelCause;
     for case in 0..3 {
         with_source(
             scenario,
             case,
-            |timed, _, _, source, work, cancel, _, storage, operations| {
-                let paid = *storage;
+            |timed, _, _, source, item, limits, operations| {
                 let states = source.positions.len();
                 assert!(states > 0);
                 let locks = source.physical_locks.len();
                 let decisions = source.product.decided.len();
                 if case == 1 {
-                    let remaining = timed
-                        .system()
-                        .meter_limits()
-                        .work_units
-                        .checked_sub(work.consumed_work())
-                        .unwrap();
-                    work.meter()
-                        .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(remaining)))
-                        .unwrap();
+                    item.cancel().cancel(CancelCause::Requested);
                 }
                 if case == 2 {
-                    cancel.cancel(CancelCause::Deadline);
+                    item.cancel().cancel(CancelCause::Deadline);
                 }
-                let bound = paid + u64::try_from(states).unwrap() - 1;
-                let mut meter = work.meter();
-                let mut admission = operations.admission(&mut meter, storage, bound, cancel);
+                // PORT-JUDGEMENT: the old allowance was `states - 1` bytes on
+                // top of the spent prefix. The case-0 view runs over a fresh
+                // item bounded at `states - 1`, which the first mask request of
+                // `states` bytes exceeds; its live bytes before and after the
+                // refusal are compared in place of the cumulative counter.
+                let bound = u64::try_from(states).unwrap() - 1;
+                let tight = funded(limits, Cancel::new(), bound, 0);
+                let view = if case == 0 { tight.item } else { item };
+                let paid = view.storage().live();
+                let mut admission = operations.admission(view);
                 let result = source.mark_ready_persistent_locks(timed, &mut admission);
                 match (case, result) {
-                    (
-                        0,
-                        Err(Error::Document(ProbabilityDocumentError::Limit {
-                            limit: ProbabilityDocumentLimit::StorageBytes,
-                            bound: actual_bound,
-                            actual,
-                        })),
-                    ) => {
-                        assert_eq!(actual_bound, bound);
-                        assert_eq!(actual, paid + u64::try_from(states).unwrap());
+                    (0, Err(error)) => {
+                        assert!(
+                            storage_stop(&error, bound, u64::try_from(states).unwrap()),
+                            "{error:?}"
+                        );
                     }
-                    (1, Err(Error::Document(ProbabilityDocumentError::Accounting(record)))) => {
-                        assert_eq!(record.limit_kind, LimitKind::WorkUnits);
-                    }
-                    (
-                        2,
-                        Err(Error::Document(ProbabilityDocumentError::Cancelled(
-                            CancelCause::Deadline,
-                        ))),
-                    ) => (),
+                    (1, Err(error)) => assert!(interrupted(&error, StopCause::Cancelled)),
+                    (2, Err(error)) => assert!(interrupted(&error, StopCause::Deadline)),
                     (_, result) => {
                         panic!("the native mask owner retains the first stop: {result:?}")
                     }
                 }
                 drop(admission);
-                assert_eq!(*storage, paid);
+                assert_eq!(view.storage().live(), paid);
                 assert_eq!(source.physical_locks.len(), locks);
                 assert_eq!(source.product.decided.len(), decisions);
             },
@@ -442,22 +403,23 @@ fn general_persistent_mask_exact_request_stays_spent_before_the_next_mask<
     with_source(
         scenario,
         0,
-        |timed, _, _, source, work, cancel, _, storage, operations| {
-            let paid = *storage;
+        |timed, _, _, source, item, limits, operations| {
             let states = u64::try_from(source.positions.len()).unwrap();
             assert!(states > 0);
             let locks = source.physical_locks.len();
             let decisions = source.product.decided.len();
-            let mut meter = work.meter();
-            let mut admission = operations.admission(&mut meter, storage, paid + states, cancel);
+            // PORT-JUDGEMENT: the view runs over a fresh item bounded at the
+            // old allowance (`states` bytes); the first mask's bytes stay
+            // leased while the view is open and are released when it drops.
+            let exact = funded(limits, Cancel::new(), states, 0);
+            let mut admission = operations.admission(exact.item);
             assert!(matches!(
                 source.mark_ready_persistent_locks(timed, &mut admission),
-                Err(Error::Document(ProbabilityDocumentError::Limit {
-                    limit: ProbabilityDocumentLimit::StorageBytes, bound, actual,
-                })) if bound == paid + states && actual == paid + 2 * states
+                Err(ref error) if storage_stop(error, states, 2 * states)
             ));
+            assert_eq!(exact.live(), states);
             drop(admission);
-            assert_eq!(*storage, paid + states);
+            assert_eq!(exact.live(), 0);
             assert_eq!(source.physical_locks.len(), locks);
             assert_eq!(source.product.decided.len(), decisions);
         },
@@ -474,13 +436,11 @@ fn general_persistent_result_retention_keeps_native_suffixes_without_duplicate_l
     with_source(
         scenario,
         0,
-        |timed, _, _, source, work, cancel, limits, storage, operations| {
+        |timed, _, _, source, item, _limits, operations| {
             let root = source.product.initial[0].2;
             let states = source.product.states.len();
             let edges = source.product.edges.len();
-            let mut meter = work.meter();
-            let mut admission =
-                operations.admission(&mut meter, storage, limits.document.storage_bytes, cancel);
+            let mut admission = operations.admission(item);
             assert!(source
                 .mark_ready_persistent_locks(timed, &mut admission)
                 .unwrap());
@@ -523,11 +483,9 @@ fn general_native_lock_result_capacity_fits_then_refuses_growth_before_mutation<
     with_source(
         scenario,
         0,
-        |timed, _, _, source, work, cancel, limits, storage, operations| {
+        |timed, _, _, source, item, limits, operations| {
             let root = source.product.initial[0].2;
-            let mut meter = work.meter();
-            let mut admission =
-                operations.admission(&mut meter, storage, limits.document.storage_bytes, cancel);
+            let mut admission = operations.admission(item);
             source
                 .mark_ready_persistent_locks(timed, &mut admission)
                 .unwrap();
@@ -538,20 +496,25 @@ fn general_native_lock_result_capacity_fits_then_refuses_growth_before_mutation<
             assert_eq!(locks, [root]);
             let old_capacity = locks.capacity();
             let old_pointer = locks.as_ptr();
-            let paid = *storage;
-            let mut admission = operations.admission(&mut meter, storage, paid, cancel);
+            // PORT-JUDGEMENT: the old view was bounded at what was already
+            // spent. The view now runs over a fresh item bounded at zero bytes,
+            // so any growth request is the denial and the live bytes stay zero.
+            let exact = funded(limits, Cancel::new(), 0, 0);
+            let mut admission = operations.admission(exact.item);
             reserve_capacity(&mut admission, &mut locks, old_capacity - 1).unwrap();
             assert!(matches!(
                 reserve_capacity(&mut admission, &mut locks, old_capacity),
-                Err(ProbabilityDocumentError::Limit {
-                    limit: ProbabilityDocumentLimit::StorageBytes, bound, actual,
-                }) if bound == paid && actual == paid + u64::try_from(
-                    old_capacity.saturating_mul(2).max(old_capacity + 1)
-                        * std::mem::size_of::<ProbStateId>()
-                ).unwrap()
+                Err(ProbabilityDocumentError::Stopped(ref record))
+                    if record.cause == StopCause::StorageLimit
+                        && record.bound == Some(0)
+                        && record.needed.is_some_and(|needed| needed.amount
+                            == filament_exact::Needed::Exact(u64::try_from(
+                                old_capacity.saturating_mul(2).max(old_capacity + 1)
+                                    * std::mem::size_of::<ProbStateId>()
+                            ).unwrap()))
             ));
             drop(admission);
-            assert_eq!(*storage, paid);
+            assert_eq!(exact.live(), 0);
             assert_eq!(locks, [root]);
             assert_eq!(locks.capacity(), old_capacity);
             assert_eq!(locks.as_ptr(), old_pointer);

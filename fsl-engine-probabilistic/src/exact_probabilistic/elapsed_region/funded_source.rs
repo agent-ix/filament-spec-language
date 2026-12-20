@@ -2,6 +2,7 @@
 //! Source continuation construction using the original caller's native operations.
 
 use super::*;
+use crate::exact_probabilistic::Q;
 
 impl SourceGraph {
     /// Build the existing model-only private-tick source for an Every subject
@@ -15,28 +16,17 @@ impl SourceGraph {
         reason = "Borrow the existing source and original accounting owners directly."
     )]
     #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
-    pub fn build_admitted<N: ProbabilityOperations>(
+    pub fn build_admitted<'i, N: ProbabilityOperations>(
         system: &ModelSystem<'_>,
         claim: fsl_semantics::source::ClaimRef<'_>,
         limits: &ExactProbLimits,
-        work: &WorkScope,
-        storage: &mut u64,
-        storage_bound: u64,
-        cancel: &Cancel,
+        item: &'i ItemExec<'i>,
         operations: N,
     ) -> Result<Self, ProductRefusal> {
-        let mut meter = work.meter();
-        let mut admission = operations.admission(
-            &mut meter,
-            storage,
-            storage_bound.min(limits.document.storage_bytes),
-            cancel,
-        );
-        admission.work(1).map_err(|_| {
-            super::super::source_admission_refusal(
-                admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
-            )
-        })?;
+        let mut admission = operations.admission(item);
+        admission
+            .poll()
+            .map_err(|_| super::super::source_admission_refusal(admission.denied()))?;
         admission
             .reserve_storage(
                 u64::try_from(
@@ -49,7 +39,7 @@ impl SourceGraph {
             )
             .map_err(|_| {
                 super::super::source_admission_refusal(
-                    admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
+                    admission.denied(),
                 )
             })?;
         let delay_class =
@@ -67,23 +57,8 @@ impl SourceGraph {
                 member: fsl_semantics::check::timed_form_member_path(claim.claim()),
             });
         }
-        let scoped = system
-            .scoped_probability_worker(work.clone(), cancel)
-            .map_err(|failure| match failure {
-                fsl_eval::simulation::model::ProbabilityAdmissionFailure::NativeConstruction(
-                    stop,
-                ) => ProductRefusal::Expansion(stop),
-                fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(failure) => {
-                    ProductRefusal::Admission(failure)
-                }
-                fsl_eval::simulation::model::ProbabilityAdmissionFailure::Evaluation(error) => {
-                    ProductRefusal::predicate_refused(
-                        fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
-                    )
-                }
-            })?;
-        let timed = TimedSystem::for_subject(&scoped, claim.subject())
-            .map_err(|_| fault("elapsed-source-timed-system"))?;
+        let timed = TimedSystem::for_subject(system, claim.subject(), &item.ctx())
+            .map_err(super::subject_refusal)?;
         if timed.carries_clocks() {
             return Err(ProductRefusal::TimedFormShape {
                 span: claim.facts().span(),
@@ -94,16 +69,12 @@ impl SourceGraph {
         // The existing source cap owner converts every model bound to an
         // unsigned tick count. General's grid can discard negative bounds,
         // but that distinct source-cap premise has not been implemented here.
-        let constraints = timed
-            .compared_constraints_with_budget(&mut admission, cancel)
+        let compared = timed.compared_constraints_with_budget(&item.ctx());
+        let constraints = compared
             .map_err(|error| super::super::source_admission_refusal(admission.refusal(error)))?;
         admission
-            .work(u64::try_from(constraints.len()).unwrap_or(u64::MAX))
-            .map_err(|_| {
-                super::super::source_admission_refusal(
-                    admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
-                )
-            })?;
+            .poll()
+            .map_err(|_| super::super::source_admission_refusal(admission.denied()))?;
         if constraints
             .iter()
             .any(|constraint| constraint.bound().numerator().is_negative())
@@ -116,7 +87,7 @@ impl SourceGraph {
         }
         let form = Form::Labels(Vec::new());
         let (base_scale, model_subdivisions) =
-            super::super::scale_of_in(&scoped, &timed, &form, true, Some(&mut admission))?;
+            super::super::scale_of_in(system, &timed, &form, true, item, Some(&mut admission))?;
         // The source's one private progress clock takes the same extra joint
         // fractional rank as the elapsed objective clock in the legacy build.
         let subdivisions = model_subdivisions
@@ -125,8 +96,8 @@ impl SourceGraph {
         let scale = base_scale
             .checked_mul(subdivisions)
             .ok_or_else(|| fault("elapsed-source-scale-fits"))?;
-        let caps = super::super::caps_of_in(&timed, &form, &scale, Some(&mut admission))?;
-        super::super::region_preflight(limits, &timed, &form, base_scale, subdivisions, &caps)?;
+        let caps = super::super::caps_of_in(&timed, &form, &scale, item, Some(&mut admission))?;
+        super::super::region_preflight(item, limits, &timed, &form, base_scale, subdivisions, &caps)?;
         if u64::try_from(timed.places().len())
             .unwrap_or(u64::MAX)
             .saturating_add(1)
@@ -138,7 +109,7 @@ impl SourceGraph {
             }));
         }
         let result = Self::source(
-            &scoped,
+            system,
             timed,
             claim,
             None,
@@ -148,8 +119,8 @@ impl SourceGraph {
             limits.max_clocks,
             limits.model.limits.max_states,
             limits.model.limits.max_transitions,
-            Budget::from_settings(limits, system.meter_limits(), cancel),
-            cancel,
+            Budget::from_settings(limits, item.cancel()),
+            item,
             false,
             None,
             limits.document.storage_bytes,
@@ -173,20 +144,8 @@ impl SourceGraph {
     ) -> Result<Option<bool>, ProductRefusal> {
         let projected = project_admitted(key, admission)?;
         admission
-            .work(
-                u64::try_from(self.keys.len())
-                    .unwrap_or(u64::MAX)
-                    .saturating_mul(
-                        u64::try_from(projected.len())
-                            .unwrap_or(u64::MAX)
-                            .saturating_add(1),
-                    ),
-            )
-            .map_err(|_| {
-                super::super::source_admission_refusal(
-                    admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
-                )
-            })?;
+            .poll()
+            .map_err(|_| super::super::source_admission_refusal(admission.denied()))?;
         let fresh = self
             .keys
             .iter()
@@ -199,16 +158,8 @@ impl SourceGraph {
             .divergent
             .get_by(&projected, &mut |left, right| {
                 admission
-                    .work(
-                        u64::try_from(left.len().min(right.len()))
-                            .unwrap_or(u64::MAX)
-                            .saturating_add(1),
-                    )
-                    .map_err(|_| {
-                        super::super::source_admission_refusal(
-                            admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
-                        )
-                    })?;
+                    .poll()
+                    .map_err(|_| super::super::source_admission_refusal(admission.denied()))?;
                 Ok::<_, ProductRefusal>(left.cmp(right))
             })?
             .is_some();
@@ -236,18 +187,22 @@ impl SourceGraph {
     pub(super) fn build<N: ProbabilityOperations>(
         builder: &Builder<'_, '_, '_, '_, N>,
     ) -> super::super::Step<Self> {
-        let timed = TimedSystem::for_subject(builder.system, builder.claim.subject())
-            .map_err(|_| Halt::from(fault("elapsed-source-timed-system")))?;
+        let timed = TimedSystem::for_subject(
+            builder.system,
+            builder.claim.subject(),
+            &builder.item.ctx(),
+        )
+        .map_err(|error| Halt::from(super::subject_refusal(error)))?;
         // Continuation is genuinely dense even for a digitally admitted
         // objective. Its private progress clock needs the joint rank cells,
         // not the objective's integer representative lattice.
         let (base_scale, subdivisions) =
-            super::super::scale_of(builder.system, &timed, &builder.form, true)?;
+            super::super::scale_of(builder.system, &timed, &builder.form, true, builder.item)?;
         let scale = base_scale
             .checked_mul(subdivisions)
             .ok_or_else(|| fault("elapsed-source-scale-fits"))?;
         let form = Form::Labels(Vec::new());
-        let caps = super::super::caps_of(&timed, &form, &scale)?;
+        let caps = super::super::caps_of(&timed, &form, &scale, builder.item)?;
         let source = Self::source(
             builder.system,
             timed,
@@ -260,7 +215,7 @@ impl SourceGraph {
             builder.max_states,
             builder.max_transitions,
             builder.budget.clone(),
-            builder.cancel,
+            builder.item,
             builder.lattice_elapsed,
             builder.working_bytes.clone(),
             builder.max_working_bytes,
@@ -287,7 +242,7 @@ impl SourceGraph {
         max_states: usize,
         max_transitions: usize,
         budget: Budget,
-        cancel: &'r Cancel,
+        item: &'fund ItemExec<'fund>,
         lattice_elapsed: bool,
         working_bytes: Option<Rc<Cell<u64>>>,
         max_working_bytes: u64,
@@ -310,14 +265,13 @@ impl SourceGraph {
                 .map_err(|_| super::super::admission_denied(&mut admission))?;
             source_clock_identities.reserve_exact(caps.len());
             for at in 0..caps.len() {
+                let identity = timed.ordinary_clock_place_identity_bytes_with_budget(
+                    at,
+                    IdentityLimits::default(),
+                    &item.ctx(),
+                );
                 source_clock_identities.push(
-                    timed
-                        .ordinary_clock_place_identity_bytes_with_budget(
-                            at,
-                            IdentityLimits::default(),
-                            &mut admission,
-                            cancel,
-                        )
+                    identity
                         .map_err(|error| super::super::admission_error(admission.refusal(error)))?,
                 );
             }
@@ -327,11 +281,7 @@ impl SourceGraph {
             for (at, identity) in source_clock_identities.iter().enumerate() {
                 for earlier in &source_clock_identities[..at] {
                     admission
-                        .work(
-                            u64::try_from(identity.len().min(earlier.len()))
-                                .unwrap_or(u64::MAX)
-                                .saturating_add(1),
-                        )
+                        .poll()
                         .map_err(|_| super::super::admission_denied(&mut admission))?;
                     if identity == earlier {
                         return Err(ProductRefusal::TimedFormShape {
@@ -378,7 +328,8 @@ impl SourceGraph {
             max_states,
             max_transitions,
             budget,
-            cancel,
+            item,
+            cancel: item.cancel(),
             locals: SourceMap::new(caller_admission.is_some()),
             nodes: Vec::new(),
             index: SourceMap::new(caller_admission.is_some()),
@@ -433,7 +384,7 @@ impl SourceGraph {
                     .saturating_add(
                         edges.saturating_mul(
                             16 * u64::try_from(
-                                std::mem::size_of::<Choice>() + std::mem::size_of::<Rational>(),
+                                std::mem::size_of::<Choice>() + std::mem::size_of::<Q>(),
                             )
                             .unwrap_or(u64::MAX),
                         ),
@@ -491,8 +442,8 @@ impl SourceGraph {
         // kernels. Legacy mixed sources retain the original row evaluation.
         let evaluation = if source.caller_admission.is_none() {
             Some(
-                crate::exact_probabilistic::rows::Evaluation::of(&product)
-                    .map_err(|_| fault("elapsed-source-row-kernels"))?,
+                crate::exact_probabilistic::rows::Evaluation::of(&product, source.item)
+                    .map_err(|error| super::rows_refusal(error, "elapsed-source-row-kernels"))?,
             )
         } else {
             None
@@ -523,9 +474,6 @@ impl SourceGraph {
                                 .refusal(fsl_eval::simulation::model::ModelKeyError::SizeOverflow),
                         )
                     })?;
-                admission
-                    .work(bytes)
-                    .map_err(|_| super::super::admission_denied(&mut *admission))?;
                 admission
                     .reserve_storage(bytes)
                     .map_err(|_| super::super::admission_denied(&mut *admission))

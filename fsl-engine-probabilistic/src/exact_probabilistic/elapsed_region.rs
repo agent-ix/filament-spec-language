@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Producer-owned elapsed region continuation, quotient and signed values.
 
+use crate::exact_probabilistic::Q;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
@@ -9,7 +10,6 @@ use crate::exact_probabilistic::route::{
     FundedProbability, ProbabilityFunding, ProbabilityOperations,
 };
 use filament_canonical::{Encode, Node, NodeRef, Sink, Writer};
-use filament_exact::{Cancel, IntegerDecimalBudget, Rational, WorkScope};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{DelayClass, ModelSystem, TimedSystem};
 use fsl_foundation::budget::Budget;
@@ -34,12 +34,54 @@ use serde_json::{json, Value as JsonValue};
 use fsl_engine_kernel::model_check::scc::{walk_components, Walk};
 
 use super::{
-    configured, fault, lattice_undefined, one, zero, Builder, DState, ExactProbLimits, Form, Halt,
+    configured, fault, lattice_undefined, Builder, DState, ExactProbLimits, Form, Halt,
     MonitorVerdict, Planned, ProbBuild, ProbKey, ProbProduct, ProductAction, ProductRefusal,
     SourceMap, SourceSet, TraceStep,
 };
+use crate::exact_probabilistic::item::ItemExec;
 
 type SourceKey = Vec<u8>;
+
+/// The refusal a subject's timed placement gives; a stop stays a stop.
+fn subject_refusal(error: fsl_eval::simulation::model::TimedSubjectRefusal) -> ProductRefusal {
+    use fsl_eval::simulation::model::TimedSubjectRefusal as Refused;
+    match error {
+        Refused::Construction(stop) => ProductRefusal::Expansion(stop),
+        Refused::Cancelled(cause) => {
+            ProductRefusal::Stopped(super::ProductStop::Cancelled(cause))
+        }
+        Refused::NotSimulated(refusal) => ProductRefusal::NotSimulated(refusal),
+        Refused::NoTimedModel { .. } | Refused::Unbounded { .. } => {
+            fault("elapsed-source-timed-system")
+        }
+    }
+}
+
+/// The refusal a row evaluation gives; a stop stays a stop.
+fn rows_refusal(
+    error: crate::exact_probabilistic::rows::RowsError,
+    invariant: &'static str,
+) -> ProductRefusal {
+    match error {
+        crate::exact_probabilistic::rows::RowsError::Failed(fail) => fail.into(),
+        crate::exact_probabilistic::rows::RowsError::Malformed => fault(invariant),
+    }
+}
+
+/// The refusal a witness read gives; a stop stays a stop.
+fn witness_refusal(
+    error: crate::exact_probabilistic::WitnessError,
+    invariant: &'static str,
+) -> ProductRefusal {
+    use crate::exact_probabilistic::WitnessError as Failed;
+    match error {
+        Failed::Stopped(stopped) => ProductRefusal::Stopped(super::ProductStop::Record(stopped.0)),
+        Failed::Limit { limit, value } => {
+            ProductRefusal::Stopped(super::ProductStop::Limit { limit, value })
+        }
+        _ => fault(invariant),
+    }
+}
 
 #[path = "elapsed_region/long_run.rs"]
 pub mod long_run;
@@ -51,7 +93,7 @@ pub use solve::{solve, solve_at, Solution};
 #[derive(Clone)]
 struct Choice {
     action: ProductAction,
-    edges: Vec<(usize, Rational)>,
+    edges: Vec<(usize, Q)>,
 }
 
 /// Continuation facts derived from the complete source, without a measure.
@@ -81,28 +123,20 @@ pub struct Analysis {
 
 /// Build the symbolic elapsed product and its complete source continuation.
 #[implements("FR-877-AC-7", "FR-877-AC-8", "FR-877-AC-14")]
-pub fn build<'s, 'a, N: ProbabilityOperations>(
+pub fn build<'s, 'a, 'i, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
     claim: fsl_semantics::source::ClaimRef<'_>,
     limits: &ExactProbLimits,
-    cancel: &'s Cancel,
     region: bool,
     operations: N,
+    item: &'i ItemExec<'i>,
 ) -> Result<(ProbBuild, Option<Analysis>), ProductRefusal> {
-    match configured(
-        system,
-        timed,
-        claim,
-        limits,
-        cancel,
-        Some(region),
-        operations,
-    )?
-    .run_symbolic()
+    match configured(system, timed, claim, limits, item, Some(region), operations)?
+        .run_symbolic()
     {
         Err(shape @ ProductRefusal::TimedFormShape { .. }) => {
-            match lattice_undefined(system, claim, limits, cancel, Some(region), operations)? {
+            match lattice_undefined(system, claim, limits, item, Some(region), operations)? {
                 Some(undefined) => Ok((undefined, None)),
                 None => Err(shape),
             }
@@ -263,6 +297,11 @@ impl Encode for SourceProjection<'_> {
     }
 }
 
+/// A byte count as the storage owner reads it.
+fn storage_bytes(bytes: usize) -> u64 {
+    u64::try_from(bytes).unwrap_or(u64::MAX)
+}
+
 #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
 fn project_admitted<'fund>(
     key: &ProbKey,
@@ -281,19 +320,12 @@ fn project_admitted<'fund>(
     )
     .map_err(|_| fault("elapsed-model-key"))?;
     let clocks = source_part(model, 4).map_err(|_| fault("elapsed-model-clocks"))?;
-    let Node::Array(clocks) = clocks.node() else {
+    let Node::Array(_) = clocks.node() else {
         return Err(fault("elapsed-model-clocks"));
     };
-    let count = u64::try_from(clocks.len())
-        .unwrap_or(u64::MAX)
-        .saturating_add(1);
     admission
-        .work(count.saturating_mul(count).saturating_mul(count))
-        .map_err(|_| {
-            super::source_admission_refusal(
-                admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
-            )
-        })?;
+        .poll()
+        .map_err(|_| super::source_admission_refusal(admission.denied()))?;
     admission
         .encode_identity(
             &SourceProjection {
@@ -323,7 +355,7 @@ fn choices_with<E>(
     product: &ProbProduct,
     same_action: &mut impl FnMut(&ProductAction, &ProductAction) -> Result<bool, E>,
     copy_action: &mut impl FnMut(&ProductAction) -> Result<ProductAction, E>,
-    copy_probability: &mut impl FnMut(&Rational) -> Result<Rational, E>,
+    copy_probability: &mut impl FnMut(&Q) -> Result<Q, E>,
     mut capacity: super::SourceCapacity<'_, E>,
 ) -> Result<Vec<Vec<Choice>>, E> {
     let admitted = capacity.is_some();
@@ -718,24 +750,26 @@ impl<'r, 'a, 'c, 'fund, N: ProbabilityOperations> Builder<'r, 'a, 'c, 'fund, N> 
         let state = &packed;
         let region = self.region_of(state)?.reset(self.caps.len(), 0);
         let target = self.state_in(&region, state)?;
+        let item = self.item;
         let taken = TraceStep {
             choice_source: None,
             choice: Some(ProductAction::TerminalStutter),
             action: None,
             draw: None,
-            probability: one(),
+            probability: item.one()?,
             elapsed_ticks: 0,
             chain: Vec::new(),
         };
         let target = self.arrive(at, target, 0, &[], Some(&taken), planned, |_| false)?;
         crate::exact_probabilistic::observe_edge_construction();
+        let zero_rewards = item.kernel(self.system.zero_rewards(&item.ctx()))?;
         Ok(Planned {
             choice: ProductAction::TerminalStutter,
             action: None,
             draw: None,
             target,
-            probability: one(),
-            rewards: self.system.zero_rewards(),
+            probability: item.one()?,
+            rewards: item.boxed(zero_rewards)?,
             elapsed_ticks: 0,
             step: Some(taken),
             zero_delay: true,
@@ -790,11 +824,13 @@ mod tests {
     #[trace("FR-877-AC-21", "FR-877-AC-22")]
     #[test]
     fn one_winning_given_row_does_not_establish_an_inactive_source_stay() {
+        let item = crate::exact_probabilistic::item::fixture::item();
+        let one = item.one().unwrap();
+        let half = item.small(1, 2).unwrap();
         let choice = |edges| Choice {
             action: ProductAction::TerminalStutter,
             edges,
         };
-        let half = one().div(&Rational::from_integer(2_i64.into())).unwrap();
         let source = SourceGraph {
             lattice: false,
             product_states: 3,
@@ -802,10 +838,10 @@ mod tests {
             fresh: vec![true; 5],
             choices: vec![
                 vec![choice(vec![(3, half.clone()), (4, half)])],
-                vec![choice(vec![(1, one())])],
-                vec![choice(vec![(2, one())])],
-                vec![choice(vec![(1, one())])],
-                vec![choice(vec![(2, one())])],
+                vec![choice(vec![(1, one.clone())])],
+                vec![choice(vec![(2, one.clone())])],
+                vec![choice(vec![(1, one.clone())])],
+                vec![choice(vec![(2, one.clone())])],
             ],
             ticks: SourceMap::Legacy(BTreeMap::from([((1, 1), ())])),
             divergent: SourceMap::Legacy(BTreeMap::new()),
@@ -818,5 +854,121 @@ mod tests {
         assert!(!source
             .can_stay(&BTreeSet::from([vec![0], vec![1]]), &mut || Ok(()))
             .unwrap());
+    }
+}
+
+/// Helpers the private scenario tests of this module share: an item whose
+/// builder storage has a small bound, and the readings of a stop the funded
+/// view recorded in a document error.
+#[cfg(feature = "test-support")]
+mod scenario_support {
+    use crate::exact_probabilistic::item::{fixture, ItemExec, STORAGE_SETTING};
+    use crate::exact_probabilistic::{ProductRefusal, ProductStop};
+    use filament_eval::StorageLimits;
+    use filament_exact::{Bounds, Cancel};
+    use fsl_eval::context::{EvalContext, StorageSettings};
+    use fsl_foundation::stop_record::StopCause;
+    use fsl_replay_base::probability_certificate::document::vocabulary::{
+        ProbabilityDocumentError, ProbabilityDocumentLimit,
+    };
+
+    /// An item whose builder storage holds at most `bytes`, so any growth a
+    /// view asks for beyond it is a storage stop naming that bound.
+    pub(super) fn limited(bytes: u64, cancel: Cancel) -> &'static ItemExec<'static> {
+        let bounds: &'static Bounds = Box::leak(Box::new(Bounds::new(fixture::LIMITS, cancel)));
+        Box::leak(Box::new(ItemExec::new(
+            EvalContext::route_root(
+                bounds,
+                StorageLimits {
+                    pending_bytes: bytes,
+                    builder_bytes: bytes,
+                },
+                StorageSettings {
+                    builder: STORAGE_SETTING,
+                    pending: STORAGE_SETTING,
+                },
+            ),
+            u64::MAX,
+        )))
+    }
+
+    /// The cause of the stop a document error carries.
+    pub(super) fn stop_cause(error: &ProbabilityDocumentError) -> Option<StopCause> {
+        match error {
+            ProbabilityDocumentError::Stopped(record) => Some(record.cause),
+            ProbabilityDocumentError::Cancelled(cause) => Some(match cause {
+                filament_exact::CancelCause::Deadline => StopCause::Deadline,
+                _ => StopCause::Cancelled,
+            }),
+            _ => None,
+        }
+    }
+
+    /// The bound a storage stop names, whether the view reports it as the
+    /// stop record or as the storage-byte limit.
+    pub(super) fn storage_bound(error: &ProbabilityDocumentError) -> Option<u64> {
+        match error {
+            ProbabilityDocumentError::Stopped(record)
+                if record.cause == StopCause::StorageLimit =>
+            {
+                record.bound
+            }
+            ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::StorageBytes,
+                bound,
+                ..
+            } => Some(*bound),
+            _ => None,
+        }
+    }
+
+    /// The bound a storage stop names when a traversal reports it as a
+    /// product refusal, whether as the stop record or as the working-byte limit.
+    pub(super) fn refusal_storage_bound(refusal: &ProductRefusal) -> Option<u64> {
+        match refusal {
+            ProductRefusal::Stopped(ProductStop::Record(record))
+                if record.cause == StopCause::StorageLimit =>
+            {
+                record.bound
+            }
+            ProductRefusal::Stopped(ProductStop::Limit {
+                limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::CertificateMaxWorkingBytes,
+                value,
+            }) => Some(*value),
+            _ => None,
+        }
+    }
+
+    /// The cause of the stop a product refusal carries, whether it holds the
+    /// stop record or the caller's cancellation cause.
+    pub(super) fn refusal_stop_cause(refusal: &ProductRefusal) -> Option<StopCause> {
+        match refusal {
+            ProductRefusal::Stopped(ProductStop::Record(record)) => Some(record.cause),
+            ProductRefusal::Stopped(ProductStop::Cancelled(cause)) => Some(match cause {
+                filament_exact::CancelCause::Deadline => StopCause::Deadline,
+                _ => StopCause::Cancelled,
+            }),
+            _ => None,
+        }
+    }
+
+    /// The storage a refused growth needed in all, held bytes included.
+    pub(super) fn storage_needed(error: &ProbabilityDocumentError) -> Option<u64> {
+        match error {
+            ProbabilityDocumentError::Stopped(record)
+                if record.cause == StopCause::StorageLimit =>
+            {
+                match record.needed?.amount {
+                    filament_exact::Needed::Exact(bytes) => Some(bytes),
+                    _ => None,
+                }
+            }
+            ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::StorageBytes,
+                actual,
+                ..
+            } => Some(*actual),
+            _ => None,
+        }
     }
 }

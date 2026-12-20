@@ -3,7 +3,7 @@
 
 use filament_exact::{Cancel, ObjectReference};
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_eval::simulation::model::{ModelKeyError, TimedSystem};
+use fsl_eval::simulation::model::{TimedSystem};
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 use fsl_replay_base::probability_certificate::region_key::types::RegionKey;
 use fsl_replay_base::probability_certificate::region_key::types::{
@@ -34,7 +34,6 @@ impl<'a> NativeKeys<'a> {
         activation: Option<&'a ObjectReference>,
         identity_limits: IdentityLimits,
         budget: &mut impl ProbabilityFunding<'fund>,
-        cancel: &Cancel,
     ) -> Result<Self, ProbabilityDocumentError> {
         if caps.len() != timed.places().len() || scale == 0 {
             return Err(ProbabilityDocumentError::ObjectiveMismatch);
@@ -44,15 +43,14 @@ impl<'a> NativeKeys<'a> {
             .checked_mul(std::mem::size_of::<Vec<u8>>())
             .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
         budget
-            .reserve(bytes)
-            .map_err(|_| budget.refusal(ModelKeyError::Denied))?;
+            .reserve_storage(super::super::super::storage_bytes(bytes))
+            .map_err(|_| budget.denied())?;
         let mut identities = Vec::with_capacity(caps.len());
+        let item = budget.item();
         for place in 0..caps.len() {
-            identities.push(
-                timed
-                    .clock_place_identity_bytes_with_budget(place, identity_limits, budget, cancel)
-                    .map_err(|error| budget.refusal(error))?,
-            );
+            let bytes =
+                timed.clock_place_identity_bytes_with_budget(place, identity_limits, &item.ctx());
+            identities.push(bytes.map_err(|error| budget.refusal(error))?);
         }
         Ok(Self {
             caps,
@@ -88,15 +86,11 @@ impl<'a> NativeKeys<'a> {
             .and_then(|value| std::mem::size_of::<ClaimClock>().checked_add(value))
             .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
         budget
-            .reserve(bytes)
-            .map_err(|_| budget.refusal(ModelKeyError::Denied))?;
-        let work = dimensions
-            .checked_mul(dimensions)
-            .and_then(|value| u64::try_from(value).ok())
-            .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+            .reserve_storage(super::super::super::storage_bytes(bytes))
+            .map_err(|_| budget.denied())?;
         budget
-            .work(work)
-            .map_err(|_| budget.refusal(ModelKeyError::Denied))?;
+            .poll()
+            .map_err(|_| budget.denied())?;
         let places = position.geometry.region.places();
         let live = &position.geometry.live;
         if places.len() != position.geometry.corner.len()
@@ -149,10 +143,13 @@ impl<'a> NativeKeys<'a> {
                 ticks_per_unit: 1,
             }),
         };
-        let model = timed
-            .system()
-            .state_key_bytes_with_budget(&position.model, self.identity_limits, budget, cancel)
-            .map_err(|error| budget.refusal(error))?;
+        let item = budget.item();
+        let model = timed.system().state_key_bytes_with_budget(
+            &position.model,
+            self.identity_limits,
+            &item.ctx(),
+        );
+        let model = model.map_err(|error| budget.refusal(error))?;
         let key = budget
             .general_region_key(
                 &key,

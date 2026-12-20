@@ -33,22 +33,19 @@ impl Source {
             bad.resize(states, false);
             for (at, position) in self.positions.iter().enumerate() {
                 admission
-                    .work(
-                        u64::try_from(position.geometry.live.len().saturating_add(1))
-                            .unwrap_or(u64::MAX),
-                    )
-                    .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+                    .poll()
+                    .map_err(|_| admission.denied())?;
                 admission
-                    .work(u64::try_from(self.dead.len()).unwrap_or(u64::MAX))
-                    .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+                    .poll()
+                    .map_err(|_| admission.denied())?;
                 if self.dead.contains(&ProbStateId(at)) {
                     bad[at] = true;
                     continue;
                 }
                 let invariants = admitted_invariants(timed, &position.model, admission)?;
                 admission
-                    .work(u64::try_from(invariants.len()).unwrap_or(u64::MAX))
-                    .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+                    .poll()
+                    .map_err(|_| admission.denied())?;
                 if !position.geometry.live.contains(&place)
                     || !invariants.iter().any(|bound| {
                         bound.place() == place
@@ -61,17 +58,17 @@ impl Source {
                     bad[at] = true;
                     continue;
                 }
-                let cancel = admission.cancel();
-                let expansion = timed
-                    .guarded_expansion_with_budget(
-                        &position.model,
-                        IdentityLimits::default(),
-                        admission,
-                        cancel,
-                    )
-                    .map_err(|error| Error::Document(admission.refusal(error)))??;
+                let item = admission.item();
+                let expansion = timed.guarded_expansion_with_budget(
+                    &position.model,
+                    IdentityLimits::default(),
+                    &mut item.ctx_mut(),
+                );
+                let expansion =
+                    expansion.map_err(|error| Error::Document(admission.refusal(error)))??;
                 if let Some(finding) = expansion.undefined {
-                    return Err(Error::Timed(timed.undefined_stop(finding)));
+                    let stop = timed.undefined_stop(finding, &item.ctx());
+                    return Err(Error::Timed(stop));
                 }
                 if let Some(finding) = expansion.refused {
                     return Err(Error::Timed(timed.refused_stop(finding)));
@@ -79,22 +76,17 @@ impl Source {
                 // With no operation to take, the tightest bound of every clock
                 // decides where time stops; a strict one is only approached, so
                 // its flow ends at no attained endpoint (FR-204-AC-44).
-                if expansion.steps.is_empty() && !TimedSystem::upper_bounds_attained(&invariants) {
-                    bad[at] = true;
-                    continue;
+                if expansion.steps.is_empty() {
+                    let attained = TimedSystem::upper_bounds_attained(&invariants, &item.ctx());
+                    if !item.kernel(attained)? {
+                        bad[at] = true;
+                        continue;
+                    }
                 }
                 for step in &expansion.steps {
                     admission
-                        .work(
-                            u64::try_from(
-                                step.resets()
-                                    .len()
-                                    .saturating_add(step.carries().len())
-                                    .saturating_add(1),
-                            )
-                            .unwrap_or(u64::MAX),
-                        )
-                        .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+                        .poll()
+                        .map_err(|_| admission.denied())?;
                     if !step.task_releases().is_empty()
                         || !admitted_live(timed, &timed.places()[place], step.post(), admission)?
                         || step.resets().iter().any(|(to, _)| *to == place)
@@ -111,20 +103,16 @@ impl Source {
             let bad = support_predecessors(&self.product, bad, |_| true, admission)?;
             for (at, bad) in bad.into_iter().enumerate() {
                 admission
-                    .work(1)
-                    .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+                    .poll()
+                    .map_err(|_| admission.denied())?;
                 proved[at] |= !bad;
             }
         }
         let mut changed = false;
         for (at, position) in self.positions.iter().enumerate() {
             admission
-                .work(
-                    u64::try_from(self.physical_locks.len())
-                        .unwrap_or(u64::MAX)
-                        .saturating_add(1),
-                )
-                .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+                .poll()
+                .map_err(|_| admission.denied())?;
             let state = ProbStateId(at);
             if !proved[at]
                 || !matches!(
@@ -141,12 +129,8 @@ impl Source {
             reserve_capacity(admission, &mut self.physical_locks, 1)?;
             self.physical_locks.push(state);
             admission
-                .work(
-                    u64::try_from(self.product.decided.len())
-                        .unwrap_or(u64::MAX)
-                        .saturating_add(1),
-                )
-                .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+                .poll()
+                .map_err(|_| admission.denied())?;
             if !self.product.decided.iter().any(|(old, _)| *old == state) {
                 reserve_capacity(admission, &mut self.product.decided, 1)?;
                 self.product
@@ -158,16 +142,8 @@ impl Source {
         if changed {
             let decided = &self.product.decided;
             admission
-                .work(
-                    u64::try_from(self.dead.len())
-                        .unwrap_or(u64::MAX)
-                        .saturating_mul(
-                            u64::try_from(decided.len())
-                                .unwrap_or(u64::MAX)
-                                .saturating_add(1),
-                        ),
-                )
-                .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+                .poll()
+                .map_err(|_| admission.denied())?;
             self.dead
                 .retain(|state| !decided.iter().any(|(known, _)| known == state));
         }

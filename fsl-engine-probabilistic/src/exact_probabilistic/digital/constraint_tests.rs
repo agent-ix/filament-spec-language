@@ -5,17 +5,25 @@ use filament_checked::model::task::ClockOp;
 use filament_checked::model::timed::CheckedClockConstraint;
 use filament_checked::model::timed::CheckedClockGuardPart;
 use filament_checked::model::timed::ClockId;
-use filament_exact::{Integer, Rational};
+use crate::exact_probabilistic::item::{fixture::item, ItemExec};
 use ix_trace_rs::trace;
 
-fn part(label: usize, children: Vec<Vec<CheckedClockGuardPart>>) -> CheckedClockGuardPart {
+fn part(
+    item: &ItemExec<'_>,
+    label: usize,
+    children: Vec<Vec<CheckedClockGuardPart>>,
+) -> CheckedClockGuardPart {
+    let one = item.one().expect("one fits the test bounds");
+    let bound = one
+        .checked_copy(item.bounds(), item.storage())
+        .expect("one copies under the test bounds");
     let constraint = filament_checked::construct::checked_clock_constraint(
         ClockId::from_index(label),
         Vec::new(),
         Vec::new(),
         None,
         ClockOp::Less,
-        Rational::from_integer(Integer::from(1_i64)),
+        bound,
         None,
     );
     let built = filament_checked::construct::checked_clock_guard_part(
@@ -48,14 +56,16 @@ fn recursive<'a>(part: &'a CheckedClockGuardPart, found: &mut Vec<&'a CheckedClo
 #[trace("FR-356-AC-11", "TC-902")]
 #[test]
 fn stack_safe_constraints_match_recursive() {
+    let item = item();
     for depth in 0..40 {
-        let mut nested = part(0, Vec::new());
+        let mut nested = part(&item, 0, Vec::new());
         for level in 0..depth {
             nested = part(
+                &item,
                 level * 3 + 1,
                 vec![
-                    vec![part(level * 3 + 2, Vec::new()), nested],
-                    vec![part(level * 3 + 3, Vec::new())],
+                    vec![part(&item, level * 3 + 2, Vec::new()), nested],
+                    vec![part(&item, level * 3 + 3, Vec::new())],
                 ],
             );
         }
@@ -77,10 +87,11 @@ fn stack_safe_constraints_deep() {
     std::thread::Builder::new()
         .stack_size(512 * 1024)
         .spawn(|| {
+            let item = item();
             let depth = 100_000;
-            let mut nested = part(0, Vec::new());
+            let mut nested = part(&item, 0, Vec::new());
             for level in 1..=depth {
-                nested = part(level, vec![vec![nested]]);
+                nested = part(&item, level, vec![vec![nested]]);
             }
             let mut actual = Vec::new();
             crate::exact_probabilistic::model_constraints::constraints_of_for_test(

@@ -9,21 +9,7 @@ use fsl_replay_base::product_action::{ClassDelta, FreeDelay};
 impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
     #[implements("FR-204-AC-11", "FR-877-AC-22")]
     fn class_work(&self) -> Step<()> {
-        self.poll()?;
-        if !(self.symbolic_elapsed || self.lattice_probe) {
-            self.system
-                .fresh_meter()
-                .charge(
-                    filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                        .work(Integer::one()),
-                )
-                .map_err(|error| {
-                    Halt::from(ProductRefusal::predicate_refused(
-                        fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
-                    ))
-                })?;
-        }
-        Ok(())
+        self.poll()
     }
 
     #[implements("FR-204-AC-9", "FR-204-AC-11", "FR-877-AC-22")]
@@ -85,7 +71,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
         let mut supports = Vec::new();
         let mut has_free = false;
         for action in &local.actions {
-            match self.given(&action.identity.operation) {
+            match self.given(&action.identity.operation)? {
                 Some(support) => {
                     let support = support
                         .into_iter()
@@ -97,11 +83,8 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
                             Ok((full / self.subdivisions, mass))
                         })
                         .collect::<Step<Vec<_>>>()?;
-                    supports.push((
-                        self.schedule_key(&action.identity)?,
-                        action.identity.clone(),
-                        support,
-                    ));
+                    let identity = self.copy_schedule(&action.identity)?;
+                    supports.push((self.schedule_key(&identity)?, identity, support));
                 }
                 None => has_free = true,
             }
@@ -165,7 +148,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
             )?;
             let reached = self.state_in(&region.without_timer(), state)?;
             let clocks = self.valuation(&reached.clocks)?;
-            Ok(local.invariants.iter().all(|bound| bound.holds(&clocks)))
+            self.constraints_hold(&local.invariants, &clocks)
         })?;
         let mut available = Vec::new();
         let mut states = Vec::new();
@@ -203,10 +186,10 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
             available.push(identities);
             states.push(reached);
         }
-        let mut free: Vec<(Vec<u8>, ScheduledIdentity, Vec<u32>)> = Vec::new();
+        let mut free: Vec<(Vec<u8>, Sid, Vec<u32>)> = Vec::new();
         for (step, enabled) in available.iter().enumerate() {
             for identity in enabled {
-                if self.given(&identity.operation).is_some() {
+                if self.given_values(&identity.operation).is_some() {
                     continue;
                 }
                 let step = u32::try_from(step).map_err(|_| fault("class-index"))?;
@@ -240,15 +223,17 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
                     ));
                 }
             }
-            let total = conditioned
-                .iter()
-                .fold(zero(), |sum, (_, mass, _)| sum.add(mass));
+            let mut total = self.item.zero()?;
+            for (_, mass, _) in &conditioned {
+                total = self.item.add(&total, mass)?;
+            }
             if total.is_zero() {
                 continue;
             }
             for (_, mass, _) in &mut conditioned {
-                *mass = mass
-                    .div(&total)
+                *mass = self
+                    .item
+                    .div(mass, &total)?
                     .ok_or_else(|| fault("conditioned-given-mass"))?;
             }
             conditioned.sort_by_key(|(delay, _, _)| *delay);
@@ -314,15 +299,16 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
                 .then_with(|| left.cmp(right))
         });
         let representative = free[0].1.clone();
+        let one = self.item.one()?;
         let mut planned = Vec::new();
         let mut rows = 0_usize;
         for draw in Odometer::new(given.iter().map(|(_, support)| support.len())) {
-            let mut probability = one();
+            let mut probability = self.item.one()?;
             let mut drawn = Vec::new();
             let mut given_steps = Vec::new();
             for ((identity, support), index) in given.iter().zip(&draw) {
                 let (delay, mass, steps) = &support[*index];
-                probability = probability.mul(mass);
+                probability = self.item.mul(&probability, mass)?;
                 drawn.push((identity.clone(), *delay));
                 given_steps.push((
                     identity.clone(),
@@ -378,22 +364,24 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
                         .saturating_add(u64::from(class)),
                     ClockPlace::Saturated => cap.saturating_mul(self.subdivisions),
                 };
-                let choice = ProductAction::FreeDelays(vec![FreeDelayRow {
-                    given: drawn.clone(),
-                    free: free
-                        .iter()
-                        .zip(row)
-                        .map(|((_, identity, _), class)| {
-                            (
-                                identity.clone(),
-                                FreeDelay::Class(ClassDelta {
-                                    steps: class.steps,
-                                    rank: class.rank,
-                                }),
-                            )
-                        })
-                        .collect(),
-                }]);
+                let mut row_given = self.source_buffer(drawn.len())?;
+                for (identity, delay) in &drawn {
+                    row_given.push((self.plain_schedule(identity)?, *delay));
+                }
+                let mut row_free = self.source_buffer(free.len())?;
+                for ((_, identity, _), class) in free.iter().zip(row) {
+                    row_free.push((
+                        self.plain_schedule(identity)?,
+                        FreeDelay::Class(ClassDelta {
+                            steps: class.steps,
+                            rank: class.rank,
+                        }),
+                    ));
+                }
+                let choice = ProductAction::FreeDelays(self.item.boxed(vec![FreeDelayRow {
+                    given: row_given,
+                    free: row_free,
+                }])?);
                 let first = planned.len();
                 let censored = matches!(self.form, Form::Elapsed { .. })
                     && state.deadline.is_some()
@@ -429,7 +417,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
                         draw: None,
                         target,
                         probability: probability.clone(),
-                        rewards: self.system.zero_rewards(),
+                        rewards: self.zero_rewards()?,
                         elapsed_ticks: ticks,
                         step: Some(delayed),
                         zero_delay: ticks == 0,
@@ -452,7 +440,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
                         DueSource::new(at, &reached, &[]),
                         TieOrder {
                             identities: std::slice::from_ref(identity),
-                            factors: &[one()],
+                            factors: std::slice::from_ref(&one),
                         },
                         &probability,
                         (probability.clone(), ticks == 0, ticks, &representative),
@@ -481,7 +469,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
                         draw: None,
                         target,
                         probability: probability.clone(),
-                        rewards: self.system.zero_rewards(),
+                        rewards: self.zero_rewards()?,
                         elapsed_ticks: ticks,
                         step: Some(delayed),
                         zero_delay: ticks == 0,

@@ -25,6 +25,9 @@
 //! probability product key") are built here. The checker re-derives keys
 //! independently from the checked claim.
 
+#[doc(hidden)]
+pub mod item;
+pub use item::{Fail, ItemBounds, ItemExec, Q, Rewards, Sid, Values};
 mod build;
 mod class_rows;
 pub use class_rows::target as race_class_target;
@@ -37,6 +40,7 @@ mod not_markov;
 pub fn timed_measure_objective(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
+    item: &ItemExec<'_>,
 ) -> Result<
     (
         fsl_replay_base::probability_certificate::document::vocabulary::TimedProbabilityObjective,
@@ -44,7 +48,7 @@ pub fn timed_measure_objective(
     ),
     ProductRefusal,
 > {
-    digital::timed_measure_objective(system, claim)
+    digital::timed_measure_objective(system, claim, item)
 }
 mod fair;
 pub mod fair_elapsed;
@@ -86,12 +90,13 @@ pub struct TimedRoots {
     ),
 }
 
-/// Original resource limits and cancellation token for exact probability work.
-pub struct ExactProbabilityControls<'limits, 'cancel> {
+/// Original resource limits and the item's execution for exact probability
+/// work; the item carries the cancellation token, bounds and storage.
+pub struct ExactProbabilityControls<'limits, 'item> {
     /// The caller's original resource limits.
     pub limits: &'limits ExactProbLimits,
-    /// The caller's original cancellation token.
-    pub cancel: &'cancel filament_exact::Cancel,
+    /// The item-wide bounded execution.
+    pub item: &'item ItemExec<'item>,
 }
 
 /// Build a digital timed product from activation roots already discovered by
@@ -232,10 +237,10 @@ pub fn route_conditions(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
-    cancel: &filament_exact::Cancel,
+    item: &ItemExec<'_>,
 ) -> Result<Option<fsl_eval::simulation::model::RouteConditions>, fsl_eval::simulation::ExpansionStop>
 {
-    route::conditions(system, timed, claim, cancel)
+    route::conditions(system, timed, claim, item)
 }
 
 pub use build::build_product;
@@ -251,7 +256,7 @@ pub use build::{
 };
 #[cfg(feature = "test-support")]
 pub use build::{
-    build_product_with_key_budget, build_product_with_region_route, build_product_with_work_scope,
+    build_product_with_key_budget, build_product_with_region_route,
     BudgetedProductError,
 };
 #[doc(hidden)]
@@ -273,10 +278,6 @@ pub use fair::{
     FairExpectedRewardResult, FairLongRunResult, FairProductError, FairRandomizedWitness,
     FairUnboundedResult, SchedulerChoice,
 };
-#[doc(hidden)]
-pub use fair::{
-    decide_fair_long_run_mdp_with_budget_and_meter, decide_fair_reachability_with_budget,
-};
 pub use fair_interval::decide_fair_reachability_threshold;
 #[doc(hidden)]
 pub use finite_horizon::round as round_probability;
@@ -287,28 +288,28 @@ pub use finite_horizon::{
 #[doc(hidden)]
 pub use finite_horizon::{
     build_reset_process, decide_measure_exact, decide_reset_process, decide_terminal_values,
-    QualifiedFhError,
 };
 
 /// Build FR-196's activated reset process for focused integration tests.
 #[cfg(feature = "test-support")]
 pub fn build_reset_process_for_test(
     prefix: &ProbProduct,
-    active: &[(ProbStateId, Rational)],
+    active: &[(ProbStateId, Q)],
+    item: &ItemExec<'_>,
 ) -> Result<Option<ResetProcess>, FhError> {
-    build_reset_process(prefix, active)
+    build_reset_process(prefix, active, item)
 }
 
 /// Optimize an FR-196 reset process for focused integration tests.
 #[cfg(feature = "test-support")]
 pub fn decide_reset_process_for_test(
     product: &ProbProduct,
-    terminal: &[Option<Rational>],
+    terminal: &[Option<Q>],
     objective: UnboundedObjective,
     limits: &ExactProbLimits,
-    cancel: &filament_exact::Cancel,
-) -> Result<(Vec<Rational>, Vec<Option<usize>>), UnboundedError> {
-    decide_reset_process(product, terminal, objective, limits, cancel)
+    item: &ItemExec<'_>,
+) -> Result<(Vec<Q>, Vec<Option<usize>>), UnboundedError> {
+    decide_reset_process(product, terminal, objective, limits, item)
 }
 pub use fsl_replay_base::product_action::{ClassDelta, FreeDelay, FreeDelayRow};
 pub use reward_interval::{decide_expected_reward_threshold, ExpectedRewardOutcome};
@@ -321,18 +322,13 @@ pub use unbounded::polling_dense_elimination;
 pub use unbounded::same_action;
 pub use unbounded::{
     avoiding_policy, decide_always, decide_expected_reward, decide_long_run_mdp,
-    decide_long_run_workload, decide_proper_terminal_expectation, decide_reachability,
+    decide_long_run_workload, decide_reachability,
     decide_reachability_threshold, decide_until, decide_until_threshold, ComponentValue,
     ExtRational, GainBias, LongRunResult, UnboundedError, UnboundedObjective, UnboundedOutcome,
     UnboundedResult, ZeroWeightResult,
 };
 #[doc(hidden)]
-pub use unbounded::{
-    charge_refinement_work, decide_always_with_budget, decide_delay_long_run_mdp,
-    decide_expected_reward_with_budget, decide_general_delay_long_run_mdp,
-    decide_long_run_mdp_with_budget_and_meter, decide_proper_terminal,
-    decide_reachability_with_budget, decide_until_with_budget, Graph, SolveControl,
-};
+pub use unbounded::{decide_delay_long_run_mdp, decide_general_delay_long_run_mdp, decide_proper_terminal, Graph};
 pub use witness::{
     action_steps, entry_choice, induced_chain, policy_action, produce_witness, witness_scheduler,
     EntryChoice, ProducedPath, ProducedStep, ProducedWitness, WitnessError, WitnessScope,
@@ -343,7 +339,7 @@ pub use witness::{choices_at, ProducedRandomizedWitness};
 pub use witness::{produce_partial_rejecting_witness, PartialRejectingWitnessInput};
 #[doc(hidden)]
 pub use witness::{
-    produce_quantile_witness, produce_randomized_witness, produce_witness_stopping, WitnessWork,
+    produce_quantile_witness, produce_randomized_witness, produce_witness_stopping,
 };
 
 #[doc(hidden)]
@@ -373,8 +369,9 @@ pub fn timed_certificate_scale(
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
     region: bool,
+    item: &ItemExec<'_>,
 ) -> Result<u64, ProductRefusal> {
-    digital::certificate_scale(system, timed, claim, region)
+    digital::certificate_scale(system, timed, claim, region, item)
 }
 
 /// Whether the claim is read by FR-196's window monitor, so that its timed
@@ -397,21 +394,21 @@ pub fn window_run(
     claim: fsl_semantics::source::ClaimRef<'_>,
     member: &serde_json::Value,
     model_classes: &[u32],
-) -> Option<WindowRun> {
-    WindowRun::start(
-        digital::residual_formula(system, timed, claim)?,
-        member,
-        model_classes,
-    )
+    item: &ItemExec<'_>,
+) -> Result<Option<WindowRun>, ProductRefusal> {
+    let Some(formula) = digital::residual_formula(system, timed, claim, item)? else {
+        return Ok(None);
+    };
+    Ok(WindowRun::start(formula, member, model_classes, item)?)
 }
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{CancelCause, Rational, Value};
+use filament_exact::{CancelCause, Rational, StorageBox};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::AutomatonError;
 use fsl_eval::model_subject::{ModelInstance, ModelSubject};
-use fsl_eval::simulation::model::{ClauseOutcome, ScheduledIdentity};
+use fsl_eval::simulation::model::ClauseOutcome;
 use fsl_eval::simulation::model::{NotMarkov, UndecidedSuccessor};
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{ExpansionStop, NotSimulated};
@@ -453,10 +450,10 @@ pub use fsl_eval::probabilistic::{
 #[derive(Clone, Debug)]
 pub struct Pending {
     /// The scheduled identity.
-    pub identity: ScheduledIdentity,
+    pub identity: Sid,
     /// The drawn random values, in declared order; empty for an operation
     /// with no random parameter.
-    pub random: Vec<Value>,
+    pub random: Values,
     /// The transition's canonical bytes, which identify the pair.
     identity_bytes: Vec<u8>,
 }
@@ -517,7 +514,11 @@ impl ProbKey {
     /// unbounded digital forms. The model member is the full encoded model
     /// and clock state; no Rust `Debug` representation participates.
     #[implements("FR-125-AC-9", "FR-875-AC-11")]
-    pub fn digital_cycle_identity(&self) -> String {
+    ///
+    /// # Errors
+    ///
+    /// The value, storage or cancellation stop while spelling an amount.
+    pub fn digital_cycle_identity(&self, item: &ItemExec<'_>) -> Result<String, Fail> {
         let mut identity = String::from("filament.probability-digital-cycle-state/v1;");
         match &self.binding {
             Some(binding) => {
@@ -532,7 +533,7 @@ impl ProbKey {
         }
         cycle_identity_field(&mut identity, &self.model);
         encode_cycle_monitor(&mut identity, self.monitor);
-        encode_cycle_accumulator(&mut identity, self.accumulator.as_ref());
+        encode_cycle_accumulator(&mut identity, self.accumulator.as_ref(), item)?;
         match &self.pending {
             Some(pending) => {
                 identity.push_str("pending=some;");
@@ -542,7 +543,7 @@ impl ProbKey {
             }
             None => identity.push_str("pending=none;"),
         }
-        identity
+        Ok(identity)
     }
 }
 
@@ -591,18 +592,22 @@ fn encode_cycle_monitor(identity: &mut String, monitor: Option<MonitorState>) {
     }
 }
 
-fn encode_cycle_accumulator(identity: &mut String, accumulator: Option<&Accumulator>) {
+fn encode_cycle_accumulator(
+    identity: &mut String,
+    accumulator: Option<&Accumulator>,
+    item: &ItemExec<'_>,
+) -> Result<(), Fail> {
     match accumulator {
         None => identity.push_str("accumulator=none;"),
         Some(Accumulator::Steps { activated, amount }) => {
             identity.push_str("accumulator=steps;");
             cycle_identity_bool(identity, *activated);
-            encode_cycle_amount(identity, amount);
+            encode_cycle_amount(identity, amount, item)?;
         }
         Some(Accumulator::Reward { activated, amount }) => {
             identity.push_str("accumulator=reward;");
             cycle_identity_bool(identity, *activated);
-            encode_cycle_amount(identity, amount);
+            encode_cycle_amount(identity, amount, item)?;
         }
         Some(Accumulator::CountFraction {
             true_count,
@@ -617,29 +622,39 @@ fn encode_cycle_accumulator(identity: &mut String, accumulator: Option<&Accumula
             total_sum,
         }) => {
             identity.push_str("accumulator=weighted-fraction;");
-            cycle_identity_rational(identity, true_sum);
-            cycle_identity_rational(identity, total_sum);
+            cycle_identity_rational(identity, true_sum, item)?;
+            cycle_identity_rational(identity, total_sum, item)?;
         }
     }
+    Ok(())
 }
 
-fn encode_cycle_amount(identity: &mut String, amount: &Amount) {
+fn encode_cycle_amount(
+    identity: &mut String,
+    amount: &Amount,
+    item: &ItemExec<'_>,
+) -> Result<(), Fail> {
     match amount {
         Amount::Exact(value) => {
             identity.push_str("exact;");
-            cycle_identity_rational(identity, value);
+            cycle_identity_rational(identity, value, item)?;
         }
         Amount::AboveBound => identity.push_str("above-bound;"),
         Amount::Censored => identity.push_str("censored;"),
     }
+    Ok(())
 }
 
-fn cycle_identity_rational(identity: &mut String, value: &Rational) {
-    cycle_identity_field(identity, value.numerator().as_big().to_string().as_bytes());
-    cycle_identity_field(
-        identity,
-        value.denominator().as_big().to_string().as_bytes(),
-    );
+fn cycle_identity_rational(
+    identity: &mut String,
+    value: &Rational,
+    item: &ItemExec<'_>,
+) -> Result<(), Fail> {
+    let numerator = item.integer_text(value.numerator())?;
+    cycle_identity_field(identity, numerator.as_str().as_bytes());
+    let denominator = item.integer_text(value.denominator())?;
+    cycle_identity_field(identity, denominator.as_str().as_bytes());
+    Ok(())
 }
 
 fn cycle_identity_bool(identity: &mut String, value: bool) {
@@ -660,6 +675,92 @@ fn cycle_identity_field(identity: &mut String, bytes: &[u8]) {
         let _ = write!(identity, "{byte:02x}");
     }
     identity.push(';');
+}
+
+/// A total order over accumulators for use as a map key. It is structural: two
+/// rationals order by numerator, then denominator, which is consistent with
+/// equality because rationals are held reduced. It is not the numeric order.
+fn accumulator_order(left: Option<&Accumulator>, right: Option<&Accumulator>) -> Ordering {
+    fn rank(accumulator: &Accumulator) -> u8 {
+        match accumulator {
+            Accumulator::Steps { .. } => 0,
+            Accumulator::Reward { .. } => 1,
+            Accumulator::CountFraction { .. } => 2,
+            Accumulator::WeightedFraction { .. } => 3,
+        }
+    }
+    fn rational_order(left: &Rational, right: &Rational) -> Ordering {
+        left.numerator()
+            .cmp(right.numerator())
+            .then_with(|| left.denominator().cmp(right.denominator()))
+    }
+    fn amount_order(left: &Amount, right: &Amount) -> Ordering {
+        match (left, right) {
+            (Amount::Exact(left), Amount::Exact(right)) => rational_order(left, right),
+            (Amount::Exact(_), _) => Ordering::Less,
+            (_, Amount::Exact(_)) => Ordering::Greater,
+            (Amount::AboveBound, Amount::AboveBound) | (Amount::Censored, Amount::Censored) => {
+                Ordering::Equal
+            }
+            (Amount::AboveBound, Amount::Censored) => Ordering::Less,
+            (Amount::Censored, Amount::AboveBound) => Ordering::Greater,
+        }
+    }
+    match (left, right) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Less,
+        (Some(_), None) => Ordering::Greater,
+        (Some(left), Some(right)) => rank(left).cmp(&rank(right)).then_with(|| {
+            match (left, right) {
+                (
+                    Accumulator::Steps {
+                        activated: left_activated,
+                        amount: left_amount,
+                    },
+                    Accumulator::Steps {
+                        activated: right_activated,
+                        amount: right_amount,
+                    },
+                )
+                | (
+                    Accumulator::Reward {
+                        activated: left_activated,
+                        amount: left_amount,
+                    },
+                    Accumulator::Reward {
+                        activated: right_activated,
+                        amount: right_amount,
+                    },
+                ) => left_activated
+                    .cmp(right_activated)
+                    .then_with(|| amount_order(left_amount, right_amount)),
+                (
+                    Accumulator::CountFraction {
+                        true_count: left_true,
+                        position_count: left_position,
+                    },
+                    Accumulator::CountFraction {
+                        true_count: right_true,
+                        position_count: right_position,
+                    },
+                ) => left_true
+                    .cmp(right_true)
+                    .then_with(|| left_position.cmp(right_position)),
+                (
+                    Accumulator::WeightedFraction {
+                        true_sum: left_true,
+                        total_sum: left_total,
+                    },
+                    Accumulator::WeightedFraction {
+                        true_sum: right_true,
+                        total_sum: right_total,
+                    },
+                ) => rational_order(left_true, right_true)
+                    .then_with(|| rational_order(left_total, right_total)),
+                _ => Ordering::Equal,
+            }
+        }),
+    }
 }
 
 impl PartialEq for ProbKey {
@@ -684,7 +785,7 @@ impl Ord for ProbKey {
             .then_with(|| self.activation_binding.cmp(&other.activation_binding))
             .then_with(|| self.model.cmp(&other.model))
             .then_with(|| self.monitor.cmp(&other.monitor))
-            .then_with(|| self.accumulator.cmp(&other.accumulator))
+            .then_with(|| accumulator_order(self.accumulator.as_ref(), other.accumulator.as_ref()))
             .then_with(|| self.pending.cmp(&other.pending))
     }
 }
@@ -697,7 +798,7 @@ pub enum ProductAction {
     Reset,
     /// A scheduled identity (FR-187): the operation, its receiver and its
     /// non-random arguments.
-    Identity(ScheduledIdentity),
+    Identity(Sid),
     /// The resolution of a draw with several post-states: the complete
     /// target key (SCH-2).
     PostState(Box<ProbKey>),
@@ -724,7 +825,7 @@ pub enum ProductAction {
     /// `action` names the identity taken.
     WorkloadResolve {
         /// The first identity the workload may resolve to.
-        identity: ScheduledIdentity,
+        identity: Sid,
         /// The digital units of delay before the resolution.
         delay: u64,
     },
@@ -738,7 +839,7 @@ pub enum ProductAction {
     /// action is one row choice per row (FR-196). The evaluators decide such a
     /// state by FR-204's row-factored operator, and
     /// [`free_delays_choice`] reads back the whole action a policy takes.
-    FreeDelays(Vec<FreeDelayRow>),
+    FreeDelays(StorageBox<Vec<FreeDelayRow>>),
 }
 
 /// One product edge, with its exact probability.
@@ -750,24 +851,24 @@ pub struct ProbEdge {
     pub choice: ProductAction,
     /// The edge's operation projection: the scheduled identity, none for a
     /// resolution or a stutter.
-    pub action: Option<ScheduledIdentity>,
+    pub action: Option<Sid>,
     /// The drawn random values, in declared order. Over every scheduler,
     /// draws of one action that reach the same post-state with the same
     /// rewards are one edge and carry none.
-    pub draw: Option<Vec<Value>>,
+    pub draw: Option<Values>,
     /// The target state.
     pub to: ProbStateId,
     /// The probability: the step probability under a workload, the draw's
     /// (summed over draws merged into the edge) over every scheduler, and 1
     /// at a resolution.
-    pub probability: Rational,
+    pub probability: Q,
     /// Exact elapsed time on this edge in the subject's declared time unit.
     /// Untimed edges carry zero.
-    pub elapsed: Rational,
+    pub elapsed: Q,
     /// Every reward of the model for the step, in ascending name order. A
     /// resolution edge carries each reward at 0: the draw's rewards are on the
     /// edge that took the draw, once.
-    pub rewards: Vec<(filament_exact::Identifier, Value)>,
+    pub rewards: Rewards,
 }
 
 /// A built product.
@@ -875,14 +976,14 @@ pub struct PathStep {
     /// tied continuations. Untimed paths retain their existing projection.
     pub choice: Option<ProductAction>,
     /// The scheduled identity; none for a silent timed or terminal stutter step.
-    pub action: Option<ScheduledIdentity>,
+    pub action: Option<Sid>,
     /// The drawn random values; none for the terminal stutter step.
-    pub draw: Option<Vec<Value>>,
+    pub draw: Option<Values>,
     /// The step's probability.
-    pub probability: Rational,
+    pub probability: Q,
     /// Exact elapsed time in the subject's declared time unit, zero for an
     /// untimed step.
-    pub elapsed: Rational,
+    pub elapsed: Q,
     /// The complete product key reached after this step and any scheduler
     /// resolution it requires.
     pub target: Box<ProbKey>,
@@ -905,7 +1006,7 @@ pub struct UndefinedPath {
     /// The model steps from the initial state, in order.
     pub steps: Vec<PathStep>,
     /// The product of the steps' probabilities.
-    pub probability: Rational,
+    pub probability: Q,
     /// The trace position of the state: the number of steps.
     pub position: u64,
     /// The complete canonical key of the model state.
@@ -946,7 +1047,7 @@ pub enum ProbBuild {
 }
 
 /// The budget or cancellation that ended a build.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProductStop {
     /// The original native construction failed physically.
     NativeConstruction(fsl_eval::simulation::ExpansionStop),
@@ -959,6 +1060,9 @@ pub enum ProductStop {
         /// Its value.
         value: u64,
     },
+    /// The item stopped at a count, a value or storage bound, its deadline or
+    /// a cancellation. A stop is never a verdict.
+    Record(Box<fsl_foundation::stop_record::StopRecord>),
     /// The request was cancelled.
     Cancelled(CancelCause),
 }
@@ -1091,4 +1195,13 @@ pub(crate) fn product_fault(invariant: &'static str) -> ProductRefusal {
         "exact-probabilistic",
         invariant,
     ))
+}
+
+impl From<item::Fail> for ProductRefusal {
+    fn from(fail: item::Fail) -> Self {
+        match fail {
+            item::Fail::Stopped(record) => Self::Stopped(ProductStop::Record(record)),
+            item::Fail::Kernel(_) => product_fault("exact-operation-is-defined"),
+        }
+    }
 }

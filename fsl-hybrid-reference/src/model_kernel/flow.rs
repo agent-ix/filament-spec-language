@@ -303,7 +303,6 @@ fn guard_instants_inner<'a>(
 mod tests {
     use super::*;
     use filament_exact::Cancel;
-    use fsl_replay::HybridReplayMeter;
     use fsl_semantics::check::{CompareOp, HybridTerm, VariableIndex};
     use ix_trace_rs::trace;
 
@@ -325,13 +324,7 @@ mod tests {
         let rate = source.root(&rate);
         let atom = source.root(&atom);
         let cancel = Cancel::new();
-        let mut meter = HybridReplayMeter::new(19);
-        meter.consumed = 11;
-        let resources = Resources {
-            meter: &mut meter,
-            cancel: &cancel,
-            deadline: None,
-        };
+        let resources = Resources::new(&cancel, None);
         let solved = solution(&mut source, &[rate], &[q(8)], &resources)
             .unwrap()
             .unwrap();
@@ -340,7 +333,6 @@ mod tests {
             guard_instants(&mut source, atom, &solved, &resources).unwrap(),
             Some(vec![q(3)])
         );
-        assert_eq!(resources.meter.consumed, 11);
     }
 
     #[trace("FSpec-FR-193-AC-12")]
@@ -355,13 +347,7 @@ mod tests {
         let cycle = HybridTerm::Variable(VariableIndex::new(0));
         let mut source = Source::new(&graph);
         let cancel = Cancel::new();
-        let mut meter = HybridReplayMeter::new(4);
-        meter.consumed = 3;
-        let resources = Resources {
-            meter: &mut meter,
-            cancel: &cancel,
-            deadline: None,
-        };
+        let resources = Resources::new(&cancel, None);
         let cursor = source.root(&rate);
         assert_eq!(
             solution(&mut source, &[cursor], &[q(1)], &resources).unwrap(),
@@ -372,6 +358,5 @@ mod tests {
             solution(&mut source, &[cursor], &[q(1)], &resources).unwrap(),
             None
         );
-        assert_eq!(resources.meter.consumed, 3);
     }
 }

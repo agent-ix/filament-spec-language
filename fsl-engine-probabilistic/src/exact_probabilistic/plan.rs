@@ -11,12 +11,14 @@ use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ReachTarget;
 use filament_checked::model::probabilistic::Weighting;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Identifier, Meter, Rational, Value};
+use filament_exact::{Identifier, Rational, Stop, StorageBox, Value};
+use fsl_eval::probabilistic::MeasureError;
 use fsl_eval::automaton::{translate_body, Monitor, PropertyAutomaton, StateId};
 use fsl_foundation::Span;
 
 use crate::model_check::false_extension::false_extension_rejects;
 
+use super::item::ItemExec;
 use super::{
     Accumulator, FormulaState, MonitorState, MonitorVerdict, PredicateRole, UndefinedRead,
 };
@@ -35,6 +37,19 @@ fn reward_weight(
         Some(Weighting::Reward(name)) => Ok(Some(name)),
         Some(Weighting::Delay) => Err(PlanFault::TimedFormShape { span }),
     }
+}
+
+/// A kernel stop of a measure's exact values as the plan's fault.
+fn measure_stop(stop: Stop) -> PlanFault {
+    PlanFault::Measure(MeasureError::from(stop))
+}
+
+/// `threshold` as one leased allocation of the item's storage.
+fn share(threshold: &Rational, item: &ItemExec<'_>) -> Result<StorageBox<Rational>, PlanFault> {
+    let copy = threshold
+        .checked_copy(item.bounds(), item.storage())
+        .map_err(measure_stop)?;
+    StorageBox::admitted(copy, item.bounds(), item.storage()).map_err(measure_stop)
 }
 
 /// How the claim's control advances.
@@ -57,7 +72,7 @@ impl<'c> Plan<'c> {
     pub fn of(
         claim: fsl_semantics::source::ClaimRef<'c>,
         max_automaton_states: u64,
-        meter: Meter,
+        item: &ItemExec<'_>,
     ) -> Result<(Self, Reads<'c>), PlanFault> {
         let claim_ref = claim;
         let claim = claim.claim();
@@ -78,7 +93,7 @@ impl<'c> Plan<'c> {
                     evaluator_formula,
                     evaluator_profile,
                     max_automaton_states,
-                    meter,
+                    item.cancel().clone(),
                 )?;
                 let reads = automaton
                     .atoms()
@@ -113,6 +128,7 @@ impl<'c> Plan<'c> {
                 threshold(bound),
                 claim_ref.facts().span(),
                 elapsed_span(claim_ref),
+                item,
             )?,
             ProbForm::Quantile {
                 measure,
@@ -123,6 +139,7 @@ impl<'c> Plan<'c> {
                 threshold(bound),
                 claim_ref.facts().span(),
                 elapsed_span(claim_ref),
+                item,
             )?,
             ProbForm::MeanOfFraction { fraction, .. } => (
                 Self::Bounded(fsl_eval::probabilistic::MeasurePlan::Fraction {
@@ -160,6 +177,7 @@ impl<'c> Plan<'c> {
         threshold: &Rational,
         span: Span,
         elapsed: Span,
+        item: &ItemExec<'_>,
     ) -> Result<(Self, Reads<'c>), PlanFault> {
         let role =
             |role, predicate: &'c CheckedPredicate| (UndefinedRead::Predicate(role), predicate);
@@ -173,7 +191,7 @@ impl<'c> Plan<'c> {
             } => (
                 Self::Bounded(fsl_eval::probabilistic::MeasurePlan::Measure {
                     reward: Some(reward),
-                    threshold: threshold.clone(),
+                    threshold: share(threshold, item)?,
                     within: *within,
                 }),
                 vec![
@@ -189,7 +207,7 @@ impl<'c> Plan<'c> {
             } => (
                 Self::Bounded(fsl_eval::probabilistic::MeasurePlan::Measure {
                     reward: None,
-                    threshold: threshold.clone(),
+                    threshold: share(threshold, item)?,
                     within: *within,
                 }),
                 vec![
@@ -215,7 +233,7 @@ impl<'c> Plan<'c> {
     pub fn start(
         &mut self,
         truths: &[bool],
-        meter: &mut filament_exact::Meter,
+        item: &ItemExec<'_>,
     ) -> Result<(Option<MonitorState>, Option<Accumulator>), PlanFault> {
         match self {
             Self::Formula(monitor) => {
@@ -223,7 +241,9 @@ impl<'c> Plan<'c> {
                 let state = read_letter(monitor, initial, truths)?;
                 Ok((Some(MonitorState::Formula(state)), None))
             }
-            Self::Bounded(plan) => plan.start(truths, meter).map_err(PlanFault::Measure),
+            Self::Bounded(plan) => plan
+                .start(truths, item.bounds(), item.storage())
+                .map_err(PlanFault::Measure),
             Self::Labels => Ok((None, None)),
         }
     }
@@ -233,7 +253,7 @@ impl<'c> Plan<'c> {
     /// a letter or activating a measure.
     pub(super) fn initial_control(
         &mut self,
-        meter: &mut filament_exact::Meter,
+        item: &ItemExec<'_>,
     ) -> Result<(Option<MonitorState>, Option<Accumulator>), PlanFault> {
         match self {
             Self::Formula(monitor) => Ok((
@@ -242,7 +262,9 @@ impl<'c> Plan<'c> {
                 ))),
                 None,
             )),
-            Self::Bounded(plan) => plan.initial_control(meter).map_err(PlanFault::Measure),
+            Self::Bounded(plan) => plan
+                .initial_control(item.bounds(), item.storage())
+                .map_err(PlanFault::Measure),
             Self::Labels => Ok((None, None)),
         }
     }
@@ -264,7 +286,7 @@ impl<'c> Plan<'c> {
         source: &[bool],
         post: &[bool],
         rewards: &[(Identifier, Value)],
-        meter: &mut filament_exact::Meter,
+        item: &ItemExec<'_>,
     ) -> Result<(Option<MonitorState>, Option<Accumulator>), PlanFault> {
         match (self, monitor, accumulator) {
             (Self::Formula(monitor), Some(MonitorState::Formula(state)), None) => {
@@ -275,7 +297,15 @@ impl<'c> Plan<'c> {
                 Ok((Some(MonitorState::Formula(state)), None))
             }
             (Self::Bounded(plan), monitor, accumulator) => plan
-                .step(monitor, accumulator, source, post, rewards, meter)
+                .step(
+                    monitor,
+                    accumulator,
+                    source,
+                    post,
+                    rewards,
+                    item.bounds(),
+                    item.storage(),
+                )
                 .map_err(PlanFault::Measure),
             (Self::Labels, None, None) => Ok((None, None)),
             _ => Err(PlanFault::Broken("control-matches-plan")),

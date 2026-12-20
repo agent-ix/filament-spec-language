@@ -15,48 +15,16 @@
 //! state. The checker has its own monitor (FR-921 item 6); the two share no
 //! code, so a defect here is not certified.
 
+use crate::exact_probabilistic::Q;
 use super::ProductRefusal;
-use filament_exact::{Integer, Meter, Outcome, Rational, RationalArithmetic};
+use super::item::ItemExec;
+use filament_exact::{Integer, Rational};
 use fsl_eval::simulation::model::{WindowLock, WindowLockValue, LOCKED_WINDOW_MEASURE};
 use filament_checked::model::probabilistic::Bound;
 use ix_trace_rs::implements;
 
-/// Duration arithmetic spends the original item's scalar and work allowance.
-#[implements("FR-196-AC-32", "FR-204-AC-59")]
-pub(super) fn duration_arithmetic(
-    operation: RationalArithmetic<'_>,
-    meter: &mut Meter,
-) -> Result<Rational, ProductRefusal> {
-    if let Some(cancel) = meter.cancel() {
-        cancel.poll();
-        if let Some(cause) = cancel.tripped() {
-            return Err(ProductRefusal::Stopped(super::ProductStop::Cancelled(
-                cause,
-            )));
-        }
-    }
-    let outcome = filament_exact::evaluate_rational_arithmetic(operation, None, meter);
-    if let Some(cause) = meter.cancel().and_then(filament_exact::Cancel::tripped) {
-        return Err(ProductRefusal::Stopped(super::ProductStop::Cancelled(
-            cause,
-        )));
-    }
-    match outcome {
-        Outcome::Completed(value) => Ok(value),
-        Outcome::Incomplete(cause) => Err(ProductRefusal::predicate_refused(
-            fsl_eval::simulation::model::ClauseOutcome::Incomplete(cause),
-        )),
-        Outcome::Undefined(_) | Outcome::Refused(_) => Err(ProductRefusal::Internal(
-            filament_semantic_value::catalog::InternalFault::new(
-                "exact-window-duration",
-                "nonnegative-duration-and-positive-scale",
-            ),
-        )),
-    }
-}
-
 /// What a time-window measure reads and how its terminal payoff is read.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub(super) enum WindowMeasure {
     /// `probability op θ [steps from holds(A) until holds(B) within h op c]`.
     Steps {
@@ -92,7 +60,7 @@ pub(super) enum FractionWeight {
 }
 
 /// How a fraction's value is paid at a terminal state.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub(super) enum FractionRead {
     /// `mean of (fraction ...)`: the value itself.
     Mean,
@@ -137,16 +105,16 @@ pub(super) enum FractionPhase {
 }
 
 /// The amount of a `steps` or `accumulate` measure since activation.
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(super) enum Amount {
     /// The exact amount, at most the claim's threshold `c`.
-    Exact(Rational),
+    Exact(Q),
     /// Every amount above `c`: the one value that keeps the product finite.
     AboveBound,
 }
 
 /// The measure part of a window monitor's state.
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(super) enum WindowControl {
     /// A `steps` or `accumulate` measure.
     Interval {
@@ -162,14 +130,14 @@ pub(super) enum WindowControl {
         /// `P` at the current position, which a later step leaves.
         here: bool,
         /// The weighted count `t` of window positions where `P` holds.
-        weighted: Rational,
+        weighted: Q,
         /// The total weight `T` of the window positions read so far.
-        total: Rational,
+        total: Q,
     },
 }
 
 /// The state of a window monitor: the window clock and the measure.
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(super) struct WindowState {
     /// The scaled horizon `H`.
     pub(super) horizon: u64,
@@ -185,33 +153,21 @@ pub(super) struct WindowState {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum WindowPayoff {
     /// An exact value.
-    Value(Rational),
+    Value(Q),
     /// A complete fraction whose window positions weigh 0 in total: a
     /// division by zero (FSpec FR-421 "Time-window measures").
     Undefined,
 }
 
-fn zero() -> Rational {
-    Rational::from_integer(Integer::from(0_i64))
+fn indicator(holds: bool, item: &ItemExec<'_>) -> Result<Q, ProductRefusal> {
+    Ok(if holds { item.one()? } else { item.zero()? })
 }
 
-fn one() -> Rational {
-    Rational::from_integer(Integer::from(1_i64))
-}
-
-fn indicator(holds: bool) -> Rational {
-    if holds {
-        one()
-    } else {
-        zero()
-    }
-}
-
-fn meets(value: &Rational, bound: &Bound) -> bool {
-    match bound {
-        Bound::AtLeast(threshold) => value >= threshold,
-        Bound::AtMost(threshold) => value <= threshold,
-    }
+fn meets(value: &Rational, bound: &Bound, item: &ItemExec<'_>) -> Result<bool, ProductRefusal> {
+    Ok(match bound {
+        Bound::AtLeast(threshold) => item.ge(value, threshold)?,
+        Bound::AtMost(threshold) => item.le(value, threshold)?,
+    })
 }
 
 impl WindowState {
@@ -234,7 +190,13 @@ impl WindowMeasure {
     /// The monitor at position 0, where the window clock is 0, reading
     /// `at`.
     #[implements("FR-196-AC-32", "FR-204-AC-59")]
-    pub(super) fn start(&self, horizon: u64, positions: bool, at: Reading) -> WindowState {
+    pub(super) fn start(
+        &self,
+        horizon: u64,
+        positions: bool,
+        at: Reading,
+        item: &ItemExec<'_>,
+    ) -> Result<WindowState, ProductRefusal> {
         let control = match self {
             Self::Steps { .. } | Self::Accumulate { .. } => WindowControl::Interval {
                 phase: match (at.from, at.until) {
@@ -242,12 +204,14 @@ impl WindowMeasure {
                     (true, false) => IntervalPhase::Active,
                     (false, _) => IntervalPhase::Inactive,
                 },
-                amount: Amount::Exact(zero()),
+                amount: Amount::Exact(item.zero()?),
             },
             Self::Fraction { weight, .. } => {
                 let (weighted, total) = match weight {
-                    FractionWeight::Reward | FractionWeight::Delay => (zero(), zero()),
-                    FractionWeight::Positions => (indicator(at.holds), one()),
+                    FractionWeight::Reward | FractionWeight::Delay => {
+                        (item.zero()?, item.zero()?)
+                    }
+                    FractionWeight::Positions => (indicator(at.holds, item)?, item.one()?),
                 };
                 WindowControl::Fraction {
                     phase: if *weight == FractionWeight::Delay && horizon == 0 {
@@ -261,12 +225,12 @@ impl WindowMeasure {
                 }
             }
         };
-        WindowState {
+        Ok(WindowState {
             horizon,
             clock: 0,
             positions,
             control,
-        }
+        })
     }
 
     /// A delay of `units` scaled units. It reads no position; taking the
@@ -279,7 +243,7 @@ impl WindowMeasure {
         &self,
         state: &mut WindowState,
         units: u64,
-        meter: &mut Meter,
+        item: &ItemExec<'_>,
     ) -> Result<(), ProductRefusal> {
         if state.is_decided() || state.positions {
             return Ok(());
@@ -298,13 +262,13 @@ impl WindowMeasure {
         ) = (self, &mut state.control)
         {
             let elapsed = units.min(state.horizon.saturating_sub(state.clock));
-            let duration = Rational::from_integer(Integer::from(elapsed));
+            let duration = item.from_integer(&Integer::from(elapsed))?;
             let next_weighted = if *here {
-                duration_arithmetic(RationalArithmetic::Add(weighted, &duration), meter)?
+                item.add(weighted, &duration)?
             } else {
                 weighted.clone()
             };
-            let next_total = duration_arithmetic(RationalArithmetic::Add(total, &duration), meter)?;
+            let next_total = item.add(total, &duration)?;
             *weighted = next_weighted;
             *total = next_total;
             state.clock = state.clock.saturating_add(elapsed);
@@ -336,9 +300,15 @@ impl WindowMeasure {
     /// A discrete step with reward `reward` to a post-state reading `post`,
     /// taken at the current window clock.
     #[implements("FR-196-AC-32", "FR-204-AC-59")]
-    pub(super) fn step(&self, state: &mut WindowState, reward: &Rational, post: Reading) {
+    pub(super) fn step(
+        &self,
+        state: &mut WindowState,
+        reward: &Rational,
+        post: Reading,
+        item: &ItemExec<'_>,
+    ) -> Result<(), ProductRefusal> {
         if state.is_decided() {
-            return;
+            return Ok(());
         }
         let current_in_window = state.in_window();
         if state.positions {
@@ -356,13 +326,16 @@ impl WindowMeasure {
                 if *phase == IntervalPhase::Active {
                     if let Amount::Exact(value) = &*amount {
                         let next = match self {
-                            Self::Steps { .. } => value.add(&one()),
-                            _ => value.add(reward),
+                            Self::Steps { .. } => {
+                                let one = item.one()?;
+                                item.add(value, &one)?
+                            }
+                            _ => item.add(value, reward)?,
                         };
                         let threshold = match bound {
                             Bound::AtLeast(threshold) | Bound::AtMost(threshold) => threshold,
                         };
-                        *amount = if &next > threshold {
+                        *amount = if item.gt(&next, threshold)? {
                             Amount::AboveBound
                         } else {
                             Amount::Exact(next)
@@ -395,16 +368,18 @@ impl WindowMeasure {
                 // when the delay already took the clock past `H`; a position-count
                 // window weighs only the positions inside it.
                 if (!state.positions || current_in_window) && *weight == FractionWeight::Reward {
-                    *total = total.add(reward);
+                    *total = item.add(total, reward)?;
                     if *here {
-                        *weighted = weighted.add(reward);
+                        *weighted = item.add(weighted, reward)?;
                     }
                 }
                 if post_in_window {
                     *here = post.holds;
                     if *weight == FractionWeight::Positions {
-                        *total = total.add(&one());
-                        *weighted = weighted.add(&indicator(post.holds));
+                        let one = item.one()?;
+                        *total = item.add(total, &one)?;
+                        let held = indicator(post.holds, item)?;
+                        *weighted = item.add(weighted, &held)?;
                     }
                 } else {
                     *phase = FractionPhase::Complete;
@@ -413,6 +388,7 @@ impl WindowMeasure {
             (Self::Steps { .. } | Self::Accumulate { .. }, WindowControl::Fraction { .. })
             | (Self::Fraction { .. }, WindowControl::Interval { .. }) => {}
         }
+        Ok(())
     }
 
     /// Entry into the idle tail. Its stutters repeat the quiescent state, so a
@@ -425,7 +401,7 @@ impl WindowMeasure {
     pub(super) fn enter_tail(
         &self,
         state: &mut WindowState,
-        meter: &mut Meter,
+        item: &ItemExec<'_>,
     ) -> Result<(), ProductRefusal> {
         if state.is_decided() {
             return Ok(());
@@ -437,7 +413,7 @@ impl WindowMeasure {
                 ..
             }
         ) {
-            self.delay(state, state.horizon.saturating_sub(state.clock), meter)?;
+            self.delay(state, state.horizon.saturating_sub(state.clock), item)?;
             return Ok(());
         }
         match (self, &mut state.control) {
@@ -456,68 +432,19 @@ impl WindowMeasure {
 
     /// The payoff of a decided state, `None` while the measure is open.
     #[implements("FR-196-AC-32", "FR-204-AC-59")]
-    pub(super) fn funded_payoff(
+    pub(super) fn payoff(
         &self,
         state: &WindowState,
         locked: bool,
-        meter: &mut Meter,
+        item: &ItemExec<'_>,
     ) -> Result<Option<WindowPayoff>, ProductRefusal> {
-        let Self::Fraction {
-            weight: FractionWeight::Delay,
-            read,
-        } = self
-        else {
-            return Ok(if locked {
-                Some(self.locked_payoff(state))
-            } else {
-                self.payoff(state)
-            });
-        };
-        let early_lock = locked && state.clock < state.horizon;
-        if !early_lock && !state.is_decided() {
+        if locked {
+            return Ok(Some(self.locked_payoff(state, item)?));
+        }
+        if !state.is_decided() {
             return Ok(None);
         }
-        let WindowControl::Fraction {
-            weighted, total, ..
-        } = &state.control
-        else {
-            return Err(ProductRefusal::Internal(
-                filament_semantic_value::catalog::InternalFault::new(
-                    "exact-window-duration",
-                    "fraction-control",
-                ),
-            ));
-        };
-        let value = if early_lock {
-            zero()
-        } else if total.is_zero() {
-            return Ok(Some(WindowPayoff::Undefined));
-        } else {
-            duration_arithmetic(RationalArithmetic::Divide(weighted, total), meter)?
-        };
-        let value = match read {
-            FractionRead::Mean => value,
-            FractionRead::Compare(bound) => {
-                let (Bound::AtLeast(threshold) | Bound::AtMost(threshold)) = bound;
-                let difference =
-                    duration_arithmetic(RationalArithmetic::Subtract(&value, threshold), meter)?;
-                indicator(match bound {
-                    Bound::AtLeast(_) => !difference.numerator().is_negative(),
-                    Bound::AtMost(_) => {
-                        difference.numerator().is_negative() || difference.is_zero()
-                    }
-                })
-            }
-        };
-        Ok(Some(WindowPayoff::Value(value)))
-    }
-
-    /// Legacy reward and position readings; Delay production uses funded_payoff.
-    pub(super) fn payoff(&self, state: &WindowState) -> Option<WindowPayoff> {
-        if !state.is_decided() {
-            return None;
-        }
-        Some(self.settled(state))
+        Ok(Some(self.settled(state, item)?))
     }
 
     /// The payoff of a time-locked state, read from its own window clock and
@@ -531,7 +458,11 @@ impl WindowMeasure {
     /// The value of an open measure is looked up in B-10's
     /// [`LOCKED_WINDOW_MEASURE`], not derived here.
     #[implements("FSpec-FR-407-AC-27")]
-    pub(super) fn locked_payoff(&self, state: &WindowState) -> WindowPayoff {
+    pub(super) fn locked_payoff(
+        &self,
+        state: &WindowState,
+        item: &ItemExec<'_>,
+    ) -> Result<WindowPayoff, ProductRefusal> {
         let lock = match &state.control {
             WindowControl::Interval {
                 phase: IntervalPhase::Inactive,
@@ -555,7 +486,7 @@ impl WindowMeasure {
         });
         let mut locked = state.clone();
         match (value, &mut locked.control) {
-            (Some(WindowLockValue::Zero), _) => return self.fraction_payoff(&zero()),
+            (Some(WindowLockValue::Zero), _) => return self.fraction_payoff(&item.zero()?, item),
             (Some(WindowLockValue::Unactivated), WindowControl::Interval { phase, .. }) => {
                 *phase = IntervalPhase::Unactivated;
             }
@@ -565,18 +496,22 @@ impl WindowMeasure {
             (_, WindowControl::Fraction { phase, .. }) => *phase = FractionPhase::Complete,
             (None, WindowControl::Interval { .. }) => {}
         }
-        self.settled(&locked)
+        self.settled(&locked, item)
     }
 
-    fn settled(&self, state: &WindowState) -> WindowPayoff {
+    fn settled(
+        &self,
+        state: &WindowState,
+        item: &ItemExec<'_>,
+    ) -> Result<WindowPayoff, ProductRefusal> {
         match &state.control {
             WindowControl::Interval { phase, amount } => {
                 let bound = match self {
                     Self::Steps { bound } | Self::Accumulate { bound } => bound,
-                    Self::Fraction { .. } => return WindowPayoff::Value(zero()),
+                    Self::Fraction { .. } => return Ok(WindowPayoff::Value(item.zero()?)),
                 };
                 let satisfied = match (phase, amount) {
-                    (IntervalPhase::Complete, Amount::Exact(value)) => meets(value, bound),
+                    (IntervalPhase::Complete, Amount::Exact(value)) => meets(value, bound, item)?,
                     (IntervalPhase::Complete | IntervalPhase::Censored, _) => {
                         matches!(bound, Bound::AtLeast(_))
                     }
@@ -587,25 +522,29 @@ impl WindowMeasure {
                         _,
                     ) => false,
                 };
-                WindowPayoff::Value(indicator(satisfied))
+                Ok(WindowPayoff::Value(indicator(satisfied, item)?))
             }
             WindowControl::Fraction {
                 weighted, total, ..
-            } => match weighted.div(total) {
-                Some(value) => self.fraction_payoff(&value),
-                None => WindowPayoff::Undefined,
+            } => match item.div(weighted, total)? {
+                Some(value) => self.fraction_payoff(&value, item),
+                None => Ok(WindowPayoff::Undefined),
             },
         }
     }
 
-    fn fraction_payoff(&self, value: &Rational) -> WindowPayoff {
-        match self {
+    fn fraction_payoff(
+        &self,
+        value: &Q,
+        item: &ItemExec<'_>,
+    ) -> Result<WindowPayoff, ProductRefusal> {
+        Ok(match self {
             Self::Fraction {
                 read: FractionRead::Compare(bound),
                 ..
-            } => WindowPayoff::Value(indicator(meets(value, bound))),
+            } => WindowPayoff::Value(indicator(meets(value, bound, item)?, item)?),
             _ => WindowPayoff::Value(value.clone()),
-        }
+        })
     }
 }
 
@@ -623,10 +562,6 @@ fn ended(phase: IntervalPhase) -> IntervalPhase {
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
-
-    fn meter() -> Meter {
-        Meter::new(fsl_replay_base::limits::AccountingLimits::default().0)
-    }
 
     #[trace("FR-196-AC-32", "FR-204-AC-59")]
     #[test]
@@ -659,7 +594,7 @@ mod tests {
         );
         assert_eq!(direct, split);
         assert_eq!(direct.clock, 5);
-        assert_eq!(measure.payoff(&direct), Some(WindowPayoff::Value(q(3, 5))));
+        assert_eq!(measure.read_payoff(&direct), Some(WindowPayoff::Value(q(3, 5))));
         assert!(
             matches!(direct.control, WindowControl::Fraction { weighted, total, phase: FractionPhase::Complete, .. }
             if weighted == n(3) && total == n(5))
@@ -670,7 +605,7 @@ mod tests {
             p(false),
             &[Move::Delay(5), Move::Step(1, p(true)), Move::Tail],
         );
-        assert_eq!(measure.payoff(&endpoint), Some(WindowPayoff::Value(n(0))));
+        assert_eq!(measure.read_payoff(&endpoint), Some(WindowPayoff::Value(n(0))));
     }
 
     #[trace("FR-196-AC-32", "FR-204-AC-59", "FSpec-FR-407-AC-27")]
@@ -689,50 +624,97 @@ mod tests {
                 Move::Tail,
             ],
         );
-        assert_eq!(measure.payoff(&idle), Some(WindowPayoff::Value(q(3, 5))));
+        assert_eq!(measure.read_payoff(&idle), Some(WindowPayoff::Value(q(3, 5))));
         let locked = walk(&measure, 5, p(true), &[Move::Delay(2)]);
-        assert_eq!(measure.payoff(&locked), None);
-        assert_eq!(measure.locked_payoff(&locked), WindowPayoff::Value(n(0)));
+        assert_eq!(measure.read_payoff(&locked), None);
+        assert_eq!(measure.read_locked(&locked), WindowPayoff::Value(n(0)));
         assert_eq!(
-            measure.payoff(&measure.start(0, false, p(true))),
+            measure.read_payoff(&measure.begin(0, false, p(true))),
             Some(WindowPayoff::Undefined)
         );
     }
-
     #[trace("FR-204-AC-59")]
     #[test]
-    fn duration_arithmetic_preserves_the_actual_allowance_and_cancel_cause() {
+    fn duration_arithmetic_deadline_and_cancel_are_stops_never_a_refusal() {
+        use fsl_foundation::stop_record::StopCause;
         let measure = mean(FractionWeight::Delay);
-        let original = measure.start(5, false, p(true));
-        let mut state = original.clone();
-        let mut limits = fsl_replay_base::limits::AccountingLimits::default().0;
-        limits.work_units = 0;
-        let stopped = measure.delay(&mut state, 2, &mut Meter::new(limits));
-        assert!(matches!(
-            stopped,
-            Err(ProductRefusal::PredicateRefused(outcome))
-                if matches!(outcome.as_ref(), fsl_eval::simulation::model::ClauseOutcome::Incomplete(_))
-        ));
-        assert_eq!(state, original);
-        let cancel = filament_exact::Cancel::new();
-        cancel.cancel(filament_exact::CancelCause::Deadline);
-        let stopped = measure.delay(&mut state, 2, &mut meter().with_cancel(cancel));
-        assert!(matches!(
-            stopped,
-            Err(ProductRefusal::Stopped(
-                super::super::ProductStop::Cancelled(filament_exact::CancelCause::Deadline)
-            ))
-        ));
-        assert_eq!(state, original);
+        let original = measure.begin(5, false, p(true));
+        for (cause, expected) in [
+            (filament_exact::CancelCause::Deadline, StopCause::Deadline),
+            (filament_exact::CancelCause::Requested, StopCause::Cancelled),
+        ] {
+            let mut state = original.clone();
+            let cancel = filament_exact::Cancel::new();
+            cancel.cancel(cause);
+            let item = super::super::item::fixture::item_with(cancel, u64::MAX);
+            let stopped = measure.delay(&mut state, 2, &item);
+            assert!(matches!(
+                stopped,
+                Err(ProductRefusal::Stopped(super::super::ProductStop::Record(record)))
+                    if record.cause == expected
+            ));
+            assert_eq!(state, original);
+        }
+    }
+    thread_local! {
+        static ITEM: &'static ItemExec<'static> =
+            super::super::item::fixture::shared(filament_exact::Cancel::new());
     }
 
-    fn q(numerator: i64, denominator: i64) -> Rational {
-        Rational::new(Integer::from(numerator), Integer::from(denominator))
+    /// The test thread's item: every value a test builds is leased from it.
+    fn item() -> &'static ItemExec<'static> {
+        ITEM.with(|item| *item)
+    }
+
+    fn q(numerator: i64, denominator: i64) -> Q {
+        item()
+            .small(numerator, denominator)
             .expect("nonzero denominator")
     }
 
-    fn n(value: i64) -> Rational {
+    fn n(value: i64) -> Q {
         q(value, 1)
+    }
+
+    /// The kernel rational a claim bound carries.
+    fn bound_value(numerator: i64, denominator: i64) -> Rational {
+        item()
+            .kernel(Rational::from_parts(
+                &Integer::from(numerator),
+                &Integer::from(denominator),
+                item().bounds(),
+                item().storage(),
+            ))
+            .expect("an admitted bound")
+    }
+
+    /// The measure's moves over the test item, which cannot stop.
+    trait Drive {
+        fn begin(&self, horizon: u64, positions: bool, at: Reading) -> WindowState;
+        fn advance(&self, state: &mut WindowState, reward: &Rational, post: Reading);
+        fn read_payoff(&self, state: &WindowState) -> Option<WindowPayoff>;
+        fn read_locked(&self, state: &WindowState) -> WindowPayoff;
+    }
+
+    impl Drive for WindowMeasure {
+        fn begin(&self, horizon: u64, positions: bool, at: Reading) -> WindowState {
+            self.start(horizon, positions, at, item())
+                .expect("an admitted start")
+        }
+
+        fn advance(&self, state: &mut WindowState, reward: &Rational, post: Reading) {
+            self.step(state, reward, post, item())
+                .expect("an admitted step");
+        }
+
+        fn read_payoff(&self, state: &WindowState) -> Option<WindowPayoff> {
+            self.payoff(state, false, item()).expect("an admitted payoff")
+        }
+
+        fn read_locked(&self, state: &WindowState) -> WindowPayoff {
+            self.locked_payoff(state, item())
+                .expect("an admitted locked payoff")
+        }
     }
 
     fn p(holds: bool) -> Reading {
@@ -757,15 +739,15 @@ mod tests {
     }
 
     fn walk(measure: &WindowMeasure, horizon: u64, start: Reading, moves: &[Move]) -> WindowState {
-        let mut state = measure.start(horizon, false, start);
+        let mut state = measure.begin(horizon, false, start);
         for next in moves {
             match next {
                 Move::Delay(units) => measure
-                    .delay(&mut state, *units, &mut meter())
+                    .delay(&mut state, *units, item())
                     .expect("admitted duration"),
-                Move::Step(reward, post) => measure.step(&mut state, &n(*reward), *post),
+                Move::Step(reward, post) => measure.advance(&mut state, &n(*reward), *post),
                 Move::Tail => measure
-                    .enter_tail(&mut state, &mut meter())
+                    .enter_tail(&mut state, item())
                     .expect("admitted tail"),
             }
         }
@@ -781,17 +763,17 @@ mod tests {
 
     fn steps_at_most(c: i64) -> WindowMeasure {
         WindowMeasure::Steps {
-            bound: Bound::AtMost(n(c)),
+            bound: Bound::AtMost(bound_value(c, 1)),
         }
     }
 
     fn accumulate_at_most(c: i64) -> WindowMeasure {
         WindowMeasure::Accumulate {
-            bound: Bound::AtMost(n(c)),
+            bound: Bound::AtMost(bound_value(c, 1)),
         }
     }
 
-    fn value(payoff: Option<WindowPayoff>) -> Rational {
+    fn value(payoff: Option<WindowPayoff>) -> Q {
         match payoff {
             Some(WindowPayoff::Value(value)) => value,
             other => panic!("expected a decided value, got {other:?}"),
@@ -834,7 +816,7 @@ mod tests {
                 let measure = mean(weight);
                 let state = walk(&measure, horizon, p(true), &moves);
                 assert_eq!(
-                    measure.locked_payoff(&state),
+                    measure.read_locked(&state),
                     WindowPayoff::Value(expected.clone()),
                     "over [0, {horizon}] with {weight:?}"
                 );
@@ -860,14 +842,14 @@ mod tests {
                 Move::Step(3, p(false)),
             ],
         );
-        assert_eq!(value(measure.payoff(&state)), q(3, 4));
+        assert_eq!(value(measure.read_payoff(&state)), q(3, 4));
         let tail = walk(
             &measure,
             5,
             p(false),
             &[Move::Delay(2), Move::Step(1, p(true)), Move::Tail],
         );
-        assert_eq!(value(measure.payoff(&tail)), n(0));
+        assert_eq!(value(measure.read_payoff(&tail)), n(0));
     }
 
     /// FSpec FR-407-AC-21, the vectors read from position 0: stamps 0, 1, 5,
@@ -892,7 +874,7 @@ mod tests {
                 Move::Step(0, p(false)),
             ],
         );
-        assert_eq!(value(measure.payoff(&state)), q(2, 3));
+        assert_eq!(value(measure.read_payoff(&state)), q(2, 3));
         let state = walk(
             &measure,
             5,
@@ -905,7 +887,7 @@ mod tests {
                 Move::Step(0, p(false)),
             ],
         );
-        assert_eq!(value(measure.payoff(&state)), q(1, 3));
+        assert_eq!(value(measure.read_payoff(&state)), q(1, 3));
         let state = walk(
             &measure,
             0,
@@ -916,7 +898,7 @@ mod tests {
                 Move::Step(0, p(false)),
             ],
         );
-        assert_eq!(value(measure.payoff(&state)), q(1, 2));
+        assert_eq!(value(measure.read_payoff(&state)), q(1, 2));
     }
 
     /// FSpec FR-407-AC-23: stamps 0, 2, 2, 7, step rewards 1, 3, 2, within 5.
@@ -1054,7 +1036,7 @@ mod tests {
             let (start, moves) = send_world(reply, |phase| p(phase == 1));
             let state = walk(&measure, horizon, start, &moves);
             assert_eq!(
-                value(measure.payoff(&state)),
+                value(measure.read_payoff(&state)),
                 expected,
                 "reply {reply} ms over [0, {horizon}]"
             );
@@ -1071,7 +1053,7 @@ mod tests {
         for measure in [steps_at_most(2), accumulate_at_most(4)] {
             let (start, moves) = send_world(10, read);
             let state = walk(&measure, 12, start, &moves);
-            assert_eq!(value(measure.payoff(&state)), n(1), "{measure:?}");
+            assert_eq!(value(measure.read_payoff(&state)), n(1), "{measure:?}");
         }
     }
 
@@ -1093,7 +1075,7 @@ mod tests {
                 }
             ));
             assert_eq!(state.clock, 12);
-            assert_eq!(value(measure.payoff(&state)), n(0), "{measure:?}");
+            assert_eq!(value(measure.read_payoff(&state)), n(0), "{measure:?}");
         }
     }
 
@@ -1105,7 +1087,7 @@ mod tests {
         let measure = steps_at_most(5);
         let (start, moves) = send_world(10, |phase| ab(phase == 0, phase == 2));
         let state = walk(&measure, 11, start, &moves);
-        assert_eq!(value(measure.payoff(&state)), n(0));
+        assert_eq!(value(measure.read_payoff(&state)), n(0));
     }
 
     /// FR-204-AC-28's time-locked rows: after `send` at 2 the zero-delay
@@ -1126,29 +1108,29 @@ mod tests {
             walk(measure, horizon, start, &moves)
         };
         let early = retry(&fraction, 5, read(0), 3);
-        assert_eq!(fraction.payoff(&early), None);
-        assert_eq!(fraction.locked_payoff(&early), WindowPayoff::Value(n(0)));
+        assert_eq!(fraction.read_payoff(&early), None);
+        assert_eq!(fraction.read_locked(&early), WindowPayoff::Value(n(0)));
         let completed = retry(&fraction, 1, read(0), 3);
-        assert_eq!(value(fraction.payoff(&completed)), n(1));
+        assert_eq!(value(fraction.read_payoff(&completed)), n(1));
         assert_eq!(
-            fraction.locked_payoff(&completed),
+            fraction.read_locked(&completed),
             WindowPayoff::Value(n(1))
         );
 
         let steps = steps_at_most(2);
         let read = |phase: u8| ab(phase == 0, phase == 2);
-        let mut state = steps.start(5, false, read(0));
+        let mut state = steps.begin(5, false, read(0));
         steps
-            .delay(&mut state, 2, &mut meter())
+            .delay(&mut state, 2, item())
             .expect("admitted duration");
-        steps.step(&mut state, &n(1), read(1));
+        steps.advance(&mut state, &n(1), read(1));
         let mut seen = Vec::new();
         for _ in 0..4 {
-            steps.step(&mut state, &n(0), read(1));
+            steps.advance(&mut state, &n(0), read(1));
             seen.push(state.clone());
         }
         assert_eq!(seen[2], seen[3], "the clipped amount closes the loop");
-        assert_eq!(steps.locked_payoff(&state), WindowPayoff::Value(n(0)));
+        assert_eq!(steps.read_locked(&state), WindowPayoff::Value(n(0)));
     }
 
     /// FR-204-AC-28's tie: `retry` and `reply` both draw 0 ms at 2 ms and fire
@@ -1171,19 +1153,19 @@ mod tests {
         let holds = |phase: u8| p(phase == 1);
         for k in 0..2 {
             assert_eq!(
-                value(fraction.payoff(&run(&fraction, &holds, 0, k))),
+                value(fraction.read_payoff(&run(&fraction, &holds, 0, k))),
                 q(3, 4)
             );
             assert_eq!(
-                value(fraction.payoff(&run(&fraction, &holds, 1, k))),
+                value(fraction.read_payoff(&run(&fraction, &holds, 1, k))),
                 q(k + 3, k + 4)
             );
         }
         let steps = steps_at_most(2);
         let interval = |phase: u8| ab(phase == 0, phase == 2);
-        assert_eq!(value(steps.payoff(&run(&steps, &interval, 0, 0))), n(1));
+        assert_eq!(value(steps.read_payoff(&run(&steps, &interval, 0, 0))), n(1));
         for k in 1..2 {
-            assert_eq!(value(steps.payoff(&run(&steps, &interval, 0, k))), n(0));
+            assert_eq!(value(steps.read_payoff(&run(&steps, &interval, 0, k))), n(0));
         }
     }
 
@@ -1197,10 +1179,10 @@ mod tests {
         let moves = [Move::Delay(2), Move::Step(0, p(false))];
         let weighted = mean(FractionWeight::Reward);
         let state = walk(&weighted, 1, p(true), &moves);
-        assert_eq!(weighted.payoff(&state), Some(WindowPayoff::Undefined));
+        assert_eq!(weighted.read_payoff(&state), Some(WindowPayoff::Undefined));
         let unweighted = mean(FractionWeight::Positions);
         let state = walk(&unweighted, 1, p(true), &moves);
-        assert_eq!(value(unweighted.payoff(&state)), n(1));
+        assert_eq!(value(unweighted.read_payoff(&state)), n(1));
     }
 
     /// FSpec FR-421 "Time-window measures": over `Send` the window `[0, 5]`
@@ -1211,21 +1193,21 @@ mod tests {
     #[trace("FSpec-FR-421-AC-15")]
     fn a_fraction_collects_until_its_last_position_is_left() {
         let measure = mean(FractionWeight::Reward);
-        let mut state = measure.start(5, false, p(false));
+        let mut state = measure.begin(5, false, p(false));
         measure
-            .delay(&mut state, 2, &mut meter())
+            .delay(&mut state, 2, item())
             .expect("admitted duration");
-        measure.step(&mut state, &n(1), p(true));
+        measure.advance(&mut state, &n(1), p(true));
         measure
-            .delay(&mut state, 10, &mut meter())
+            .delay(&mut state, 10, item())
             .expect("admitted duration");
         assert_eq!(state.clock, 6);
         assert_eq!(
-            measure.payoff(&state),
+            measure.read_payoff(&state),
             None,
             "collecting past the window end"
         );
-        measure.step(&mut state, &n(3), p(false));
+        measure.advance(&mut state, &n(3), p(false));
         assert!(matches!(
             state.control,
             WindowControl::Fraction {
@@ -1233,7 +1215,7 @@ mod tests {
                 ..
             }
         ));
-        assert_eq!(value(measure.payoff(&state)), q(3, 4));
+        assert_eq!(value(measure.read_payoff(&state)), q(3, 4));
     }
 
     /// A delay from `w = 0` past `H` with no step fixes an unweighted
@@ -1247,14 +1229,14 @@ mod tests {
         let state = walk(&unweighted, 5, p(true), &[Move::Delay(6)]);
         assert_eq!(state.clock, 6);
         assert!(state.is_decided(), "no position is left to read");
-        assert_eq!(value(unweighted.payoff(&state)), n(1));
+        assert_eq!(value(unweighted.read_payoff(&state)), n(1));
 
         let weighted = mean(FractionWeight::Reward);
         let mut state = walk(&weighted, 5, p(true), &[Move::Delay(6)]);
         assert_eq!(state.clock, 6);
-        assert_eq!(weighted.payoff(&state), None, "awaits its leaving step");
-        weighted.step(&mut state, &n(2), p(false));
-        assert_eq!(value(weighted.payoff(&state)), n(1));
+        assert_eq!(weighted.read_payoff(&state), None, "awaits its leaving step");
+        weighted.advance(&mut state, &n(2), p(false));
+        assert_eq!(value(weighted.read_payoff(&state)), n(1));
     }
 
     /// A `probability [fraction ... op θ']` payoff compares the value, and a
@@ -1264,18 +1246,18 @@ mod tests {
     fn a_compared_fraction_pays_its_comparison() {
         let measure = WindowMeasure::Fraction {
             weight: FractionWeight::Reward,
-            read: FractionRead::Compare(Bound::AtMost(q(1, 4))),
+            read: FractionRead::Compare(Bound::AtMost(bound_value(1, 4))),
         };
         let (start, moves) = send_world(10, |phase| p(phase == 1));
         let state = walk(&measure, 5, start, &moves);
-        assert_eq!(value(measure.payoff(&state)), n(0));
+        assert_eq!(value(measure.read_payoff(&state)), n(0));
         let early = walk(
             &measure,
             5,
             p(true),
             &[Move::Delay(2), Move::Step(1, p(false))],
         );
-        assert_eq!(measure.locked_payoff(&early), WindowPayoff::Value(n(1)));
+        assert_eq!(measure.read_locked(&early), WindowPayoff::Value(n(1)));
     }
 
     /// FR-921-AC-5's hand check of B-10's locked-window entries: an inactive
@@ -1289,14 +1271,14 @@ mod tests {
         assert_eq!(LOCKED_WINDOW_MEASURE.len(), 3);
         let at_most = steps_at_most(5);
         let at_least = WindowMeasure::Steps {
-            bound: Bound::AtLeast(n(5)),
+            bound: Bound::AtLeast(bound_value(5, 1)),
         };
-        let inactive = at_most.start(5, false, ab(false, false));
-        assert_eq!(at_most.locked_payoff(&inactive), WindowPayoff::Value(n(0)));
-        assert_eq!(at_least.locked_payoff(&inactive), WindowPayoff::Value(n(0)));
-        let active = at_most.start(5, false, ab(true, false));
-        assert_eq!(at_most.locked_payoff(&active), WindowPayoff::Value(n(0)));
-        assert_eq!(at_least.locked_payoff(&active), WindowPayoff::Value(n(1)));
+        let inactive = at_most.begin(5, false, ab(false, false));
+        assert_eq!(at_most.read_locked(&inactive), WindowPayoff::Value(n(0)));
+        assert_eq!(at_least.read_locked(&inactive), WindowPayoff::Value(n(0)));
+        let active = at_most.begin(5, false, ab(true, false));
+        assert_eq!(at_most.read_locked(&active), WindowPayoff::Value(n(0)));
+        assert_eq!(at_least.read_locked(&active), WindowPayoff::Value(n(1)));
         let fraction = mean(FractionWeight::Reward);
         let collecting = walk(
             &fraction,
@@ -1305,7 +1287,7 @@ mod tests {
             &[Move::Delay(2), Move::Step(1, p(true))],
         );
         assert_eq!(
-            fraction.locked_payoff(&collecting),
+            fraction.read_locked(&collecting),
             WindowPayoff::Value(n(0))
         );
     }
@@ -1315,14 +1297,14 @@ mod tests {
     #[trace("FR-204-AC-27")]
     fn the_window_clock_caps_and_freezes() {
         let measure = steps_at_most(5);
-        let mut state = measure.start(3, false, ab(false, false));
+        let mut state = measure.begin(3, false, ab(false, false));
         measure
-            .delay(&mut state, 10, &mut meter())
+            .delay(&mut state, 10, item())
             .expect("admitted duration");
         assert_eq!(state.clock, 4);
         assert!(state.is_decided());
         measure
-            .delay(&mut state, 1, &mut meter())
+            .delay(&mut state, 1, item())
             .expect("admitted duration");
         assert_eq!(state.clock, 4);
     }

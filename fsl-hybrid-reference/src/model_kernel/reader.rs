@@ -3,9 +3,7 @@
 
 use filament_checked::model::function::CheckedFunctions;
 use filament_exact::{Cancel, Integer, Rational};
-use fsl_replay::{
-    HybridBox, HybridFired, HybridInitialHull, HybridInterval, HybridReplayMeter, HybridTri,
-};
+use fsl_replay::{HybridBox, HybridFired, HybridInitialHull, HybridInterval, HybridTri};
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckedHybridModel, CompareOp, HybridTerm};
 use ix_trace_rs::implements;
@@ -41,14 +39,12 @@ impl<'g, 'r> Reader<'g, 'r> {
     pub(crate) fn new(
         graph: &'g SourceCheckedGraph,
         model: &'g CheckedHybridModel,
-        meter: &'r mut HybridReplayMeter,
         cancel: &'r Cancel,
         deadline: Option<Instant>,
     ) -> Result<Self, Stop> {
         Self::with_functions(
             Some(graph.checked().functions()),
             model,
-            meter,
             cancel,
             deadline,
         )
@@ -57,7 +53,6 @@ impl<'g, 'r> Reader<'g, 'r> {
     pub(crate) fn with_functions(
         functions: Option<&'g CheckedFunctions>,
         model: &'g CheckedHybridModel,
-        meter: &'r mut HybridReplayMeter,
         cancel: &'r Cancel,
         deadline: Option<Instant>,
     ) -> Result<Self, Stop> {
@@ -65,11 +60,7 @@ impl<'g, 'r> Reader<'g, 'r> {
             functions,
             source: Source::with_functions(functions),
             model,
-            resources: Resources {
-                meter,
-                cancel,
-                deadline,
-            },
+            resources: Resources { cancel, deadline },
             admitted: Vec::with_capacity(model.modes.len()),
         };
         let scratch = reader.source.scratch();
@@ -125,7 +116,7 @@ impl<'g, 'r> Reader<'g, 'r> {
     }
 
     /// Install the caller's already-computed original solver deadline after
-    /// preparation. This changes neither the meter nor the cancellation token.
+    /// preparation. This does not change the cancellation token.
     pub(crate) fn set_deadline(&mut self, deadline: Option<Instant>) {
         self.resources.deadline = deadline;
     }
@@ -390,7 +381,7 @@ impl<'g, 'r> Reader<'g, 'r> {
         bx: &HybridBox,
         taken_only: bool,
     ) -> Result<bool, Stop> {
-        self.resources.unit()?;
+        self.resources.poll()?;
         let mut pending = vec![root];
         while let Some(cursor) = pending.pop() {
             let Head::Node(instruction) = self.source.head(cursor, &self.resources)? else {

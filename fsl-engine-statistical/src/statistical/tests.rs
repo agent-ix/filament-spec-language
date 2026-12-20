@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use filament_exact::{Cancel, CancelCause, Integer, Rational};
+use filament_exact::{Cancel, CancelCause, Integer, Rational, StorageBox};
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::simulation::{weighted_choice, ChoicePoint, TotalAboveDrawRange, WeightsRefusal};
 use fsl_eval::temporal::UndefinedCause;
@@ -31,14 +31,89 @@ use fsl_replay_base::statistical::vocabulary::{
 };
 use ix_trace_rs::trace;
 
-use super::bounds::{int, normal_quantile_upper, quotient, sqrt};
+use super::bounds::{self as exact_bounds, BoundsFailure, Interval, QuantileFailure};
+use super::numbers::fixture::Run as Fixture;
 use super::*;
 use crate::test_ids;
 
 include!("tests/sampler_fixtures.rs");
 
+/// The one run every test computes under: generous value limits and a
+/// storage owner nothing in a test reaches the bound of, never cancelled.
+fn run_context() -> &'static Fixture {
+    static RUN: std::sync::OnceLock<Fixture> = std::sync::OnceLock::new();
+    RUN.get_or_init(Fixture::new)
+}
+
+/// The test run's exact arithmetic.
+fn num() -> Numbers<'static> {
+    run_context().numbers()
+}
+
+fn int(value: i64) -> Rational {
+    num().int(value).expect("an integer")
+}
+
 fn ratio(numerator: i64, denominator: i64) -> Rational {
     quotient(&int(numerator), &int(denominator)).expect("nonzero denominator")
+}
+
+fn copy(value: &Rational) -> Rational {
+    num().copy(value).expect("a copy")
+}
+
+fn boxed(value: Rational) -> StorageBox<Rational> {
+    num().boxed(value).expect("a boxed rational")
+}
+
+/// `value` admitted under the test run's storage owner.
+fn stored<T>(value: T) -> StorageBox<T> {
+    StorageBox::admitted(value, run_context().bounds(), run_context().storage())
+        .expect("an admitted value")
+}
+
+fn add(left: &Rational, right: &Rational) -> Rational {
+    num().add(left, right).expect("a sum")
+}
+
+fn sub(left: &Rational, right: &Rational) -> Rational {
+    num().sub(left, right).expect("a difference")
+}
+
+fn mul(left: &Rational, right: &Rational) -> Rational {
+    num().mul(left, right).expect("a product")
+}
+
+fn div(left: &Rational, right: &Rational) -> Option<Rational> {
+    num().div(left, right).expect("a quotient")
+}
+
+fn ge(left: &Rational, right: &Rational) -> bool {
+    num().ge(left, right).expect("an ordering")
+}
+
+fn gt(left: &Rational, right: &Rational) -> bool {
+    num().gt(left, right).expect("an ordering")
+}
+
+fn le(left: &Rational, right: &Rational) -> bool {
+    num().le(left, right).expect("an ordering")
+}
+
+fn lt(left: &Rational, right: &Rational) -> bool {
+    num().lt(left, right).expect("an ordering")
+}
+
+fn quotient(numerator: &Rational, denominator: &Rational) -> Result<Rational, BoundsFailure> {
+    exact_bounds::quotient(numerator, denominator, &num())
+}
+
+fn sqrt(value: &Rational) -> Result<Interval, BoundsFailure> {
+    exact_bounds::sqrt(value, &num())
+}
+
+fn normal_quantile_upper(tail: &Rational) -> Result<Rational, QuantileFailure> {
+    exact_bounds::normal_quantile_upper(tail, &num())
 }
 
 fn assert_fixed_stop(actual: StatisticalStop, expected: StatisticalStop) {
@@ -174,10 +249,11 @@ fn p95_settles_by_okamoto_and_by_sprt() {
     let sampler = sampler_ref();
     let at = |milliseconds: i64| {
         StatisticalClaim::quantile(
-            ratio(95, 100),
+            boxed(ratio(95, 100)),
             QuantileComparison::AtMost,
-            int(milliseconds),
+            boxed(int(milliseconds)),
             confidence(ratio(1, 100)),
+            &num(),
         )
         .expect("P95")
     };
@@ -192,9 +268,9 @@ fn p95_settles_by_okamoto_and_by_sprt() {
     assert_eq!(accepted.decision, Decision::Accepted);
     assert_eq!(accepted.basis.samples, 23_026);
     assert_eq!(accepted.basis.coverage, Coverage::FiniteSample);
-    let (lower, upper) = accepted.interval.clone().expect("an Okamoto interval");
-    assert_eq!(upper.sub(&lower), ratio(2, 100));
-    assert!(lower >= nineteen_twentieths);
+    let (lower, upper) = accepted.interval.as_ref().expect("an Okamoto interval");
+    assert_eq!(sub(upper, lower), ratio(2, 100));
+    assert!(ge(lower, &nineteen_twentieths));
 
     let rejected = completed(run(
         request(&two, &tests, StatisticalMethod::Okamoto, &sampler),
@@ -202,7 +278,7 @@ fn p95_settles_by_okamoto_and_by_sprt() {
     ));
     assert_eq!(rejected.decision, Decision::Rejected);
     let (_, upper) = rejected.interval.expect("an Okamoto interval");
-    assert!(upper < nineteen_twentieths);
+    assert!(lt(&upper, &nineteen_twentieths));
 
     for (claim, threshold, decision) in [
         (&five, 5, Decision::Accepted),
@@ -298,24 +374,60 @@ fn a_quantile_claim_counts_only_activated_samples() {
     assert_eq!(verdict.tests[0].samples, 23_026);
     assert!(verdict.tests[0].draws > verdict.tests[0].samples);
 
-    let (event, _) = reduce_quantile(ratio(95, 100), QuantileComparison::AtMost, int(5));
-    assert!(!event.holds(&MeasureValue::Censored { horizon: None }));
+    let n = num();
+    let (event, _) = reduce_quantile(
+        boxed(ratio(95, 100)),
+        QuantileComparison::AtMost,
+        boxed(int(5)),
+    );
+    assert!(!event
+        .holds(&MeasureValue::Censored { horizon: None }, &n)
+        .expect("an ordering"));
 
-    let (event, bound) = reduce_quantile(ratio(1, 2), QuantileComparison::AtLeast, int(3));
+    let (event, bound) = reduce_quantile(
+        boxed(ratio(1, 2)),
+        QuantileComparison::AtLeast,
+        boxed(int(3)),
+    );
     assert_eq!(
         event,
         MeasureEvent {
             strict: true,
-            threshold: int(3)
+            threshold: boxed(int(3))
         }
     );
-    assert!(event.holds(&MeasureValue::Value(int(1))));
-    assert!(!event.holds(&MeasureValue::Value(int(3))));
+    assert!(event
+        .holds(&MeasureValue::Value(int(1)), &n)
+        .expect("an ordering"));
+    assert!(!event
+        .holds(&MeasureValue::Value(int(3)), &n)
+        .expect("an ordering"));
     assert_eq!(bound.comparison, Comparison::Below);
     assert!(
-        !bound.holds(&ratio(1, 2)),
+        !bound.holds(&ratio(1, 2), &n).expect("an ordering"),
         "Pr(M < 3) = 1/2 meets the strict bound"
     );
+}
+
+/// A sample equal to `sample`, for the fixtures that repeat one: only the
+/// decided samples are repeated.
+fn repeat(sample: &Sample) -> Sample {
+    match sample {
+        Sample::Event(holds) => Sample::Event(*holds),
+        Sample::Fraction(fraction) => Sample::Fraction(fraction.clone()),
+        Sample::NotActivated => Sample::NotActivated,
+        Sample::UndecidedSuccessor => Sample::UndecidedSuccessor,
+        Sample::Measured {
+            holds,
+            value: MeasureValue::Value(value),
+        } => Sample::Measured {
+            holds: *holds,
+            value: MeasureValue::Value(copy(value)),
+        },
+        Sample::Measured { .. } | Sample::Undefined(_) => {
+            panic!("the fixture repeats only decided samples")
+        }
+    }
 }
 
 /// A sampler that reports one fixed stop or sample for every draw.
@@ -330,7 +442,7 @@ impl ClaimSampler for Fixed {
     fn read(&mut self, _test: &TestSubject, _seed: u64, _trace: u64) -> Result<Sample, SampleHalt> {
         self.calls += 1;
         match self.sample.as_ref() {
-            Some(Ok(sample)) => Ok(sample.clone()),
+            Some(Ok(sample)) => Ok(repeat(sample)),
             Some(Err(_)) => self
                 .sample
                 .take()
@@ -372,7 +484,7 @@ impl BehaviourSampler for ReversedBatch {
             return Err(SampleHalt::AutomatonStates { value: 1 });
         }
         Ok(Drawn {
-            sample: self.sample.clone(),
+            sample: repeat(&self.sample),
             steps: Vec::new(),
             end: None,
         })
@@ -501,7 +613,7 @@ fn an_automaton_over_its_limit_stops_and_a_refused_read_refuses() {
         check_sampled(
             request(&claim, &tests, StatisticalMethod::Okamoto, &sampler),
             &mut fixed(Err(SampleHalt::PredicateRefused(ClauseOutcome::NotBoolean))),
-            &Cancel::new(),
+            &num(),
         ),
         StatisticalRefusal::PredicateRefused(ClauseOutcome::NotBoolean),
     );
@@ -543,7 +655,7 @@ fn not_markov_undecided_successor_and_sequential_mean_settle_as_stated() {
         check_sampled(
             request(&mean, &tests, StatisticalMethod::Sprt, &sampler),
             &mut fixed(Ok(Sample::Event(true))),
-            &Cancel::new(),
+            &num(),
         ),
         StatisticalRefusal::NotStatistical {
             method: StatisticalMethod::Sprt,
@@ -569,14 +681,17 @@ fn okamoto_decides_a_mean_of_a_fraction_over_the_sample_mean() {
     let claim = claim_of_mean();
     let tests = one_test();
     let sampler = sampler_ref();
-    let three_quarters = UnitFraction::try_from(ratio(3, 4)).expect("a fraction");
+    let three_quarters = UnitFraction::new(ratio(3, 4), &num()).expect("a fraction");
     let verdict = completed(run(
         request(&claim, &tests, StatisticalMethod::Okamoto, &sampler),
         &mut fixed(Ok(Sample::Fraction(three_quarters))),
     ));
     assert_eq!(verdict.decision, Decision::Accepted);
     assert_eq!(verdict.estimate, Some(ratio(3, 4)));
-    assert_eq!(UnitFraction::try_from(ratio(5, 4)), Err(NotAFraction));
+    assert_eq!(
+        UnitFraction::new(ratio(5, 4), &num()),
+        Err(NotAFraction::Outside)
+    );
 }
 
 /// FR-189-AC-13: a sampler that returns event samples for a mean-of-fraction
@@ -587,16 +702,18 @@ fn okamoto_decides_a_mean_of_a_fraction_over_the_sample_mean() {
 #[trace("TC-624", "FR-189-AC-13")]
 #[test]
 fn event_samples_of_a_mean_of_a_fraction_estimate_their_holding_share() {
-    let confidence =
-        StatisticalConfidence::new(ratio(1, 3), ratio(1, 3), ratio(2, 5)).expect("confidence");
+    let confidence = || {
+        StatisticalConfidence::new(ratio(1, 3), ratio(1, 3), ratio(2, 5)).expect("confidence")
+    };
     let bound = |comparison| ClaimBound {
         comparison,
-        threshold: ratio(1, 2),
+        threshold: boxed(ratio(1, 2)),
     };
     let claim = StatisticalClaim::new(
         ClaimForm::MeanOfFraction,
         bound(Comparison::AtLeast),
-        confidence.clone(),
+        confidence(),
+        &num(),
     )
     .expect("a non-strict mean of a fraction");
     let tests = one_test();
@@ -604,7 +721,7 @@ fn event_samples_of_a_mean_of_a_fraction_estimate_their_holding_share() {
     let outcome = check_sampled(
         request(&claim, &tests, StatisticalMethod::Okamoto, &sampler),
         &mut ByInitial(|_, trace| Sample::Event(trace != 3)),
-        &Cancel::new(),
+        &num(),
     )
     .expect("no refusal");
     let verdict = completed(outcome);
@@ -616,7 +733,8 @@ fn event_samples_of_a_mean_of_a_fraction_estimate_their_holding_share() {
         StatisticalClaim::new(
             ClaimForm::MeanOfFraction,
             bound(Comparison::Below),
-            confidence
+            confidence(),
+            &num(),
         ),
         Err(ClaimRefusal::StrictBound)
     );
@@ -654,7 +772,7 @@ fn a_sampled_undefined_evaluation_rejects_at_once() {
     );
     let undefined = verdict.tests[0]
         .undefined
-        .clone()
+        .as_ref()
         .expect("the undefined evaluation");
     assert_eq!(undefined.test, 0);
     assert_eq!(undefined.trace, first);
@@ -675,7 +793,10 @@ impl ClaimSampler for Wide {
 
     fn read(&mut self, _test: &TestSubject, _seed: u64, _trace: u64) -> Result<Sample, SampleHalt> {
         self.calls += 1;
-        let two_256 = Rational::from_integer(Integer::one().shifted_left(256));
+        let n = num();
+        let two_256 = n
+            .rational(&n.power_of_two(256).expect("2^256"))
+            .expect("2^256 as a rational");
         let spin = [int(1), two_256];
         let at = ChoicePoint {
             seed: 7,
@@ -683,7 +804,7 @@ impl ClaimSampler for Wide {
             step: 0,
             choice: 0,
         };
-        match weighted_choice(at, &spin) {
+        match weighted_choice(at, &spin, run_context().bounds(), run_context().storage()) {
             Err(WeightsRefusal::TotalAboveDrawRange(TotalAboveDrawRange { total })) => {
                 Err(SampleHalt::TotalAboveDrawRange { total })
             }
@@ -722,10 +843,19 @@ fn a_weight_total_above_the_draw_range_is_unsupported_at_the_first_sample() {
         panic!("expected TotalAboveDrawRange, got {outcome:?}");
     };
     assert_eq!(wide.calls, 1);
-    assert_eq!(
-        total.to_string(),
-        "115792089237316195423570985008687907853269984665640564039457584007913129639937"
-    );
+    let n = num();
+    let expected = n
+        .integer_add(&n.power_of_two(256).expect("2^256"), &Integer::one())
+        .expect("2^256 + 1");
+    assert_eq!(total, expected);
+}
+
+/// A copy of the cycles a walk recorded.
+fn copied_cycles(log: &CycleLog) -> Vec<(Rational, Rational)> {
+    log.borrow()
+        .iter()
+        .map(|(y, l)| (copy(y), copy(l)))
+        .collect()
 }
 
 /// The half-width after each recorded cycle, recomputed from the cycles
@@ -737,21 +867,22 @@ fn recomputed_half_widths(cycles: &[(Rational, Rational)], z: &Rational) -> Vec<
     let (mut y, mut l, mut yy, mut yl, mut ll) = (zero(), zero(), zero(), zero(), zero());
     let mut widths = Vec::with_capacity(cycles.len());
     for (count, (yk, lk)) in (1_i64..).zip(cycles) {
-        y = y.add(yk);
-        l = l.add(lk);
-        yy = yy.add(&yk.mul(yk));
-        yl = yl.add(&yk.mul(lk));
-        ll = ll.add(&lk.mul(lk));
+        y = add(&y, yk);
+        l = add(&l, lk);
+        yy = add(&yy, &mul(yk, yk));
+        yl = add(&yl, &mul(yk, lk));
+        ll = add(&ll, &mul(lk, lk));
         let n = int(count);
         let width = (|| {
-            let estimate = y.div(&l)?;
-            let squares = yy
-                .sub(&int(2).mul(&estimate).mul(&yl))
-                .add(&estimate.mul(&estimate).mul(&ll));
-            let variance = squares.div(&n.sub(&int(1)))?;
-            let root = sqrt(&variance.add(&int(1).div(&n)?)).ok()?.upper;
-            let mean = l.div(&n)?;
-            z.mul(&root).div(&mean.mul(&sqrt(&n).ok()?.lower))
+            let estimate = div(&y, &l)?;
+            let squares = add(
+                &sub(&yy, &mul(&mul(&int(2), &estimate), &yl)),
+                &mul(&mul(&estimate, &estimate), &ll),
+            );
+            let variance = div(&squares, &sub(&n, &int(1)))?;
+            let root = sqrt(&add(&variance, &div(&int(1), &n)?)).ok()?.upper;
+            let mean = div(&l, &n)?;
+            div(&mul(z, &root), &mul(&mean, &sqrt(&n).ok()?.lower))
         })();
         widths.push(width);
     }
@@ -777,20 +908,20 @@ fn long_run_is_accepted_by_regeneration_with_asymptotic_coverage() {
     assert_eq!(verdict.decision, Decision::Accepted);
     assert_eq!(verdict.basis.coverage, Coverage::Asymptotic);
     assert_eq!(verdict.basis.method, method);
-    let estimate = verdict.estimate.clone().expect("an estimate");
+    let estimate = verdict.estimate.as_ref().expect("an estimate");
     let exact = ratio(1800, 1801);
     let iota = ratio(1, 5000);
-    let distance = if estimate > exact {
-        estimate.sub(&exact)
+    let distance = if gt(estimate, &exact) {
+        sub(estimate, &exact)
     } else {
-        exact.sub(&estimate)
+        sub(&exact, estimate)
     };
-    assert!(distance <= iota);
-    let (lower, upper) = verdict.interval.clone().expect("an interval");
-    assert!(upper.sub(&lower) <= ratio(2, 5000));
-    assert!(lower >= ratio(999, 1000));
+    assert!(le(&distance, &iota));
+    let (lower, upper) = verdict.interval.as_ref().expect("an interval");
+    assert!(le(&sub(upper, lower), &ratio(2, 5000)));
+    assert!(ge(lower, &ratio(999, 1000)));
 
-    let cycles = avail.cycles.borrow().clone();
+    let cycles = copied_cycles(&avail.cycles);
     let n = usize::try_from(verdict.basis.samples).expect("a cycle count");
     assert_eq!(cycles.len(), n);
     assert!(n > 100, "the run stopped at min_cycles");
@@ -800,7 +931,7 @@ fn long_run_is_accepted_by_regeneration_with_asymptotic_coverage() {
         .find(|count| {
             widths[count - 1]
                 .as_ref()
-                .is_some_and(|width| *width <= iota)
+                .is_some_and(|width| le(width, &iota))
         })
         .expect("some cycle count meets the half-width");
     assert_eq!(first, n);
@@ -832,7 +963,7 @@ impl RegenerationWalk for IdenticalWalk {
     fn step(&mut self) -> Result<WalkStep, SampleHalt> {
         Ok(WalkStep::Position {
             holds: true,
-            weight: Weight::unit(),
+            weight: Weight::unit(&num())?,
             returned: true,
         })
     }
@@ -927,26 +1058,26 @@ fn a_weighted_long_run_reads_each_position_weight_from_its_leaving_step() {
         ..Avail::default()
     };
     let verdict = completed(run(request(&claim, &tests, method, &sampler), &mut avail));
-    let cycles = avail.cycles.borrow().clone();
+    let cycles = copied_cycles(&avail.cycles);
     let failed = cycles
         .iter()
         .find(|(y, l)| l != y)
         .expect("some cycle visits down");
     // One up position (weight 1) and `k` down positions (weight 3 each).
-    let down = failed.1.sub(&failed.0);
+    let down = sub(&failed.1, &failed.0);
     assert_eq!(failed.0, int(1));
     assert!(quotient(&down, &int(3)).expect("a third").is_integer());
     let (y, l) = cycles
         .iter()
-        .fold((int(0), int(0)), |(y, l), (yk, lk)| (y.add(yk), l.add(lk)));
-    assert_eq!(verdict.estimate, y.div(&l));
+        .fold((int(0), int(0)), |(y, l), (yk, lk)| (add(&y, yk), add(&l, lk)));
+    assert_eq!(verdict.estimate, div(&y, &l));
 
     let p95 = p95();
     assert_refused(
         check_sampled(
             request(&p95, &tests, method, &sampler),
             &mut Service::new(5),
-            &Cancel::new(),
+            &num(),
         ),
         StatisticalRefusal::NotStatistical {
             method,
@@ -957,7 +1088,7 @@ fn a_weighted_long_run_reads_each_position_weight_from_its_leaving_step() {
         check_sampled(
             request(&claim, &tests, StatisticalMethod::Okamoto, &sampler),
             &mut Avail::default(),
-            &Cancel::new(),
+            &num(),
         ),
         StatisticalRefusal::NotStatistical {
             method: StatisticalMethod::Okamoto,
@@ -1086,10 +1217,11 @@ fn max_draws_and_cancellation_stop_with_no_decision() {
 
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
+    let cancelled = Fixture::cancelled_by(cancel);
     let outcome = check_sampled(
         request(&claim, &tests, StatisticalMethod::Okamoto, &sampler),
         &mut Service::new(5),
-        &cancel,
+        &cancelled.numbers(),
     )
     .expect("an outcome");
     let StatisticalOutcome::Stopped { stop, partial, .. } = outcome else {
@@ -1248,7 +1380,7 @@ fn requests_and_claims_outside_the_method_are_refused() {
         check_sampled(
             request(&claim, &none, StatisticalMethod::Okamoto, &sampler),
             &mut probe,
-            &Cancel::new(),
+            &num(),
         ),
         StatisticalRefusal::NoTest,
     );
@@ -1263,7 +1395,7 @@ fn requests_and_claims_outside_the_method_are_refused() {
     let mut overflowing = request(&claim, &tests, StatisticalMethod::Okamoto, &sampler);
     overflowing.limits.max_draws = u64::MAX;
     assert_refused(
-        check_sampled(overflowing, &mut probe, &Cancel::new()),
+        check_sampled(overflowing, &mut probe, &num()),
         StatisticalRefusal::TraceIndexRange {
             max_draws: u64::MAX,
             tests: 2,
@@ -1280,25 +1412,35 @@ fn requests_and_claims_outside_the_method_are_refused() {
         check_sampled(
             request(&claim, &one_test(), StatisticalMethod::Okamoto, &sampler),
             &mut mismatch,
-            &Cancel::new(),
+            &num(),
         ),
         StatisticalRefusal::GeneratorMismatch { supplied: other },
     );
 
     let wide = ClaimBound {
         comparison: Comparison::AtLeast,
-        threshold: ratio(1, 20),
+        threshold: boxed(ratio(1, 20)),
     };
     assert_eq!(
-        StatisticalClaim::new(ClaimForm::Probability, wide, confidence(ratio(1, 10))),
+        StatisticalClaim::new(
+            ClaimForm::Probability,
+            wide,
+            confidence(ratio(1, 10)),
+            &num()
+        ),
         Err(ClaimRefusal::NoIndifferenceRegion)
     );
     let strict = ClaimBound {
         comparison: Comparison::Below,
-        threshold: ratio(1, 2),
+        threshold: boxed(ratio(1, 2)),
     };
     assert_eq!(
-        StatisticalClaim::new(ClaimForm::Probability, strict, confidence(ratio(1, 10))),
+        StatisticalClaim::new(
+            ClaimForm::Probability,
+            strict,
+            confidence(ratio(1, 10)),
+            &num()
+        ),
         Err(ClaimRefusal::StrictBound)
     );
 }
@@ -1471,7 +1613,7 @@ fn a_test_ended_early_keeps_the_estimate_its_counts_define() {
         request(&mean, &tests, StatisticalMethod::Okamoto, &sampler),
         &mut ByInitial(|_, trace| {
             if trace == 0 {
-                Sample::Fraction(UnitFraction::try_from(ratio(3, 4)).expect("a fraction"))
+                Sample::Fraction(UnitFraction::new(ratio(3, 4), &num()).expect("a fraction"))
             } else {
                 undefined_at(1)
             }
@@ -1520,10 +1662,12 @@ fn the_least_favourable_test_follows_decision_margin_and_index() {
     let undecided = Decision::Undecided(UndecidedCause::IndifferenceRegion);
     let at_least = ClaimBound {
         comparison: Comparison::AtLeast,
-        threshold: ratio(19, 20),
+        threshold: boxed(ratio(19, 20)),
     };
     let chosen = |tests: &[TestResult], bound: &ClaimBound| {
-        least_favourable(tests, bound.comparison).map(|test| test.index)
+        least_favourable(tests, bound.comparison, &num())
+            .expect("an ordering")
+            .map(|test| test.index)
     };
     let cases = [
         (
@@ -1557,14 +1701,18 @@ fn the_least_favourable_test_follows_decision_margin_and_index() {
     }
     let at_most = ClaimBound {
         comparison: Comparison::AtMost,
-        threshold: ratio(1, 20),
+        threshold: boxed(ratio(1, 20)),
     };
     let tests = [
         finished(0, accepted, Some(ratio(1, 100))),
         finished(1, accepted, Some(ratio(3, 100))),
     ];
     assert_eq!(chosen(&tests, &at_most), Some(1));
-    let (_, below) = reduce_quantile(ratio(1, 2), QuantileComparison::AtLeast, int(3));
+    let (_, below) = reduce_quantile(
+        boxed(ratio(1, 2)),
+        QuantileComparison::AtLeast,
+        boxed(int(3)),
+    );
     let tests = [
         finished(0, accepted, Some(ratio(2, 5))),
         finished(1, accepted, Some(ratio(9, 20))),
@@ -1663,10 +1811,11 @@ fn max_samples_stops_before_the_next_draw_and_stops_carry_provenance() {
 
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
+    let cancelled = Fixture::cancelled_by(cancel);
     let outcome = check_sampled(
         request(&claim, &tests, StatisticalMethod::Okamoto, &sampler),
         &mut fixed(Ok(Sample::Event(true))),
-        &cancel,
+        &cancelled.numbers(),
     )
     .expect("an outcome");
     assert!(matches!(
@@ -1711,12 +1860,12 @@ fn okamoto_refuses_a_fraction_for_a_probability_claim() {
     let claim = half_claim();
     let tests = one_test();
     let sampler = sampler_ref();
-    let fraction = UnitFraction::try_from(ratio(1, 2)).expect("a fraction");
+    let fraction = UnitFraction::new(ratio(1, 2), &num()).expect("a fraction");
     assert_refused(
         check_sampled(
             request(&claim, &tests, StatisticalMethod::Okamoto, &sampler),
             &mut fixed(Ok(Sample::Fraction(fraction))),
-            &Cancel::new(),
+            &num(),
         ),
         StatisticalRefusal::FractionForEvent,
     );
@@ -1748,7 +1897,7 @@ fn a_regenerative_request_is_not_refused_for_the_interleaved_trace_range() {
     interleaved.limits.max_draws = u64::MAX;
     let mut probe = fixed(Ok(Sample::Event(true)));
     assert_refused(
-        check_sampled(interleaved, &mut probe, &Cancel::new()),
+        check_sampled(interleaved, &mut probe, &num()),
         StatisticalRefusal::TraceIndexRange {
             max_draws: u64::MAX,
             tests: 2,
@@ -1795,12 +1944,12 @@ impl BehaviourSampler for ServiceSteps {
                         value: fsl_eval::simulation::DrawValue::Item { selected },
                     })
                     .collect(),
-                random: vec![
+                random: stored(vec![
                     filament_exact::Value::Integer(Integer::from(MILLISECONDS[duration])),
                     filament_exact::Value::Boolean(!failed),
-                ],
-                probability: attempt_probability(duration, failed),
-                rewards: Vec::new(),
+                ]),
+                probability: boxed(attempt_probability(duration, failed)),
+                rewards: stored(Vec::new()),
             })
             .collect();
         Ok(Drawn {
@@ -1832,13 +1981,7 @@ impl BehaviourSampler for ServiceSteps {
 #[trace("TC-628")]
 #[test]
 fn the_first_violating_samples_are_kept_in_trace_order() {
-    let two = StatisticalClaim::quantile(
-        ratio(95, 100),
-        QuantileComparison::AtMost,
-        int(2),
-        confidence(ratio(1, 100)),
-    )
-    .expect("P95 at 2 ms");
+    let two = p95_at(2);
     let tests = one_test();
     let sampler = sampler_ref();
     let mut witnessed = ServiceSteps(Service::new(2));
@@ -1873,7 +2016,7 @@ fn the_first_violating_samples_are_kept_in_trace_order() {
         let product = witness
             .steps
             .iter()
-            .fold(int(1), |product, step| product.mul(&step.probability));
+            .fold(int(1), |product, step| mul(&product, &step.probability));
         assert_eq!(witness.path_probability, product);
         assert!(!witness.steps.is_empty());
     }
@@ -1885,13 +2028,7 @@ fn the_first_violating_samples_are_kept_in_trace_order() {
 #[trace("TC-628")]
 #[test]
 fn witnesses_interleave_across_tests_by_trace_index() {
-    let two = StatisticalClaim::quantile(
-        ratio(95, 100),
-        QuantileComparison::AtMost,
-        int(2),
-        confidence(ratio(1, 100)),
-    )
-    .expect("P95 at 2 ms");
+    let two = p95_at(2);
     let tests = two_tests();
     let sampler = sampler_ref();
     let mut witnessed = ServiceSteps(Service::new(2));
@@ -1960,12 +2097,16 @@ fn an_undefined_sample_is_kept_whatever_max_witnesses_is() {
             calls: 0,
         },
     ));
-    let undefined = verdict.tests[0].undefined.clone().expect("undefined");
+    let undefined = verdict.tests[0].undefined.as_ref().expect("undefined");
     let [witness] = &verdict.witnesses[..] else {
         panic!("one witness: {:?}", verdict.witnesses)
     };
     assert_eq!(witness.trace, undefined.trace);
-    assert_eq!(witness.value, WitnessValue::Undefined(undefined.evaluation));
+    assert!(
+        matches!(&witness.value, WitnessValue::Undefined(kept) if *kept == undefined.evaluation),
+        "the kept witness is the undefined evaluation: {:?}",
+        witness.value
+    );
 }
 
 /// FR-193: `LongRun` keeps no witness.
@@ -1997,10 +2138,11 @@ fn a_long_run_fraction_keeps_no_witness() {
 fn the_violating_side_follows_the_bound_direction() {
     let bound = |comparison| ClaimBound {
         comparison,
-        threshold: ratio(1, 2),
+        threshold: boxed(ratio(1, 2)),
     };
-    let fraction =
-        |value: Rational| Sample::Fraction(UnitFraction::try_from(value).expect("a fraction"));
+    let fraction = |value: Rational| {
+        Sample::Fraction(UnitFraction::new(value, &num()).expect("a fraction"))
+    };
     for (comparison, sample, value) in [
         (
             Comparison::AtLeast,
@@ -2034,7 +2176,7 @@ fn the_violating_side_follows_the_bound_direction() {
         (Comparison::AtLeast, Sample::NotActivated, None),
     ] {
         assert_eq!(
-            violating(&bound(comparison), &sample),
+            violating(&bound(comparison), &sample, &num()).expect("an ordering"),
             value,
             "{comparison:?} {sample:?}"
         );
@@ -2051,18 +2193,23 @@ fn four_sample_claim(
     alpha: Rational,
     iota: Rational,
 ) -> StatisticalClaim {
-    let confidence = StatisticalConfidence::new(alpha.clone(), alpha, iota).expect("confidence");
+    let confidence = StatisticalConfidence::new(copy(&alpha), alpha, iota).expect("confidence");
     match form {
-        ClaimForm::Quantile => {
-            StatisticalClaim::quantile(theta, QuantileComparison::AtMost, int(at_most), confidence)
-        }
+        ClaimForm::Quantile => StatisticalClaim::quantile(
+            boxed(theta),
+            QuantileComparison::AtMost,
+            boxed(int(at_most)),
+            confidence,
+            &num(),
+        ),
         _ => StatisticalClaim::new(
             form,
             ClaimBound {
                 comparison: Comparison::AtLeast,
-                threshold: theta,
+                threshold: boxed(theta),
             },
             confidence,
+            &num(),
         ),
     }
     .expect("claim")
@@ -2164,7 +2311,16 @@ fn a_quantile_test_reports_its_nearest_rank_quantile() {
         interval: None,
         undefined: None,
     };
-    let empty = test_result(0, subject, decided, &Tally::new(), Some(&ratio(1, 2)));
+    let n = num();
+    let empty = test_result(
+        0,
+        subject,
+        decided,
+        &Tally::new(&n).expect("a tally"),
+        Some(&ratio(1, 2)),
+        &n,
+    )
+    .expect("a test result");
     assert_eq!(empty.estimate, None);
     assert_eq!(empty.quantile, None);
 }
@@ -2188,7 +2344,7 @@ impl ClaimSampler for PerInitial {
             MeasureValue::Value(ratio(v, 1))
         });
         Ok(Sample::Measured {
-            holds: self.event.holds(&value),
+            holds: self.event.holds(&value, &num())?,
             value,
         })
     }
@@ -2237,7 +2393,11 @@ fn the_verdict_carries_the_least_favourable_tests_quantile() {
     // `quantile 1/2 of M <= 3`: test 0 measures 2 and holds, test 1 is
     // censored and fails, so the censored test is least favourable.
     let claim = claim_at(3);
-    let (event, _) = reduce_quantile(ratio(1, 2), QuantileComparison::AtMost, int(3));
+    let (event, _) = reduce_quantile(
+        boxed(ratio(1, 2)),
+        QuantileComparison::AtMost,
+        boxed(int(3)),
+    );
     let verdict = verdict_of(&claim, event, [Some(2), None]);
     assert_eq!(
         verdict.tests[0].quantile,
@@ -2252,7 +2412,11 @@ fn the_verdict_carries_the_least_favourable_tests_quantile() {
     // `quantile 1/2 of M <= 1`: test 0 measures 2 and fails, test 1 measures
     // 0 and holds, so test 0 is least favourable and its value is carried.
     let claim = claim_at(1);
-    let (event, _) = reduce_quantile(ratio(1, 2), QuantileComparison::AtMost, int(1));
+    let (event, _) = reduce_quantile(
+        boxed(ratio(1, 2)),
+        QuantileComparison::AtMost,
+        boxed(int(1)),
+    );
     let verdict = verdict_of(&claim, event, [Some(2), Some(0)]);
     assert_eq!(verdict.tests[0].decision, Decision::Rejected);
     assert_eq!(verdict.quantile, Some(MeasureValue::Value(ratio(2, 1))));
@@ -2292,7 +2456,7 @@ impl ClaimSampler for BelowThree {
         let (index, test) = (trace / 2, usize::try_from(trace % 2).unwrap_or(0));
         let value = MeasureValue::Value(ratio(if index < self.below[test] { 2 } else { 4 }, 1));
         Ok(Sample::Measured {
-            holds: self.event.holds(&value),
+            holds: self.event.holds(&value, &num())?,
             value,
         })
     }
@@ -2308,13 +2472,22 @@ impl ClaimSampler for BelowThree {
 #[trace("TC-627", "FR-192-AC-6")]
 #[test]
 fn an_at_least_quantile_claims_estimate_is_its_strict_probability() {
-    let (event, _) = reduce_quantile(ratio(1, 2), QuantileComparison::AtLeast, int(3));
+    let (event, _) = reduce_quantile(
+        boxed(ratio(1, 2)),
+        QuantileComparison::AtLeast,
+        boxed(int(3)),
+    );
     // `m = 2`: `α' = 21/100`, `ι = 1/5` give `N = ⌈ln(100/21) / (2/25)⌉ = 20`.
     let confidence =
         StatisticalConfidence::new(ratio(21, 50), ratio(21, 50), ratio(1, 5)).expect("confidence");
-    let claim =
-        StatisticalClaim::quantile(ratio(1, 2), QuantileComparison::AtLeast, int(3), confidence)
-            .expect("claim");
+    let claim = StatisticalClaim::quantile(
+        boxed(ratio(1, 2)),
+        QuantileComparison::AtLeast,
+        boxed(int(3)),
+        confidence,
+        &num(),
+    )
+    .expect("claim");
     let tests = [
         TestSubject {
             initial: 0,
@@ -2346,24 +2519,35 @@ fn an_at_least_quantile_claims_estimate_is_its_strict_probability() {
 #[trace("TC-627", "FR-192-AC-6")]
 #[test]
 fn a_least_favourable_test_without_an_estimate_gives_no_quantile() {
-    let (_, bound) = reduce_quantile(ratio(1, 2), QuantileComparison::AtMost, int(3));
+    let (_, bound) = reduce_quantile(
+        boxed(ratio(1, 2)),
+        QuantileComparison::AtMost,
+        boxed(int(3)),
+    );
     let mut with_quantile = finished(0, Decision::Accepted, Some(ratio(3, 5)));
     with_quantile.quantile = Some(MeasureValue::Value(ratio(2, 1)));
     let without = finished(1, Decision::Accepted, None);
     let tests = [with_quantile, without];
-    let chosen = least_favourable(&tests, bound.comparison).expect("a test");
+    let chosen = least_favourable(&tests, bound.comparison, &num())
+        .expect("an ordering")
+        .expect("a test");
     assert_eq!(chosen.index, 1);
     assert_eq!(chosen.quantile, None);
 }
 
 /// A tally of `values` and `censored` censored measures.
 fn tally_of(values: &[i64], censored: u64) -> Tally {
-    let mut tally = Tally::new();
+    let n = num();
+    let mut tally = Tally::new(&n).expect("a tally");
     for value in values {
-        tally.measured(&MeasureValue::Value(ratio(*value, 1)));
+        tally
+            .measured(&MeasureValue::Value(ratio(*value, 1)), &n)
+            .expect("a measure");
     }
     for _ in 0..censored {
-        tally.measured(&MeasureValue::Censored { horizon: None });
+        tally
+            .measured(&MeasureValue::Censored { horizon: None }, &n)
+            .expect("a measure");
     }
     tally
 }
@@ -2377,27 +2561,29 @@ fn tally_of(values: &[i64], censored: u64) -> Tally {
 #[trace("TC-624")]
 #[test]
 fn the_quantile_is_the_nearest_rank_with_censored_samples_last() {
+    let n = num();
     let half = ratio(1, 2);
     let value = |v: i64| Some(MeasureValue::Value(ratio(v, 1)));
+    let quantile = |tally: Tally, level: &Rational| tally.quantile(level, &n).expect("a quantile");
     // Unsorted input; the 2nd smallest of 4 is 2, not the 3rd.
-    assert_eq!(tally_of(&[3, 1, 4, 2], 0).quantile(&half), value(2));
+    assert_eq!(quantile(tally_of(&[3, 1, 4, 2], 0), &half), value(2));
     // Repeated values: ⌈0.95 · 20⌉ = 19th smallest.
     let mut twenty = vec![1; 18];
     twenty.extend([5, 9]);
-    assert_eq!(tally_of(&twenty, 0).quantile(&ratio(19, 20)), value(5));
+    assert_eq!(quantile(tally_of(&twenty, 0), &ratio(19, 20)), value(5));
     // ⌈0.3 · 4⌉ = 2 rounds the rank 1.2 up.
-    assert_eq!(tally_of(&[1, 2, 3, 4], 0).quantile(&ratio(3, 10)), value(2));
+    assert_eq!(quantile(tally_of(&[1, 2, 3, 4], 0), &ratio(3, 10)), value(2));
     // Two finite and two censored: rank 2 is finite, rank 3 is censored.
-    assert_eq!(tally_of(&[1, 2], 2).quantile(&half), value(2));
+    assert_eq!(quantile(tally_of(&[1, 2], 2), &half), value(2));
     assert_eq!(
-        tally_of(&[1, 2], 2).quantile(&ratio(3, 4)),
+        quantile(tally_of(&[1, 2], 2), &ratio(3, 4)),
         Some(MeasureValue::Censored { horizon: None })
     );
     assert_eq!(
-        tally_of(&[], 3).quantile(&half),
+        quantile(tally_of(&[], 3), &half),
         Some(MeasureValue::Censored { horizon: None })
     );
-    assert_eq!(tally_of(&[], 0).quantile(&half), None);
+    assert_eq!(quantile(tally_of(&[], 0), &half), None);
 }
 
 /// A quantile claim is built only through `StatisticalClaim::quantile`, which
@@ -2408,15 +2594,29 @@ fn the_quantile_is_the_nearest_rank_with_censored_samples_last() {
 fn a_quantile_claim_is_refused_without_its_written_level() {
     let reduced = ClaimBound {
         comparison: Comparison::AtLeast,
-        threshold: ratio(19, 20),
+        threshold: boxed(ratio(19, 20)),
     };
     assert_eq!(
-        StatisticalClaim::new(ClaimForm::Quantile, reduced, confidence(ratio(1, 100))),
+        StatisticalClaim::new(
+            ClaimForm::Quantile,
+            reduced,
+            confidence(ratio(1, 100)),
+            &num()
+        ),
         Err(ClaimRefusal::QuantileWithoutLevel)
     );
-    let (_, strict) = reduce_quantile(ratio(1, 2), QuantileComparison::AtLeast, int(3));
+    let (_, strict) = reduce_quantile(
+        boxed(ratio(1, 2)),
+        QuantileComparison::AtLeast,
+        boxed(int(3)),
+    );
     assert_eq!(
-        StatisticalClaim::new(ClaimForm::Quantile, strict, confidence(ratio(1, 10))),
+        StatisticalClaim::new(
+            ClaimForm::Quantile,
+            strict,
+            confidence(ratio(1, 10)),
+            &num()
+        ),
         Err(ClaimRefusal::QuantileWithoutLevel)
     );
 }
@@ -2428,128 +2628,64 @@ fn a_quantile_claim_is_refused_without_its_written_level() {
 #[ix_trace_rs::trace("FSpec-TC-374", "FSpec-FR-420-AC-11")]
 #[test]
 fn zero_delay_cycles_stay_out_of_the_weighted_tally() {
-    let mut run = Run::new();
+    let n = num();
+    let mut run = Run::new(&n).expect("a run");
     for _ in 0..3 {
-        run.position(true, &int(0));
-        run.position(false, &int(0));
-        run.close(true);
+        run.position(true, &int(0), &n).expect("a position");
+        run.position(false, &int(0), &n).expect("a position");
+        run.close(true, &n).expect("a closed cycle");
     }
     assert_eq!(run.cycles.count(), 0);
     assert_eq!(run.counted(true).count(), 3);
     assert_eq!(
-        run.estimate(true),
+        run.estimate(true, &n).expect("an estimate"),
         Some(quotient(&int(1), &int(2)).unwrap())
     );
-    run.position(true, &int(2));
-    run.position(false, &int(2));
-    run.close(true);
+    run.position(true, &int(2), &n).expect("a position");
+    run.position(false, &int(2), &n).expect("a position");
+    run.close(true, &n).expect("a closed cycle");
     assert_eq!(run.cycles.count(), 1);
     assert_eq!(run.counted(true).count(), 1);
     assert_eq!(
-        run.estimate(true),
+        run.estimate(true, &n).expect("an estimate"),
         Some(quotient(&int(1), &int(2)).unwrap())
     );
-    let mut untimed = Run::new();
-    untimed.position(true, &int(0));
-    untimed.close(false);
+    let mut untimed = Run::new(&n).expect("a run");
+    untimed.position(true, &int(0), &n).expect("a position");
+    untimed.close(false, &n).expect("a closed cycle");
     assert_eq!(untimed.cycles.count(), 1);
 }
 
-/// A clause meter with `work_units` of work and every other limit open.
-fn tail_meter(work_units: u64) -> Meter {
-    Meter::new(ScalarLimits {
-        integer_bits: u64::MAX,
-        decimal_digits: u64::MAX,
-        scale_expansion: u64::MAX,
-        text_input_bytes: u64::MAX,
-        text_scalars: u64::MAX,
-        normalized_scalars: u64::MAX,
-        unit_edges: u64::MAX,
-        value_occurrences: u64::MAX,
-        work_units,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
-    })
-}
-
-/// A handle that cancels itself with `cause` at its `at`-th poll,
-/// with the slot that holds the handle for its observer, cleared after the
-/// run so the observer's handle does not outlive the test.
-fn cancelled_at_charge(
+/// A sampler that draws like `Fixed` and cancels its handle with `cause` on
+/// its `at`-th draw.
+struct CancelsAt {
+    inner: Fixed,
     at: u64,
+    cancel: Cancel,
     cause: CancelCause,
-) -> (Cancel, std::sync::Arc<std::sync::Mutex<Option<Cancel>>>) {
-    let slot = std::sync::Arc::new(std::sync::Mutex::new(None::<Cancel>));
-    let charges = std::sync::atomic::AtomicU64::new(0);
-    let observed = std::sync::Arc::clone(&slot);
-    let cancel = Cancel::observing(move || {
-        let charge = charges.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-        if charge == at {
-            if let Some(handle) = observed.lock().expect("the slot").as_ref() {
-                handle.cancel(cause);
-            }
+}
+
+impl ClaimSampler for CancelsAt {
+    type Walk = NoWalk;
+
+    fn read(&mut self, test: &TestSubject, seed: u64, trace: u64) -> Result<Sample, SampleHalt> {
+        let sample = self.inner.read(test, seed, trace);
+        if self.inner.calls == self.at {
+            self.cancel.cancel(self.cause);
         }
-    });
-    *slot.lock().expect("the slot") = Some(cancel.clone());
-    (cancel, slot)
+        sample
+    }
+
+    fn walk(&mut self, _test: &TestSubject, _seed: u64, _trace: u64) -> NoWalk {
+        NoWalk
+    }
 }
 
-/// A live handle that counts every poll of it: the clause meter's charges
-/// and the engine's own cancellation checks.
-fn counting_cancel() -> (Cancel, std::sync::Arc<std::sync::atomic::AtomicU64>) {
-    let polls = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let counted = std::sync::Arc::clone(&polls);
-    let cancel = Cancel::observing(move || {
-        counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    });
-    (cancel, polls)
-}
-
-/// The polls at which the Clopper–Pearson tails of
-/// `clopper_pearson_selectable`'s claim over 231 holding samples begin: the
-/// first decision charge and the first interval charge. The tails are the
-/// run's last charges, so they start at the run's poll count less their
-/// own.
-fn tail_starts(
-    claim: &StatisticalClaim,
-    tests: &[TestSubject],
-    sampler: &DefinitionRef,
-) -> [u64; 2] {
-    let alpha = ratio(1, 100);
-    let beta = ratio(1, 100);
-    let (cancel, decision) = counting_cancel();
-    let mut meter = tail_meter(u64::MAX).with_cancel(cancel);
-    clopper_pearson_decision(claim.bound(), 231, 231, &alpha, &beta, &mut meter)
-        .expect("an open meter decides");
-    let (cancel, interval) = counting_cancel();
-    let mut meter = tail_meter(u64::MAX).with_cancel(cancel);
-    clopper_pearson_interval(231, 231, &alpha, &beta, &mut meter)
-        .expect("an open meter bounds the interval");
-    let (cancel, run) = counting_cancel();
-    let outcome = check_sampled(
-        request(claim, tests, StatisticalMethod::ClopperPearson, sampler),
-        &mut fixed(Ok(Sample::Event(true))),
-        &cancel,
-    )
-    .expect("a statistical outcome");
-    assert!(
-        matches!(outcome, StatisticalOutcome::Completed(_)),
-        "{outcome:?}"
-    );
-    let [decision, interval, run] =
-        [decision, interval, run].map(|polls| polls.load(std::sync::atomic::Ordering::Relaxed));
-    assert!(
-        decision > 1 && interval > 1,
-        "each tail makes several charges"
-    );
-    [run - decision - interval + 1, run - interval + 1]
-}
-
-/// FSpec FR-408-AC-8, FR-192-AC-8: a caller cancellation that the clause
-/// meter sees at a Clopper–Pearson decision tail or interval tail, after
-/// the last sample, settles `cancelled` with its source, `requested` or
-/// `deadline`, never `limit-reached`, even though the meter reports the
-/// denial as a work-units stop and `check_sampled`'s work is unbounded.
+/// FSpec FR-408-AC-8, FR-192-AC-8: a caller cancellation that the kernel
+/// sees in the Clopper–Pearson decision or interval arithmetic after the
+/// last sample settles `cancelled` with its source, `requested` or
+/// `deadline`, never `limit-reached`. The handle is cancelled on the last
+/// sample, so the tails run under it.
 #[trace("FSpec-FR-408-AC-8", "FR-192-AC-8")]
 #[test]
 fn a_cancellation_at_a_clopper_pearson_tail_settles_cancelled() {
@@ -2562,60 +2698,28 @@ fn a_cancellation_at_a_clopper_pearson_tail_settles_cancelled() {
     let sampler = sampler_ref();
     let tests = one_test();
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        for at in tail_starts(&claim, &tests, &sampler) {
-            let (cancel, slot) = cancelled_at_charge(at, cause);
-            let mut always_holds = fixed(Ok(Sample::Event(true)));
-            let outcome = check_sampled(
-                request(&claim, &tests, StatisticalMethod::ClopperPearson, &sampler),
-                &mut always_holds,
-                &cancel,
-            )
-            .expect("a statistical outcome");
-            slot.lock().expect("the slot").take();
-            let StatisticalOutcome::Stopped { stop, .. } = outcome else {
-                panic!("expected Stopped at poll {at}, got {outcome:?}");
-            };
-            assert_fixed_stop(stop, StatisticalStop::Cancelled(cause));
-            assert_eq!(always_holds.calls, 231, "the tails follow the last sample");
-            assert_eq!(cancel.tripped(), Some(cause));
-        }
+        let cancel = Cancel::new();
+        let cancelled = Fixture::cancelled_by(cancel.clone());
+        let mut always_holds = CancelsAt {
+            inner: fixed(Ok(Sample::Event(true))),
+            at: 231,
+            cancel: cancel.clone(),
+            cause,
+        };
+        let outcome = check_sampled(
+            request(&claim, &tests, StatisticalMethod::ClopperPearson, &sampler),
+            &mut always_holds,
+            &cancelled.numbers(),
+        )
+        .expect("a statistical outcome");
+        let StatisticalOutcome::Stopped { stop, .. } = outcome else {
+            panic!("expected Stopped after {cause:?}, got {outcome:?}");
+        };
+        assert_fixed_stop(stop, StatisticalStop::Cancelled(cause));
+        assert_eq!(
+            always_holds.inner.calls, 231,
+            "the tails follow the last sample"
+        );
+        assert_eq!(cancel.tripped(), Some(cause));
     }
-}
-
-/// FSpec FR-408-AC-8, FR-192-AC-8: with a live handle, a clause meter whose
-/// work runs out at a Clopper–Pearson tail stops the test on the meter's
-/// `work_units` budget.
-#[trace("FSpec-FR-408-AC-8", "FR-192-AC-8")]
-#[test]
-fn a_clopper_pearson_tail_beyond_the_meter_stops_on_its_work_units() {
-    let claim = claim(
-        ClaimForm::Probability,
-        Comparison::AtLeast,
-        ratio(4, 5),
-        ratio(1, 10),
-    );
-    let sampler = sampler_ref();
-    let tests = one_test();
-    let cancel = Cancel::new();
-    let mut always_holds = fixed(Ok(Sample::Event(true)));
-    let outcome = check_sampled_with_meter(
-        request(&claim, &tests, StatisticalMethod::ClopperPearson, &sampler),
-        &mut always_holds,
-        &cancel,
-        tail_meter(1_000).with_cancel(cancel.clone()),
-    )
-    .expect("a statistical outcome");
-    let StatisticalOutcome::Stopped { stop, .. } = outcome else {
-        panic!("expected Stopped, got {outcome:?}");
-    };
-    let StatisticalStop::Expansion(expansion) = stop else {
-        panic!("expected the meter's expansion stop, got {stop:?}");
-    };
-    assert_eq!(
-        expansion.limit,
-        Some(ExpansionLimit::EvaluationMeter(
-            filament_exact::LimitKind::WorkUnits
-        ))
-    );
-    assert_eq!(cancel.tripped(), None);
 }

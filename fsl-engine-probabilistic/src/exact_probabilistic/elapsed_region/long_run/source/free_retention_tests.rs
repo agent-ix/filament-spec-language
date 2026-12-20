@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
+use crate::exact_probabilistic::elapsed_region::scenario_support::{limited, stop_cause, storage_bound};
+use crate::exact_probabilistic::item::fixture;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
-use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind, WorkScope};
+use filament_exact::{Cancel, CancelCause};
+use fsl_foundation::stop_record::StopCause;
 use fsl_replay_base::probability_certificate::region_key::types::ClockPlace;
 use ix_trace_rs::{implements, trace};
 
@@ -31,32 +34,25 @@ fn exercise<'model, S: Scenario<'model>>(case: u8, scenario: &mut S) {
     let waiting = case == 4;
     let (request, claim, reference) = scenario.fixture(usize::from(case));
     let reference = reference.expect("the original native fixture reference");
-    let cancel = Cancel::new();
-    let work = WorkScope::new(scenario.scalar_limits());
-    let system = ModelSystem::new_probability_worker(request, work.clone(), &cancel).unwrap();
+    let item = fixture::shared(Cancel::new());
+    let cancel = item.cancel();
+    let system = crate::exact_probabilistic::admit_in_scope(request, item, cancel).unwrap();
     let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
         panic!("native delay fraction");
     };
-    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
     let instance = system
-        .claim_bindings(claim.over().unwrap().1)
+        .claim_bindings(claim.over().unwrap().1, item.bounds(), item.storage())
         .unwrap()
         .into_instances()
         .pop()
         .unwrap();
-    let limits =
-        ProbabilityDocumentLimits::for_exact(&scenario.exact_limits(), system.meter_limits());
-    let mut meter = work.meter().with_cancel(cancel.clone());
-    let mut storage = 23;
-    let mut admission =
-        scenario
-            .operations()
-            .admission(&mut meter, &mut storage, limits.storage_bytes, &cancel);
+    let limits = ProbabilityDocumentLimits::for_exact(&scenario.exact_limits());
+    let mut admission = scenario.operations().admission(item);
     let grid = super::super::super::grid::derive(
         &timed,
         claim,
         &scenario.exact_limits(),
-        &cancel,
         &mut admission,
     )
     .unwrap();
@@ -70,7 +66,6 @@ fn exercise<'model, S: Scenario<'model>>(case: u8, scenario: &mut S) {
         activation,
         IdentityLimits::default(),
         &mut admission,
-        &cancel,
     )
     .unwrap();
     let source = Source {
@@ -103,18 +98,21 @@ fn exercise<'model, S: Scenario<'model>>(case: u8, scenario: &mut S) {
         caps: &grid.caps,
         scale: grid.scale,
         limits,
-        cancel: &cancel,
+        cancel,
         admission,
         key: |position: &Position, budget: &mut Admission<'_, S::Operations>| {
-            keys.key(&timed, position, budget, &cancel)
+            keys.key(&timed, position, budget, cancel)
         },
+        one: item.one().unwrap(),
+        zero: item.zero().unwrap(),
+        no_rewards: item.boxed(Vec::new()).unwrap(),
         source,
         known: SourceMap::new(true),
         pending: VecDeque::new(),
         windows: Vec::new(),
     };
     let mut initial = timed
-        .initial_with_budget(IdentityLimits::default(), &mut builder.admission, &cancel)
+        .initial_with_budget(IdentityLimits::default(), &item.ctx())
         .unwrap();
     assert_eq!(initial.len(), 1);
     let initial = initial.remove(0);
@@ -170,10 +168,10 @@ fn exercise<'model, S: Scenario<'model>>(case: u8, scenario: &mut S) {
             .keys()
             .copied()
             .collect::<Vec<_>>();
-        // Reborrow the SAME native caller's meter and spent storage, changing
+        // Re-fund the SAME native source under another view of the item, changing
         // only this bounded phase's allowance/token state.
-        let (source, known, pending, windows, key, instance) = {
-            // End the whole old owner before borrowing its original ledger again.
+        let (source, known, pending, windows, key, instance, one, zero, no_rewards) = {
+            // End the whole old owner before borrowing the item again.
             let builder = builder;
             let Builder {
                 source,
@@ -183,25 +181,28 @@ fn exercise<'model, S: Scenario<'model>>(case: u8, scenario: &mut S) {
                 key,
                 admission,
                 instance,
+                one,
+                zero,
+                no_rewards,
                 ..
             } = builder;
             drop(admission);
-            (source, known, pending, windows, key, instance)
+            (
+                source, known, pending, windows, key, instance, one, zero, no_rewards,
+            )
         };
-        let prefix = storage;
-        if case == 2 {
-            let remaining = limits.accounting.work_units - work.consumed_work();
-            work.meter()
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(remaining)))
-                .unwrap();
-        }
         if case == 3 {
             cancel.cancel(CancelCause::Deadline);
             cancel.cancel(CancelCause::Requested);
         }
-        let admission = scenario
-            .operations()
-            .admission(&mut meter, &mut storage, prefix, &cancel);
+        // Case 1 grants no storage at all, case 2 no visits.
+        let funded = match case {
+            1 => limited(0, Cancel::new()),
+            2 => fixture::shared_with(Cancel::new(), 0, fixture::LIMITS.integer_bits),
+            _ => item,
+        };
+        let admission = scenario.operations().admission(funded);
+        let held = funded.storage().live();
         let mut builder = Builder {
             system: &system,
             timed: &timed,
@@ -213,30 +214,24 @@ fn exercise<'model, S: Scenario<'model>>(case: u8, scenario: &mut S) {
             caps: &grid.caps,
             scale: grid.scale,
             limits,
-            cancel: &cancel,
+            cancel,
             admission,
             key,
+            one,
+            zero,
+            no_rewards,
             source,
             known,
             pending,
             windows,
         };
         match (case, builder.qualify_free_prefixes()) {
-            (
-                1,
-                Err(Error::Document(ProbabilityDocumentError::Limit {
-                    limit: ProbabilityDocumentLimit::StorageBytes,
-                    bound,
-                    ..
-                })),
-            ) => assert_eq!(bound, prefix),
-            (2, Err(Error::Document(ProbabilityDocumentError::Accounting(error)))) => {
-                assert_eq!(error.limit_kind, LimitKind::WorkUnits)
+            (1, Err(Error::Document(ref error))) => {
+                assert_eq!(storage_bound(error), Some(0));
             }
-            (
-                3,
-                Err(Error::Document(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))),
-            ) => {}
+            (2, Err(Error::Document(_))) => {}
+            (3, Err(Error::Document(ref error)))
+                if stop_cause(error) == Some(StopCause::Deadline) => {}
             (_, other) => panic!("concrete capacity owner first stop changed: {other:?}"),
         }
         assert_eq!(builder.source.positions.as_ptr(), position_ptr);
@@ -261,11 +256,8 @@ fn exercise<'model, S: Scenario<'model>>(case: u8, scenario: &mut S) {
                 .collect::<Vec<_>>(),
             observations
         );
+        assert_eq!(funded.storage().live(), held);
         drop(builder);
-        assert_eq!(storage, prefix);
-        if case == 2 {
-            assert_eq!(work.consumed_work(), limits.accounting.work_units);
-        }
         return;
     }
 
@@ -309,53 +301,23 @@ fn exercise<'model, S: Scenario<'model>>(case: u8, scenario: &mut S) {
             .source
             .waiting_end_position(ProbStateId(virtual_state), &mut builder.admission)
             .unwrap());
-        let source_work = work.consumed_work();
-        let mut numeric_limits = scenario.scalar_limits();
-        numeric_limits.work_units = 1;
-        let numeric_work = WorkScope::new(numeric_limits);
-        let mut numeric_meter = numeric_work.meter();
-        let numeric_cancel = Cancel::new();
+        let limited = fixture::item_with(Cancel::new(), 0);
+        assert!(matches!(
+            builder.source.accepting_components(&limited),
+            Err(crate::exact_probabilistic::FairProductError::Product(_))
+        ));
+        item.cancel().cancel(CancelCause::Deadline);
+        item.cancel().cancel(CancelCause::Requested);
+        assert!(matches!(
+            builder.source.accepting_components(item),
+            Err(crate::exact_probabilistic::FairProductError::Product(_))
+        ));
         assert!(matches!(
             builder
                 .source
-                .accepting_components(&mut numeric_meter, &numeric_cancel),
-            Err(crate::exact_probabilistic::FairProductError::Product(
-                crate::exact_probabilistic::unbounded::UnboundedError::WorkLimit
-            ))
+                .waiting_end_position(observed, &mut builder.admission),
+            Err(Error::Document(ref error)) if stop_cause(error) == Some(StopCause::Deadline)
         ));
-        assert_eq!(
-            numeric_work.consumed_work(),
-            1,
-            "original numeric outer visit precedes its borrowed membership comparison"
-        );
-        assert_eq!(
-            work.consumed_work(),
-            source_work,
-            "numeric query has no fabricated source storage/meter scope"
-        );
-        let canceled_work = WorkScope::new(scenario.scalar_limits());
-        let mut canceled_meter = canceled_work.meter();
-        numeric_cancel.cancel(CancelCause::Deadline);
-        numeric_cancel.cancel(CancelCause::Requested);
-        assert!(matches!(
-            builder
-                .source
-                .accepting_components(&mut canceled_meter, &numeric_cancel),
-            Err(crate::exact_probabilistic::FairProductError::Product(
-                crate::exact_probabilistic::unbounded::UnboundedError::Cancelled(
-                    CancelCause::Deadline
-                )
-            ))
-        ));
-        assert_eq!(canceled_work.consumed_work(), 0);
-        let remaining = limits.accounting.work_units - work.consumed_work();
-        work.meter()
-            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(remaining)))
-            .unwrap();
-        assert!(
-            matches!(builder.source.waiting_end_position(observed, &mut builder.admission),
-            Err(Error::Document(ProbabilityDocumentError::Accounting(error))) if error.limit_kind == LimitKind::WorkUnits)
-        );
         return;
     }
 

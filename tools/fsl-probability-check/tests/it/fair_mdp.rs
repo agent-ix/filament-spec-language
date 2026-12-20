@@ -2,7 +2,7 @@
 //! FR-1041-AC-1: the analyzer's fair-MDP W document is accepted by the
 //! independent `fsl-probability-check` process.
 
-use super::bounded::{document, mutate, request_with, requests_with_accounting, run};
+use super::bounded::{document, mutate, request_with, requests_with_mode, run};
 use fsl_analyze::analyze::AnalysisSettlement;
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use fsl_replay::{ProofBasis, TerminalValue};
@@ -14,8 +14,6 @@ pub(crate) mod mutation;
 const DOMAIN: &[u8] = include_bytes!("../fixtures/link.semantic-ir.json");
 const SNAPSHOT: &[u8] = include_bytes!("../fixtures/link.snapshot.json");
 const LINK_SOURCE: &str = include_str!("../fixtures/link.native");
-// Checker conformance fixtures need room for analyzer certificate production.
-const CHECKER_FIXTURE_WORK: u64 = 10_000_000;
 
 fn fair_w_source() -> String {
     let header = LINK_SOURCE.lines().take(4).collect::<Vec<_>>().join("\n");
@@ -62,10 +60,7 @@ fn a_partial_fair_lower_is_checked_with_its_source_fairness() {
         );
     let mut limits = ExactProbLimits::default();
     limits.model.limits.max_states = 2;
-    let mut accounting = fsl_replay::AccountingLimits::default().0;
-    accounting.work_units = CHECKER_FIXTURE_WORK;
-    let (requests, settlement) =
-        requests_with_accounting(&source, SNAPSHOT, limits, DOMAIN, accounting, false);
+    let (requests, settlement) = requests_with_mode(&source, SNAPSHOT, limits, DOMAIN, false);
     let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = &settlement else {
         panic!("a partial fair lower settles terminal: {settlement:?}");
     };
@@ -150,10 +145,7 @@ fn a_partial_fair_lower_cannot_credit_an_omitted_target() {
     let source = fair_w_source().replace("rational(1,2)", "rational(2,5)");
     let mut limits = ExactProbLimits::default();
     limits.model.limits.max_states = 2;
-    let mut accounting = fsl_replay::AccountingLimits::default().0;
-    accounting.work_units = CHECKER_FIXTURE_WORK;
-    let (requests, settlement) =
-        requests_with_accounting(&source, SNAPSHOT, limits, DOMAIN, accounting, false);
+    let (requests, settlement) = requests_with_mode(&source, SNAPSHOT, limits, DOMAIN, false);
     let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = settlement else {
         panic!("the unproved prefix settles terminal: {settlement:?}");
     };
@@ -285,10 +277,7 @@ fn fair_eventual_interval_documents_are_accepted_by_separate_checker_processes()
         max_precision_bits: 16,
         ..ExactProbLimits::default()
     };
-    let mut accounting = fsl_replay::AccountingLimits::default().0;
-    accounting.work_units = CHECKER_FIXTURE_WORK;
-    let (requests, settlement) =
-        requests_with_accounting(&source, SNAPSHOT, limits, DOMAIN, accounting, false);
+    let (requests, settlement) = requests_with_mode(&source, SNAPSHOT, limits, DOMAIN, false);
     let [lower, upper] = requests.as_slice() else {
         panic!("the interval proof carries both documents: {settlement:?}");
     };

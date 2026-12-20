@@ -1,14 +1,36 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The existing declaration classifier on its original caller prefix.
+//! The existing declaration classifier on its original item and storage.
 
 use super::*;
+use crate::exact_probabilistic::item::fixture::{shared, LIMITS};
+use crate::exact_probabilistic::item::ItemExec;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::ProductStop;
-use filament_exact::CancelCause;
-use filament_exact::{Charge, ChargePoint, Integer, LimitKind, WorkScope};
+use filament_eval::StorageLimits;
+use filament_exact::{Bounds, CancelCause};
+use fsl_eval::context::{EvalContext, StorageSettings};
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_foundation::stop_record::StopCause;
 use ix_trace_rs::trace;
+
+/// A leaked item whose builder storage holds `builder_bytes`.
+fn limited_item(cancel: Cancel, builder_bytes: u64) -> &'static ItemExec<'static> {
+    let bounds: &'static Bounds = Box::leak(Box::new(Bounds::new(LIMITS, cancel)));
+    Box::leak(Box::new(ItemExec::new(
+        EvalContext::route_root(
+            bounds,
+            StorageLimits {
+                pending_bytes: 1 << 30,
+                builder_bytes,
+            },
+            StorageSettings {
+                builder: "exact_prob.storage_bytes",
+                pending: "exact_prob.storage_bytes",
+            },
+        ),
+        u64::MAX,
+    )))
+}
 
 #[trace("FR-204-AC-45")]
 fn paid_delay_class_preserves_the_existing_owner<'model, S: Scenario<'model>>(scenario: &mut S) {
@@ -20,14 +42,8 @@ fn paid_delay_class_preserves_the_existing_owner<'model, S: Scenario<'model>>(sc
         let (request, claim, _) = scenario.fixture(index);
         let system = ModelSystem::new(request).expect("the system admits");
         assert_eq!(delay_class(&system, claim), Some(expected));
-        let work = WorkScope::new(system.meter_limits());
-        let mut meter = work.meter();
-        let mut storage = 13;
-        let cancel = Cancel::new();
-        let mut admission =
-            scenario
-                .operations()
-                .admission(&mut meter, &mut storage, 1 << 20, &cancel);
+        let item = shared(Cancel::new());
+        let mut admission = scenario.operations().admission(item);
         assert_eq!(
             delay_class_with_admission(&system, claim, &mut admission).unwrap(),
             Some(expected)
@@ -35,62 +51,46 @@ fn paid_delay_class_preserves_the_existing_owner<'model, S: Scenario<'model>>(sc
     }
 }
 
-#[trace("FR-204-AC-45")]
+#[trace("FR-204-AC-45", "FR-203-AC-41")]
 fn paid_delay_class_cannot_reset_spent_work_storage_or_cancellation<'model, S: Scenario<'model>>(
     scenario: &mut S,
 ) {
     for case in 0..3 {
         let (request, claim, _) = scenario.fixture(case);
         let system = ModelSystem::new(request).expect("the system admits");
-        let mut scalar = system.meter_limits();
-        if case == 0 {
-            scalar.work_units = 5;
-        }
-        let work = WorkScope::new(scalar);
-        if case == 0 {
-            work.meter()
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(5_u64)))
-                .unwrap();
-        }
         let cancel = Cancel::new();
-        if case == 2 {
-            cancel.cancel(CancelCause::Deadline);
+        match case {
+            0 => cancel.cancel(CancelCause::Requested),
+            2 => cancel.cancel(CancelCause::Deadline),
+            _ => {}
         }
-        let mut meter = work.meter();
-        let mut storage = 19;
-        let bound = if case == 1 { 19 } else { 1 << 20 };
-        let mut admission =
-            scenario
-                .operations()
-                .admission(&mut meter, &mut storage, bound, &cancel);
+        // PORT-JUDGEMENT: the old test spent 19 bytes of a 19-byte prefix
+        // before the first reservation. The storage is now the item's own
+        // builder budget, so case 1 gives the item 19 bytes and the first
+        // node reservation of the classifier cannot fit.
+        let builder_bytes = if case == 1 { 19 } else { 1 << 20 };
+        let item = limited_item(cancel, builder_bytes);
+        let mut admission = scenario.operations().admission(item);
         let result = delay_class_with_admission(&system, claim, &mut admission);
         match (case, result) {
-            (0, Err(super::super::ProductRefusal::PredicateRefused(outcome))) => {
-                let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) = *outcome else {
-                    panic!("the original work limit outcome is retained")
-                };
-                assert_eq!(error.limit_kind, LimitKind::WorkUnits)
-            }
+            (
+                0,
+                Err(super::super::ProductRefusal::Stopped(ProductStop::Record(record))),
+            ) if record.cause == StopCause::Cancelled => {}
             (
                 1,
-                Err(super::super::ProductRefusal::Stopped(ProductStop::Limit {
-                    limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-                    value: 19,
-                })),
-            ) => {}
+                Err(super::super::ProductRefusal::Stopped(ProductStop::Record(record))),
+            ) if record.cause == StopCause::StorageLimit && record.bound == Some(19) => {}
             (
                 2,
-                Err(super::super::ProductRefusal::Stopped(ProductStop::Cancelled(
-                    CancelCause::Deadline,
-                ))),
-            ) => {}
+                Err(super::super::ProductRefusal::Stopped(ProductStop::Record(record))),
+            ) if record.cause == StopCause::Deadline => {}
             _ => panic!("the declaration classifier must retain the original interrupted phase"),
         }
         drop(admission);
-        assert_eq!(storage, 19);
-        if case == 0 {
-            assert_eq!(work.consumed_work(), 5);
-        }
+        // PORT-JUDGEMENT: the cumulative prefix `storage == 19` is gone; the
+        // equivalent is that the stopped view holds no lease once dropped.
+        assert_eq!(item.storage().live(), 0);
     }
 }
 

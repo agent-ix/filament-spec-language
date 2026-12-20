@@ -5,7 +5,10 @@ use super::*;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
 type Admission<'a, O> = <O as ProbabilityOperations>::Admission<'a>;
-use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind, WorkScope};
+use super::tests::{constants, funded, interrupted, one, storage_stop, storage_stop_at, zero};
+use crate::exact_probabilistic::item::fixture;
+use filament_exact::CancelCause;
+use fsl_foundation::stop_record::StopCause;
 use ix_trace_rs::trace;
 
 fn not_markov(error: Error) -> Box<fsl_eval::simulation::model::NotMarkov> {
@@ -20,31 +23,18 @@ fn not_markov(error: Error) -> Box<fsl_eval::simulation::model::NotMarkov> {
 
 fn exercise<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
     let (request, claim, _) = scenario.fixture(usize::from(case));
-    let cancel = Cancel::new();
-    let work = WorkScope::new(scenario.scalar_limits());
-    let system = ModelSystem::new_probability_worker(request, work.clone(), &cancel).unwrap();
+    let limits = ProbabilityDocumentLimits::for_exact(&scenario.exact_limits());
+    let setup = funded(&scenario.exact_limits(), Cancel::new(), limits.storage_bytes, 23);
+    let item = setup.item;
+    let cancel = item.cancel();
+    let system = ModelSystem::new_probability_worker(request, &mut item.ctx_mut()).unwrap();
     let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
         panic!("long-run predicate");
     };
-    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-    let limits = ProbabilityDocumentLimits::for_exact(
-        &scenario.exact_limits(),
-        system.meter_limits(),
-    );
-    let mut meter = work.meter().with_cancel(cancel.clone());
-    let mut storage = 23;
-    let mut admission =
-        scenario
-            .operations()
-            .admission(&mut meter, &mut storage, limits.storage_bytes, &cancel);
-    let grid = super::super::grid::derive(
-        &timed,
-        claim,
-        &scenario.exact_limits(),
-        &cancel,
-        &mut admission,
-    )
-    .unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
+    let mut admission = scenario.operations().admission(item);
+    let grid = super::super::grid::derive(&timed, claim, &scenario.exact_limits(), &mut admission)
+        .unwrap();
     let keys = key::NativeKeys::new(
         &timed,
         (&grid.caps, grid.scale),
@@ -52,16 +42,19 @@ fn exercise<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
         None,
         IdentityLimits::default(),
         &mut admission,
-        &cancel,
     )
     .unwrap();
     let initial = timed
-        .initial()
+        .initial(&item.ctx())
         .expect("the fixture initial domain constructs")
         .remove(0);
     let ticks = if matches!(case, 1..=3) { 1 } else { 0 };
     let physical = timed
-        .delay(&initial, &Rational::from_integer(Integer::from(ticks)))
+        .delay(
+            &initial,
+            &item.integer(i64::try_from(ticks).unwrap()).unwrap(),
+            &mut item.ctx_mut(),
+        )
         .unwrap()
         .unwrap();
     let places: Vec<_> = grid
@@ -103,26 +96,24 @@ fn exercise<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
         physical_locks: Vec::new(),
         continuation: None,
     };
+    // PORT-JUDGEMENT: a view's leases are released when it drops. The setup's
+    // spend is read while its view is open, and the case-5 view is opened over
+    // an item already holding that prefix and bounded at it, so its first
+    // growth is the denial the old per-view bound at `prefix` produced.
+    let prefix = setup.live();
     drop(admission);
-    let prefix = storage;
-    let bound = if case == 5 {
-        prefix
-    } else {
-        limits.storage_bytes
-    };
+    let tight = funded(&scenario.exact_limits(), Cancel::new(), prefix, prefix);
+    let view = if case == 5 { tight.item } else { item };
     if case == 6 {
-        let remaining = limits.accounting.work_units - work.consumed_work();
-        work.meter()
-            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(remaining)))
-            .unwrap();
+        cancel.cancel(CancelCause::Requested);
     }
     if case == 7 {
         cancel.cancel(CancelCause::Deadline);
         cancel.cancel(CancelCause::Requested);
     }
-    let admission = scenario
-        .operations()
-        .admission(&mut meter, &mut storage, bound, &cancel);
+    let admission = scenario.operations().admission(view);
+    let opened = if case == 5 { tight.live() } else { setup.live() };
+    let (one, zero, no_rewards) = constants(item);
     let mut builder = Builder {
         system: &system,
         timed: &timed,
@@ -134,11 +125,14 @@ fn exercise<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
         caps: &grid.caps,
         scale: grid.scale,
         limits,
-        cancel: &cancel,
+        cancel,
         admission,
         key: |position: &Position, budget: &mut Admission<'_, S::Operations>| {
-            keys.key(&timed, position, budget, &cancel)
+            keys.key(&timed, position, budget, cancel)
         },
+        one,
+        zero,
+        no_rewards,
         source,
         known: SourceMap::new(true),
         pending: VecDeque::new(),
@@ -166,29 +160,15 @@ fn exercise<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
             .expect("WindowInventory shares original stop");
         for error in [potential, current, window] {
             match (case, error) {
-                (
-                    5,
-                    Error::Document(ProbabilityDocumentError::Limit {
-                        limit: ProbabilityDocumentLimit::StorageBytes,
-                        bound,
-                        ..
-                    }),
-                ) => assert_eq!(bound, prefix),
-                (6, Error::Document(ProbabilityDocumentError::Accounting(error))) => {
-                    assert_eq!(error.limit_kind, LimitKind::WorkUnits)
-                }
-                (
-                    7,
-                    Error::Document(ProbabilityDocumentError::Cancelled(CancelCause::Deadline)),
-                ) => {}
+                (5, error) => assert!(storage_stop_at(&error, prefix), "{error:?}"),
+                (6, error) => assert!(interrupted(&error, StopCause::Cancelled), "{error:?}"),
+                (7, error) => assert!(interrupted(&error, StopCause::Deadline), "{error:?}"),
                 (_, error) => panic!("original first stop changed: {error:?}"),
             }
         }
+        let live = if case == 5 { tight.live() } else { setup.live() };
         drop(builder);
-        assert_eq!(storage, prefix);
-        if case == 6 {
-            assert_eq!(work.consumed_work(), limits.accounting.work_units);
-        }
+        assert_eq!(live, opened);
         return;
     }
     if case == 0 {
@@ -340,6 +320,7 @@ fn exercise<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
                     assert!(b.draws.iter().any(|draw| !draw.posts.is_empty()));
                     let workload = system.input().probabilistic.workload("Quiet").unwrap();
                     let mut probabilities = vec![zero(); laws.len()];
+                    let item = builder.item();
                     original_ready_probabilities(
                         builder,
                         &mut probabilities,
@@ -351,32 +332,18 @@ fn exercise<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
                                 .filter(|ready| ready.identity.operation == law.identity.operation)
                                 .count();
                             for (operation, value) in workload.operations() {
-                                builder.work(1)?;
-                                if builder
-                                    .system
-                                    .operation_text_with_budget(
+                                builder.poll()?;
+                                let system = builder.system;
+                                let text = builder.keyed(|ctx| {
+                                    system.operation_text_with_budget(
                                         operation.declaring(),
                                         operation.name(),
                                         IdentityLimits::default(),
-                                        &mut builder.admission,
-                                        builder.cancel,
+                                        ctx,
                                     )
-                                    .map_err(|error| {
-                                        Error::Document(builder.admission.refusal(error))
-                                    })?
-                                    == Some(law.identity.operation.as_str())
-                                {
-                                    let value = builder
-                                        .system
-                                        .clone_rational_with_budget(
-                                            value,
-                                            IdentityLimits::default(),
-                                            &mut builder.admission,
-                                            builder.cancel,
-                                        )
-                                        .map_err(|error| {
-                                            Error::Document(builder.admission.refusal(error))
-                                        })?;
+                                })?;
+                                if text == Some(law.identity.operation.as_str()) {
+                                    let value = builder.item().copy(value)?;
                                     return Ok(Some((value, count)));
                                 }
                             }
@@ -387,16 +354,14 @@ fn exercise<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
                                 u64::try_from(count)
                                     .map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?,
                             );
-                            ModelKeyBudget::integer(&mut builder.admission, &count).map_err(
-                                |_| {
-                                    Error::Document(
-                                        builder.admission.refusal(ModelKeyError::Denied),
-                                    )
-                                },
-                            )?;
-                            Ok(Rational::from_integer(count))
+                            builder
+                                .admission
+                                .integer(&count)
+                                .map_err(|_| Error::Document(builder.admission.denied()))?;
+                            Ok(builder.item().from_integer(&count)?)
                         },
                         |builder, op| builder.arithmetic(op),
+                        item,
                     )?;
                     let c = laws
                         .iter()
@@ -459,16 +424,12 @@ fn exercise<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
                 None,
                 |builder, physical, mut laws| {
                     assert!(!laws.is_empty());
-                    let spent = work.consumed_work();
                     cancel.cancel(CancelCause::Deadline);
                     cancel.cancel(CancelCause::Requested);
                     assert!(matches!(
                         builder.validate_current_law(physical, &geometry, &mut laws[0]),
-                        Err(Error::Document(ProbabilityDocumentError::Cancelled(
-                            CancelCause::Deadline
-                        )))
+                        Err(ref error) if interrupted(error, StopCause::Deadline)
                     ));
-                    assert_eq!(work.consumed_work(), spent);
                     Ok(())
                 },
             )
@@ -539,25 +500,18 @@ type CopyKey<A> = fn(&Position, &mut A) -> Result<ProbabilityProductKey, Probabi
 
 fn owned_native_schedules<'model, S: Scenario<'model>>(scenario: &mut S) -> Vec<Schedule> {
     let (request, _, _) = scenario.fixture(0);
-    let cancel = Cancel::new();
-    let work = WorkScope::new(scenario.scalar_limits());
-    let system = ModelSystem::new_probability_worker(request, work.clone(), &cancel).unwrap();
-    let timed = TimedSystem::new(&system, "M").unwrap();
-    let mut meter = work.meter();
-    let mut storage = 23;
-    let mut admission = scenario
-        .operations()
-        .admission(&mut meter, &mut storage, 1 << 30, &cancel);
+    let item = fixture::shared(Cancel::new());
+    let system = ModelSystem::new_probability_worker(request, &mut item.ctx_mut()).unwrap();
+    let timed = TimedSystem::new(&system, "M", &item.ctx()).unwrap();
     let initial = timed
-        .initial_with_budget(IdentityLimits::default(), &mut admission, &cancel)
+        .initial_with_budget(IdentityLimits::default(), &item.ctx())
         .unwrap()
         .remove(0);
     let expansion = timed
         .guarded_expansion_with_budget(
             initial.discrete(),
             IdentityLimits::default(),
-            &mut admission,
-            &cancel,
+            &mut item.ctx_mut(),
         )
         .unwrap()
         .unwrap();
@@ -570,15 +524,14 @@ fn owned_native_schedules<'model, S: Scenario<'model>>(scenario: &mut S) -> Vec<
             .scheduled_transition_key_bytes_with_budget(
                 &selected,
                 IdentityLimits::default(),
-                &mut admission,
-                &cancel,
+                &item.ctx(),
             )
             .unwrap();
         let schedule = Schedule::read_canonical_with_budget(
             &bytes,
             IdentityLimits::default(),
-            &mut admission,
-            &cancel,
+            item.bounds(),
+            item.storage(),
         )
         .unwrap();
         schedules.entry(bytes).or_insert(schedule);
@@ -602,34 +555,21 @@ fn encoded_schedule(schedule: &Schedule) -> Vec<u8> {
 fn native_copy_history<'model, S: Scenario<'model>>(scenario: &mut S) -> Source {
     let (request, claim, reference) = scenario.fixture(0);
     let reference = reference.expect("the original source binding is supplied");
-    let cancel = Cancel::new();
-    let work = WorkScope::new(scenario.scalar_limits());
-    let system = ModelSystem::new_probability_worker(request, work.clone(), &cancel).unwrap();
-    let timed = TimedSystem::new(&system, "M").unwrap();
+    let limits = ProbabilityDocumentLimits::for_exact(&scenario.exact_limits());
+    let setup = funded(&scenario.exact_limits(), Cancel::new(), limits.storage_bytes, 23);
+    let item = setup.item;
+    let cancel = item.cancel();
+    let system = ModelSystem::new_probability_worker(request, &mut item.ctx_mut()).unwrap();
+    let timed = TimedSystem::new(&system, "M", &item.ctx()).unwrap();
     let instance = system
-        .claim_bindings(claim.over().unwrap().1)
+        .claim_bindings(claim.over().unwrap().1, item.bounds(), item.storage())
         .unwrap()
         .into_instances()
         .pop()
         .unwrap();
-    let limits = ProbabilityDocumentLimits::for_exact(
-        &scenario.exact_limits(),
-        system.meter_limits(),
-    );
-    let mut meter = work.meter();
-    let mut storage = 23;
-    let mut admission =
-        scenario
-            .operations()
-            .admission(&mut meter, &mut storage, limits.storage_bytes, &cancel);
-    let grid = super::super::grid::derive(
-        &timed,
-        claim,
-        &scenario.exact_limits(),
-        &cancel,
-        &mut admission,
-    )
-    .unwrap();
+    let mut admission = scenario.operations().admission(item);
+    let grid = super::super::grid::derive(&timed, claim, &scenario.exact_limits(), &mut admission)
+        .unwrap();
     every_free_native(
         Subject {
             timed: &timed,
@@ -640,7 +580,7 @@ fn native_copy_history<'model, S: Scenario<'model>>(scenario: &mut S) -> Source 
             grid: &grid,
         },
         limits,
-        &cancel,
+        cancel,
         admission,
     )
     .expect("the original complete Given and tied source")
@@ -655,20 +595,14 @@ fn native_schedule_copy_preserves_full_opaque_selectors_and_encoded_document<
 ) {
     let originals = owned_native_schedules(scenario);
     let expected = originals.iter().map(encoded_schedule).collect::<Vec<_>>();
-    let work = WorkScope::new(scenario.scalar_limits());
-    let cancel = Cancel::new();
-    let mut meter = work.meter();
-    let mut storage = 31;
-    let mut admission = scenario
-        .operations()
-        .admission(&mut meter, &mut storage, 1 << 30, &cancel);
+    let exact = funded(&scenario.exact_limits(), Cancel::new(), 1 << 30, 31);
+    let mut admission = scenario.operations().admission(exact.item);
     let copied = originals
             .iter()
             .map(|schedule| {
                 Builder::<Admission<'_, S::Operations>, CopyKey<Admission<'_, S::Operations>>>::copy_schedule(
                     schedule,
                     &mut admission,
-                    &cancel,
                 )
                 .unwrap()
             })
@@ -703,68 +637,57 @@ fn native_schedule_copy_exact_and_short_original_prefix_stop_without_partial_res
     let schedules = owned_native_schedules(scenario);
     let original = &schedules[0];
     let expected = encoded_schedule(original);
-    let work = WorkScope::new(scenario.scalar_limits());
-    let cancel = Cancel::new();
-    let mut meter = work.meter();
-    let mut storage = 31;
-    {
-        let mut admission =
-            scenario
-                .operations()
-                .admission(&mut meter, &mut storage, 1 << 30, &cancel);
+    let limits = scenario.exact_limits();
+    // PORT-JUDGEMENT: the old counter kept the bytes a copy spent after its
+    // view was gone. A copy's native work is leased from the item and the
+    // leases of the view and of the work released with it, so `native_spent`
+    // is read while the view and the copy are both open, and each later run
+    // is a fresh item bounded at that allowance with the old prefix of 31.
+    let native_spent = {
+        let exact = funded(&limits, Cancel::new(), 1 << 30, 31);
+        let mut admission = scenario.operations().admission(exact.item);
         let copied = Builder::<
                 Admission<'_, S::Operations>,
                 CopyKey<Admission<'_, S::Operations>>,
-            >::copy_schedule(original, &mut admission, &cancel)
+            >::copy_schedule(original, &mut admission)
             .unwrap();
         assert_eq!(encoded_schedule(&copied), expected);
-    }
-    let native_spent = storage;
+        exact.live()
+    };
     assert!(
         native_spent > 31 + u64::try_from(expected.len()).unwrap(),
         "the original reader owns temporary and retained Document/writer requests, not just bytes"
     );
     for short in [false, true] {
-        let mut storage = 31;
         let bound = native_spent - u64::from(short);
-        let mut admission =
-            scenario
-                .operations()
-                .admission(&mut meter, &mut storage, bound, &cancel);
+        let exact = funded(&limits, Cancel::new(), bound, 31);
+        let mut admission = scenario.operations().admission(exact.item);
         match (
                 short,
                 Builder::<Admission<'_, S::Operations>, CopyKey<Admission<'_, S::Operations>>>::copy_schedule(
                     original,
                     &mut admission,
-                    &cancel,
                 ),
             ) {
                 (false, Ok(copied)) => {
                     assert_eq!(copied.as_bytes(), expected);
                     assert_eq!(encoded_schedule(&copied), expected);
+                    assert_eq!(exact.live(), native_spent);
                 }
-                (
-                    true,
-                    Err(Error::Document(ProbabilityDocumentError::Limit {
-                        limit: ProbabilityDocumentLimit::StorageBytes,
-                        bound: actual_bound,
-                        actual,
-                    })),
-                ) => {
-                    assert_eq!(actual_bound, bound);
-                    assert_eq!(actual, native_spent);
+                (true, Err(error)) => {
+                    assert!(storage_stop(&error, bound, native_spent), "{error:?}");
+                    // PORT-JUDGEMENT: the old assertion kept the admitted
+                    // partial work spent (`31 < storage < native_spent`); the
+                    // failed copy's partial leases are released with it, so
+                    // only the upper bound of that range is kept.
+                    assert!(
+                        exact.live() < native_spent,
+                        "the refused copy leaves nothing beyond the allowance"
+                    );
                 }
                 (_, other) => panic!("complete native copy disposition changed: {other:?}"),
             }
         drop(admission);
-        if short {
-            assert!(
-                storage > 31 && storage < native_spent,
-                "all admitted partial native work stays spent after late refusal"
-            );
-        } else {
-            assert_eq!(storage, native_spent);
-        }
         assert_eq!(encoded_schedule(original), expected);
     }
 }
@@ -777,47 +700,24 @@ fn native_schedule_copy_first_work_and_original_deadline_precede_storage<
     scenario: &mut S,
 ) {
     let schedules = owned_native_schedules(scenario);
-    for deadline in [false, true] {
-        let mut limits = scenario.scalar_limits();
-        limits.work_units = 3;
-        let work = WorkScope::new(limits);
-        if !deadline {
-            work.meter()
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(3_u64)))
-                .unwrap();
-        }
-        let cancel = Cancel::new();
-        if deadline {
-            cancel.cancel(CancelCause::Deadline);
-            cancel.cancel(CancelCause::Requested);
-        }
-        let mut meter = work.meter();
-        let mut storage = 31;
-        let mut admission = scenario
-            .operations()
-            .admission(&mut meter, &mut storage, 31, &cancel);
+    {
+        let exact = funded(&scenario.exact_limits(), Cancel::new(), 31, 31);
+        exact.item.cancel().cancel(CancelCause::Deadline);
+        exact.item.cancel().cancel(CancelCause::Requested);
+        let mut admission = scenario.operations().admission(exact.item);
         match (
-                deadline,
+                true,
                 Builder::<Admission<'_, S::Operations>, CopyKey<Admission<'_, S::Operations>>>::copy_schedule(
                     &schedules[0],
                     &mut admission,
-                    &cancel,
                 ),
             ) {
-                (false, Err(Error::Document(ProbabilityDocumentError::Accounting(error)))) => {
-                    assert_eq!(error.limit_kind, LimitKind::WorkUnits);
-                }
-                (
-                    true,
-                    Err(Error::Document(ProbabilityDocumentError::Cancelled(
-                        CancelCause::Deadline,
-                    ))),
-                ) => {}
+                (true, Err(error)) if interrupted(&error, StopCause::Deadline) => {}
                 (_, other) => panic!("the actual caller first stop changed: {other:?}"),
             }
+        assert_eq!(exact.live(), 31);
         drop(admission);
-        assert_eq!(storage, 31);
-        assert_eq!(work.consumed_work(), if deadline { 0 } else { 3 });
+        assert_eq!(exact.live(), 31);
     }
 }
 

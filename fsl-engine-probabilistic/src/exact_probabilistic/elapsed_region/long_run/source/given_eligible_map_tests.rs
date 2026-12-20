@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::super::{key, Source};
 use super::*;
+use crate::exact_probabilistic::item::fixture;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
 use filament_checked::model::probabilistic::ProbForm;
-use filament_exact::{Cancel, WorkScope};
+use filament_exact::Cancel;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSystem, TimedSystem};
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits;
@@ -34,10 +35,10 @@ fn exercise<'model, S: Scenario<'model>>(
 ) {
     let (request, claim, reference) = scenario.fixture(index);
     let reference = reference.expect("the original native fixture reference");
-    let cancel = Cancel::new();
-    let work = WorkScope::new(scenario.scalar_limits());
-    let system = ModelSystem::new_probability_worker(request, work.clone(), &cancel).unwrap();
-    let timed = TimedSystem::new(&system, "M").unwrap();
+    let item = fixture::shared(Cancel::new());
+    let cancel = item.cancel();
+    let system = crate::exact_probabilistic::admit_in_scope(request, item, cancel).unwrap();
+    let timed = TimedSystem::new(&system, "M", &item.ctx()).unwrap();
     let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
         panic!("native delay fraction")
     };
@@ -47,39 +48,34 @@ fn exercise<'model, S: Scenario<'model>>(
     };
     let order = rows
         .iter()
-        .map(|(duration, _)| duration.clone())
+        .map(|(duration, _)| duration)
         .collect::<Vec<_>>();
-    let integer = |value| Rational::from_integer(Integer::from(value));
+    let (one, two, three) = (
+        item.integer(1).unwrap(),
+        item.integer(2).unwrap(),
+        item.integer(3).unwrap(),
+    );
     assert_eq!(
         order,
         if all_ineligible {
-            vec![integer(3_u64)]
+            vec![&*three]
         } else {
-            vec![integer(3), integer(1), integer(2)]
+            vec![&*three, &*one, &*two]
         },
         "native admission retains written support order"
     );
     let instance = system
-        .claim_bindings(claim.over().unwrap().1)
+        .claim_bindings(claim.over().unwrap().1, item.bounds(), item.storage())
         .unwrap()
         .into_instances()
         .pop()
         .unwrap();
-    let limits = ProbabilityDocumentLimits::for_exact(
-        &scenario.exact_limits(),
-        system.meter_limits(),
-    );
-    let mut meter = work.meter();
-    let mut storage = 23;
-    let mut admission =
-        scenario
-            .operations()
-            .admission(&mut meter, &mut storage, limits.storage_bytes, &cancel);
+    let limits = ProbabilityDocumentLimits::for_exact(&scenario.exact_limits());
+    let mut admission = scenario.operations().admission(item);
     let grid = super::super::super::grid::derive(
         &timed,
         claim,
         &scenario.exact_limits(),
-        &cancel,
         &mut admission,
     )
     .unwrap();
@@ -90,7 +86,6 @@ fn exercise<'model, S: Scenario<'model>>(
         None,
         IdentityLimits::default(),
         &mut admission,
-        &cancel,
     )
     .unwrap();
     let source = Source {
@@ -123,18 +118,21 @@ fn exercise<'model, S: Scenario<'model>>(
         caps: &grid.caps,
         scale: grid.scale,
         limits,
-        cancel: &cancel,
+        cancel,
         admission,
         key: |position: &Position, admission: &mut Admission<'_, S::Operations>| {
-            keys.key(&timed, position, admission, &cancel)
+            keys.key(&timed, position, admission, cancel)
         },
+        one: item.one().unwrap(),
+        zero: item.zero().unwrap(),
+        no_rewards: item.boxed(Vec::new()).unwrap(),
         source,
         known: SourceMap::new(true),
         pending: std::collections::VecDeque::new(),
         windows: Vec::new(),
     };
     let mut initials = timed
-        .initial_with_budget(IdentityLimits::default(), &mut builder.admission, &cancel)
+        .initial_with_budget(IdentityLimits::default(), &item.ctx())
         .unwrap();
     assert_eq!(initials.len(), 1);
     let initial = initials.remove(0);
@@ -195,8 +193,8 @@ fn exercise<'model, S: Scenario<'model>>(
         assert_eq!(
             outcomes,
             vec![
-                (1, Rational::new(1_u64.into(), 3_u64.into()).unwrap()),
-                (2, Rational::new(2_u64.into(), 3_u64.into()).unwrap()),
+                (1, item.small(1, 3).unwrap()),
+                (2, item.small(2, 3).unwrap()),
             ],
             "the excluded 3-ms weight is absent from the actual conditioned normalization"
         );
@@ -204,9 +202,9 @@ fn exercise<'model, S: Scenario<'model>>(
         assert_eq!(
             outcomes,
             vec![
-                (1, Rational::new(1_u64.into(), 6_u64.into()).unwrap()),
-                (2, Rational::new(1_u64.into(), 3_u64.into()).unwrap()),
-                (3, Rational::new(1_u64.into(), 2_u64.into()).unwrap()),
+                (1, item.small(1, 6).unwrap()),
+                (2, item.small(1, 3).unwrap()),
+                (3, item.small(1, 2).unwrap()),
             ],
             "native owned consumption produces ascending ticks despite written 3,1,2 insertion"
         );

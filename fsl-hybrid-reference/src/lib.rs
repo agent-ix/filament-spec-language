@@ -28,8 +28,7 @@ use std::collections::BTreeMap;
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use fsl_replay::{
     HybridAnswer, HybridPlanAnswer, HybridPlanCertificate, HybridPlanSolveRequest,
-    HybridPlanVerdict, HybridProvider, HybridReplayMeter, HybridSolveRequest, HybridVerdict,
-    OptionRefusal, SolverCoverage, SolverMethod, SolverOutcome, SolverResult, SolverStop,
+    HybridPlanVerdict, HybridProvider, HybridSolveRequest, HybridVerdict, OptionRefusal, SolverCoverage, SolverMethod, SolverOutcome, SolverResult, SolverStop,
 };
 
 use fsl_semantics::check::SourceCheckedGraph;
@@ -48,9 +47,6 @@ pub const MAX_SOLVER_STEPS: u64 = 1_000_000;
 /// The published `hybrid.max_solver_time` default, in seconds (FR-255).
 pub const MAX_SOLVER_TIME: u64 = 60;
 
-/// The work units the class check may spend expanding calls.
-const CLASS_WORK_UNITS: u64 = 1_000_000;
-
 /// The reference provider.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ReferenceProvider;
@@ -58,21 +54,19 @@ pub struct ReferenceProvider;
 impl HybridProvider for ReferenceProvider {
     #[implements("FR-1019-AC-1", "FR-1019-AC-2", "FR-1019-AC-3")]
     fn solve(&self, request: &HybridSolveRequest<'_>, cancel: &Cancel) -> HybridAnswer {
-        // Expanding a call is no Picard attempt, so the class check has a
-        // bound of its own and spends none of `hybrid.max_solver_steps`.
-        let mut meter = HybridReplayMeter::new(CLASS_WORK_UNITS);
-        // The solver's original wall-clock window starts after preparation.
-        // During classification the original frontend token still governs.
-        let mut resources = model_kernel::Resources::new(&mut meter, cancel, None);
+        // Expanding a call is no Picard attempt, so the class check spends
+        // none of `hybrid.max_solver_steps`. The solver's original wall-clock
+        // window starts after preparation. During classification the original
+        // frontend token still governs.
+        let mut resources = model_kernel::Resources::new(cancel, None);
         match model_kernel::polynomial_class_gap(request.input, &mut resources) {
             Ok(Some(construct)) => HybridAnswer {
                 verdict: HybridVerdict::Unsupported(construct),
                 certificate: None,
             },
             Ok(None) => solver::solve(request, cancel),
-            // A class check that could not finish (its own bound spent, or no
-            // body for a call) leaves the class unestablished: nothing is
-            // proved or refuted.
+            // A class check that could not finish (no body for a call)
+            // leaves the class unestablished: nothing is proved or refuted.
             Err(model_kernel::Stop::Cancelled(cause)) => solver::cancelled(cause, cancel),
             Err(model_kernel::Stop::Deadline) => solver::stopped(SolverStop::Time),
             Err(model_kernel::Stop::Native(_)) => HybridAnswer::solved(SolverResult {
@@ -162,9 +156,8 @@ pub fn one_step_schedule(
 ) -> Result<fsl_replay::HybridPlanSchedule, ScheduleFailure> {
     use fsl_semantics::check::{CompareOp, HybridTerm};
 
-    let mut meter = fsl_replay::HybridReplayMeter::new(100_000);
-    let mut reader = model_kernel::Reader::new(graph, model, &mut meter, cancel, None)
-        .map_err(schedule_read_failure)?;
+    let mut reader =
+        model_kernel::Reader::new(graph, model, cancel, None).map_err(schedule_read_failure)?;
     if reader.initial_entries() != 1 {
         return Err(ScheduleFailure::Unsupported);
     }
@@ -292,9 +285,8 @@ fn schedule_initial_point(
     model: &CheckedHybridModel,
     cancel: &Cancel,
 ) -> Result<Vec<Rational>, ScheduleFailure> {
-    let mut meter = HybridReplayMeter::new(100_000);
-    let mut reader = model_kernel::Reader::new(graph, model, &mut meter, cancel, None)
-        .map_err(schedule_read_failure)?;
+    let mut reader =
+        model_kernel::Reader::new(graph, model, cancel, None).map_err(schedule_read_failure)?;
     let initial = reader
         .initial_hull(0)
         .map_err(schedule_read_failure)?
@@ -456,51 +448,5 @@ fn one_step_producer_preserves_original_preparation_cancellation() {
         );
         assert!(matches!(result, Err(ScheduleFailure::Cancelled(actual)) if actual == cause));
         assert_eq!(cancel.tripped(), Some(cause));
-    }
-}
-
-#[cfg(test)]
-#[trace("FR-1021-AC-4", "FR-276-AC-7")]
-#[test]
-fn one_step_producer_stops_at_each_preparation_charge() {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::{Arc, OnceLock};
-
-    let graph = schedule_test_graph("h <= 10", "1", "h >= 8");
-    let model = &graph.hybrid_models()[0];
-    let goal = ModeIndex::new(1);
-    let grid = Rational::from_integer(Integer::from(1_i64));
-    let counting = Cancel::new();
-    let _counting = counting.count_charges();
-    one_step_schedule(&graph, model, goal, &grid, &counting)
-        .expect("the uncancelled source derives a candidate");
-    let total = counting.charges();
-    assert!(
-        total > 0,
-        "the original handle observes preparation charges"
-    );
-    for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        for at in 1..=total {
-            let slot = Arc::new(OnceLock::<Cancel>::new());
-            let weak = Arc::downgrade(&slot);
-            let polls = AtomicU32::new(0);
-            let cancel = Cancel::observing(move || {
-                if polls.fetch_add(1, Ordering::Relaxed) + 1 == at {
-                    weak.upgrade()
-                        .expect("the run owns the cancellation slot")
-                        .get()
-                        .expect("the original handle is installed")
-                        .cancel(cause);
-                }
-            });
-            slot.set(cancel.clone())
-                .expect("the handle is installed once");
-            let result = one_step_schedule(&graph, model, goal, &grid, &cancel);
-            assert!(
-                matches!(result, Err(ScheduleFailure::Cancelled(actual)) if actual == cause),
-                "preparation charge {at} of {total}: {result:?}"
-            );
-            assert_eq!(cancel.tripped(), Some(cause));
-        }
     }
 }

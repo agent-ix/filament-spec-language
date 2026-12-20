@@ -34,10 +34,15 @@ use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::model::probabilistic::Weighting;
 use filament_checked::model::task::Workload;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Cancel, Identifier, Integer, ObjectReference, Rational, Value, ValueType};
+use filament_eval::StorageLimits;
+use filament_exact::{
+    Bounds, Cancel, CancelCause, Identifier, ObjectReference, Rational, Stop, StorageBox,
+    StorageBudget, StorageClass, StorageLease, Value, ValueType,
+};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::automaton::{translate_body, AutomatonError, Monitor, PropertyAutomaton, StateId};
+use fsl_eval::context::{EvalContext, StorageSettings};
 use fsl_eval::model_subject::{ModelInstance, ModelSubject};
 use fsl_eval::simulation::model::{
     advance_timed, step_rewards, ModelSimState, ModelSimulationRequest, ModelSystem,
@@ -50,6 +55,8 @@ use fsl_eval::simulation::{
     TimedRecord, TotalAboveDrawRange, TransitionSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
+use fsl_foundation::identity_text::WireLimits;
+use fsl_foundation::stop_record::{StopCause, StopRecord};
 use fsl_package::CheckedPackage;
 use fsl_replay_base::limits::model_check_limits::DEFAULT_MAX_AUTOMATON_STATES;
 use fsl_replay_base::limits::statistical_limits::{StatisticalLimits, TimedSampling};
@@ -70,11 +77,14 @@ use fsl_replay_base::statistical::witness::vocabulary::{
 };
 use ix_trace_rs::implements;
 
-use super::claim::{reduce_quantile, ClaimBound, Comparison, MeasureEvent, QuantileComparison};
+use super::claim::{
+    reduce_quantile, ClaimBound, ClaimRefusal, Comparison, MeasureEvent, QuantileComparison,
+};
+use super::numbers::Numbers;
 use super::{
-    check_sampled_with_meter, require_statistical, violating, BehaviourSampler, Drawn,
+    check_sampled, require_statistical, setup_stop, violating, BehaviourSampler, Drawn,
     RegenerationWalk, Sample, SampleHalt, SampledRequest, StatisticalClaim, TestSubject,
-    UnitFraction, WalkStep, Weight,
+    NegativeWeight, NotAFraction, UnitFraction, WalkStep, Weight,
 };
 use fsl_engine_kernel::engine_kernel::formula_monitor::{read_letter, PlanFault};
 use fsl_engine_kernel::model_check::false_extension::false_extension_rejects;
@@ -124,13 +134,13 @@ pub struct StatisticalRequest<'a> {
 fn read_on_each(
     simulation: ModelSimulationRequest<'_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> OnEachRead {
     if let Err(error) = fsl_engine_kernel::engine_kernel::claim_identity::claim_identity(claim) {
         return OnEachRead::Document(error.into());
     }
-    let admitted = ModelSystem::new_with_cancel(simulation, cancel);
-    if let Some(cause) = cancel.tripped() {
+    let admitted = ModelSystem::new(simulation, ctx);
+    if let Some(cause) = ctx.bounds().cancel().tripped() {
         return OnEachRead::Cancelled(cause);
     }
     let system = match admitted {
@@ -138,7 +148,10 @@ fn read_on_each(
         Err(failure) => return OnEachRead::Admission(Box::new(failure)),
     };
     match fsl_engine_kernel::engine_kernel::on_each_instancing::on_each_has_instance(
-        &system, claim, cancel,
+        &system,
+        claim,
+        ctx.bounds(),
+        ctx.builder(),
     ) {
         Ok(
             fsl_engine_kernel::engine_kernel::on_each_instancing::OnEachInstances::NoInitialState,
@@ -153,8 +166,9 @@ fn read_on_each(
     }
 }
 
-/// FR-189: decide `request`'s claim over its subject, polling `cancel`
-/// before each draw and each step.
+/// FR-189: decide `request`'s claim over its subject under `ctx`: its value
+/// limits and cancellation are polled before each draw and each step, and
+/// its storage limits bound the run and each sample worker.
 ///
 /// The claim is refused before the subject is read when only exact evidence
 /// decides it ([`require_statistical`]) or the method does not decide its
@@ -174,9 +188,9 @@ fn read_on_each(
 #[implements("FR-191-AC-8")]
 pub fn check_statistical(
     request: StatisticalRequest<'_>,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<StatisticalOutcome, StatisticalRefusal> {
-    check_statistical_inner(request, cancel, None, None)
+    check_statistical_inner(request, ctx, None, None)
 }
 
 /// The references written for one statistical run.
@@ -204,16 +218,28 @@ pub enum StatisticalOutputRefusal {
 #[implements("FR-940-AC-61", "FR-741-AC-1")]
 pub fn check_statistical_with_references(
     request: StatisticalRequest<'_>,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<(StatisticalOutcome, StatisticalOutput), StatisticalOutputRefusal> {
     use fsl_replay_base::reference_codec::ReferenceOutputKind;
     let mut converted = Ok(StatisticalOutput::default());
-    let mut write = |system: &ModelSystem<'_>, outcome: &mut StatisticalOutcome| {
+    let mut write = |system: &ModelSystem<'_>,
+                     bounds: &Bounds,
+                     storage: &StorageBudget,
+                     outcome: &mut StatisticalOutcome| {
+        let limits = WireLimits::new(bounds, storage);
         let verdict = if let StatisticalOutcome::Completed(verdict) = &*outcome {
-            match fsl_replay_base::statistical::wire::statistical_verdict_wire(verdict) {
-                Ok(wire) => Some(wire),
-                Err(cause) => {
+            match fsl_replay_base::statistical::wire::statistical_verdict_wire(verdict, &limits) {
+                Ok(Ok(wire)) => Some(wire),
+                Ok(Err(cause)) => {
                     converted = Err(StatisticalOutputRefusal::Wire(cause));
+                    return;
+                }
+                Err(stop) => {
+                    converted = Err(StatisticalOutputRefusal::Wire(
+                        fsl_replay_base::outcome::counterexample::CounterexampleWireError::Stopped(
+                            stop,
+                        ),
+                    ));
                     return;
                 }
             }
@@ -222,7 +248,8 @@ pub fn check_statistical_with_references(
         };
         converted = fsl_engine_kernel::engine_kernel::reference_system::with_system(
             system,
-            cancel,
+            bounds,
+            storage,
             |scope| {
                 let mut output = StatisticalOutput::default();
                 if let Some(verdict) = &verdict {
@@ -249,7 +276,7 @@ pub fn check_statistical_with_references(
         .map(Option::unwrap_or_default)
         .map_err(StatisticalOutputRefusal::Reference);
     };
-    let outcome = check_statistical_inner(request, cancel, None, Some(&mut write))
+    let outcome = check_statistical_inner(request, ctx, None, Some(&mut write))
         .map_err(StatisticalOutputRefusal::Statistical)?;
     converted.map(|output| (outcome, output))
 }
@@ -261,7 +288,7 @@ pub fn check_statistical_with_references(
 pub enum ModelSampleEvent {
     /// A worker began processing the named trace.
     Started,
-    /// The model route entered the sample's evaluator before ordered charges.
+    /// The model route entered the sample's evaluator.
     Evaluating,
     /// A worker finished drawing the named trace.
     Finished,
@@ -283,7 +310,7 @@ type WorkerSampleObserver = Arc<dyn Fn(u64, WorkerSampleEvent) + Send + Sync>;
 #[cfg(feature = "test-support")]
 pub fn check_statistical_with_worker_observer<F>(
     request: StatisticalRequest<'_>,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
     observer: F,
 ) -> Result<StatisticalOutcome, StatisticalRefusal>
 where
@@ -300,15 +327,36 @@ where
             },
         )
     });
-    check_statistical_inner(request, cancel, Some(adapter), None)
+    check_statistical_inner(request, ctx, Some(adapter), None)
 }
 
-type StatisticalOutputObserver<'a> = dyn FnMut(&ModelSystem<'_>, &mut StatisticalOutcome) + 'a;
+type StatisticalOutputObserver<'a> =
+    dyn FnMut(&ModelSystem<'_>, &Bounds, &StorageBudget, &mut StatisticalOutcome) + 'a;
+
+/// The storage settings a sampling context names: the run's own builder and
+/// pending storage bounds.
+const STORAGE_SETTINGS: StorageSettings = StorageSettings {
+    builder: "storage.builder_bytes",
+    pending: "storage.pending_bytes",
+};
+
+/// The live byte bound of one cache of predicate readings (R1: an optional
+/// cache has a byte cap and skips what it cannot hold).
+const TRUTH_CACHE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// The storage limits of `ctx`: the run's sampler and each of its workers
+/// sample under a context of their own with these limits.
+fn storage_limits(ctx: &EvalContext<'_>) -> StorageLimits {
+    StorageLimits {
+        pending_bytes: ctx.pending().bound(),
+        builder_bytes: ctx.builder().bound(),
+    }
+}
 
 #[implements("FR-191-AC-8")]
-fn check_statistical_inner(
+fn check_statistical_inner<'b>(
     request: StatisticalRequest<'_>,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'b>,
     worker_observer: Option<WorkerSampleObserver>,
     output: Option<&mut StatisticalOutputObserver<'_>>,
 ) -> Result<StatisticalOutcome, StatisticalRefusal> {
@@ -324,18 +372,20 @@ fn check_statistical_inner(
         symmetry,
         timed_sampling,
     } = request;
+    let bounds: &'b Bounds = ctx.bounds();
     // The one gate for an `on each` claim, before any check that assumes a
     // claim a sample can decide.
     if claim.activation().is_each() {
-        let read = read_on_each(subject.simulation, claim, cancel);
+        let read = read_on_each(subject.simulation, claim, ctx);
         return Err(StatisticalRefusal::OnEach(Box::new(read)));
     }
     if workers == 0 {
         return Err(StatisticalRefusal::Workers);
     }
     require_statistical(claim)?;
-    let (statistical, reading) = reduce(claim)?;
-    let scalar_limits = subject.simulation.limits.meter;
+    let builder = ctx.builder().clone();
+    let numbers = Numbers::under(bounds, &builder);
+    let (statistical, reading) = reduce(claim, &numbers)?;
     let form = statistical.form();
     if !form.admits(method) {
         return Err(StatisticalRefusal::NotStatistical { method, form });
@@ -343,32 +393,29 @@ fn check_statistical_inner(
     let package = subject.simulation.source_package().ok_or_else(|| {
         crate::statistical::internal_refusal("the-statistical-check-reads-source-forms")
     })?;
-    let scope = filament_exact::WorkScope::new(scalar_limits);
+    let storage = storage_limits(ctx);
     let worker_reading = reading.worker_copy();
     let worker_factory = WorkerFactory {
         simulation: subject.simulation.clone(),
-        scope: scope.clone(),
         claim,
         reading: worker_reading.into_reading(),
         sampler: sampler.clone(),
         timed_sampling,
-        cancel: cancel.clone(),
+        cancel: bounds.cancel().clone(),
     };
-    let system =
-        ModelSystem::new_with_work_scope(subject.simulation.clone(), scope.clone(), cancel)
-            .map_err(|failure| match failure {
-                fsl_eval::simulation::model::ProbabilityAdmissionFailure::NativeConstruction(
-                    stop,
-                ) => StatisticalRefusal::NativeConstruction(stop),
-                fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(failure) => {
-                    StatisticalRefusal::Admission(Box::new(failure))
-                }
-                fsl_eval::simulation::model::ProbabilityAdmissionFailure::Evaluation(
-                    incomplete,
-                ) => StatisticalRefusal::PredicateRefused(
-                    fsl_eval::simulation::model::ClauseOutcome::Incomplete(incomplete),
-                ),
-            })?;
+    let system = ModelSystem::new_probability(subject.simulation.clone(), ctx).map_err(
+        |failure| match failure {
+            fsl_eval::simulation::model::ProbabilityAdmissionFailure::NativeConstruction(stop) => {
+                StatisticalRefusal::NativeConstruction(stop)
+            }
+            fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(failure) => {
+                StatisticalRefusal::Admission(Box::new(failure))
+            }
+            fsl_eval::simulation::model::ProbabilityAdmissionFailure::Evaluation(stop) => {
+                setup_stop(stop)
+            }
+        },
+    )?;
     let group = if symmetry.is_empty() {
         None
     } else {
@@ -381,12 +428,12 @@ fn check_statistical_inner(
         reading,
         &sampler,
         timed_sampling,
-        cancel,
+        EvalContext::route_root(bounds, storage, STORAGE_SETTINGS),
+        &numbers,
     )?;
     if let Some(group) = group {
-        tests = orbit_representatives(&system, &group, &shared.initial, tests)?;
+        tests = orbit_representatives(&system, &group, &shared.initial, tests, ctx)?;
     }
-    let clause_meter = system.fresh_meter().with_cancel(cancel.clone());
     let request = SampledRequest {
         claim: &statistical,
         tests: &tests,
@@ -406,7 +453,7 @@ fn check_statistical_inner(
             worker_factory,
             worker_pool: None,
         };
-        check_sampled_with_meter(request, &mut model, cancel, clause_meter)?
+        check_sampled(request, &mut model, &numbers)?
     } else {
         std::thread::scope(|thread_scope| {
             let mut worker_senders = Vec::new();
@@ -421,7 +468,6 @@ fn check_statistical_inner(
                 worker_senders.push(worker_sender);
                 worker_results.push(result_receiver);
                 let simulation = worker_factory.simulation.clone();
-                let scope = worker_factory.scope.clone();
                 let claim = worker_factory.claim;
                 let reading = worker_factory.reading.worker_copy();
                 let sampler = worker_factory.sampler.clone();
@@ -433,9 +479,10 @@ fn check_statistical_inner(
                 let sample_truths = Arc::clone(&sample_truths);
                 thread_scope.spawn(move || {
                     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let mut worker_ctx =
+                            EvalContext::route_root(bounds, storage, STORAGE_SETTINGS);
                         let system =
-                            ModelSystem::new_probability_worker(simulation, scope, &worker_cancel)
-                                .ok();
+                            ModelSystem::new_probability_worker(simulation, &mut worker_ctx).ok();
                         let mut shared = system.as_ref().and_then(|system| {
                             open_worker(
                                 system,
@@ -443,7 +490,7 @@ fn check_statistical_inner(
                                 reading.into_reading(),
                                 &sampler,
                                 timed_sampling,
-                                &worker_cancel,
+                                worker_ctx,
                                 initial,
                                 bindings,
                                 sample_truths,
@@ -456,11 +503,7 @@ fn check_statistical_inner(
                                 test,
                                 seed,
                                 trace,
-                                admission,
                             } = command;
-                            if let Some(system) = &system {
-                                system.set_probability_admission(Some(admission));
-                            }
                             if let Some(observer) = &observer {
                                 observer(trace, WorkerSampleEvent::Started);
                             }
@@ -498,9 +541,6 @@ fn check_statistical_inner(
                             // test), so a worker leaves only when the run
                             // drops its sender or stops listening.
                             let listening = acknowledged.recv().is_ok();
-                            if let Some(system) = &system {
-                                system.set_probability_admission(None);
-                            }
                             if !listening {
                                 break;
                             }
@@ -518,7 +558,7 @@ fn check_statistical_inner(
                     results: worker_results,
                 }),
             };
-            check_sampled_with_meter(request, &mut model, cancel, clause_meter)
+            check_sampled(request, &mut model, &numbers)
         })?
     };
     if let StatisticalOutcome::Completed(verdict) = &mut outcome {
@@ -526,19 +566,22 @@ fn check_statistical_inner(
         // declarations are held.
         use fsl_replay_base::statistical::wire::WitnessDeclarations;
         let spelling = fsl_replay_base::statistical::wire::SampledSpelling::new(&system);
+        let limits = WireLimits::new(bounds, &builder);
         for test in &mut verdict.provenance.tests {
             test.binding_wire = test.reference.as_ref().and_then(|reference| {
                 spelling.typed_value(&filament_exact::Value::Reference(reference.clone()))
             });
         }
         for witness in &mut verdict.witnesses {
-            witness.wire = Some(fsl_replay_base::statistical::wire::sampled_witness_wire(
-                witness, &spelling,
-            ));
+            let wire = fsl_replay_base::statistical::wire::sampled_witness_wire(
+                witness, &spelling, &limits,
+            )
+            .map_err(setup_stop)?;
+            witness.wire = Some(wire);
         }
     }
     if let Some(output) = output {
-        output(&system, &mut outcome);
+        output(&system, bounds, &builder, &mut outcome);
     }
     Ok(outcome)
 }
@@ -546,6 +589,7 @@ fn check_statistical_inner(
 /// The sampler state over an admitted `system`, and the claim's tests in
 /// subject order: one per (initial state, `over` binding) pair.
 #[implements("FR-191-AC-8")]
+#[allow(clippy::too_many_arguments)] // each argument is a distinct input of the one open
 fn open<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
     _package: &'s CheckedPackage,
@@ -553,7 +597,8 @@ fn open<'s, 'a, 'c>(
     reading: Reading<'c>,
     sampler: &DefinitionRef,
     timed_sampling: TimedSampling,
-    cancel: &'s Cancel,
+    ctx: EvalContext<'s>,
+    n: &Numbers<'_>,
 ) -> Result<(Shared<'s, 'a, 'c>, Vec<TestSubject>), StatisticalRefusal> {
     let ProbScheduler::Workload(name) = &claim.scheduler() else {
         return Err(crate::statistical::internal_refusal(
@@ -570,16 +615,17 @@ fn open<'s, 'a, 'c>(
             == Some(TemporalProfile::Timed)
         {
             Some(
-                TimedSystem::for_subject(system, claim.subject()).map_err(|_| {
+                TimedSystem::for_subject(system, claim.subject(), &ctx).map_err(|_| {
                     crate::statistical::internal_refusal("timed-claim-subject-is-admitted")
                 })?,
             )
         } else {
             None
         };
-    let bindings = bindings(system, claim)?;
+    let mut ctx = ctx;
+    let bindings = bindings(system, claim, n)?;
     let initial = system
-        .try_initial()
+        .try_initial(&mut ctx)
         .map_err(StatisticalRefusal::NativeConstruction)?;
     let mut tests = Vec::with_capacity(initial.len().saturating_mul(bindings.len()));
     for index in 0..initial.len() {
@@ -599,6 +645,7 @@ fn open<'s, 'a, 'c>(
             }
             _ => crate::statistical::internal_refusal("a-sampler-refuses-only-its-generator"),
         })?;
+    let builder = ctx.builder().clone();
     let shared = Shared {
         generator,
         system,
@@ -608,9 +655,10 @@ fn open<'s, 'a, 'c>(
         timed_sampling,
         initial,
         bindings,
-        truths: BTreeMap::new(),
-        sample_truths: Arc::new(Mutex::new(BTreeMap::new())),
-        cancel,
+        truths: TruthCache::new(),
+        sample_truths: Arc::new(Mutex::new(TruthCache::new())),
+        builder,
+        ctx,
     };
     Ok((shared, tests))
 }
@@ -626,7 +674,7 @@ fn open_worker<'s, 'a, 'c>(
     reading: Reading<'c>,
     sampler: &DefinitionRef,
     timed_sampling: TimedSampling,
-    cancel: &'s Cancel,
+    ctx: EvalContext<'s>,
     initial: Vec<ModelSimState>,
     bindings: Vec<Binding>,
     sample_truths: SampleTruths,
@@ -646,7 +694,7 @@ fn open_worker<'s, 'a, 'c>(
             == Some(TemporalProfile::Timed)
         {
             Some(
-                TimedSystem::new(system, &claim.subject().alias).map_err(|_| {
+                TimedSystem::new(system, &claim.subject().alias, &ctx).map_err(|_| {
                     crate::statistical::internal_refusal("timed-claim-subject-is-admitted")
                 })?,
             )
@@ -660,6 +708,7 @@ fn open_worker<'s, 'a, 'c>(
             }
             _ => crate::statistical::internal_refusal("a-sampler-refuses-only-its-generator"),
         })?;
+    let builder = ctx.builder().clone();
     Ok(Shared {
         generator,
         system,
@@ -669,9 +718,10 @@ fn open_worker<'s, 'a, 'c>(
         timed_sampling,
         initial,
         bindings,
-        truths: BTreeMap::new(),
+        truths: TruthCache::new(),
         sample_truths,
-        cancel,
+        builder,
+        ctx,
     })
 }
 
@@ -683,6 +733,7 @@ fn block_key(
     group: &SymmetryGroup,
     canonical: (&ModelSimState, &[u8]),
     binding: &ModelInstance,
+    ctx: &EvalContext<'_>,
 ) -> Result<String, StatisticalRefusal> {
     let Some(class) = group.class_of(&binding.population, &binding.key) else {
         return Ok(binding.key.clone());
@@ -699,14 +750,15 @@ fn block_key(
             ],
         );
         let swapped = system
-            .permute(canonical.0, &swap)
-            .map_err(|_| crate::statistical::internal_refusal("a-canonical-state-permutes"))?;
+            .permute(canonical.0, &swap, ctx.bounds(), ctx.builder())
+            .map_err(StatisticalRefusal::NativeConstruction)?;
         let swapped = system
             .state_key(
                 &swapped,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                ctx,
             )
-            .map_err(|_| crate::statistical::internal_refusal("a-permuted-state-has-a-key"))?;
+            .map_err(|error| key_refusal(error, "a-permuted-state-has-a-key"))?;
         if swapped.0 == canonical.1 {
             return Ok(member.clone());
         }
@@ -726,6 +778,7 @@ fn orbit_representatives(
     group: &SymmetryGroup,
     initial: &[ModelSimState],
     tests: Vec<TestSubject>,
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<TestSubject>, StatisticalRefusal> {
     // An orbit: its canonical state's key and its binding's block. Its
     // least member so far: the initial state's key and the binding.
@@ -744,14 +797,15 @@ fn orbit_representatives(
                 .state_key(
                     state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    ctx,
                 )
                 .map(|(key, _)| key)
-                .map_err(|_| crate::statistical::internal_refusal("an-initial-state-has-a-key"))
+                .map_err(|error| key_refusal(error, "an-initial-state-has-a-key"))
         };
         let own = key_of(start)?;
         let (canonical, carry) = system
-            .canonicalise(start, group)
-            .map_err(|_| crate::statistical::internal_refusal("an-initial-state-canonicalises"))?;
+            .canonicalise(start, group, ctx.bounds(), ctx.builder())
+            .map_err(StatisticalRefusal::NativeConstruction)?;
         let canonical_key = key_of(&canonical)?;
         let block = match &test.binding {
             None => None,
@@ -760,7 +814,7 @@ fn orbit_representatives(
                     population: binding.population.clone(),
                     key: carry.image(&binding.population, &binding.key).to_owned(),
                 };
-                let key = block_key(system, group, (&canonical, &canonical_key), &carried)?;
+                let key = block_key(system, group, (&canonical, &canonical_key), &carried, ctx)?;
                 Some((binding.population.clone(), key))
             }
         };
@@ -784,11 +838,68 @@ fn orbit_representatives(
         .collect())
 }
 
-/// Cached predicate readings keyed by binding index and canonical state bytes.
-type SampleTruths = Arc<Mutex<BTreeMap<(usize, Vec<u8>), Vec<PredicateReading>>>>;
+/// The refusal for a state key that could not be written: a kernel stop is
+/// the stop of the setup, any other failure a broken invariant.
+fn key_refusal(error: fsl_eval::simulation::StateKeyError, invariant: &'static str) -> StatisticalRefusal {
+    match error {
+        fsl_eval::simulation::StateKeyError::Stopped(stop) => setup_stop(stop),
+        fsl_eval::simulation::StateKeyError::Encoding(_) => {
+            crate::statistical::internal_refusal(invariant)
+        }
+    }
+}
 
-/// A cache hit needs no ordered work admission, but it still observes
-/// cancellation before returning the cached readings.
+/// An optional cache of predicate readings keyed by binding index and
+/// canonical state bytes. Its entries hold [`StorageLease`]s of a
+/// [`StorageClass::Cache`] budget: a reading the budget cannot hold is not
+/// cached and is read again where it is next needed, so a full cache costs
+/// time and never a stop (R1). Only truths are kept: they are the readings
+/// whose size is known.
+struct TruthCache {
+    entries: BTreeMap<(usize, Vec<u8>), (Vec<PredicateReading>, StorageLease)>,
+    budget: StorageBudget,
+}
+
+impl TruthCache {
+    fn new() -> Self {
+        Self {
+            entries: BTreeMap::new(),
+            budget: StorageBudget::new(StorageClass::Cache, TRUTH_CACHE_BYTES),
+        }
+    }
+
+    fn get(&self, key: &(usize, Vec<u8>)) -> Option<Vec<PredicateReading>> {
+        self.entries.get(key).map(|(readings, _)| readings.clone())
+    }
+
+    fn put(&mut self, key: (usize, Vec<u8>), readings: &[PredicateReading]) {
+        let truths = readings
+            .iter()
+            .all(|reading| matches!(reading, PredicateReading::True | PredicateReading::False));
+        if !truths || self.entries.contains_key(&key) {
+            return;
+        }
+        let bytes = key
+            .1
+            .len()
+            .saturating_add(readings.len().saturating_mul(std::mem::size_of::<PredicateReading>()))
+            .saturating_add(std::mem::size_of::<(usize, Vec<u8>)>())
+            .saturating_add(64);
+        let Ok(lease) = self
+            .budget
+            .reserve(u64::try_from(bytes).unwrap_or(u64::MAX))
+        else {
+            return;
+        };
+        self.entries.insert(key, (readings.to_vec(), lease));
+    }
+}
+
+/// The cache of predicate readings a run's parallel model workers share.
+type SampleTruths = Arc<Mutex<TruthCache>>;
+
+/// A cache hit evaluates nothing, but it still observes cancellation before
+/// returning the cached readings.
 #[implements("FR-191-AC-7", "FR-191-AC-8")]
 fn cached_predicate_readings(
     cache: &SampleTruths,
@@ -798,8 +909,7 @@ fn cached_predicate_readings(
     let cached = cache
         .lock()
         .expect("sample truth cache lock is not poisoned")
-        .get(key)
-        .cloned();
+        .get(key);
     if cached.is_some() {
         if let Some(cause) = super::cancelled(cancel) {
             return Err(SampleHalt::Cancelled(cause));
@@ -817,6 +927,7 @@ type Binding = (Option<ModelInstance>, Option<ObjectReference>);
 fn bindings(
     system: &ModelSystem<'_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
+    n: &Numbers<'_>,
 ) -> Result<Vec<Binding>, StatisticalRefusal> {
     let Some(over) = &claim.over() else {
         return Ok(vec![(None, None)]);
@@ -826,18 +937,18 @@ fn bindings(
             "over-is-an-object-type",
         ));
     };
-    let instances = system.claim_instances(over.1).map_err(instancing_refusal)?;
-    instances
-        .as_slice()
-        .iter()
-        .cloned()
-        .map(|instance| {
-            let reference = system
-                .written_reference(object.clone(), &instance)
-                .map_err(StatisticalRefusal::Internal)?;
-            Ok((Some(instance), Some(reference)))
-        })
-        .collect()
+    let instances = system
+        .claim_instances(over.1, n.bounds(), n.storage())
+        .map_err(instancing_refusal)?;
+    let mut bindings = Vec::with_capacity(instances.as_slice().len());
+    for instance in instances.as_slice() {
+        let reference = system
+            .written_reference(object.clone(), instance, n.bounds(), n.storage())
+            .map_err(setup_stop)?
+            .map_err(StatisticalRefusal::Internal)?;
+        bindings.push((Some(instance.clone()), Some(reference)));
+    }
+    Ok(bindings)
 }
 
 /// The refusal of a claim with no admitted instance: the bound and the
@@ -866,7 +977,7 @@ enum Reading<'c> {
         formula: &'c CheckedTemporalFormula,
         profile: TemporalProfile,
         horizon: u64,
-        timed_horizon: Option<Rational>,
+        timed_horizon: Option<&'c Rational>,
         /// The monitor and the predicates of its atoms, built at the first
         /// sample, so that a state limit stops the run (FR-126).
         compiled: Option<Compiled<'c>>,
@@ -874,12 +985,12 @@ enum Reading<'c> {
     /// A bounded measure, and the event or reduced event it is judged by.
     Measure {
         measure: Measure<'c>,
-        judge: MeasureJudge,
+        judge: MeasureJudge<'c>,
     },
     /// A fraction, and the event it is judged by; `None` for a mean.
     Fraction {
         fraction: &'c FractionMeasure,
-        event: Option<CheckedBound>,
+        event: Option<&'c CheckedBound>,
     },
     /// A long-run fraction's predicate and weight (FR-190).
     LongRun {
@@ -902,28 +1013,15 @@ impl<'c> Reading<'c> {
                 formula,
                 profile: *profile,
                 horizon: *horizon,
-                timed_horizon: timed_horizon.clone(),
+                timed_horizon: *timed_horizon,
             },
             Self::Measure { measure, judge } => WorkerReading::Measure {
-                measure: Measure {
-                    reward: measure.reward,
-                    from: measure.from,
-                    until: measure.until,
-                    within: measure.within,
-                    timed_within: measure.timed_within.clone(),
-                    elapsed: measure.elapsed,
-                },
-                judge: match judge {
-                    MeasureJudge::Compare { threshold, claim } => MeasureJudge::Compare {
-                        threshold: threshold.clone(),
-                        claim: *claim,
-                    },
-                    MeasureJudge::Quantile(event) => MeasureJudge::Quantile(event.clone()),
-                },
+                measure: measure.clone(),
+                judge: judge.clone(),
             },
             Self::Fraction { fraction, event } => WorkerReading::Fraction {
                 fraction,
-                event: event.clone(),
+                event: *event,
             },
             Self::LongRun { predicate, weight } => WorkerReading::LongRun {
                 predicate,
@@ -939,15 +1037,15 @@ enum WorkerReading<'c> {
         formula: &'c CheckedTemporalFormula,
         profile: TemporalProfile,
         horizon: u64,
-        timed_horizon: Option<Rational>,
+        timed_horizon: Option<&'c Rational>,
     },
     Measure {
         measure: Measure<'c>,
-        judge: MeasureJudge,
+        judge: MeasureJudge<'c>,
     },
     Fraction {
         fraction: &'c FractionMeasure,
-        event: Option<CheckedBound>,
+        event: Option<&'c CheckedBound>,
     },
     LongRun {
         predicate: &'c CheckedPredicate,
@@ -1006,10 +1104,8 @@ fn plan_halt(fault: PlanFault) -> SampleHalt {
                 fsl_eval::simulation::model::ClauseOutcome::KernelUndefined(*cause),
             )
         }
-        PlanFault::Measure(fsl_eval::probabilistic::MeasureError::Accounting(error)) => {
-            SampleHalt::PredicateRefused(fsl_eval::simulation::model::ClauseOutcome::Incomplete(
-                *error,
-            ))
+        PlanFault::Measure(fsl_eval::probabilistic::MeasureError::Stopped(stop)) => {
+            SampleHalt::from(*stop)
         }
         PlanFault::Broken(_)
         | PlanFault::Measure(fsl_eval::probabilistic::MeasureError::Broken(_)) => broken(),
@@ -1021,7 +1117,7 @@ fn plan_halt(fault: PlanFault) -> SampleHalt {
 fn compile<'c>(
     formula: &'c CheckedTemporalFormula,
     profile: TemporalProfile,
-    meter: filament_exact::Meter,
+    cancel: Cancel,
 ) -> Result<Compiled<'c>, SampleHalt> {
     let evaluator_formula = formula.formula();
     let evaluator_profile = profile;
@@ -1029,7 +1125,7 @@ fn compile<'c>(
         evaluator_formula,
         evaluator_profile,
         DEFAULT_MAX_AUTOMATON_STATES,
-        meter,
+        cancel,
     )
     .map_err(automaton_halt)?;
     let reads = automaton
@@ -1070,18 +1166,19 @@ fn compile<'c>(
 ///   (`Amount::AboveBound`), which keeps the exact product finite, while a
 ///   sample reports the exact value, which a quantile tallies and a witness
 ///   keeps (FR-193);
-/// - the shared operations charge a meter for each position and each
-///   addition, which an untimed sample does not, so sharing them would add
-///   stops to a run;
+/// - the shared operations bound and poll each position and each addition,
+///   which an untimed sample does not, so sharing them would add stops to a
+///   run;
 /// - the shared plan is untimed, while this also describes a dense-time
 ///   measure, which the timed readers of [`fsl_eval::temporal`] sum.
+#[derive(Clone)]
 struct Measure<'c> {
     /// The reward summed; `None` for `steps`, 1 per step.
     reward: Option<&'c Identifier>,
     from: &'c CheckedPredicate,
     until: &'c CheckedPredicate,
     within: u64,
-    timed_within: Option<Rational>,
+    timed_within: Option<&'c Rational>,
     /// Whether the measure is `elapsed`, which FSpec FR-407 "Elapsed" reads
     /// by its own rule.
     elapsed: bool,
@@ -1091,11 +1188,12 @@ struct Measure<'c> {
 /// the exact value [`Measure`] reads, so it is not the shared
 /// [`fsl_eval::probabilistic::MeasurePayoff`], which reads a product state's
 /// normalized sums and yields a payoff rather than a [`Sample`].
-enum MeasureJudge {
+#[derive(Clone)]
+enum MeasureJudge<'c> {
     /// A probability bound over `M <= c` or `M >= c`.
     Compare {
         /// The measure's threshold `c`.
-        threshold: CheckedBound,
+        threshold: &'c CheckedBound,
         /// The probability bound's comparison.
         claim: Comparison,
     },
@@ -1103,15 +1201,15 @@ enum MeasureJudge {
     Quantile(MeasureEvent),
 }
 
-fn bound_of(bound: &CheckedBound) -> ClaimBound {
+fn bound_of(bound: &CheckedBound, n: &Numbers<'_>) -> Result<ClaimBound, Stop> {
     let (comparison, threshold) = match bound {
         CheckedBound::AtLeast(value) => (Comparison::AtLeast, value),
         CheckedBound::AtMost(value) => (Comparison::AtMost, value),
     };
-    ClaimBound {
+    Ok(ClaimBound {
         comparison,
-        threshold: threshold.clone(),
-    }
+        threshold: n.copy_boxed(threshold)?,
+    })
 }
 
 fn measure_of(measure: &BoundedMeasure) -> Option<Measure<'_>> {
@@ -1127,7 +1225,7 @@ fn measure_of(measure: &BoundedMeasure) -> Option<Measure<'_>> {
             from,
             until,
             within: *within,
-            timed_within: timed_within.clone(),
+            timed_within: timed_within.as_ref(),
             elapsed: false,
         }),
         BoundedMeasure::Elapsed {
@@ -1140,7 +1238,7 @@ fn measure_of(measure: &BoundedMeasure) -> Option<Measure<'_>> {
             from,
             until,
             within: 0,
-            timed_within: Some(within.clone()),
+            timed_within: Some(within),
             elapsed: true,
         }),
         BoundedMeasure::Steps {
@@ -1153,7 +1251,7 @@ fn measure_of(measure: &BoundedMeasure) -> Option<Measure<'_>> {
             from,
             until,
             within: *within,
-            timed_within: timed_within.clone(),
+            timed_within: timed_within.as_ref(),
             elapsed: false,
         }),
         BoundedMeasure::Fraction(_) => None,
@@ -1161,17 +1259,18 @@ fn measure_of(measure: &BoundedMeasure) -> Option<Measure<'_>> {
 }
 
 /// `claim` as the statistics decide it, and what each sample reads.
-fn reduce(
-    claim: fsl_semantics::source::ClaimRef<'_>,
-) -> Result<(StatisticalClaim, Reading<'_>), StatisticalRefusal> {
+fn reduce<'c>(
+    claim: fsl_semantics::source::ClaimRef<'c>,
+    n: &Numbers<'_>,
+) -> Result<(StatisticalClaim, Reading<'c>), StatisticalRefusal> {
     let claim = claim.claim();
     let confidence = claim
         .confidence()
         .ok_or(StatisticalRefusal::MissingConfidence)?;
     let confidence = StatisticalConfidence::new(
-        confidence.alpha().clone(),
-        confidence.beta().clone(),
-        confidence.indifference().clone(),
+        n.copy(confidence.alpha()).map_err(setup_stop)?,
+        n.copy(confidence.beta()).map_err(setup_stop)?,
+        n.copy(confidence.indifference()).map_err(setup_stop)?,
     )
     .map_err(|_| {
         crate::statistical::internal_refusal("checked-confidence-is-in-the-unit-interval")
@@ -1195,7 +1294,7 @@ fn reduce(
                         formula,
                         profile,
                         horizon: *horizon,
-                        timed_horizon: timed_horizon.clone(),
+                        timed_horizon: timed_horizon.as_ref(),
                         compiled: None,
                     }
                 }
@@ -1204,7 +1303,7 @@ fn reduce(
                     bound,
                 } => Reading::Fraction {
                     fraction,
-                    event: Some(bound.clone()),
+                    event: Some(bound),
                 },
                 Event::Compare {
                     measure,
@@ -1214,12 +1313,19 @@ fn reduce(
                         crate::statistical::internal_refusal("a-measure-is-bounded")
                     })?,
                     judge: MeasureJudge::Compare {
-                        threshold: threshold.clone(),
-                        claim: bound_of(bound).comparison,
+                        threshold,
+                        claim: match bound {
+                            CheckedBound::AtLeast(_) => Comparison::AtLeast,
+                            CheckedBound::AtMost(_) => Comparison::AtMost,
+                        },
                     },
                 },
             };
-            (ClaimForm::Probability, bound_of(bound), reading)
+            (
+                ClaimForm::Probability,
+                bound_of(bound, n).map_err(setup_stop)?,
+                reading,
+            )
         }
         ProbForm::Quantile {
             q,
@@ -1230,8 +1336,10 @@ fn reduce(
                 CheckedBound::AtLeast(c) => (QuantileComparison::AtLeast, c),
                 CheckedBound::AtMost(c) => (QuantileComparison::AtMost, c),
             };
-            let (event, bound) = reduce_quantile(q.clone(), comparison, c.clone());
-            written_quantile = Some((q.clone(), comparison, c.clone()));
+            let level = n.copy_boxed(q).map_err(setup_stop)?;
+            let limit = n.copy_boxed(c).map_err(setup_stop)?;
+            let (event, bound) = reduce_quantile(level.clone(), comparison, limit.clone());
+            written_quantile = Some((level, comparison, limit));
             let measure = measure_of(measure)
                 .ok_or_else(|| crate::statistical::internal_refusal("a-quantile-measure-ends"))?;
             (
@@ -1245,7 +1353,7 @@ fn reduce(
         }
         ProbForm::MeanOfFraction { bound, fraction } => (
             ClaimForm::MeanOfFraction,
-            bound_of(bound),
+            bound_of(bound, n).map_err(setup_stop)?,
             Reading::Fraction {
                 fraction,
                 event: None,
@@ -1257,7 +1365,7 @@ fn reduce(
             weight,
         } => (
             ClaimForm::LongRunFraction,
-            bound_of(bound),
+            bound_of(bound, n).map_err(setup_stop)?,
             Reading::LongRun {
                 predicate,
                 weight: weight.as_ref(),
@@ -1271,19 +1379,21 @@ fn reduce(
     let is_timed = fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
         == Some(TemporalProfile::Timed);
     let timed_horizon = match &reading {
-        Reading::Formula { timed_horizon, .. } => timed_horizon.clone(),
-        Reading::Measure { measure, .. } => measure.timed_within.clone(),
-        Reading::Fraction { fraction, .. } => fraction.timed_window().cloned(),
+        Reading::Formula { timed_horizon, .. } => *timed_horizon,
+        Reading::Measure { measure, .. } => measure.timed_within,
+        Reading::Fraction { fraction, .. } => fraction.timed_window(),
         Reading::LongRun { .. } => None,
     };
+    let timed_horizon = n.copy_option(timed_horizon).map_err(setup_stop)?;
     let built = match written_quantile {
         Some((level, comparison, threshold)) => {
-            StatisticalClaim::quantile(level, comparison, threshold, confidence)
+            StatisticalClaim::quantile(level, comparison, threshold, confidence, n)
         }
-        None => StatisticalClaim::new(form, bound, confidence),
+        None => StatisticalClaim::new(form, bound, confidence, n),
     };
-    let mut claim = built.map_err(|_| {
-        crate::statistical::internal_refusal("a-checked-claim-has-an-indifference-region")
+    let mut claim = built.map_err(|refusal| match refusal {
+        ClaimRefusal::Stopped(stop) => setup_stop(stop),
+        _ => crate::statistical::internal_refusal("a-checked-claim-has-an-indifference-region"),
     })?;
     claim.timed = is_timed;
     claim.set_timed_horizon(timed_horizon);
@@ -1300,15 +1410,19 @@ struct Shared<'s, 'a, 'c> {
     timed_sampling: TimedSampling,
     initial: Vec<ModelSimState>,
     bindings: Vec<Binding>,
-    /// The readings of the claim's predicates by binding and state key. It
-    /// grows with the states a run visits; no FR-191 budget bounds it, a known
-    /// memory cost over a large reachable space.
-    truths: BTreeMap<(usize, Vec<u8>), Vec<PredicateReading>>,
-    /// One sample cache for the run, shared by parallel model workers. Cache
-    /// misses acquire ordered work admission before taking the lock again.
+    /// The readings of the claim's predicates by binding and state key, as
+    /// far as its byte budget holds them.
+    truths: TruthCache,
+    /// One sample cache for the run, shared by parallel model workers.
     /// Reading an existing entry does not perform predicate evaluation.
     sample_truths: SampleTruths,
-    cancel: &'s Cancel,
+    /// The builder storage the sampler's exact arithmetic reserves from: the
+    /// owner of `ctx`, kept apart so a reading can borrow it while `ctx` is
+    /// borrowed mutably.
+    builder: StorageBudget,
+    /// The sampler's own evaluation context: its value limits and
+    /// cancellation, and its own builder and pending storage.
+    ctx: EvalContext<'s>,
 }
 
 /// FR-189's sampler over a model subject: FR-188's behaviours, read by the
@@ -1328,34 +1442,23 @@ struct WorkerPool {
 
 impl WorkerPool {
     #[implements("FR-191-AC-6", "FR-191-AC-8")]
-    fn send_chunk(
-        &self,
-        test: &TestSubject,
-        seed: u64,
-        first: usize,
-        chunk: &[u64],
-        ordered: &filament_exact::WorkScopeBatch,
-    ) -> Vec<Option<filament_exact::WorkScopeTicket>> {
-        let mut tickets = Vec::with_capacity(chunk.len());
+    fn send_chunk(&self, test: &TestSubject, seed: u64, first: usize, chunk: &[u64]) -> usize {
+        let mut sent = 0;
         for (local, trace) in chunk.iter().copied().enumerate() {
-            let index = first + local;
-            let ticket = ordered.ticket(index);
             let command = WorkerCommand::Sample {
-                index,
+                index: first + local,
                 test: test.clone(),
                 seed,
                 trace,
-                admission: ticket.admission(),
             };
             if self.senders[local].send(command).is_err() {
-                drop(ticket);
-                // The failure belongs to this trace. Leave earlier tickets
-                // open until their results reach the ordered merger.
+                // The failure belongs to this trace. The earlier traces stay
+                // in flight until their results reach the ordered merger.
                 break;
             }
-            tickets.push(Some(ticket));
+            sent += 1;
         }
-        tickets
+        sent
     }
 }
 
@@ -1365,7 +1468,6 @@ enum WorkerCommand {
         test: TestSubject,
         seed: u64,
         trace: u64,
-        admission: filament_exact::WorkScopeAdmission,
     },
 }
 
@@ -1383,7 +1485,6 @@ fn model_worker_ceiling() -> usize {
 
 struct WorkerFactory<'a, 'c> {
     simulation: ModelSimulationRequest<'a>,
-    scope: filament_exact::WorkScope,
     claim: fsl_semantics::source::ClaimRef<'c>,
     reading: Reading<'c>,
     sampler: DefinitionRef,
@@ -1425,7 +1526,7 @@ impl From<SampleStop> for Ended {
             SampleStop::GeneratorMismatch { supplied } => {
                 SampleHalt::GeneratorMismatch { supplied }
             }
-            SampleStop::Expansion(stop) => SampleHalt::Expansion(stop),
+            SampleStop::Expansion(stop) => SampleHalt::from(stop),
             SampleStop::NotMarkov(cause) => SampleHalt::NotMarkov(Box::new(cause)),
             SampleStop::TotalAboveDrawRange(range) => {
                 SampleHalt::TotalAboveDrawRange { total: range.total }
@@ -1448,19 +1549,90 @@ fn broken() -> SampleHalt {
         allocation_requested: None,
         cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
         limit: None,
+        kernel: None,
     })
 }
 
+impl From<Stop> for SampleHalt {
+    /// A kernel stop ends the sample as that stop: a cancellation or deadline
+    /// with its cause, any other stop carried by the expansion stop. It is
+    /// never a fault and never a verdict.
+    fn from(stop: Stop) -> Self {
+        match stop {
+            Stop::Cancelled { cause } => Self::Cancelled(cause),
+            other => Self::Expansion(ExpansionStop::from_stop(other)),
+        }
+    }
+}
+
+impl From<ExpansionStop> for SampleHalt {
+    /// An expansion stopped by a cancellation or deadline is the run's
+    /// cancellation; any other expansion stop is that stop.
+    fn from(stop: ExpansionStop) -> Self {
+        match stop.kernel_stop() {
+            Some(Stop::Cancelled { cause }) => Self::Cancelled(*cause),
+            _ => Self::Expansion(stop),
+        }
+    }
+}
+
+impl From<Stop> for Ended {
+    fn from(stop: Stop) -> Self {
+        Self::Halt(SampleHalt::from(stop))
+    }
+}
+
+/// The halt of a portable stop record, which carries its cause but not the
+/// kernel stop it was made from: a cancellation or deadline keeps its cause
+/// and every other cause is an exhausted bound. It is still a stop.
+fn record_halt(record: &StopRecord) -> SampleHalt {
+    match record.cause {
+        StopCause::Cancelled => SampleHalt::Cancelled(CancelCause::Requested),
+        StopCause::Deadline => SampleHalt::Cancelled(CancelCause::Deadline),
+        StopCause::ValueLimit
+        | StopCause::StorageLimit
+        | StopCause::SearchLimit
+        | StopCause::LiveFrames
+        | StopCause::InputLimit => SampleHalt::Expansion(ExpansionStop {
+            allocation_requested: None,
+            cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
+            limit: None,
+            kernel: None,
+        }),
+    }
+}
+
+/// The halt of a trace the evaluator refused: a stop stays the stop it is,
+/// an allocation failure is an expansion stop, and any other refusal breaks
+/// an invariant of the sampled run.
+fn refusal_halt(refusal: fsl_eval::temporal::TemporalRefusal) -> SampleHalt {
+    use fsl_eval::temporal::TemporalRefusal;
+    match refusal {
+        TemporalRefusal::Stopped(record) => record_halt(&record),
+        TemporalRefusal::NativeConstruction(_) => SampleHalt::Expansion(ExpansionStop {
+            allocation_requested: None,
+            cause: fsl_foundation::diagnostic::ALLOCATION_FAILED,
+            limit: None,
+            kernel: None,
+        }),
+        _ => broken(),
+    }
+}
+
 /// A step's reward `name`, as a magnitude in the reward's own unit.
-fn magnitude(step: &SampledStep, name: &Identifier) -> Result<Rational, SampleHalt> {
+fn magnitude(
+    step: &SampledStep,
+    name: &Identifier,
+    n: &Numbers<'_>,
+) -> Result<Rational, SampleHalt> {
     // A step records only the rewards its operation declares: any other is
     // 0 on it (FSpec FR-405).
     let Some((_, value)) = step.rewards.iter().find(|(reward, _)| reward == name) else {
-        return Ok(Rational::from_integer(Integer::zero()));
+        return Ok(n.int(0)?);
     };
     match value {
-        Value::Integer(integer) => Ok(Rational::from_integer(integer.clone())),
-        Value::Quantity(quantity) => Ok(quantity.magnitude().clone()),
+        Value::Integer(integer) => Ok(n.rational(integer)?),
+        Value::Quantity(quantity) => Ok(n.copy(quantity.magnitude())?),
         _ => Err(broken()),
     }
 }
@@ -1483,18 +1655,30 @@ struct Cursor {
 impl Shared<'_, '_, '_> {
     /// The claim's declared finite horizon for a censored measure.
     #[implements("FSpec-FR-410-AC-7")]
-    pub(super) fn measure_horizon(&self, measure: &Measure<'_>) -> Option<MeasureHorizon> {
-        match &measure.timed_within {
-            Some(value) => self
-                .timed_system
-                .as_ref()
-                .filter(|timed| !timed.is_free_delay())
-                .map(|timed| MeasureHorizon::Time {
-                    value: value.clone(),
-                    unit: timed.source().unit().to_owned(),
-                }),
-            None => Some(MeasureHorizon::Steps(measure.within)),
-        }
+    pub(super) fn measure_horizon(
+        &self,
+        measure: &Measure<'_>,
+    ) -> Result<Option<MeasureHorizon>, SampleHalt> {
+        let Some(value) = measure.timed_within else {
+            return Ok(Some(MeasureHorizon::Steps(measure.within)));
+        };
+        let Some(timed) = self
+            .timed_system
+            .as_ref()
+            .filter(|timed| !timed.is_free_delay())
+        else {
+            return Ok(None);
+        };
+        Ok(Some(MeasureHorizon::Time {
+            value: self.numbers().copy(value)?,
+            unit: timed.source().unit().to_owned(),
+        }))
+    }
+
+    /// The exact arithmetic of this sampler: the context's value limits and
+    /// cancellation over its builder storage.
+    pub(super) fn numbers(&self) -> Numbers<'_> {
+        Numbers::under(self.ctx.bounds(), &self.builder)
     }
 
     /// The binding index of `test`, and the test's start.
@@ -1513,7 +1697,7 @@ impl Shared<'_, '_, '_> {
 
     fn cursor(&self, start: ModelSimState, seed: u64, trace: u64) -> Result<Cursor, Ended> {
         Ok(Cursor {
-            position: self.generator.position(start)?,
+            position: self.generator.position(start, &self.ctx)?,
             steps: Vec::new(),
             seed,
             trace,
@@ -1525,7 +1709,7 @@ impl Shared<'_, '_, '_> {
     /// Take `cursor`'s next step, after polling the cancellation handle.
     #[implements("FR-191-AC-8")]
     fn advance(&mut self, cursor: &mut Cursor) -> Result<(), Ended> {
-        if let Some(cause) = self.cancel.cause() {
+        if let Some(cause) = self.ctx.bounds().cancel().cause() {
             return Err(SampleHalt::Cancelled(cause).into());
         }
         if let Some(record) = &mut cursor.record {
@@ -1544,12 +1728,10 @@ impl Shared<'_, '_, '_> {
             trace: cursor.trace,
             step,
         };
-        let system = self.system;
-        let generator = &mut self.generator;
-        let step = system
-            .with_probability_admission(|| generator.step(&cursor.position, at).map_err(Box::new))
-            .map_err(|stop| Ended::from(SampleHalt::Expansion(stop)))?;
-        let (position, taken) = step.map_err(|stop| *stop)?;
+        let (position, taken) = self
+            .generator
+            .step(&cursor.position, at, &mut self.ctx)
+            .map_err(Ended::from)?;
         cursor.position = position;
         cursor.steps.push(taken);
         Ok(())
@@ -1567,7 +1749,7 @@ impl Shared<'_, '_, '_> {
     ) -> Result<Truths, SampleHalt> {
         let key = (binding, position.key().as_bytes().to_vec());
         let readings = if let Some(known) =
-            cached_predicate_readings(&self.sample_truths, &key, self.cancel)?
+            cached_predicate_readings(&self.sample_truths, &key, self.ctx.bounds().cancel())?
         {
             known
         } else {
@@ -1579,22 +1761,15 @@ impl Shared<'_, '_, '_> {
                 .iter()
                 .map(|(_, predicate)| (*predicate, over))
                 .collect();
-            let system = self.system;
-            system
-                .with_probability_admission(|| {
-                    let mut cache = self
-                        .sample_truths
-                        .lock()
-                        .expect("sample truth cache lock is not poisoned");
-                    if let Some(known) = cache.get(&key) {
-                        return Ok(known.clone());
-                    }
-                    let readings = system.state_predicates(position.state(), &predicates)?;
-                    cache.insert(key, readings.clone());
-                    Ok(readings)
-                })
-                .map_err(SampleHalt::Expansion)?
-                .map_err(SampleHalt::Expansion)?
+            let readings = self
+                .system
+                .state_predicates(position.state(), &predicates, &mut self.ctx)
+                .map_err(SampleHalt::from)?;
+            self.sample_truths
+                .lock()
+                .expect("sample truth cache lock is not poisoned")
+                .put(key, &readings);
+            readings
         };
         let mut truths = Vec::with_capacity(readings.len());
         for ((locus, _), reading) in reads.iter().zip(readings) {
@@ -1630,47 +1805,57 @@ enum Read {
 }
 
 /// `value` against `bound`: a censored measure exceeds every threshold.
-fn compares(bound: &CheckedBound, value: &MeasureValue) -> bool {
+fn compares(
+    bound: &CheckedBound,
+    value: &MeasureValue,
+    n: &Numbers<'_>,
+) -> Result<bool, Stop> {
     match (bound, value) {
-        (CheckedBound::AtMost(c), MeasureValue::Value(value)) => value <= c,
-        (CheckedBound::AtLeast(c), MeasureValue::Value(value)) => value >= c,
-        (CheckedBound::AtMost(_), MeasureValue::Censored { .. }) => false,
-        (CheckedBound::AtLeast(_), MeasureValue::Censored { .. }) => true,
+        (CheckedBound::AtMost(c), MeasureValue::Value(value)) => n.le(value, c),
+        (CheckedBound::AtLeast(c), MeasureValue::Value(value)) => n.ge(value, c),
+        (CheckedBound::AtMost(_), MeasureValue::Censored { .. }) => Ok(false),
+        (CheckedBound::AtLeast(_), MeasureValue::Censored { .. }) => Ok(true),
     }
 }
+
+/// How a measure's finite horizon is read when a censored sample needs it.
+type HorizonOf<'h> = &'h dyn Fn() -> Result<Option<MeasureHorizon>, SampleHalt>;
 
 /// The sample a bounded measure's reading counts: its value, censored where
 /// it was activated and never ended, or not activated.
 #[implements("FSpec-FR-410-AC-7")]
 fn judged(
-    judge: &MeasureJudge,
+    judge: &MeasureJudge<'_>,
     value: Option<MeasureValue>,
     active: bool,
-    horizon: Option<MeasureHorizon>,
-) -> Sample {
+    horizon: HorizonOf<'_>,
+    n: &Numbers<'_>,
+) -> Result<Sample, SampleHalt> {
     let value = match (value, judge) {
         (Some(value), _) => value,
-        (None, _) if active => MeasureValue::Censored { horizon },
+        (None, _) if active => MeasureValue::Censored {
+            horizon: horizon()?,
+        },
         // ADR-024 PF-4, ST-6: a quantile is conditioned on activation.
-        (None, MeasureJudge::Quantile(_)) => return Sample::NotActivated,
+        (None, MeasureJudge::Quantile(_)) => return Ok(Sample::NotActivated),
         // PF-3's probability is over every behaviour, and FR-189 gives the
         // comparison no value on one that never activates: it is counted on
         // the side that violates the bound, so it never helps the claim be
         // accepted.
         (None, MeasureJudge::Compare { claim, .. }) => {
-            return Sample::Event(match claim {
+            return Ok(Sample::Event(match claim {
                 Comparison::AtLeast => false,
                 Comparison::AtMost | Comparison::Below => true,
-            });
+            }));
         }
     };
-    match judge {
-        MeasureJudge::Compare { threshold, .. } => Sample::Event(compares(threshold, &value)),
+    Ok(match judge {
+        MeasureJudge::Compare { threshold, .. } => Sample::Event(compares(threshold, &value, n)?),
         MeasureJudge::Quantile(event) => Sample::Measured {
-            holds: event.holds(&value),
+            holds: event.holds(&value, n)?,
             value,
         },
-    }
+    })
 }
 
 /// A sample whose tick step has an undecided successor.
@@ -1755,7 +1940,7 @@ impl<'c> Shared<'_, '_, 'c> {
         if let Err(evaluation) = self.read(binding, position, at, &reads)? {
             return Ok(Some(*evaluation));
         }
-        match self.generator.is_terminal(position) {
+        match self.generator.is_terminal(position, &mut self.ctx) {
             Ok(_) | Err(SampleStop::UndecidedSuccessor) => Ok(None),
             Err(SampleStop::UndefinedContract(contract)) => {
                 Ok(Some(contract_evaluation(at, position.key(), contract)))
@@ -1816,10 +2001,7 @@ impl<'c> Shared<'_, '_, 'c> {
             *compiled = Some(compile(
                 formula,
                 *profile,
-                filament_exact::Meter::new(
-                    fsl_replay_base::limits::spine_limits::default_accounting(u64::MAX),
-                )
-                .with_cancel(self.cancel.clone()),
+                self.ctx.bounds().cancel().clone(),
             )?);
         }
         let reads = compiled.as_ref().ok_or_else(broken)?.reads.clone();
@@ -1846,7 +2028,11 @@ impl<'c> Shared<'_, '_, 'c> {
                 FormulaState::Running(next) => next,
             };
             state = Some(next);
-            if at < horizon && self.generator.is_terminal(&cursor.position)? {
+            if at < horizon
+                && self
+                    .generator
+                    .is_terminal(&cursor.position, &mut self.ctx)?
+            {
                 break;
             }
         }
@@ -1884,8 +2070,10 @@ impl<'c> Shared<'_, '_, 'c> {
                 measure.until,
             ),
         ];
+        let builder = self.builder.clone();
+        let n = Numbers::under(self.ctx.bounds(), &builder);
         let mut active = false;
-        let mut amount = Rational::from_integer(Integer::zero());
+        let mut amount = n.int(0).map_err(SampleHalt::from)?;
         let mut value = None;
         for at in 0..=within {
             if at > 0 {
@@ -1893,10 +2081,10 @@ impl<'c> Shared<'_, '_, 'c> {
                 if active {
                     let step = cursor.steps.last().ok_or_else(broken)?;
                     let added = match reward {
-                        Some(name) => magnitude(step, name)?,
-                        None => Rational::from_integer(Integer::one()),
+                        Some(name) => magnitude(step, name, &n)?,
+                        None => n.int(1).map_err(SampleHalt::from)?,
                     };
-                    amount = amount.add(&added);
+                    amount = n.add(&amount, &added).map_err(SampleHalt::from)?;
                 }
             }
             let truths = match self.read(binding, &cursor.position, at, &reads)? {
@@ -1919,8 +2107,9 @@ impl<'c> Shared<'_, '_, 'c> {
             judge,
             value,
             active,
-            self.measure_horizon(measure),
-        )))
+            &|| self.measure_horizon(measure),
+            &n,
+        )?))
     }
 
     /// A fraction of the positions `[0, h]` (ADR-024 PF-2): unweighted over
@@ -1930,13 +2119,17 @@ impl<'c> Shared<'_, '_, 'c> {
         let Reading::Fraction { fraction, event } = &self.reading else {
             return Err(broken().into());
         };
-        let (fraction, event) = (*fraction, event.clone());
+        let (fraction, event) = (*fraction, *event);
         let reads = vec![(
             UndefinedLocus::ClaimPredicate(ClaimPredicate::Target),
             fraction.predicate(),
         )];
-        let zero = Rational::from_integer(Integer::zero());
-        let (mut held, mut total) = (zero.clone(), zero);
+        let builder = self.builder.clone();
+        let n = Numbers::under(self.ctx.bounds(), &builder);
+        let (mut held, mut total) = (
+            n.int(0).map_err(SampleHalt::from)?,
+            n.int(0).map_err(SampleHalt::from)?,
+        );
         // The state key at the window's last position.
         let mut last = None;
         for at in 0..=fraction.window() {
@@ -1950,23 +2143,23 @@ impl<'c> Shared<'_, '_, 'c> {
             let holds = truths.first().copied().ok_or_else(broken)?;
             last = Some(cursor.position.key().clone());
             let weight = match &fraction.weight() {
-                None => Rational::from_integer(Integer::one()),
+                None => n.int(1).map_err(SampleHalt::from)?,
                 // The step that leaves the position weighs it.
                 Some(Weighting::Reward(name)) => {
                     self.advance(cursor)?;
-                    magnitude(cursor.steps.last().ok_or_else(broken)?, name)?
+                    magnitude(cursor.steps.last().ok_or_else(broken)?, name, &n)?
                 }
                 Some(Weighting::Delay) => return Err(Ended::Halt(broken())),
             };
             if holds {
-                held = held.add(&weight);
+                held = n.add(&held, &weight).map_err(SampleHalt::from)?;
             }
-            total = total.add(&weight);
+            total = n.add(&total, &weight).map_err(SampleHalt::from)?;
         }
         // A weighted window whose every step has weight 0 divides 0 by 0:
         // the fraction is undefined at the window's last position (ADR-018
         // UE-1), which rejects the test (ADR-024 SV-11).
-        let Some(value) = held.div(&total) else {
+        let Some(value) = n.div(&held, &total).map_err(SampleHalt::from)? else {
             return Ok(Read::Undefined(Box::new(UndefinedEvaluation {
                 site: UndefinedSite {
                     position: fraction.window(),
@@ -1979,8 +2172,13 @@ impl<'c> Shared<'_, '_, 'c> {
             })));
         };
         Ok(Read::Sample(match event {
-            Some(bound) => Sample::Event(compares(&bound, &MeasureValue::Value(value))),
-            None => Sample::Fraction(UnitFraction::try_from(value).map_err(|_| broken())?),
+            Some(bound) => Sample::Event(
+                compares(bound, &MeasureValue::Value(value), &n).map_err(SampleHalt::from)?,
+            ),
+            None => Sample::Fraction(UnitFraction::new(value, &n).map_err(|failure| match failure {
+                NotAFraction::Outside => broken(),
+                NotAFraction::Stopped(stop) => SampleHalt::from(stop),
+            })?),
         }))
     }
 }
@@ -2043,18 +2241,12 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
             return;
         }
         let workers = self.sample_batch_width().min(traces.len());
-        let ordered = self.worker_factory.scope.ordered_batch(traces.len());
         if workers == 1 {
-            for (index, trace) in traces.iter().copied().enumerate() {
+            for trace in traces.iter().copied() {
                 if cancel.tripped().is_some() || self.worker_factory.cancel.tripped().is_some() {
-                    ordered.cancel();
                     break;
                 }
-                let ticket = ordered.ticket(index);
                 let mut shared = self.shared.borrow_mut();
-                shared
-                    .system
-                    .set_probability_admission(Some(ticket.admission()));
                 if let Some(observer) = &self.worker_observer {
                     observer(trace, WorkerSampleEvent::Started);
                 }
@@ -2073,18 +2265,14 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                     observer(trace, WorkerSampleEvent::Finished);
                 }
                 let keep_going = receive(trace, result);
-                shared.system.set_probability_admission(None);
                 drop(shared);
-                drop(ticket);
                 if !keep_going {
-                    ordered.cancel();
                     break;
                 }
             }
             return;
         }
         let Some(pool) = &self.worker_pool else {
-            ordered.cancel();
             for trace in traces {
                 if !receive(*trace, Err(broken())) {
                     break;
@@ -2094,26 +2282,19 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
         };
         let worker_count = pool.senders.len();
         if worker_count == 0 {
-            ordered.cancel();
             return;
         }
         for (chunk_index, chunk) in traces.chunks(worker_count).enumerate() {
             if cancel.tripped().is_some() || self.worker_factory.cancel.tripped().is_some() {
-                ordered.cancel();
                 return;
             }
             let first = chunk_index * worker_count;
-            let mut tickets = pool.send_chunk(test, seed, first, chunk, &ordered);
-            let sent_count = tickets.len();
+            let sent_count = pool.send_chunk(test, seed, first, chunk);
             for local in 0..sent_count {
                 let index = first + local;
                 let response = match pool.results[local].recv() {
                     Ok(response) => response,
                     Err(_) => {
-                        ordered.cancel();
-                        for ticket in &mut tickets[local..] {
-                            ticket.take();
-                        }
                         let _ = receive(chunk[local], Err(broken()));
                         for results in &pool.results[local + 1..sent_count] {
                             if let Ok(response) = results.recv() {
@@ -2125,10 +2306,6 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                 };
                 if response.index != index || traces.get(index) != Some(&response.trace) {
                     let _ = response.acknowledge.send(());
-                    ordered.cancel();
-                    for ticket in &mut tickets[local..] {
-                        ticket.take();
-                    }
                     let _ = receive(chunk[local], Err(broken()));
                     for results in &pool.results[local + 1..sent_count] {
                         if let Ok(response) = results.recv() {
@@ -2139,12 +2316,7 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                 }
                 let keep_going = receive(response.trace, response.result);
                 let acknowledged = response.acknowledge.send(()).is_ok();
-                tickets[local].take();
                 if !keep_going || !acknowledged {
-                    ordered.cancel();
-                    for ticket in &mut tickets[local + 1..] {
-                        ticket.take();
-                    }
                     for results in &pool.results[local + 1..sent_count] {
                         if let Ok(response) = results.recv() {
                             let _ = response.acknowledge.send(());
@@ -2161,12 +2333,8 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
             if let Some(&trace) = chunk.get(sent_count) {
                 // All successfully dispatched traces have reached the merger.
                 // Report the disconnected worker only if the merger still
-                // needs its trace, then end admission for this batch.
-                ordered.cancel();
+                // needs its trace, then end this batch.
                 let _ = receive(trace, Err(broken()));
-                for ticket in &mut tickets {
-                    ticket.take();
-                }
                 return;
             }
         }
@@ -2231,11 +2399,55 @@ fn timed_halt(stop: TimedSampleStop) -> Ended {
         TimedSampleStop::Race(TimedRaceStop::NotStochastic { state, identity }) => {
             SampleHalt::NotStochastic { state, identity }
         }
-        TimedSampleStop::Race(TimedRaceStop::Timed(TimedStop::Expansion(stop))) => {
-            SampleHalt::Expansion(stop)
-        }
+        TimedSampleStop::Race(TimedRaceStop::Timed(stop)) => timed_stop_halt(stop),
         _ => broken(),
     })
+}
+
+/// The halt of a state key that could not be written: a kernel stop is the
+/// sample's stop, any other failure a broken invariant.
+fn state_key_halt(error: fsl_eval::simulation::StateKeyError) -> SampleHalt {
+    match error {
+        fsl_eval::simulation::StateKeyError::Stopped(stop) => SampleHalt::from(stop),
+        fsl_eval::simulation::StateKeyError::Encoding(_) => broken(),
+    }
+}
+
+/// [`state_key_halt`] for a timed state's key.
+fn model_key_halt(error: fsl_eval::simulation::model::ModelKeyError) -> SampleHalt {
+    match error {
+        fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => SampleHalt::from(stop),
+        _ => broken(),
+    }
+}
+
+/// The time stamp `stamp` and clocks of `state`, as a counterexample's timed
+/// point.
+fn timed_point(
+    stamp: &Rational,
+    state: &TimedState,
+    n: &Numbers<'_>,
+) -> Result<fsl_replay_base::model_check::counterexample::TimedPoint, Stop> {
+    let clocks = state
+        .clocks()
+        .values()
+        .iter()
+        .map(|clock| n.copy(clock))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(fsl_replay_base::model_check::counterexample::TimedPoint {
+        stamp: n.copy(stamp)?,
+        clocks,
+    })
+}
+
+/// The halt of a timed model's stop: a kernel stop or an expansion stop is a
+/// stop of the sample, any other is a broken invariant.
+fn timed_stop_halt(stop: TimedStop) -> SampleHalt {
+    match stop {
+        TimedStop::Expansion(stop) => SampleHalt::from(stop),
+        TimedStop::PredicateStopped(stop) => SampleHalt::from(stop),
+        _ => broken(),
+    }
 }
 
 impl ModelWalk<'_, '_, '_> {
@@ -2251,7 +2463,7 @@ impl ModelWalk<'_, '_, '_> {
             return Err(broken().into());
         };
         let predicate = *predicate;
-        let weighting = (*weight).cloned();
+        let weighting = *weight;
         let Shared {
             system,
             workload,
@@ -2259,10 +2471,12 @@ impl ModelWalk<'_, '_, '_> {
             timed_sampling,
             bindings,
             truths,
-            cancel,
+            builder,
+            ctx,
             ..
         } = &mut *shared;
         let timed = timed_system.as_ref().ok_or_else(broken)?;
+        let n = Numbers::under(ctx.bounds(), builder);
         let mut walk = match self.timed.take() {
             Some(walk) => walk,
             None => {
@@ -2271,18 +2485,18 @@ impl ModelWalk<'_, '_, '_> {
                     .position(|(binding, _)| *binding == self.test.binding)
                     .ok_or_else(broken)?;
                 let state = timed
-                    .initial()
-                    .map_err(|stop| Ended::Halt(SampleHalt::Expansion(stop)))?
+                    .initial(ctx)
+                    .map_err(SampleHalt::from)?
                     .into_iter()
                     .nth(usize::try_from(self.test.initial).unwrap_or(usize::MAX))
                     .ok_or_else(broken)?;
                 TimedWalking {
                     binding,
-                    initial: timed.state_key(&state).map_err(|_| broken())?,
+                    initial: timed.state_key(&state, ctx).map_err(model_key_halt)?,
                     state,
                     pending: std::collections::VecDeque::new(),
                     steps: Vec::new(),
-                    stamp: Rational::from_integer(Integer::zero()),
+                    stamp: n.int(0).map_err(SampleHalt::from)?,
                     taken: 0,
                 }
             }
@@ -2291,22 +2505,20 @@ impl ModelWalk<'_, '_, '_> {
             .state_key(
                 walk.state.discrete(),
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                ctx,
             )
-            .map_err(|_| broken())?;
+            .map_err(state_key_halt)?;
         let key = (walk.binding, discrete.0.to_vec());
         let mut readings = match truths.get(&key) {
-            Some(known) => known.clone(),
+            Some(known) => known,
             None => {
                 let over = bindings
                     .get(walk.binding)
                     .and_then(|(_, over)| over.as_ref());
                 let readings = system
-                    .with_probability_admission(|| {
-                        system.state_predicates(walk.state.discrete(), &[(predicate, over)])
-                    })
-                    .map_err(|stop| Ended::from(SampleHalt::Expansion(stop)))?
-                    .map_err(SampleHalt::Expansion)?;
-                truths.insert(key, readings.clone());
+                    .state_predicates(walk.state.discrete(), &[(predicate, over)], ctx)
+                    .map_err(SampleHalt::from)?;
+                truths.put(key, &readings);
                 readings
             }
         };
@@ -2314,6 +2526,7 @@ impl ModelWalk<'_, '_, '_> {
             PredicateReading::True => true,
             PredicateReading::False => false,
             PredicateReading::Undefined { cause, .. } => {
+                let time = timed_point(&walk.stamp, &walk.state, &n).map_err(SampleHalt::from)?;
                 return Ok(WalkStep::Undefined {
                     evaluation: UndefinedEvaluation {
                         site: UndefinedSite {
@@ -2321,12 +2534,7 @@ impl ModelWalk<'_, '_, '_> {
                             state_key: discrete.1,
                             locus: UndefinedLocus::ClaimPredicate(ClaimPredicate::Target),
                             transition: None,
-                            time: Some(Box::new(
-                                fsl_replay_base::model_check::counterexample::TimedPoint {
-                                    stamp: walk.stamp.clone(),
-                                    clocks: walk.state.clocks().values().to_vec(),
-                                },
-                            )),
+                            time: Some(Box::new(time)),
                         },
                         cause: cause.clone(),
                     },
@@ -2341,7 +2549,7 @@ impl ModelWalk<'_, '_, '_> {
                 return Err(SampleHalt::PredicateShared(outcome).into());
             }
         };
-        if let Some(cause) = cancel.cause() {
+        if let Some(cause) = ctx.bounds().cancel().cause() {
             return Err(SampleHalt::Cancelled(cause).into());
         }
         if walk.pending.is_empty() {
@@ -2351,11 +2559,7 @@ impl ModelWalk<'_, '_, '_> {
                 step: u64::try_from(walk.steps.len()).map_err(|_| broken())?,
                 choice: 0,
             };
-            let advance = system
-                .with_probability_admission(|| {
-                    advance_timed(timed, &walk.state, workload, at, timed_sampling.q)
-                })
-                .map_err(|stop| Ended::from(SampleHalt::Expansion(stop)))?;
+            let advance = advance_timed(timed, &walk.state, workload, at, timed_sampling.q, ctx);
             let advance = match advance {
                 Ok(advance) => advance,
                 // The behaviour ends in a time-lock and counts 0 (FR-420-AC-19).
@@ -2378,33 +2582,39 @@ impl ModelWalk<'_, '_, '_> {
         let leaving = walk.pending.pop_front().ok_or_else(broken)?;
         // Every weighting walks the timed run, so that it meets a time-lock
         // (FR-420-AC-19); an unweighted position weighs 1.
-        let rewards = match &weighting {
-            Some(Weighting::Reward(_)) => system
-                .with_probability_admission(|| {
-                    step_rewards(timed, &walk.state, &leaving.transition)
-                })
-                .map_err(|stop| Ended::from(SampleHalt::Expansion(stop)))?
-                .map_err(|stop| match stop {
-                    TimedSampleStop::Step(stop) => Ended::from(*stop),
-                    other => timed_halt(other),
-                })?,
+        let rewards = match weighting {
+            Some(Weighting::Reward(_)) => {
+                step_rewards(timed, &walk.state, &leaving.transition, ctx).map_err(
+                    |stop| match stop {
+                        TimedSampleStop::Step(stop) => Ended::from(*stop),
+                        other => timed_halt(other),
+                    },
+                )?
+            }
             _ => Vec::new(),
         };
-        walk.stamp = walk.stamp.add(&leaving.delay);
-        let post = timed.state_key(&leaving.state).map_err(|_| broken())?;
+        let n = Numbers::under(ctx.bounds(), builder);
+        walk.stamp = n.add(&walk.stamp, &leaving.delay).map_err(SampleHalt::from)?;
+        let post = timed
+            .state_key(&leaving.state, ctx)
+            .map_err(model_key_halt)?;
+        let held_rewards = StorageBox::admitted(rewards, ctx.bounds(), builder)
+            .map_err(SampleHalt::from)?;
+        let held_random = StorageBox::admitted(Vec::new(), ctx.bounds(), builder)
+            .map_err(SampleHalt::from)?;
         let step = SampledStep {
             transition: TransitionId::Operation(leaving.transition),
             delay: Some(leaving.delay.clone()),
             post_state: post.clone(),
             draws: leaving.draws,
-            random: Vec::new(),
+            random: held_random,
             probability: leaving.probability,
-            rewards,
+            rewards: held_rewards,
         };
-        let weight = match &weighting {
-            Some(Weighting::Delay) => leaving.delay,
-            Some(Weighting::Reward(name)) => magnitude(&step, name)?,
-            None => Rational::from_integer(Integer::one()),
+        let weight = match weighting {
+            Some(Weighting::Delay) => n.copy(&leaving.delay).map_err(SampleHalt::from)?,
+            Some(Weighting::Reward(name)) => magnitude(&step, name, &n)?,
+            None => n.int(1).map_err(SampleHalt::from)?,
         };
         walk.steps.push(step);
         let returned = walk.pending.is_empty() && post == walk.initial;
@@ -2413,7 +2623,10 @@ impl ModelWalk<'_, '_, '_> {
         self.timed = Some(walk);
         Ok(WalkStep::Position {
             holds,
-            weight: Weight::try_from(weight).map_err(|_| broken())?,
+            weight: Weight::new(weight, &n).map_err(|failure| match failure {
+                NegativeWeight::Negative => broken(),
+                NegativeWeight::Stopped(stop) => SampleHalt::from(stop),
+            })?,
             returned,
         })
     }
@@ -2432,7 +2645,7 @@ impl ModelWalk<'_, '_, '_> {
             Some(walk) => walk,
             None => {
                 let (binding, start) = shared.start(&self.test)?;
-                let position = shared.generator.position(start.clone())?;
+                let position = shared.generator.position(start.clone(), &shared.ctx)?;
                 Walking {
                     binding,
                     start,
@@ -2461,7 +2674,7 @@ impl ModelWalk<'_, '_, '_> {
                 });
             }
         };
-        if let Some(cause) = shared.cancel.cause() {
+        if let Some(cause) = shared.ctx.bounds().cancel().cause() {
             return Err(SampleHalt::Cancelled(cause).into());
         }
         let at = StepAt {
@@ -2469,7 +2682,11 @@ impl ModelWalk<'_, '_, '_> {
             trace: self.trace,
             step: walk.taken,
         };
-        let (position, step) = match shared.generator.step(&walk.position, at) {
+        let sampler = &mut *shared;
+        let stepped = sampler
+            .generator
+            .step(&walk.position, at, &mut sampler.ctx);
+        let (position, step) = match stepped {
             Ok(stepped) => stepped,
             Err(SampleStop::UndefinedContract(contract)) => {
                 // The state the walk expands has a guard with no value; the
@@ -2487,11 +2704,16 @@ impl ModelWalk<'_, '_, '_> {
             }
             Err(stop) => return Err(stop.into()),
         };
+        let n = shared.numbers();
         let weight = match weight {
-            None => Rational::from_integer(Integer::one()),
-            Some(Weighting::Reward(name)) => magnitude(&step, name)?,
+            None => n.int(1).map_err(SampleHalt::from)?,
+            Some(Weighting::Reward(name)) => magnitude(&step, name, &n)?,
             Some(Weighting::Delay) => return Err(Ended::Halt(broken())),
         };
+        let weight = Weight::new(weight, &n).map_err(|failure| match failure {
+            NegativeWeight::Negative => broken(),
+            NegativeWeight::Stopped(stop) => SampleHalt::from(stop),
+        })?;
         let returned = position.key().as_bytes() == walk.initial.as_slice();
         self.walk = Some(Walking {
             position,
@@ -2500,7 +2722,7 @@ impl ModelWalk<'_, '_, '_> {
         });
         Ok(WalkStep::Position {
             holds,
-            weight: Weight::try_from(weight).map_err(|_| broken())?,
+            weight,
             returned,
         })
     }
@@ -2524,7 +2746,8 @@ pub struct ModelWitnessReader<'s, 'a, 'c> {
 }
 
 /// The reader of `claim` over the admitted `system` of `package`, drawing
-/// with `sampler` (FR-193 "Replay").
+/// with `sampler` (FR-193 "Replay"), under the evaluation context `ctx`: its
+/// value limits and cancellation, and its own storage.
 ///
 /// # Errors
 ///
@@ -2539,7 +2762,7 @@ pub fn witness_reader<'s, 'a, 'c>(
     package: &'s CheckedPackage,
     claim: fsl_semantics::source::ClaimRef<'c>,
     sampler: &DefinitionRef,
-    cancel: &'s Cancel,
+    ctx: EvalContext<'s>,
 ) -> Result<ModelWitnessReader<'s, 'a, 'c>, StatisticalRefusal> {
     witness_reader_with_timed_sampling(
         system,
@@ -2547,7 +2770,7 @@ pub fn witness_reader<'s, 'a, 'c>(
         claim,
         sampler,
         TimedSampling::default(),
-        cancel,
+        ctx,
     )
 }
 
@@ -2560,10 +2783,12 @@ pub fn witness_reader_with_timed_sampling<'s, 'a, 'c>(
     claim: fsl_semantics::source::ClaimRef<'c>,
     sampler: &DefinitionRef,
     timed_sampling: TimedSampling,
-    cancel: &'s Cancel,
+    ctx: EvalContext<'s>,
 ) -> Result<ModelWitnessReader<'s, 'a, 'c>, StatisticalRefusal> {
     require_statistical(claim)?;
-    let (statistical, reading) = reduce(claim)?;
+    let builder = ctx.builder().clone();
+    let n = Numbers::under(ctx.bounds(), &builder);
+    let (statistical, reading) = reduce(claim, &n)?;
     let bound = statistical.bound().clone();
     let (shared, _) = open(
         system,
@@ -2572,7 +2797,8 @@ pub fn witness_reader_with_timed_sampling<'s, 'a, 'c>(
         reading,
         sampler,
         timed_sampling,
-        cancel,
+        ctx,
+        &n,
     )?;
     Ok(ModelWitnessReader {
         shared: Rc::new(RefCell::new(shared)),
@@ -2615,6 +2841,7 @@ impl From<SampleHalt> for WitnessReadStop {
                     allocation_requested: None,
                     cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
                     limit: None,
+                    kernel: None,
                 })));
             }
         };
@@ -2661,7 +2888,8 @@ impl WitnessReader for ModelWitnessReader<'_, '_, '_> {
         };
         let value = match sample {
             Sample::Undefined(evaluation) => Some(WitnessValue::Undefined(evaluation)),
-            other => violating(&self.bound, &other),
+            other => violating(&self.bound, &other, &shared.numbers())
+                .map_err(|stop| WitnessReadStop::from(SampleHalt::from(stop)))?,
         };
         Ok(RecordedReading::Reproduced(Box::new(WitnessReading {
             value,
@@ -2687,7 +2915,7 @@ impl WitnessReader for ModelWitnessReader<'_, '_, '_> {
             .end
             .as_ref()
             .ok_or_else(|| WitnessReadStop::Record(Box::new(SampledReplayRefusal::MissingEnd)))?;
-        let shared = self.shared.borrow();
+        let mut shared = self.shared.borrow_mut();
         let window = shared
             .timed_window()
             .ok_or_else(|| WitnessReadStop::from(broken()))?;
@@ -2710,7 +2938,8 @@ impl WitnessReader for ModelWitnessReader<'_, '_, '_> {
         };
         let value = match sample {
             Sample::Undefined(evaluation) => Some(WitnessValue::Undefined(evaluation)),
-            other => violating(&self.bound, &other),
+            other => violating(&self.bound, &other, &shared.numbers())
+                .map_err(|stop| WitnessReadStop::from(SampleHalt::from(stop)))?,
         };
         Ok(RecordedReading::Reproduced(Box::new(WitnessReading {
             value,
@@ -2735,22 +2964,19 @@ mod worker_pool_tests {
             senders: vec![first_sender, failed_sender],
             results: Vec::new(),
         };
-        let scope = filament_exact::WorkScope::new(
-            fsl_replay_base::limits::spine_limits::default_accounting(u64::MAX),
-        );
-        let ordered = scope.ordered_batch(2);
         let test = TestSubject {
             initial: 0,
             binding: None,
             reference: None,
         };
 
-        let tickets = pool.send_chunk(&test, 7, 0, &[0, 1], &ordered);
-        assert_eq!(tickets.len(), 1, "the second worker has disconnected");
-        let WorkerCommand::Sample { admission, .. } = first_worker.recv().expect("sent sample");
-        assert!(
-            admission.try_enter().is_ok(),
-            "the earlier in-flight trace can still complete after the second worker disconnects"
+        let sent = pool.send_chunk(&test, 7, 0, &[0, 1]);
+        assert_eq!(sent, 1, "the second worker has disconnected");
+        let WorkerCommand::Sample { index, trace, .. } = first_worker.recv().expect("sent sample");
+        assert_eq!(
+            (index, trace),
+            (0, 0),
+            "the earlier in-flight trace is still delivered after the second worker disconnects"
         );
     }
 }
@@ -2765,10 +2991,9 @@ mod cache_tests {
     #[test]
     fn cached_predicate_read_observes_an_unpolled_cancellation() {
         let key = (0, vec![1]);
-        let cache = Arc::new(Mutex::new(BTreeMap::from([(
-            key.clone(),
-            vec![PredicateReading::True],
-        )])));
+        let mut truths = TruthCache::new();
+        truths.put(key.clone(), &[PredicateReading::True]);
+        let cache = Arc::new(Mutex::new(truths));
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
             cancel.cancel(cause);

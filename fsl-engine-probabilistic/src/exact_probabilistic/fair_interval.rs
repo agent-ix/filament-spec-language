@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-1041/FR-1042 interval bounds for fair eventual probabilities.
 
-use filament_exact::{Cancel, Integer, Rational};
+use crate::exact_probabilistic::item::ItemExec;
+use filament_exact::Rational;
 use ix_trace_rs::implements;
 
-use super::fair::maximal_fair_end_components_within_meter;
+use super::fair::maximal_fair_end_components_within;
+use super::finite_horizon::round;
 use super::rows::Evaluation;
-use super::unbounded::default_refinement_meter;
 use super::{
     decide_until_threshold, Dyadic, ExactProbLimits, ProbProduct, UnboundedError,
     UnboundedObjective, UnboundedOutcome,
@@ -27,12 +28,12 @@ pub fn decide_fair_reachability_threshold(
     target: &[bool],
     threshold: &Rational,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
+    item: &ItemExec<'_>,
 ) -> Result<UnboundedOutcome, UnboundedError> {
     if target.len() != product.states.len() {
         return Err(UnboundedError::InvalidState);
     }
-    let evaluation = Evaluation::of(product).map_err(|_| UnboundedError::InvalidProbability)?;
+    let evaluation = Evaluation::of(product, item)?;
     let target = evaluation
         .extend(target)
         .ok_or(UnboundedError::InvalidState)?;
@@ -41,10 +42,8 @@ pub fn decide_fair_reachability_threshold(
         .map(|is_target| !is_target)
         .collect::<Vec<_>>();
     let mut fair_targets = vec![false; target.len()];
-    let mut meter = default_refinement_meter(cancel);
-    for component in
-        maximal_fair_end_components_within_meter(&evaluation.product, &domain, &mut meter, cancel)
-            .map_err(|error| match error {
+    for component in maximal_fair_end_components_within(&evaluation.product, &domain, item)
+        .map_err(|error| match error {
             super::FairProductError::Product(error) => error,
             _ => UnboundedError::InvalidState,
         })?
@@ -53,7 +52,8 @@ pub fn decide_fair_reachability_threshold(
             fair_targets[state.index()] = true;
         }
     }
-    let avoidance_threshold = Rational::from_integer(Integer::from(1_i64)).sub(threshold);
+    let one = item.one()?;
+    let avoidance_threshold = item.sub(&one, threshold)?;
     match decide_until_threshold(
         &evaluation.product,
         &domain,
@@ -61,12 +61,12 @@ pub fn decide_fair_reachability_threshold(
         UnboundedObjective::Max,
         &avoidance_threshold,
         limits,
-        cancel,
+        item,
     )? {
         UnboundedOutcome::Exact(mut result) => {
             for value in &mut result.values {
                 if let super::ExtRational::Finite(value) = value {
-                    *value = Rational::from_integer(Integer::from(1_i64)).sub(value);
+                    *value = item.sub(&one, value)?;
                 }
             }
             result.values = evaluation.restrict(result.values);
@@ -79,8 +79,8 @@ pub fn decide_fair_reachability_threshold(
             sweeps,
             policy,
         } => {
-            let projected_lower = evaluation.restrict(upper.iter().map(complement).collect());
-            let projected_upper = evaluation.restrict(lower.iter().map(complement).collect());
+            let projected_lower = evaluation.restrict(complements(&upper, item)?);
+            let projected_upper = evaluation.restrict(complements(&lower, item)?);
             Ok(UnboundedOutcome::Bounds {
                 lower: projected_lower,
                 upper: projected_upper,
@@ -91,22 +91,27 @@ pub fn decide_fair_reachability_threshold(
         }
         UnboundedOutcome::PrecisionBudget { lower, upper } => {
             Ok(UnboundedOutcome::PrecisionBudget {
-                lower: evaluation.restrict(upper.iter().map(complement).collect()),
-                upper: evaluation.restrict(lower.iter().map(complement).collect()),
+                lower: evaluation.restrict(complements(&upper, item)?),
+                upper: evaluation.restrict(complements(&lower, item)?),
             })
         }
         stopped @ UnboundedOutcome::Stopped(_) => Ok(stopped),
     }
 }
 
-fn complement(value: &Dyadic) -> Dyadic {
-    Dyadic {
-        mantissa: (BigInt::from(1_u8) << value.exponent) - &value.mantissa,
-        exponent: value.exponent,
-    }
+/// `1 - value` for each endpoint: the same power-of-two denominator, so the
+/// rounding at that precision is exact.
+fn complements(values: &[Dyadic], item: &ItemExec<'_>) -> Result<Vec<Dyadic>, UnboundedError> {
+    let one = item.one()?;
+    values
+        .iter()
+        .map(|value| -> Result<Dyadic, UnboundedError> {
+            let rational = value.rational(item)?;
+            let complement = item.sub(&one, &rational)?;
+            Ok(round(&complement, value.exponent, false, item)?)
+        })
+        .collect()
 }
-
-use num_bigint::BigInt;
 
 #[cfg(test)]
 mod tests {
@@ -115,10 +120,16 @@ mod tests {
         decide_fair_reachability, ExtRational, ProbEdge, ProbKey, ProbStateId, ProductAction,
         ProductKind,
     };
+    use crate::exact_probabilistic::item::fixture::item;
+    use crate::exact_probabilistic::Q;
     use ix_trace_rs::trace;
 
-    fn rational(numerator: i64, denominator: i64) -> Rational {
-        Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
+    fn rational(numerator: i64, denominator: i64) -> Q {
+        item().small(numerator, denominator).unwrap()
+    }
+
+    fn no_rewards() -> crate::exact_probabilistic::Rewards {
+        item().boxed(Vec::new()).unwrap()
     }
 
     #[test]
@@ -131,7 +142,7 @@ mod tests {
             to: ProbStateId(to),
             probability: rational(1, 2),
             elapsed: rational(0, 1),
-            rewards: Vec::new(),
+            rewards: no_rewards(),
         };
         let product = ProbProduct {
             states: (0..3)
@@ -157,7 +168,7 @@ mod tests {
                     to: ProbStateId(1),
                     probability: rational(1, 1),
                     elapsed: rational(0, 1),
-                    rewards: Vec::new(),
+                    rewards: no_rewards(),
                 },
                 ProbEdge {
                     from: ProbStateId(2),
@@ -167,7 +178,7 @@ mod tests {
                     to: ProbStateId(2),
                     probability: rational(1, 1),
                     elapsed: rational(0, 1),
-                    rewards: Vec::new(),
+                    rewards: no_rewards(),
                 },
             ],
             initial: vec![(0, None, ProbStateId(0))],
@@ -187,14 +198,16 @@ mod tests {
             &[false, true, false],
             &rational(2, 5),
             &limits,
-            &Cancel::new(),
+            &item(),
         )
         .unwrap() else {
             panic!("the fair value should be bounded by interval iteration");
         };
-        assert!(lower[0].rational() >= rational(2, 5));
-        assert!(lower[0].rational() <= rational(1, 2));
-        assert!(upper[0].rational() >= rational(1, 2));
+        let evaluator = item();
+        let at = |value: &Dyadic| value.rational(&evaluator).unwrap();
+        assert!(evaluator.ge(&at(&lower[0]), &rational(2, 5)).unwrap());
+        assert!(evaluator.le(&at(&lower[0]), &rational(1, 2)).unwrap());
+        assert!(evaluator.ge(&at(&upper[0]), &rational(1, 2)).unwrap());
     }
 
     /// FR-200 "Reach" with an infimum takes the fair end components of the
@@ -213,7 +226,7 @@ mod tests {
             to: ProbStateId(to),
             probability: rational(numerator, denominator),
             elapsed: rational(0, 1),
-            rewards: Vec::new(),
+            rewards: no_rewards(),
         };
         let product = ProbProduct {
             states: (0..4)
@@ -255,15 +268,21 @@ mod tests {
             &target,
             &rational(2, 5),
             &limits,
-            &Cancel::new(),
+            &item(),
         )
         .unwrap() else {
             panic!("the fair value should be bounded by interval iteration");
         };
+        let evaluator = item();
         let bounds = lower
             .iter()
             .zip(&upper)
-            .map(|(lower, upper)| (lower.rational(), upper.rational()))
+            .map(|(lower, upper)| {
+                (
+                    lower.rational(&evaluator).unwrap(),
+                    upper.rational(&evaluator).unwrap(),
+                )
+            })
             .collect::<Vec<_>>();
         assert_eq!(
             bounds,
@@ -279,7 +298,7 @@ mod tests {
             &target,
             UnboundedObjective::Min,
             &limits,
-            &Cancel::new(),
+            &item(),
         )
         .unwrap();
         assert_eq!(exact.values, expected.map(ExtRational::Finite));

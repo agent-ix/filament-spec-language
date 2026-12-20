@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-198/FR-1042 interval iteration for finite expected-reward values.
 
-use filament_exact::{Cancel, Integer, Rational, Value};
+use crate::exact_probabilistic::item::{is_negative, is_positive, ItemExec};
+use crate::exact_probabilistic::Q;
+use filament_exact::Rational;
 use ix_trace_rs::implements;
-use num_bigint::BigInt;
-use num_integer::Integer as BigInteger;
 
-use super::unbounded::Graph;
-use super::{Dyadic, ExactProbLimits, ProbEdge, ProbProduct, UnboundedError, UnboundedObjective};
+use super::finite_horizon::round;
+use super::unbounded::{reward_value, Graph};
+use super::{Dyadic, ExactProbLimits, ProbProduct, UnboundedError, UnboundedObjective};
 
 /// Threshold-directed outcome for expected total reward.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -44,7 +45,7 @@ pub fn decide_expected_reward_threshold(
     objective: UnboundedObjective,
     threshold: &Rational,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
+    item: &ItemExec<'_>,
 ) -> Result<ExpectedRewardOutcome, UnboundedError> {
     if target.len() != product.states.len()
         || limits.precision_bits == 0
@@ -53,19 +54,20 @@ pub fn decide_expected_reward_threshold(
         return Err(UnboundedError::InvalidState);
     }
     let count = target.len();
+    let zero = item.zero()?;
     let terminals = target
         .iter()
-        .map(|target| target.then(|| Rational::from_integer(Integer::zero())))
+        .map(|target| target.then(|| zero.clone()))
         .collect::<Vec<_>>();
-    let graph = Graph::with_terminals(product, &terminals)?;
+    let graph = Graph::with_terminals(product, &terminals, item)?;
     let can_avoid = graph.can_avoid_target(target)?;
-    let almost_sure_reach = graph.almost_sure_reach(target)?;
+    let almost_sure_reach = graph.almost_sure_reach(target, item)?;
     let infinite = match objective {
         UnboundedObjective::Max => can_avoid,
         UnboundedObjective::Min => almost_sure_reach.iter().map(|reaches| !reaches).collect(),
     };
     let zero_reward_end = if objective == UnboundedObjective::Min {
-        zero_reward_end_states(&graph, target, &infinite, reward)?
+        zero_reward_end_states(&graph, target, &infinite, reward, item)?
     } else {
         vec![false; count]
     };
@@ -79,11 +81,11 @@ pub fn decide_expected_reward_threshold(
     }
     if infinite.iter().any(|is_infinite| *is_infinite) {
         return Ok(ExpectedRewardOutcome::Exact(super::decide_expected_reward(
-            product, target, reward, objective, limits, cancel,
+            product, target, reward, objective, limits, item,
         )?));
     }
-    let mut smallest_probability: Option<Rational> = None;
-    let mut largest_reward = Rational::from_integer(Integer::from(0_i64));
+    let mut smallest_probability: Option<Q> = None;
+    let mut largest_reward = zero.clone();
     for (index, choices) in graph.choices.iter().enumerate() {
         if target[index] || infinite[index] || zero_reward_end[index] {
             continue;
@@ -93,18 +95,20 @@ pub fn decide_expected_reward_threshold(
         }
         for choice in choices {
             for edge in &choice.edges {
-                if edge.probability > Rational::from_integer(Integer::zero())
-                    && smallest_probability
-                        .as_ref()
-                        .is_none_or(|current| edge.probability < *current)
-                {
-                    smallest_probability = Some(edge.probability.clone());
+                if is_positive(&edge.probability) {
+                    let smaller = match smallest_probability.as_ref() {
+                        None => true,
+                        Some(current) => item.lt(&edge.probability, current)?,
+                    };
+                    if smaller {
+                        smallest_probability = Some(edge.probability.clone());
+                    }
                 }
-                let edge_reward = reward_value(edge, reward)?;
-                if edge_reward < Rational::from_integer(Integer::zero()) {
+                let edge_reward = reward_value(edge, reward, item)?;
+                if is_negative(&edge_reward) {
                     return Err(UnboundedError::MissingReward);
                 }
-                largest_reward = largest_reward.max(edge_reward);
+                largest_reward = item.max(&largest_reward, &edge_reward)?;
             }
         }
     }
@@ -112,15 +116,16 @@ pub fn decide_expected_reward_threshold(
         return Err(UnboundedError::InvalidProbability);
     };
     let steps = u32::try_from(count.max(1)).map_err(|_| UnboundedError::MaxRationalBits)?;
-    let escape_probability = (0..steps)
-        .fold(Rational::from_integer(Integer::from(1_i64)), |value, _| {
-            value.mul(&min_probability)
-        });
-    let upper_seed = largest_reward
-        .mul(&Rational::from_integer(Integer::from(count.max(1))))
-        .div(&escape_probability)
+    let mut escape_probability = item.one()?;
+    for _ in 0..steps {
+        escape_probability = item.mul(&escape_probability, &min_probability)?;
+    }
+    let states =
+        item.integer(i64::try_from(count.max(1)).map_err(|_| UnboundedError::InvalidState)?)?;
+    let scaled_reward = item.mul(&largest_reward, &states)?;
+    let upper_seed = item
+        .div(&scaled_reward, &escape_probability)?
         .ok_or(UnboundedError::InvalidProbability)?;
-    let zero = Rational::from_integer(Integer::from(0_i64));
     let mut precision = limits.precision_bits;
     let mut total_sweeps = 0_u64;
     loop {
@@ -148,17 +153,13 @@ pub fn decide_expected_reward_threshold(
                     let mut low = zero.clone();
                     let mut high = zero.clone();
                     for edge in &choice.edges {
-                        let reward_value = reward_value(edge, reward)?;
-                        low = low.add(
-                            &edge
-                                .probability
-                                .mul(&reward_value.add(&lower[edge.to.index()])),
-                        );
-                        high = high.add(
-                            &edge
-                                .probability
-                                .mul(&reward_value.add(&upper[edge.to.index()])),
-                        );
+                        let earned = reward_value(edge, reward, item)?;
+                        let low_total = item.add(&earned, &lower[edge.to.index()])?;
+                        let low_term = item.mul(&edge.probability, &low_total)?;
+                        low = item.add(&low, &low_term)?;
+                        let high_total = item.add(&earned, &upper[edge.to.index()])?;
+                        let high_term = item.mul(&edge.probability, &high_total)?;
+                        high = item.add(&high, &high_term)?;
                     }
                     action_lowers.push(low);
                     action_uppers.push(high);
@@ -166,27 +167,25 @@ pub fn decide_expected_reward_threshold(
                 if action_lowers.is_empty() {
                     return Err(UnboundedError::InvalidState);
                 }
-                let low = select_action_value(&action_lowers, objective);
-                let high = select_action_value(&action_uppers, objective);
-                next_lower[state] = round(&low, precision, false);
-                next_upper[state] = round(&high, precision, true);
+                let low = select_action_value(&action_lowers, objective, item)?;
+                let high = select_action_value(&action_uppers, objective, item)?;
+                next_lower[state] = round_rational(&low, precision, false, item)?;
+                next_upper[state] = round_rational(&high, precision, true, item)?;
             }
             lower = next_lower;
             upper = next_upper;
             total_sweeps = total_sweeps.saturating_add(1);
-            let decided = initials
-                .iter()
-                .all(|&initial| lower[initial] > *threshold || upper[initial] < *threshold);
+            let mut decided = true;
+            for &initial in &initials {
+                if !(item.gt(&lower[initial], threshold)? || item.lt(&upper[initial], threshold)?) {
+                    decided = false;
+                    break;
+                }
+            }
             if decided {
                 return Ok(ExpectedRewardOutcome::Bounds {
-                    lower: lower
-                        .iter()
-                        .map(|value| dyadic(value, precision, false))
-                        .collect(),
-                    upper: upper
-                        .iter()
-                        .map(|value| dyadic(value, precision, true))
-                        .collect(),
+                    lower: dyadics(&lower, precision, false, item)?,
+                    upper: dyadics(&upper, precision, true, item)?,
                     precision_bits: precision,
                     sweeps: total_sweeps,
                 });
@@ -194,40 +193,33 @@ pub fn decide_expected_reward_threshold(
         }
         if precision >= limits.max_precision_bits {
             return Ok(ExpectedRewardOutcome::PrecisionBudget {
-                lower: lower
-                    .iter()
-                    .map(|value| dyadic(value, precision, false))
-                    .collect(),
-                upper: upper
-                    .iter()
-                    .map(|value| dyadic(value, precision, true))
-                    .collect(),
+                lower: dyadics(&lower, precision, false, item)?,
+                upper: dyadics(&upper, precision, true, item)?,
             });
         }
         precision = precision.saturating_mul(2).min(limits.max_precision_bits);
     }
 }
 
-fn reward_value(edge: &ProbEdge, reward: &str) -> Result<Rational, UnboundedError> {
-    edge.rewards
-        .iter()
-        .find(|(name, _)| name.as_str() == reward)
-        .map(|(_, value)| match value {
-            Value::Integer(value) => Ok(Rational::from_integer(value.clone())),
-            Value::Quantity(value) => Ok(value.magnitude().clone()),
-            _ => Err(UnboundedError::MissingReward),
-        })
-        .transpose()
-        .map(|value| value.unwrap_or_else(|| Rational::from_integer(Integer::zero())))
-}
-
-fn select_action_value(values: &[Rational], objective: UnboundedObjective) -> Rational {
-    match objective {
-        UnboundedObjective::Min => values.iter().min(),
-        UnboundedObjective::Max => values.iter().max(),
+fn select_action_value(
+    values: &[Q],
+    objective: UnboundedObjective,
+    item: &ItemExec<'_>,
+) -> Result<Q, UnboundedError> {
+    let mut selected: Option<Q> = None;
+    for value in values {
+        selected = Some(match selected {
+            None => value.clone(),
+            Some(current) => match objective {
+                UnboundedObjective::Min => item.min(&current, value)?,
+                UnboundedObjective::Max => item.max(&current, value)?,
+            },
+        });
     }
-    .cloned()
-    .unwrap_or_else(|| Rational::from_integer(Integer::zero()))
+    match selected {
+        Some(value) => Ok(value),
+        None => Ok(item.zero()?),
+    }
 }
 
 /// The least fixed point contains states with a zero-reward policy that can
@@ -237,6 +229,7 @@ fn zero_reward_end_states(
     target: &[bool],
     infinite: &[bool],
     reward: &str,
+    item: &ItemExec<'_>,
 ) -> Result<Vec<bool>, UnboundedError> {
     let mut states = target
         .iter()
@@ -253,7 +246,7 @@ fn zero_reward_end_states(
             for choice in choices {
                 let mut all_zero = true;
                 for edge in &choice.edges {
-                    if !states[edge.to.index()] || !reward_value(edge, reward)?.is_zero() {
+                    if !states[edge.to.index()] || !reward_value(edge, reward, item)?.is_zero() {
                         all_zero = false;
                         break;
                     }
@@ -274,33 +267,64 @@ fn zero_reward_end_states(
     }
 }
 
-fn round(value: &Rational, precision: u32, upward: bool) -> Rational {
-    dyadic(value, precision, upward).rational()
+/// `value` rounded to `2^-precision`, outward when `upward`, as the rational
+/// it denotes.
+fn round_rational(
+    value: &Rational,
+    precision: u32,
+    upward: bool,
+    item: &ItemExec<'_>,
+) -> Result<Q, UnboundedError> {
+    Ok(round(value, precision, upward, item)?.rational(item)?)
 }
 
-fn dyadic(value: &Rational, precision: u32, upward: bool) -> Dyadic {
-    let scale = BigInt::from(1_u8) << precision;
-    let numerator = value.numerator().as_big() * &scale;
-    let denominator = value.denominator().as_big();
-    let mantissa = if upward {
-        numerator.div_ceil(denominator)
-    } else {
-        numerator.div_floor(denominator)
-    };
-    Dyadic {
-        mantissa,
-        exponent: precision,
-    }
+fn dyadics(
+    values: &[Q],
+    precision: u32,
+    upward: bool,
+    item: &ItemExec<'_>,
+) -> Result<Vec<Dyadic>, UnboundedError> {
+    values
+        .iter()
+        .map(|value| Ok(round(value, precision, upward, item)?))
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::exact_probabilistic::item::fixture::item;
     use crate::exact_probabilistic::{ProbEdge, ProbKey, ProbStateId, ProductAction, ProductKind};
+    use filament_exact::{Integer, Value};
     use ix_trace_rs::trace;
 
-    fn rational(numerator: i64, denominator: i64) -> Rational {
-        Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
+    fn rational(numerator: i64, denominator: i64) -> Q {
+        item().small(numerator, denominator).unwrap()
+    }
+
+    fn reward_list(
+        name: &filament_exact::Identifier,
+        amount: i64,
+    ) -> crate::exact_probabilistic::Rewards {
+        item()
+            .boxed(vec![(name.clone(), Value::Integer(Integer::from(amount)))])
+            .unwrap()
+    }
+
+    fn at(value: &Dyadic) -> Q {
+        value.rational(&item()).unwrap()
+    }
+
+    fn ge(left: &Q, right: &Q) -> bool {
+        item().ge(left, right).unwrap()
+    }
+
+    fn le(left: &Q, right: &Q) -> bool {
+        item().le(left, right).unwrap()
+    }
+
+    fn gt(left: &Q, right: &Q) -> bool {
+        item().gt(left, right).unwrap()
     }
 
     #[test]
@@ -314,7 +338,7 @@ mod tests {
             to: ProbStateId(to),
             probability,
             elapsed: rational(0, 1),
-            rewards: vec![(reward.clone(), Value::Integer(Integer::from(1_i64)))],
+            rewards: reward_list(&reward, 1),
         };
         let product = ProbProduct {
             states: (0..2)
@@ -354,15 +378,15 @@ mod tests {
             UnboundedObjective::Min,
             &rational(3, 2),
             &limits,
-            &Cancel::new(),
+            &item(),
         )
         .unwrap()
         else {
             panic!("the retry chain should separate the threshold by interval iteration");
         };
-        assert!(lower[0].rational() >= rational(3, 2));
-        assert!(lower[0].rational() <= rational(2, 1));
-        assert!(upper[0].rational() >= rational(2, 1));
+        assert!(ge(&at(&lower[0]), &rational(3, 2)));
+        assert!(le(&at(&lower[0]), &rational(2, 1)));
+        assert!(ge(&at(&upper[0]), &rational(2, 1)));
         assert!(precision_bits <= limits.max_precision_bits);
     }
 
@@ -394,7 +418,7 @@ mod tests {
             to: ids[1],
             probability: rational(probability.0, probability.1),
             elapsed: rational(0, 1),
-            rewards: vec![(reward.clone(), Value::Integer(Integer::from(amount)))],
+            rewards: reward_list(&reward, amount),
         };
         let product = ProbProduct {
             states,
@@ -426,15 +450,15 @@ mod tests {
             UnboundedObjective::Min,
             &rational(1, 1),
             &limits,
-            &Cancel::new(),
+            &item(),
         )
         .unwrap();
         let ExpectedRewardOutcome::Bounds { lower, upper, .. } = minimum else {
             panic!("the minimum must be separated above threshold 1");
         };
-        assert!(rational(1, 1) <= lower[0].rational());
-        assert!(lower[0].rational() <= rational(11, 10));
-        assert!(rational(11, 10) <= upper[0].rational());
+        assert!(le(&rational(1, 1), &at(&lower[0])));
+        assert!(le(&at(&lower[0]), &rational(11, 10)));
+        assert!(le(&rational(11, 10), &at(&upper[0])));
 
         let maximum = decide_expected_reward_threshold(
             &product,
@@ -443,14 +467,14 @@ mod tests {
             UnboundedObjective::Max,
             &rational(6, 5),
             &limits,
-            &Cancel::new(),
+            &item(),
         )
         .unwrap();
         let ExpectedRewardOutcome::PrecisionBudget { lower, upper } = maximum else {
             panic!("the maximum threshold is exact, so its interval cannot separate it");
         };
-        assert!(lower[0].rational() <= rational(6, 5));
-        assert!(rational(6, 5) <= upper[0].rational());
+        assert!(le(&at(&lower[0]), &rational(6, 5)));
+        assert!(le(&rational(6, 5), &at(&upper[0])));
     }
 
     /// Two retry loops into state 2, costing 2 expected from state 0 and 40
@@ -469,7 +493,7 @@ mod tests {
             to: ProbStateId(to),
             probability,
             elapsed: rational(0, 1),
-            rewards: vec![(reward.clone(), Value::Integer(Integer::from(cost)))],
+            rewards: reward_list(&reward, cost),
         };
         for order in [[0, 1], [1, 0]] {
             let product = ProbProduct {
@@ -515,21 +539,25 @@ mod tests {
                     UnboundedObjective::Min,
                     &threshold,
                     &limits,
-                    &Cancel::new(),
+                    &item(),
                 )
                 .unwrap()
             };
             let ExpectedRewardOutcome::Bounds { lower, upper, .. } = decide(rational(1, 1)) else {
                 panic!("both initial states clear 1: {order:?}");
             };
-            assert!(lower[0].rational() > rational(1, 1));
-            assert!(lower[1].rational() > rational(1, 1) && upper[1].rational() >= rational(40, 1));
+            assert!(gt(&at(&lower[0]), &rational(1, 1)));
+            assert!(
+                gt(&at(&lower[1]), &rational(1, 1)) && ge(&at(&upper[1]), &rational(40, 1))
+            );
             let ExpectedRewardOutcome::PrecisionBudget { lower, upper } = decide(rational(2, 1))
             else {
                 panic!("state 0 equals the threshold: {order:?}");
             };
-            assert!(lower[0].rational() <= rational(2, 1) && upper[0].rational() >= rational(2, 1));
-            assert!(lower[1].rational() > rational(2, 1) && upper[1].rational() >= rational(40, 1));
+            assert!(le(&at(&lower[0]), &rational(2, 1)) && ge(&at(&upper[0]), &rational(2, 1)));
+            assert!(
+                gt(&at(&lower[1]), &rational(2, 1)) && ge(&at(&upper[1]), &rational(40, 1))
+            );
         }
     }
 }

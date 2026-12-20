@@ -19,19 +19,19 @@
 //! included (0 for a zero fraction). An obligation never saturates: past its
 //! upper end it becomes a constant.
 
+use crate::exact_probabilistic::Q;
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::{Integer, Rational};
+use filament_exact::{Integer, IntegerArithmetic, Rational};
 use filament_walk::drop_children;
 use fsl_foundation::walk::{
     debug_tree, fold as fold_tree, DebugField, DebugNode, Entered, Flow, Fold, Kids,
 };
 use fsl_replay_base::probability_certificate::region_key::types::ClockPlace;
-use num_bigint::BigInt;
-use num_integer::Integer as _;
 use serde_json::{json, Value};
 
+use super::item::{Fail, ItemExec};
 use super::region::Region;
 
 /// The kind of an interval operator in negation normal form.
@@ -2310,55 +2310,85 @@ pub(super) fn tail_value(
 #[derive(Clone, Debug)]
 pub struct ConcreteRun {
     formula: Formula,
-    residual: Residual<Rational>,
+    residual: Residual<Q>,
 }
 
-fn whole(value: u64) -> Rational {
-    Rational::from_integer(Integer::from_big(BigInt::from(value)))
+fn whole(value: u64, item: &ItemExec<'_>) -> Result<Q, Fail> {
+    item.from_integer(&Integer::from(value))
 }
 
-fn floor(value: &Rational) -> BigInt {
-    value
-        .numerator()
-        .as_big()
-        .div_floor(value.denominator().as_big())
+fn floor(value: &Rational, item: &ItemExec<'_>) -> Result<Integer, Fail> {
+    Ok(item
+        .floor_div_mod(value.numerator(), value.denominator())?
+        .0)
+}
+
+/// `values` in ascending order, by insertion.
+fn sort_ascending(values: &mut Vec<Q>, item: &ItemExec<'_>) -> Result<(), Fail> {
+    let mut sorted: Vec<Q> = Vec::with_capacity(values.len());
+    for value in values.drain(..) {
+        let mut at = sorted.len();
+        while let Some(previous) = at.checked_sub(1).and_then(|before| sorted.get(before)) {
+            if !item.lt(&value, previous)? {
+                break;
+            }
+            at -= 1;
+        }
+        sorted.insert(at, value);
+    }
+    *values = sorted;
+    Ok(())
 }
 
 /// The places of exact `values` under `caps`, all in scaled units: a value
 /// above `cap - 1` is saturated; the others sit at an integer or in an open
 /// class, the rank of their fraction among the distinct nonzero fractions of
 /// the unsaturated values.
-fn exact_places(values: &[Rational], caps: &[u64]) -> Option<Vec<ClockPlace>> {
-    let mut fractions: Vec<Rational> = Vec::new();
-    let mut parts: Vec<Option<(u64, Rational)>> = Vec::with_capacity(values.len());
+fn exact_places(
+    values: &[Q],
+    caps: &[u64],
+    item: &ItemExec<'_>,
+) -> Result<Option<Vec<ClockPlace>>, Fail> {
+    let mut fractions: Vec<Q> = Vec::new();
+    let mut parts: Vec<Option<(u64, Q)>> = Vec::with_capacity(values.len());
     for (value, cap) in values.iter().zip(caps) {
-        if *value > whole(cap.checked_sub(1)?) {
+        let Some(top) = cap.checked_sub(1) else {
+            return Ok(None);
+        };
+        let top = whole(top, item)?;
+        if item.gt(value, &top)? {
             parts.push(None);
             continue;
         }
-        let integer = floor(value);
-        let fraction = value.sub(&Rational::from_integer(Integer::from_big(integer.clone())));
-        let integer = u64::try_from(integer).ok()?;
-        if fraction != whole(0) && !fractions.contains(&fraction) {
+        let integer = floor(value, item)?;
+        let integral = item.from_integer(&integer)?;
+        let fraction = item.sub(value, &integral)?;
+        let Some(integer) = integer.to_u64() else {
+            return Ok(None);
+        };
+        if !fraction.is_zero() && !fractions.contains(&fraction) {
             fractions.push(fraction.clone());
         }
         parts.push(Some((integer, fraction)));
     }
-    fractions.sort_by(|left, right| left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal));
-    parts
-        .into_iter()
-        .map(|part| match part {
-            None => Some(ClockPlace::Saturated),
-            Some((integer, fraction)) if fraction == whole(0) => Some(ClockPlace::Integer(integer)),
+    sort_ascending(&mut fractions, item)?;
+    let mut places = Vec::with_capacity(parts.len());
+    for part in parts {
+        places.push(match part {
+            None => ClockPlace::Saturated,
+            Some((integer, fraction)) if fraction.is_zero() => ClockPlace::Integer(integer),
             Some((integer, fraction)) => {
-                let class = fractions.iter().position(|known| *known == fraction)? + 1;
-                Some(ClockPlace::Open {
-                    integer,
-                    class: u32::try_from(class).ok()?,
-                })
+                let Some(class) = fractions.iter().position(|known| *known == fraction) else {
+                    return Ok(None);
+                };
+                let Ok(class) = u32::try_from(class + 1) else {
+                    return Ok(None);
+                };
+                ClockPlace::Open { integer, class }
             }
-        })
-        .collect()
+        });
+    }
+    Ok(Some(places))
 }
 
 /// An obligation clock's place from its region place; saturated is past the
@@ -2374,21 +2404,23 @@ fn obligation_place(place: ClockPlace, cap: u64) -> Place {
     }
 }
 
-fn retag<T, U>(residual: Residual<T>, change: &mut dyn FnMut(&Obligation<T>) -> U) -> Residual<U> {
-    let Ok(retagged) = fold_tree(&mut Retag { change }, residual);
-    retagged
+fn retag<T, U, E>(
+    residual: Residual<T>,
+    change: &mut dyn FnMut(&Obligation<T>) -> Result<U, E>,
+) -> Result<Residual<U>, E> {
+    fold_tree(&mut Retag { change }, residual)
 }
 
 /// [`retag`] on a heap stack.
-struct Retag<'c, T, U> {
-    change: &'c mut dyn FnMut(&Obligation<T>) -> U,
+struct Retag<'c, T, U, E> {
+    change: &'c mut dyn FnMut(&Obligation<T>) -> Result<U, E>,
 }
 
-impl<T, U> Fold for Retag<'_, T, U> {
+impl<T, U, E> Fold for Retag<'_, T, U, E> {
     type Node = Residual<T>;
     type Frame = bool;
     type Out = Residual<U>;
-    type Err = std::convert::Infallible;
+    type Err = E;
 
     fn enter(
         &mut self,
@@ -2399,7 +2431,7 @@ impl<T, U> Fold for Retag<'_, T, U> {
             Residual::Accept => Entered::Done(Residual::Accept),
             Residual::Reject => Entered::Done(Residual::Reject),
             Residual::Pending(obligation) => {
-                let tag = (self.change)(&obligation);
+                let tag = (self.change)(&obligation)?;
                 Entered::Done(Residual::Pending(Obligation {
                     kind: obligation.kind,
                     occurrence: obligation.occurrence,
@@ -2432,11 +2464,14 @@ impl<T, U> Fold for Retag<'_, T, U> {
     }
 }
 
+/// The clock places and the residual a delay leaves.
+type DelayedResidual = (Vec<ClockPlace>, Residual<Q>);
+
 impl ConcreteRun {
     /// Exact obligation coordinates, in the class chain's canonical
     /// traversal order, coalescing equal places with equal caps.
     #[implements("FR-204-AC-10", "FR-202-AC-8")]
-    pub fn race_clocks(&self) -> Option<Vec<(Rational, u64)>> {
+    pub fn race_clocks(&self) -> Option<Vec<(Q, u64)>> {
         let mut found = Vec::new();
         self.residual.obligations(&mut found);
         let mut seen = Vec::new();
@@ -2452,10 +2487,22 @@ impl ConcreteRun {
     }
     /// The run at the initial key: every obligation of `member` started at
     /// position 0, so every obligation clock is 0.
-    pub(super) fn start(formula: Formula, member: &Value, model_classes: &[u32]) -> Option<Self> {
-        let residual = read_key(&formula, member, model_classes).ok()?;
-        let residual = retag(residual, &mut |_| whole(0));
-        Some(Self { formula, residual })
+    ///
+    /// # Errors
+    ///
+    /// The item's stop when making the clock values stops.
+    pub(super) fn start(
+        formula: Formula,
+        member: &Value,
+        model_classes: &[u32],
+        item: &ItemExec<'_>,
+    ) -> Result<Option<Self>, Fail> {
+        let Ok(residual) = read_key(&formula, member, model_classes) else {
+            return Ok(None);
+        };
+        let zero = item.zero()?;
+        let residual = retag(residual, &mut |_| Ok::<_, Fail>(zero.clone()))?;
+        Ok(Some(Self { formula, residual }))
     }
 
     fn cap_of<T>(&self, obligation: &Obligation<T>) -> Option<u64> {
@@ -2468,19 +2515,25 @@ impl ConcreteRun {
     /// window, in normal form.
     fn delayed(
         &self,
-        model: &[Rational],
+        model: &[Q],
         caps: &[u64],
         delay: &Rational,
-    ) -> Option<(Vec<ClockPlace>, Residual<Rational>)> {
+        item: &ItemExec<'_>,
+    ) -> Result<Option<DelayedResidual>, Fail> {
         let mut found = Vec::new();
         self.residual.obligations(&mut found);
         let mut values = model.to_vec();
         let mut all_caps = caps.to_vec();
         for obligation in &found {
-            values.push(obligation.tag.add(delay));
-            all_caps.push(self.cap_of(obligation)?);
+            values.push(item.add(&obligation.tag, delay)?);
+            let Some(cap) = self.cap_of(obligation) else {
+                return Ok(None);
+            };
+            all_caps.push(cap);
         }
-        let joint = exact_places(&values, &all_caps)?;
+        let Some(joint) = exact_places(&values, &all_caps, item)? else {
+            return Ok(None);
+        };
         let mut model_places = joint[..model.len()].to_vec();
         let mut placed = BTreeMap::new();
         for ((obligation, place), cap) in found
@@ -2499,8 +2552,8 @@ impl ConcreteRun {
             );
         }
         let moved = retag(self.residual.clone(), &mut |obligation| {
-            obligation.tag.add(delay)
-        });
+            item.add(&obligation.tag, delay)
+        })?;
         let mut missing = false;
         let residual =
             advance(
@@ -2520,7 +2573,7 @@ impl ConcreteRun {
                     }
                 },
             );
-        (!missing).then_some((model_places, residual))
+        Ok((!missing).then_some((model_places, residual)))
     }
 
     /// A delay `d > 0` after which the model clocks `model + d` (under
@@ -2528,50 +2581,77 @@ impl ConcreteRun {
     /// `target_model` and `target`: the first, in time order, of the
     /// midpoints between the delays that bring some model or obligation clock
     /// to an integer and those delays themselves, then one unit past the last.
+    ///
+    /// # Errors
+    ///
+    /// The item's stop when the exact arithmetic stops.
     pub fn delay_into(
         &self,
-        model: &[Rational],
+        model: &[Q],
         caps: &[u64],
         target_model: &[ClockPlace],
         target: &Value,
-    ) -> Option<Rational> {
+        item: &ItemExec<'_>,
+    ) -> Result<Option<Q>, Fail> {
         let mut found = Vec::new();
         self.residual.obligations(&mut found);
-        let mut clocks: Vec<(Rational, u64)> =
+        let mut clocks: Vec<(Q, u64)> =
             model.iter().cloned().zip(caps.iter().copied()).collect();
         for obligation in &found {
-            clocks.push((obligation.tag.clone(), self.cap_of(obligation)?));
+            let Some(cap) = self.cap_of(obligation) else {
+                return Ok(None);
+            };
+            clocks.push((obligation.tag.clone(), cap));
         }
-        let mut breaks: Vec<Rational> = Vec::new();
+        let mut breaks: Vec<Q> = Vec::new();
         for (value, cap) in &clocks {
-            let top = cap.checked_sub(1)?;
-            let mut integer = u64::try_from(floor(value) + 1).ok()?;
+            let Some(top) = cap.checked_sub(1) else {
+                return Ok(None);
+            };
+            let next = item.integer_arithmetic(IntegerArithmetic::Add(
+                &floor(value, item)?,
+                &Integer::one(),
+            ))?;
+            let Some(mut integer) = next.to_u64() else {
+                return Ok(None);
+            };
             while integer <= top {
-                let delay = whole(integer).sub(value);
+                let at = whole(integer, item)?;
+                let delay = item.sub(&at, value)?;
                 if !breaks.contains(&delay) {
                     breaks.push(delay);
                 }
                 integer += 1;
             }
         }
-        breaks.sort_by(|left, right| left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal));
-        let two = whole(2);
-        let mut candidates: Vec<Rational> = Vec::new();
-        let mut before = whole(0);
+        sort_ascending(&mut breaks, item)?;
+        let two = whole(2, item)?;
+        let mut candidates: Vec<Q> = Vec::new();
+        let mut before = item.zero()?;
         for point in &breaks {
-            candidates.push(before.add(point).div(&two)?);
+            let sum = item.add(&before, point)?;
+            let Some(midpoint) = item.div(&sum, &two)? else {
+                return Ok(None);
+            };
+            candidates.push(midpoint);
             candidates.push(point.clone());
             before = point.clone();
         }
-        candidates.push(before.add(&whole(1)));
+        let one = item.one()?;
+        candidates.push(item.add(&before, &one)?);
         let wanted = jcs(target);
-        candidates.into_iter().find(|delay| {
-            let moved: Vec<Rational> = model.iter().map(|value| value.add(delay)).collect();
-            self.delayed(&moved, caps, delay)
-                .is_some_and(|(places, residual)| {
-                    places == target_model && encode_bytes(&residual) == wanted
-                })
-        })
+        for delay in candidates {
+            let mut moved: Vec<Q> = Vec::with_capacity(model.len());
+            for value in model {
+                moved.push(item.add(value, &delay)?);
+            }
+            if let Some((places, residual)) = self.delayed(&moved, caps, &delay, item)? {
+                if places == target_model && encode_bytes(&residual) == wanted {
+                    return Ok(Some(delay));
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// Thread the run through a step of `elapsed` that reached the key
@@ -2580,14 +2660,19 @@ impl ConcreteRun {
     /// or one a position of the step started (clock 0). `None` when the key
     /// names no such assignment, or when two assignments with different
     /// clock values fit it: the run then has no one exact continuation.
+    ///
+    /// # Errors
+    ///
+    /// The item's stop when the exact arithmetic stops.
     pub fn after_step(
         &mut self,
         elapsed: &Rational,
-        model: &[Rational],
+        model: &[Q],
         caps: &[u64],
         post_model: &[ClockPlace],
         post: &Value,
-    ) -> Option<()> {
+        item: &ItemExec<'_>,
+    ) -> Result<Option<()>, Fail> {
         let classes: Vec<u32> = post_model
             .iter()
             .map(|place| match place {
@@ -2595,32 +2680,40 @@ impl ConcreteRun {
                 ClockPlace::Integer(_) | ClockPlace::Saturated => 0,
             })
             .collect();
-        let reached = read_key(&self.formula, post, &classes).ok()?;
+        let Ok(reached) = read_key(&self.formula, post, &classes) else {
+            return Ok(None);
+        };
         let mut held = Vec::new();
         self.residual.obligations(&mut held);
         let mut wanted = Vec::new();
         reached.obligations(&mut wanted);
         // Each obligation of the key: the clock values it can take.
-        let mut options: Vec<Vec<Rational>> = Vec::with_capacity(wanted.len());
+        let mut options: Vec<Vec<Q>> = Vec::with_capacity(wanted.len());
         let mut wanted_caps = Vec::with_capacity(wanted.len());
         for obligation in &wanted {
-            let cap = self.cap_of(obligation)?;
-            let mut values = vec![whole(0)];
+            let Some(cap) = self.cap_of(obligation) else {
+                return Ok(None);
+            };
+            let mut values = vec![item.zero()?];
             for earlier in &held {
                 if earlier.kind == obligation.kind && earlier.occurrence == obligation.occurrence {
-                    let value = earlier.tag.add(elapsed);
+                    let value = item.add(&earlier.tag, elapsed)?;
                     if !values.contains(&value) {
                         values.push(value);
                     }
                 }
             }
-            values.retain(|value| {
-                let integer = floor(value);
-                u64::try_from(integer).ok() == Some(obligation.place.integer)
-                    && (obligation.place.class == 0)
-                        == (value.sub(&whole(obligation.place.integer)) == whole(0))
-            });
-            options.push(values);
+            let mut fitting = Vec::with_capacity(values.len());
+            for value in values {
+                let integer = floor(&value, item)?;
+                let at_place = integer.to_u64() == Some(obligation.place.integer);
+                let placed = whole(obligation.place.integer, item)?;
+                let fraction = item.sub(&value, &placed)?;
+                if at_place && (obligation.place.class == 0) == fraction.is_zero() {
+                    fitting.push(value);
+                }
+            }
+            options.push(fitting);
             wanted_caps.push(cap);
         }
         let mut expected = post_model.to_vec();
@@ -2636,10 +2729,10 @@ impl ConcreteRun {
         }));
         let mut all_caps = caps.to_vec();
         all_caps.extend(&wanted_caps);
-        let mut fits: Option<Vec<Rational>> = None;
+        let mut fits: Option<Vec<Q>> = None;
         let mut choice = vec![0_usize; options.len()];
         if options.iter().any(Vec::is_empty) {
-            return None;
+            return Ok(None);
         }
         loop {
             let mut values = model.to_vec();
@@ -2649,10 +2742,10 @@ impl ConcreteRun {
                     .zip(&options)
                     .map(|(at, values)| values[*at].clone()),
             );
-            if exact_places(&values, &all_caps).is_some_and(|places| places == expected) {
+            if exact_places(&values, &all_caps, item)?.is_some_and(|places| places == expected) {
                 let assigned = values[model.len()..].to_vec();
                 match &fits {
-                    Some(earlier) if *earlier != assigned => return None,
+                    Some(earlier) if *earlier != assigned => return Ok(None),
                     _ => fits = Some(assigned),
                 }
             }
@@ -2660,11 +2753,15 @@ impl ConcreteRun {
             let mut digit = 0;
             loop {
                 if digit == choice.len() {
-                    let assigned = fits?;
+                    let Some(assigned) = fits else {
+                        return Ok(None);
+                    };
+                    let zero = item.zero()?;
                     let mut next = assigned.into_iter();
-                    self.residual =
-                        retag(reached, &mut |_| next.next().unwrap_or_else(|| whole(0)));
-                    return Some(());
+                    self.residual = retag(reached, &mut |_| {
+                        Ok::<_, Fail>(next.next().unwrap_or_else(|| zero.clone()))
+                    })?;
+                    return Ok(Some(()));
                 }
                 choice[digit] += 1;
                 if choice[digit] < options[digit].len() {

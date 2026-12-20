@@ -2,19 +2,14 @@
 //! Finite MDP reward evidence checked in an analyzer-free process.
 use super::bounded::{
     alter_keys, check_kernel_document, document, mutate, replace_kernel_source_and_rebind,
-    request_with, request_with_accounting, run,
+    request_with, run,
 };
-use fsl_analyze::analyze::{
-    exact_work_checkpoints, reset_exact_work_checkpoints, AnalysisSettlement,
-};
+use fsl_analyze::analyze::AnalysisSettlement;
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 const DOMAIN: &[u8] = include_bytes!("../fixtures/reward.semantic-ir.json");
 const SNAPSHOT: &[u8] = include_bytes!("../fixtures/link.snapshot.json");
-// This forgery fixture pays for production and the in-process certificate
-// check. The separate default-bound control retains the published allowance.
-const MIXED_INFINITE_WORK: u64 = 10_000_000;
 fn source(wait: bool, a: &str, b: &str, bound: &str, target: &str) -> String {
     let apost = if wait {
         "self.attempts = 0 and not self.delivered"
@@ -197,48 +192,29 @@ fn mixed_infinite_base() -> String {
 
 #[trace("FR-255-AC-23", "FR-201-AC-46")]
 #[test]
-fn mixed_infinite_base_preserves_the_default_work_limit() {
-    reset_exact_work_checkpoints();
-    let (request, settlement) = request_with(
-        &mixed_infinite_base(),
-        SNAPSHOT,
-        ExactProbLimits::default(),
-        DOMAIN,
-    );
-    eprintln!("default base: {:?}", exact_work_checkpoints());
+fn mixed_infinite_base_stops_at_the_state_edge_visit_limit() {
+    let limits = ExactProbLimits {
+        max_state_edge_visits: 1,
+        ..ExactProbLimits::default()
+    };
+    let (request, settlement) = request_with(&mixed_infinite_base(), SNAPSHOT, limits, DOMAIN);
     assert!(request.is_none(), "{settlement:?}");
     let AnalysisSettlement::Terminal(record) = settlement else {
-        panic!("the default work stop is terminal: {settlement:?}");
+        panic!("the visit-limit stop is terminal: {settlement:?}");
     };
     assert!(
         matches!(
             record.value(),
-            fsl_replay::TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-                limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
-                    counter: filament_exact::LimitKind::WorkUnits
-                },
-                value: 1_000_000,
-                ..
-            })
+            fsl_replay::TerminalValue::Incomplete(fsl_replay::IncompleteCause::Stopped { stop })
+                if stop.setting == Some("exact_prob.max_state_edge_visits")
+                    && stop.bound == Some(1)
         ),
         "{record:?}"
     );
 }
 
-fn mixed_request(source: &str, label: &str) -> (Option<Value>, AnalysisSettlement) {
-    let mut accounting = fsl_replay::AccountingLimits::default().0;
-    accounting.work_units = MIXED_INFINITE_WORK;
-    reset_exact_work_checkpoints();
-    let result = request_with_accounting(
-        source,
-        SNAPSHOT,
-        ExactProbLimits::default(),
-        DOMAIN,
-        accounting,
-        false,
-    );
-    eprintln!("{label}: {:?}", exact_work_checkpoints());
-    result
+fn mixed_request(source: &str, _label: &str) -> (Option<Value>, AnalysisSettlement) {
+    request_with(source, SNAPSHOT, ExactProbLimits::default(), DOMAIN)
 }
 
 fn assert_mixed_native_proof(
