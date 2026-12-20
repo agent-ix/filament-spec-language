@@ -1123,12 +1123,13 @@ pub use fsl_replay_spine::spine::call_site::value_identity::{
 pub use hybrid::{
     check_exact_hybrid_plan_certificate, hybrid_locus_site, hybrid_locus_wire, hybrid_term_home,
     settle_hybrid_candidates, AdmittedHybridProcessItem, AdmittedHybridProcessRequest,
-    BudgetRefusal, CertificateRecord, CertificateStatus, HybridAnswer, HybridEntryRefusal,
-    HybridPlanAnswer, HybridPlanCertificate, HybridPlanSchedule, HybridPlanSolveRequest,
+    BudgetRefusal, CertificateRead, CertificateRecord, CertificateStatus, HybridAnswer,
+    HybridEntryRefusal, HybridPlanAnswer, HybridPlanCertificate, HybridPlanSchedule, HybridPlanSolveRequest,
     HybridPlanVerdict, HybridProcessDependency, HybridProcessDependencyPackage, HybridProcessItem,
     HybridProcessPackageContext, HybridProcessRequest, HybridProcessRequestRefusal,
     HybridProcessStage, HybridProvider, HybridSettlement, HybridSolveRequest, HybridVerdict,
-    OptionRefusal, SolverBudget, SolverResult, UnsupportedConstruct, HYBRID_CERTIFICATE_CHECKER,
+    OptionRefusal, PlanCertificateCheck, SolverBudget, SolverResult, UnsupportedConstruct,
+    HYBRID_CERTIFICATE_CHECKER,
 };
 #[doc(hidden)]
 pub use hybrid_replay::ProbeOutcome as HybridProbeOutcome;
@@ -1142,7 +1143,11 @@ pub use hybrid_replay::{
     Expect as HybridCertificateExpect, ExpressionLocus, ExpressionSite, Fired as HybridFired,
     HybridBox, HybridCertificate, HybridCertificateBody, HybridCertificateBox,
     HybridCertificateRule, HybridCertificateStep, HybridCounterexample, HybridCounterexampleKind,
-    HybridInput, HybridReplayMeter, HybridReplayRefusal, HybridTrace, HybridWireRefusal,
+    HybridBounds, HybridCheck, HybridCheckBounds, HybridCheckLimits, HybridInput,
+    HybridReplayBounds, HybridReplayRefusal, HybridTrace, HybridWireRefusal,
+    MAX_BOXES as HYBRID_MAX_BOXES, MAX_COEFFICIENT_BITS as HYBRID_MAX_COEFFICIENT_BITS,
+    MAX_CONSTRAINTS as HYBRID_MAX_CONSTRAINTS, MAX_REPLAY_STEPS as HYBRID_MAX_REPLAY_STEPS,
+    MAX_WITNESSES as HYBRID_MAX_WITNESSES,
     InitialHull as HybridInitialHull, Interval as HybridInterval, JsonPointer,
     ModelReader as HybridModelReader, ProofCoverage as HybridProofCoverage,
     ReadStop as HybridReadStop, Rejection as HybridCertificateRejection, Root, TermLocus,
