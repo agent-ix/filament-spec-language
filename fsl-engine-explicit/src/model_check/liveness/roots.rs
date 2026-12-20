@@ -14,12 +14,13 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         model_key: &StateKey,
         group: &SymmetryGroup,
         roots: &[(usize, Root<S::State>)],
+        ctx: &mut EvalContext<'_>,
     ) -> Result<bool, ExpansionStop> {
         if group.is_trivial() {
             for (_, root) in roots {
                 let same = match root {
                     Root::Product(state) => &state.model_key == model_key,
-                    Root::Dead(state) => &self.state_key_of(state)? == model_key,
+                    Root::Dead(state) => &self.state_key_of(state, ctx)? == model_key,
                 };
                 if same {
                     return Ok(false);
@@ -27,23 +28,28 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             }
             return Ok(true);
         }
-        let key = |model: &S::State| {
-            let (canonical, _) = self
-                .system
-                .canonical(model, group)
-                .ok_or_else(|| {
-                    self.record(Halt::Refusal(fault("a-reduced-product-offers-symmetry")))
-                })?
-                .map_err(|stop| self.record(Halt::Expansion(stop)))?;
-            self.state_key_of(&canonical)
-        };
-        let current = key(model)?;
+        let current = self.orbit_key(model, group, ctx)?;
         for (_, root) in roots {
-            if key(root.model())? == current {
+            if self.orbit_key(root.model(), group, ctx)? == current {
                 return Ok(false);
             }
         }
         Ok(true)
+    }
+
+    /// The state key of `model`'s orbit representative under `group`.
+    fn orbit_key(
+        &self,
+        model: &S::State,
+        group: &SymmetryGroup,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<StateKey, ExpansionStop> {
+        let (canonical, _) = self
+            .system
+            .canonical(model, group, ctx)
+            .ok_or_else(|| self.record(Halt::Refusal(fault("a-reduced-product-offers-symmetry"))))?
+            .map_err(|stop| self.record(Halt::Expansion(stop)))?;
+        self.state_key_of(&canonical, ctx)
     }
 }
 

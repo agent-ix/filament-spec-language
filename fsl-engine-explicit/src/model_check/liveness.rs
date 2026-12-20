@@ -110,8 +110,8 @@ use filament_canonical::{Encode, Sink, Writer};
 use filament_checked::model::temporal::CaptureSite;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId as SourceFormulaNodeId;
-use filament_exact::{Cancel, CancelCause, ValueLimits};
-use fsl_foundation::exec::Exec;
+use filament_exact::{CancelCause, Stop};
+use fsl_eval::context::EvalContext;
 use fsl_foundation::stop_record::StopRecord;
 
 use crate::model_check::exec;
@@ -137,12 +137,12 @@ use fsl_eval::simulation::protocol::{
     ProtocolTransition,
 };
 use fsl_eval::simulation::ConstraintValue;
-use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
-    any_affects, Bounded, Cut, Expansion, ExpansionLimit, ExpansionStop, ExplorationLimits,
-    Footprint, InitialStateRefusal, Limit, OfferedReductions, Outcome, Permutation, SubjectSystem,
-    SubjectTransition, SymmetryGroup, TransitionSystem,
+    any_affects, Bounded, Cut, Expansion, ExpansionStop, ExplorationLimits, Footprint,
+    InitialStateRefusal, InitialStream, Limit, OfferedReductions, Outcome, Permutation, Plain,
+    SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem,
 };
+use fsl_eval::simulation::{StateKey, StateKeyError};
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::{diagnostic::EncodingRefusal, Setting};
@@ -156,7 +156,6 @@ use fsl_replay_base::model_check::counterexample::{
 };
 use fsl_replay_base::model_check::identity::{ClauseIdentity, ClauseRootRefusal};
 use fsl_replay_base::model_check::item::{Instance, ItemRefusal, ModelCheckItem};
-use fsl_replay_base::model_check::limits::value_bound;
 use fsl_replay_base::model_check::outcome::{
     AppliedReduction, MemoryCause, ModelCheckOutcome, Proviso, ReductionCause, RunStats,
     UndecidedCause,
@@ -169,16 +168,17 @@ use ix_trace_rs::implements;
 
 use super::ample::{Atoms, Por};
 use super::check::{
-    atom_refusal, claim_bindings, empty_cause, not_simulated, precheck, refuse_capture_read,
-    Admitted, ModelCheckRequest, BOUND_POSITIONS, EN1_STATE_OVERHEAD_BYTES,
+    atom_refusal, claim_bindings, empty_cause, expansion_stopped, key_refusal, not_simulated,
+    precheck, refuse_capture_read, settle_stop, stopped_refusal, Admitted, ModelCheckRequest,
+    BOUND_POSITIONS, EN1_STATE_OVERHEAD_BYTES,
 };
 use super::concretise::{Lift, LiftStop, PermuterOf};
 use super::fair_walk::LoopEdge;
 use super::fair_walk::{fairness_constraints, tree_path, FairModel, RetainedFairGraph};
 use super::graph::{
     retain_reduced_with_key_with_accounting, Ample, Choice, GraphExploration, ProductStateId,
-    RetainConfig, RetainHooks, RetainedEdge, RetainedGraph, RetainedTransitionSystem,
-    StateRebuildError,
+    ReconstructionError, Reduction, RetainConfig, RetainHooks, RetainedEdge, RetainedGraph,
+    RetainedTransitionSystem, StateRebuildError,
 };
 use super::instance_end::{instance_end, End};
 use super::product::{ProductKey, ProductTransition};
@@ -207,12 +207,16 @@ const STOPPED: CatalogCode = CatalogCode::new("resource_exhausted", "insufficien
 #[implements("FR-126-AC-35")]
 pub(super) fn check<'a>(
     request: ModelCheckRequest<'a>,
-    cancel: &Cancel,
     stutter_closure: bool,
     retained: &Budget,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<super::check::ModelCheckRun<'a>, ModelCheckRefusal> {
+    let without_system = |outcome| super::check::ModelCheckRun {
+        outcome,
+        system: None,
+    };
     let ModelCheckItem::Clause { clause, letters } = request.item else {
         return Err(fault("a-liveness-item-is-a-clause"));
     };
@@ -229,24 +233,39 @@ pub(super) fn check<'a>(
             package,
             clause,
             request.temporal_clock_selections,
-            cancel,
+            ctx.bounds(),
+            ctx.builder(),
         ),
-        (None, Some(admitted)) => {
-            ClauseIdentity::of_admitted(&fsl_package::BarePackage::new(admitted), clause)
-        }
+        (None, Some(admitted)) => ClauseIdentity::of_admitted(
+            &fsl_package::BarePackage::new(admitted),
+            clause,
+            ctx.bounds(),
+            ctx.builder(),
+        ),
         (None, None) => return Err(fault("liveness-reads-a-package")),
     };
     let root_cancelled = match identity {
         Ok(_) => None,
         Err(ClauseRootRefusal::Cancelled(cause)) => Some(cause),
-        Err(refusal) => return Err(ModelCheckRefusal::Item(ItemRefusal::ClauseRoot(refusal))),
+        // A stopped resolution stays the run's stop.
+        Err(refusal) => {
+            return settle_stop(
+                Err(ModelCheckRefusal::Item(ItemRefusal::ClauseRoot(refusal))),
+                ctx,
+            )
+            .map(without_system);
+        }
     };
-    let value_limits = request.subject.simulation.limits.value;
     let max_candidates = request.subject.simulation.limits.expansion.max_candidates;
-    let system = ModelSystem::new(request.subject.simulation.clone())
-        .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
+    let system = match ModelSystem::new(request.subject.simulation.clone(), ctx) {
+        Ok(system) => system,
+        Err(failure) => {
+            return settle_stop(Err(ModelCheckRefusal::Admission(Box::new(failure))), ctx)
+                .map(without_system);
+        }
+    };
     let outcome = (|| {
-        check_model_bounds(&system, BOUND_POSITIONS).map_err(not_simulated)?;
+        check_model_bounds(&system, BOUND_POSITIONS, ctx).map_err(not_simulated)?;
         let group = if request.reductions.is_empty() {
             SymmetryGroup::default()
         } else {
@@ -255,6 +274,7 @@ pub(super) fn check<'a>(
                 &request.item,
                 &system,
                 request.limits.limits.max_states,
+                ctx,
             )? {
                 Admitted::Group(group) => group,
                 Admitted::Settled(outcome) => return Ok(outcome),
@@ -263,7 +283,7 @@ pub(super) fn check<'a>(
         // The instances are the keys of the universes of the populations that
         // admit the clause's `over` type (FR-125 Instancing); under symmetry one
         // per orbit, run under its stabiliser (FR-151 "Instances").
-        let claim = claim_bindings(&system, &clause.over().1)?;
+        let claim = claim_bindings(&system, &clause.over().1, ctx)?;
         let empty = claim.empty();
         let instances = claim.into_instances();
         refuse_capture_read(request.item, false)?;
@@ -309,14 +329,15 @@ pub(super) fn check<'a>(
                 root_cancelled,
                 empty,
                 certify: Certify {
-                    instances: &|| {
+                    instances: &|ctx: &EvalContext<'_>| {
                         request.item.instances_for_with_limits(
                             fsl_package::provide_package,
                             fsl_replay_base::model_check::item::ModelCheckInstanceContext {
                                 subject: &request.subject,
                                 system: &system,
                                 temporal_clock_selections: request.temporal_clock_selections,
-                                cancel,
+                                bounds: ctx.bounds(),
+                                storage: ctx.builder(),
                             },
                             SubjectKind::Ordinary,
                             &request.limits,
@@ -332,18 +353,17 @@ pub(super) fn check<'a>(
                 partial_order: request.reductions.partial_order,
                 stutter_closure,
                 limits: request.limits,
-                value_limits,
                 max_candidates,
                 #[cfg(feature = "engine-probe")]
                 probe,
                 #[cfg(not(feature = "engine-probe"))]
                 _probe: std::marker::PhantomData,
             },
-            cancel,
             accounting,
+            ctx,
         )
     })();
-    outcome.map(|outcome| super::check::ModelCheckRun {
+    settle_stop(outcome, ctx).map(|outcome| super::check::ModelCheckRun {
         outcome,
         system: Some(system),
     })
@@ -395,8 +415,42 @@ pub(super) fn check_protocol<M>(
     temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
     max_depth: Option<usize>,
     options: ProtocolLivenessOptions<'_>,
-    cancel: &Cancel,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>
+where
+    M: MemoryModel + Sync,
+    M::Component: Send + Sync,
+{
+    let outcome = decide_protocol(
+        subject,
+        system,
+        memory_bound,
+        item,
+        temporal_clock_selections,
+        max_depth,
+        options,
+        accounting,
+        ctx,
+    );
+    settle_stop(outcome, ctx)
+}
+
+/// [`check_protocol`] before a carried stop is settled as the run's stop.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "protocol liveness inputs plus the explicit clock selection table"
+)]
+fn decide_protocol<M>(
+    subject: &ProtocolSubject<'_>,
+    system: &ProtocolSystem<'_, M>,
+    memory_bound: Option<MemoryBound>,
+    item: ModelCheckItem<'_>,
+    temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
+    max_depth: Option<usize>,
+    options: ProtocolLivenessOptions<'_>,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>
 where
     M: MemoryModel + Sync,
@@ -424,11 +478,15 @@ where
             package,
             clause,
             temporal_clock_selections,
-            cancel,
+            ctx.bounds(),
+            ctx.builder(),
         ),
-        (None, Some(admitted)) => {
-            ClauseIdentity::of_admitted(&fsl_package::BarePackage::new(admitted), clause)
-        }
+        (None, Some(admitted)) => ClauseIdentity::of_admitted(
+            &fsl_package::BarePackage::new(admitted),
+            clause,
+            ctx.bounds(),
+            ctx.builder(),
+        ),
         (None, None) => return Err(fault("liveness-reads-a-package")),
     };
     let root_cancelled = match identity {
@@ -454,7 +512,7 @@ where
             .iter()
             .any(|member| member.origin() == FairnessOrigin::Memory))
     .then_some(full_fairness.as_slice());
-    let claim = claim_bindings(model, &clause.over().1)?;
+    let claim = claim_bindings(model, &clause.over().1, ctx)?;
     let empty = claim.empty();
     let bindings: Vec<Binding> = claim
         .into_instances()
@@ -485,14 +543,15 @@ where
             root_cancelled,
             empty,
             certify: Certify {
-                instances: &|| {
+                instances: &|ctx: &EvalContext<'_>| {
                     item.instances_for_with_limits(
                         fsl_package::provide_package,
                         fsl_replay_base::model_check::item::ModelCheckInstanceContext {
                             subject: &subject.model,
                             system: model,
                             temporal_clock_selections,
-                            cancel,
+                            bounds: ctx.bounds(),
+                            storage: ctx.builder(),
                         },
                         SubjectKind::Protocol,
                         &options.limits,
@@ -508,15 +567,14 @@ where
             partial_order: options.partial_order,
             stutter_closure: false,
             limits: options.limits,
-            value_limits: simulation.limits.value,
             max_candidates: simulation.limits.expansion.max_candidates,
             #[cfg(feature = "engine-probe")]
             probe: None,
             #[cfg(not(feature = "engine-probe"))]
             _probe: std::marker::PhantomData,
         },
-        cancel,
         accounting,
+        ctx,
     )
 }
 
@@ -554,8 +612,9 @@ struct Bound<'r, S: LiveSubject> {
 /// the explored products.
 struct Certify<'r> {
     /// The item's instances with the key contexts of their automaton states,
-    /// in FR-125's canonical instance order.
-    instances: &'r dyn Fn() -> Result<Vec<Instance>, ItemRefusal>,
+    /// in FR-125's canonical instance order, translated under the run's
+    /// context.
+    instances: &'r dyn Fn(&EvalContext<'_>) -> Result<Vec<Instance>, ItemRefusal>,
 }
 
 /// The bindings' run over `system`, after the settlements no exploration
@@ -567,8 +626,8 @@ fn decide_bindings<S: LiveSubject>(
     system: &S,
     bound: Bound<'_, S>,
     request: RunRequest<'_>,
-    cancel: &Cancel,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckOutcome<Tr<S>>, ModelCheckRefusal> {
     let totals = Totals::default();
     if let Some(source) = bound.root_cancelled {
@@ -578,14 +637,10 @@ fn decide_bindings<S: LiveSubject>(
             totals.stats(system),
         ));
     }
-    if cancel.poll() {
-        if let Some(source) = cancel.cause() {
-            return Ok(stopped(
-                IncompleteCause::Cancelled { source },
-                None,
-                totals.stats(system),
-            ));
-        }
+    if let Err(stop) = exec::poll(ctx) {
+        let record = exec::record(ctx, stop).map_err(stopped_refusal)?;
+        let (cause, limit) = exec::incomplete(record);
+        return Ok(stopped(cause, limit, totals.stats(system)));
     }
     if let Some(empty) = bound.empty {
         return Ok(ModelCheckOutcome::Undecided {
@@ -599,7 +654,6 @@ fn decide_bindings<S: LiveSubject>(
             stats: totals.stats(system),
         });
     }
-    let bounds = exec::bounds(request.value, cancel);
     let max_transitions = request.limits.limits.max_transitions;
     let spill = match super::graph::admit_spill(
         request.spill_memory_ceiling_bytes,
@@ -631,19 +685,26 @@ fn decide_bindings<S: LiveSubject>(
         retained: bound.retained,
         expansions: Rc::new(RefCell::new(BTreeMap::new())),
         dead_constrained: RefCell::new(StateKeySet::default()),
-        cancel,
-        route: exec::route(&bounds),
         transitions_left: Cell::new(max_transitions),
         lifted: Cell::new(0),
         dead_limited: RefCell::new(StateKeySet::default()),
         dead_message_limited: RefCell::new(StateKeySet::default()),
         certify: bound.certify,
     };
-    run.decide(totals, accounting)
+    run.decide(totals, accounting, ctx)
 }
 
+/// The heap storage a model state retains; each field value is measured
+/// under the route's bounds.
+///
+/// # Errors
+///
+/// The kernel stop of measuring a value.
 #[implements("FR-255-AC-42")]
-fn model_state_retained_bytes(state: &fsl_semantics::model::state::ModelState) -> usize {
+fn model_state_retained_bytes(
+    state: &fsl_semantics::model::state::ModelState,
+    ctx: &EvalContext<'_>,
+) -> Result<usize, Stop> {
     // A retained expansion accounts for the complete semantic state, even
     // when another expansion shares the population or object allocation.
     let mut bytes = std::mem::size_of::<fsl_semantics::model::state::ModelState>();
@@ -673,7 +734,7 @@ fn model_state_retained_bytes(state: &fsl_semantics::model::state::ModelState) -
                 bytes = bytes
                     .saturating_add(field.package.capacity())
                     .saturating_add(field.node.capacity())
-                    .saturating_add(value.retained_bytes());
+                    .saturating_add(value.checked_retained_bytes(ctx.bounds(), ctx.builder())?);
             }
         }
     }
@@ -695,7 +756,7 @@ fn model_state_retained_bytes(state: &fsl_semantics::model::state::ModelState) -
                     >()),
             );
     }
-    bytes
+    Ok(bytes)
 }
 
 /// What the liveness engine reads of a subject beside [`SubjectSystem`]: a
@@ -710,13 +771,15 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
         &self,
         state: &Self::State,
         identity: IdentityLimits,
-    ) -> Result<usize, fsl_foundation::diagnostic::EncodingRefusal>;
+        ctx: &EvalContext<'_>,
+    ) -> Result<usize, StateKeyError>;
 
     fn reconstruction(
         &self,
         state: &Self::State,
         model_key: &StateKey,
-    ) -> Result<Self::Reconstruction, filament_canonical::Error>;
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self::Reconstruction, ReconstructionError>;
 
     #[implements("FR-259-AC-7")]
     fn restore_reconstruction(
@@ -724,6 +787,7 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
         reconstruction: &Self::Reconstruction,
         _model_key: &StateKey,
         identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self::State, StateRebuildError>;
 
     /// The subject's expansion of `state`, its steps held to their
@@ -734,17 +798,8 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
         enforce: bool,
         stutter_closure: bool,
         identity: IdentityLimits,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Bounded<Tr<Self>, Self::State>, ModelKeyExpansionError>;
-
-    /// Expand a bounded batch concurrently, preserving its input order.
-    fn expand_live_batch(
-        &self,
-        states: Vec<Self::State>,
-        enforce: bool,
-        stutter_closure: bool,
-        workers: usize,
-        identity: IdentityLimits,
-    ) -> Vec<BoundedExpansion<Tr<Self>, Self::State>>;
 
     /// The heap storage an expansion would retain in the product's exact
     /// model-state cache, including provider-owned payload measurements.
@@ -754,13 +809,15 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
         &self,
         expansion: &Bounded<Tr<Self>, Self::State>,
         identity: IdentityLimits,
-    ) -> Result<usize, fsl_foundation::diagnostic::EncodingRefusal>;
+        ctx: &EvalContext<'_>,
+    ) -> Result<usize, StateKeyError>;
 
     /// How the state constraint `name` reads at `state` (FR-158).
     fn constraint_value(
         &self,
         state: &Self::State,
         name: &str,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ConstraintValue, ExpansionStop>;
 
     /// Whether the clause is translated with counted-step status: a protocol
@@ -803,19 +860,17 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
         binding: &Binding,
         limits: ExplorationLimits,
         accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Exploration<Self>, ModelCheckRefusal>;
 
     /// The second phase over a reduced graph (FR-153).
     fn reduced_second_phase(
         run: &Run<'_, Self>,
         explored: &Explored<'_, Self>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Second<Tr<Self>>, ModelCheckRefusal>;
 }
 
-type BoundedExpansion<Transition, State> =
-    Result<Bounded<Transition, State>, ModelKeyExpansionError>;
-type PrefetchedExpansions<State, Transition> =
-    RefCell<BTreeMap<RawExpansionKey, BoundedExpansion<Transition, State>>>;
 type ProductIdentity = (StateKey, PropertyKey, u64);
 type ProductKeyCache = RefCell<ByteCache<ProductIdentity, Arc<[u8]>>>;
 
@@ -829,20 +884,21 @@ fn retained<'l, S: LiveSubject>(
     ample: Option<&dyn Ample<LassoSystem<'l, S>>>,
     limits: ExplorationLimits,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Exploration<S>, ModelCheckRefusal> {
     let identity = run.request.limits.identity;
+    let cancel = ctx.bounds().cancel().clone();
+    // Each expansion evaluates under the route's context, so none is
+    // prefetched ahead of the exploration's own sequential expansion.
     let hooks = RetainHooks::<LassoSystem<'l, S>, _, _, _, _>::new(
-        |product: &LassoSystem<'l, S>, states: &[LState<S::State>], workers: usize| {
-            product.prefetch_expansions(states, workers)
-        },
-        || run.cancel.poll() && run.cancel.cause().is_some(),
+        |_: &LassoSystem<'l, S>, _: &[LState<S::State>], _: usize| {},
+        move || cancel.poll() && cancel.cause().is_some(),
         |state: &LState<S::State>| product.encoded_key(state, identity),
         |state: &LState<S::State>, key_len: usize| product.admit(run.retained, state, key_len),
     );
     retain_reduced_with_key_with_accounting(
         product,
-        group,
-        ample,
+        Reduction { group, ample },
         RetainConfig {
             limits,
             identity,
@@ -853,6 +909,7 @@ fn retained<'l, S: LiveSubject>(
         run.request.workers,
         hooks,
         accounting,
+        ctx,
     )
     .map_err(|error| error.model_refusal(identity))
 }
@@ -866,9 +923,10 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         &self,
         state: &Self::State,
         _identity: IdentityLimits,
-    ) -> Result<usize, fsl_foundation::diagnostic::EncodingRefusal> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<usize, StateKeyError> {
         Ok(std::mem::size_of::<ModelSimState>()
-            .saturating_add(model_state_retained_bytes(state.state())))
+            .saturating_add(model_state_retained_bytes(state.state(), ctx)?))
     }
 
     #[implements("FR-126-AC-32", "FR-101-AC-21")]
@@ -876,8 +934,12 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         &self,
         state: &ModelSimState,
         model_key: &StateKey,
-    ) -> Result<Self::Reconstruction, filament_canonical::Error> {
-        Ok(match self.packed_state(state) {
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self::Reconstruction, ReconstructionError> {
+        let packed = self
+            .packed_state(state, ctx)
+            .map_err(ReconstructionError::Stopped)?;
+        Ok(match packed {
             Some(payload) => ModelLiveReconstruction::Packed(payload),
             None => ModelLiveReconstruction::CanonicalKey(copy_product_key(model_key.as_bytes())?),
         })
@@ -890,16 +952,17 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         reconstruction: &Self::Reconstruction,
         _model_key: &StateKey,
         identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self::State, StateRebuildError> {
         match reconstruction {
             ModelLiveReconstruction::Packed(payload) => self
-                .restore_packed_state(payload)
+                .restore_packed_state(payload, ctx)
                 .ok_or_else(|| {
                     StateRebuildError::Restore("packed model restore is unavailable".into())
                 })?
-                .map_err(|stop| StateRebuildError::Restore(format!("{:?}", stop.cause))),
+                .map_err(StateRebuildError::Expansion),
             ModelLiveReconstruction::CanonicalKey(key) => self
-                .restore_state_key_for_reconstruction(key, identity)
+                .restore_state_key_for_reconstruction(key, identity, ctx)
                 .map_err(super::graph::model_restore_error),
         }
     }
@@ -908,8 +971,9 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         &self,
         state: &ModelSimState,
         name: &str,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ConstraintValue, ExpansionStop> {
-        ModelSystem::constraint_value(self, state, name)
+        ModelSystem::constraint_value(self, state, name, ctx)
     }
 
     fn expand_live(
@@ -918,29 +982,17 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         enforce: bool,
         _stutter_closure: bool,
         _identity: IdentityLimits,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Bounded<ModelTransition, ModelSimState>, ModelKeyExpansionError> {
         let expanded = if enforce {
-            self.successors_enforced(state)
+            self.successors_enforced(state, ctx)
         } else {
-            self.successors(state)
+            self.successors(state, ctx)
         }
         .map(|expansion| (expansion, Cut::default()));
         #[cfg(test)]
         let expanded = super::scripted::apply_for_test(state, expanded);
         expanded.map_err(Into::into)
-    }
-
-    fn expand_live_batch(
-        &self,
-        states: Vec<ModelSimState>,
-        enforce: bool,
-        stutter_closure: bool,
-        workers: usize,
-        identity: IdentityLimits,
-    ) -> Vec<Result<Bounded<ModelTransition, ModelSimState>, ModelKeyExpansionError>> {
-        parallel_map(states, workers, |state| {
-            self.expand_live(state, enforce, stutter_closure, identity)
-        })
     }
 
     #[implements("FR-255-AC-42")]
@@ -949,7 +1001,8 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         &self,
         (expansion, cut): &Bounded<ModelTransition, ModelSimState>,
         identity: IdentityLimits,
-    ) -> Result<usize, fsl_foundation::diagnostic::EncodingRefusal> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<usize, StateKeyError> {
         let mut bytes = std::mem::size_of::<Bounded<ModelTransition, ModelSimState>>()
             .saturating_add(
                 expansion
@@ -972,8 +1025,12 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         for (transition, state) in &expansion.successors {
             bytes = bytes
                 .saturating_add(transition.retained_bytes())
-                .saturating_add(self.successor_state_retained_bytes(state, identity)?)
-                .saturating_add(self.encoded_state_key(state, identity)?.as_bytes().len());
+                .saturating_add(self.successor_state_retained_bytes(state, identity, ctx)?)
+                .saturating_add(
+                    self.encoded_state_key(state, identity, ctx)?
+                        .as_bytes()
+                        .len(),
+                );
         }
         Ok(bytes)
     }
@@ -997,9 +1054,10 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         binding: &Binding,
         limits: ExplorationLimits,
         accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Exploration<Self>, ModelCheckRefusal> {
         if !run.request.partial_order {
-            return retained(run, product, &binding.group, None, limits, accounting);
+            return retained(run, product, &binding.group, None, limits, accounting, ctx);
         }
         let source_atoms: Vec<_> = product
             .atoms
@@ -1018,6 +1076,7 @@ impl<'a> LiveSubject for ModelSystem<'a> {
             std::slice::from_ref(&binding.instance),
             run.fairness,
             run.constraint,
+            ctx,
         )?;
         let ample = LassoAmple { product, por: &por };
         retained(
@@ -1027,14 +1086,16 @@ impl<'a> LiveSubject for ModelSystem<'a> {
             Some(&ample),
             limits,
             accounting,
+            ctx,
         )
     }
 
     fn reduced_second_phase(
         run: &Run<'_, Self>,
         explored: &Explored<'_, Self>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Second<ModelTransition>, ModelCheckRefusal> {
-        run.quotient_phase(explored)
+        run.quotient_phase(explored, ctx)
     }
 }
 
@@ -1064,12 +1125,20 @@ where
         &self,
         state: &Self::State,
         identity: IdentityLimits,
-    ) -> Result<usize, fsl_foundation::diagnostic::EncodingRefusal> {
-        let model_state = model_state_retained_bytes(state.model().state());
-        let protocol_key = self.encoded_state_key(state, identity)?.as_bytes().len();
+        ctx: &EvalContext<'_>,
+    ) -> Result<usize, StateKeyError> {
+        let model_state = model_state_retained_bytes(state.model().state(), ctx)?;
+        let protocol_key = self
+            .encoded_state_key(state, identity, ctx)?
+            .as_bytes()
+            .len();
         Ok(state
-            .retained_bytes(self.memory())
-            .saturating_add(state.over().retained_bytes())
+            .retained_bytes(self.memory(), ctx.bounds(), ctx.builder())?
+            .saturating_add(
+                state
+                    .over()
+                    .checked_retained_bytes(ctx.bounds(), ctx.builder())?,
+            )
             .saturating_add(model_state)
             // The canonical protocol key bounds the dynamic component,
             // instance records, and their owned nested values.
@@ -1081,7 +1150,8 @@ where
         &self,
         state: &Self::State,
         _model_key: &StateKey,
-    ) -> Result<Self::Reconstruction, filament_canonical::Error> {
+        _ctx: &EvalContext<'_>,
+    ) -> Result<Self::Reconstruction, ReconstructionError> {
         Ok(state.clone())
     }
 
@@ -1091,6 +1161,7 @@ where
         reconstruction: &Self::Reconstruction,
         _model_key: &StateKey,
         _identity: IdentityLimits,
+        _ctx: &EvalContext<'_>,
     ) -> Result<Self::State, StateRebuildError> {
         Ok(reconstruction.clone())
     }
@@ -1103,8 +1174,9 @@ where
         &self,
         state: &Self::State,
         name: &str,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ConstraintValue, ExpansionStop> {
-        self.model().constraint_value(state.model(), name)
+        self.model().constraint_value(state.model(), name, ctx)
     }
 
     fn expand_live(
@@ -1113,21 +1185,9 @@ where
         _enforce: bool,
         _stutter_closure: bool,
         identity: IdentityLimits,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Bounded<ProtocolTransition, Self::State>, ModelKeyExpansionError> {
-        self.successors_bounded_with_identity(state, identity)
-    }
-
-    fn expand_live_batch(
-        &self,
-        states: Vec<Self::State>,
-        enforce: bool,
-        stutter_closure: bool,
-        workers: usize,
-        identity: IdentityLimits,
-    ) -> Vec<Result<Bounded<ProtocolTransition, Self::State>, ModelKeyExpansionError>> {
-        parallel_map(states, workers, |state| {
-            self.expand_live(state, enforce, stutter_closure, identity)
-        })
+        self.successors_bounded_with_identity(state, identity, ctx)
     }
 
     #[implements("FR-255-AC-42")]
@@ -1136,7 +1196,8 @@ where
         &self,
         (expansion, cut): &Bounded<ProtocolTransition, Self::State>,
         identity: IdentityLimits,
-    ) -> Result<usize, fsl_foundation::diagnostic::EncodingRefusal> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<usize, StateKeyError> {
         let mut bytes = std::mem::size_of::<Bounded<ProtocolTransition, Self::State>>()
             .saturating_add(
                 expansion
@@ -1163,13 +1224,13 @@ where
                         .application()
                         .map_or(0, ModelTransition::retained_bytes),
                 )
+                .saturating_add(binder_record_bytes(transition, ctx)?)
+                .saturating_add(self.successor_state_retained_bytes(state, identity, ctx)?)
                 .saturating_add(
-                    transition
-                        .binder_record()
-                        .map_or(0, |value| value.retained_bytes()),
-                )
-                .saturating_add(self.successor_state_retained_bytes(state, identity)?)
-                .saturating_add(self.encoded_state_key(state, identity)?.as_bytes().len());
+                    self.encoded_state_key(state, identity, ctx)?
+                        .as_bytes()
+                        .len(),
+                );
         }
         for transition in &cut.steps {
             bytes = bytes
@@ -1178,11 +1239,7 @@ where
                         .application()
                         .map_or(0, ModelTransition::retained_bytes),
                 )
-                .saturating_add(
-                    transition
-                        .binder_record()
-                        .map_or(0, |value| value.retained_bytes()),
-                );
+                .saturating_add(binder_record_bytes(transition, ctx)?);
         }
         Ok(bytes)
     }
@@ -1209,16 +1266,17 @@ where
         binding: &Binding,
         limits: ExplorationLimits,
         accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Exploration<Self>, ModelCheckRefusal> {
         if !run.request.partial_order {
-            return retained(run, product, &binding.group, None, limits, accounting);
+            return retained(run, product, &binding.group, None, limits, accounting, ctx);
         }
         let mut atom_reads = BTreeSet::new();
         for atom in &product.atoms {
             atom_reads.extend(
                 product
                     .letters
-                    .reads(*atom)
+                    .reads(*atom, ctx)
                     .map_err(|refusal| ModelCheckRefusal::Footprint(refusal.into()))?,
             );
         }
@@ -1226,13 +1284,13 @@ where
             atom_reads.extend(
                 product
                     .letters
-                    .activation_reads()
+                    .activation_reads(ctx)
                     .map_err(|refusal| ModelCheckRefusal::Footprint(refusal.into()))?,
             );
         }
         let constraint_reads = product
             .constraint
-            .map(|name| product.system.model().constraint_reads(name))
+            .map(|name| product.system.model().constraint_reads(name, ctx))
             .transpose()
             .map_err(ModelCheckRefusal::Footprint)?
             .unwrap_or_default();
@@ -1250,14 +1308,33 @@ where
             Some(&ample),
             limits,
             accounting,
+            ctx,
         )
     }
 
     fn reduced_second_phase(
         run: &Run<'_, Self>,
         explored: &Explored<'_, Self>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Second<ProtocolTransition>, ModelCheckRefusal> {
-        run.protocol_quotient_phase(explored)
+        run.protocol_quotient_phase(explored, ctx)
+    }
+}
+
+/// The heap storage of a protocol step's binder record, measured under the
+/// route's bounds.
+///
+/// # Errors
+///
+/// The kernel stop of measuring the record.
+#[implements("FR-255-AC-42")]
+fn binder_record_bytes(
+    transition: &ProtocolTransition,
+    ctx: &EvalContext<'_>,
+) -> Result<usize, Stop> {
+    match transition.binder_record() {
+        Some(value) => value.checked_retained_bytes(ctx.bounds(), ctx.builder()),
+        None => Ok(0),
     }
 }
 
@@ -1297,33 +1374,6 @@ fn model_findings_retained_bytes(findings: &[ModelFinding]) -> usize {
             | ModelFinding::WeakAccessDeferred { .. }
             | ModelFinding::WeakAccessShared { .. } => 0,
         })
-    })
-}
-
-fn parallel_map<State, Output>(
-    states: Vec<State>,
-    workers: usize,
-    expand: impl Fn(&State) -> Output + Sync,
-) -> Vec<Output>
-where
-    State: Send,
-    Output: Send,
-{
-    if workers <= 1 || states.len() <= 1 {
-        return states.iter().map(expand).collect();
-    }
-    std::thread::scope(|scope| {
-        states
-            .into_iter()
-            .map(|state| {
-                let expand = &expand;
-                scope.spawn(move || expand(&state))
-            })
-            .map(|worker| match worker.join() {
-                Ok(output) => output,
-                Err(panic) => std::panic::resume_unwind(panic),
-            })
-            .collect()
     })
 }
 
@@ -1474,7 +1524,6 @@ struct RunRequest<'p> {
     /// Add an unfair self-loop at every model state (FR-380).
     stutter_closure: bool,
     limits: ModelCheckLimits,
-    value_limits: ValueLimits,
     max_candidates: u64,
     #[cfg(feature = "engine-probe")]
     probe: Option<&'p super::probe::ModelCheckProbe>,
@@ -1616,12 +1665,12 @@ enum Finding<T> {
 
 /// Why a product's exploration ended before its frontier emptied.
 enum Halt {
-    /// A model expansion stopped.
+    /// A model expansion stopped, or a kernel operation did: its stop is
+    /// carried in the expansion stop and recorded at the route when the
+    /// run settles.
     Expansion(ExpansionStop),
     /// A semantic family stopped independently of the value limits.
     FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
-    /// The automaton's construction reached a value limit.
-    ValueLimit(filament_exact::LimitKind),
     /// An atom's evaluation reached a bound, or the run was interrupted.
     Stopped(Box<StopRecord>),
     /// The caller cancelled the run.
@@ -1635,6 +1684,31 @@ enum Halt {
     RetainedBytes(u64),
     /// An identity has no canonical encoding, or an invariant broke.
     Refusal(ModelCheckRefusal),
+}
+
+impl Halt {
+    /// A kernel stop, carried unchanged until the run records it.
+    fn kernel(stop: Stop) -> Self {
+        Self::Expansion(ExpansionStop::from_stop(stop))
+    }
+
+    /// A state key failure: an encoding refusal stays one, and a kernel
+    /// stop stays a stop.
+    fn key(error: StateKeyError) -> Self {
+        match error {
+            StateKeyError::Encoding(refusal) => Self::Refusal(ModelCheckRefusal::Encoding(refusal)),
+            StateKeyError::Stopped(stop) => Self::kernel(stop),
+        }
+    }
+}
+
+/// A state key failure as the error of a product's own key: a kernel stop
+/// stays a stop.
+fn key_expansion_error(error: StateKeyError) -> ModelKeyExpansionError {
+    match error {
+        StateKeyError::Encoding(refusal) => refusal.into(),
+        StateKeyError::Stopped(stop) => stop.into(),
+    }
 }
 
 /// Where the automaton is before a position is read.
@@ -1964,8 +2038,6 @@ struct LassoSystem<'r, S: LiveSubject> {
     automaton: RefCell<PropertyAutomaton>,
     start: StateId,
     readings: RefCell<BTreeMap<(StateKey, bool, bool), Reading>>,
-    /// One worker batch of raw expansions, consumed by model-state identity.
-    prefetched: PrefetchedExpansions<S::State, Tr<S>>,
     /// Exact raw expansions by model key, shared by all bindings and monitor
     /// states, and charged to the run's one retained-byte budget.
     expansions: SharedExpansions<S>,
@@ -1979,8 +2051,6 @@ struct LassoSystem<'r, S: LiveSubject> {
     captured: CaptureSite,
     initial: Vec<LState<S::State>>,
     dead: RefCell<Vec<DeadRoot<S::State, Tr<S>>>>,
-    value_limits: ValueLimits,
-    cancel: &'r Cancel,
     max_depth: Option<usize>,
     /// Whether each expansion holds its steps to their footprints
     /// (FR-155 "Read enforcement"), as a partial-order run does.
@@ -2000,6 +2070,9 @@ type RawExpansionKey = StateKey;
 
 /// Expand missing entries from the current worker window, retaining cached
 /// entries only while their keys remain in that window.
+// An expansion evaluates under the route's context, so the product no longer
+// prefetches; only `prefetch_window_tests` still reads this.
+#[cfg(test)]
 #[implements("FR-126-AC-3")]
 fn prefetch_window<K, State, Value>(
     prefetched: &mut BTreeMap<K, Value>,
@@ -2092,7 +2165,8 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             }
             Err(BudgetStop::Limit(limit)) => Halt::RetainedBytes(limit.configured_bound()),
             Err(BudgetStop::Cancelled(source)) => Halt::Cancelled(source),
-            Err(BudgetStop::Accounting(_) | BudgetStop::NotHeld(_)) => {
+            Err(BudgetStop::Kernel(stop)) => Halt::kernel(stop),
+            Err(BudgetStop::NotHeld(_)) => {
                 Halt::Refusal(fault("a-byte-charge-is-no-kernel-charge"))
             }
         };
@@ -2104,6 +2178,9 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             ModelKeyExpansionError::Expansion(stop) => self.record(Halt::Expansion(stop)),
             ModelKeyExpansionError::Key(ModelKeyError::Encoding(error)) => {
                 self.record(Halt::Refusal(ModelCheckRefusal::Encoding(error)))
+            }
+            ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => {
+                self.record(Halt::kernel(stop))
             }
             ModelKeyExpansionError::Key(other) => {
                 self.record(Halt::Refusal(ModelCheckRefusal::KeyConstruction(other)))
@@ -2120,6 +2197,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             allocation_requested: None,
             cause: STOPPED,
             limit: None,
+            kernel: None,
         }
     }
 
@@ -2130,13 +2208,8 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         ));
     }
 
-    fn poll(&self) -> Result<(), ExpansionStop> {
-        if self.cancel.poll() {
-            if let Some(source) = self.cancel.cause() {
-                return Err(self.record(Halt::Cancelled(source)));
-            }
-        }
-        Ok(())
+    fn poll(&self, ctx: &EvalContext<'_>) -> Result<(), ExpansionStop> {
+        exec::poll(ctx).map_err(|stop| self.record(Halt::kernel(stop)))
     }
 
     /// The subject's expansion of `state`, and what the memory bound left of
@@ -2145,20 +2218,18 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
     fn expand(
         &self,
         state: &LState<S::State>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ExpansionReuse<Tr<S>, S::State>, ExpansionStop> {
-        self.poll()?;
+        self.poll(ctx)?;
         let model_key = Self::raw_expansion_key(state);
         let cached = self.expansions.borrow().get(&model_key).cloned();
         let expansion = match cached {
             Some(expansion) => expansion,
             None => {
                 let expansion = self
-                    .prefetched
-                    .borrow_mut()
-                    .remove(&model_key)
-                    .unwrap_or_else(|| self.expand_raw(&state.model))
+                    .expand_raw(&state.model, ctx)
                     .map_err(|error| self.key_expansion_stop(error))?;
-                self.retain_expansion(model_key, expansion)?
+                self.retain_expansion(model_key, expansion, ctx)?
             }
         };
         let successor_keys = self.successor_keys.borrow().get(&state.model_key).cloned();
@@ -2174,21 +2245,18 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
     fn expand_model_only(
         &self,
         state: &S::State,
-        prefetched: Option<BoundedExpansion<Tr<S>, S::State>>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Bounded<Tr<S>, S::State>, ExpansionStop> {
-        self.poll()?;
-        let model_key = self
-            .system
-            .encoded_state_key(state, self.identity)
-            .map_err(|error| self.record(Halt::Refusal(ModelCheckRefusal::Encoding(error))))?;
+        self.poll(ctx)?;
+        let model_key = self.state_key_of(state, ctx)?;
         if let Some(expansion) = self.expansions.borrow().get(&model_key).cloned() {
             return Ok(expansion.as_ref().clone());
         }
-        let expansion = prefetched
-            .unwrap_or_else(|| self.expand_raw(state))
+        let expansion = self
+            .expand_raw(state, ctx)
             .map_err(|error| self.key_expansion_stop(error))?;
         Ok(self
-            .retain_expansion(model_key, expansion)?
+            .retain_expansion(model_key, expansion, ctx)?
             .as_ref()
             .clone())
     }
@@ -2198,6 +2266,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         &self,
         key: StateKey,
         expansion: Bounded<Tr<S>, S::State>,
+        ctx: &EvalContext<'_>,
     ) -> RetainedExpansion<S> {
         if let Some(expansion) = self.expansions.borrow().get(&key).cloned() {
             return Ok(expansion);
@@ -2208,10 +2277,8 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                 .saturating_add(key.as_bytes().len())
                 .saturating_add(
                     self.system
-                        .expansion_retained_bytes(&expansion, self.identity)
-                        .map_err(|error| {
-                            self.record(Halt::Refusal(ModelCheckRefusal::Encoding(error)))
-                        })?,
+                        .expansion_retained_bytes(&expansion, self.identity, ctx)
+                        .map_err(|error| self.record(Halt::key(error)))?,
                 ),
         );
         match self.retained.charge(Setting::AnalysisRetainedBytes, bytes) {
@@ -2226,7 +2293,8 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                 Err(self.record(Halt::RetainedBytes(limit.configured_bound())))
             }
             Err(BudgetStop::Cancelled(source)) => Err(self.record(Halt::Cancelled(source))),
-            Err(BudgetStop::Accounting(_) | BudgetStop::NotHeld(_)) => {
+            Err(BudgetStop::Kernel(stop)) => Err(self.record(Halt::kernel(stop))),
+            Err(BudgetStop::NotHeld(_)) => {
                 Err(self.record(Halt::Refusal(fault("a-byte-charge-is-no-kernel-charge"))))
             }
         }
@@ -2247,42 +2315,19 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
     fn expand_raw(
         &self,
         state: &S::State,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Bounded<Tr<S>, S::State>, ModelKeyExpansionError> {
         #[cfg(feature = "engine-probe")]
         if let Some(probe) = self.probe {
             probe.raw_liveness_expansion(1);
         }
-        self.system
-            .expand_live(state, self.enforce, self.stutter_closure, self.identity)
-    }
-
-    #[implements("FR-126-AC-3")]
-    fn prefetch_expansions(&self, states: &[LState<S::State>], workers: usize) {
-        let worker_batch = workers.max(1);
-        let cached = self.expansions.borrow();
-        prefetch_window(
-            &mut self.prefetched.borrow_mut(),
-            states
-                .iter()
-                .filter(|state| matches!(&state.property, Property::After(_)))
-                .filter(|state| self.max_depth.is_none_or(|horizon| state.depth < horizon))
-                .filter(|state| !cached.contains_key(&Self::raw_expansion_key(state)))
-                .map(|state| (Self::raw_expansion_key(state), state.model.clone())),
-            worker_batch,
-            |states| {
-                #[cfg(feature = "engine-probe")]
-                if let Some(probe) = self.probe {
-                    probe.raw_liveness_expansion(states.len());
-                }
-                self.system.expand_live_batch(
-                    states,
-                    self.enforce,
-                    self.stutter_closure,
-                    worker_batch,
-                    self.identity,
-                )
-            },
-        );
+        self.system.expand_live(
+            state,
+            self.enforce,
+            self.stutter_closure,
+            self.identity,
+            ctx,
+        )
     }
 
     #[implements("FR-126-AC-3")]
@@ -2291,10 +2336,26 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
     }
 
     #[implements("FR-259-AC-7")]
-    fn state_key_of(&self, state: &S::State) -> Result<StateKey, ExpansionStop> {
+    fn state_key_of(
+        &self,
+        state: &S::State,
+        ctx: &EvalContext<'_>,
+    ) -> Result<StateKey, ExpansionStop> {
         self.system
-            .encoded_state_key(state, self.identity)
-            .map_err(|refusal| self.record(Halt::Refusal(ModelCheckRefusal::Encoding(refusal))))
+            .encoded_state_key(state, self.identity, ctx)
+            .map_err(|error| self.record(Halt::key(error)))
+    }
+
+    /// The halt of a letter's atom evaluation that gave no reading.
+    fn atom_stop(
+        &self,
+        stop: fsl_eval::model_subject::AtomStop,
+        ctx: &EvalContext<'_>,
+    ) -> ExpansionStop {
+        match atom_refusal(stop, ctx) {
+            Ok(refusal) => self.record(Halt::Refusal(refusal)),
+            Err(record) => self.record(Halt::Stopped(record)),
+        }
     }
 
     /// The letter of `state`, `initial` when it is position 0 of the trace.
@@ -2305,8 +2366,9 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         state: &S::State,
         initial: bool,
         counted: bool,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(StateKey, Reading), ExpansionStop> {
-        self.reading_at_with_key(state, initial, counted, None)
+        self.reading_at_with_key(state, initial, counted, None, ctx)
     }
 
     #[implements("FR-126-AC-35")]
@@ -2316,10 +2378,11 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         initial: bool,
         counted: bool,
         known_key: Option<&StateKey>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(StateKey, Reading), ExpansionStop> {
         let state_key = match known_key {
             Some(state_key) => state_key.clone(),
-            None => self.state_key_of(state)?,
+            None => self.state_key_of(state, ctx)?,
         };
         let key = (
             state_key,
@@ -2336,16 +2399,11 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         // UE-1: a guarded activation's condition is read before the atoms.
         let when = self.automaton.borrow().when();
         if let Some(when) = when {
-            self.poll()?;
-            let bounds = exec::bounds(self.value_limits, self.cancel);
-            let mut eval = self.letters.exec(&bounds);
-            let value = self
-                .letters
-                .activation(self.binding, state, &mut eval)
-                .map_err(|stop| match atom_refusal(stop) {
-                    Ok(refusal) => self.record(Halt::Refusal(refusal)),
-                    Err(record) => self.record(Halt::Stopped(record)),
-                })?;
+            self.poll(ctx)?;
+            let value = match self.letters.activation(self.binding, state, ctx) {
+                Ok(value) => value,
+                Err(stop) => return Err(self.atom_stop(stop, ctx)),
+            };
             match value {
                 AtomReading::True => letter = letter.with(when),
                 AtomReading::False => {}
@@ -2364,16 +2422,11 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             CaptureSite::Activations => when.is_none_or(|when| letter.holds(when)),
         };
         if capturing && reading.is_none() {
-            self.poll()?;
-            let bounds = exec::bounds(self.value_limits, self.cancel);
-            let mut eval = self.letters.exec(&bounds);
-            let value = self
-                .letters
-                .captures(self.binding, state, &mut eval)
-                .map_err(|stop| match atom_refusal(stop) {
-                    Ok(refusal) => self.record(Halt::Refusal(refusal)),
-                    Err(record) => self.record(Halt::Stopped(record)),
-                })?;
+            self.poll(ctx)?;
+            let value = match self.letters.captures(self.binding, state, ctx) {
+                Ok(value) => value,
+                Err(stop) => return Err(self.atom_stop(stop, ctx)),
+            };
             if let CaptureReading::Undefined { capture, cause } = value {
                 reading = Some(Reading::Undefined {
                     locus: UndefinedLocus::Capture(capture),
@@ -2385,20 +2438,15 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             if reading.is_some() {
                 break;
             }
-            self.poll()?;
-            let bounds = exec::bounds(self.value_limits, self.cancel);
-            let mut eval = self.letters.exec(&bounds);
+            self.poll(ctx)?;
             #[cfg(feature = "engine-probe")]
             if let Some(probe) = self.probe {
                 probe.liveness_atom();
             }
-            let value = self
-                .letters
-                .atom(*atom, self.binding, state, &mut eval)
-                .map_err(|stop| match atom_refusal(stop) {
-                    Ok(refusal) => self.record(Halt::Refusal(refusal)),
-                    Err(record) => self.record(Halt::Stopped(record)),
-                })?;
+            let value = match self.letters.atom(*atom, self.binding, state, ctx) {
+                Ok(value) => value,
+                Err(stop) => return Err(self.atom_stop(stop, ctx)),
+            };
             match value {
                 AtomReading::True => {
                     let atom = Atom::new(index)
@@ -2452,9 +2500,6 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             .map_err(|error| match error {
                 AutomatonError::StateLimit { limit } => self.record(Halt::Automaton(limit)),
                 AutomatonError::Cancelled(cause) => self.record(Halt::Cancelled(cause)),
-                AutomatonError::ValueLimit { limit_kind, .. } => {
-                    self.record(Halt::ValueLimit(limit_kind))
-                }
                 other => self.record(Halt::Refusal(LivenessRefusal::Automaton(other).into())),
             })?;
         Ok(targets.into_iter().map(Property::After).collect())
@@ -2469,9 +2514,10 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         group: &SymmetryGroup,
         max_states: usize,
         ceiling: Option<u64>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<u64, ExpansionStop> {
         let mut initial = roots::Roots::new(ceiling);
-        let limited = match self.collect_roots(group, max_states, ceiling, &mut initial) {
+        let limited = match self.collect_roots(group, max_states, ceiling, &mut initial, ctx) {
             Ok(limited) => limited,
             Err(stop) => {
                 // Keep the original storage refusal when cleanup also fails.
@@ -2505,6 +2551,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         max_states: usize,
         ceiling: Option<u64>,
         initial: &mut roots::Roots<S::State>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<bool, ExpansionStop> {
         let identity = self.identity;
         let distinct = Cell::new(0);
@@ -2517,8 +2564,8 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                 .bounded_initials(max_states, group, identity, &distinct, roots::Root::model)
         });
         while let Some(model) = match &mut bounded {
-            Some(next) => next(&initial.payloads),
-            None => memory.as_mut().and_then(Iterator::next),
+            Some(next) => next(&initial.payloads, ctx),
+            None => memory.as_mut().and_then(|stream| stream.next_with(ctx)),
         } {
             let model = match model {
                 Ok(model) => model,
@@ -2538,8 +2585,10 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                     return Err(self.record(Halt::Refusal(ModelCheckRefusal::Protocol(refusal))));
                 }
             };
-            let (model_key, reading) = self.reading_at(&model, true, true)?;
-            if ceiling.is_some() && self.new_orbit(&model, &model_key, group, &initial.payloads)? {
+            let (model_key, reading) = self.reading_at(&model, true, true, ctx)?;
+            if ceiling.is_some()
+                && self.new_orbit(&model, &model_key, group, &initial.payloads, ctx)?
+            {
                 distinct.set(distinct.get() + 1);
             }
             let properties = self.step(Before::Start, &reading)?;
@@ -2558,7 +2607,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                 let keyed = if group.is_trivial() {
                     &state
                 } else {
-                    (canonical, _) = self.canonical(&state, group).ok_or_else(|| {
+                    (canonical, _) = self.canonical(&state, group, ctx).ok_or_else(|| {
                         self.record(Halt::Refusal(fault("a-reduced-product-offers-symmetry")))
                     })??;
                     &canonical
@@ -2590,8 +2639,8 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
 
     type InitialError = std::convert::Infallible;
 
-    fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-        self.initial.iter().cloned().map(Ok)
+    fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
+        Plain(self.initial.iter().cloned().map(Ok))
     }
 
     fn key(&self, state: &Self::State) -> Self::Key {
@@ -2608,8 +2657,9 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
     fn successors(
         &self,
         state: &Self::State,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop> {
-        self.poll()?;
+        self.poll(ctx)?;
         let before = match &state.property {
             // The first phase ends at this state; nothing follows it.
             Property::Undefined { .. } => {
@@ -2621,7 +2671,7 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
             Property::After(at) => Before::At(*at),
         };
         if let Some(name) = self.constraint {
-            match self.system.constraint_value(&state.model, name) {
+            match self.system.constraint_value(&state.model, name, ctx) {
                 Ok(ConstraintValue::Holds) => {}
                 // FR-158: stored and read, never expanded, stutter-extended
                 // or a deadlock.
@@ -2645,7 +2695,7 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
                 Err(stop) => return Err(self.record(Halt::Expansion(stop))),
             }
         }
-        let reuse = self.expand(state)?;
+        let reuse = self.expand(state, ctx)?;
         let (expansion, cut) = reuse.expansion.as_ref();
         let mut findings: Vec<Self::Finding> = expansion
             .findings
@@ -2745,7 +2795,7 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
                 ProductTransition::TerminalStutter | ProductTransition::StutterClosure => true,
             };
             let (model_key, reading) =
-                self.reading_at_with_key(&model, false, counted, known_key.as_ref())?;
+                self.reading_at_with_key(&model, false, counted, known_key.as_ref(), ctx)?;
             if matches!(transition, ProductTransition::Model(_)) {
                 observed_keys.push(model_key.clone());
             }
@@ -2795,10 +2845,11 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
     fn footprint(
         &self,
         transition: &Self::TransitionId,
+        ctx: &EvalContext<'_>,
     ) -> Option<Result<Footprint, ExpansionStop>> {
         match transition {
             ProductTransition::Model(transition) => {
-                TransitionSystem::footprint(self.system, transition)
+                TransitionSystem::footprint(self.system, transition, ctx)
             }
             ProductTransition::TerminalStutter | ProductTransition::StutterClosure => {
                 Some(Ok(Footprint::default()))
@@ -2812,12 +2863,13 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
         &self,
         state: &Self::State,
         group: &SymmetryGroup,
+        ctx: &mut EvalContext<'_>,
     ) -> Option<Result<(Self::State, Permutation), ExpansionStop>> {
+        let canonical = self.system.canonical(&state.model, group, ctx)?;
         Some(
-            self.system
-                .canonical(&state.model, group)?
+            canonical
                 .and_then(|(model, permutation)| {
-                    let model_key = self.state_key_of(&model)?;
+                    let model_key = self.state_key_of(&model, ctx)?;
                     Ok((
                         LState {
                             model,
@@ -2828,8 +2880,8 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
                         permutation,
                     ))
                 })
-                .inspect_err(|&stop| {
-                    self.record(Halt::Expansion(stop));
+                .inspect_err(|stop| {
+                    self.record(Halt::Expansion(stop.clone()));
                 }),
         )
     }
@@ -2838,12 +2890,18 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
         state: &Self::State,
         group: &SymmetryGroup,
         identity: IdentityLimits,
+        ctx: &mut EvalContext<'_>,
     ) -> Option<Result<(Self::State, Permutation), ModelKeyExpansionError>> {
+        let canonical = self
+            .system
+            .canonical_with_identity(&state.model, group, identity, ctx)?;
         Some(
-            self.system
-                .canonical_with_identity(&state.model, group, identity)?
+            canonical
                 .and_then(|(model, permutation)| {
-                    let model_key = self.system.encoded_state_key(&model, identity)?;
+                    let model_key = self
+                        .system
+                        .encoded_state_key(&model, identity, ctx)
+                        .map_err(key_expansion_error)?;
                     Ok((
                         LState {
                             model,
@@ -2865,9 +2923,12 @@ impl<S: LiveSubject> RetainedTransitionSystem for LassoSystem<'_, S> {
     fn reconstruction(
         &self,
         state: &Self::State,
-    ) -> Result<Self::Reconstruction, filament_canonical::Error> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self::Reconstruction, ReconstructionError> {
         Ok(LStateReconstruction {
-            model: self.system.reconstruction(&state.model, &state.model_key)?,
+            model: self
+                .system
+                .reconstruction(&state.model, &state.model_key, ctx)?,
             model_key: state.model_key.clone(),
             property: state.property.clone(),
             depth: state.depth,
@@ -2878,12 +2939,14 @@ impl<S: LiveSubject> RetainedTransitionSystem for LassoSystem<'_, S> {
     fn restore(
         &self,
         reconstruction: &Self::Reconstruction,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self::State, StateRebuildError> {
         Ok(LState {
             model: self.system.restore_reconstruction(
                 &reconstruction.model,
                 &reconstruction.model_key,
                 self.identity,
+                ctx,
             )?,
             model_key: reconstruction.model_key.clone(),
             property: reconstruction.property.clone(),
@@ -2919,6 +2982,7 @@ impl<'r, 'a> Ample<LassoSystem<'r, ModelSystem<'a>>> for LassoAmple<'_, 'r, 'a> 
         state: &LState<ModelSimState>,
         findings: &[Finding<ModelTransition>],
         successors: &[(&PT<ModelTransition>, bool)],
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Choice<PT<ModelTransition>>, ExpansionStop> {
         let enabled: &[ModelTransition] = findings
             .iter()
@@ -2942,7 +3006,7 @@ impl<'r, 'a> Ample<LassoSystem<'r, ModelSystem<'a>>> for LassoAmple<'_, 'r, 'a> 
         };
         let chosen = self
             .por
-            .ample(&state.model, enabled, &fresh)
+            .ample(&state.model, enabled, &fresh, ctx)
             .map_err(|stop| self.product.record(Halt::Expansion(stop)))?;
         Ok(if chosen.len() == enabled.len() {
             Choice::All
@@ -2978,6 +3042,7 @@ where
         state: &LState<ProtocolState<M>>,
         findings: &[Finding<ProtocolTransition>],
         successors: &[(&PT<ProtocolTransition>, bool)],
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Choice<PT<ProtocolTransition>>, ExpansionStop> {
         let enabled: &[ProtocolTransition] = findings
             .iter()
@@ -2989,15 +3054,19 @@ where
         if enabled.len() <= 1 || successors.is_empty() || self.has_fairness {
             return Ok(Choice::All);
         }
-        let all = self.product.system.transition_identities(&state.model)?;
+        let all = self.product.system.transition_identities(&state.model, ctx)?;
+        let shared: &EvalContext<'_> = ctx;
         let footprints = all
             .iter()
             .map(|transition| {
                 self.product
                     .system
-                    .por_footprint(transition)
+                    .por_footprint(transition, shared)
                     .map_err(|original| match original {
                         ProtocolFootprintError::Expansion(stop) => stop,
+                        ProtocolFootprintError::Model(
+                            fsl_eval::simulation::model::FootprintError::Stopped(stop),
+                        ) => ExpansionStop::from_stop(stop),
                         ProtocolFootprintError::Model(_)
                         | ProtocolFootprintError::PackageExpression(_)
                         | ProtocolFootprintError::Refused(_)
@@ -3008,16 +3077,24 @@ where
                                 "established-invariant-broken",
                             ),
                             limit: None,
+                            kernel: None,
                         },
                     })
             })
             .collect::<Result<Vec<_>, _>>()?;
         let mut read = self.constraint_reads.clone();
-        read.extend(self.product.system.model().atom_locations(
-            &self.atom_reads,
-            self.product.binding,
-            state.model.model(),
-        ));
+        read.extend(
+            self.product
+                .system
+                .model()
+                .atom_locations(
+                    &self.atom_reads,
+                    self.product.binding,
+                    state.model.model(),
+                    shared,
+                )
+                .map_err(ExpansionStop::from_stop)?,
+        );
         let visible: Vec<bool> = match self.anchor_reads.as_ref() {
             Some(anchors) => {
                 let claim = ClaimReads {
@@ -3124,9 +3201,13 @@ struct Explored<'r, S: LiveSubject> {
 impl<S: LiveSubject> Explored<'_, S> {
     #[implements("FR-126-AC-32")]
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
-    fn state_at(&self, id: ProductStateId) -> Result<LState<S::State>, ModelCheckRefusal> {
+    fn state_at(
+        &self,
+        id: ProductStateId,
+        ctx: &EvalContext<'_>,
+    ) -> Result<LState<S::State>, ModelCheckRefusal> {
         self.graph
-            .state_at(&self.product, id)
+            .state_at(&self.product, id, ctx)
             .map_err(|error| error.model_refusal(self.product.identity))
     }
 }
@@ -3353,10 +3434,6 @@ struct Run<'r, S: LiveSubject> {
     dead_constrained: RefCell<StateKeySet>,
     instance_bound: Option<InstanceBound>,
     request: RunRequest<'r>,
-    cancel: &'r Cancel,
-    /// The run's route context, whose visit count the annotated quotient's
-    /// steps of every product draw on (FR-153 "Limits").
-    route: Exec<'r>,
     /// What was left of the run's `max_transitions` when the products'
     /// exploration and the lifted steps were last charged to the totals.
     /// Every binding's concretisation draws on this one budget (FR-161
@@ -3387,33 +3464,38 @@ impl<'r, S: LiveSubject> Run<'r, S> {
     fn protocol_quotient_phase(
         &self,
         run: &Explored<'_, S>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Second<Tr<S>>, ModelCheckRefusal> {
         let (quotient, constraints) = match self.protocol_quotient(run)? {
             Ok(built) => built,
-            Err(stop) => return self.quotient_stop(stop),
+            Err(stop) => return self.quotient_stop(stop, ctx),
         };
         let permuter = self.system.permuter();
-        let rename = |transition: &Tr<S>, permutation: &Permutation| match permuter {
-            Some(permuter) => {
-                permuter.permute_transition(transition, permutation, run.product.identity)
-            }
-            None => Ok(transition.clone()),
-        };
-        let mut analyzer = match Analyzer::new(
-            &quotient,
-            &constraints,
-            &rename,
-            &self.route,
-            self.visit_bound(),
-        ) {
-            Ok(analyzer) => analyzer,
-            Err(stop) => return self.quotient_stop(stop),
-        };
+        let identity = run.product.identity;
         let all: BTreeSet<ProductStateId> =
             (0..quotient.enabled.len()).map(ProductStateId).collect();
-        let analyses = match analyzer.analyze(&all) {
-            Ok(analyses) => analyses,
-            Err(stop) => return self.quotient_stop(stop),
+        // The filter reads the route's context while it lives, so the loop's
+        // pass builds it again once the stem's lift has used the context.
+        let analyses = {
+            let shared: &EvalContext<'_> = ctx;
+            let renamed = |transition: &Tr<S>, permutation: &Permutation| match permuter {
+                Some(permuter) => {
+                    permuter.permute_transition(transition, permutation, identity, shared)
+                }
+                None => Ok(transition.clone()),
+            };
+            let analyzed = Analyzer::new(
+                &quotient,
+                &constraints,
+                &renamed,
+                shared.route(),
+                self.visit_bound(),
+            )
+            .and_then(|mut analyzer| analyzer.analyze(&all));
+            match analyzed {
+                Ok(analyses) => analyses,
+                Err(stop) => return self.quotient_stop(stop, shared),
+            }
         };
         let Some(fair) = QuotientAnalysis::first_fair_in(&analyses) else {
             return Ok(Second::NoneFair);
@@ -3426,26 +3508,47 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             constraint.strength == Strength::Weak
                 && constraint.granularity == FairnessGranularity::Whole
         });
-        self.lasso(run, entry, |sigma| {
-            if greedy {
-                let fair_model = build_fair_model(self.system, self.fairness, run)?;
-                let vertices: Vec<Vertex> = fair_model.vertices().collect();
-                let vertex = |id: &ProductStateId| {
-                    vertices
-                        .get(id.index())
-                        .copied()
-                        .ok_or_else(|| fault("a-state-is-a-vertex"))
+        self.lasso(
+            run,
+            entry,
+            |sigma, ctx| {
+                if greedy {
+                    let fair_model = build_fair_model(self.system, self.fairness, run)?;
+                    let vertices: Vec<Vertex> = fair_model.vertices().collect();
+                    let vertex = |id: &ProductStateId| {
+                        vertices
+                            .get(id.index())
+                            .copied()
+                            .ok_or_else(|| fault("a-state-is-a-vertex"))
+                    };
+                    let component = fair
+                        .states
+                        .iter()
+                        .map(vertex)
+                        .collect::<Result<BTreeSet<Vertex>, _>>()?;
+                    let walk =
+                        fair_model.greedy_loop(&component, &BTreeSet::new(), vertex(&entry)?)?;
+                    return Ok(fair_model.loop_edges(&walk)?);
+                }
+                let shared: &EvalContext<'_> = ctx;
+                let renamed = |transition: &Tr<S>, permutation: &Permutation| match permuter {
+                    Some(permuter) => {
+                        permuter.permute_transition(transition, permutation, identity, shared)
+                    }
+                    None => Ok(transition.clone()),
                 };
-                let component = fair
-                    .states
-                    .iter()
-                    .map(vertex)
-                    .collect::<Result<BTreeSet<Vertex>, _>>()?;
-                let walk = fair_model.greedy_loop(&component, &BTreeSet::new(), vertex(&entry)?)?;
-                return Ok(fair_model.loop_edges(&walk)?);
-            }
-            analyzer.fair_loop(fair, sigma).map_err(LoopStop::Quotient)
-        })
+                Analyzer::new(
+                    &quotient,
+                    &constraints,
+                    &renamed,
+                    shared.route(),
+                    self.visit_bound(),
+                )
+                .and_then(|mut analyzer| analyzer.fair_loop(fair, sigma))
+                .map_err(LoopStop::Quotient)
+            },
+            ctx,
+        )
     }
 
     fn protocol_quotient(
@@ -3537,6 +3640,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         &self,
         mut totals: Totals,
         mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ModelCheckOutcome<Tr<S>>, ModelCheckRefusal> {
         if let Some(accounting) = accounting.as_deref_mut() {
             fsl_engine_kernel::analyze::accounting::update(accounting, |record| {
@@ -3556,6 +3660,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 &mut explored,
                 &mut concretisation_stopped,
                 accounting.as_deref_mut(),
+                ctx,
             )?;
             let verdict = match verdict {
                 InstanceVerdict::Refuted(Some(ModelCheckOutcome::Violated {
@@ -3607,7 +3712,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         let combined = fold
             .finish()
             .map_err(|_| fault("every-binding-was-decided"))?;
-        self.settle(combined, &explored, totals)
+        self.settle(combined, &explored, totals, ctx)
     }
 
     /// One binding's verdict (FR-126 "TP-4 items"): a refutation, a proof, a
@@ -3621,19 +3726,20 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         explored: &mut Vec<Explored<'r, S>>,
         concretisation_stopped: &mut bool,
         accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Verdict<Tr<S>>, ModelCheckRefusal> {
         // The model-only passes' sets are this binding's own.
         self.dead_limited.take();
         self.dead_message_limited.take();
         self.dead_constrained.take();
-        let mut run = match self.explore(binding, totals, accounting)? {
+        let mut run = match self.explore(binding, totals, accounting, ctx)? {
             Ok(run) => run,
             Err(ModelCheckOutcome::Stopped { cause, limit, .. }) => {
                 return Ok(stop_verdict(cause, limit));
             }
             Err(_) => return Err(fault("an-unexplored-binding-ends-stopped")),
         };
-        let live = self.first_phase(&run)?;
+        let live = self.first_phase(&run, ctx)?;
         if live
             .as_ref()
             .is_some_and(|(_, hit)| matches!(hit, FirstHit::ConcretisationStopped(..)))
@@ -3665,7 +3771,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 Some((depth, hit)) if canonical => {
                     // The binding's model-only pass has not run: a dead
                     // root below the finding may hold a shallower one.
-                    let dead = self.dead_phase(&run, Some(depth), totals)?;
+                    let dead = self.dead_phase(&run, Some(depth), totals, ctx)?;
                     if dead
                         .hit
                         .as_ref()
@@ -3690,7 +3796,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 }
             };
         }
-        let dead = self.dead_phase(&run, live.as_ref().map(|(depth, _)| *depth), totals)?;
+        let dead = self.dead_phase(&run, live.as_ref().map(|(depth, _)| *depth), totals, ctx)?;
         if dead
             .hit
             .as_ref()
@@ -3721,7 +3827,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             });
         let mut reduced_refutation = None;
         let mut ignored_fairness_lasso = false;
-        match self.second_phase(&run)? {
+        match self.second_phase(&run, ctx)? {
             Second::Lasso(counterexample) => {
                 if run.binding.applied.is_none() {
                     return Ok(InstanceVerdict::Refuted(Some(
@@ -3879,13 +3985,14 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         combined: Combined<Option<ModelCheckOutcome<Tr<S>>>>,
         explored: &[Explored<'r, S>],
         totals: Totals,
+        ctx: &EvalContext<'_>,
     ) -> Result<ModelCheckOutcome<Tr<S>>, ModelCheckRefusal> {
         let stats = totals.stats(self.system);
         let (Combined::Refuted { outcome, .. }
         | Combined::Stopped { outcome, .. }
         | Combined::NotProved { outcome, .. }) = combined
         else {
-            return self.proof(explored, stats);
+            return self.proof(explored, stats, ctx);
         };
         outcome
             .map(|outcome| outcome.with_stats(stats))
@@ -3899,6 +4006,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         &self,
         explored: &[Explored<'r, S>],
         stats: RunStats,
+        ctx: &EvalContext<'_>,
     ) -> Result<ModelCheckOutcome<Tr<S>>, ModelCheckRefusal> {
         if let Some(options) = self.request.fingerprint {
             let fingerprint_key_inputs = explored.iter().fold(0_u64, |total, run| {
@@ -3927,7 +4035,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         if !reductions.is_empty() {
             return Ok(ModelCheckOutcome::HoldsReduced { reductions, stats });
         }
-        Ok(match self.component_certificate(explored)? {
+        Ok(match self.component_certificate(explored, ctx)? {
             Ok(certificate) => ModelCheckOutcome::Holds {
                 certificate: ProofCertificate::Component(certificate),
                 stats,
@@ -3951,13 +4059,6 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 limit,
                 stats,
             ))),
-            AutomatonError::ValueLimit { limit_kind, limit } => Ok(Err(exhausted(
-                ModelCheckLimit::ValueLimit {
-                    counter: limit_kind,
-                },
-                limit,
-                stats,
-            ))),
             AutomatonError::Cancelled(source) => Ok(Err(stopped(
                 IncompleteCause::Cancelled { source },
                 None,
@@ -3977,14 +4078,15 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         binding: &'r Binding,
         totals: &mut Totals,
         mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Explored<'r, S>, ModelCheckOutcome<Tr<S>>>, ModelCheckRefusal> {
         let evaluator_clause = self.clause;
         let max_automaton_states = self.request.limits.max_automaton_states;
-        let bounds = exec::bounds(self.request.value, self.cancel);
+        let cancel = ctx.bounds().cancel().clone();
         let translated = if S::COUNTED_STEPS {
-            translate_counted(evaluator_clause, max_automaton_states, &bounds)
+            translate_counted(evaluator_clause, max_automaton_states, cancel)
         } else {
-            translate(evaluator_clause, max_automaton_states, &bounds)
+            translate(evaluator_clause, max_automaton_states, cancel)
         };
         let mut automaton = match translated {
             Ok(automaton) => automaton,
@@ -4021,7 +4123,6 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             automaton: RefCell::new(automaton),
             start,
             readings: RefCell::new(BTreeMap::new()),
-            prefetched: RefCell::new(BTreeMap::new()),
             expansions: Rc::clone(&self.expansions),
             retained: self.retained,
             product_keys: RefCell::new(ByteCache::new(LASSO_CACHE_BYTES_PER_MAP)),
@@ -4029,8 +4130,6 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             captured: self.clause.capture_site(),
             initial: Vec::new(),
             dead: RefCell::new(Vec::new()),
-            value_limits: self.request.value,
-            cancel: self.cancel,
             max_depth: self.request.max_depth,
             constraint: self.constraint,
             enforce: self.request.partial_order,
@@ -4045,8 +4144,9 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             &binding.group,
             max_states,
             self.request.spill_memory_ceiling_bytes,
+            ctx,
         ) else {
-            return self.halted(&product, totals).map(Err);
+            return self.halted(&product, totals, ctx).map(Err);
         };
         // The retained graph sees each distinct product once. Include only
         // the repeated inputs coalesced before crossing that boundary here.
@@ -4064,7 +4164,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             max_states,
             max_transitions,
         };
-        let exploration = S::retain(self, &product, binding, remaining, accounting)?;
+        let exploration = S::retain(self, &product, binding, remaining, accounting, ctx)?;
         let transitions = match &exploration.outcome {
             Outcome::Exhaustive(stats) => stats.transitions,
             Outcome::BoundReached { stats, .. }
@@ -4088,7 +4188,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         self.charge_lifted(totals);
         let initial_limit = matches!(product.halt.borrow().as_ref(), Some(Halt::InitialStates));
         let ending = if initial_limit {
-            self.ending(Halt::InitialStates)?
+            self.ending(Halt::InitialStates, ctx)?
         } else {
             match &exploration.outcome {
                 Outcome::Exhaustive(_) => Ending::Complete,
@@ -4105,11 +4205,11 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                         Some(ReachedLimit { limit, value }),
                     )
                 }
-                Outcome::Cancelled { .. } => match self.cancel.cause() {
+                Outcome::Cancelled { .. } => match ctx.bounds().cancel().cause() {
                     Some(source) => Ending::Stopped(IncompleteCause::Cancelled { source }, None),
                     None => return Err(fault("a-cancelled-run-has-a-cause")),
                 },
-                Outcome::Stopped { .. } => match self.halt_ending(&product)? {
+                Outcome::Stopped { .. } => match self.halt_ending(&product, ctx)? {
                     Some(ending) => ending,
                     None => return Err(fault("a-stopped-expansion-recorded-its-halt")),
                 },
@@ -4134,8 +4234,9 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         &self,
         product: &LassoSystem<'_, S>,
         totals: &Totals,
+        ctx: &EvalContext<'_>,
     ) -> Result<ModelCheckOutcome<Tr<S>>, ModelCheckRefusal> {
-        match self.halt_ending(product)? {
+        match self.halt_ending(product, ctx)? {
             Some(Ending::Stopped(cause, limit)) => {
                 Ok(stopped(cause, limit, totals.stats(self.system)))
             }
@@ -4147,15 +4248,17 @@ impl<'r, S: LiveSubject> Run<'r, S> {
     fn halt_ending(
         &self,
         product: &LassoSystem<'_, S>,
+        ctx: &EvalContext<'_>,
     ) -> Result<Option<Ending>, ModelCheckRefusal> {
         let Some(halt) = product.halt.borrow_mut().take() else {
             return Ok(None);
         };
-        self.ending(halt).map(Some)
+        self.ending(halt, ctx).map(Some)
     }
 
-    /// The ending `halt` settles.
-    fn ending(&self, halt: Halt) -> Result<Ending, ModelCheckRefusal> {
+    /// The ending `halt` settles; a carried kernel stop is recorded at the
+    /// route.
+    fn ending(&self, halt: Halt, ctx: &EvalContext<'_>) -> Result<Ending, ModelCheckRefusal> {
         let reached = |limit, value| {
             Ending::Stopped(
                 IncompleteCause::ResourceExhausted,
@@ -4163,17 +4266,10 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             )
         };
         Ok(match halt {
-            Halt::ValueLimit(counter) => reached(
-                ModelCheckLimit::ValueLimit { counter },
-                value_bound(&self.request.value, counter),
-            ),
-            Halt::Stopped(record) => match exec::reached(&record) {
-                exec::Reached::Interrupted(source) => {
-                    Ending::Stopped(IncompleteCause::Cancelled { source }, None)
-                }
-                exec::Reached::Limit(limit, value) => reached(limit, value),
-                exec::Reached::Unnamed => Ending::Stopped(IncompleteCause::ResourceExhausted, None),
-            },
+            Halt::Stopped(record) => {
+                let (cause, limit) = exec::incomplete(record);
+                Ending::Stopped(cause, limit)
+            }
             Halt::Cancelled(source) => Ending::Stopped(IncompleteCause::Cancelled { source }, None),
             Halt::FamilyIncomplete(cause) => Ending::Stopped(
                 IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
@@ -4186,27 +4282,18 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 widen(self.request.limits.limits.max_states),
             ),
             Halt::Refusal(refusal) => return Err(refusal),
-            Halt::Expansion(ExpansionStop {
-                allocation_requested: Some(requested),
-                ..
-            }) => {
-                return Err(
-                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested }.into(),
-                );
+            Halt::Expansion(stop) => {
+                let carried = stop.kernel_stop().cloned();
+                match expansion_stopped(stop, ctx, self.request.max_candidates)? {
+                    Some((cause, limit)) => Ending::Stopped(cause, limit),
+                    // A semantic kernel refusal is no bound: it stays the
+                    // stop it is, settled at the entry.
+                    None => match carried {
+                        Some(kernel) => return Err(stopped_refusal(kernel)),
+                        None => return Err(fault("model-expansion-invariant")),
+                    },
+                }
             }
-            Halt::Expansion(stop) => match stop.limit {
-                Some(ExpansionLimit::ValueLimit(counter)) => reached(
-                    ModelCheckLimit::ValueLimit { counter },
-                    value_bound(&self.request.value, counter),
-                ),
-                Some(ExpansionLimit::MaxCandidates) => {
-                    reached(ModelCheckLimit::MaxCandidates, self.request.max_candidates)
-                }
-                None if stop.is_internal_failure() => {
-                    return Err(fault("model-expansion-invariant"));
-                }
-                None => Ending::Stopped(IncompleteCause::ResourceExhausted, None),
-            },
         })
     }
 
@@ -4218,62 +4305,79 @@ impl<'r, S: LiveSubject> Run<'r, S> {
     fn first_phase(
         &self,
         run: &Explored<'_, S>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<Ranked<Tr<S>>>, ModelCheckRefusal> {
         let mut refused = false;
         for (index, state) in run.graph.states().iter().enumerate() {
             let id = ProductStateId(index);
-            let violated = |kind| -> Result<Option<Ranked<Tr<S>>>, ModelCheckRefusal> {
-                let built = self.prefix_counterexample(run, id, kind)?;
-                Ok(Some((state.reconstruction.depth, FirstHit::from(built))))
+            let violated = |kind, ctx: &mut EvalContext<'_>| {
+                let built = self.prefix_counterexample(run, id, kind, ctx)?;
+                Ok::<_, ModelCheckRefusal>(Some((
+                    state.reconstruction.depth,
+                    FirstHit::from(built),
+                )))
             };
             if let Property::Undefined { locus, cause } = &state.reconstruction.property {
-                let rebuilt = run.state_at(id)?;
-                let site = self.site(&rebuilt, locus.clone(), None)?;
-                return violated(CounterexampleKind::UndefinedEvaluation(
-                    UndefinedEvaluation {
+                let rebuilt = run.state_at(id, ctx)?;
+                let site = self.site(&rebuilt, locus.clone(), None, ctx)?;
+                return violated(
+                    CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
                         site,
                         cause: cause.clone(),
-                    },
-                ));
+                    }),
+                    ctx,
+                );
             }
             for finding in &state.findings {
                 if let (Finding::ConstraintUndefined(cause), Some(name)) =
                     (finding, self.constraint)
                 {
-                    let rebuilt = run.state_at(id)?;
-                    let site =
-                        self.site(&rebuilt, UndefinedLocus::Constraint(name.to_owned()), None)?;
-                    return violated(CounterexampleKind::UndefinedEvaluation(
-                        UndefinedEvaluation {
+                    let rebuilt = run.state_at(id, ctx)?;
+                    let site = self.site(
+                        &rebuilt,
+                        UndefinedLocus::Constraint(name.to_owned()),
+                        None,
+                        ctx,
+                    )?;
+                    return violated(
+                        CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
                             site,
                             cause: cause.clone(),
-                        },
-                    ));
+                        }),
+                        ctx,
+                    );
                 }
                 let Finding::Contract(contract) = finding else {
                     continue;
                 };
                 match guard_stop(std::slice::from_ref(contract)) {
                     Some(GuardStop::Undefined(GuardSite::Contract(contract))) => {
-                        let rebuilt = run.state_at(id)?;
+                        let rebuilt = run.state_at(id, ctx)?;
                         let site = self.site(
                             &rebuilt,
                             UndefinedLocus::Contract(contract.clause),
                             contract.guard_of,
+                            ctx,
                         )?;
-                        return violated(CounterexampleKind::UndefinedEvaluation(
-                            UndefinedEvaluation {
+                        return violated(
+                            CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
                                 site,
                                 cause: contract.cause,
-                            },
-                        ));
+                            }),
+                            ctx,
+                        );
                     }
                     Some(GuardStop::Undefined(GuardSite::Protocol { node, cause })) => {
-                        let rebuilt = run.state_at(id)?;
-                        let site = self.site(&rebuilt, UndefinedLocus::Protocol(node), None)?;
-                        return violated(CounterexampleKind::UndefinedEvaluation(
-                            UndefinedEvaluation { site, cause },
-                        ));
+                        let rebuilt = run.state_at(id, ctx)?;
+                        let site =
+                            self.site(&rebuilt, UndefinedLocus::Protocol(node), None, ctx)?;
+                        return violated(
+                            CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
+                                site,
+                                cause,
+                            }),
+                            ctx,
+                        );
                     }
                     Some(GuardStop::Refused) => refused = true,
                     None => {}
@@ -4301,11 +4405,12 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         run: &Explored<'_, S>,
         bound: Option<usize>,
         spent: &mut Totals,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<DeadPhase<Tr<S>>, ModelCheckRefusal> {
         self.charge_lifted(spent);
         let (mut states_left, mut edges_left) = spent.remaining(self.request.limits.limits);
         let (states_before, edges_before) = (states_left, edges_left);
-        let phase = self.dead_walk(run, bound, &mut states_left, &mut edges_left);
+        let phase = self.dead_walk(run, bound, &mut states_left, &mut edges_left, ctx);
         spent.charged_states = spent
             .charged_states
             .saturating_add(widen(states_before - states_left));
@@ -4351,6 +4456,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         bound: Option<usize>,
         states_left: &mut usize,
         edges_left: &mut usize,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<DeadPhase<Tr<S>>, ModelCheckRefusal> {
         let roots = std::mem::take(&mut *run.product.dead.borrow_mut());
         let mut phase = DeadPhase::default();
@@ -4383,7 +4489,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             if bound.is_some_and(|bound| entry.depth >= bound) {
                 continue;
             }
-            if examined.reach(self.state_key(&entry.model)?, entry.depth) {
+            if examined.reach(self.state_key(&entry.model, ctx)?, entry.depth) {
                 if *states_left == 0 {
                     phase.stopped = out_of(ModelCheckLimit::MaxStates, limits.max_states);
                     return Ok(phase);
@@ -4398,9 +4504,10 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             }
         }
         let mut found: Option<usize> = None;
-        let mut prefetched = BTreeMap::new();
-        let stop = |phase: &mut DeadPhase<Tr<S>>| -> Result<(), ModelCheckRefusal> {
-            phase.stopped = self.halt_ending(&run.product)?;
+        let stop = |phase: &mut DeadPhase<Tr<S>>,
+                    ctx: &EvalContext<'_>|
+         -> Result<(), ModelCheckRefusal> {
+            phase.stopped = self.halt_ending(&run.product, ctx)?;
             Ok(())
         };
         while let Some((depth, index)) = frontier.pop_first() {
@@ -4410,50 +4517,26 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             let Some(model) = nodes.get(index).map(|node| node.model.clone()) else {
                 return Err(fault("a-frontier-index-names-a-node"));
             };
-            if self.request.workers > 1 && !prefetched.contains_key(&index) {
-                let mut jobs = vec![(index, model.clone())];
-                jobs.extend(
-                    frontier
-                        .iter()
-                        .filter(|(next_depth, next)| {
-                            !bound.is_some_and(|bound| *next_depth >= bound)
-                                && !prefetched.contains_key(next)
-                        })
-                        .take(self.request.workers.saturating_sub(1))
-                        .filter_map(|(_, next)| {
-                            nodes.get(*next).map(|node| (*next, node.model.clone()))
-                        }),
-                );
-                let (indices, states): (Vec<_>, Vec<_>) = jobs.into_iter().unzip();
-                let expansions = run.product.system.expand_live_batch(
-                    states,
-                    run.product.enforce,
-                    run.product.stutter_closure,
-                    self.request.workers,
-                    self.request.limits.identity,
-                );
-                prefetched.extend(indices.into_iter().zip(expansions));
-            }
-            if run.product.poll().is_err() {
-                stop(&mut phase)?;
+            if run.product.poll(ctx).is_err() {
+                stop(&mut phase, ctx)?;
                 return Ok(phase);
             }
-            let (_, reading) = match run.product.reading_at(&model, false, true) {
+            let (_, reading) = match run.product.reading_at(&model, false, true, ctx) {
                 Ok(reading) => reading,
                 Err(_) => {
-                    stop(&mut phase)?;
+                    stop(&mut phase, ctx)?;
                     return Ok(phase);
                 }
             };
             let mut constraint_undefined = None;
             let mut boundary_unexpanded = false;
             if let Some(name) = self.constraint {
-                match self.system.constraint_value(&model, name) {
+                match self.system.constraint_value(&model, name, ctx) {
                     Ok(ConstraintValue::Holds) => {}
                     Ok(ConstraintValue::Boundary) => {
                         self.dead_constrained
                             .borrow_mut()
-                            .insert(self.state_key(&model)?);
+                            .insert(self.state_key(&model, ctx)?);
                         // FR-158: a boundary state is read, so an undefined
                         // letter still refutes (FR-126 model-only pass).
                         if !matches!(reading, Reading::Undefined { .. }) {
@@ -4466,12 +4549,12 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                     }
                     Ok(ConstraintValue::FamilyIncomplete(cause)) => {
                         run.product.record(Halt::FamilyIncomplete(*cause));
-                        stop(&mut phase)?;
+                        stop(&mut phase, ctx)?;
                         return Ok(phase);
                     }
                     Err(halt) => {
                         run.product.record(Halt::Expansion(halt));
-                        stop(&mut phase)?;
+                        stop(&mut phase, ctx)?;
                         return Ok(phase);
                     }
                 }
@@ -4485,13 +4568,10 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                     Cut::default(),
                 )
             } else {
-                match run
-                    .product
-                    .expand_model_only(&model, prefetched.remove(&index))
-                {
+                match run.product.expand_model_only(&model, ctx) {
                     Ok((expanded, cut)) => (expanded, cut),
                     Err(_) => {
-                        stop(&mut phase)?;
+                        stop(&mut phase, ctx)?;
                         return Ok(phase);
                     }
                 }
@@ -4499,12 +4579,12 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             if cut.memory {
                 self.dead_limited
                     .borrow_mut()
-                    .insert(self.state_key(&model)?);
+                    .insert(self.state_key(&model, ctx)?);
             }
             if cut.messages {
                 self.dead_message_limited
                     .borrow_mut()
-                    .insert(self.state_key(&model)?);
+                    .insert(self.state_key(&model, ctx)?);
             }
             let finding_stop = guard_stop(&expansion.findings);
             let kind = if let Reading::Undefined { locus, cause } = reading {
@@ -4528,7 +4608,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 let (locus, transition, cause) = found;
                 let site = UndefinedSite {
                     position: widen(depth),
-                    state_key: self.state_key(&model)?,
+                    state_key: self.state_key(&model, ctx)?,
                     locus,
                     transition,
                     time: None,
@@ -4546,6 +4626,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                     &live,
                     index,
                     CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation { site, cause }),
+                    ctx,
                 )?;
                 phase.hit = Some((depth, FirstHit::from(counterexample)));
                 return Ok(phase);
@@ -4581,24 +4662,26 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                     return Ok(phase);
                 }
                 *edges_left -= 1;
-                let next_key = self.state_key(&next)?;
+                let next_key = self.state_key(&next, ctx)?;
                 if examined.reach(next_key.clone(), depth.saturating_add(1)) {
                     if *states_left == 0 {
                         phase.stopped = out_of(ModelCheckLimit::MaxStates, limits.max_states);
                         return Ok(phase);
                     }
                     *states_left -= 1;
-                    let undefined =
-                        match run
-                            .product
-                            .reading_at_with_key(&next, false, true, Some(&next_key))
-                        {
-                            Ok((_, reading)) => matches!(reading, Reading::Undefined { .. }),
-                            Err(_) => {
-                                stop(&mut phase)?;
-                                return Ok(phase);
-                            }
-                        };
+                    let undefined = match run.product.reading_at_with_key(
+                        &next,
+                        false,
+                        true,
+                        Some(&next_key),
+                        ctx,
+                    ) {
+                        Ok((_, reading)) => matches!(reading, Reading::Undefined { .. }),
+                        Err(_) => {
+                            stop(&mut phase, ctx)?;
+                            return Ok(phase);
+                        }
+                    };
                     frontier.insert((depth.saturating_add(1), nodes.len()));
                     nodes.push(DeadNode {
                         model: next,
@@ -4626,6 +4709,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         live: &LiveProductIndex,
         at: usize,
         mut kind: CounterexampleKind,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Built<Tr<S>>, ModelCheckRefusal> {
         let mut chain = Vec::new();
         let mut cursor = at;
@@ -4654,10 +4738,10 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                         return Err(fault("a-dead-root-was-reached-from-a-product-state").into());
                     };
                     let (start, path) = tree_path(&run.graph, parent);
-                    let (initial, mut lift) = self.lift_start(run, start)?;
-                    self.lift_edges(run, &mut lift, &path)?;
+                    let (initial, mut lift) = self.lift_start(run, start, ctx)?;
+                    self.lift_edges(run, &mut lift, &path, ctx)?;
                     if let ProductTransition::Model(transition) = transition {
-                        lift.edge(transition, &root.model, &identity)?;
+                        lift.edge(transition, &root.model, &identity, ctx)?;
                     }
                     (initial, lift)
                 }
@@ -4669,6 +4753,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                     &root.model,
                     self.concrete_budget(),
                     self.request.limits.identity,
+                    ctx,
                 )?,
             };
             for index in chain.iter().skip(1) {
@@ -4676,13 +4761,13 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                     return Err(fault("a-chain-index-names-a-node").into());
                 };
                 if let Some((_, transition)) = &node.parent {
-                    lift.edge(transition, &node.model, &identity)?;
+                    lift.edge(transition, &node.model, &identity, ctx)?;
                 }
             }
-            lift.site(&mut kind)?;
+            lift.site(&mut kind, ctx)?;
             Ok((initial, lift))
         })();
-        self.built(lifted.map(|(initial_state, lift)| TemporalCounterexample {
+        let lifted = lifted.map(|(initial_state, lift)| TemporalCounterexample {
             initial_state,
             prefix: self.steps_of(lift),
             over_binding: Some(run.binding.instance.clone()),
@@ -4693,7 +4778,8 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             refinement: None,
             final_delay: None,
             closure_stutters: Vec::new(),
-        }))
+        });
+        self.built(lifted, ctx)
     }
 
     fn site(
@@ -4701,10 +4787,11 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         state: &LState<S::State>,
         locus: UndefinedLocus,
         transition: Option<ModelTransition>,
+        ctx: &EvalContext<'_>,
     ) -> Result<UndefinedSite, ModelCheckRefusal> {
         Ok(UndefinedSite {
             position: widen(state.depth),
-            state_key: self.state_key(&state.model)?,
+            state_key: self.state_key(&state.model, ctx)?,
             locus,
             transition,
             time: None,
@@ -4715,10 +4802,11 @@ impl<'r, S: LiveSubject> Run<'r, S> {
     fn state_key(
         &self,
         state: &S::State,
+        ctx: &EvalContext<'_>,
     ) -> Result<fsl_eval::simulation::StateKey, ModelCheckRefusal> {
         self.system
-            .encoded_state_key(state, self.request.limits.identity)
-            .map_err(ModelCheckRefusal::Encoding)
+            .encoded_state_key(state, self.request.limits.identity, ctx)
+            .map_err(key_refusal)
     }
 
     /// The finite-prefix counterexample to product state `at`: its
@@ -4728,15 +4816,16 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         run: &Explored<'_, S>,
         at: ProductStateId,
         mut kind: CounterexampleKind,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Built<Tr<S>>, ModelCheckRefusal> {
         let (root, path) = tree_path(&run.graph, at);
         let lifted = (|| -> Result<(usize, Lift<'_, S>), LiftStop> {
-            let (initial, mut lift) = self.lift_start(run, root)?;
-            self.lift_edges(run, &mut lift, &path)?;
-            lift.site(&mut kind)?;
+            let (initial, mut lift) = self.lift_start(run, root, ctx)?;
+            self.lift_edges(run, &mut lift, &path, ctx)?;
+            lift.site(&mut kind, ctx)?;
             Ok((initial, lift))
         })();
-        self.built(lifted.map(|(initial_state, lift)| TemporalCounterexample {
+        let lifted = lifted.map(|(initial_state, lift)| TemporalCounterexample {
             initial_state,
             prefix: self.steps_of(lift),
             over_binding: Some(run.binding.instance.clone()),
@@ -4747,7 +4836,8 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             refinement: None,
             final_delay: None,
             closure_stutters: Vec::new(),
-        }))
+        });
+        self.built(lifted, ctx)
     }
 
     /// FR-161 "Start" at product root `root`, under the binding's group.
@@ -4755,8 +4845,9 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         &self,
         run: &Explored<'_, S>,
         root: ProductStateId,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(usize, Lift<'r, S>), LiftStop> {
-        let state = run.state_at(root).map_err(LiftStop::from)?;
+        let state = run.state_at(root, ctx).map_err(LiftStop::from)?;
         Lift::start(
             self.system,
             self.system.permuter(),
@@ -4764,6 +4855,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             &state.model,
             self.concrete_budget(),
             self.request.limits.identity,
+            ctx,
         )
     }
 
@@ -4774,14 +4866,15 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         run: &Explored<'_, S>,
         lift: &mut Lift<'_, S>,
         edges: &[&RetainedEdge<PT<Tr<S>>>],
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), LiftStop> {
         for edge in edges {
             let Some(ProductTransition::Model(transition)) = run.graph.transition(edge) else {
                 continue;
             };
-            let target = run.state_at(edge.target).map_err(LiftStop::from)?;
+            let target = run.state_at(edge.target, ctx).map_err(LiftStop::from)?;
             let permutation = run.graph.permutation(edge);
-            lift.edge(transition, &target.model, &permutation)?;
+            lift.edge(transition, &target.model, &permutation, ctx)?;
         }
         Ok(())
     }
@@ -4793,10 +4886,11 @@ impl<'r, S: LiveSubject> Run<'r, S> {
     fn built(
         &self,
         lifted: Result<TemporalCounterexample<Tr<S>>, LiftStop>,
+        ctx: &EvalContext<'_>,
     ) -> Result<Built<Tr<S>>, ModelCheckRefusal> {
         match lifted {
             Ok(counterexample) => Ok(Built::Counterexample(Box::new(counterexample))),
-            Err(LiftStop::Expansion(stop)) => match self.ending(Halt::Expansion(stop))? {
+            Err(LiftStop::Expansion(stop)) => match self.ending(Halt::Expansion(stop), ctx)? {
                 Ending::Stopped(cause, limit) => Ok(Built::Stopped(cause, limit)),
                 Ending::Complete => Err(fault("an-expansion-stop-is-a-stop")),
             },
@@ -4814,18 +4908,23 @@ impl<'r, S: LiveSubject> Run<'r, S> {
     /// The second phase over one graph: the canonical lasso of its first
     /// passing component, if some component passes. A reduced graph is read
     /// as the annotated quotient.
-    fn second_phase(&self, run: &Explored<'_, S>) -> Result<Second<Tr<S>>, ModelCheckRefusal> {
+    fn second_phase(
+        &self,
+        run: &Explored<'_, S>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Second<Tr<S>>, ModelCheckRefusal> {
         // A reduced run reads its product as the annotated quotient even
         // under a trivial stabiliser: the quotient is what concretises a
         // reduced run's loop and what decides `each` fairness over orbits.
         if run.binding.applied.is_some() {
-            return S::reduced_second_phase(self, run);
+            return S::reduced_second_phase(self, run, ctx);
         }
         let model = build_fair_model(self.system, self.fairness, run)?;
         let all: BTreeSet<Vertex> = model.vertices().collect();
-        let analyses = match analyze(&model.graph, &all, &model.constraints, self.cancel) {
+        let analyses = match analyze(&model.graph, &all, &model.constraints, ctx.bounds().cancel())
+        {
             Ok(analyses) => analyses,
-            Err(FairnessError::Cancelled) => return self.cancelled(),
+            Err(FairnessError::Cancelled) => return self.cancelled(ctx),
             Err(FairnessError::UnknownVertex { .. } | FairnessError::EmptyLoop) => {
                 return Err(fault("the-fairness-graph-is-built-from-retained-states"));
             }
@@ -4840,10 +4939,10 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 &full_model.graph,
                 &full_vertices,
                 &full_model.constraints,
-                self.cancel,
+                ctx.bounds().cancel(),
             ) {
                 Ok(analyses) => analyses,
-                Err(FairnessError::Cancelled) => return self.cancelled(),
+                Err(FairnessError::Cancelled) => return self.cancelled(ctx),
                 Err(FairnessError::UnknownVertex { .. } | FairnessError::EmptyLoop) => {
                     return Err(fault("the-fairness-graph-is-built-from-retained-states"));
                 }
@@ -4858,7 +4957,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             let walk = full_model.greedy_loop(&component, full_passing.removed(), entry)?;
             let loop_edges = full_model.loop_edges(&walk)?;
             let entry = ProductStateId(entry.index());
-            return self.lasso(run, entry, |_| Ok(loop_edges));
+            return self.lasso(run, entry, |_, _| Ok(loop_edges), ctx);
         }
         let component: BTreeSet<Vertex> = passing.vertices().iter().copied().collect();
         let Some(entry) = passing.vertices().first().copied() else {
@@ -4867,7 +4966,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         let walk = model.greedy_loop(&component, passing.removed(), entry)?;
         let loop_edges = model.loop_edges(&walk)?;
         let entry = ProductStateId(entry.index());
-        self.lasso(run, entry, |_| Ok(loop_edges))
+        self.lasso(run, entry, |_, _| Ok(loop_edges), ctx)
     }
 
     /// The visit count the annotated quotient's steps draw on.
@@ -4875,8 +4974,8 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         widen(self.request.limits.limits.max_transitions)
     }
 
-    fn cancelled(&self) -> Result<Second<Tr<S>>, ModelCheckRefusal> {
-        match self.cancel.cause() {
+    fn cancelled(&self, ctx: &EvalContext<'_>) -> Result<Second<Tr<S>>, ModelCheckRefusal> {
+        match ctx.bounds().cancel().cause() {
             Some(source) => Ok(Second::Cancelled(source)),
             None => Err(fault("a-cancelled-run-has-a-cause")),
         }
@@ -4885,24 +4984,24 @@ impl<'r, S: LiveSubject> Run<'r, S> {
     /// The outcome of an analysis that stopped: the stop settles V-7
     /// naming it (FR-153 "Limits").
     #[implements("FR-259-AC-7", "FR-259-AC-8")]
-    fn quotient_stop(&self, stop: QuotientStop) -> Result<Second<Tr<S>>, ModelCheckRefusal> {
+    fn quotient_stop(
+        &self,
+        stop: QuotientStop,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Second<Tr<S>>, ModelCheckRefusal> {
+        let expansion = |stop| match self.ending(Halt::Expansion(stop), ctx)? {
+            Ending::Stopped(cause, limit) => Ok(Second::Stopped(cause, limit)),
+            Ending::Complete => Err(fault("an-expansion-stop-is-a-stop")),
+        };
         match stop {
-            QuotientStop::Stopped(record) => Ok(match exec::reached(&record) {
-                exec::Reached::Interrupted(source) => {
-                    Second::Stopped(IncompleteCause::Cancelled { source }, None)
-                }
-                exec::Reached::Limit(limit, value) => Second::Stopped(
-                    IncompleteCause::ResourceExhausted,
-                    Some(ReachedLimit { limit, value }),
-                ),
-                exec::Reached::Unnamed => Second::Stopped(IncompleteCause::ResourceExhausted, None),
-            }),
-            QuotientStop::Cancelled => self.cancelled(),
-            QuotientStop::Rename(ModelKeyExpansionError::Expansion(stop)) => {
-                match self.ending(Halt::Expansion(stop))? {
-                    Ending::Stopped(cause, limit) => Ok(Second::Stopped(cause, limit)),
-                    Ending::Complete => Err(fault("an-expansion-stop-is-a-stop")),
-                }
+            QuotientStop::Stopped(record) => {
+                let (cause, limit) = exec::incomplete(record);
+                Ok(Second::Stopped(cause, limit))
+            }
+            QuotientStop::Cancelled => self.cancelled(ctx),
+            QuotientStop::Rename(ModelKeyExpansionError::Expansion(stop)) => expansion(stop),
+            QuotientStop::Rename(ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop))) => {
+                expansion(ExpansionStop::from_stop(stop))
             }
             QuotientStop::Rename(ModelKeyExpansionError::Key(ModelKeyError::Encoding(error))) => {
                 Err(ModelCheckRefusal::Encoding(error))
@@ -4926,15 +5025,16 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         &self,
         run: &Explored<'_, S>,
         entry: ProductStateId,
-        pass: impl FnOnce(&Permutation) -> Result<Vec<LoopEdge>, LoopStop>,
+        pass: impl FnOnce(&Permutation, &mut EvalContext<'_>) -> Result<Vec<LoopEdge>, LoopStop>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Second<Tr<S>>, ModelCheckRefusal> {
         let (root, stem) = tree_path(&run.graph, entry);
         let lifted = (|| -> Result<TemporalCounterexample<Tr<S>>, LoopStop> {
-            let (initial_state, mut lift) = self.lift_start(run, root)?;
-            self.lift_edges(run, &mut lift, &stem)?;
+            let (initial_state, mut lift) = self.lift_start(run, root, ctx)?;
+            self.lift_edges(run, &mut lift, &stem, ctx)?;
             let entry_index = lift.len();
-            let entry_state = lift.loop_key()?;
-            let loop_edges = pass(lift.sigma())?;
+            let entry_state = lift.loop_key(ctx)?;
+            let loop_edges = pass(lift.sigma(), ctx)?;
             let mut edges = Vec::with_capacity(loop_edges.len());
             for (source, position) in loop_edges {
                 let edge = run
@@ -4973,11 +5073,11 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             // entry or at `max_transitions`; a concrete (trivial-group) loop
             // closes after one pass.
             loop {
-                if self.cancel.poll() && self.cancel.cause().is_some() {
+                if exec::poll(ctx).is_err() {
                     return Err(LoopStop::Quotient(QuotientStop::Cancelled));
                 }
-                self.lift_edges(run, &mut lift, &edges)?;
-                if lift.loop_key()? == entry_state {
+                self.lift_edges(run, &mut lift, &edges, ctx)?;
+                if lift.loop_key(ctx)? == entry_state {
                     break;
                 }
                 if run.binding.group.is_trivial() {
@@ -5010,9 +5110,9 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             })
         })();
         match lifted {
-            Ok(counterexample) => self.built(Ok(counterexample)).map(Second::from),
-            Err(LoopStop::Lift(stop)) => self.built(Err(stop)).map(Second::from),
-            Err(LoopStop::Quotient(stop)) => self.quotient_stop(stop),
+            Ok(counterexample) => self.built(Ok(counterexample), ctx).map(Second::from),
+            Err(LoopStop::Lift(stop)) => self.built(Err(stop), ctx).map(Second::from),
+            Err(LoopStop::Quotient(stop)) => self.quotient_stop(stop, ctx),
         }
     }
 }
@@ -5028,33 +5128,40 @@ impl<'a> Run<'_, ModelSystem<'a>> {
     fn quotient_phase(
         &self,
         run: &Explored<'_, ModelSystem<'a>>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Second<ModelTransition>, ModelCheckRefusal> {
-        let (quotient, constraints) = match self.quotient(run)? {
+        let (quotient, constraints) = match self.quotient(run, ctx)? {
             Ok(built) => built,
-            Err(stop) => return self.quotient_stop(stop),
+            Err(stop) => return self.quotient_stop(stop, ctx),
         };
-        let rename = |transition: &ModelTransition, permutation: &Permutation| {
-            self.system.permute_transition_with_identity(
-                transition,
-                permutation,
-                run.product.identity,
-            )
-        };
-        let mut analyzer = match Analyzer::new(
-            &quotient,
-            &constraints,
-            &rename,
-            &self.route,
-            self.visit_bound(),
-        ) {
-            Ok(analyzer) => analyzer,
-            Err(stop) => return self.quotient_stop(stop),
-        };
+        let identity = run.product.identity;
         let all: BTreeSet<ProductStateId> =
             (0..quotient.enabled.len()).map(ProductStateId).collect();
-        let analyses = match analyzer.analyze(&all) {
-            Ok(analyses) => analyses,
-            Err(stop) => return self.quotient_stop(stop),
+        // The filter reads the route's context while it lives, so the loop's
+        // pass builds it again once the stem's lift has used the context.
+        let analyses = {
+            let shared: &EvalContext<'_> = ctx;
+            let rename = |transition: &ModelTransition, permutation: &Permutation| {
+                self.system.permute_transition_with_identity(
+                    transition,
+                    permutation,
+                    identity,
+                    shared.bounds(),
+                    shared.builder(),
+                )
+            };
+            let analyzed = Analyzer::new(
+                &quotient,
+                &constraints,
+                &rename,
+                shared.route(),
+                self.visit_bound(),
+            )
+            .and_then(|mut analyzer| analyzer.analyze(&all));
+            match analyzed {
+                Ok(analyses) => analyses,
+                Err(stop) => return self.quotient_stop(stop, shared),
+            }
         };
         let Some(fair) = QuotientAnalysis::first_fair_in(&analyses) else {
             return Ok(Second::NoneFair);
@@ -5067,27 +5174,51 @@ impl<'a> Run<'_, ModelSystem<'a>> {
             constraint.strength == Strength::Weak
                 && constraint.granularity == FairnessGranularity::Whole
         });
-        self.lasso(run, entry, |sigma| {
-            if greedy {
-                let model = build_fair_model(self.system, self.fairness, run)?;
-                let vertices: Vec<Vertex> = model.vertices().collect();
-                let vertex = |id: &ProductStateId| {
-                    vertices
-                        .get(id.index())
-                        .copied()
-                        .ok_or_else(|| fault("a-state-is-a-vertex"))
+        self.lasso(
+            run,
+            entry,
+            |sigma, ctx| {
+                if greedy {
+                    let model = build_fair_model(self.system, self.fairness, run)?;
+                    let vertices: Vec<Vertex> = model.vertices().collect();
+                    let vertex = |id: &ProductStateId| {
+                        vertices
+                            .get(id.index())
+                            .copied()
+                            .ok_or_else(|| fault("a-state-is-a-vertex"))
+                    };
+                    let component = fair
+                        .states
+                        .iter()
+                        .map(vertex)
+                        .collect::<Result<BTreeSet<Vertex>, _>>()?;
+                    // The quotient's own filter removes no edge.
+                    let walk =
+                        model.greedy_loop(&component, &BTreeSet::new(), vertex(&entry)?)?;
+                    return Ok(model.loop_edges(&walk)?);
+                }
+                let shared: &EvalContext<'_> = ctx;
+                let rename = |transition: &ModelTransition, permutation: &Permutation| {
+                    self.system.permute_transition_with_identity(
+                        transition,
+                        permutation,
+                        identity,
+                        shared.bounds(),
+                        shared.builder(),
+                    )
                 };
-                let component = fair
-                    .states
-                    .iter()
-                    .map(vertex)
-                    .collect::<Result<BTreeSet<Vertex>, _>>()?;
-                // The quotient's own filter removes no edge.
-                let walk = model.greedy_loop(&component, &BTreeSet::new(), vertex(&entry)?)?;
-                return Ok(model.loop_edges(&walk)?);
-            }
-            analyzer.fair_loop(fair, sigma).map_err(LoopStop::Quotient)
-        })
+                Analyzer::new(
+                    &quotient,
+                    &constraints,
+                    &rename,
+                    shared.route(),
+                    self.visit_bound(),
+                )
+                .and_then(|mut analyzer| analyzer.fair_loop(fair, sigma))
+                .map_err(LoopStop::Quotient)
+            },
+            ctx,
+        )
     }
 
     /// The annotated quotient of a reduced graph (FR-153 "Inputs") and its
@@ -5099,6 +5230,7 @@ impl<'a> Run<'_, ModelSystem<'a>> {
     fn quotient(
         &self,
         run: &Explored<'_, ModelSystem<'a>>,
+        ctx: &EvalContext<'_>,
     ) -> Result<Result<Annotated, QuotientStop>, ModelCheckRefusal> {
         let graph = &run.graph;
         let mut enabled = Vec::with_capacity(graph.states().len());
@@ -5172,13 +5304,15 @@ impl<'a> Run<'_, ModelSystem<'a>> {
             let mut queue: VecDeque<ModelTransition> = identities.iter().cloned().collect();
             while let Some(identity) = queue.pop_front() {
                 for (_, generator) in &generators {
-                    if let Err(record) = exec::visit(&self.route, self.visit_bound()) {
+                    if let Err(record) = exec::visit(ctx.route(), self.visit_bound()) {
                         return Ok(Err(QuotientStop::Stopped(record)));
                     }
                     let image = match self.system.permute_transition_with_identity(
                         &identity,
                         generator,
                         run.product.identity,
+                        ctx.bounds(),
+                        ctx.builder(),
                     ) {
                         Ok(image) => image,
                         Err(stop) => return Ok(Err(QuotientStop::Rename(stop))),

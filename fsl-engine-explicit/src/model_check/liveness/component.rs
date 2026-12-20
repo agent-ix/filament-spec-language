@@ -50,8 +50,9 @@ impl<S: LiveSubject> Run<'_, S> {
     pub(super) fn component_certificate(
         &self,
         explored: &[Explored<'_, S>],
+        ctx: &EvalContext<'_>,
     ) -> Result<Result<ComponentCertificate, CancelCause>, ModelCheckRefusal> {
-        let instances = match certified_instances((self.certify.instances)())? {
+        let instances = match certified_instances((self.certify.instances)(ctx))? {
             Ok(instances) => instances,
             Err(source) => return Ok(Err(source)),
         };
@@ -80,10 +81,10 @@ impl<S: LiveSubject> Run<'_, S> {
         for (run, refs) in explored.iter().zip(&refs) {
             let graph = fair_product_graph(run, &identity)?;
             let all: BTreeSet<Vertex> = (0..graph.vertex_count()).map(Vertex::new).collect();
-            let analyses = match analyze(&graph, &all, &constraints, self.cancel) {
+            let analyses = match analyze(&graph, &all, &constraints, ctx.bounds().cancel()) {
                 Ok(analyses) => analyses,
                 Err(FairnessError::Cancelled) => {
-                    return match self.cancel.cause() {
+                    return match ctx.bounds().cancel().cause() {
                         Some(source) => Ok(Err(source)),
                         None => Err(fault("a-cancelled-run-has-a-cause")),
                     }
