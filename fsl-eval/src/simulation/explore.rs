@@ -300,28 +300,37 @@ pub trait TransitionSystem {
     /// broken evaluation or the run's cancellation: each invariant it
     /// evaluates, undetermined with the stop as its typed cause. Empty for a
     /// system that offers no such evaluation.
+    ///
+    /// # Errors
+    ///
+    /// The stop of naming those findings under `ctx`: a stop here is the
+    /// caller's to report, never an empty list.
     fn stopped_findings(
         &self,
         _state: &Self::State,
         _stop: ExpansionStop,
         _ctx: &mut EvalContext<'_>,
-    ) -> Vec<Self::Finding> {
-        Vec::new()
+    ) -> Result<Vec<Self::Finding>, ExpansionStop> {
+        Ok(Vec::new())
     }
 
     /// The findings a state whose expansion stopped carries: its findings
     /// evaluated alone, or [`Self::stopped_findings`] when that evaluation
     /// itself stopped. Empty for a system that offers no such evaluation.
+    ///
+    /// # Errors
+    ///
+    /// The stop of [`Self::stopped_findings`].
     fn findings_at_stop(
         &self,
         state: &Self::State,
         ctx: &mut EvalContext<'_>,
-    ) -> Vec<Self::Finding> {
-        self.state_findings(state, ctx)
-            .map(|evaluated| {
-                evaluated.unwrap_or_else(|stop| self.stopped_findings(state, stop, ctx))
-            })
-            .unwrap_or_default()
+    ) -> Result<Vec<Self::Finding>, ExpansionStop> {
+        match self.state_findings(state, ctx) {
+            None => Ok(Vec::new()),
+            Some(Ok(findings)) => Ok(findings),
+            Some(Err(stop)) => self.stopped_findings(state, stop, ctx),
+        }
     }
 }
 

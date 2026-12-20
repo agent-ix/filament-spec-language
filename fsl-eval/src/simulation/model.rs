@@ -6523,8 +6523,8 @@ impl TransitionSystem for ModelSystem<'_> {
         state: &Self::State,
         stop: ExpansionStop,
         ctx: &mut EvalContext<'_>,
-    ) -> Vec<Self::Finding> {
-        contracts::stopped_invariants(self, state, stop.cause, ctx).unwrap_or_default()
+    ) -> Result<Vec<Self::Finding>, ExpansionStop> {
+        contracts::stopped_invariants(self, state, stop.cause, ctx)
     }
 
     /// FR-162: [`ModelSystem::footprint`], which reads the transition alone.
@@ -6676,9 +6676,9 @@ impl TransitionSystem for ModelRunView<'_, '_> {
         state: &Self::State,
         stop: ExpansionStop,
         ctx: &mut EvalContext<'_>,
-    ) -> Vec<Self::Finding> {
+    ) -> Result<Vec<Self::Finding>, ExpansionStop> {
         if self.system.initial_domain {
-            Vec::new()
+            Ok(Vec::new())
         } else {
             self.system.stopped_findings(state, stop, ctx)
         }
