@@ -1633,7 +1633,7 @@ mod tests {
     /// FR-088-AC-8 (TC-260, partial: steps 1 and 2, and step 3 for fields
     /// whose name says they hold a type): `ValueTypeRef` is defined once in
     /// the FSL crates, as exactly `{Clock, Native(NativeValueType),
-    /// Package(DeclarationKey), Unit(String), Resolved(Box<ValueType>)}`.
+    /// Package(DeclarationKey), Unit(String), Resolved(StorageBox<ValueType>)}`.
     /// `Resolved` holds only source object member types (FR-569).
     /// `Clock` is a place in a timed
     /// model (FR-230) and carries no field; `Unit`'s string is a unit name the
@@ -1664,7 +1664,7 @@ mod tests {
         let native: BTreeSet<String> = ["NativeValueType".to_owned()].into();
         let package: BTreeSet<String> = ["DeclarationKey".to_owned()].into();
         let unit: BTreeSet<String> = ["String".to_owned()].into();
-        let resolved: BTreeSet<String> = ["Box".to_owned(), "ValueType".to_owned()].into();
+        let resolved: BTreeSet<String> = ["StorageBox".to_owned(), "ValueType".to_owned()].into();
         assert_eq!(
             variants,
             [
