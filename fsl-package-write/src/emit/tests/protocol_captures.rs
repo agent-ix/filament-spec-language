@@ -526,7 +526,7 @@ fn the_capture_types_without_an_initializer_refuse_where_written() {
     };
     assert!(
         matches!(&**cause, ObligationCause::CaptureType { capture, .. } if capture == "c")
-            && format!("{cause:?}").contains("actual: String"),
+            && format!("{cause:?}").contains("actual: ValueType(\"String\")"),
         "{cause:?}"
     );
     let float = capture_of(

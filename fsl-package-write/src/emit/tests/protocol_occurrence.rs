@@ -753,7 +753,13 @@ fn each_repeat_dimension_admits_exactly_its_domain() {
                 bound
                     .repeat_ordinals()
                     .iter()
-                    .map(|value| Integer::from(value.to_u64().expect("a small ordinal")))
+                    .map(|value| {
+                        let text = value
+                            .to_decimal_text(&bounds, &storage)
+                            .expect("an ordinal renders");
+                        Integer::parse_canonical(&text, &bounds, &storage)
+                            .expect("an ordinal parses back")
+                    })
                     .collect::<Vec<_>>()
             })
     };

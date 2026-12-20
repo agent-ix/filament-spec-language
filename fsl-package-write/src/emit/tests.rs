@@ -1209,7 +1209,7 @@ fn a_function_identity_survives_emission_and_the_i2_read() {
         assert_eq!(emission.omitted(), []);
         let after_read = verified_exports(&emission)["t"].clone();
         assert_eq!(after_check, after_link);
-        assert_eq!(after_read, format!("{after_check:?}"));
+        assert_eq!(after_read, key_text(&after_check));
         identities.insert(after_read);
     }
     assert_eq!(identities.len(), 1, "reordering changed t's identity");
@@ -1774,7 +1774,7 @@ fn a_function_with_parameters_is_written_whole() {
         .count();
     assert_eq!(parameters, 2, "a and b");
     let exports = verified_exports(&emission);
-    assert_eq!(exports.get("both"), Some(&format!("{both_key:?}")));
+    assert_eq!(exports.get("both"), Some(&key_text(&both_key)));
     assert!(exports.contains_key("t"));
 }
 
@@ -1883,7 +1883,7 @@ fn a_record_and_a_tuple_are_written_with_their_declarations() {
             json!([{"role": "declaration", "ordinal": 0}]),
             "{name}"
         );
-        assert_eq!(exports.get(name), Some(&format!("{key:?}")));
+        assert_eq!(exports.get(name), Some(&key_text(&key)));
     }
 }
 
@@ -2171,7 +2171,7 @@ fn enum_declaration_and_member_nodes_are_written() {
     for name in ["Point", "Pair", "Status", "ready"] {
         assert!(exports.contains_key(name), "{name}: {exports:?}");
     }
-    assert_eq!(exports.get("keep"), Some(&format!("{keep_key:?}")));
+    assert_eq!(exports.get("keep"), Some(&key_text(&keep_key)));
     let wire = wire(&emission);
     let declaration = declared(&wire, "Status");
     assert_eq!(declaration["node_id"], node_id_of(&wire, &status));
@@ -2264,7 +2264,7 @@ fn a_recursion_group_holding_an_application_is_written() {
             "{function}'s whole group is written"
         );
         let exports = verified_exports(&emission);
-        assert_eq!(exports.get(function), Some(&format!("{key:?}")));
+        assert_eq!(exports.get(function), Some(&key_text(&key)));
     }
 }
 

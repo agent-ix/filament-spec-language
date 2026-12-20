@@ -354,16 +354,20 @@ mod tests {
         let catalog = build(&fixture, &mut preparation).unwrap();
         let row = &catalog.retained_data_for_test().sources[0];
         let budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        // Each ledger is opened before the cancellation, so the lookup itself
+        // is what observes it.
+        let mut shape_ledger = ledger(&budget);
+        let mut variant_ledger = ledger(&budget);
         budget
             .bounds()
             .cancel()
             .cancel(filament_exact::CancelCause::Requested);
         let errors = [
             catalog
-                .classify_shape(&row.declaration.shape, &mut ledger(&budget))
+                .classify_shape(&row.declaration.shape, &mut shape_ledger)
                 .unwrap_err(),
             catalog
-                .classify_variant(&row.members[0].variant, &mut ledger(&budget))
+                .classify_variant(&row.members[0].variant, &mut variant_ledger)
                 .unwrap_err(),
         ];
         for error in errors {
@@ -467,14 +471,15 @@ mod tests {
         );
         let strong_count = Arc::strong_count(catalog.retained_data_for_test());
         let cancelled = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let mut cancelled_ledger = ledger(&cancelled);
         cancelled
             .bounds()
             .cancel()
             .cancel(filament_exact::CancelCause::Requested);
         let no_storage = NativeJoinBudget::new(u64::MAX, 0);
-        for refusing in [&cancelled, &no_storage] {
+        for refusing in [&mut cancelled_ledger, &mut ledger(&no_storage)] {
             let fsl_package_base::SourceEnumCatalogError::Native(error) =
-                catalog.unsupported_scope_refusal(index, &mut ledger(refusing))
+                catalog.unsupported_scope_refusal(index, refusing)
             else {
                 panic!("retaining an unsupported scope handle observes the caller's stop")
             };
