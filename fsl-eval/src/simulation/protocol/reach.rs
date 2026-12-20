@@ -733,6 +733,7 @@ mod tests {
             allocation_requested: None,
             cause: EXHAUSTED,
             limit: Some(ExpansionLimit::MaxCandidates),
+            kernel: None,
         };
         let refusing = |state: &u64| match *state {
             4 => {

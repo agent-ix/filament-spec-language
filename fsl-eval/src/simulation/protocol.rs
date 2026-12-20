@@ -4488,6 +4488,7 @@ fn broken() -> ExpansionStop {
         allocation_requested: None,
         cause: BROKEN,
         limit: None,
+        kernel: None,
     }
 }
 
@@ -4585,6 +4586,7 @@ impl<'a, M: MemoryModel> TransitionSystem for ProtocolSystem<'a, M> {
                         cause: BROKEN,
                         limit: None,
                         allocation_requested: None,
+                        kernel: None,
                     },
                 }),
         )

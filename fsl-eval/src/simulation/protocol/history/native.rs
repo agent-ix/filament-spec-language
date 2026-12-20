@@ -178,6 +178,7 @@ pub(super) fn prepare_precheck_observation(
                         cause: crate::simulation::model::EXHAUSTED,
                         limit: None,
                         allocation_requested: None,
+                        kernel: None,
                     })
                 }
             };
@@ -323,6 +324,7 @@ impl Native<'_, '_, '_> {
                         cause: crate::simulation::model::EXHAUSTED,
                         limit: None,
                         allocation_requested: None,
+                        kernel: None,
                     })
                 }
             };
@@ -824,6 +826,7 @@ impl Native<'_, '_, '_> {
                             cause: crate::simulation::model::EXHAUSTED,
                             limit: None,
                             allocation_requested: None,
+                            kernel: None,
                         })
                     }
                 };

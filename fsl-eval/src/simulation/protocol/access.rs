@@ -1776,6 +1776,7 @@ mod tests {
                 allocation_requested: None,
                 cause: EXHAUSTED,
                 limit: Some(limit),
+                kernel: None,
             };
             let refusal = classification_stop(stop);
             assert!(
@@ -1791,6 +1792,7 @@ mod tests {
             allocation_requested: None,
             cause: BROKEN,
             limit: None,
+            kernel: None,
         });
         let ProtocolRefusal::Fault(fault) = &refusal else {
             panic!("{refusal:?}");

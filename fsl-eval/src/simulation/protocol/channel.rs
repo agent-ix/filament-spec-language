@@ -129,6 +129,7 @@ fn package_evaluation_failure(failure: filament_eval::CallFailure) -> ModelKeyEx
             ),
             limit: None,
             allocation_requested: None,
+            kernel: None,
         }
         .into(),
         failure if failure.category() == filament_semantic_value::catalog::Category::Incomplete => {
@@ -136,6 +137,7 @@ fn package_evaluation_failure(failure: filament_eval::CallFailure) -> ModelKeyEx
                 cause: crate::simulation::model::EXHAUSTED,
                 limit: None,
                 allocation_requested: None,
+                kernel: None,
             }
             .into()
         }
