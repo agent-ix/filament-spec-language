@@ -31,10 +31,40 @@ use fsl_semantics::model::domain_package::{
     OperationResult, ValueTypeRef,
 };
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
-use fsl_semantics::model::normalize::{normalize, ModelRefusalCause, NormalizeOutcome};
+use fsl_semantics::model::normalize::{ModelRefusalCause, NormalizeOutcome};
 use ix_trace_rs::trace;
 
 const TEST_PACKAGE_NAME: &str = "fsl-semantics-integration-tests";
+
+/// Value limits no fixture reaches, and a live-byte owner none fills.
+fn roomy() -> (filament_exact::Bounds, filament_exact::StorageBudget) {
+    let limits = filament_exact::ValueLimits {
+        integer_bits: u64::MAX,
+        decimal_digits: u64::MAX,
+        scale_expansion: u64::MAX,
+        text_input_bytes: u64::MAX,
+        text_scalars: u64::MAX,
+        normalized_scalars: u64::MAX,
+        unit_edges: u64::MAX,
+        value_occurrences: u64::MAX,
+    };
+    (
+        filament_exact::Bounds::new(limits, filament_exact::Cancel::new()),
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 30),
+    )
+}
+
+fn normalize(domain_package: &DomainPackage, limits: ModelNormalizationLimits) -> NormalizeOutcome {
+    let (bounds, storage) = roomy();
+    fsl_semantics::model::normalize::normalize(domain_package, limits, &bounds, &storage)
+}
+
+fn model_types(
+    view: &fsl_semantics::model::normalize::EffectiveView,
+) -> filament_semantic_value::declaration::TypeEnvironment {
+    let (bounds, storage) = roomy();
+    fsl_semantics::check::model_type_environment("fixture", view, &bounds, &storage).unwrap()
+}
 
 fn object_type(identity: &str, supertypes: Vec<&str>) -> DomainPackageRecord {
     DomainPackageRecord::ObjectType(ObjectTypeRecord {
@@ -734,7 +764,7 @@ fn a_dispatch_family_with_more_than_128_redefinition_steps_passes_the_checked_br
     }
     let declarations = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view).unwrap(),
+        model_types(&view),
         &DispatchRoot {
             key: root,
             closure: GeneralizationClosure::Closed,
@@ -747,6 +777,8 @@ fn a_dispatch_family_with_more_than_128_redefinition_steps_passes_the_checked_br
         crate::TEST_PACKAGE_NAME.to_owned(),
         &mut NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &roomy().0,
+        &roomy().1,
     )
     .unwrap_or_else(|refusal| panic!("expected a checked dispatch family, got {refusal:?}"));
     assert_eq!(declarations.dispatch_tables.len(), 1);
@@ -836,7 +868,7 @@ fn the_checked_bridge_counts_every_walk_against_one_family_steps() {
     let run = |family_steps: u64| {
         checked_dispatch_operation(
             &view,
-            fsl_semantics::check::model_type_environment("fixture", &view).unwrap(),
+            model_types(&view),
             &DispatchRoot {
                 key: root.clone(),
                 closure: GeneralizationClosure::Closed,
@@ -852,6 +884,8 @@ fn the_checked_bridge_counts_every_walk_against_one_family_steps() {
                 ..ModelNormalizationLimits::UNLIMITED
             }),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &roomy().0,
+            &roomy().1,
         )
     };
     assert!(
