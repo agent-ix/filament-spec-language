@@ -509,3 +509,120 @@ fn executable_memory_refusal_lists_and_rejects_every_selected_entry() {
         assert!(crate::common::jitted_call(&allowed, &package, name, &[]).is_ok());
     }
 }
+
+/// A sequence of `length` small integers admitted as `Sequence<Int[0, 3]>[1, 8]`.
+fn small_sequence(length: usize) -> Value {
+    let sequence_type = filament_exact::CollectionType::new(
+        filament_exact::CollectionKind::Sequence,
+        ValueType::Int(crate::common::interval(0, 3)),
+        Some(
+            filament_exact::CardinalityBound::new(1, 8)
+                .expect("the cardinality bound is non-empty"),
+        ),
+    );
+    let elements = (0..length)
+        .map(|index| Value::Integer(Integer::from((index % 4) as i64)))
+        .collect();
+    let Outcome::Completed(value @ Value::Collection(_)) =
+        crate::common::admitted_form(&sequence_type, elements)
+    else {
+        panic!("the input sequence is admitted");
+    };
+    value
+}
+
+/// A stop injected inside a compiled iteration is a cancellation, never a
+/// verdict, and every iteration offers its own stop point: a longer input
+/// can be stopped later than a shorter one, and past the last stop point the
+/// call completes with the interpreter's value. A handle tripped before the
+/// call stops it before any dispatch.
+#[trace("FR-1056-AC-3", "FR-560-AC-2", "FR-560-AC-1")]
+#[test]
+fn a_stop_inside_a_compiled_iteration_is_a_cancellation_never_a_verdict() {
+    use crate::common::{bounds, jitted_over, jitted_stopping, ROOMY};
+    use filament_eval::{SessionLimits, StopAtStep};
+    use filament_exact::{Cancel, CancelCause};
+    use std::num::NonZeroU64;
+
+    let package = package_of(
+        "type Total = Integer;\n\
+         type Count = Int[0, 8];\n\
+         function folded using v(s: Sequence<Int[0, 3]>[1, 8]): Total pure { fold<Total>(acc, x in s: acc + x, identity: 0) }\n\
+         function summed using v(s: Sequence<Int[0, 3]>[1, 8]): Total pure { sum<Total>(x in s: x) }\n\
+         function counted using v(s: Sequence<Int[0, 3]>[1, 8]): Count pure { count<Count>(x in s: x > 0) }\n",
+    );
+    let names = ["folded", "summed", "counted"];
+    let prepared = prepare(&package, &names);
+    assert!(
+        prepared.unsupported().is_empty(),
+        "{:?}",
+        prepared.unsupported()
+    );
+    for function in names {
+        let mut last_stop = Vec::new();
+        for length in [1, 8] {
+            let arguments = [small_sequence(length)];
+            let want = interpreted(&package, function, &arguments, ROOMY);
+            assert!(
+                want.result.contains("Completed"),
+                "{function}: {}",
+                want.result
+            );
+            let mut stopped = 0_u64;
+            let mut completed = false;
+            for step in 1..=400_u64 {
+                let at = Some(StopAtStep {
+                    step: NonZeroU64::new(step).expect("a step"),
+                    cause: CancelCause::Requested,
+                });
+                let got = jitted_stopping(
+                    &prepared,
+                    &package,
+                    function,
+                    &arguments,
+                    ROOMY,
+                    SessionLimits::default(),
+                    at,
+                );
+                if got.cancelled {
+                    assert!(
+                        got.stop.is_some(),
+                        "{function} {length} step {step}: a stop carries its record"
+                    );
+                    assert!(got.result != want.result, "{function} {length} step {step}");
+                    stopped = step;
+                } else {
+                    assert_eq!(got.result, want.result, "{function} {length} step {step}");
+                    completed = true;
+                    break;
+                }
+            }
+            assert!(completed, "{function} {length} never completed");
+            assert!(stopped > 0, "{function} {length} was never stopped");
+            last_stop.push(stopped);
+        }
+        assert!(
+            last_stop[1] > last_stop[0],
+            "{function}: a longer sequence is stoppable later ({last_stop:?})"
+        );
+
+        let tripped = Cancel::new();
+        tripped.cancel(CancelCause::Requested);
+        let result = jitted_over(
+            &prepared,
+            function,
+            &[small_sequence(8)],
+            &bounds_with(&tripped),
+            SessionLimits::default(),
+            None,
+        );
+        assert!(
+            matches!(result, Err(CallFailure::Cancelled(CancelCause::Requested))),
+            "{function}: {result:?}"
+        );
+    }
+
+    fn bounds_with(cancel: &Cancel) -> filament_exact::Bounds {
+        filament_exact::Bounds::new(*bounds(ROOMY).limits(), cancel.clone())
+    }
+}

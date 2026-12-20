@@ -204,6 +204,12 @@ unsafe extern "C" fn shim(frame: *mut c_void, node: i64, a: i64, b: i64) -> i64 
         frame.failed = 1;
         return 0;
     }
+    if let Some((stop, site)) = frame.state.operand_refusal(op, (a, b)) {
+        let record = frame.state.stop_record();
+        frame.halt = Some(Halt::Stop(stop, site, record));
+        frame.failed = 1;
+        return 0;
+    }
     match frame.state.run(op, a, b) {
         Ok(value) => value,
         Err(KernelHalt::Stop(stop)) => {
@@ -559,6 +565,7 @@ mod exit_tests {
                 kind,
                 operands: [Repr::Register; 2],
                 location: location.clone(),
+                sites: [None, None],
             };
             let index = match frame.state.run(
                 &op(OpKind::FrameStart {

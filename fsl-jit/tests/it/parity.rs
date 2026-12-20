@@ -3,6 +3,7 @@
 
 use filament_eval::ExecutionBackendChoice;
 use filament_exact::Cancel;
+use ix_trace_rs::trace;
 use fsl_jit::Jit;
 use fsl_qualification::{run_parity, ParityInputs, ParityLimits};
 

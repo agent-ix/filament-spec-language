@@ -2,7 +2,7 @@
 //! Checked JIT entry selection and parity against the interpreter.
 
 use crate::common::{
-    bounds, int, interpreted_over, jitted_call, jitted_over, name, package_of, prepare, value_text,
+    bounds, int, interpreted_over, jitted_call, jitted_over, name, package_of, prepare, same_value,
     ROOMY,
 };
 use filament_eval::{
@@ -96,7 +96,7 @@ fn compare(
     };
     match (a, b) {
         (Outcome::Completed(x), Outcome::Completed(y)) => {
-            assert_eq!(value_text(x), value_text(y), "{label}");
+            assert!(same_value(x, y), "{label}: {x:?} vs {y:?}");
         }
         (Outcome::Stopped(x), Outcome::Stopped(y)) => assert_eq!(x, y, "{label}"),
         _ => panic!("{label}: {got:?} vs {expected:?}"),

@@ -18,6 +18,7 @@ use filament_exact::{
 };
 use filament_semantic_value::declaration::{operand_value, TypeEnvironment};
 use filament_semantic_value::incomplete::UnavailableObservation;
+use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::loss::LocatedLoss;
 use filament_semantic_value::quantity::UnitScope;
 use fsl_eval::context::EvalContext;
@@ -364,6 +365,28 @@ impl<'a, 'e> KernelState<'a, 'e> {
     /// The cancellation stop at this dispatch.
     pub(crate) fn dispatch(&mut self) -> Result<(), Stop> {
         self.exec.begin_dispatch().map(|_| ())
+    }
+
+    /// The refusal of a native operation's operand over the integer-width
+    /// bound, with the node it is read at: the interpreter admits each local
+    /// or literal it reads under the bounds there, in operand order.
+    pub(crate) fn operand_refusal(
+        &self,
+        op: &Op<'_>,
+        (a, b): (i64, i64),
+    ) -> Option<(Stop, ExpressionLocation)> {
+        [a, b]
+            .into_iter()
+            .zip(&op.sites)
+            .zip(op.operands)
+            .find_map(|((word, site), repr)| {
+                let site = site.as_ref().filter(|_| repr == Repr::Register)?;
+                self.exec
+                    .bounds()
+                    .check(LimitKind::IntegerBits, Integer::from(word).magnitude_bits())
+                    .err()
+                    .map(|stop| (stop, site.clone()))
+            })
     }
 
     /// The record of a stop arising now: the frame stack and the step.

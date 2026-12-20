@@ -131,15 +131,8 @@ fn a_value_limit_refusal_matches_the_interpreter() {
             for arguments in tuples {
                 let want = interpreted(&package, function, &arguments, limits);
                 let got = jitted(&prepared, &package, function, &arguments, limits);
-                // A refusal is the same stop in both backends; the interpreter
-                // locates it at the operand it reads, the JIT at the operation.
-                let (got_text, want_text) = if want.result.contains("ValueLimit") {
-                    (&got.outcome, &want.outcome)
-                } else {
-                    (&got.result, &want.result)
-                };
                 assert_eq!(
-                    got_text, want_text,
+                    got.result, want.result,
                     "{function} {arguments:?} integer_bits={integer_bits}"
                 );
                 assert!(!got.cancelled, "{function} {arguments:?}");
@@ -227,4 +220,24 @@ fn a_stop_at_the_first_step_is_a_cancellation_in_both_backends() {
         assert!(want.cancelled, "{function} interpreter {}", want.result);
         assert!(got.cancelled, "{function} jit {}", got.result);
     }
+}
+
+/// Result comparison sees the value, not only its kind: two decimals, records
+/// or texts of the right kind that differ are different results.
+#[test]
+fn a_differing_value_of_the_same_kind_is_detected() {
+    use crate::common::{decimal, same_value};
+    use filament_exact::Value;
+    let one = Value::Decimal(decimal(1, 0));
+    assert!(same_value(&one, &Value::Decimal(decimal(1, 0))));
+    assert!(!same_value(&one, &Value::Decimal(decimal(2, 0))));
+
+    let package = package_of(
+        "function one using v(): Decimal[-10, 10; 0, 0; nearest-even] pure { decimal(1, 0) }\n\
+         function two using v(): Decimal[-10, 10; 0, 0; nearest-even] pure { decimal(2, 0) }\n",
+    );
+    let prepared = prepare(&package, &["one", "two"]);
+    let interpreted_one = interpreted(&package, "one", &[], ROOMY);
+    assert!(interpreted_one.result == jitted(&prepared, &package, "one", &[], ROOMY).result);
+    assert!(interpreted_one.result != jitted(&prepared, &package, "two", &[], ROOMY).result);
 }

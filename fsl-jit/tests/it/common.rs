@@ -5,9 +5,9 @@ use filament_eval::{
     CallFailure, Evaluation, FamilyOutcome, StopAtStep, StopRecord, StorageLimits,
 };
 use filament_exact::{
-    admit_text, form, Bounds, Cancel, CollectionType, Decimal, Integer, IntegerInterval, Outcome,
-    Rational, Stop, StorageBudget, StorageClass, Text, TextPayload, TextProfile, TextType, Value,
-    ValueLimits,
+    admit_text, form, planned_equality, Bounds, Cancel, CollectionType, Decimal, Integer,
+    IntegerInterval, Outcome, Rational, Stop, StorageBudget, StorageClass, Text, TextPayload,
+    TextProfile, TextType, Value, ValueLimits,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
@@ -170,17 +170,61 @@ pub fn copied(arguments: &[Value]) -> Vec<Value> {
 /// failure. The stop record's step count and frames are diagnostic and read
 /// separately.
 pub struct Run {
-    pub result: String,
-    /// The outcome alone, without its location, losses or peak.
-    pub outcome: String,
+    pub result: Rendered,
     pub stop: Option<Box<StopRecord>>,
     /// The call stopped at a cancellation (a cancel or a stop-at-step), which
     /// is never a verdict.
     pub cancelled: bool,
 }
 
-/// An outcome rendered with its completed value spelled out: `Value`'s own
-/// `Debug` names only the kind, which would make every value compare equal.
+/// A call's rendered result and its completed value, if any. `Value`'s own
+/// `Debug` names only the kind, so equality compares the values themselves
+/// with the kernel's exact equality.
+pub struct Rendered {
+    text: String,
+    value: Option<Value>,
+}
+
+impl Rendered {
+    /// Whether the rendered text names `needle`.
+    pub fn contains(&self, needle: &str) -> bool {
+        self.text.contains(needle)
+    }
+}
+
+impl PartialEq for Rendered {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text
+            && match (&self.value, &other.value) {
+                (None, None) => true,
+                (Some(left), Some(right)) => same_value(left, right),
+                _ => false,
+            }
+    }
+}
+
+impl std::fmt::Debug for Rendered {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.text)
+    }
+}
+
+impl std::fmt::Display for Rendered {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.text)
+    }
+}
+
+/// Whether two values are exactly equal under the kernel's equality; a value
+/// of another kind, or an equality that stops, is not.
+pub fn same_value(left: &Value, right: &Value) -> bool {
+    matches!(
+        planned_equality(left, right, &FIXTURES.bounds, &FIXTURES.storage),
+        Outcome::Completed(true)
+    )
+}
+
+/// An outcome rendered with Boolean and Integer completions spelled out.
 fn outcome_text(outcome: &FamilyOutcome<Value>) -> String {
     match outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(value)) => {
@@ -205,24 +249,33 @@ pub fn value_text(value: &Value) -> String {
 
 pub fn rendered(result: Result<Evaluation, CallFailure>) -> Run {
     match result {
-        Ok(evaluation) => Run {
-            outcome: outcome_text(&evaluation.outcome),
-            cancelled: matches!(
-                evaluation.outcome,
-                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled { .. }))
-            ),
-            result: format!(
+        Ok(evaluation) => {
+            let text = format!(
                 "{} at {:?} losses {:?} peak {}",
                 outcome_text(&evaluation.outcome),
                 evaluation.location,
                 evaluation.losses,
                 evaluation.peak_live_occurrences
-            ),
-            stop: evaluation.stop,
-        },
+            );
+            let cancelled = matches!(
+                evaluation.outcome,
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled { .. }))
+            );
+            let value = match evaluation.outcome {
+                FamilyOutcome::Evaluated(Outcome::Completed(value)) => Some(value),
+                _ => None,
+            };
+            Run {
+                result: Rendered { text, value },
+                cancelled,
+                stop: evaluation.stop,
+            }
+        }
         Err(failure) => Run {
-            outcome: format!("{failure:?}"),
-            result: format!("{failure:?}"),
+            result: Rendered {
+                text: format!("{failure:?}"),
+                value: None,
+            },
             stop: None,
             cancelled: matches!(failure, CallFailure::Cancelled(_)),
         },
