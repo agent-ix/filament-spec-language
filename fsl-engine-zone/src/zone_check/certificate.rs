@@ -15,7 +15,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::Integer;
+use crate::numbers::Numbers;
+use filament_exact::{Integer, Stop};
+use fsl_eval::context::EvalContext;
 use fsl_replay_base::certificate::zone_certificate::vocabulary::{
     CertEdge, Components, DivergenceWitness, DivergentTarget, LuBounds, NonZeno, SilentMove,
     StateGraphCertificateForm, StateGraphPart, StoredCertNode, StoredZone, StoredZoneCertificate,
@@ -24,11 +26,11 @@ use fsl_route::deadlock::ItemObligation;
 use num_bigint::BigInt;
 
 use super::divergence::{EscapeTarget, EscapeWitness, Move};
-use super::search::{Halt, Run, SymbolicEdge, TimedStateGraph};
+use super::search::{refusal_of, refusal_of_stop, Halt, Run, SymbolicEdge, TimedStateGraph};
 use super::{Bound, Dbm, ZoneCheckRefusal};
 
 /// A certificate before it names the obligation it proves.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(super) struct Proof {
     pub(super) scale: Integer,
     pub(super) lu_bounds: LuBounds,
@@ -72,7 +74,9 @@ pub fn state_graph_certificate<S>(
     obligation: ItemObligation<S>,
     form: StateGraphCertificateForm,
     ef_nodes: &[usize],
+    ctx: &EvalContext<'_>,
 ) -> Result<StoredZoneCertificate<ItemObligation<S>>, ZoneCheckRefusal> {
+    let num = Numbers::under(ctx.bounds(), ctx.builder());
     let nodes = graph
         .nodes
         .iter()
@@ -82,13 +86,13 @@ pub fn state_graph_certificate<S>(
                 .state_key(
                     &node.state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    ctx,
                 )
                 .map_err(|_| ZoneCheckRefusal::Fault("state-graph-certificate-key"))?;
             Ok(StoredCertNode {
                 state_key: fsl_eval::simulation::StateKey::from_canonical_bytes(bytes),
                 automaton_state: 0,
-                zone: core_zone(&node.zone)
-                    .map_err(|_| ZoneCheckRefusal::Fault("state-graph-certificate-zone"))?,
+                zone: core_zone(&num, &node.zone).map_err(refusal_of)?,
                 locked: false,
                 product: None,
             })
@@ -110,22 +114,17 @@ pub fn state_graph_certificate<S>(
             }
         })
         .collect();
-    let integer_bounds = |bounds: &[Option<BigInt>]| {
-        bounds
-            .iter()
-            .map(|bound| bound.clone().map(Integer::from_big))
-            .collect()
-    };
+    let integer_bounds = |bounds: &[Option<BigInt>]| integers(&num, bounds).map_err(refusal_of_stop);
     let state_graph = (form == StateGraphCertificateForm::AlwaysPossible).then(|| StateGraphPart {
         form,
         ef_nodes: ef_nodes.to_vec(),
     });
     Ok(StoredZoneCertificate {
         obligation,
-        scale: Integer::from_big(graph.scale.clone()),
+        scale: num.from_big(&graph.scale).map_err(refusal_of_stop)?,
         lu_bounds: LuBounds {
-            lower: integer_bounds(&graph.lower),
-            upper: integer_bounds(&graph.upper),
+            lower: integer_bounds(&graph.lower)?,
+            upper: integer_bounds(&graph.upper)?,
         },
         nodes,
         edges,
@@ -169,12 +168,13 @@ impl Run<'_, '_, '_, '_> {
                 .state_key(
                     &node.state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &self.ctx(),
                 )
                 .map_err(|_| Halt::Refusal(ZoneCheckRefusal::Fault("state-key")))?;
             nodes.push(StoredCertNode {
                 state_key,
                 automaton_state: node.q,
-                zone: core_zone(&node.zone)?,
+                zone: core_zone(&self.num(), &node.zone)?,
                 locked: node.locked,
                 product: None,
             });
@@ -204,12 +204,13 @@ impl Run<'_, '_, '_, '_> {
                 None => (None, death.then_some(0)),
             };
             let horizon = match piece {
-                Some(piece) => Some(
-                    self.pieces
+                Some(piece) => {
+                    let (constraints, _) = self
+                        .pieces
                         .get(piece)
-                        .map(|(constraints, _)| constraints.clone())
-                        .ok_or(Halt::Refusal(ZoneCheckRefusal::Fault("edge-piece")))?,
-                ),
+                        .ok_or(Halt::Refusal(ZoneCheckRefusal::Fault("edge-piece")))?;
+                    Some(self.copy_constraints(constraints)?)
+                }
                 None => None,
             };
             steps.push(step);
@@ -246,17 +247,12 @@ impl Run<'_, '_, '_, '_> {
         } else {
             None
         };
-        let integers = |bounds: &[Option<BigInt>]| {
-            bounds
-                .iter()
-                .map(|bound| bound.clone().map(Integer::from_big))
-                .collect()
-        };
+        let num = self.num();
         Ok(Proof {
-            scale: Integer::from_big(self.scale.clone()),
+            scale: num.from_big(&self.scale)?,
             lu_bounds: LuBounds {
-                lower: integers(&self.lower),
-                upper: integers(&self.upper),
+                lower: integers(&num, &self.lower)?,
+                upper: integers(&num, &self.upper)?,
             },
             nodes,
             edges,
@@ -275,21 +271,35 @@ impl Run<'_, '_, '_, '_> {
 /// The core accepts the stored matrix only when it is its own closure
 /// (ADR-026 CF-6).
 pub(super) fn stored_zone(
+    num: &Numbers<'_>,
     dim: usize,
     bounds: impl IntoIterator<Item = Option<(BigInt, bool)>>,
-) -> Option<StoredZone> {
-    StoredZone::new(
-        dim,
-        bounds
-            .into_iter()
-            .map(|bound| bound.map(|(value, strict)| (Integer::from_big(value), strict)))
-            .collect(),
-    )
+) -> Result<Option<StoredZone>, Stop> {
+    let bounds = bounds
+        .into_iter()
+        .map(|bound| {
+            bound
+                .map(|(value, strict)| Ok((num.from_big(&value)?, strict)))
+                .transpose()
+        })
+        .collect::<Result<Vec<_>, Stop>>()?;
+    Ok(StoredZone::new(dim, bounds))
+}
+
+/// Every bound of `bounds` as an exact integer; infinity stays absent.
+pub(super) fn integers(
+    num: &Numbers<'_>,
+    bounds: &[Option<BigInt>],
+) -> Result<Vec<Option<Integer>>, Stop> {
+    bounds
+        .iter()
+        .map(|bound| bound.as_ref().map(|value| num.from_big(value)).transpose())
+        .collect()
 }
 
 /// `zone` as the stored zone the certificate carries: the same matrix
 /// (ADR-026 CF-6).
-pub(super) fn core_zone(zone: &Dbm) -> Result<StoredZone, Halt> {
+pub(super) fn core_zone(num: &Numbers<'_>, zone: &Dbm) -> Result<StoredZone, Halt> {
     let dim = zone.dim();
     let mut bounds = Vec::with_capacity(dim * dim);
     for i in 0..dim {
@@ -300,7 +310,7 @@ pub(super) fn core_zone(zone: &Dbm) -> Result<StoredZone, Halt> {
             });
         }
     }
-    stored_zone(dim, bounds).ok_or(Halt::Refusal(ZoneCheckRefusal::Fault("core-zone")))
+    stored_zone(num, dim, bounds)?.ok_or(Halt::Refusal(ZoneCheckRefusal::Fault("core-zone")))
 }
 
 /// TD-6's witness over the certificate's edges: `witness`'s moves followed

@@ -11,18 +11,19 @@ use filament_checked::model::state_graph::StateGraphFormView;
 use std::collections::VecDeque;
 
 use filament_checked::model::state_graph::PredicateRole;
-use filament_exact::{Cancel, ObjectReference};
+use filament_exact::ObjectReference;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSystem, PredicateReading, TimedSystem};
 use fsl_eval::simulation::ConstraintValue;
 use fsl_replay_base::model_check::counterexample::ModelStep;
 use fsl_replay_base::model_check::state_graph::ModelPath;
 use ix_trace_rs::implements;
 
-use super::search::{TimedStateGraph, ZoneCheckLimits, ZoneCheckRefusal};
+use super::search::{refusal_of_stop, TimedStateGraph, ZoneCheckLimits, ZoneCheckRefusal};
 use super::state_graph_zones::Zones;
 
 /// A state-graph decision over a timed zone graph.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum TimedStateGraphDecision {
     /// The claim holds. `witness_paths` is populated for `possible`; `ef_nodes`
     /// is populated for `always possible`.
@@ -97,15 +98,15 @@ pub fn decide_timed_state_graph(
     claim: &CheckedStateGraphClaim,
     over: Option<&ObjectReference>,
     limits: ZoneCheckLimits,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<TimedStateGraphDecision, ZoneCheckRefusal> {
     let system = timed.system();
-    let mut zones = Zones::new(timed, graph, limits, cancel)?;
+    let mut zones = Zones::new(timed, graph, limits, ctx)?;
     let target = match claim.form().view() {
         StateGraphFormView::Possible { target }
         | StateGraphFormView::AlwaysPossible { target, .. } => target,
         StateGraphFormView::UniquePath { .. } => {
-            return decide_unique_path(system, &mut zones, graph, claim, over, cancel);
+            return decide_unique_path(system, &mut zones, graph, claim, over);
         }
     };
     let mut undefined = Vec::new();
@@ -122,7 +123,7 @@ pub fn decide_timed_state_graph(
                 index,
                 &node.state,
                 over,
-                cancel,
+                &mut zones.ctx(),
                 &mut undefined,
             )
         })
@@ -133,6 +134,7 @@ pub fn decide_timed_state_graph(
             graph,
             zones.possible(&p)?,
             undefined,
+            &zones.ctx(),
         )),
         StateGraphFormView::AlwaysPossible { from, .. } => {
             let mut source_undefined = undefined;
@@ -149,7 +151,7 @@ pub fn decide_timed_state_graph(
                         index,
                         &node.state,
                         over,
-                        cancel,
+                        &mut zones.ctx(),
                         &mut source_undefined,
                     )
                 })
@@ -159,6 +161,7 @@ pub fn decide_timed_state_graph(
                 graph,
                 zones.always_possible(&q, &p)?,
                 source_undefined,
+                &zones.ctx(),
             ))
         }
         StateGraphFormView::UniquePath { .. } => unreachable!("handled above"),
@@ -176,17 +179,17 @@ pub fn decide_timed_state_graph_with_constraint(
     over: Option<&ObjectReference>,
     constraint: Option<&str>,
     limits: ZoneCheckLimits,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<TimedStateGraphDecision, ZoneCheckRefusal> {
     let system = timed.system();
-    let decision = decide_timed_state_graph(timed, graph, claim, over, limits, cancel)?;
+    let decision = decide_timed_state_graph(timed, graph, claim, over, limits, ctx)?;
     let Some(constraint) = constraint else {
         return Ok(decision);
     };
     let mut undefined = Vec::new();
     for (node, graph_node) in graph.nodes.iter().enumerate() {
         let ConstraintValue::Undefined { cause, .. } = system
-            .constraint_value(&graph_node.state, constraint)
+            .constraint_value(&graph_node.state, constraint, ctx)
             .map_err(|_| ZoneCheckRefusal::Fault("state-graph-constraint"))?
         else {
             continue;
@@ -195,20 +198,24 @@ pub fn decide_timed_state_graph_with_constraint(
             .state_key(
                 &graph_node.state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                ctx,
             )
             .map_err(|_| ZoneCheckRefusal::Fault("state-graph-key"))?;
+        let locus = system
+            .state_clause_locus(constraint, ctx)
+            .map_err(refusal_of_stop)?;
         undefined.push((
             node,
             fsl_replay_base::proof_result::state_graph_record::GraphUndefined {
                 predicate: None,
                 transition: None,
                 state_key,
-                locus: system.state_clause_locus(constraint),
+                locus,
                 cause,
             },
         ));
     }
-    Ok(prefer_undefined(system, graph, decision, undefined))
+    Ok(prefer_undefined(system, graph, decision, undefined, ctx))
 }
 
 fn decide_unique_path(
@@ -217,7 +224,6 @@ fn decide_unique_path(
     graph: &TimedStateGraph,
     claim: &CheckedStateGraphClaim,
     over: Option<&ObjectReference>,
-    cancel: &Cancel,
 ) -> Result<TimedStateGraphDecision, ZoneCheckRefusal> {
     let StateGraphFormView::UniquePath { from, to } = claim.form().view() else {
         return Err(ZoneCheckRefusal::Fault("state-graph-form"));
@@ -236,7 +242,7 @@ fn decide_unique_path(
                 index,
                 &node.state,
                 over,
-                cancel,
+                &mut zones.ctx(),
                 &mut undefined,
             )
         })
@@ -254,13 +260,13 @@ fn decide_unique_path(
                 index,
                 &node.state,
                 over,
-                cancel,
+                &mut zones.ctx(),
                 &mut undefined,
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
     let decision = zones.unique_path(&x, &y)?;
-    Ok(prefer_undefined(system, graph, decision, undefined))
+    Ok(prefer_undefined(system, graph, decision, undefined, &zones.ctx()))
 }
 
 #[implements("FR-852-AC-9", "FR-852-AC-13", "FR-852-AC-17", "FR-852-AC-25")]
@@ -272,6 +278,7 @@ fn prefer_undefined(
         usize,
         fsl_replay_base::proof_result::state_graph_record::GraphUndefined,
     )>,
+    ctx: &EvalContext<'_>,
 ) -> TimedStateGraphDecision {
     for entry in &graph.undefined {
         let Some(cause) = entry.reading.cause.clone() else {
@@ -283,6 +290,7 @@ fn prefer_undefined(
         let Ok((_, state_key)) = system.state_key(
             state,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            ctx,
         ) else {
             continue;
         };
@@ -326,7 +334,7 @@ fn predicate(
     index: usize,
     state: &fsl_eval::simulation::model::ModelSimState,
     over: Option<&ObjectReference>,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
     undefined: &mut Vec<(
         usize,
         fsl_replay_base::proof_result::state_graph_record::GraphUndefined,
@@ -336,9 +344,9 @@ fn predicate(
         return Ok(true);
     }
     let readings = if let Some(body) = predicate.predicate_body() {
-        system.state_predicates_with_cancel(state, &[(body, over)], cancel)
+        system.state_predicates(state, &[(body, over)], ctx)
     } else {
-        system.state_graph_predicates(state, &[(claim, role, over)])
+        system.state_graph_predicates(state, &[(claim, role, over)], ctx)
     }
     .map_err(|stop| ZoneCheckRefusal::Atom(format!("{stop:?}")))?;
     match readings.as_slice() {
@@ -349,6 +357,7 @@ fn predicate(
                 .state_key(
                     state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    ctx,
                 )
                 .map_err(|_| ZoneCheckRefusal::Fault("state-graph-key"))?;
             undefined.push((

@@ -16,7 +16,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use filament_exact::{Integer, Rational};
 use fsl_eval::fairness::{Analysis, FairnessRefinementStep, Outcome};
 use fsl_eval::simulation::model::states_non_zeno;
 use fsl_replay_base::certificate::zone_certificate::vocabulary::{
@@ -24,9 +23,9 @@ use fsl_replay_base::certificate::zone_certificate::vocabulary::{
     FairnessMember, LuBounds, NonZeno, ProductMark, SilentMove, StoredCertNode,
     UNDEFINED_POSITION_STATE,
 };
-use num_bigint::BigInt;
 
-use super::certificate::{core_zone, Proof};
+use super::certificate::{core_zone, integers, Proof};
+use crate::numbers::not_positive;
 use super::divergence::component_numbers;
 use super::liveness::{InstanceProof, Product, Via};
 use super::search::{Halt, Run};
@@ -90,6 +89,7 @@ impl Run<'_, '_, '_, '_> {
                     .state_key(
                         &vertex.state,
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        &self.ctx(),
                     )
                     .map_err(|_| Halt::Refusal(ZoneCheckRefusal::Fault("state-key")))?;
                 nodes.push(StoredCertNode {
@@ -98,7 +98,7 @@ impl Run<'_, '_, '_, '_> {
                         Some(_) => UNDEFINED_POSITION_STATE,
                         None => vertex.q.index(),
                     },
-                    zone: core_zone(&vertex.zone)?,
+                    zone: core_zone(&self.num(), &vertex.zone)?,
                     locked: false,
                     product: Some(ProductMark {
                         instance,
@@ -152,17 +152,12 @@ impl Run<'_, '_, '_, '_> {
                 }
             }
         };
-        let integers = |bounds: &[Option<BigInt>]| -> Vec<Option<Integer>> {
-            bounds
-                .iter()
-                .map(|bound| bound.clone().map(Integer::from_big))
-                .collect()
-        };
+        let num = self.num();
         Ok(Proof {
-            scale: Integer::from_big(self.scale.clone()),
+            scale: num.from_big(&self.scale)?,
             lu_bounds: LuBounds {
-                lower: integers(&first.bounds),
-                upper: integers(&first.bounds),
+                lower: integers(&num, &first.bounds)?,
+                upper: integers(&num, &first.bounds)?,
             },
             nodes,
             edges,
@@ -272,7 +267,7 @@ impl Run<'_, '_, '_, '_> {
                 continue;
             }
             let idles = if dense {
-                self.timed(self.timed.is_quiescent(&vertex.state))?
+                self.timed(self.timed.is_quiescent(&vertex.state, &mut self.ctx()))?
                     && self.elapses(&vertex.state)?
             } else {
                 self.steps_for(&vertex.state)?.is_empty()
@@ -313,7 +308,10 @@ impl Run<'_, '_, '_, '_> {
                             .ok_or(ZoneCheckRefusal::Fault("edge-step"))?
                             .operation()
                             .to_owned();
-                        self.timed.tick_of(&operation) > Rational::from_integer(Integer::zero())
+                        self
+                            .timed
+                            .tick_of(&operation)
+                            .is_some_and(|period| !not_positive(period))
                     }
                     _ => false,
                 };
