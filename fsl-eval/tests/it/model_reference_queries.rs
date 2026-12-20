@@ -4880,14 +4880,8 @@ fn empty_admitted_member_faults_through_public_call_and_evaluate_with_exact_pref
                 package.evaluate(&expression, arguments, &objects, &mut meter)
             };
             if object.is_empty() {
-                // The bounded filament-eval delivers a broken body invariant
-                // as the body failure `Fault`.
-                let fault = match result {
-                    Err(CallFailure::Body(body)) => match *body {
-                        filament_eval::BodyFailure::Fault(fault) => fault,
-                        other => panic!("a body invariant fault, not {other:?}"),
-                    },
-                    other => panic!("bridge failure is a Fault, never Input: {other:?}"),
+                let Err(CallFailure::Fault(fault)) = result else {
+                    panic!("bridge failure is a Fault, never Input: {result:?}");
                 };
                 assert_eq!(fault.stage(), "S6a");
                 assert_eq!(fault.invariant(), "model-query-object-identity-empty");

@@ -862,7 +862,13 @@ impl SourceCheckedGraph {
             .get(alias)
             .or_else(|| self.selected_model_views().values().next());
         view.map_or_else(
-            || Ok(format!("{value_type:?}")),
+            || {
+                crate::model::spelling::structural_spelling(
+                    value_type,
+                    exact.bounds(),
+                    exact.storage(),
+                )
+            },
             |view| {
                 crate::model::spelling::resolved_fsl_spelling(
                     value_type,

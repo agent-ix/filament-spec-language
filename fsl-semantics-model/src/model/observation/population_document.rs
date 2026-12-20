@@ -652,7 +652,7 @@ mod tests {
                 comparisons.set(comparisons.get() + 1);
                 Ok::<_, std::convert::Infallible>(false)
             },
-            |value| format!("{value:?}"),
+            |value| Ok(format!("{value:?}")),
         )
         .expect("comparison is infallible");
         assert!(matches!(outcome, Some(AdmissionOutcome::Incomplete(_))));

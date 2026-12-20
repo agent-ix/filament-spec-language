@@ -314,6 +314,39 @@ impl FamilyPayload for HyperCounterexample {
 }
 
 impl HyperCounterexample {
+    /// A bounded copy of the counterexample: the trace list is reserved
+    /// before it grows and each trace is copied as [`HyperTrace::copy_within`]
+    /// copies it.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of a value copy or a reservation.
+    pub fn copy_within(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        let mut traces = Vec::new();
+        traces.try_reserve_exact(self.traces.len()).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                requested: filament_exact::Needed::from_size(
+                    (self.traces.len() as u128)
+                        .saturating_mul(std::mem::size_of::<HyperTrace>() as u128),
+                ),
+            })
+        })?;
+        for trace in &self.traces {
+            bounds.poll()?;
+            traces.push(trace.copy_within(bounds, storage)?);
+        }
+        Ok(Self {
+            kind: self.kind.clone(),
+            instance: self.instance.clone(),
+            traces,
+            trace_position: self.trace_position,
+        })
+    }
+
     /// The number of steps every trace of a `Lockstep` counterexample has,
     /// and of an `Undefined` one's paths in lockstep. A `Projected`
     /// counterexample's traces may differ in step count.

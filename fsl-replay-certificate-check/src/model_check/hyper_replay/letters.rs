@@ -23,7 +23,7 @@ use fsl_eval::hyper::{HyperSlot, ParameterBinding};
 use fsl_eval::model_subject::{AtomStop, ModelInstance};
 use fsl_eval::simulation::model::{
     rows_of, verdict, ClauseEvaluationVerdict, ClauseOutcome, ModelEvaluator, ModelSimState,
-    ModelSystem, ReferenceBindings,
+    ModelSystem, ReferenceBinding, ReferenceBindings,
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_semantics::model::key::PopulationKey;
@@ -105,7 +105,7 @@ impl<'r, 'p, 's> ReplayLetters<'r, 'p, 's> {
             .hyper_reference_literals(clause, components, ctx.bounds(), ctx.builder())
             .map_err(|refusal| LettersRefusal::Bindings(format!("{refusal:?}")))?;
         for (object_type, identity) in &literals {
-            let mut first: Option<(usize, String)> = None;
+            let mut first: Option<(usize, Option<&ReferenceBinding>)> = None;
             for (component, (system, component_bindings)) in
                 systems.iter().zip(&bindings).enumerate()
             {
@@ -116,11 +116,15 @@ impl<'r, 'p, 's> ReplayLetters<'r, 'p, 's> {
                 {
                     continue;
                 }
-                let current = format!("{:?}", component_bindings.get(object_type, identity));
+                let current = component_bindings.get(object_type, identity);
                 match &first {
                     Some((earlier, binding)) if *binding != current => {
                         return Err(LettersRefusal::ReferenceBindingsDisagree {
-                            object_type: format!("{object_type:?}"),
+                            object_type: object_type
+                                .to_debug_text(ctx.bounds(), ctx.builder())
+                                .map_err(LettersRefusal::Stopped)?
+                                .as_str()
+                                .to_owned(),
                             components: [*earlier, component],
                         });
                     }
