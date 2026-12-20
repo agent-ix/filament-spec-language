@@ -4,17 +4,18 @@
 //! These operations inspect the native interval's stored endpoints. They do
 //! not evaluate a checked expression or introduce an accounting boundary.
 
-use filament_exact::{Integer, Rational, ValueType};
+use filament_exact::{Integer, OrderingOperator, Rational, RationalArithmetic, ValueType};
 use fsl_replay::{HybridInterval, HybridTri};
 use fsl_semantics::check::{ArithmeticOp, CompareOp, LogicOp};
 use ix_trace_rs::implements;
+use super::resources::{Resources, Stop};
 
 /// A native point interval.
-pub(super) fn point(value: Rational) -> HybridInterval {
-    HybridInterval {
-        lower: Some(value.clone()),
+pub(super) fn point(value: Rational, resources: &Resources<'_>) -> Result<HybridInterval, Stop> {
+    Ok(HybridInterval {
+        lower: Some(resources.numbers().copy_rational(&value)?),
         upper: Some(value),
-    }
+    })
 }
 
 /// The unbounded native interval.
@@ -26,75 +27,87 @@ pub(super) fn whole() -> HybridInterval {
 }
 
 /// Reverse the endpoints and their signs.
-pub(super) fn negate(value: &HybridInterval) -> HybridInterval {
-    HybridInterval {
-        lower: value.upper.as_ref().map(Rational::neg),
-        upper: value.lower.as_ref().map(Rational::neg),
-    }
+pub(super) fn negate(value: &HybridInterval, resources: &Resources<'_>) -> Result<HybridInterval, Stop> {
+    let numbers = resources.numbers();
+    Ok(HybridInterval {
+        lower: value.upper.as_ref().map(|end| numbers.rational_arithmetic(RationalArithmetic::Negate(end))).transpose()?,
+        upper: value.lower.as_ref().map(|end| numbers.rational_arithmetic(RationalArithmetic::Negate(end))).transpose()?,
+    })
 }
 
 /// Whether the interval includes zero, with absent endpoints unbounded.
-pub(super) fn contains_zero(value: &HybridInterval) -> bool {
-    value
-        .lower
-        .as_ref()
-        .is_none_or(|value| value.numerator().is_negative() || value.is_zero())
-        && value
-            .upper
-            .as_ref()
-            .is_none_or(|value| !value.numerator().is_negative())
+pub(super) fn contains_zero(value: &HybridInterval, resources: &Resources<'_>) -> Result<bool, Stop> {
+    let numbers = resources.numbers();
+    let zero = numbers.from_integer(&Integer::zero())?;
+    let above_lower = match value.lower.as_ref() {
+        Some(lower) => numbers.compare(&zero, lower, OrderingOperator::GreaterOrEqual)?,
+        None => true,
+    };
+    let below_upper = match value.upper.as_ref() {
+        Some(upper) => numbers.compare(&zero, upper, OrderingOperator::LessOrEqual)?,
+        None => true,
+    };
+    Ok(above_lower && below_upper)
 }
 
 /// Whether two finite endpoints describe an empty interval.
-pub(super) fn empty(value: &HybridInterval) -> bool {
-    matches!((&value.lower, &value.upper), (Some(lower), Some(upper)) if lower > upper)
+pub(super) fn empty(value: &HybridInterval, resources: &Resources<'_>) -> Result<bool, Stop> {
+    match (&value.lower, &value.upper) {
+        (Some(lower), Some(upper)) => Ok(resources.numbers().compare(lower, upper, OrderingOperator::Greater)?),
+        _ => Ok(false),
+    }
 }
 
 /// The hull of two native intervals.
-pub(super) fn hull(a: &HybridInterval, b: &HybridInterval) -> HybridInterval {
-    HybridInterval {
+pub(super) fn hull(a: &HybridInterval, b: &HybridInterval, resources: &Resources<'_>) -> Result<HybridInterval, Stop> {
+    let numbers = resources.numbers();
+    Ok(HybridInterval {
         lower: a
             .lower
             .as_ref()
             .zip(b.lower.as_ref())
-            .map(|(a, b)| a.min(b).clone()),
+            .map(|(a, b)| if numbers.compare(a, b, OrderingOperator::LessOrEqual)? { numbers.copy_rational(a) } else { numbers.copy_rational(b) }).transpose()?,
         upper: a
             .upper
             .as_ref()
             .zip(b.upper.as_ref())
-            .map(|(a, b)| a.max(b).clone()),
-    }
+            .map(|(a, b)| if numbers.compare(a, b, OrderingOperator::GreaterOrEqual)? { numbers.copy_rational(a) } else { numbers.copy_rational(b) }).transpose()?,
+    })
 }
 
 /// The intersection, retaining an absent endpoint only when both are absent.
-pub(super) fn intersect(a: &HybridInterval, b: &HybridInterval) -> Option<HybridInterval> {
+pub(super) fn intersect(a: &HybridInterval, b: &HybridInterval, resources: &Resources<'_>) -> Result<Option<HybridInterval>, Stop> {
+    let numbers = resources.numbers();
     let value = HybridInterval {
         lower: match (&a.lower, &b.lower) {
-            (Some(a), Some(b)) => Some(a.max(b).clone()),
-            (a, b) => a.clone().or_else(|| b.clone()),
+            (Some(a), Some(b)) => Some(if numbers.compare(a, b, OrderingOperator::GreaterOrEqual)? { numbers.copy_rational(a)? } else { numbers.copy_rational(b)? }),
+            (Some(value), None) | (None, Some(value)) => Some(numbers.copy_rational(value)?),
+            (None, None) => None,
         },
         upper: match (&a.upper, &b.upper) {
-            (Some(a), Some(b)) => Some(a.min(b).clone()),
-            (a, b) => a.clone().or_else(|| b.clone()),
+            (Some(a), Some(b)) => Some(if numbers.compare(a, b, OrderingOperator::LessOrEqual)? { numbers.copy_rational(a)? } else { numbers.copy_rational(b)? }),
+            (Some(value), None) | (None, Some(value)) => Some(numbers.copy_rational(value)?),
+            (None, None) => None,
         },
     };
-    (!empty(&value)).then_some(value)
+    Ok((!empty(&value, resources)?).then_some(value))
 }
 
 /// Divide intervals; a divisor containing zero has the whole line as image.
-pub(super) fn divide(numerator: &HybridInterval, denominator: &HybridInterval) -> HybridInterval {
-    if contains_zero(denominator) {
-        return whole();
+pub(super) fn divide(numerator: &HybridInterval, denominator: &HybridInterval, resources: &Resources<'_>) -> Result<HybridInterval, Stop> {
+    let numbers = resources.numbers();
+    if contains_zero(denominator, resources)? {
+        return Ok(whole());
     }
     let reciprocal = |end: &Option<Rational>| match end {
-        Some(value) => Rational::from_integer(Integer::one()).div(value),
-        None => Some(Rational::from_integer(Integer::zero())),
+        Some(value) => numbers.rational_arithmetic(RationalArithmetic::Divide(&numbers.from_integer(&Integer::one())?, value)).map(Some),
+        None => Ok(Some(numbers.from_integer(&Integer::zero())?)),
     };
     let (Some(lower), Some(upper)) = (
-        reciprocal(&denominator.upper),
-        reciprocal(&denominator.lower),
+        reciprocal(&denominator.upper)?,
+        reciprocal(&denominator.lower)?,
     ) else {
-        return whole();
+        return Ok(whole());
     };
     crate::box_arithmetic::multiply(
         numerator,
@@ -102,6 +115,7 @@ pub(super) fn divide(numerator: &HybridInterval, denominator: &HybridInterval) -
             lower: Some(lower),
             upper: Some(upper),
         },
+        resources,
     )
 }
 
@@ -110,12 +124,13 @@ pub(super) fn arithmetic(
     op: ArithmeticOp,
     a: &HybridInterval,
     b: &HybridInterval,
-) -> HybridInterval {
+    resources: &Resources<'_>,
+) -> Result<HybridInterval, Stop> {
     match op {
-        ArithmeticOp::Add => crate::box_arithmetic::add(a, b),
-        ArithmeticOp::Sub => crate::box_arithmetic::add(a, &negate(b)),
-        ArithmeticOp::Mul => crate::box_arithmetic::multiply(a, b),
-        ArithmeticOp::Div => divide(a, b),
+        ArithmeticOp::Add => crate::box_arithmetic::add(a, b, resources),
+        ArithmeticOp::Sub => crate::box_arithmetic::add(a, &negate(b, resources)?, resources),
+        ArithmeticOp::Mul => crate::box_arithmetic::multiply(a, b, resources),
+        ArithmeticOp::Div => divide(a, b, resources),
     }
 }
 
@@ -149,62 +164,54 @@ pub(super) fn compare(
     a: &HybridInterval,
     b: &HybridInterval,
     delta: &Rational,
-) -> HybridTri {
-    let difference = arithmetic(ArithmeticOp::Sub, a, b);
-    let negative_delta = delta.neg();
-    let below = |end: &Option<Rational>, bound: &Rational, strict| {
-        end.as_ref()
-            .is_some_and(|end| if strict { end < bound } else { end <= bound })
+    resources: &Resources<'_>,
+) -> Result<HybridTri, Stop> {
+    let numbers = resources.numbers();
+    let difference = arithmetic(ArithmeticOp::Sub, a, b, resources)?;
+    let negative_delta = numbers.rational_arithmetic(RationalArithmetic::Negate(delta))?;
+    let below = |end: &Option<Rational>, bound: &Rational, strict| -> Result<bool, Stop> {
+        end.as_ref().map(|end| numbers.compare(end, bound, if strict {
+            OrderingOperator::Less
+        } else {
+            OrderingOperator::LessOrEqual
+        })).transpose().map(|value| value.unwrap_or(false)).map_err(Stop::from)
     };
-    let above = |end: &Option<Rational>, bound: &Rational, strict| {
-        end.as_ref()
-            .is_some_and(|end| if strict { end > bound } else { end >= bound })
+    let above = |end: &Option<Rational>, bound: &Rational, strict| -> Result<bool, Stop> {
+        end.as_ref().map(|end| numbers.compare(end, bound, if strict {
+            OrderingOperator::Greater
+        } else {
+            OrderingOperator::GreaterOrEqual
+        })).transpose().map(|value| value.unwrap_or(false)).map_err(Stop::from)
     };
     let low = &difference.lower;
     let high = &difference.upper;
     let (yes, no) = match op {
-        CompareOp::Lt => (below(high, delta, true), above(low, delta, false)),
-        CompareOp::Le => (below(high, delta, false), above(low, delta, true)),
-        CompareOp::Gt => (
-            above(low, &negative_delta, true),
-            below(high, &negative_delta, false),
-        ),
-        CompareOp::Ge => (
-            above(low, &negative_delta, false),
-            below(high, &negative_delta, true),
-        ),
-        CompareOp::Eq => (
-            above(low, &negative_delta, false) && below(high, delta, false),
-            above(low, delta, true) || below(high, &negative_delta, true),
-        ),
-        CompareOp::Ne if !delta.is_zero() => return HybridTri::True,
+        CompareOp::Lt => (below(high, delta, true)?, above(low, delta, false)?),
+        CompareOp::Le => (below(high, delta, false)?, above(low, delta, true)?),
+        CompareOp::Gt => (above(low, &negative_delta, true)?, below(high, &negative_delta, false)?),
+        CompareOp::Ge => (above(low, &negative_delta, false)?, below(high, &negative_delta, true)?),
+        CompareOp::Eq => (above(low, &negative_delta, false)? && below(high, delta, false)?, above(low, delta, true)? || below(high, &negative_delta, true)?),
+        CompareOp::Ne if !delta.is_zero() => return Ok(HybridTri::True),
         CompareOp::Ne => {
-            let zero = Rational::from_integer(Integer::zero());
-            (
-                above(low, &zero, true) || below(high, &zero, true),
-                low.as_ref().is_some_and(Rational::is_zero)
-                    && high.as_ref().is_some_and(Rational::is_zero),
-            )
+            let zero = numbers.from_integer(&Integer::zero())?;
+            (above(low, &zero, true)? || below(high, &zero, true)?,
+                low.as_ref().map(|value| -> Result<bool, Stop> { Ok(numbers.compare(value, &zero, OrderingOperator::LessOrEqual)? && numbers.compare(value, &zero, OrderingOperator::GreaterOrEqual)?) }).transpose()?.unwrap_or(false)
+                    && high.as_ref().map(|value| -> Result<bool, Stop> { Ok(numbers.compare(value, &zero, OrderingOperator::LessOrEqual)? && numbers.compare(value, &zero, OrderingOperator::GreaterOrEqual)?) }).transpose()?.unwrap_or(false))
         }
     };
-    if yes {
-        HybridTri::True
-    } else if no {
-        HybridTri::False
-    } else {
-        HybridTri::Unknown
-    }
+    Ok(if yes { HybridTri::True } else if no { HybridTri::False } else { HybridTri::Unknown })
 }
 
 /// The real-valued extent of a numeric parameter/result type. Precision is
 /// not a hybrid range restriction; non-numeric types return no extent.
 #[implements("FSpec-FR-193-AC-12")]
-pub(super) fn numeric_bounds(ty: &ValueType) -> Option<HybridInterval> {
-    match ty {
+pub(super) fn numeric_bounds(ty: &ValueType, resources: &Resources<'_>) -> Result<Option<HybridInterval>, Stop> {
+    let numbers = resources.numbers();
+    Ok(match ty {
         ValueType::Integer | ValueType::Float(_) => Some(whole()),
         ValueType::Int(domain) => Some(HybridInterval {
-            lower: Some(Rational::from_integer(domain.lower().clone())),
-            upper: Some(Rational::from_integer(domain.upper().clone())),
+            lower: Some(numbers.from_integer(domain.lower())?),
+            upper: Some(numbers.from_integer(domain.upper())?),
         }),
         ValueType::Rational(domain) => {
             let numerator = domain.numerator();
@@ -221,8 +228,8 @@ pub(super) fn numeric_bounds(ty: &ValueType) -> Option<HybridInterval> {
                 denominator.upper()
             };
             Some(HybridInterval {
-                lower: Rational::new(numerator.lower().clone(), lower_divisor.clone()).ok(),
-                upper: Rational::new(numerator.upper().clone(), upper_divisor.clone()).ok(),
+                lower: Some(numbers.ratio(numerator.lower(), lower_divisor)?),
+                upper: Some(numbers.ratio(numerator.upper(), upper_divisor)?),
             })
         }
         ValueType::Decimal(domain) => {
@@ -236,31 +243,27 @@ pub(super) fn numeric_bounds(ty: &ValueType) -> Option<HybridInterval> {
             } else {
                 domain.max_scale()
             };
+            let lower_scale = numbers.power_of_ten(u64::from(lower_scale))?;
+            let upper_scale = numbers.power_of_ten(u64::from(upper_scale))?;
             Some(HybridInterval {
-                lower: Some(
-                    Rational::from_integer(domain.lower().clone())
-                        .divided_by_power_of_ten(u64::from(lower_scale)),
-                ),
-                upper: Some(
-                    Rational::from_integer(domain.upper().clone())
-                        .divided_by_power_of_ten(u64::from(upper_scale)),
-                ),
+                lower: Some(numbers.ratio(domain.lower(), &lower_scale)?),
+                upper: Some(numbers.ratio(domain.upper(), &upper_scale)?),
             })
         }
         _ => None,
-    }
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use filament_exact::{DecimalType, RoundingMode};
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     use super::*;
 
     fn rational(numerator: i64, denominator: i64) -> Rational {
-        Rational::new(Integer::from(numerator), Integer::from(denominator))
-            .expect("nonzero literal denominator")
+        fixture_rational(numerator, denominator)
     }
 
     #[trace("FSpec-FR-193-AC-16")]
@@ -336,8 +339,8 @@ mod tests {
     #[test]
     fn decimal_call_bounds_use_real_extrema_without_precision_narrowing() {
         let ty = DecimalType::new(
-            Integer::from(-9_i64),
-            Integer::from(6_i64),
+            fixture_integer_value(-9),
+            fixture_integer_value(6),
             1,
             3,
             RoundingMode::Exact,

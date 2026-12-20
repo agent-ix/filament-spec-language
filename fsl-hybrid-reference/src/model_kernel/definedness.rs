@@ -141,7 +141,7 @@ fn raw_inner<'a>(
                         });
                         continue;
                     }
-                    if interval::contains_zero(&divisor) {
+                    if interval::contains_zero(&divisor, resources)? {
                         values.push(Def::Maybe);
                         continue;
                     }
@@ -214,10 +214,10 @@ fn raw_inner<'a>(
                     continue;
                 }
                 let found = expression::raw(source, value, reads, delta, resources)?.number();
-                let bound =
-                    interval::numeric_bounds(ty).expect("source guards have numeric ranges");
-                let below = matches!((&bound.lower, &found.upper), (Some(lower), Some(upper)) if upper < lower);
-                let above = matches!((&bound.upper, &found.lower), (Some(upper), Some(lower)) if lower > upper);
+                let bound = interval::numeric_bounds(ty, resources)?.expect("source guards have numeric ranges");
+                let numbers = resources.numbers();
+                let below = matches!((&bound.lower, &found.upper), (Some(lower), Some(upper)) if numbers.compare(upper, lower, filament_exact::OrderingOperator::Less)?);
+                let above = matches!((&bound.upper, &found.lower), (Some(upper), Some(lower)) if numbers.compare(lower, upper, filament_exact::OrderingOperator::Greater)?);
                 if below || above {
                     values.push(Def::No {
                         locus: source.locus(cursor),
@@ -236,11 +236,19 @@ fn raw_inner<'a>(
                     continue;
                 }
                 let inside =
-                    bound.lower.as_ref().is_none_or(|lower| {
-                        found.lower.as_ref().is_some_and(|value| value >= lower)
-                    }) && bound.upper.as_ref().is_none_or(|upper| {
-                        found.upper.as_ref().is_some_and(|value| value <= upper)
-                    });
+                    match bound.lower.as_ref() {
+                        None => true,
+                        Some(lower) => match found.lower.as_ref() {
+                            Some(value) => numbers.compare(value, lower, filament_exact::OrderingOperator::GreaterOrEqual)?,
+                            None => false,
+                        }
+                    } && match bound.upper.as_ref() {
+                        None => true,
+                        Some(upper) => match found.upper.as_ref() {
+                            Some(value) => numbers.compare(value, upper, filament_exact::OrderingOperator::LessOrEqual)?,
+                            None => false,
+                        }
+                    };
                 values.push(if inside { definition } else { Def::Maybe });
             }
         }
@@ -281,7 +289,8 @@ pub(super) fn reading<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::{Cancel, Integer};
+    use filament_exact::Cancel;
+    use fsl_replay_base::test_support::prelude::*;
     use fsl_semantics::check::HybridTerm;
     use ix_trace_rs::trace;
 
@@ -289,7 +298,7 @@ mod tests {
     #[test]
     fn zero_division_keeps_its_original_locus_and_false_and_skips_it() {
         let graph = super::super::test_support::graph();
-        let number = |value| HybridTerm::Constant(Rational::from_integer(Integer::from(value)));
+        let number = |value| HybridTerm::Constant(fixture_rational(value, 1));
         let bad = HybridTerm::Arithmetic(
             ArithmeticOp::Div,
             Box::new(number(1_i64)),
@@ -312,7 +321,7 @@ mod tests {
             activation: &[],
             captures: &[],
         };
-        let delta = Rational::from_integer(Integer::zero());
+        let delta = fixture_rational(0, 1);
         let root = source.root(&bad);
         assert!(
             matches!(read(&mut source, root, &reads, &delta, &mut resources).unwrap(), Def::No { locus, cause: UndefinedCause::DivisionByZero } if locus == TermLocus::default())

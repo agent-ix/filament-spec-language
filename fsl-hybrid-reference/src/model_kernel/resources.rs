@@ -4,8 +4,9 @@
 use ix_trace_rs::implements;
 use std::time::Instant;
 
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::{Bounds, Cancel, CancelCause, Stop as KernelStop, StorageBudget, StorageClass};
 use fsl_replay::{ExpansionGap, HybridReadStop, HybridReplayRefusal};
+use fsl_foundation::Setting;
 
 /// A direct read stops without turning cancellation into a model fault or a
 /// limit denial. The caller retains the final settlement policy.
@@ -14,6 +15,7 @@ pub(crate) enum Stop {
     Native(HybridReadStop),
     Cancelled(CancelCause),
     Deadline,
+    Bounded(KernelStop),
 }
 
 impl From<HybridReplayRefusal> for Stop {
@@ -28,16 +30,35 @@ impl From<ExpansionGap> for Stop {
     }
 }
 
+impl From<KernelStop> for Stop {
+    fn from(value: KernelStop) -> Self {
+        match value {
+            KernelStop::Cancelled { cause } => Self::Cancelled(cause),
+            stop => Self::Bounded(stop),
+        }
+    }
+}
+
 /// The caller supplies its original cancellation handle and
 /// already-computed solver deadline. No allowance or timer starts here.
 pub(crate) struct Resources<'a> {
     pub(super) cancel: &'a Cancel,
     pub(super) deadline: Option<Instant>,
+    bounds: Bounds,
+    storage: StorageBudget,
 }
 
 impl<'a> Resources<'a> {
     pub(crate) fn new(cancel: &'a Cancel, deadline: Option<Instant>) -> Self {
-        Self { cancel, deadline }
+        Self {
+            cancel,
+            deadline,
+            bounds: Bounds::new(fsl_foundation::default_value_limits(), cancel.clone()),
+            storage: StorageBudget::new(
+                StorageClass::Pending,
+                Setting::StorageSessionBytes.default_bound().unwrap_or(0),
+            ),
+        }
     }
 
     /// Poll the original controls before an expression read begins and at a
@@ -45,6 +66,18 @@ impl<'a> Resources<'a> {
     #[implements("FR-276-AC-7")]
     pub(super) fn poll(&self) -> Result<(), Stop> {
         poll_handles(self.cancel, self.deadline)
+    }
+
+    pub(crate) fn bounds(&self) -> &Bounds {
+        &self.bounds
+    }
+
+    pub(crate) fn storage(&self) -> &StorageBudget {
+        &self.storage
+    }
+
+    pub(crate) fn numbers(&self) -> crate::numeric::Numbers<'_> {
+        crate::numeric::Numbers::under(&self.bounds, &self.storage)
     }
 }
 
