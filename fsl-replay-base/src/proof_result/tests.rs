@@ -264,7 +264,7 @@ pub fn source<A>(items: Vec<TerminalStorage<A>>) -> BackendProviderSource<A> {
 #[test]
 fn bounded_semantic_incomplete_terminal_counts_owned_field_bytes() {
     use filament_semantic_value::catalog::projection::{
-        incomplete_fields_with_funding, FieldFormatter, ProjectionFailure,
+        incomplete_fields, FieldFormatter, ProjectionFailure,
     };
     use filament_semantic_value::incomplete::IncompleteCoded;
     use fsl_foundation::semantic_incomplete::SemanticIncomplete;
@@ -295,8 +295,9 @@ fn bounded_semantic_incomplete_terminal_counts_owned_field_bytes() {
             output_bytes: 1_000_000,
         },
     );
-    let fields = incomplete_fields_with_funding(&Cause, &mut |request| {
-        projection_owner.admit_value_funding(request)
+    let (bounds, storage) = crate::shared_wire::serde_context();
+    let fields = incomplete_fields(&Cause, bounds, storage, &mut |bytes| {
+        projection_owner.admit_output_materialization(bytes)
     })
     .expect("the actual fixture owner admits projection")
     .expect("the cause supports projection")
@@ -347,16 +348,15 @@ pub fn verdict_of(decision: crate::statistical::Decision) -> StatisticalVerdict 
     use crate::statistical::{
         Coverage, StatisticalBasis, StatisticalConfidence, StatisticalMethod, StatisticalProvenance,
     };
-    use filament_exact::Integer;
     use filament_semantic_value::selection::DefinitionRef;
 
-    let half = crate::shared_wire::rational_of(&Integer::one(), &Integer::from(2_u64)).unwrap();
+    let half = || crate::test_support::fixture_rational(1, 2);
     StatisticalVerdict {
         decision,
         bound: crate::statistical::VerdictBound {
             form: crate::statistical::ClaimForm::Probability,
             comparison: crate::statistical::BoundComparison::GreaterOrEqual,
-            threshold: half.clone(),
+            threshold: half(),
             level: None,
         },
         estimate: None,
@@ -365,13 +365,13 @@ pub fn verdict_of(decision: crate::statistical::Decision) -> StatisticalVerdict 
         basis: StatisticalBasis {
             method: StatisticalMethod::Okamoto,
             delay_grid_bits: None,
-            confidence: StatisticalConfidence::new(half.clone(), half.clone(), half.clone())
+            confidence: StatisticalConfidence::new(half(), half(), half())
                 .unwrap(),
             samples: 0,
             draws: 0,
             tests: 0,
-            alpha_per_test: half.clone(),
-            beta_per_test: half,
+            alpha_per_test: half(),
+            beta_per_test: half(),
             coverage: Coverage::FiniteSample,
         },
         provenance: StatisticalProvenance {

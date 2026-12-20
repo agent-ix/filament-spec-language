@@ -52,9 +52,8 @@ pub(crate) fn typed_reference(reference: &ObjectReference) -> Option<Value> {
 #[error("the task-product value has no wire spelling")]
 pub struct TaskProductWireError;
 
-#[cfg(any(test, feature = "test-support"))]
-/// Original scalar and carrier resource fixtures and their unit controls.
-pub mod resource_tests;
+#[cfg(test)]
+mod resource_tests;
 
 #[cfg(test)]
 #[path = "../../examples/config-version/spine_unit_data.rs"]
@@ -2498,72 +2497,53 @@ impl filament_canonical::Sink for Output<'_, '_> {
 #[cfg(any(test, feature = "test-support"))]
 /// Shared finite scalar budget fixtures and their unit controls.
 pub mod tests {
-    use filament_exact::{Integer, IntegerDecimalBudget, Meter, Reservation, ReservationDenied};
-    use fsl_eval::simulation::model::{ModelKeyBudget, ModelRestoreBudget};
+    use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
+    use std::cell::Cell;
 
-    /// The fixture's original meter and cumulative storage/work counters.
+    /// The fixture's route bounds, byte owner and caller work allowance.
     pub struct Budget {
-        /// Scalar arithmetic meter used by the conversion.
-        pub meter: Meter,
-        /// Storage still available to reserve.
-        pub storage_left: usize,
+        /// Generous value limits over a handle nothing cancels.
+        pub bounds: Bounds,
+        /// The byte owner holding the storage allowance.
+        pub storage: StorageBudget,
         /// Work still available to admit.
-        pub work_left: u64,
-        /// Storage admitted so far, without refunds.
-        pub storage_used: usize,
+        pub work_left: Cell<u64>,
     }
 
     impl Budget {
         /// Start the fixture with these storage and work allowances.
         pub fn new(storage_left: usize, work_left: u64) -> Self {
+            let limits = ValueLimits {
+                integer_bits: 1 << 16,
+                decimal_digits: 1 << 16,
+                scale_expansion: 1 << 16,
+                text_input_bytes: 1 << 20,
+                text_scalars: 1 << 20,
+                normalized_scalars: 1 << 20,
+                unit_edges: 1 << 10,
+                value_occurrences: 1 << 20,
+            };
             Self {
-                meter: Meter::new(crate::limits::spine_limits::default_accounting(work_left)),
-                storage_left,
-                work_left,
-                storage_used: 0,
+                bounds: Bounds::new(limits, Cancel::new()),
+                storage: StorageBudget::new(StorageClass::Builder, storage_left as u64),
+                work_left: Cell::new(work_left),
             }
         }
-    }
 
-    impl Reservation for Budget {
-        fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-            let remaining = self
-                .storage_left
-                .checked_sub(bytes)
-                .ok_or(ReservationDenied)?;
-            self.storage_used = self
-                .storage_used
-                .checked_add(bytes)
-                .ok_or(ReservationDenied)?;
-            self.storage_left = remaining;
-            Ok(())
+        /// Admit `units` of caller work; `false` once the allowance is spent.
+        pub fn spend(&self, units: u64) -> bool {
+            match self.work_left.get().checked_sub(units) {
+                Some(left) => {
+                    self.work_left.set(left);
+                    true
+                }
+                None => false,
+            }
         }
-    }
 
-    impl IntegerDecimalBudget for Budget {
-        fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-            self.work_left = self.work_left.checked_sub(units).ok_or(ReservationDenied)?;
-            Ok(())
-        }
-    }
-
-    impl ModelKeyBudget for Budget {
-        fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
-            self.meter
-                .charge(
-                    filament_exact::Charge::new(filament_exact::ChargePoint::GraphResultRetain)
-                        .size(
-                            filament_exact::LimitKind::IntegerBits,
-                            value.magnitude_bits(),
-                        ),
-                )
-                .map_err(|_| ReservationDenied)
-        }
-    }
-
-    impl ModelRestoreBudget for Budget {
-        fn meter(&mut self) -> &mut Meter {
-            &mut self.meter
+        /// Bytes currently reserved on the storage owner.
+        pub fn storage_used(&self) -> u64 {
+            self.storage.live()
         }
     }
 }
@@ -2696,21 +2676,32 @@ impl<'s, 'c, 'm, 'r> ReferenceScope<'s, 'c, 'm, 'r> {
 mod identity_tests {
     use super::tests::Budget;
     use super::{ReferenceCodecError, ReferenceFailure, Scope};
-    use filament_exact::Cancel;
     use fsl_eval::simulation::model::ModelKeyError;
+    use std::cell::RefCell;
+
+    fn scope<'a>(
+        budget: &'a Budget,
+        work: &'a dyn Fn(u64) -> bool,
+        path: &str,
+    ) -> Scope<'a, 'static> {
+        Scope {
+            bounds: &budget.bounds,
+            storage: &budget.storage,
+            held: RefCell::new(None),
+            charge: None,
+            work: Some(work),
+            normalization_owner: None,
+            path: path.to_owned(),
+            max_depth: 64,
+        }
+    }
 
     /// Trace: FSpec-FR-181
     #[test]
     fn reference_identity_preserves_unicode_and_hex_looking_text() {
-        let mut budget = Budget::new(4096, 4096);
-        let cancel = Cancel::new();
-        let mut scope = Scope {
-            budget: &mut budget,
-            cancel: &cancel,
-            normalization_owner: None,
-            path: String::new(),
-            max_depth: 64,
-        };
+        let budget = Budget::new(4096, 4096);
+        let work = |units| budget.spend(units);
+        let mut scope = scope(&budget, &work, "");
         assert_eq!(scope.hex_encode("雪🙂ab").unwrap(), "e99baaf09f99826162");
         assert_eq!(scope.hex_decode("e99baaf09f99826162").unwrap(), "雪🙂ab");
         assert_eq!(scope.hex_encode("ab").unwrap(), "6162");
@@ -2721,15 +2712,9 @@ mod identity_tests {
     #[test]
     fn reference_identity_refuses_noncanonical_hex_and_non_utf8_octets() {
         for malformed in ["", "0", "0A", "gg", "ff", "c080", "eda080"] {
-            let mut budget = Budget::new(4096, 4096);
-            let cancel = Cancel::new();
-            let mut scope = Scope {
-                budget: &mut budget,
-                cancel: &cancel,
-                normalization_owner: None,
-                path: "/identity".to_owned(),
-                max_depth: 64,
-            };
+            let budget = Budget::new(4096, 4096);
+            let work = |units| budget.spend(units);
+            let mut scope = scope(&budget, &work, "/identity");
             assert!(
                 matches!(scope.hex_decode(malformed), Err(ReferenceCodecError::Refused { reason: ReferenceFailure::InvalidIdentity, pointer }) if pointer == "/identity"),
                 "{malformed}"
@@ -2741,19 +2726,15 @@ mod identity_tests {
     #[test]
     fn reference_identity_denies_storage_and_work_before_output_allocation() {
         for (storage, work) in [(0, 4096), (4096, 0)] {
-            let mut budget = Budget::new(storage, work);
-            let cancel = Cancel::new();
-            let mut scope = Scope {
-                budget: &mut budget,
-                cancel: &cancel,
-                normalization_owner: None,
-                path: "/identity".to_owned(),
-                max_depth: 64,
-            };
+            let budget = Budget::new(storage, work);
+            let spend = |units| budget.spend(units);
+            let mut scope = scope(&budget, &spend, "/identity");
+            let denied = scope.hex_encode("雪").unwrap_err();
             assert!(
-                matches!(scope.hex_encode("雪"), Err(ReferenceCodecError::Key { source: ModelKeyError::Denied, pointer }) if pointer == "/identity")
+                matches!(&denied, ReferenceCodecError::Key { source: ModelKeyError::Stopped(_) | ModelKeyError::Unsupported(_), pointer } if pointer == "/identity"),
+                "{denied:?}"
             );
-            assert_eq!(budget.storage_used, 0);
+            assert_eq!(budget.storage_used(), 0);
         }
     }
 
@@ -2763,19 +2744,13 @@ mod identity_tests {
         let mut map = serde_json::Map::new();
         map.insert("x".repeat(1024), serde_json::Value::Null);
         let value = serde_json::Value::Object(map);
-        let mut budget = Budget::new(0, 1);
-        let cancel = Cancel::new();
-        let mut scope = Scope {
-            budget: &mut budget,
-            cancel: &cancel,
-            normalization_owner: None,
-            path: "/argument".to_owned(),
-            max_depth: 64,
-        };
+        let budget = Budget::new(0, 1);
+        let work = |units| budget.spend(units);
+        let mut scope = scope(&budget, &work, "/argument");
         assert!(
-            matches!(scope.closed(&value, &["type"]), Err(ReferenceCodecError::Key { source: ModelKeyError::Denied, pointer }) if pointer == "/argument")
+            matches!(scope.closed(&value, &["type"]), Err(ReferenceCodecError::Key { source: ModelKeyError::Unsupported(_) | ModelKeyError::Stopped(_), pointer }) if pointer == "/argument")
         );
-        assert_eq!(budget.work_left, 0);
-        assert_eq!(budget.storage_used, 0);
+        assert_eq!(budget.work_left.get(), 1);
+        assert_eq!(budget.storage_used(), 0);
     }
 }

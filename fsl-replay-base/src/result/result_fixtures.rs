@@ -27,12 +27,12 @@ pub fn value_limits() -> ValueLimits {
 }
 
 pub fn record(value_path: Vec<&str>) -> SeparatingWitnessRecord {
-    use filament_exact::{Origin, Role};
+    use fsl_replay_base::test_support::fixture_origin;
     use filament_semantic_value::value_path::ObservationIdentity;
     SeparatingWitnessRecord {
         quantifier: Some(OccurrenceKey::new(
             fsl_replay_base::test_support::fixture_node(7),
-            Origin::new(Role::new("expression"), 0),
+            fixture_origin("expression", 0),
         )),
         deciding_comparison: None,
         operands: None,
@@ -48,7 +48,7 @@ pub fn record(value_path: Vec<&str>) -> SeparatingWitnessRecord {
             },
             subject: ValuePathSubject::Built(OccurrenceKey::new(
                 fsl_replay_base::test_support::fixture_node(8),
-                Origin::new(Role::new("expression"), 0),
+                fixture_origin("expression", 0),
             )),
             steps: value_path
                 .into_iter()

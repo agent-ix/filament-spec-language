@@ -97,10 +97,7 @@ mod tests {
             filament_canonical::Limits::new(4096),
         )
         .expect("source transition");
-        let rational = |value| {
-            crate::shared_wire::whole_rational(&filament_exact::Integer::from(value))
-                .expect("an integer is a rational")
-        };
+        let rational = |value: u64| crate::test_support::fixture_boxed_rational(value, 1);
         for (expected_name, action) in ACTIONS {
             let identity = TaskTransitionIdentity {
                 action,

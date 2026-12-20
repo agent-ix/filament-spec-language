@@ -767,14 +767,16 @@ mod recording_protocol_trace_tests {
             )),
             steps: Vec::new(),
         };
-        let mut admit = |_: filament_exact::ValueFundingRequest| Ok::<(), ()>(());
+        let (bounds, storage) = crate::shared_wire::serde_context();
+        let limits = fsl_foundation::identity_text::WireLimits::new(bounds, storage);
+        let mut admit = |_: usize| Ok::<(), ()>(());
 
-        let projected = RuntimeValuePathWire::project_object_root(&path, &mut admit)
+        let projected = RuntimeValuePathWire::project_object_root(&path, &limits, &mut admit)
             .expect("protocol witness object roots are a supported funded projection");
 
         assert!(projected.is_object_root_without_steps());
         projected
-            .validate_shape()
+            .validate_shape(&limits)
             .expect("the projected witness path has a valid wire shape");
     }
 
