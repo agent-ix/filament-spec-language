@@ -2,8 +2,404 @@
 //! Fixtures and finite scalar limits shared by the replay unit tests. It names
 //! only rank-0 items (ADR-039).
 
-use filament_exact::ValueLimits;
+use filament_exact::{
+    Bounds, Cancel, CancelCause, Integer, IntegerArithmetic, Outcome, Rational, RationalArithmetic,
+    StorageBudget, StorageClass, ValueLimits,
+};
 use filament_semantic_value::value_path::{InvocationDocumentRef, ObservationIdentity};
+
+/// A bounded fixture context for tests of exact values and route admission.
+///
+/// The fixture owns the same `Bounds` and storage budget passed through the
+/// kernel's production APIs. Defaults are generous and deterministic.
+///
+/// ```
+/// use fsl_replay_base::test_support::prelude::*;
+/// let context = FixtureContext::new();
+/// assert!(context.bounds().limits().integer_bits >= 65_536);
+/// ```
+pub struct FixtureContext {
+    bounds: Bounds,
+    storage: StorageBudget,
+}
+
+impl FixtureContext {
+    /// A live fixture context with generous value and storage limits.
+    ///
+    /// ```
+    /// use fsl_replay_base::test_support::prelude::*;
+    /// let context = FixtureContext::new();
+    /// assert!(context.bounds().cancel().cause().is_none());
+    /// ```
+    #[must_use]
+    pub fn new() -> Self {
+        Self::build(scalar_limits(), Cancel::new())
+    }
+
+    /// A fixture context with caller-selected finite limits.
+    ///
+    /// ```
+    /// use fsl_replay_base::test_support::prelude::*;
+    /// let context = FixtureContext::new().with_limits(scalar_limits());
+    /// assert_eq!(context.bounds().limits(), &scalar_limits());
+    /// ```
+    #[must_use]
+    pub fn with_limits(self, limits: ValueLimits) -> Self {
+        Self::build(limits, self.bounds.cancel().clone())
+    }
+
+    /// A fixture context sharing a caller-owned cancellation handle.
+    ///
+    /// ```
+    /// use fsl_replay_base::test_support::prelude::*;
+    /// let cancel = Cancel::new();
+    /// let context = FixtureContext::new().with_cancel(cancel.clone());
+    /// cancel.cancel(CancelCause::Requested);
+    /// assert_eq!(context.bounds().cancel().cause(), Some(CancelCause::Requested));
+    /// ```
+    #[must_use]
+    pub fn with_cancel(self, cancel: Cancel) -> Self {
+        Self::build(*self.bounds.limits(), cancel)
+    }
+
+    fn build(limits: ValueLimits, cancel: Cancel) -> Self {
+        Self {
+            bounds: Bounds::new(limits, cancel),
+            storage: StorageBudget::new(StorageClass::Builder, 1 << 32),
+        }
+    }
+
+    /// A fixture context already stopped by its deterministic deadline.
+    ///
+    /// ```
+    /// use fsl_replay_base::test_support::prelude::*;
+    /// let context = FixtureContext::new().with_deadline();
+    /// assert_eq!(context.bounds().cancel().cause(), Some(CancelCause::Deadline));
+    /// ```
+    #[must_use]
+    pub fn with_deadline(self) -> Self {
+        self.bounds.cancel().cancel(CancelCause::Deadline);
+        self
+    }
+
+    /// The finite bounds shared by this fixture's operations.
+    #[must_use]
+    pub const fn bounds(&self) -> &Bounds {
+        &self.bounds
+    }
+
+    /// The storage owner shared by this fixture's operations.
+    #[must_use]
+    pub const fn storage(&self) -> &StorageBudget {
+        &self.storage
+    }
+
+    /// A fresh route execution context borrowing this fixture's bounds.
+    ///
+    /// ```
+    /// use fsl_replay_base::test_support::prelude::*;
+    /// let fixture = FixtureContext::new();
+    /// let execution = fixture.exec();
+    /// assert!(execution.poll().is_ok());
+    /// ```
+    #[must_use]
+    pub fn exec(&self) -> fsl_foundation::exec::Exec<'_> {
+        fsl_foundation::exec::Exec::route_root(
+            &self.bounds,
+            fsl_foundation::exec::StorageOwner::new(self.storage.clone(), "storage.bytes"),
+        )
+    }
+}
+
+impl Default for FixtureContext {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Construct a bounded integer literal for a test fixture.
+///
+/// ```
+/// use fsl_replay_base::test_support::prelude::*;
+/// assert_eq!(fixture_integer_value(12).fixture_to_string(), "12");
+/// ```
+#[track_caller]
+pub fn fixture_integer_value(value: i128) -> Integer {
+    let context = FixtureContext::new();
+    Integer::from(value)
+        .checked_copy(context.bounds(), context.storage())
+        .unwrap_or_else(|stop| panic!("fixture integer {value} is admissible: {stop:?}"))
+}
+
+/// Add integers through the bounded kernel API.
+///
+/// ```
+/// use fsl_replay_base::test_support::prelude::*;
+/// assert_eq!(fixture_integer_add(&fixture_integer_value(2), &fixture_integer_value(3)).fixture_to_string(), "5");
+/// ```
+#[track_caller]
+pub fn fixture_integer_add(left: &Integer, right: &Integer) -> Integer {
+    integer_operation(IntegerArithmetic::Add(left, right), "addition")
+}
+
+/// Subtract integers through the bounded kernel API.
+///
+/// ```
+/// use fsl_replay_base::test_support::prelude::*;
+/// assert_eq!(fixture_integer_sub(&fixture_integer_value(5), &fixture_integer_value(3)).fixture_to_string(), "2");
+/// ```
+#[track_caller]
+pub fn fixture_integer_sub(left: &Integer, right: &Integer) -> Integer {
+    integer_operation(IntegerArithmetic::Subtract(left, right), "subtraction")
+}
+
+/// Multiply integers through the bounded kernel API.
+///
+/// ```
+/// use fsl_replay_base::test_support::prelude::*;
+/// assert_eq!(fixture_integer_mul(&fixture_integer_value(2), &fixture_integer_value(3)).fixture_to_string(), "6");
+/// ```
+#[track_caller]
+pub fn fixture_integer_mul(left: &Integer, right: &Integer) -> Integer {
+    integer_operation(IntegerArithmetic::Multiply(left, right), "multiplication")
+}
+
+/// Negate an integer through the bounded kernel API.
+///
+/// ```
+/// use fsl_replay_base::test_support::prelude::*;
+/// assert_eq!(fixture_integer_neg(&fixture_integer_value(3)).fixture_to_string(), "-3");
+/// ```
+#[track_caller]
+pub fn fixture_integer_neg(value: &Integer) -> Integer {
+    integer_operation(IntegerArithmetic::Negate(value), "negation")
+}
+
+/// Compare integers through the bounded kernel API.
+///
+/// ```
+/// use fsl_replay_base::test_support::prelude::*;
+/// assert!(fixture_integer_less(&fixture_integer_value(2), &fixture_integer_value(3)));
+/// ```
+#[track_caller]
+pub fn fixture_integer_less(left: &Integer, right: &Integer) -> bool {
+    number_less(filament_exact::OrderedOperands::Integers(left, right))
+}
+
+/// Construct a bounded rational literal for a test fixture.
+///
+/// ```
+/// use fsl_replay_base::test_support::prelude::*;
+/// assert_eq!(fixture_rational(1, 2).fixture_to_string(), "1/2");
+/// ```
+/// Checked copy and arithmetic operations for bounded exact-number fixtures.
+///
+/// ```
+/// use fsl_replay_base::test_support::prelude::*;
+/// let two = fixture_integer_value(2);
+/// assert_eq!(two.fixture_add(&two).fixture_to_string(), "4");
+/// ```
+pub trait FixtureNumberExt: Sized {
+    /// A checked bounded copy of this number.
+    #[track_caller]
+    fn fixture_copy(&self) -> Self;
+    /// The canonical decimal text of this number.
+    #[track_caller]
+    fn fixture_to_string(&self) -> String;
+}
+
+impl FixtureNumberExt for Integer {
+    fn fixture_copy(&self) -> Self {
+        let context = FixtureContext::new();
+        self.checked_copy(context.bounds(), context.storage())
+            .unwrap_or_else(|stop| {
+                panic!("fixture integer {self:?} copies within limits: {stop:?}")
+            })
+    }
+
+    fn fixture_to_string(&self) -> String {
+        let context = FixtureContext::new();
+        self.to_decimal_text(context.bounds(), context.storage())
+            .unwrap_or_else(|stop| panic!("fixture integer text is admissible: {stop:?}"))
+            .as_str()
+            .to_owned()
+    }
+}
+
+impl FixtureNumberExt for Rational {
+    fn fixture_copy(&self) -> Self {
+        let context = FixtureContext::new();
+        self.checked_copy(context.bounds(), context.storage())
+            .unwrap_or_else(|stop| {
+                panic!("fixture rational {self:?} copies within limits: {stop:?}")
+            })
+    }
+
+    fn fixture_to_string(&self) -> String {
+        let context = FixtureContext::new();
+        let numerator = self
+            .numerator()
+            .to_decimal_text(context.bounds(), context.storage())
+            .unwrap_or_else(|stop| {
+                panic!("fixture rational numerator text is admissible: {stop:?}")
+            });
+        let denominator = self
+            .denominator()
+            .to_decimal_text(context.bounds(), context.storage())
+            .unwrap_or_else(|stop| {
+                panic!("fixture rational denominator text is admissible: {stop:?}")
+            });
+        format!("{}/{}", numerator.as_str(), denominator.as_str())
+    }
+}
+
+/// Add two rationals through the bounded kernel API.
+///
+/// ```
+/// use fsl_replay_base::test_support::prelude::*;
+/// assert_eq!(fixture_add(&fixture_rational(1, 2), &fixture_rational(1, 2)).fixture_to_string(), "1/1");
+/// ```
+#[track_caller]
+pub fn fixture_add(left: &Rational, right: &Rational) -> Rational {
+    rational_operation(RationalArithmetic::Add(left, right), "addition")
+}
+
+/// Subtract two rationals through the bounded kernel API.
+///
+/// ```
+/// use fsl_replay_base::test_support::prelude::*;
+/// assert_eq!(fixture_sub(&fixture_rational(3, 2), &fixture_rational(1, 2)).fixture_to_string(), "1/1");
+/// ```
+#[track_caller]
+pub fn fixture_sub(left: &Rational, right: &Rational) -> Rational {
+    rational_operation(RationalArithmetic::Subtract(left, right), "subtraction")
+}
+
+/// Multiply two rationals through the bounded kernel API.
+///
+/// ```
+/// use fsl_replay_base::test_support::prelude::*;
+/// assert_eq!(fixture_mul(&fixture_rational(2, 3), &fixture_rational(3, 4)).fixture_to_string(), "1/2");
+/// ```
+#[track_caller]
+pub fn fixture_mul(left: &Rational, right: &Rational) -> Rational {
+    rational_operation(RationalArithmetic::Multiply(left, right), "multiplication")
+}
+
+/// Negate a rational through the bounded kernel API.
+///
+/// ```
+/// use fsl_replay_base::test_support::prelude::*;
+/// assert_eq!(fixture_neg(&fixture_rational(1, 2)).fixture_to_string(), "-1/2");
+/// ```
+#[track_caller]
+pub fn fixture_neg(value: &Rational) -> Rational {
+    rational_operation(RationalArithmetic::Negate(value), "negation")
+}
+
+/// Compare rationals through the bounded kernel API.
+///
+/// ```
+/// use fsl_replay_base::test_support::prelude::*;
+/// assert!(fixture_less(&fixture_rational(1, 3), &fixture_rational(1, 2)));
+/// ```
+#[track_caller]
+pub fn fixture_less(left: &Rational, right: &Rational) -> bool {
+    use filament_exact::{order_numbers, OrderedOperands, OrderingOperator};
+    let context = FixtureContext::new();
+    match order_numbers(
+        OrderingOperator::Less,
+        OrderedOperands::Rationals(left, right),
+        context.bounds(),
+        context.storage(),
+    ) {
+        Outcome::Completed(value) => value,
+        Outcome::Stopped(stop) => panic!("fixture rational comparison completes: {stop:?}"),
+    }
+}
+
+#[cfg(test)]
+mod fixture_helper_tests {
+    use super::{
+        fixture_add, fixture_integer_value, fixture_less, fixture_rational, FixtureNumberExt,
+    };
+
+    #[test]
+    fn fixture_numbers_use_bounded_construction_and_arithmetic() {
+        let half = fixture_rational(1, 2);
+        assert_eq!(fixture_add(&half, &half).fixture_to_string(), "1/1");
+        assert!(fixture_less(&fixture_rational(1, 3), &half));
+        assert_eq!(
+            super::fixture_integer_add(&fixture_integer_value(2), &fixture_integer_value(3))
+                .fixture_to_string(),
+            "5"
+        );
+        assert_eq!(
+            fixture_integer_value(17).fixture_copy().fixture_to_string(),
+            "17"
+        );
+    }
+}
+
+#[track_caller]
+fn rational_operation(operation: RationalArithmetic<'_>, name: &str) -> Rational {
+    let context = FixtureContext::new();
+    match filament_exact::evaluate_rational_arithmetic(
+        operation,
+        None,
+        context.bounds(),
+        context.storage(),
+    ) {
+        Outcome::Completed(value) => value,
+        Outcome::Stopped(stop) => panic!("fixture rational {name} completes: {stop:?}"),
+    }
+}
+
+#[track_caller]
+fn integer_operation(operation: IntegerArithmetic<'_>, name: &str) -> Integer {
+    let context = FixtureContext::new();
+    match filament_exact::evaluate_integer_arithmetic(
+        operation,
+        None,
+        context.bounds(),
+        context.storage(),
+    ) {
+        Outcome::Completed(value) => value,
+        Outcome::Stopped(stop) => panic!("fixture integer {name} completes: {stop:?}"),
+    }
+}
+
+#[track_caller]
+fn number_less(operands: filament_exact::OrderedOperands<'_>) -> bool {
+    use filament_exact::{order_numbers, OrderingOperator};
+    let context = FixtureContext::new();
+    match order_numbers(
+        OrderingOperator::Less,
+        operands,
+        context.bounds(),
+        context.storage(),
+    ) {
+        Outcome::Completed(value) => value,
+        Outcome::Stopped(stop) => panic!("fixture number comparison completes: {stop:?}"),
+    }
+}
+
+/// The one import for bounded fixture contexts, exact numbers and checked copies.
+///
+/// ```
+/// use fsl_replay_base::test_support::prelude::*;
+/// let half = fixture_rational(1, 2);
+/// assert_eq!(fixture_add(&half, &half).fixture_to_string(), "1/1");
+/// ```
+pub mod prelude {
+    pub use super::{
+        fixture_add, fixture_integer, fixture_integer_add, fixture_integer_less,
+        fixture_integer_mul, fixture_integer_neg, fixture_integer_sub, fixture_integer_value,
+        fixture_less, fixture_mul, fixture_neg, fixture_rational, fixture_sub, FixtureContext,
+        FixtureNumberExt,
+    };
+    pub use filament_exact::{Cancel, CancelCause, ValueLimits};
+}
 
 /// Finite scalar budgets used by the shared replay test fixtures.
 pub const fn scalar_limits() -> ValueLimits {
@@ -66,7 +462,11 @@ pub fn function_source_documents(
 
 /// A structural node identity for a test fixture, distinct per `fill`.
 pub fn fixture_node(fill: u8) -> filament_exact::NodeKey {
-    fixture_key("fixture", vec![filament_exact::PathSegment::Text(fill.to_string())], 0)
+    fixture_key(
+        "fixture",
+        vec![filament_exact::PathSegment::Text(fill.to_string())],
+        0,
+    )
 }
 
 /// A structural node identity under the fixture limits.
@@ -158,15 +558,24 @@ pub fn is_effective_form(form: &serde_json::Value) -> bool {
 }
 
 /// The reduced rational `numerator / denominator` under the fixture limits.
-pub fn fixture_rational(numerator: u64, denominator: u64) -> filament_exact::Rational {
-    let (bounds, storage) = crate::shared_wire::serde_context();
+#[track_caller]
+pub fn fixture_rational<N, D>(numerator: N, denominator: D) -> filament_exact::Rational
+where
+    N: Into<i128>,
+    D: Into<i128>,
+{
+    let context = FixtureContext::new();
+    let numerator = filament_exact::Integer::from(numerator.into());
+    let denominator = filament_exact::Integer::from(denominator.into());
     filament_exact::Rational::from_parts(
-        &filament_exact::Integer::from(numerator),
-        &filament_exact::Integer::from(denominator),
-        bounds,
-        storage,
+        &numerator,
+        &denominator,
+        context.bounds(),
+        context.storage(),
     )
-    .expect("a fixture rational is admissible")
+    .unwrap_or_else(|stop| {
+        panic!("fixture rational {numerator:?}/{denominator:?} is admissible: {stop:?}")
+    })
 }
 
 /// The shared retained rational `numerator / denominator` under the fixture limits.
@@ -175,12 +584,8 @@ pub fn fixture_boxed_rational(
     denominator: u64,
 ) -> filament_exact::StorageBox<filament_exact::Rational> {
     let (bounds, storage) = crate::shared_wire::serde_context();
-    filament_exact::StorageBox::admitted(
-        fixture_rational(numerator, denominator),
-        bounds,
-        storage,
-    )
-    .expect("a fixture rational box is admissible")
+    filament_exact::StorageBox::admitted(fixture_rational(numerator, denominator), bounds, storage)
+        .expect("a fixture rational box is admissible")
 }
 
 /// The value bounds every replay unit-test fixture runs under.
@@ -194,12 +599,14 @@ pub fn fixture_storage() -> &'static filament_exact::StorageBudget {
 }
 
 /// A lexical identifier under the fixture limits.
+#[track_caller]
 pub fn fixture_identifier(text: &str) -> filament_exact::Identifier {
     filament_exact::Identifier::construct(text.to_owned(), fixture_bounds(), fixture_storage())
         .expect("a fixture identifier is admissible")
 }
 
 /// The integer a canonical decimal `text` spells, under the fixture limits.
+#[track_caller]
 pub fn fixture_integer(text: &str) -> filament_exact::Integer {
     filament_exact::Integer::parse_canonical(text, fixture_bounds(), fixture_storage())
         .expect("a fixture integer is admissible")
@@ -230,7 +637,7 @@ pub fn fixture_object_reference(
 /// A whole-number terminal rational under the fixture limits.
 pub fn fixture_exact(value: i64) -> crate::result::terminal_data::ExactRational {
     crate::result::terminal_data::ExactRational::new(
-        fixture_rational(value.unsigned_abs(), 1),
+        fixture_rational(i128::from(value.unsigned_abs()), 1_i128),
         fixture_bounds(),
         fixture_storage(),
     )
