@@ -12,8 +12,7 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::{BackendId, Code, ReductionKind, RequestIndex, SourceIdentity};
 use fsl_replay_base::proof_result::solver_basis::{SolverHorizon, SolverMethod};
-use fsl_replay_base::test_support::prelude::FixtureContext;
-use fsl_replay_base::test_support::prelude::fixture_rational;
+use fsl_replay_base::test_support::prelude::*;
 use fsl_route::ProviderParty;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -1099,7 +1098,7 @@ fn tc_774_function_contract_and_application_items_replay() {
     assert_eq!(wire.backend, "acme");
     assert_eq!(
         fsl_replay_certificate_check::request::decoder::decode(
-            wire.clone(),
+            wire.fixture_copy(),
             fsl_replay_base::bounds::ReplayLimits::default()
         )
         .unwrap()
@@ -1113,7 +1112,10 @@ fn tc_774_function_contract_and_application_items_replay() {
     assert_eq!(wire.byte_provision.len(), 1);
     assert_eq!(wire.byte_provision[0].2, SOURCE.as_bytes());
     let replayed =
-        crate::replay_packages::replay_with_fixture_packages(wire.clone(), ReplayLimits::default());
+        crate::replay_packages::replay_with_fixture_packages(
+            wire.fixture_copy(),
+            ReplayLimits::default(),
+        );
     let Ok(ReplayResult::Input(arm)) = &replayed else {
         panic!("expected an input replay, got {replayed:?}");
     };
@@ -1457,7 +1459,10 @@ fn tc_774_the_request_carries_the_emit_limit_and_replay_emits_under_it() {
     )
     .expect("a function-contract item");
     assert_eq!(wire.stage_limits.get("emit.output_bytes"), Some(&raised));
-    crate::replay_packages::replay_with_fixture_packages(wire.clone(), ReplayLimits::default())
+    crate::replay_packages::replay_with_fixture_packages(
+        wire.fixture_copy(),
+        ReplayLimits::default(),
+    )
         .expect("the raised limit replays");
 
     wire.stage_limits.insert("emit.output_bytes".to_owned(), 1);
