@@ -78,7 +78,7 @@ fn add_recorded_source_points<'a>(
     // The rows borrow the graph's own keys and origins; nothing is copied.
     graph
         .try_for_each_diagnostic_point(&mut PointBudget(owner), &mut |location, occurrence, _| {
-            points.push_source(graph, location, occurrence)
+            points.push_source(graph, location, occurrence).map(drop)
         })
         .map_err(super::native::Stop::Frame)
 }
@@ -116,7 +116,7 @@ pub(super) fn add_source_body_points<'a>(
         &mut |location| {
             let occurrence =
                 graph.diagnostic_point_at_with_budget(location, &mut *budget.borrow_mut())?;
-            points.push_source(graph, location, occurrence)
+            points.push_source(graph, location, occurrence).map(drop)
         },
     )
     .map_err(super::native::Stop::Frame)
