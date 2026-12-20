@@ -1766,6 +1766,7 @@ dependencies = [
  "filament-walk",
  "fsl-foundation",
  "fsl-replay",
+ "fsl-replay-base",
  "fsl-semantics",
  "ix-trace-rs",
  "serde_json",

@@ -197,7 +197,7 @@ pub fn fixture_integer_less(left: &Integer, right: &Integer) -> bool {
 /// ```
 /// use fsl_replay_base::test_support::prelude::*;
 /// let two = fixture_integer_value(2);
-/// assert_eq!(two.fixture_add(&two).fixture_to_string(), "4");
+/// assert_eq!(fixture_integer_add(&two, &two).fixture_to_string(), "4");
 /// ```
 pub trait FixtureNumberExt: Sized {
     /// A checked bounded copy of this number.
@@ -395,13 +395,18 @@ pub mod prelude {
     pub use super::{
         fixture_add, fixture_integer, fixture_integer_add, fixture_integer_less,
         fixture_integer_mul, fixture_integer_neg, fixture_integer_sub, fixture_integer_value,
-        fixture_less, fixture_mul, fixture_neg, fixture_rational, fixture_sub, FixtureContext,
-        FixtureNumberExt,
+        fixture_less, fixture_mul, fixture_neg, fixture_rational, fixture_sub, scalar_limits,
+        FixtureContext, FixtureNumberExt,
     };
     pub use filament_exact::{Cancel, CancelCause, ValueLimits};
 }
 
 /// Finite scalar budgets used by the shared replay test fixtures.
+///
+/// ```
+/// use fsl_replay_base::test_support::prelude::*;
+/// assert!(scalar_limits().integer_bits > 0);
+/// ```
 pub const fn scalar_limits() -> ValueLimits {
     ValueLimits {
         integer_bits: 65_536,
