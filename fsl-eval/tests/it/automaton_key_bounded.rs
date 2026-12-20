@@ -478,7 +478,7 @@ fn source_policy_keys_match_the_shared_canonical_translations() {
             vec![ContextBinding::instance(parameter.clone(), "c")],
         );
         for holds in [false, true] {
-            let mut meter = crate::ctx();
+            let meter = crate::ctx();
             let state = policy.advance(None, holds, &meter).unwrap();
             let expected = match state {
                 PolicyState::Safety(state) => {
@@ -533,7 +533,7 @@ fn source_policy_terminal_stutter_matches_the_batch_lasso() {
         let fixture = fixture(INFINITE, "c: Counter", "on origin", formula);
         let policy = StepPolicy::new(&fixture.clause).unwrap();
         for value in [0, 1] {
-            let mut meter = crate::ctx();
+            let meter = crate::ctx();
             let state = policy.advance(None, value >= 1, &meter).unwrap();
             let expected = outcome(
                 &fixture,
@@ -632,7 +632,7 @@ fn compact_eventual_source_monitors_preserve_order_and_reject_tampering() {
         PolicyState::Eventually(false),
         PolicyState::Eventually(true),
     ];
-    let mut meter = crate::ctx();
+    let meter = crate::ctx();
     let bytes = policy.encode_source_monitor(2, &states, &meter).unwrap();
     let header = b"fsl-eventual-monitor/v1";
     let mut expected = header.to_vec();
@@ -696,7 +696,7 @@ fn compact_safety_source_monitors_resume_ordered_instances_and_violations() {
     );
     let policy = StepPolicy::new(&fixture.clause).unwrap();
     assert!(policy.uses_compact_source_monitor());
-    let mut meter = crate::ctx();
+    let meter = crate::ctx();
     let safe = policy.advance(None, true, &meter).unwrap();
     let rejected = policy.advance(None, false, &meter).unwrap();
     assert_eq!(safe, PolicyState::Safety(SafetyState::Carried));
@@ -788,7 +788,7 @@ fn compact_source_monitor_kinds_are_not_interchangeable() {
     );
     let safety = StepPolicy::new(&safety.clause).unwrap();
     let eventual = StepPolicy::new(&eventual.clause).unwrap();
-    let mut meter = crate::ctx();
+    let meter = crate::ctx();
     let safety_bytes = safety
         .encode_source_monitor(1, &[PolicyState::Safety(SafetyState::Carried)], &meter)
         .unwrap();
@@ -837,7 +837,7 @@ fn compact_source_monitors_report_the_original_cancellation() {
     for formula in ["always holds(true)", "eventually holds(true)"] {
         let fixture = fixture(INFINITE, "c: Counter", "on origin", formula);
         let policy = StepPolicy::new(&fixture.clause).unwrap();
-        let mut meter = crate::ctx();
+        let meter = crate::ctx();
         let states = [
             policy.advance(None, true, &meter).unwrap(),
             policy.advance(None, false, &meter).unwrap(),
