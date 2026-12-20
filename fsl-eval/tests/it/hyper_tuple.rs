@@ -85,7 +85,7 @@ fn fixture_package(
 ) -> (String, PackageDeclarations) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let document = counters_document(operations, false);
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()], crate::shared_bounds(), &crate::builder()).unwrap();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -109,6 +109,8 @@ fn fixture_package(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        crate::shared_bounds(),
+        &crate::builder(),
     )
     .expect("the model selection admits");
     let mut package = PackageDeclarations::assemble(
@@ -117,6 +119,8 @@ fn fixture_package(
         built,
         models,
         Vec::new(),
+        crate::shared_bounds(),
+        &crate::builder(),
     )
     .expect("the unit assembles");
     // `mod` reads truncating integer division.

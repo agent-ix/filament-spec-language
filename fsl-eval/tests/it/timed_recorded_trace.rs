@@ -62,11 +62,13 @@ fn check(text: &str, timed_unit: Option<&str>) -> Vec<Result<ClauseCheck, String
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
     let packages =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("no packages");
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), crate::shared_bounds(), &crate::builder()).expect("no packages");
     let models = admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        crate::shared_bounds(),
+        &crate::builder(),
     )
     .expect("no model selection");
     let package = PackageDeclarations::assemble(
@@ -75,6 +77,8 @@ fn check(text: &str, timed_unit: Option<&str>) -> Vec<Result<ClauseCheck, String
         built,
         models,
         Vec::new(),
+        crate::shared_bounds(),
+        &crate::builder(),
     )
     .expect("the unit assembles");
     let clocks: BTreeMap<String, ClockConfiguration> = timed_unit
@@ -139,7 +143,7 @@ impl TemporalLetters for Samples<'_> {
 }
 
 fn ms(value: u64) -> Rational {
-    Rational::from_integer(Integer::from(value))
+    crate::support::kernel::whole(Integer::from(value))
 }
 
 /// FR-642-AC-1 and AC-2: the clause is admitted with a role clock; over the
@@ -182,16 +186,16 @@ fn a_timed_clause_over_a_record_trace_subject_is_checked_and_evaluated_pointwise
         .expect("the trace is readable")
     };
 
-    let finite = TimedTrace::new(vec![ms(0), ms(150)]).unwrap();
+    let finite = TimedTrace::new(vec![ms(0), ms(150)], &crate::ctx()).unwrap();
     assert_temporal_outcome(
         &run(finite, vec![(true, false), (false, true)]),
         &TemporalOutcome::Pending,
     );
 
     let samples = vec![(true, false), (false, true), (true, false)];
-    let held = TimedTrace::lasso(vec![ms(0), ms(100), ms(120)], 1, ms(200)).unwrap();
+    let held = TimedTrace::lasso(vec![ms(0), ms(100), ms(120)], 1, ms(200), &crate::ctx()).unwrap();
     assert_temporal_outcome(&run(held, samples.clone()), &TemporalOutcome::Holds);
-    let late = TimedTrace::lasso(vec![ms(0), ms(100), ms(120)], 1, ms(400)).unwrap();
+    let late = TimedTrace::lasso(vec![ms(0), ms(100), ms(120)], 1, ms(400), &crate::ctx()).unwrap();
     assert!(
         matches!(run(late, samples), TemporalOutcome::Violated { .. }),
         "a loop request answered 380 ms later violates the 200 ms window"
@@ -232,10 +236,10 @@ fn timed_intervals_compare_rational_stamps_exactly() {
         other => panic!("one admitted clause, not {other:?}"),
     };
     let third = |numerator: i64| {
-        Rational::new(Integer::from(numerator), Integer::from(3_i64)).expect("a rational stamp")
+        crate::support::kernel::rational(Integer::from(numerator), Integer::from(3_i64)).expect("a rational stamp")
     };
     let run = |late: Rational| {
-        let trace = TimedTrace::new(vec![ms(0), late]).unwrap();
+        let trace = TimedTrace::new(vec![ms(0), late], &crate::ctx()).unwrap();
         let mut letters = Samples {
             text: &text,
             clause: &clause,
@@ -283,7 +287,7 @@ fn a_later_stamp_completes_a_timed_window_without_through() {
         let mut meter = crate::ctx();
         evaluate_timed_at(
             &clause,
-            &TimedTrace::new(stamps).unwrap(),
+            &TimedTrace::new(stamps, &crate::ctx()).unwrap(),
             TemporalPosition::new(0),
             &mut letters,
             &mut meter,
@@ -336,7 +340,7 @@ fn a_role_clock_clause_reads_its_bounds_in_its_binding_unit() {
         let mut meter = crate::ctx();
         evaluate_timed_at(
             &clause,
-            &TimedTrace::new(stamps).unwrap(),
+            &TimedTrace::new(stamps, &crate::ctx()).unwrap(),
             TemporalPosition::new(0),
             &mut letters,
             &mut meter,

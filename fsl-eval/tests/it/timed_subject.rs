@@ -307,7 +307,7 @@ fn try_world_of_mode(
     objects: Json,
     mode: CheckMode,
 ) -> Result<World, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()], crate::shared_bounds(), &crate::builder()).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -381,7 +381,7 @@ fn model_request<'w>(
 }
 
 fn exact(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("a rational")
+    crate::support::kernel::rational(Integer::from(numerator), Integer::from(denominator)).expect("a rational")
 }
 
 /// The transition identity of `operation` on `c`, as the timed subject
@@ -393,7 +393,7 @@ fn transition(
 ) -> ModelTransition {
     let suffix = format!("Call/{name}");
     timed
-        .guarded_steps(behaviour.last().state().discrete())
+        .guarded_steps(behaviour.last().state().discrete(), &mut crate::ctx())
         .expect("the state expands")
         .into_iter()
         .find(|step| step.operation().contains(&suffix))
@@ -414,38 +414,38 @@ fn rpc_delays_and_steps_read_exact_clock_values() {
     let timed = TimedSystem::new(&system, "M", &crate::ctx()).expect("a timed subject");
     assert_eq!(timed.places().len(), 1);
     let [initial] = &timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")[..]
     else {
         panic!("one initial state");
     };
     assert!(timed
-        .delay(initial, &exact(7, 1))
+        .delay(initial, &exact(7, 1), &mut crate::ctx())
         .expect("decided")
         .is_some());
 
-    let mut behaviour = TimedBehaviour::new(initial.clone());
+    let mut behaviour = TimedBehaviour::new(initial.clone(), &crate::ctx());
     let send = transition(&timed, &behaviour, "send");
     behaviour
         .advance(&timed, &exact(0, 1), &send)
         .expect("send at 0");
     let waiting = behaviour.last().state().clone();
     assert!(timed
-        .delay(&waiting, &exact(3, 1))
+        .delay(&waiting, &exact(3, 1), &mut crate::ctx())
         .expect("decided")
         .is_some());
     assert!(timed
-        .delay(&waiting, &exact(3001, 1000))
+        .delay(&waiting, &exact(3001, 1000), &mut crate::ctx())
         .expect("decided")
         .is_none());
     let reply = transition(&timed, &behaviour, "reply");
     let enabled_after = |delay: Rational| {
         let delayed = timed
-            .delay(&waiting, &delay)
+            .delay(&waiting, &delay, &mut crate::ctx())
             .expect("decided")
             .expect("admissible");
         timed
-            .steps(&delayed)
+            .steps(&delayed, &mut crate::ctx())
             .expect("decided")
             .iter()
             .any(|(step, _)| step.transition() == &reply)
@@ -464,7 +464,7 @@ fn rpc_delays_and_steps_read_exact_clock_values() {
     assert_eq!(stamps, [exact(0, 1), exact(0, 1), exact(5, 2)]);
     assert_eq!(behaviour.last().state().clocks().values(), [exact(5, 2)]);
     // A delay past the server deadline before `reply` is refused.
-    let mut late = TimedBehaviour::new(initial.clone());
+    let mut late = TimedBehaviour::new(initial.clone(), &crate::ctx());
     late.advance(&timed, &exact(0, 1), &send).expect("send");
     assert!(matches!(
         late.advance(&timed, &exact(7, 2), &reply),
@@ -494,13 +494,13 @@ fn a_timed_source_step_carries_its_checked_task_release_bindings() {
             release.operation().key().clone(),
         )]);
     let [initial] = &timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")[..]
     else {
         panic!("one initial state");
     };
     let send = timed
-        .guarded_steps(initial.discrete())
+        .guarded_steps(initial.discrete(), &mut crate::ctx())
         .expect("source transitions")
         .into_iter()
         .find(|step| step.operation().contains("Call/send"))
@@ -532,17 +532,17 @@ fn stochastic_rpc_exposes_checked_delay_windows() {
     let system = system(&world);
     let timed = TimedSystem::new(&system, "M", &crate::ctx()).expect("a timed subject");
     let initial = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let mut behaviour = TimedBehaviour::new(initial);
+    let mut behaviour = TimedBehaviour::new(initial, &crate::ctx());
     let send = transition(&timed, &behaviour, "send");
     behaviour
         .advance(&timed, &exact(0, 1), &send)
         .expect("send at time zero");
 
     let windows = timed
-        .scheduled_windows(behaviour.last().state())
+        .scheduled_windows(behaviour.last().state(), &mut crate::ctx())
         .expect("exact windows");
     let reply = windows
         .iter()
@@ -587,6 +587,7 @@ fn stochastic_rpc_exposes_checked_delay_windows() {
                 choice: 0,
             },
             8,
+            &mut crate::ctx(),
         )
         .expect("the stochastic race draws");
         let path: Vec<_> = race
@@ -643,12 +644,10 @@ fn stochastic_rpc_exposes_checked_delay_windows() {
     assert!(!timed_sample.steps.is_empty());
     assert!(*timed_sample.run.last().stamp() <= exact(3, 1));
 
-    let mut replied = TimedBehaviour::new(
-        timed
-            .initial()
+    let mut replied = TimedBehaviour::new(timed
+            .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs")
-            .remove(0),
-    );
+            .remove(0), &crate::ctx());
     let send = transition(&timed, &replied, "send");
     replied.advance(&timed, &exact(0, 1), &send).expect("send");
     let reply = transition(&timed, &replied, "reply");
@@ -656,7 +655,7 @@ fn stochastic_rpc_exposes_checked_delay_windows() {
         .advance(&timed, &exact(1, 1), &reply)
         .expect("reply");
     let reset = timed
-        .scheduled_windows(replied.last().state())
+        .scheduled_windows(replied.last().state(), &mut crate::ctx())
         .expect("reset window")
         .into_iter()
         .find(|window| window.transition.operation().contains("Call/reset"))
@@ -674,6 +673,7 @@ fn stochastic_rpc_exposes_checked_delay_windows() {
             choice: 0,
         },
         8,
+        &crate::ctx(),
     )
     .expect("a conditioned exponential draw");
     let replayed = fsl_eval::simulation::draw_timed_delay(
@@ -686,6 +686,7 @@ fn stochastic_rpc_exposes_checked_delay_windows() {
             choice: 0,
         },
         8,
+        &crate::ctx(),
     )
     .expect("the same draw recomputes");
     assert_eq!(first, replayed);
@@ -707,7 +708,7 @@ fn timed_sample_stops_at_its_transition_budget() {
     let system = system(&world);
     let timed = TimedSystem::new(&system, "M", &crate::ctx()).expect("a timed subject");
     let initial = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let workload = world
@@ -751,10 +752,10 @@ fn timed_sampling_refuses_a_free_delay_race() {
     let system = system(&world);
     let timed = TimedSystem::new(&system, "M", &crate::ctx()).expect("a timed subject");
     let initial = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let mut behaviour = TimedBehaviour::new(initial);
+    let mut behaviour = TimedBehaviour::new(initial, &crate::ctx());
     let send = transition(&timed, &behaviour, "send");
     behaviour
         .advance(&timed, &exact(0, 1), &send)
@@ -778,6 +779,7 @@ fn timed_sampling_refuses_a_free_delay_race() {
                     choice: 0,
                 },
                 8,
+                &mut crate::ctx(),
             )
             .expect("a free-delay race is represented as a scheduler choice");
             let choice = race.scheduler_choice?;
@@ -835,12 +837,12 @@ fn a_timed_post_state_key_changes_with_its_clock_value_alone() {
     let system = system(&world);
     let timed = TimedSystem::new(&system, "M", &crate::ctx()).expect("a timed subject");
     let [initial] = &timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")[..]
     else {
         panic!("one initial state");
     };
-    let mut behaviour = TimedBehaviour::new(initial.clone());
+    let mut behaviour = TimedBehaviour::new(initial.clone(), &crate::ctx());
     for (operation, delay) in [("send", 0), ("timeout", 3), ("reply", 0)] {
         let step = transition(&timed, &behaviour, operation);
         behaviour
@@ -853,15 +855,15 @@ fn a_timed_post_state_key_changes_with_its_clock_value_alone() {
         .collect();
     assert_eq!(posts.len(), 3);
     for (index, post) in posts.iter().enumerate() {
-        let state_key = timed.state_key(post).expect("a state_key");
+        let state_key = timed.state_key(post, &crate::ctx()).expect("a state_key");
         assert_eq!(
-            timed.state_key(&post.clone()).expect("a state_key"),
+            timed.state_key(&post.clone(), &crate::ctx()).expect("a state_key"),
             state_key,
             "step {index}: an equal timed state has an equal state_key"
         );
-        let shifted = TimedState::new(post.discrete().clone(), post.clocks().delayed(&exact(1, 2)));
+        let shifted = TimedState::new(post.discrete().clone(), post.clocks().delayed(&exact(1, 2), crate::shared_bounds(), &crate::builder()));
         assert_ne!(
-            timed.state_key(&shifted).expect("a state_key"),
+            timed.state_key(&shifted, &crate::ctx()).expect("a state_key"),
             state_key,
             "step {index}: only the clock value changed"
         );
@@ -898,6 +900,8 @@ fn same_type_populations_refuse_colliding_owner_keys_before_clock_evaluation() {
         &world.snapshots,
         &world.initial,
         ObservationLimits::default(),
+        crate::shared_bounds(),
+        &crate::builder(),
     )
     .expect("the one-population control admits before the repeated owner is added");
     assert_eq!(
@@ -930,6 +934,8 @@ fn same_type_populations_refuse_colliding_owner_keys_before_clock_evaluation() {
         &world.snapshots,
         &world.initial,
         ObservationLimits::default(),
+        crate::shared_bounds(),
+        &crate::builder(),
     )
     .expect_err("equal native owner identities need population-qualified storage");
     let fsl_semantics::model::observation::AdmissionFailure::Refused(record) = failure else {
@@ -965,6 +971,8 @@ fn same_type_populations_refuse_colliding_owner_keys_before_clock_evaluation() {
         &world.snapshots,
         &world.initial,
         ObservationLimits::default(),
+        crate::shared_bounds(),
+        &crate::builder(),
     )
     .expect("two explicit populations with distinct native keys admit");
     let calls = environment
@@ -1050,6 +1058,8 @@ fn raw_reference_field_origins_keep_the_target_population_beside_the_holder() {
         &world.snapshots,
         &world.initial,
         ObservationLimits::default(),
+        crate::shared_bounds(),
+        &crate::builder(),
     )
     .expect("legally admitted same-type populations with different owner keys");
     let calls = environment
@@ -1207,6 +1217,8 @@ fn raw_reference_origins_share_deep_prefixes_across_a_wide_sequence() {
         &world.snapshots,
         &world.initial,
         ObservationLimits::default(),
+        crate::shared_bounds(),
+        &crate::builder(),
     )
     .expect("actual nested reference input admits");
     let holder = environment
@@ -1363,8 +1375,8 @@ fn clock_reference_enumeration_on_the_source_route() {
         }, &mut crate::ctx());
         result.map(|system| {
             (
-                fsl_eval::simulation::model::check_model_bounds(&system, BOUND_POSITIONS),
-                system.clock_reference_identities(),
+                fsl_eval::simulation::model::check_model_bounds(&system, BOUND_POSITIONS, &crate::ctx()),
+                system.clock_reference_identities(&crate::ctx()),
             )
         })
     }
@@ -1455,7 +1467,7 @@ fn clock_reference_enumeration_on_the_source_route() {
                 &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
             )
             .expect("the admitted supply joins")
-            .with_call_model(&world.packages, ModelNormalizationLimits::default());
+            .with_call_model(&world.packages, ModelNormalizationLimits::default(), crate::shared_bounds(), &crate::builder());
         let input = fsl_eval::simulation::model::PackageModelInput::of_timed_trace(
             &bare,
             &world.packages,
@@ -1478,7 +1490,7 @@ fn source_clock_reference_admission_retains_values_per_owner() {
     let world = transported_clock_world();
     let system = system_over(&world, &["c1", "c2"]);
     let initial = &system
-        .initial_states()
+        .initial_states(&crate::ctx())
         .expect("the fixture native initial domain constructs")[0];
     assert_transported_clock_values(initial.state());
 }
@@ -1492,7 +1504,7 @@ fn bare_clock_reference_admission_retains_values_per_owner() {
     with_bare_system(&world, true, |system| {
         let system = system.expect("the Bare route admits transported clock data");
         let initial = &system
-            .initial_states()
+            .initial_states(&crate::ctx())
             .expect("the Bare native initial domain constructs")[0];
         assert_transported_clock_values(initial.state());
     });
@@ -1528,7 +1540,7 @@ fn bare_clock_reference_simulation_reconstructs_the_selected_call_representation
     with_bare_system(&world, false, |system| {
         let system = system.expect("simulation retains the supplied normalized Call owner");
         let initial = &system
-            .initial_states()
+            .initial_states(&crate::ctx())
             .expect("the reconstructed domain constructs")[0];
         assert_transported_clock_values(initial.state());
     });
@@ -1546,7 +1558,7 @@ fn with_bare_system<R>(
 ) -> R {
     with_bare(world, |mut bare| {
         if call_model {
-            bare = bare.with_call_model(&world.packages, ModelNormalizationLimits::default());
+            bare = bare.with_call_model(&world.packages, ModelNormalizationLimits::default(), crate::shared_bounds(), &crate::builder());
         }
         let input = fsl_eval::simulation::model::PackageModelInput::of_timed_trace(
             &bare,
@@ -1743,6 +1755,7 @@ protocol Gate using p over (input: M::Call) on origin {
         &capacities,
         &world.package,
         BOUND_POSITIONS,
+        &crate::ctx(),
     ) else {
         panic!("both ordinary binder positions require bounds");
     };
@@ -1780,13 +1793,13 @@ protocol Gate using p over (input: M::Call) on origin {
             ),
         ]
     );
-    check_model_bounds(&model, BOUND_POSITIONS)
+    check_model_bounds(&model, BOUND_POSITIONS, &crate::ctx())
         .expect("native clocks need no Clock-reference data domain");
     assert!(required.clock_references.is_empty());
     assert!(required.capacities.is_empty());
     assert!(
         matches!(
-            check_protocol_bounds(&model, protocol, &capacities, &world.package, 0),
+            check_protocol_bounds(&model, protocol, &capacities, &world.package, 0, &crate::ctx()),
             Err(NotSimulated::Extent(
                 fsl_semantics::family::ClassifyFailure::Limit(_)
             )),
@@ -1806,22 +1819,22 @@ fn an_urgent_state_admits_no_positive_delay() {
     let urgent_system = system(&urgent);
     let timed = TimedSystem::new(&urgent_system, "M", &crate::ctx()).expect("a timed subject");
     let initial = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let mut behaviour = TimedBehaviour::new(initial);
+    let mut behaviour = TimedBehaviour::new(initial, &crate::ctx());
     let send = transition(&timed, &behaviour, "send");
     behaviour
         .advance(&timed, &exact(0, 1), &send)
         .expect("send at 0");
     let waiting = behaviour.last().state().clone();
-    assert!(timed.is_urgent(waiting.discrete()).expect("decided"));
+    assert!(timed.is_urgent(waiting.discrete(), &mut crate::ctx()).expect("decided"));
     assert!(timed
-        .delay(&waiting, &exact(1, 1000))
+        .delay(&waiting, &exact(1, 1000), &mut crate::ctx())
         .expect("decided")
         .is_none());
     assert!(timed
-        .delay(&waiting, &exact(0, 1))
+        .delay(&waiting, &exact(0, 1), &mut crate::ctx())
         .expect("decided")
         .is_some());
 
@@ -1830,27 +1843,25 @@ fn an_urgent_state_admits_no_positive_delay() {
     let plain = world(&rpc_unit(4, ""));
     let plain_system = system(&plain);
     let timed = TimedSystem::new(&plain_system, "M", &crate::ctx()).expect("a timed subject");
-    let mut behaviour = TimedBehaviour::new(
-        timed
-            .initial()
+    let mut behaviour = TimedBehaviour::new(timed
+            .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs")
-            .remove(0),
-    );
+            .remove(0), &crate::ctx());
     let send = transition(&timed, &behaviour, "send");
     behaviour
         .advance(&timed, &exact(0, 1), &send)
         .expect("send");
     assert!(!timed
-        .is_quiescent(behaviour.last().state().discrete())
+        .is_quiescent(behaviour.last().state().discrete(), &mut crate::ctx())
         .expect("decided"));
     let reply = transition(&timed, &behaviour, "reply");
     behaviour
         .advance(&timed, &exact(1, 1), &reply)
         .expect("reply");
     let replied = behaviour.last().state();
-    assert!(timed.is_quiescent(replied.discrete()).expect("decided"));
+    assert!(timed.is_quiescent(replied.discrete(), &mut crate::ctx()).expect("decided"));
     assert!(timed
-        .delay(replied, &exact(100, 1))
+        .delay(replied, &exact(100, 1), &mut crate::ctx())
         .expect("decided")
         .is_some());
 }
@@ -1881,11 +1892,11 @@ fn a_refused_guard_does_not_make_an_urgent_operation_look_disabled() {
     let system = system(&world);
     let timed = TimedSystem::new(&system, "M", &crate::ctx()).expect("a timed model");
     let initial = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the original timed initial states complete")
         .remove(0);
     let expansion = timed
-        .guarded_expansion(initial.discrete())
+        .guarded_expansion(initial.discrete(), &mut crate::ctx())
         .expect("the state expands");
     assert!(expansion.undefined.is_none(), "not an undefined guard");
     assert!(
@@ -1897,25 +1908,25 @@ fn a_refused_guard_does_not_make_an_urgent_operation_look_disabled() {
         expansion.refused
     );
     assert!(
-        timed.is_urgent(initial.discrete()).is_err(),
+        timed.is_urgent(initial.discrete(), &mut crate::ctx()).is_err(),
         "a refused urgent guard is undecided, not a disabled operation"
     );
     assert!(
         matches!(
-            timed.guarded_steps(initial.discrete()),
+            timed.guarded_steps(initial.discrete(), &mut crate::ctx()),
             Err(fsl_eval::simulation::model::TimedStop::Undecided(_))
         ),
         "ordinary timed step expansion preserves the refusal"
     );
     assert!(
         matches!(
-            timed.steps_reading_undefined_as_disabled(&initial),
+            timed.steps_reading_undefined_as_disabled(&initial, &mut crate::ctx()),
             Err(fsl_eval::simulation::model::TimedStop::Undecided(_))
         ),
         "the undefined-as-disabled route still preserves a refusal"
     );
     let timed = timed.retaining_plan_predicate_stops();
-    let retained = timed.is_urgent(initial.discrete());
+    let retained = timed.is_urgent(initial.discrete(), &mut crate::ctx());
     let Err(fsl_eval::simulation::model::TimedStop::PredicateReadingRefused(original)) = retained
     else {
         panic!("the final plan urgency check retains the native refusal: {retained:?}");
@@ -1950,12 +1961,10 @@ fn a_quiescent_end_reads_as_an_idle_tail() {
     );
     let system = system(&world);
     let timed = TimedSystem::new(&system, "M", &crate::ctx()).expect("a timed subject");
-    let mut behaviour = TimedBehaviour::new(
-        timed
-            .initial()
+    let mut behaviour = TimedBehaviour::new(timed
+            .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs")
-            .remove(0),
-    );
+            .remove(0), &crate::ctx());
     let send = transition(&timed, &behaviour, "send");
     behaviour
         .advance(&timed, &exact(0, 1), &send)
@@ -1981,7 +1990,7 @@ fn a_quiescent_end_reads_as_an_idle_tail() {
     assert!(!closed.is_lasso());
     assert_eq!(closed.stamps().len(), 3);
 
-    let letters = system.clause_letters(node).expect("the clause has letters");
+    let letters = system.clause_letters(node, &crate::ctx()).expect("the clause has letters");
     let instance = ModelInstance {
         population: DeclarationKey {
             package: PACKAGE.to_owned(),
@@ -2032,12 +2041,10 @@ fn under_event_position_the_execution_closes_at_its_last_position() {
     );
     let system = system(&world);
     let timed = TimedSystem::new(&system, "M", &crate::ctx()).expect("a timed subject");
-    let mut behaviour = TimedBehaviour::new(
-        timed
-            .initial()
+    let mut behaviour = TimedBehaviour::new(timed
+            .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs")
-            .remove(0),
-    );
+            .remove(0), &crate::ctx());
     for (operation, delay) in [("send", 0), ("reply", 1)] {
         let step = transition(&timed, &behaviour, operation);
         behaviour
@@ -2082,7 +2089,7 @@ fn under_event_position_the_execution_closes_at_its_last_position() {
     let at = |clause: usize, position: u64| {
         let node = &world.package.checked().temporal_clauses()[clause];
         let evaluator_clause = node.clause();
-        let letters = system.clause_letters(node).expect("the clause has letters");
+        let letters = system.clause_letters(node, &crate::ctx()).expect("the clause has letters");
         let mut letters = BehaviourLetters::new(&letters, &instance, &behaviour);
         let BehaviourReading::Untimed(trace) = reading(clause) else {
             panic!("an untimed reading");
@@ -2121,14 +2128,12 @@ fn a_tick_source_stamps_positions_by_tick_count() {
     );
     let system = system(&world);
     let timed = TimedSystem::new(&system, "M", &crate::ctx()).expect("a timed subject");
-    let mut behaviour = TimedBehaviour::new(
-        timed
-            .initial()
+    let mut behaviour = TimedBehaviour::new(timed
+            .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs")
-            .remove(0),
-    );
+            .remove(0), &crate::ctx());
     assert!(timed
-        .delay(behaviour.last().state(), &exact(1, 1))
+        .delay(behaviour.last().state(), &exact(1, 1), &mut crate::ctx())
         .expect("decided")
         .is_none());
     for name in ["work", "tick", "work", "tick"] {
@@ -2193,10 +2198,10 @@ fn every_object_holds_its_own_clock_of_every_clock_field() {
         huge
     );
     let initial = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    assert_eq!(timed.live_clocks(initial.discrete()), 64);
+    assert_eq!(timed.live_clocks(initial.discrete(), &crate::ctx()), 64);
     assert!(initial
         .clocks()
         .values()
@@ -2240,12 +2245,10 @@ fn a_claim_reads_alike_with_and_without_time_stamps() {
         );
         let system = system(&world);
         let timed = TimedSystem::new(&system, "M", &crate::ctx()).expect("a timed subject");
-        let mut behaviour = TimedBehaviour::new(
-            timed
-                .initial()
+        let mut behaviour = TimedBehaviour::new(timed
+                .initial(&crate::ctx())
                 .expect("the fixture native initial domain constructs")
-                .remove(0),
-        );
+                .remove(0), &crate::ctx());
         let send = transition(&timed, &behaviour, "send");
         behaviour
             .advance(&timed, &exact(0, 1), &send)
@@ -2256,7 +2259,7 @@ fn a_claim_reads_alike_with_and_without_time_stamps() {
             .expect("reply");
         let node = &world.package.checked().temporal_clauses()[0];
         let evaluator_clause = node.clause();
-        let letters = system.clause_letters(node).expect("letters");
+        let letters = system.clause_letters(node, &crate::ctx()).expect("letters");
         let stamped = behaviour.timed_trace(&timed, true).expect("a timed lasso");
         (0..3)
             .map(|position| {
@@ -2313,12 +2316,12 @@ fn a_created_objects_clock_starts_at_its_write() {
     let timed = TimedSystem::new(&system, "M", &crate::ctx()).expect("a timed subject");
     assert_eq!(timed.places().len(), 2);
     let initial = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    assert_eq!(timed.live_clocks(initial.discrete()), 1);
+    assert_eq!(timed.live_clocks(initial.discrete(), &crate::ctx()), 1);
     let delayed = timed
-        .delay(&initial, &exact(2, 1))
+        .delay(&initial, &exact(2, 1), &mut crate::ctx())
         .expect("decided")
         .expect("Idle is quiescent");
     let fresh = |state: &fsl_eval::simulation::model::TimedState| {
@@ -2328,14 +2331,14 @@ fn a_created_objects_clock_starts_at_its_write() {
             .position(|place| place.present(state.discrete()) && !place.present(delayed.discrete()))
     };
     let (step, created) = timed
-        .steps(&delayed)
+        .steps(&delayed, &mut crate::ctx())
         .expect("decided")
         .into_iter()
         .find(|(step, reached)| step.operation().contains("Call/spawn") && fresh(reached).is_some())
         .expect("spawn creates d");
     let d = fresh(&created).expect("d is new");
     assert_eq!(timed.places()[d].object().object().as_str(), "d");
-    assert_eq!(timed.live_clocks(created.discrete()), 2);
+    assert_eq!(timed.live_clocks(created.discrete(), &crate::ctx()), 2);
     assert!(step.resets().contains(&(d, exact(0, 1))));
     let c = 1 - d;
     assert_eq!(created.clocks().get(d), Some(&exact(0, 1)));
@@ -2367,66 +2370,62 @@ fn a_strict_guard_time_locks_where_a_closed_one_does_not() {
     let strict = world(&rpc_unit_guarded(3, ">", ""));
     let strict_system = system(&strict);
     let timed = TimedSystem::new(&strict_system, "M", &crate::ctx()).expect("a timed subject");
-    let mut behaviour = TimedBehaviour::new(
-        timed
-            .initial()
+    let mut behaviour = TimedBehaviour::new(timed
+            .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs")
-            .remove(0),
-    );
+            .remove(0), &crate::ctx());
     let send = transition(&timed, &behaviour, "send");
     behaviour
         .advance(&timed, &exact(0, 1), &send)
         .expect("send");
     let locked = timed
-        .delay(behaviour.last().state(), &exact(3, 1))
+        .delay(behaviour.last().state(), &exact(3, 1), &mut crate::ctx())
         .expect("decided")
         .expect("admissible");
     assert_eq!(
-        timed.time_lock(&locked, 64).expect("decided"),
+        timed.time_lock(&locked, 64, &mut crate::ctx()).expect("decided"),
         Some(TimeLock::Local)
     );
     assert_eq!(
-        timed.terminal_class(&locked).expect("decided"),
+        timed.terminal_class(&locked, &mut crate::ctx()).expect("decided"),
         TimedTerminalClass::TimeLock
     );
-    assert!(!timed.deadlocked(&locked).expect("decided"));
+    assert!(!timed.deadlocked(&locked, &mut crate::ctx()).expect("decided"));
     // The invariant bound is closed, so the lock is attained.
     assert_eq!(
-        timed.time_lock_attained(&locked).expect("decided"),
+        timed.time_lock_attained(&locked, &mut crate::ctx()).expect("decided"),
         Some(true)
     );
 
     let plain = world(&rpc_unit(3, ""));
     let plain_system = system(&plain);
     let timed = TimedSystem::new(&plain_system, "M", &crate::ctx()).expect("a timed subject");
-    let mut behaviour = TimedBehaviour::new(
-        timed
-            .initial()
+    let mut behaviour = TimedBehaviour::new(timed
+            .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs")
-            .remove(0),
-    );
+            .remove(0), &crate::ctx());
     let send = transition(&timed, &behaviour, "send");
     behaviour
         .advance(&timed, &exact(0, 1), &send)
         .expect("send");
     let waiting = timed
-        .delay(behaviour.last().state(), &exact(3, 1))
+        .delay(behaviour.last().state(), &exact(3, 1), &mut crate::ctx())
         .expect("decided")
         .expect("admissible");
-    assert_eq!(timed.time_lock(&waiting, 64).expect("decided"), None);
-    assert_eq!(timed.time_lock_attained(&waiting).expect("decided"), None);
+    assert_eq!(timed.time_lock(&waiting, 64, &mut crate::ctx()).expect("decided"), None);
+    assert_eq!(timed.time_lock_attained(&waiting, &mut crate::ctx()).expect("decided"), None);
     let reply = transition(&timed, &behaviour, "reply");
     behaviour
         .advance(&timed, &exact(2, 1), &reply)
         .expect("reply");
     let replied = behaviour.last().state();
     assert_eq!(replied.clocks().values(), [exact(2, 1)]);
-    assert!(timed.is_quiescent(replied.discrete()).expect("decided"));
+    assert!(timed.is_quiescent(replied.discrete(), &mut crate::ctx()).expect("decided"));
     assert_eq!(
-        timed.terminal_class(replied).expect("decided"),
+        timed.terminal_class(replied, &mut crate::ctx()).expect("decided"),
         TimedTerminalClass::NotTerminal
     );
-    assert!(!timed.deadlocked(replied).expect("decided"));
+    assert!(!timed.deadlocked(replied, &mut crate::ctx()).expect("decided"));
 }
 
 /// Part of FR-232-AC-3 (TC-687): in `Stall` the timed state
@@ -2446,21 +2445,21 @@ fn a_stall_that_only_pings_is_a_non_local_time_lock() {
     let stall_system = system(&stall);
     let timed = TimedSystem::new(&stall_system, "M", &crate::ctx()).expect("a timed subject");
     let initial = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    assert_eq!(timed.time_lock(&initial, 64).expect("decided"), None);
+    assert_eq!(timed.time_lock(&initial, 64, &mut crate::ctx()).expect("decided"), None);
     let stuck = timed
-        .delay(&initial, &exact(1, 1))
+        .delay(&initial, &exact(1, 1), &mut crate::ctx())
         .expect("decided")
         .expect("admissible");
     assert!(timed
-        .delay(&stuck, &exact(1, 1000))
+        .delay(&stuck, &exact(1, 1000), &mut crate::ctx())
         .expect("decided")
         .is_none());
-    assert_eq!(timed.steps(&stuck).expect("decided").len(), 1);
+    assert_eq!(timed.steps(&stuck, &mut crate::ctx()).expect("decided").len(), 1);
     assert_eq!(
-        timed.time_lock(&stuck, 64).expect("decided"),
+        timed.time_lock(&stuck, 64, &mut crate::ctx()).expect("decided"),
         Some(TimeLock::NonLocal)
     );
 }
@@ -2482,12 +2481,10 @@ fn weak_fairness_reads_enabledness_at_every_instant_of_the_loop() {
         ));
         let serve_system = system(&serve);
         let timed = TimedSystem::new(&serve_system, "M", &crate::ctx()).expect("a timed subject");
-        let mut behaviour = TimedBehaviour::new(
-            timed
-                .initial()
+        let mut behaviour = TimedBehaviour::new(timed
+                .initial(&crate::ctx())
                 .expect("the fixture native initial domain constructs")
-                .remove(0),
-        );
+                .remove(0), &crate::ctx());
         let idle = transition(&timed, &behaviour, "work");
         behaviour
             .advance(&timed, &exact(2, 1), &idle)
@@ -2524,12 +2521,10 @@ fn an_idle_tail_is_unfair_to_a_constraint_its_delay_enables() {
         ));
         let serve_system = system(&serve);
         let timed = TimedSystem::new(&serve_system, "M", &crate::ctx()).expect("a timed subject");
-        let behaviour = TimedBehaviour::new(
-            timed
-                .initial()
+        let behaviour = TimedBehaviour::new(timed
+                .initial(&crate::ctx())
                 .expect("the fixture native initial domain constructs")
-                .remove(0),
-        );
+                .remove(0), &crate::ctx());
         timed
             .weakly_fair(&behaviour, 0, &exact(2, 1), |step| {
                 step.operation().contains("Call/timeout")
@@ -2558,12 +2553,10 @@ fn a_huge_guard_constant_decides_fairness_as_a_small_one_does() {
         ));
         let serve_system = system(&serve);
         let timed = TimedSystem::new(&serve_system, "M", &crate::ctx()).expect("a timed subject");
-        let behaviour = TimedBehaviour::new(
-            timed
-                .initial()
+        let behaviour = TimedBehaviour::new(timed
+                .initial(&crate::ctx())
                 .expect("the fixture native initial domain constructs")
-                .remove(0),
-        );
+                .remove(0), &crate::ctx());
         timed
             .weakly_fair(&behaviour, 0, &exact(2, 1), |step| {
                 step.operation().contains("Call/timeout")
@@ -2665,7 +2658,7 @@ fn every_object_holds_its_own_clock_of_every_record_place() {
         assert_eq!(owners, ["c", "d", "e"]);
     }
     let [initial] = &timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")[..]
     else {
         panic!("one initial state");
@@ -2678,17 +2671,17 @@ fn every_object_holds_its_own_clock_of_every_record_place() {
         .count();
     assert_eq!(held, 3);
     let state_key = timed
-        .state_key(initial)
+        .state_key(initial, &crate::ctx())
         .expect("a record state has a state_key");
     assert_eq!(
-        timed.state_key(&initial.clone()).expect("a state_key"),
+        timed.state_key(&initial.clone(), &crate::ctx()).expect("a state_key"),
         state_key
     );
     let shifted = TimedState::new(
         initial.discrete().clone(),
-        initial.clocks().delayed(&exact(1, 2)),
+        initial.clocks().delayed(&exact(1, 2), crate::shared_bounds(), &crate::builder()),
     );
-    assert_ne!(timed.state_key(&shifted).expect("a state_key"), state_key);
+    assert_ne!(timed.state_key(&shifted, &crate::ctx()).expect("a state_key"), state_key);
     // One value at `t.x` and the other at `t.y` are two states.
     let at = |name: &str| {
         timed
@@ -2706,8 +2699,8 @@ fn every_object_holds_its_own_clock_of_every_record_place() {
         timed
             .state_key(&TimedState::new(
                 initial.discrete().clone(),
-                ClockValuation::new(values),
-            ))
+                ClockValuation::new(values, crate::shared_bounds(), &crate::builder()),
+            ), &crate::ctx())
             .expect("a state_key")
     };
     assert_ne!(one_at(at("t.x")), one_at(at("t.y")));
@@ -2715,13 +2708,13 @@ fn every_object_holds_its_own_clock_of_every_record_place() {
     let other_system = system_over(&other, &["c", "d", "e"]);
     let other_timed = TimedSystem::new(&other_system, "M", &crate::ctx()).expect("a timed subject");
     let [other_initial] = &other_timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")[..]
     else {
         panic!("one initial state");
     };
     assert_ne!(
-        other_timed.state_key(other_initial).expect("a state_key"),
+        other_timed.state_key(other_initial, &crate::ctx()).expect("a state_key"),
         state_key,
         "the record's data field is in the state key"
     );
@@ -2749,16 +2742,16 @@ fn a_record_holding_state_steps() {
     let system = system(&world);
     let timed = TimedSystem::new(&system, "M", &crate::ctx()).expect("a timed subject");
     let [initial] = &timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")[..]
     else {
         panic!("one initial state");
     };
     let later = timed
-        .delay(initial, &exact(2, 1))
+        .delay(initial, &exact(2, 1), &mut crate::ctx())
         .expect("decided")
         .expect("no invariant bounds the delay");
-    let steps = timed.steps(&later).expect("a record-holding state steps");
+    let steps = timed.steps(&later, &mut crate::ctx()).expect("a record-holding state steps");
     assert_eq!(
         steps.len(),
         4,
@@ -2797,7 +2790,7 @@ fn a_record_holding_state_steps() {
             "send keeps t"
         );
         timed
-            .state_key(post)
+            .state_key(post, &crate::ctx())
             .expect("the post state has a state_key");
     }
 }
@@ -2852,13 +2845,13 @@ fn a_record_holding_an_enum_steps_where_its_frame_does_not_grant_it() {
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
     let [initial] = &timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")[..]
     else {
         panic!("one initial state");
     };
     let offered: Vec<String> = timed
-        .guarded_steps(initial.discrete())
+        .guarded_steps(initial.discrete(), &mut crate::ctx())
         .expect("the state expands")
         .iter()
         .map(|step| step.operation().to_owned())
@@ -2929,7 +2922,7 @@ fn peer_guarded_work(declaration: &str, guard: &str, holds: bool) {
     let key =
         |place: usize| -> String { timed.places()[place].object().object().as_str().to_owned() };
     let [initial] = &timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")[..]
     else {
         panic!("one initial state");
@@ -2937,7 +2930,7 @@ fn peer_guarded_work(declaration: &str, guard: &str, holds: bool) {
     // Each receiver's `work` names its peer's clock.
     let guarded = |state: &TimedState| -> Vec<(String, String, bool)> {
         timed
-            .guarded_steps(state.discrete())
+            .guarded_steps(state.discrete(), &mut crate::ctx())
             .expect("the state expands")
             .iter()
             .filter(|step| step.operation().contains("Call/work\""))
@@ -2950,7 +2943,7 @@ fn peer_guarded_work(declaration: &str, guard: &str, holds: bool) {
                         (
                             receiver.clone(),
                             key(constraint.place()),
-                            constraint.holds(state.clocks()),
+                            constraint.holds(state.clocks(), crate::shared_bounds(), &crate::builder()),
                         )
                     })
                     .collect::<Vec<_>>()
@@ -2968,11 +2961,11 @@ fn peer_guarded_work(declaration: &str, guard: &str, holds: bool) {
         "{guard}"
     );
     let late = timed
-        .delay(initial, &exact(3, 1))
+        .delay(initial, &exact(3, 1), &mut crate::ctx())
         .expect("decided")
         .expect("no invariant bounds the delay");
     let send = timed
-        .steps(&late)
+        .steps(&late, &mut crate::ctx())
         .expect("the state expands")
         .into_iter()
         .find(|(step, _)| {
@@ -3104,7 +3097,7 @@ fn every_slot_of_a_record_sequence_holds_its_own_clocks() {
         ]
     );
     let [initial] = &timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")[..]
     else {
         panic!("one initial state");
@@ -3112,7 +3105,7 @@ fn every_slot_of_a_record_sequence_holds_its_own_clocks() {
     let live: Vec<bool> = timed
         .places()
         .iter()
-        .map(|place| timed.live(place, initial.discrete()))
+        .map(|place| timed.live(place, initial.discrete(), &crate::ctx()))
         .collect();
     assert_eq!(live, [true, true, true, false, true, false, true]);
     let one_at = |place: usize| {
@@ -3121,22 +3114,22 @@ fn every_slot_of_a_record_sequence_holds_its_own_clocks() {
         timed
             .state_key(&TimedState::new(
                 initial.discrete().clone(),
-                ClockValuation::new(values),
-            ))
+                ClockValuation::new(values, crate::shared_bounds(), &crate::builder()),
+            ), &crate::ctx())
             .expect("a state_key")
     };
-    let base = timed.state_key(initial).expect("a state_key");
+    let base = timed.state_key(initial, &crate::ctx()).expect("a state_key");
     assert_eq!(one_at(3), base, "slot 1 is not live");
     assert_ne!(one_at(2), base);
     assert_ne!(one_at(2), one_at(4), "ts[0].x and ts[0].y are two places");
     assert_ne!(one_at(2), one_at(0), "ts[0].x and t.x are two places");
 
     let later = timed
-        .delay(initial, &exact(2, 1))
+        .delay(initial, &exact(2, 1), &mut crate::ctx())
         .expect("decided")
         .expect("no invariant bounds the delay");
     let steps = timed
-        .steps(&later)
+        .steps(&later, &mut crate::ctx())
         .expect("a collection-holding state steps");
     assert!(!steps.is_empty());
     for (_, post) in &steps {
@@ -3145,7 +3138,7 @@ fn every_slot_of_a_record_sequence_holds_its_own_clocks() {
             .values()
             .iter()
             .all(|value| value == &exact(2, 1)));
-        timed.state_key(post).expect("a state_key");
+        timed.state_key(post, &crate::ctx()).expect("a state_key");
     }
 }
 
@@ -3188,13 +3181,13 @@ fn an_unbounded_collection_is_bounded_by_max_clocks() {
         let timed =
             TimedSystem::with_max_clocks(&held_system, "M", bound, &crate::ctx()).expect("a timed subject");
         let [initial] = &timed
-            .initial()
+            .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs")[..]
         else {
             panic!("one initial state");
         };
-        assert_eq!(timed.live_clocks(initial.discrete()), 3 + 2 * held as u64);
-        let steps = timed.steps(initial);
+        assert_eq!(timed.live_clocks(initial.discrete(), &crate::ctx()), 3 + 2 * held as u64);
+        let steps = timed.steps(initial, &mut crate::ctx());
         if stops {
             assert!(matches!(
                 steps,
@@ -3202,12 +3195,12 @@ fn an_unbounded_collection_is_bounded_by_max_clocks() {
             ));
             let roomy = TimedSystem::new(&held_system, "M", &crate::ctx()).expect("a timed subject");
             let [initial] = &roomy
-                .initial()
+                .initial(&crate::ctx())
                 .expect("the fixture native initial domain constructs")[..]
             else {
                 panic!("one initial state");
             };
-            assert!(!roomy.steps(initial).expect("the state steps").is_empty());
+            assert!(!roomy.steps(initial, &mut crate::ctx()).expect("the state steps").is_empty());
         } else {
             assert!(!steps.expect("the state steps").is_empty());
         }
@@ -3243,14 +3236,14 @@ fn a_quantified_guard_reads_the_clocks_of_the_held_slots() {
         let held = system(&world);
         let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
         let [initial] = &timed
-            .initial()
+            .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs")[..]
         else {
             panic!("one initial state");
         };
         let read = |state: &TimedState| {
             timed
-                .guarded_steps(state.discrete())
+                .guarded_steps(state.discrete(), &mut crate::ctx())
                 .expect("the state expands")
                 .iter()
                 .filter(|step| step.operation().contains("Call/work\""))
@@ -3260,7 +3253,7 @@ fn a_quantified_guard_reads_the_clocks_of_the_held_slots() {
                         .map(|constraint| {
                             (
                                 timed.places()[constraint.place()].slots().to_vec(),
-                                constraint.holds(state.clocks()),
+                                constraint.holds(state.clocks(), crate::shared_bounds(), &crate::builder()),
                             )
                         })
                         .collect::<Vec<_>>()
@@ -3268,7 +3261,7 @@ fn a_quantified_guard_reads_the_clocks_of_the_held_slots() {
                 .collect::<Vec<_>>()
         };
         let later = timed
-            .delay(initial, &exact(2, 1))
+            .delay(initial, &exact(2, 1), &mut crate::ctx())
             .expect("decided")
             .expect("no invariant bounds the delay");
         (read(initial), read(&later))
@@ -3319,14 +3312,14 @@ fn an_unbounded_quantified_guard_reads_each_held_slot() {
     )
         .expect("a timed subject");
         let [initial] = &timed
-            .initial()
+            .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs")[..]
         else {
             panic!("one initial state");
         };
         let read = |state: &TimedState| {
             timed
-                .guarded_steps(state.discrete())
+                .guarded_steps(state.discrete(), &mut crate::ctx())
                 .expect("the state expands")
                 .iter()
                 .filter(|step| step.operation().contains("Call/work\""))
@@ -3336,7 +3329,7 @@ fn an_unbounded_quantified_guard_reads_each_held_slot() {
                         .map(|constraint| {
                             (
                                 timed.places()[constraint.place()].slots().to_vec(),
-                                constraint.holds(state.clocks()),
+                                constraint.holds(state.clocks(), crate::shared_bounds(), &crate::builder()),
                             )
                         })
                         .collect::<Vec<_>>()
@@ -3344,7 +3337,7 @@ fn an_unbounded_quantified_guard_reads_each_held_slot() {
                 .collect::<Vec<_>>()
         };
         let later = timed
-            .delay(initial, &exact(2, 1))
+            .delay(initial, &exact(2, 1), &mut crate::ctx())
             .expect("decided")
             .expect("no invariant bounds the delay");
         (read(initial), read(&later))
@@ -3398,16 +3391,16 @@ fn a_forall_reset_writes_the_selected_slots() {
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
     assert!(!timed.carries_clocks());
     let [initial] = &timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")[..]
     else {
         panic!("one initial state");
     };
     let later = timed
-        .delay(initial, &exact(3, 1))
+        .delay(initial, &exact(3, 1), &mut crate::ctx())
         .expect("decided")
         .expect("no invariant bounds the delay");
-    let steps = timed.steps(&later).expect("the state steps");
+    let steps = timed.steps(&later, &mut crate::ctx()).expect("the state steps");
     let key = DeclarationKey {
         package: PACKAGE.to_owned(),
         node: ident("Call/ts"),
@@ -3438,7 +3431,7 @@ fn a_forall_reset_writes_the_selected_slots() {
             .iter()
             .zip(post.clocks().values())
             .filter(|(place, _)| {
-                timed.live(place, post.discrete())
+                timed.live(place, post.discrete(), &crate::ctx())
                     && timed.model().clock(place.clock()).expect("a clock").name() == "ts.[slot].x"
             })
             .map(|(place, value)| (place.slots().to_vec(), value.clone()))
@@ -3486,7 +3479,7 @@ fn a_set_or_bag_of_records_holds_a_clock_per_held_slot() {
         let held = system(&world);
         let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
         let [initial] = &timed
-            .initial()
+            .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs")[..]
         else {
             panic!("one initial state");
@@ -3500,7 +3493,7 @@ fn a_set_or_bag_of_records_holds_a_clock_per_held_slot() {
             .map(|place| {
                 (
                     place.slots().to_vec(),
-                    timed.live(place, initial.discrete()),
+                    timed.live(place, initial.discrete(), &crate::ctx()),
                 )
             })
             .collect();
@@ -3538,7 +3531,7 @@ fn slot_clocks(timed: &TimedSystem<'_, '_>, state: &TimedState) -> Vec<(String, 
         .places()
         .iter()
         .zip(state.clocks().values())
-        .filter(|(place, _)| timed.live(place, state.discrete()))
+        .filter(|(place, _)| timed.live(place, state.discrete(), &crate::ctx()))
         .filter_map(|(place, value)| {
             let name = timed.model().clock(place.clock())?.name();
             name.starts_with("ts.")
@@ -3553,7 +3546,7 @@ fn slot_clocks(timed: &TimedSystem<'_, '_>, state: &TimedState) -> Vec<(String, 
 /// Where the operation's frame grants `ts` and its postcondition leaves
 /// `ts`'s data free, the steps that keep `ts`'s data.
 fn only_step(timed: &TimedSystem<'_, '_>, state: &TimedState, operation: &str) -> TimedState {
-    let steps = timed.steps(state).expect("the state steps");
+    let steps = timed.steps(state, &mut crate::ctx()).expect("the state steps");
     let ts_key = DeclarationKey {
         package: PACKAGE.to_owned(),
         node: ident("Call/ts"),
@@ -3619,14 +3612,14 @@ fn a_collection_write_moves_each_clock_with_its_element() {
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
     let [initial] = &timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")[..]
     else {
         panic!("one initial state");
     };
     let delayed = |state: &TimedState, by: i64| {
         timed
-            .delay(state, &exact(by, 1))
+            .delay(state, &exact(by, 1), &mut crate::ctx())
             .expect("decided")
             .expect("no invariant bounds the delay")
     };
@@ -3661,7 +3654,7 @@ fn a_collection_write_moves_each_clock_with_its_element() {
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
     let [initial] = &timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")[..]
     else {
         panic!("one initial state");
@@ -3696,13 +3689,13 @@ fn equal_occurrences_of_a_set_literal_are_one_element() {
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
     let [initial] = &timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")[..]
     else {
         panic!("one initial state");
     };
     let later = timed
-        .delay(initial, &exact(3, 1))
+        .delay(initial, &exact(3, 1), &mut crate::ctx())
         .expect("decided")
         .expect("no invariant bounds the delay");
     let sent = only_step(&timed, &later, "send");
@@ -3735,12 +3728,12 @@ fn a_collection_write_read_in_the_post_state_refuses_its_step() {
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
     let [initial] = &timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")[..]
     else {
         panic!("one initial state");
     };
-    let Err(TimedStop::Expansion(stop)) = timed.steps(initial) else {
+    let Err(TimedStop::Expansion(stop)) = timed.steps(initial, &mut crate::ctx()) else {
         panic!("the step is refused");
     };
     assert_eq!(
@@ -3795,14 +3788,14 @@ fn a_quantified_guard_reads_a_collection_below_a_record_field() {
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
     let [initial] = &timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")[..]
     else {
         panic!("one initial state");
     };
     let read = |state: &TimedState| {
         timed
-            .guarded_steps(state.discrete())
+            .guarded_steps(state.discrete(), &mut crate::ctx())
             .expect("the state expands")
             .iter()
             .filter(|step| step.operation().contains("Call/work\""))
@@ -3812,7 +3805,7 @@ fn a_quantified_guard_reads_a_collection_below_a_record_field() {
                     .map(|constraint| {
                         (
                             timed.places()[constraint.place()].slots().to_vec(),
-                            constraint.holds(state.clocks()),
+                            constraint.holds(state.clocks(), crate::shared_bounds(), &crate::builder()),
                         )
                     })
                     .collect::<Vec<_>>()
@@ -3820,7 +3813,7 @@ fn a_quantified_guard_reads_a_collection_below_a_record_field() {
             .collect::<Vec<_>>()
     };
     let later = timed
-        .delay(initial, &exact(2, 1))
+        .delay(initial, &exact(2, 1), &mut crate::ctx())
         .expect("decided")
         .expect("no invariant bounds the delay");
     assert_eq!(read(initial), vec![vec![(vec![1], false)]]);
@@ -3874,13 +3867,13 @@ fn a_max_constraint_on_a_clock_alias_bounds_the_live_places() {
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
     let [initial] = &timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")[..]
     else {
         panic!("one initial state");
     };
     let bounded: Vec<(String, Vec<usize>)> = timed
-        .invariants(initial.discrete())
+        .invariants(initial.discrete(), &mut crate::ctx())
         .expect("the invariants read")
         .iter()
         .map(|bound| {
@@ -3904,19 +3897,19 @@ fn a_max_constraint_on_a_clock_alias_bounds_the_live_places() {
         ]
     );
     assert!(timed
-        .delay(initial, &exact(3, 1))
+        .delay(initial, &exact(3, 1), &mut crate::ctx())
         .expect("decided")
         .is_some());
     assert!(timed
-        .delay(initial, &exact(4, 1))
+        .delay(initial, &exact(4, 1), &mut crate::ctx())
         .expect("decided")
         .is_none());
     let past = TimedState::new(
         initial.discrete().clone(),
-        initial.clocks().delayed(&exact(4, 1)),
+        initial.clocks().delayed(&exact(4, 1), crate::shared_bounds(), &crate::builder()),
     );
     assert_eq!(
-        timed.broken_invariant(&past).expect("decided"),
+        timed.broken_invariant(&past, &mut crate::ctx()).expect("decided"),
         Some(format!("{timeout}/max"))
     );
 }
@@ -3946,13 +3939,13 @@ fn a_family_product_is_charged_against_max_candidates() {
         let limited = system_limited(&world, &["c"], 12);
         let timed = TimedSystem::new(&limited, "M", &crate::ctx()).expect("a timed subject");
         let [initial] = &timed
-            .initial()
+            .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs")[..]
         else {
             panic!("one initial state");
         };
         timed
-            .guarded_steps(initial.discrete())
+            .guarded_steps(initial.discrete(), &mut crate::ctx())
             .map(|steps| steps.len())
     };
     assert!(expanded(2).is_ok(), "{:?}", expanded(2));
@@ -4022,19 +4015,19 @@ fn an_unbounded_collection_of_records_places_every_live_clock() {
     )
         .expect("a timed subject");
         let [initial] = &timed
-            .initial()
+            .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs")[..]
         else {
             panic!("one initial state");
         };
-        let live = timed.live_clocks(initial.discrete());
+        let live = timed.live_clocks(initial.discrete(), &crate::ctx());
         assert_eq!(live, 3 + 2 * holders as u64);
         let placed = timed
             .places()
             .iter()
-            .filter(|place| timed.live(place, initial.discrete()))
+            .filter(|place| timed.live(place, initial.discrete(), &crate::ctx()))
             .count() as u64;
-        let stepped = timed.steps(initial);
+        let stepped = timed.steps(initial, &mut crate::ctx());
         if steps {
             assert_eq!(placed, live, "{holders} holders at {max_clocks}");
             assert!(
@@ -4079,10 +4072,10 @@ fn a_granted_field_ranges_over_its_finite_domain_or_stops() {
         );
         let held = system(&world);
         let initial = held
-            .try_initial()
+            .try_initial(&mut crate::ctx())
             .expect("the fixture native initial domain constructs")
             .remove(0);
-        held.successors(&initial)
+        held.successors(&initial, &mut crate::ctx())
             .map(|expansion| expansion.successors.len())
     };
     assert_eq!(steps("self.phase = 1"), Ok(16));
@@ -4128,13 +4121,13 @@ fn a_granted_field_ranges_over_its_finite_domain_or_stops() {
                 "count": {"integer": "3"}}),
         );
         let held = system(&world);
-        let Err(NotSimulated::RequiresBound(bound)) = check_model_bounds(&held, BOUND_POSITIONS)
+        let Err(NotSimulated::RequiresBound(bound)) = check_model_bounds(&held, BOUND_POSITIONS, &crate::ctx())
         else {
             panic!("h, ds and count require a bound");
         };
         use filament_semantic_value::bound::DomainKey;
         use fsl_foundation::bound::DomainKind;
-        let node = fsl_semantics::model::key::object_type_node_key(&clock_fixture_key("Call"))
+        let node = fsl_semantics::model::key::object_type_node_key(&clock_fixture_key("Call"), crate::shared_bounds(), &crate::builder())
             .expect("the actual model owner");
         let domains = bound
             .domains
@@ -4290,14 +4283,14 @@ fn granted_values(world: &World, operation: &str, field: &str) -> Vec<String> {
     use fsl_eval::simulation::TransitionSystem;
     let held = system(world);
     let initial = held
-        .try_initial()
+        .try_initial(&mut crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let key = DeclarationKey {
         package: PACKAGE.to_owned(),
         node: ident(&format!("Call/{field}")),
     };
-    held.successors(&initial)
+    held.successors(&initial, &mut crate::ctx())
         .expect("the state expands")
         .successors
         .into_iter()
@@ -4426,7 +4419,7 @@ fn a_record_of_finite_components_is_a_finite_domain() {
             initial.clone(),
         );
         let held = system(&world);
-        check_model_bounds(&held, BOUND_POSITIONS)
+        check_model_bounds(&held, BOUND_POSITIONS, &crate::ctx())
             .unwrap_or_else(|refusal| panic!("{granted} is bounded: {refusal:?}"));
         granted_values(&world, "work", granted)
     };
@@ -4519,6 +4512,7 @@ fn a_record_with_an_unbounded_component_requires_a_bound() {
             BOUND_POSITIONS,
             fsl_eval::simulation::ExplorationLimits::default(),
             || false,
+            &mut crate::ctx(),
         );
         let Err(NotSimulated::RequiresBound(bound)) = explored else {
             panic!("{granted} requires a bound: {explored:?}");
@@ -4541,6 +4535,7 @@ fn a_record_with_an_unbounded_component_requires_a_bound() {
             424_242,
             0,
             4,
+            &mut crate::ctx(),
         );
         assert!(
             matches!(
@@ -4590,14 +4585,14 @@ fn an_enum_parameter_and_result_are_finite() {
         json!({"t": {"record": {"type": ident("Timer"), "fields": {"n": {"integer": "0"}}}}}),
     );
     let held = system(&world);
-    check_model_bounds(&held, BOUND_POSITIONS)
+    check_model_bounds(&held, BOUND_POSITIONS, &crate::ctx())
         .unwrap_or_else(|refusal| panic!("an enum is bounded: {refusal:?}"));
     let initial = held
-        .try_initial()
+        .try_initial(&mut crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let work = held
-        .successors(&initial)
+        .successors(&initial, &mut crate::ctx())
         .expect("the state expands")
         .successors
         .iter()
@@ -4697,7 +4692,7 @@ fn a_unit_bound_is_checked_on_supplied_quantities() {
     );
     let held = system(&world);
     let initial = held
-        .try_initial()
+        .try_initial(&mut crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let ds = format!("{:?}", initial.state().populations);
@@ -4807,7 +4802,7 @@ fn a_bounded_collection_of_finite_elements_is_a_finite_domain() {
             json!({"t": timer.clone(), "g": empty(ordered, unique)}),
         );
         let held = system(&world);
-        let bounded = check_model_bounds(&held, BOUND_POSITIONS).is_ok();
+        let bounded = check_model_bounds(&held, BOUND_POSITIONS, &crate::ctx()).is_ok();
         bounded.then(|| granted_values(&world, "work", "g"))
     };
     let sequence = |element, max| granted(element, Some(max), true, false);
@@ -4882,7 +4877,7 @@ fn a_granted_ordered_set_is_a_finite_domain_of_arrangements() {
             initial,
         );
         let held = system(&world);
-        check_model_bounds(&held, BOUND_POSITIONS).expect("a bounded root");
+        check_model_bounds(&held, BOUND_POSITIONS, &crate::ctx()).expect("a bounded root");
         granted_values(&world, "work", "g")
     };
     let boolean = "ix://filament/native/Boolean".to_owned();
@@ -4926,7 +4921,7 @@ fn a_candidate_slot_keeps_its_matched_clock_or_is_fresh() {
     let timer =
         |n: &str| json!({"record": {"type": ident("Timer"), "fields": {"n": {"integer": n}}}});
     let rational =
-        |value: i64| Rational::new(Integer::from(value), Integer::from(1_i64)).expect("a rational");
+        |value: i64| crate::support::kernel::rational(Integer::from(value), Integer::from(1_i64)).expect("a rational");
     // Each `work` successor from `g` holding `Timer { n: 1 }` with `x` at 5
     // ms: the element `n` and the `x` of each slot of `g`, in slot order.
     let successors = |kind: &str| {
@@ -4949,21 +4944,21 @@ fn a_candidate_slot_keeps_its_matched_clock_or_is_fresh() {
         // slots; a sequence matches by position.
         assert_eq!(timed.carries_clocks(), unique, "{kind}");
         let [initial] = &timed
-            .initial()
+            .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs")[..]
         else {
             panic!("one initial state");
         };
         let later = TimedState::new(
             initial.discrete().clone(),
-            initial.clocks().delayed(&rational(5)),
+            initial.clocks().delayed(&rational(5), crate::shared_bounds(), &crate::builder()),
         );
         let key = DeclarationKey {
             package: PACKAGE.to_owned(),
             node: ident("Call/g"),
         };
         let mut found: Vec<Vec<(String, Rational)>> = Vec::new();
-        for (step, next) in timed.steps(&later).expect("the state expands") {
+        for (step, next) in timed.steps(&later, &mut crate::ctx()).expect("the state expands") {
             if !step.operation().contains("Call/work\"") {
                 continue;
             }
@@ -4981,7 +4976,7 @@ fn a_candidate_slot_keeps_its_matched_clock_or_is_fresh() {
                 .places()
                 .iter()
                 .zip(next.clocks().values())
-                .filter(|(place, _)| timed.live(place, next.discrete()))
+                .filter(|(place, _)| timed.live(place, next.discrete(), &crate::ctx()))
                 .filter(|(place, _)| {
                     timed.model().clock(place.clock()).is_some_and(|clock| {
                         clock.name().starts_with("g.") && clock.name().ends_with(".x")
@@ -5076,7 +5071,7 @@ fn exploration_reaches_every_value_of_a_bounded_clock_collection() {
     let held = system(&world);
     let exploration = explore_model(&held, BOUND_POSITIONS, ExplorationLimits::default(), || {
         false
-    })
+    }, &mut crate::ctx())
     .expect("explores");
     let Outcome::Exhaustive(stats) = &exploration.outcome else {
         panic!("an exhaustive run: {:?}", exploration.outcome);
@@ -5098,7 +5093,7 @@ fn clocks_under(
         .zip(state.clocks().values())
         .filter(|(place, _)| {
             place.object().object().as_str() == object
-                && timed.live(place, state.discrete())
+                && timed.live(place, state.discrete(), &crate::ctx())
                 && timed.model().clock(place.clock()).is_some_and(|clock| {
                     clock.name().starts_with(prefix) && clock.name().ends_with(".x")
                 })
@@ -5163,17 +5158,17 @@ fn set_and_bag_elements_keep_their_clocks_on_every_object() {
     let held = system_over(&world, &["c", "d"]);
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
     let [initial] = &timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")[..]
     else {
         panic!("one initial state");
     };
     let later = TimedState::new(
         initial.discrete().clone(),
-        initial.clocks().delayed(&exact(5, 1)),
+        initial.clocks().delayed(&exact(5, 1), crate::shared_bounds(), &crate::builder()),
     );
     let mut seen = 0;
-    for (step, next) in timed.steps(&later).expect("the state expands") {
+    for (step, next) in timed.steps(&later, &mut crate::ctx()).expect("the state expands") {
         if !step.operation().contains("Call/work\"") || step.receiver().object().as_str() != "c" {
             continue;
         }
@@ -5208,17 +5203,17 @@ fn set_and_bag_elements_keep_their_clocks_on_every_object() {
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
     let [initial] = &timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")[..]
     else {
         panic!("one initial state");
     };
     let later = TimedState::new(
         initial.discrete().clone(),
-        initial.clocks().delayed(&exact(5, 1)),
+        initial.clocks().delayed(&exact(5, 1), crate::shared_bounds(), &crate::builder()),
     );
     let (_, twice) = timed
-        .steps(&later)
+        .steps(&later, &mut crate::ctx())
         .expect("the state expands")
         .into_iter()
         .find(|(_, next)| timer_ns(field_of(next, "c", "g")) == ["1", "1"])
@@ -5271,17 +5266,17 @@ fn matching_reads_every_collection_on_the_clock_path() {
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
     let [initial] = &timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")[..]
     else {
         panic!("one initial state");
     };
     let later = TimedState::new(
         initial.discrete().clone(),
-        initial.clocks().delayed(&exact(5, 1)),
+        initial.clocks().delayed(&exact(5, 1), crate::shared_bounds(), &crate::builder()),
     );
     let (_, grown) = timed
-        .steps(&later)
+        .steps(&later, &mut crate::ctx())
         .expect("the state expands")
         .into_iter()
         .find(|(_, next)| timer_ns(field_of(next, "c", "r")) == ["0", "1"])
@@ -5307,17 +5302,17 @@ fn matching_reads_every_collection_on_the_clock_path() {
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
     let [initial] = &timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")[..]
     else {
         panic!("one initial state");
     };
     let later = TimedState::new(
         initial.discrete().clone(),
-        initial.clocks().delayed(&exact(5, 1)),
+        initial.clocks().delayed(&exact(5, 1), crate::shared_bounds(), &crate::builder()),
     );
     let (_, moved) = timed
-        .steps(&later)
+        .steps(&later, &mut crate::ctx())
         .expect("the state expands")
         .into_iter()
         .find(|(_, next)| {
@@ -5369,16 +5364,16 @@ fn a_selection_reset_writes_the_post_state_element() {
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
     let [initial] = &timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")[..]
     else {
         panic!("one initial state");
     };
     let later = timed
-        .delay(initial, &exact(3, 1))
+        .delay(initial, &exact(3, 1), &mut crate::ctx())
         .expect("decided")
         .expect("no invariant bounds the delay");
-    let steps = timed.steps(&later).expect("the state steps");
+    let steps = timed.steps(&later, &mut crate::ctx()).expect("the state steps");
     let after = |ns: &[&str]| {
         let (_, next) = steps
             .iter()
@@ -5471,13 +5466,13 @@ fn every_candidate_of_a_record_product_is_charged() {
 
     let world = retime_world(&["cfg", "t", "w"], "");
     let held = system(&world);
-    check_model_bounds(&held, BOUND_POSITIONS).expect("cfg, t and w are bounded");
+    check_model_bounds(&held, BOUND_POSITIONS, &crate::ctx()).expect("cfg, t and w are bounded");
     let initial = held
-        .try_initial()
+        .try_initial(&mut crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let work = held
-        .successors(&initial)
+        .successors(&initial, &mut crate::ctx())
         .expect("the state expands")
         .successors
         .into_iter()
@@ -5486,11 +5481,11 @@ fn every_candidate_of_a_record_product_is_charged() {
     assert_eq!(work, 432);
     let limited = system_limited(&world, &["c"], 431);
     let initial = limited
-        .try_initial()
+        .try_initial(&mut crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let stopped = limited
-        .successors(&initial)
+        .successors(&initial, &mut crate::ctx())
         .map(|expansion| expansion.successors.len());
     let Err(stop) = stopped else {
         panic!("431 candidates stop: {stopped:?}");
@@ -5516,17 +5511,17 @@ fn a_granted_record_keeps_its_clocks_unless_reset() {
         let held = system(&world);
         let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
         let [initial] = &timed
-            .initial()
+            .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs")[..]
         else {
             panic!("one initial state");
         };
         let later = TimedState::new(
             initial.discrete().clone(),
-            initial.clocks().delayed(&exact(5, 1)),
+            initial.clocks().delayed(&exact(5, 1), crate::shared_bounds(), &crate::builder()),
         );
         timed
-            .steps(&later)
+            .steps(&later, &mut crate::ctx())
             .expect("the state expands")
             .into_iter()
             .filter(|(step, _)| step.operation().contains("Call/work\""))
@@ -5535,7 +5530,7 @@ fn a_granted_record_keeps_its_clocks_unless_reset() {
                     .places()
                     .iter()
                     .zip(next.clocks().values())
-                    .filter(|(place, _)| timed.live(place, next.discrete()))
+                    .filter(|(place, _)| timed.live(place, next.discrete(), &crate::ctx()))
                     .map(|(place, value)| {
                         (
                             timed
@@ -5618,7 +5613,7 @@ fn a_model_variant_union_is_finite_by_its_payloads() {
         )
     };
     let finite = world("Choice", "ix://filament/native/Boolean");
-    check_model_bounds(&system(&finite), BOUND_POSITIONS).expect("choice is bounded");
+    check_model_bounds(&system(&finite), BOUND_POSITIONS, &crate::ctx()).expect("choice is bounded");
     // Absent first, then the union's three values.
     let values = granted_values(&finite, "work", "choice");
     assert_eq!(values.len(), 4, "{values:#?}");
@@ -5638,7 +5633,7 @@ fn a_model_variant_union_is_finite_by_its_payloads() {
 
     let unbounded = world("Big", "ix://filament/native/Integer");
     let Err(NotSimulated::RequiresBound(bound)) =
-        check_model_bounds(&system(&unbounded), BOUND_POSITIONS)
+        check_model_bounds(&system(&unbounded), BOUND_POSITIONS, &crate::ctx())
     else {
         panic!("an Integer payload is unbounded");
     };
@@ -5698,6 +5693,8 @@ fn clock_base_fields(world: &World) -> BTreeMap<DeclarationKey, filament_exact::
                 "n",
                 FieldValue::Present(Value::Integer(Integer::from(0_i64))),
             )],
+            crate::shared_bounds(),
+            &crate::builder(),
         )
         .expect("admitted timer data");
     BTreeMap::from([
@@ -5725,10 +5722,12 @@ fn clock_fixture_state(
         .record(
             clock_composite(world, "Wrapper"),
             vec![("choice", FieldValue::Present(idle.clone()))],
+            crate::shared_bounds(),
+            &crate::builder(),
         )
         .expect("required Wrapper field");
     let nested = types
-        .tuple(clock_composite(world, "NestedSlot"), vec![idle])
+        .tuple(clock_composite(world, "NestedSlot"), vec![idle], crate::shared_bounds(), &crate::builder())
         .expect("required NestedSlot field");
     let mut fields = clock_base_fields(world);
     fields.extend([
@@ -5763,7 +5762,7 @@ fn clock_state(
     };
     TimedState::new(
         held.pre_state(state, held.declared_anchor()),
-        ClockValuation::new(vec![exact(0, 1); timed.places().len()]),
+        ClockValuation::new(vec![exact(0, 1); timed.places().len()], crate::shared_bounds(), &crate::builder()),
     )
 }
 
@@ -5860,15 +5859,19 @@ fn a_model_union_clock_is_live_only_in_its_active_case() {
             .record(
                 clock_composite(&world, "Wrapper"),
                 vec![("choice", FieldValue::Present(idle_case.clone()))],
+                crate::shared_bounds(),
+                &crate::builder(),
             )
             .expect("wrapper data");
         let slot = types
-            .tuple(clock_composite(&world, "Slot"), vec![idle_case.clone()])
+            .tuple(clock_composite(&world, "Slot"), vec![idle_case.clone()], crate::shared_bounds(), &crate::builder())
             .expect("tuple data excludes Clock");
         let nested = types
             .tuple(
                 clock_composite(&world, "NestedSlot"),
                 vec![clock_case(&world, "Armed")],
+                crate::shared_bounds(),
+                &crate::builder(),
             )
             .expect("nested tuple data");
         let idle = clock_fixture_state(
@@ -5882,8 +5885,8 @@ fn a_model_union_clock_is_live_only_in_its_active_case() {
                 ("nested", nested),
             ],
         );
-        let idle = TimedState::new(idle.discrete().clone(), idle.clocks().delayed(&exact(5, 1)));
-        let offered = |state: &TimedState| timed.steps(state).expect("the state steps");
+        let idle = TimedState::new(idle.discrete().clone(), idle.clocks().delayed(&exact(5, 1), crate::shared_bounds(), &crate::builder()));
+        let offered = |state: &TimedState| timed.steps(state, &mut crate::ctx()).expect("the state steps");
         assert!(
             offered(&idle)
                 .iter()
@@ -5891,7 +5894,7 @@ fn a_model_union_clock_is_live_only_in_its_active_case() {
             "inactive cases cannot enable the guarded operation"
         );
         assert_eq!(
-            timed.live_clocks(idle.discrete()),
+            timed.live_clocks(idle.discrete(), &crate::ctx()),
             if alias { 6 } else { 5 }
         );
         if alias {
@@ -5905,7 +5908,7 @@ fn a_model_union_clock_is_live_only_in_its_active_case() {
                         .is_some_and(|clock| clock.name() == "aliased")
                 })
                 .expect("the aliased clock place");
-            assert!(timed.live(alias_place, idle.discrete()));
+            assert!(timed.live(alias_place, idle.discrete(), &crate::ctx()));
         }
         let armed_steps: Vec<_> = offered(&idle)
             .into_iter()
@@ -5916,7 +5919,7 @@ fn a_model_union_clock_is_live_only_in_its_active_case() {
         };
         assert_eq!(arm.resets().len(), 3);
         assert_eq!(
-            timed.live_clocks(armed.discrete()),
+            timed.live_clocks(armed.discrete(), &crate::ctx()),
             if alias { 9 } else { 8 }
         );
         for (index, place) in timed.places().iter().enumerate() {
@@ -5925,7 +5928,7 @@ fn a_model_union_clock_is_live_only_in_its_active_case() {
                 .clock(place.clock())
                 .is_some_and(|clock| clock.name().ends_with("Armed"))
             {
-                assert!(timed.live(place, armed.discrete()));
+                assert!(timed.live(place, armed.discrete(), &crate::ctx()));
                 let clock = timed.model().clock(place.clock()).expect("clock");
                 let expected = if clock.name().starts_with("nested") {
                     exact(5, 1)
@@ -5943,7 +5946,7 @@ fn a_model_union_clock_is_live_only_in_its_active_case() {
         );
         let due = TimedState::new(
             armed.discrete().clone(),
-            armed.clocks().delayed(&exact(1, 1)),
+            armed.clocks().delayed(&exact(1, 1), crate::shared_bounds(), &crate::builder()),
         );
         assert!(offered(&due)
             .iter()
@@ -5957,7 +5960,7 @@ fn a_model_union_clock_is_live_only_in_its_active_case() {
         };
         assert!(drop.resets().is_empty());
         assert_eq!(
-            timed.live_clocks(dropped.discrete()),
+            timed.live_clocks(dropped.discrete(), &crate::ctx()),
             if alias { 6 } else { 5 }
         );
         assert!(offered(dropped)
@@ -6023,6 +6026,8 @@ fn a_model_tuple_clock_keeps_the_authored_data_position_at_run_time() {
         .tuple(
             tuple.key(),
             vec![filament_exact::Value::Integer(Integer::from(1_i64))],
+            crate::shared_bounds(),
+            &crate::builder(),
         )
         .expect("the typed data part");
     let state_with_slot = |slot| {
@@ -6033,7 +6038,7 @@ fn a_model_tuple_clock_keeps_the_authored_data_position_at_run_time() {
     let state = state_with_slot(value);
     assert_eq!(
         timed
-            .steps(&state)
+            .steps(&state, &mut crate::ctx())
             .expect("the authored data projection runs")
             .len(),
         1
@@ -6043,7 +6048,7 @@ fn a_model_tuple_clock_keeps_the_authored_data_position_at_run_time() {
             .model()
             .clock(place.clock())
             .is_some_and(|clock| clock.name() == "slot.0")
-            && timed.live(place, state.discrete())
+            && timed.live(place, state.discrete(), &crate::ctx())
     }));
     let zero = world
         .package
@@ -6053,11 +6058,13 @@ fn a_model_tuple_clock_keeps_the_authored_data_position_at_run_time() {
         .tuple(
             tuple.key(),
             vec![filament_exact::Value::Integer(Integer::from(0_i64))],
+            crate::shared_bounds(),
+            &crate::builder(),
         )
         .expect("zero data");
     let zero = state_with_slot(zero);
     assert!(timed
-        .steps(&zero)
+        .steps(&zero, &mut crate::ctx())
         .expect("the data guard is checked")
         .is_empty());
 }
@@ -6100,6 +6107,8 @@ fn a_model_tuple_clock_traverses_a_nonterminal_collection_and_counts_its_budget(
                 "n",
                 FieldValue::Present(Value::Integer(Integer::from(0_i64))),
             )],
+            crate::shared_bounds(),
+            &crate::builder(),
         )
         .expect("Timer");
     let holder_type = types
@@ -6124,12 +6133,16 @@ fn a_model_tuple_clock_traverses_a_nonterminal_collection_and_counts_its_budget(
         .record(
             holder_type.key(),
             vec![("timers", FieldValue::Present(timers))],
+            crate::shared_bounds(),
+            &crate::builder(),
         )
         .expect("typed Holder");
     let slot = types
         .tuple(
             clock_composite(&world, "Slot"),
             vec![holder, Value::Integer(Integer::from(1_i64))],
+            crate::shared_bounds(),
+            &crate::builder(),
         )
         .expect("Clock is absent from the data tuple");
     let idle = clock_case(&world, "Idle");
@@ -6137,6 +6150,8 @@ fn a_model_tuple_clock_traverses_a_nonterminal_collection_and_counts_its_budget(
         .record(
             clock_composite(&world, "Wrapper"),
             vec![("choice", FieldValue::Present(idle.clone()))],
+            crate::shared_bounds(),
+            &crate::builder(),
         )
         .expect("Wrapper");
     for max_clocks in [7, 8] {
@@ -6157,24 +6172,24 @@ fn a_model_tuple_clock_traverses_a_nonterminal_collection_and_counts_its_budget(
                 ("slot", slot.clone()),
             ],
         );
-        assert_eq!(timed.live_clocks(state.discrete()), 8);
+        assert_eq!(timed.live_clocks(state.discrete(), &crate::ctx()), 8);
         assert_eq!(
             timed
                 .places()
                 .iter()
-                .filter(|place| timed.live(place, state.discrete()))
+                .filter(|place| timed.live(place, state.discrete(), &crate::ctx()))
                 .count(),
             8
         );
         if max_clocks == 7 {
             assert!(matches!(
-                timed.steps(&state),
+                timed.steps(&state, &mut crate::ctx()),
                 Err(TimedStop::MaxClocks { max_clocks: actual }) if actual == max_clocks
             ));
         } else {
             assert_eq!(
                 timed
-                    .steps(&state)
+                    .steps(&state, &mut crate::ctx())
                     .expect("all tuple collection clocks fit")
                     .len(),
                 1
@@ -6214,10 +6229,10 @@ fn a_collection_of_bare_clocks_ranges_over_its_counts() {
     };
     let counts = |world: &World, name: &str| {
         let held = system(world);
-        check_model_bounds(&held, BOUND_POSITIONS)
+        check_model_bounds(&held, BOUND_POSITIONS, &crate::ctx())
             .unwrap_or_else(|refusal| panic!("{name} is bounded: {refusal:?}"));
         (
-            held.try_initial()
+            held.try_initial(&mut crate::ctx())
                 .expect("the fixture native initial domain constructs")
                 .len(),
             granted_values(world, "work", name),
@@ -6230,7 +6245,7 @@ fn a_collection_of_bare_clocks_ranges_over_its_counts() {
     assert_eq!((initial, values.len()), (2, 2), "{values:?}");
     let unbounded = world_of("sk", None, true, false);
     assert!(matches!(
-        check_model_bounds(&system(&unbounded), BOUND_POSITIONS),
+        check_model_bounds(&system(&unbounded), BOUND_POSITIONS, &crate::ctx()),
         Err(NotSimulated::RequiresBound(_))
     ));
 
@@ -6254,15 +6269,15 @@ fn a_collection_of_bare_clocks_ranges_over_its_counts() {
             .unwrap_or_default()
     };
     let one = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .find(|state| count(state).contains("Integer(1)"))
         .expect("an initial state holding one clock");
-    let five = Rational::new(Integer::from(5_i64), Integer::from(1_i64)).expect("5");
-    let later = TimedState::new(one.discrete().clone(), one.clocks().delayed(&five));
+    let five = crate::support::kernel::rational(Integer::from(5_i64), Integer::from(1_i64)).expect("5");
+    let later = TimedState::new(one.discrete().clone(), one.clocks().delayed(&five, crate::shared_bounds(), &crate::builder()));
     let (_, two) = timed
-        .steps(&later)
+        .steps(&later, &mut crate::ctx())
         .expect("the state expands")
         .into_iter()
         .find(|(step, next)| {
@@ -6273,11 +6288,11 @@ fn a_collection_of_bare_clocks_ranges_over_its_counts() {
         .places()
         .iter()
         .zip(two.clocks().values())
-        .filter(|(place, _)| timed.live(place, two.discrete()) && !place.slots().is_empty())
+        .filter(|(place, _)| timed.live(place, two.discrete(), &crate::ctx()) && !place.slots().is_empty())
         .map(|(place, value)| (place.slots()[0], value.clone()))
         .collect();
     slots.sort();
-    let zero = Rational::new(Integer::from(0_i64), Integer::from(1_i64)).expect("0");
+    let zero = crate::support::kernel::rational(Integer::from(0_i64), Integer::from(1_i64)).expect("0");
     assert_eq!(slots, [(0, five), (1, zero)]);
 }
 
@@ -6372,12 +6387,12 @@ fn a_clock_parameter_has_one_instance_per_place() {
     let held = system_over(&reset, &["c1", "c2"]);
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
     let initial = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let two = Rational::new(Integer::from(2_i64), Integer::from(1_i64)).expect("2");
-    let later = TimedState::new(initial.discrete().clone(), initial.clocks().delayed(&two));
-    let steps = timed.steps(&later).expect("the state expands");
+    let two = crate::support::kernel::rational(Integer::from(2_i64), Integer::from(1_i64)).expect("2");
+    let later = TimedState::new(initial.discrete().clone(), initial.clocks().delayed(&two, crate::shared_bounds(), &crate::builder()));
+    let steps = timed.steps(&later, &mut crate::ctx()).expect("the state expands");
     // Two receivers, each with one instance per object's `x`.
     assert_eq!(steps.len(), 4);
     for (step, next) in &steps {
@@ -6416,21 +6431,21 @@ fn a_clock_parameter_has_one_instance_per_place() {
     let held = system_over(&check, &["c1", "c2"]);
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
     let initial = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let live = timed
         .places()
         .iter()
-        .filter(|place| timed.live(place, initial.discrete()))
+        .filter(|place| timed.live(place, initial.discrete(), &crate::ctx()))
         .count();
-    let steps = timed.steps(&initial).expect("the state expands");
+    let steps = timed.steps(&initial, &mut crate::ctx()).expect("the state expands");
     // Each receiver, each live place: the guard `place >= 1` is no part at
     // 0 ms, and every one is at 1 ms.
     assert_eq!(steps.len(), 0);
-    let one = Rational::new(Integer::from(1_i64), Integer::from(1_i64)).expect("1");
-    let later = TimedState::new(initial.discrete().clone(), initial.clocks().delayed(&one));
-    assert_eq!(timed.steps(&later).expect("expands").len(), 2 * live);
+    let one = crate::support::kernel::rational(Integer::from(1_i64), Integer::from(1_i64)).expect("1");
+    let later = TimedState::new(initial.discrete().clone(), initial.clocks().delayed(&one, crate::shared_bounds(), &crate::builder()));
+    assert_eq!(timed.steps(&later, &mut crate::ctx()).expect("expands").len(), 2 * live);
 }
 
 /// The places `next` holds at 0 ms, by index.
@@ -6459,12 +6474,12 @@ fn two_calls_at_two(
     let held = system_over(&world, &["c1", "c2"]);
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
     let initial = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let two = Rational::new(Integer::from(2_i64), Integer::from(1_i64)).expect("2");
-    let later = TimedState::new(initial.discrete().clone(), initial.clocks().delayed(&two));
-    let steps = timed.steps(&later).expect("the state expands");
+    let two = crate::support::kernel::rational(Integer::from(2_i64), Integer::from(1_i64)).expect("2");
+    let later = TimedState::new(initial.discrete().clone(), initial.clocks().delayed(&two, crate::shared_bounds(), &crate::builder()));
+    let steps = timed.steps(&later, &mut crate::ctx()).expect("the state expands");
     check(&timed, &steps);
 }
 
@@ -6518,10 +6533,10 @@ fn a_data_argument_after_a_clock_parameter_keeps_its_index() {
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
     let initial = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let steps = timed.steps(&initial).expect("the state expands");
+    let steps = timed.steps(&initial, &mut crate::ctx()).expect("the state expands");
     // `a` takes both values, `b` only `true`, and `c` the one place.
     assert_eq!(steps.len(), 2);
     for (step, _) in &steps {
@@ -6531,7 +6546,7 @@ fn a_data_argument_after_a_clock_parameter_keeps_its_index() {
         };
         assert_eq!(b, r#"{"type":"boolean","value":true}"#);
         assert!(place.contains("clock_place"), "{place}");
-        assert!(held.footprint(transition).is_ok(), "{transition:?}");
+        assert!(held.footprint(transition, &crate::ctx()).is_ok(), "{transition:?}");
     }
 }
 
@@ -6555,15 +6570,15 @@ fn timed_work_arguments(params: &[(&str, &str)], guard: &str, clock: &str) -> Ve
     );
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
-    let initial = timed.initial().expect("initial state").remove(0);
-    assert!(timed.steps(&initial).expect("decided").is_empty());
+    let initial = timed.initial(&crate::ctx()).expect("initial state").remove(0);
+    assert!(timed.steps(&initial, &mut crate::ctx()).expect("decided").is_empty());
     let later = timed
-        .delay(&initial, &exact(1, 1))
+        .delay(&initial, &exact(1, 1), &mut crate::ctx())
         .expect("decided")
         .expect("delay");
     assert_eq!(later.clocks().values(), [exact(1, 1)]);
     let mut arguments = Vec::new();
-    for (step, next) in timed.steps(&later).expect("decided") {
+    for (step, next) in timed.steps(&later, &mut crate::ctx()).expect("decided") {
         assert!(step.operation().contains("Call/work\""));
         assert_eq!(next.clocks().values(), [exact(0, 1)]);
         arguments.push(step.transition().arguments().to_vec());
@@ -6633,9 +6648,9 @@ fn a_timed_guard_replays_native_candidates_in_declaration_order() {
     );
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
-    let initial = timed.initial().expect("initial state").remove(0);
+    let initial = timed.initial(&crate::ctx()).expect("initial state").remove(0);
     let native = held
-        .successors(initial.discrete())
+        .successors(initial.discrete(), &mut crate::ctx())
         .expect("discrete expansion");
     for (a, b, encoded) in [
         (false, true, [FALSE_ARGUMENT, TRUE_ARGUMENT]),
@@ -6648,17 +6663,17 @@ fn a_timed_guard_replays_native_candidates_in_declaration_order() {
                 step.operation().contains("Call/work\"") && step.arguments() == encoded
             })
             .expect("both tuples pass the discrete precondition");
-        let receiver = ModelSystem::transition_receiver(invocation).expect("Call receiver");
+        let receiver = ModelSystem::transition_receiver(invocation, crate::shared_bounds(), &crate::builder()).expect("Call receiver");
         let arguments = [Value::Boolean(a), Value::Boolean(b)];
         for ms in [1, 2] {
             let state = timed
-                .delay(&initial, &exact(ms, 1))
+                .delay(&initial, &exact(ms, 1), &mut crate::ctx())
                 .expect("decided")
                 .expect("delay");
             let replay = timed
                 .steps_for_candidate(&state, invocation, &receiver, &arguments, post)
                 .expect("candidate replay");
-            let expanded = timed.steps(&state).expect("full expansion");
+            let expanded = timed.steps(&state, &mut crate::ctx()).expect("full expansion");
             let matching: Vec<_> = expanded
                 .iter()
                 .filter(|(step, _)| {
@@ -6716,13 +6731,13 @@ fn a_timed_guard_binds_the_family_element_after_the_ordinary_argument() {
             &crate::ctx(),
     )
         .expect("a timed subject");
-        let initial = timed.initial().expect("initial state").remove(0);
-        assert!(timed.steps(&initial).expect("decided").is_empty());
+        let initial = timed.initial(&crate::ctx()).expect("initial state").remove(0);
+        assert!(timed.steps(&initial, &mut crate::ctx()).expect("decided").is_empty());
         let later = timed
-            .delay(&initial, &exact(1, 1))
+            .delay(&initial, &exact(1, 1), &mut crate::ctx())
             .expect("decided")
             .expect("delay");
-        let steps = timed.steps(&later).expect("decided");
+        let steps = timed.steps(&later, &mut crate::ctx()).expect("decided");
         let [(step, next)] = steps.as_slice() else {
             panic!("only flag=true enables work for upper={upper:?}");
         };
@@ -6790,10 +6805,10 @@ fn an_operation_with_a_clock_result_steps() {
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
     let initial = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let steps = timed.steps(&initial).expect("the state expands");
+    let steps = timed.steps(&initial, &mut crate::ctx()).expect("the state expands");
     assert_eq!(steps.len(), 1);
     assert!(steps[0].0.transition().arguments().is_empty());
 }
@@ -6827,7 +6842,7 @@ fn a_permutation_renames_a_clock_place_argument() {
             for transition in &transitions {
                 let image = timed
                     .system()
-                    .permute_transition(transition, &swap)
+                    .permute_transition(transition, &swap, crate::shared_bounds(), &crate::builder())
                     .expect("the transition renames");
                 assert!(transitions.contains(&&image), "{image:?}");
                 let named = |transition: &ModelTransition, key: &str| {
@@ -6885,11 +6900,11 @@ fn a_precondition_reads_the_size_of_nested_clock_slots() {
     );
     let system = system(&world);
     let timed = TimedSystem::new(&system, "M", &crate::ctx()).expect("the timed subject admits");
-    let initial = timed.initial().expect("the initial states admit");
+    let initial = timed.initial(&crate::ctx()).expect("the initial states admit");
     assert!(!initial.is_empty());
     for state in &initial {
         let steps = timed
-            .guarded_steps(state.discrete())
+            .guarded_steps(state.discrete(), &mut crate::ctx())
             .expect("the nested clock size precondition evaluates");
         assert_eq!(steps.len(), 1, "the two supplied clock slots enable work");
     }
@@ -6911,7 +6926,7 @@ fn supplied_nested_clock_lengths_without_size_stop_at_snapshot_admission() {
         let held = system(&world);
         let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("the model with omitted clock shapes admits");
         assert!(!timed
-            .initial()
+            .initial(&crate::ctx())
             .expect("the control begins exploration")
             .is_empty());
     }
@@ -6936,11 +6951,11 @@ fn supplied_nested_clock_lengths_without_size_stop_at_snapshot_admission() {
             Err(other) => panic!("unexpected input failure for size {count}: {other:?}"),
             Ok(model) => {
                 let timed = TimedSystem::new(&model, "M", &crate::ctx()).expect("the admitted state is explorable");
-                let initial = timed.initial().expect("the supplied state starts exploration");
+                let initial = timed.initial(&crate::ctx()).expect("the supplied state starts exploration");
                 let [state] = initial.as_slice() else {
                     panic!("one supplied initial state for size {count}");
                 };
-                admitted.push(timed.state_key(state).expect("an admitted state key"));
+                admitted.push(timed.state_key(state, &crate::ctx()).expect("an admitted state key"));
             }
         }
     }
@@ -6997,13 +7012,13 @@ fn a_timed_presence_quantifier_evaluates_over_empty_and_absent_slots() {
         let held = system(&world);
         let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
         let initial = timed
-            .initial()
+            .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs")
             .into_iter()
             .find(|state| option_bits(state) == bits)
             .unwrap_or_else(|| panic!("an initial q with presence bits {bits:?}"));
         timed
-            .steps(&initial)
+            .steps(&initial, &mut crate::ctx())
             .expect("the state steps")
             .iter()
             .any(|(step, _)| step.operation().contains("Call/work\""))
@@ -7045,7 +7060,7 @@ fn a_sequence_of_option_clocks_holds_one_bit_per_element() {
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
     let initial = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs");
     let bits: Vec<Vec<bool>> = initial.iter().map(option_bits).collect();
     assert_eq!(
@@ -7071,13 +7086,13 @@ fn a_sequence_of_option_clocks_holds_one_bit_per_element() {
             .places()
             .iter()
             .filter(|place| slot_of(place))
-            .map(|place| timed.live(place, state.discrete()))
+            .map(|place| timed.live(place, state.discrete(), &crate::ctx()))
             .collect();
         let mut expected = option_bits(state);
         expected.resize(live.len(), false);
         assert_eq!(live, expected, "{:?}", option_bits(state));
         for (at, place) in timed.places().iter().enumerate() {
-            if slot_of(place) && timed.live(place, state.discrete()) {
+            if slot_of(place) && timed.live(place, state.discrete(), &crate::ctx()) {
                 assert_eq!(state.clocks().get(at), Some(&exact(0, 1)));
             }
         }
@@ -7091,6 +7106,7 @@ fn a_sequence_of_option_clocks_holds_one_bit_per_element() {
         .state_key(
             initial[5].discrete(),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &crate::ctx(),
         )
         .expect("a key");
     let text = String::from_utf8(mixed).expect("UTF-8");
@@ -7120,12 +7136,12 @@ fn an_option_element_keeps_its_bit_without_a_write() {
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
     let initial = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs");
     for state in &initial {
         let before = option_bits(state);
         let after: Vec<Vec<bool>> = timed
-            .steps(state)
+            .steps(state, &mut crate::ctx())
             .expect("decided")
             .into_iter()
             .filter(|(step, _)| step.operation().contains("Call/work"))
@@ -7164,12 +7180,12 @@ fn a_reset_over_option_elements_makes_each_present() {
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
     for state in &timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
     {
         let before = option_bits(state);
         let steps: Vec<_> = timed
-            .steps(state)
+            .steps(state, &mut crate::ctx())
             .expect("decided")
             .into_iter()
             .filter(|(step, _)| step.operation().contains("Call/work"))
@@ -7179,7 +7195,7 @@ fn a_reset_over_option_elements_makes_each_present() {
             let bits = option_bits(next);
             assert!(bits.iter().all(|bit| *bit), "{before:?} -> {bits:?}");
             for (place, value) in timed.places().iter().zip(next.clocks().values()) {
-                if !place.slots().is_empty() && timed.live(place, next.discrete()) {
+                if !place.slots().is_empty() && timed.live(place, next.discrete(), &crate::ctx()) {
                     assert!(value.numerator().is_zero(), "{before:?} -> {bits:?}");
                 }
             }
@@ -7199,7 +7215,7 @@ fn a_dropped_element_regrows_absent() {
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
     let work = |state: &TimedState| -> Vec<TimedState> {
         timed
-            .steps(state)
+            .steps(state, &mut crate::ctx())
             .expect("decided")
             .into_iter()
             .filter(|(step, _)| step.operation().contains("Call/work"))
@@ -7207,7 +7223,7 @@ fn a_dropped_element_regrows_absent() {
             .collect()
     };
     let present = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .find(|state| option_bits(state) == [true])
@@ -7241,7 +7257,7 @@ fn a_presence_selection_reset_leaves_an_absent_element_absent() {
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
     let initial = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs");
     let from = |bits: &[bool]| {
         let state = initial
@@ -7249,13 +7265,13 @@ fn a_presence_selection_reset_leaves_an_absent_element_absent() {
             .find(|state| option_bits(state) == bits)
             .unwrap_or_else(|| panic!("an initial state {bits:?}"));
         timed
-            .delay(state, &exact(3, 1))
+            .delay(state, &exact(3, 1), &mut crate::ctx())
             .expect("decided")
             .expect("no invariant bounds the delay")
     };
     let successors = |state: &TimedState| {
         timed
-            .steps(state)
+            .steps(state, &mut crate::ctx())
             .expect("the state steps")
             .into_iter()
             .filter(|(step, _)| step.operation().contains("Call/work"))
@@ -7268,7 +7284,7 @@ fn a_presence_selection_reset_leaves_an_absent_element_absent() {
             .iter()
             .zip(state.clocks().values())
             .filter(|(place, _)| {
-                timed.live(place, state.discrete())
+                timed.live(place, state.discrete(), &crate::ctx())
                     && timed
                         .model()
                         .clock(place.clock())
@@ -7315,19 +7331,19 @@ fn quantified_presence_reads_the_element_bits() {
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
     let initial = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs");
     assert_eq!(initial.len(), 7);
     for state in &initial {
         let bits = option_bits(state);
         let bounded = timed
-            .invariants(state.discrete())
+            .invariants(state.discrete(), &mut crate::ctx())
             .expect("decided")
             .iter()
             .any(|bound| bound.bound() == &exact(5, 1));
         assert_eq!(bounded, bits.iter().all(|bit| *bit), "{bits:?}");
         assert_eq!(
-            timed.is_urgent(state.discrete()).expect("decided"),
+            timed.is_urgent(state.discrete(), &mut crate::ctx()).expect("decided"),
             bits.iter().any(|bit| *bit),
             "{bits:?}"
         );
@@ -7372,7 +7388,7 @@ fn a_bare_clock_collection_ranges_its_initial_count() {
     };
     let counts = |world: &World, max_clocks: u64| {
         let held = system(world);
-        check_model_bounds(&held, BOUND_POSITIONS).expect("the model is bounded");
+        check_model_bounds(&held, BOUND_POSITIONS, &crate::ctx()).expect("the model is bounded");
         let timed = TimedSystem::with_max_clocks(
             &held,
             "M",
@@ -7381,7 +7397,7 @@ fn a_bare_clock_collection_ranges_its_initial_count() {
     )
         .expect("a timed subject");
         timed
-            .initial()
+            .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs")
             .iter()
             .map(|state| format!("{:?}", field_of(state, "c", "u")))
@@ -7410,11 +7426,11 @@ fn a_bare_clock_collection_ranges_its_initial_count() {
     let timed = TimedSystem::with_max_clocks(&held, "M", std::num::NonZeroU64::new(5).expect("5"), &crate::ctx())
         .expect("a timed subject");
     let initial = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs");
-    assert!(timed.steps(&initial[2]).is_ok());
+    assert!(timed.steps(&initial[2], &mut crate::ctx()).is_ok());
     assert!(matches!(
-        timed.steps(&initial[3]),
+        timed.steps(&initial[3], &mut crate::ctx()),
         Err(TimedStop::MaxClocks { max_clocks: 5 })
     ));
     // Each count is a distinct state key: the record writes one `Clock`
@@ -7425,6 +7441,7 @@ fn a_bare_clock_collection_ranges_its_initial_count() {
             held.state_key(
                 state.discrete(),
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::ctx(),
             )
             .expect("a key")
             .0
@@ -7435,6 +7452,7 @@ fn a_bare_clock_collection_ranges_its_initial_count() {
         .state_key(
             initial[2].discrete(),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &crate::ctx(),
         )
         .expect("a key");
     let text = String::from_utf8(two).expect("UTF-8");
@@ -7533,7 +7551,7 @@ fn an_option_clock_has_a_presence_bit() {
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
     let initial = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs");
     let [absent, present] = &initial[..] else {
         panic!("two initial states: {initial:?}");
@@ -7550,25 +7568,25 @@ fn an_option_clock_has_a_presence_bit() {
     assert!(key(present).contains(&format!(r#"{{"name":"v","value":{shell}}}"#)));
     assert_model_key_fields_are_unique(&key(absent));
     assert_model_key_fields_are_unique(&key(present));
-    assert_eq!(timed.live_clocks(absent.discrete()), 1);
-    assert_eq!(timed.live_clocks(present.discrete()), 2);
+    assert_eq!(timed.live_clocks(absent.discrete(), &crate::ctx()), 1);
+    assert_eq!(timed.live_clocks(present.discrete(), &crate::ctx()), 2);
     assert!(timed
-        .invariants(absent.discrete())
+        .invariants(absent.discrete(), &mut crate::ctx())
         .expect("decided")
         .is_empty());
     assert_eq!(
-        timed.invariants(present.discrete()).expect("decided").len(),
+        timed.invariants(present.discrete(), &mut crate::ctx()).expect("decided").len(),
         1
     );
 
     let one = exact(1, 1);
     let at_one = |state: &TimedState| {
-        TimedState::new(state.discrete().clone(), state.clocks().delayed(&one))
+        TimedState::new(state.discrete().clone(), state.clocks().delayed(&one, crate::shared_bounds(), &crate::builder()))
     };
     // From the absent state `work` is not enabled at any delay.
-    assert!(timed.steps(&at_one(absent)).expect("decided").is_empty());
-    assert!(timed.steps(present).expect("decided").is_empty());
-    let steps = timed.steps(&at_one(present)).expect("decided");
+    assert!(timed.steps(&at_one(absent), &mut crate::ctx()).expect("decided").is_empty());
+    assert!(timed.steps(present, &mut crate::ctx()).expect("decided").is_empty());
+    let steps = timed.steps(&at_one(present), &mut crate::ctx()).expect("decided");
     let [(step, next)] = &steps[..] else {
         panic!("one step: {steps:?}");
     };
@@ -7583,7 +7601,7 @@ fn an_option_clock_has_a_presence_bit() {
                 .is_some_and(|clock| clock.name() == "v")
         })
         .expect("v's place");
-    assert!(timed.live(&timed.places()[v], next.discrete()));
+    assert!(timed.live(&timed.places()[v], next.discrete(), &crate::ctx()));
     assert_eq!(next.clocks().get(v), Some(&exact(0, 1)));
 }
 
@@ -7615,7 +7633,7 @@ fn present_reads_the_bit_in_invariants_bounds_and_urgency() {
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
     let initial = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs");
     let [absent, present] = &initial[..] else {
         panic!("two initial states: {initial:?}");
@@ -7630,7 +7648,7 @@ fn present_reads_the_bit_in_invariants_bounds_and_urgency() {
     };
     let bounded = |state: &TimedState| {
         let mut bounds: Vec<(String, Rational)> = timed
-            .invariants(state.discrete())
+            .invariants(state.discrete(), &mut crate::ctx())
             .expect("decided")
             .iter()
             .map(|bound| (name(bound.place()), bound.bound().clone()))
@@ -7646,8 +7664,8 @@ fn present_reads_the_bit_in_invariants_bounds_and_urgency() {
         bounded(present),
         [("v".to_owned(), exact(3, 1)), ("x".to_owned(), exact(3, 1))]
     );
-    assert!(!timed.is_urgent(absent.discrete()).expect("decided"));
-    assert!(timed.is_urgent(present.discrete()).expect("decided"));
+    assert!(!timed.is_urgent(absent.discrete(), &mut crate::ctx()).expect("decided"));
+    assert!(timed.is_urgent(present.discrete(), &mut crate::ctx()).expect("decided"));
 }
 
 /// FSpec FR-322-AC-155 and FSL FR-230 "Presence is derived" (TC-685 step
@@ -7697,13 +7715,13 @@ fn another_objects_presence_reads_its_bit() {
             .to_owned()
     };
     let initial = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs");
     assert_eq!(initial.len(), 4, "{initial:?}");
     let mut seen = Vec::new();
     for state in &initial {
         let mut bounded: Vec<String> = timed
-            .invariants(state.discrete())
+            .invariants(state.discrete(), &mut crate::ctx())
             .expect("decided")
             .iter()
             .map(|bound| key(bound.place()))
@@ -7711,18 +7729,18 @@ fn another_objects_presence_reads_its_bit() {
         bounded.sort();
         let mut expected: Vec<String> = (0..timed.places().len())
             .filter(|place| {
-                name(*place) == "v" && timed.live(&timed.places()[*place], state.discrete())
+                name(*place) == "v" && timed.live(&timed.places()[*place], state.discrete(), &crate::ctx())
             })
             .map(|place| if key(place) == "c1" { "c2" } else { "c1" }.to_owned())
             .collect();
         expected.sort();
         assert_eq!(bounded, expected);
         assert_eq!(
-            timed.is_urgent(state.discrete()).expect("decided"),
+            timed.is_urgent(state.discrete(), &mut crate::ctx()).expect("decided"),
             !expected.is_empty()
         );
         let mut working: Vec<String> = timed
-            .steps(state)
+            .steps(state, &mut crate::ctx())
             .expect("decided")
             .into_iter()
             .filter(|(step, _)| step.operation().contains("Call/work"))
@@ -7765,7 +7783,7 @@ fn a_postcondition_presence_filters_the_successors() {
         let held = system(&world);
         let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
         let initial = timed
-            .initial()
+            .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs");
         let [absent, present] = &initial[..] else {
             panic!("two initial states: {initial:?}");
@@ -7782,11 +7800,11 @@ fn a_postcondition_presence_filters_the_successors() {
             .expect("v's place");
         let work = |state: &TimedState| {
             timed
-                .steps(state)
+                .steps(state, &mut crate::ctx())
                 .expect("decided")
                 .into_iter()
                 .filter(|(step, _)| step.operation().contains("Call/work"))
-                .map(|(_, next)| timed.live(&timed.places()[v], next.discrete()))
+                .map(|(_, next)| timed.live(&timed.places()[v], next.discrete(), &crate::ctx()))
                 .collect::<Vec<_>>()
         };
         let (from, other) = if from_present {
@@ -7843,7 +7861,7 @@ fn a_presence_requirement_contradicting_a_write_leaves_no_successor() {
         let held = system(&world);
         let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
         let initial = timed
-            .initial()
+            .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs");
         let [absent, present] = &initial[..] else {
             panic!("two initial states: {initial:?}");
@@ -7860,11 +7878,11 @@ fn a_presence_requirement_contradicting_a_write_leaves_no_successor() {
             .expect("v's place");
         let work = |state: &TimedState| {
             let mut live: Vec<bool> = timed
-                .steps(state)
+                .steps(state, &mut crate::ctx())
                 .expect("decided")
                 .into_iter()
                 .filter(|(step, _)| step.operation().contains("Call/work"))
-                .map(|(_, next)| timed.live(&timed.places()[v], next.discrete()))
+                .map(|(_, next)| timed.live(&timed.places()[v], next.discrete(), &crate::ctx()))
                 .collect();
             live.dedup();
             live
@@ -7891,7 +7909,7 @@ fn a_write_makes_an_option_clock_present() {
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
     let absent = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let v = timed
@@ -7904,12 +7922,12 @@ fn a_write_makes_an_option_clock_present() {
                 .is_some_and(|clock| clock.name() == "v")
         })
         .expect("v's place");
-    assert!(!timed.live(&timed.places()[v], absent.discrete()));
-    let steps = timed.steps(&absent).expect("decided");
+    assert!(!timed.live(&timed.places()[v], absent.discrete(), &crate::ctx()));
+    let steps = timed.steps(&absent, &mut crate::ctx()).expect("decided");
     let [(_, next)] = &steps[..] else {
         panic!("one step: {steps:?}");
     };
-    assert!(timed.live(&timed.places()[v], next.discrete()));
+    assert!(timed.live(&timed.places()[v], next.discrete(), &crate::ctx()));
     assert_eq!(next.clocks().get(v), Some(&exact(0, 1)));
 }
 
@@ -7942,20 +7960,21 @@ fn absent_drops_an_option_clock() {
         })
         .expect("v's place");
     for initial in timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
     {
-        let steps = timed.steps(&initial).expect("decided");
+        let steps = timed.steps(&initial, &mut crate::ctx()).expect("decided");
         let [(step, next)] = &steps[..] else {
             panic!("one step: {steps:?}");
         };
         assert!(step.resets().is_empty());
-        assert!(!timed.live(&timed.places()[v], next.discrete()));
-        assert_eq!(timed.live_clocks(next.discrete()), 1);
+        assert!(!timed.live(&timed.places()[v], next.discrete(), &crate::ctx()));
+        assert_eq!(timed.live_clocks(next.discrete(), &crate::ctx()), 1);
         let key = String::from_utf8(
             held.state_key(
                 next.discrete(),
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::ctx(),
             )
             .expect("a key")
             .0,
@@ -8046,26 +8065,26 @@ fn the_clock_presence_frame_vectors_step_as_published() {
             })
             .expect("the option clock place");
         let initial = timed
-            .initial()
+            .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs");
         let start = initial
             .iter()
             .find(|state| {
-                timed.live(&timed.places()[at], state.discrete())
+                timed.live(&timed.places()[at], state.discrete(), &crate::ctx())
                     == (vector["pre"]["present"] == true)
             })
             .unwrap_or_else(|| panic!("{id}: the pre-state"));
         let start = TimedState::new(
             start.discrete().clone(),
-            start.clocks().delayed(&exact(3, 1)),
+            start.clocks().delayed(&exact(3, 1), crate::shared_bounds(), &crate::builder()),
         );
         let mut observed: Vec<(bool, Option<Rational>)> = timed
-            .steps(&start)
+            .steps(&start, &mut crate::ctx())
             .expect("decided")
             .into_iter()
             .filter(|(step, _)| step.operation().contains("Call/work"))
             .map(|(_, next)| {
-                let live = timed.live(&timed.places()[at], next.discrete());
+                let live = timed.live(&timed.places()[at], next.discrete(), &crate::ctx());
                 (live, live.then(|| next.clocks().get(at).cloned()).flatten())
             })
             .collect();
@@ -8140,13 +8159,13 @@ fn a_clock_parameter_reset_writes_the_place_its_instance_binds() {
         })
         .expect("v's place");
     let absent = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
         .into_iter()
-        .find(|state| !timed.live(&timed.places()[v], state.discrete()))
+        .find(|state| !timed.live(&timed.places()[v], state.discrete(), &crate::ctx()))
         .expect("an initial state with v absent");
     let steps: Vec<_> = timed
-        .steps(&absent)
+        .steps(&absent, &mut crate::ctx())
         .expect("decided")
         .into_iter()
         .filter(|(step, _)| step.operation().contains("Call/work"))
@@ -8158,7 +8177,7 @@ fn a_clock_parameter_reset_writes_the_place_its_instance_binds() {
             panic!("one argument: {arguments:?}");
         };
         assert!(place.contains("Call/v"), "only c bound to v steps: {place}");
-        assert!(timed.live(&timed.places()[v], next.discrete()));
+        assert!(timed.live(&timed.places()[v], next.discrete(), &crate::ctx()));
         assert!(next.clocks().values()[v].numerator().is_zero());
     }
 }
@@ -8183,7 +8202,7 @@ fn a_clock_count_field_is_keyed_by_its_place_among_the_own_fields() {
     );
     let held = system(&world);
     let roots: Vec<(Vec<u32>, String)> = held
-        .rooted_domains()
+        .rooted_domains(&crate::ctx())
         .into_iter()
         .filter(|(_, path, _)| path.first() == Some(&0))
         .map(|(_, path, value_type)| (path, format!("{value_type:?}")))
@@ -8229,15 +8248,15 @@ fn population_reading(world: &World, keys: &[&str]) -> (bool, bool, bool, bool) 
     let system = system_over(world, keys);
     let timed = TimedSystem::new(&system, "M", &crate::ctx()).expect("a timed subject");
     let state = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let admits = |delay: Rational| timed.delay(&state, &delay).expect("decided").is_some();
+    let admits = |delay: Rational| timed.delay(&state, &delay, &mut crate::ctx()).expect("decided").is_some();
     (
         admits(exact(5, 1)),
         admits(exact(1001, 1000)),
-        timed.is_urgent(state.discrete()).expect("decided"),
-        timed.is_quiescent(state.discrete()).expect("decided"),
+        timed.is_urgent(state.discrete(), &mut crate::ctx()).expect("decided"),
+        timed.is_quiescent(state.discrete(), &mut crate::ctx()).expect("decided"),
     )
 }
 
@@ -8281,11 +8300,11 @@ fn a_predicate_naming_the_population_reads_the_state_once() {
         let system = system_over(&world, &two);
         let timed = TimedSystem::new(&system, "M", &crate::ctx()).expect("a timed subject");
         let state = timed
-            .initial()
+            .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs")
             .remove(0);
         assert!(timed
-            .delay(&state, &exact(1, 1))
+            .delay(&state, &exact(1, 1), &mut crate::ctx())
             .expect("decided")
             .is_some());
     }
@@ -8388,7 +8407,7 @@ fn clock_reference_routes_range_over_the_declared_identities() {
     let system = system(&world);
     let value_type = clock_reference_type(&system, &world);
     let values = system
-        .domain_values(&value_type, &[])
+        .domain_values(&value_type, &[], &crate::ctx())
         .expect("a bounded Clock-reference domain enumerates");
     let found: Vec<String> = values
         .iter()
@@ -8404,7 +8423,7 @@ fn clock_reference_routes_range_over_the_declared_identities() {
     assert_eq!(sorted, expected);
 
     let initial = &system
-        .initial_states()
+        .initial_states(&crate::ctx())
         .expect("the fixture native initial domain constructs")[0];
     let visible = initial.state();
     let (population, objects) = visible.populations.iter().next().expect("calls");
@@ -8425,6 +8444,7 @@ fn clock_reference_routes_range_over_the_declared_identities() {
             &anchor,
             &[(population.clone(), "c".to_owned(), field.clone())],
             &mut budget,
+            &mut crate::ctx(),
         )
         .expect("the hidden Clock-reference field completes");
     let mut rendered: Vec<Option<String>> = completed
@@ -8452,7 +8472,7 @@ fn clock_reference_routes_range_over_the_declared_identities() {
         clock_reference_domain_world(unbounded_clock_reference_document(), &only(&["point"], ""));
     let system = self::system(&unbounded);
     assert!(
-        system.domain_values(&value_type, &[]).is_err(),
+        system.domain_values(&value_type, &[], &crate::ctx()).is_err(),
         "an unbounded slot refuses; it is never an empty domain"
     );
 }
@@ -8469,14 +8489,14 @@ fn clock_reference_candidates_follow_the_selector_maxima_and_keep_seeds() {
         clock_reference_domain_world(unbounded_clock_reference_document(), &only(&["point"], ""));
     let system = system(&world);
     let Err(fsl_eval::simulation::model::ClockDomainRefusal::UnboundedSlot { clock, slot: 0 }) =
-        system.clock_reference_identities()
+        system.clock_reference_identities(&crate::ctx())
     else {
         panic!("the unbounded q slot refuses the generic domain");
     };
     let with_maximum = |maximum: u64| {
         let maxima = std::collections::BTreeMap::from([(clock.clone(), vec![maximum])]);
         system
-            .clock_reference_identities_under(&maxima)
+            .clock_reference_identities_under(&maxima, &crate::ctx())
             .expect("a derived maximum bounds the slot")
     };
     let two = with_maximum(2);
@@ -8539,7 +8559,7 @@ fn clock_reference_candidates_follow_the_selector_maxima_and_keep_seeds() {
     let system = self::system(&seeded);
     let maxima = std::collections::BTreeMap::from([(clock, vec![2_u64])]);
     let found = system
-        .clock_reference_identities_under(&maxima)
+        .clock_reference_identities_under(&maxima, &crate::ctx())
         .expect("a derived maximum bounds the slot");
     let texts = identity_texts(&found);
     assert_eq!(texts.len(), 5, "four declared identities, then the seed");
@@ -8563,14 +8583,14 @@ fn clock_reference_candidates_are_bounded_and_need_declaration_authority() {
     let world = bounded_clock_world();
     let limited = system_limited(&world, &["c"], 1);
     assert_eq!(
-        limited.clock_reference_identities().err(),
+        limited.clock_reference_identities(&crate::ctx()).err(),
         Some(fsl_eval::simulation::model::ClockDomainRefusal::TooMany { limit: 1 }),
         "two declared places exceed a bound of one"
     );
     let roomy = system_limited(&world, &["c"], 2);
     assert_eq!(
         roomy
-            .clock_reference_identities()
+            .clock_reference_identities(&crate::ctx())
             .expect("two candidates fit a bound of two")
             .len(),
         2
@@ -8601,11 +8621,11 @@ fn clock_reference_candidates_are_bounded_and_need_declaration_authority() {
     }, &mut crate::ctx())
     .expect("a route without a table still constructs");
     assert_eq!(
-        system.clock_reference_identities().err(),
+        system.clock_reference_identities(&crate::ctx()).err(),
         Some(fsl_eval::simulation::model::ClockDomainRefusal::MissingAuthority)
     );
     let Err(NotSimulated::RequiresBound(required)) =
-        fsl_eval::simulation::model::check_model_bounds(&system, BOUND_POSITIONS)
+        fsl_eval::simulation::model::check_model_bounds(&system, BOUND_POSITIONS, &crate::ctx())
     else {
         panic!("a missing declaration table is the typed unbounded-domain refusal");
     };
@@ -8693,7 +8713,7 @@ fn clock_record_protocol<'w>(
         capacities: Vec::new(),
         memory: ResolvedMemory::resolve(protocol, &[]).expect("SC memory selected"),
     };
-    ProtocolSystem::new(model, &subject, Sc)
+    ProtocolSystem::new(model, &subject, Sc, &mut crate::ctx())
 }
 
 /// A protocol event whose record holds a `Reference<Clock>` ranges that leaf
@@ -8716,6 +8736,7 @@ fn a_protocol_event_record_ranges_a_clock_reference_over_the_declared_places() {
         &capacities,
         &world.package,
         BOUND_POSITIONS,
+        &crate::ctx(),
     )
     .expect("a bounded universe's Clock-reference record has a finite domain");
 
@@ -8761,7 +8782,8 @@ fn a_protocol_event_record_ranges_a_clock_reference_over_the_declared_places() {
             protocol,
             &capacities,
             &unbounded.package,
-            BOUND_POSITIONS
+            BOUND_POSITIONS,
+            &crate::ctx(),
         )
         .is_err(),
         "an unbounded Clock slot is refused, never an empty or partial record domain"
@@ -8885,6 +8907,7 @@ fn clock_smt_refusal(world: &World) -> fsl_eval::smt::SmtEncodingRefusal {
         SmtItem::DeadlockFreedom,
         SmtQueryKind::Unrolling { depth: 1 },
         &SmtEncodingLimits::default(),
+        &mut crate::ctx(),
     )
     .expect_err("an unbounded Clock slot leaves the domain without a finite encoding")
 }
@@ -8991,11 +9014,11 @@ fn a_clock_collection_size_guards_both_checked_routes() {
     let check = |system: &ModelSystem<'_>| {
         let [model] = system.input().timed_models else { panic!("one original timed model") };
         let timed = TimedSystem::new(system, model.model(), &crate::ctx()).expect("the timed subject admits");
-        let mut decisions: Vec<_> = timed.initial().unwrap().iter().map(|state| {
+        let mut decisions: Vec<_> = timed.initial(&crate::ctx()).unwrap().iter().map(|state| {
             let filament_exact::Value::Integer(count) = field_of(state, "c", "m") else {
                 panic!("the initial state holds the clock-count carrier");
             };
-            let enabled = timed.guarded_steps(state.discrete()).unwrap().into_iter()
+            let enabled = timed.guarded_steps(state.discrete(), &mut crate::ctx()).unwrap().into_iter()
                 .any(|step| step.operation().contains("Call/work"));
             (count.to_u64().unwrap(), enabled)
         }).collect();

@@ -152,7 +152,7 @@ struct World {
 fn world(formula: &str) -> World {
     let document = document();
     let packages =
-        fsl_model_intake::package_input([document.as_slice()]).expect("the domain admits");
+        fsl_model_intake::package_input([document.as_slice()], crate::shared_bounds(), &crate::builder()).expect("the domain admits");
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -180,6 +180,8 @@ fn world(formula: &str) -> World {
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        crate::shared_bounds(),
+        &crate::builder(),
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
@@ -201,6 +203,8 @@ fn world(formula: &str) -> World {
         built,
         models,
         Vec::new(),
+        crate::shared_bounds(),
+        &crate::builder(),
     )
     .expect("the unit assembles")
     .check(
@@ -266,7 +270,7 @@ impl World {
             max_script_bytes: 1 << 30,
             ..SmtEncodingLimits::default()
         };
-        let script = encode_smt_query(&subject, SmtItem::Clause(&self.clause), kind, &limits)
+        let script = encode_smt_query(&subject, SmtItem::Clause(&self.clause), kind, &limits, &mut crate::ctx())
             .unwrap_or_else(|refusal| panic!("the query encodes: {refusal:?}"));
         String::from_utf8(script).expect("a script is UTF-8")
     }
@@ -325,7 +329,7 @@ fn deep_term(levels: usize) -> Term {
 fn a_100000_deep_term_prints_clones_compares_and_drops_on_a_small_stack() {
     on_small_stack(|| {
         let term = deep_term(DEPTH);
-        let text = term.text();
+        let text = term.text(crate::shared_bounds(), &crate::builder());
         assert_eq!(text.matches("(+ ").count(), DEPTH.div_ceil(3));
         let copy = term.clone();
         assert_eq!(copy, term);
@@ -346,7 +350,7 @@ fn a_100000_deep_term_prints_clones_compares_and_drops_on_a_small_stack() {
 fn a_100000_deep_term_normalizes_on_a_small_stack() {
     on_small_stack(|| {
         let levels = 6 * (DEPTH / 6);
-        let normal = deep_term(levels).normal();
+        let normal = deep_term(levels).normal(crate::shared_bounds(), &crate::builder());
         // Every six levels, `-(-(x + 1) + 1)` is `x`.
         assert_eq!(normal.text(), "x");
     });

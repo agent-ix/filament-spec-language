@@ -206,12 +206,12 @@ impl Env {
                 }
                 ClockConfiguration::FixedSample { .. } => {
                     fsl_eval::temporal::evidence::ClockScale::PerSecond(
-                        filament_exact::Rational::from_integer(1_i64.into()),
+                        crate::support::kernel::whole(1_i64.into()),
                     )
                 }
                 ClockConfiguration::TimestampedEvent { .. } | ClockConfiguration::Timed { .. } => {
                     fsl_eval::temporal::evidence::ClockScale::PerSecond(
-                        filament_exact::Rational::new(1_i64.into(), 1000_i64.into()).expect("ms"),
+                        crate::support::kernel::rational(1_i64.into(), 1000_i64.into()).expect("ms"),
                     )
                 }
             },
@@ -223,7 +223,7 @@ impl Env {
                 clock: Some(&self.row),
                 source_map: &self.source,
             }],
-            facts: ClauseFacts::of_checked(&self.fixture.clause),
+            facts: ClauseFacts::of_checked(&self.fixture.clause, crate::shared_bounds(), &crate::builder()),
             instance_bound: bound.iter().copied().collect(),
             activation_map: &self.rows,
             progress: LedgerBinding {
@@ -424,7 +424,7 @@ pub(crate) fn run(
     let mut meter = unlimited();
     let mut call = CallCounters::new(TemporalEvidenceLimits::default(), &mut meter);
     activate(
-        &ClauseShape::of(&ClauseFacts::of_checked(&env.fixture.clause)),
+        &ClauseShape::of(&ClauseFacts::of_checked(&env.fixture.clause, crate::shared_bounds(), &crate::builder())),
         &env.obligation(),
         input,
         &mut call,
@@ -847,7 +847,7 @@ pub(crate) fn charges(env: &Env, input: ActivationInput) -> [u64; 4] {
     let mut meter = unlimited();
     let mut call = CallCounters::new(TemporalEvidenceLimits::default(), &mut meter);
     activate(
-        &ClauseShape::of(&ClauseFacts::of_checked(&env.fixture.clause)),
+        &ClauseShape::of(&ClauseFacts::of_checked(&env.fixture.clause, crate::shared_bounds(), &crate::builder())),
         &env.obligation(),
         input,
         &mut call,

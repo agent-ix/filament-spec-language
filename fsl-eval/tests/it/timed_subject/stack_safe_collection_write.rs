@@ -44,7 +44,7 @@ pub(super) fn deep_world(
     objects: Json,
     levels: usize,
 ) -> World {
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()], crate::shared_bounds(), &crate::builder()).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -73,6 +73,8 @@ pub(super) fn deep_world(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        crate::shared_bounds(),
+        &crate::builder(),
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
@@ -94,6 +96,8 @@ pub(super) fn deep_world(
         built,
         models,
         Vec::new(),
+        crate::shared_bounds(),
+        &crate::builder(),
     )
     .expect("the unit assembles")
     .with_unwritten_timed_members()
@@ -162,13 +166,13 @@ fn stack_safe_collection_write_deep() {
             let held = system(&world);
             let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
             let [initial] = &timed
-                .initial()
+                .initial(&crate::ctx())
                 .expect("the original timed initial states complete")[..]
             else {
                 panic!("one initial state");
             };
             let delayed = timed
-                .delay(initial, &exact(3, 1))
+                .delay(initial, &exact(3, 1), &mut crate::ctx())
                 .expect("decided")
                 .expect("no invariant bounds the delay");
             let before = slot_clocks(&timed, &delayed);
@@ -239,12 +243,12 @@ fn stack_safe_collection_write_matches_recursive() {
         let held = system(&world);
         let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
         let [initial] = &timed
-            .initial()
+            .initial(&crate::ctx())
             .expect("the original timed initial states complete")[..]
         else {
             panic!("one initial state");
         };
-        let run = || oracle::logged(|| format!("{:?}", timed.steps(initial)));
+        let run = || oracle::logged(|| format!("{:?}", timed.steps(initial, &mut crate::ctx())));
         let (walk, walk_log) = run();
         let (recursive, recursive_log) = oracle::recursive(run);
         assert_eq!(walk, recursive, "{write}");

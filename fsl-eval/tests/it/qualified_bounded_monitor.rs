@@ -19,7 +19,7 @@ fn context(
         clause,
         OccurrenceKey::new(
             crate::support::ids::node_key([0xab]),
-            Origin::new(Role::new("temporal"), ordinal),
+            crate::origin("temporal", ordinal),
         ),
         Vec::new(),
     )

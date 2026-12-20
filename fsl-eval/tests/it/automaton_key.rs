@@ -47,7 +47,7 @@ fn deadlock_key(body: &str) -> String {
 fn occurrence(ordinal: u64) -> OccurrenceKey {
     OccurrenceKey::new(
         crate::support::ids::node_key([0xab]),
-        Origin::new(Role::new("temporal"), ordinal),
+        crate::origin("temporal", ordinal),
     )
 }
 

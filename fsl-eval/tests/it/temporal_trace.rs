@@ -96,6 +96,8 @@ pub(crate) fn try_fixture_within(
         built,
         SelectedModels::default(),
         Vec::new(),
+        crate::shared_bounds(),
+        &crate::builder(),
     )
     .expect("the unit assembles");
     let mut checked = check_clauses(&package);
@@ -125,7 +127,7 @@ pub(crate) fn modelled(body: &str) -> Fixture {
 fn modelled_with(operations: Vec<serde_json::Value>, body: &str) -> Fixture {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let document = counters_document(operations, false);
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()], crate::shared_bounds(), &crate::builder()).unwrap();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"{VALUE}\";\n\
@@ -147,6 +149,8 @@ fn modelled_with(operations: Vec<serde_json::Value>, body: &str) -> Fixture {
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        crate::shared_bounds(),
+        &crate::builder(),
     )
     .expect("the model selection admits");
     let package = PackageDeclarations::assemble(
@@ -155,6 +159,8 @@ fn modelled_with(operations: Vec<serde_json::Value>, body: &str) -> Fixture {
         built,
         models,
         Vec::new(),
+        crate::shared_bounds(),
+        &crate::builder(),
     )
     .expect("the unit assembles");
     let mut checked = check_clauses(&package);

@@ -39,10 +39,10 @@ fn reply_successors(document: Vec<u8>, objects: Json, keys: &[&str], body: &str)
     );
     let held = system_over(&world, keys);
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
-    let [initial] = &timed.initial().expect("the initial state enumerates")[..] else {
+    let [initial] = &timed.initial(&crate::ctx()).expect("the initial state enumerates")[..] else {
         panic!("one initial state");
     };
-    timed.steps(initial).expect("the state steps").len()
+    timed.steps(initial, &mut crate::ctx()).expect("the state steps").len()
 }
 
 fn timer(n: &str) -> Json {
@@ -156,10 +156,10 @@ fn stack_safe_post_routes_match_recursive() {
             );
             let held = system(&world);
             let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("timed subject");
-            let [initial] = &timed.initial().expect("the initial state enumerates")[..] else {
+            let [initial] = &timed.initial(&crate::ctx()).expect("the initial state enumerates")[..] else {
                 panic!("one initial state")
             };
-            let run = || format!("{:?}", timed.steps(initial));
+            let run = || format!("{:?}", timed.steps(initial, &mut crate::ctx()));
             let walk = run();
             let (recursive, sites) = chain_oracle::reached(run);
             assert_eq!(walk, recursive, "{body}");
@@ -218,10 +218,10 @@ fn deep_reply(body: String, depth: usize, expected: usize, site: &'static str) {
             );
             let held = system(&world);
             let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("timed subject");
-            let [initial] = &timed.initial().expect("the initial state enumerates")[..] else {
+            let [initial] = &timed.initial(&crate::ctx()).expect("the initial state enumerates")[..] else {
                 panic!("one initial state")
             };
-            let (steps, visited) = fsl_eval::value::chain_oracle::observed(|| timed.steps(initial));
+            let (steps, visited) = fsl_eval::value::chain_oracle::observed(|| timed.steps(initial, &mut crate::ctx()));
             assert_eq!(steps.expect("decided steps").len(), expected);
             assert!(
                 visited.get(site).is_some_and(|count| *count >= depth),

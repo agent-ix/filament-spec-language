@@ -122,7 +122,9 @@ impl TemporalLetters for Counters<'_> {
                     .expect("the aggregate atom has its checked term");
                 let aggregate = AggregateAtom::of_checked(
                     checked,
-                    Rational::from_integer(Integer::from(THRESHOLD)),
+                    crate::support::kernel::whole(Integer::from(THRESHOLD)),
+                    crate::shared_bounds(),
+                    &crate::builder(),
                 )
                 .expect("the checked term is well formed");
                 // The observation owner's samples: `A`'s filter admits the

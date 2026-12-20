@@ -105,8 +105,8 @@ fn exact_size_step(
         .try_into()
         .unwrap_or_else(|steps: Vec<_>| panic!("expected one step for size {count}: {steps:?}"));
     assert_operation(&step, SIZE_OPERATIONS[count]);
-    let before_key = timed.state_key(state).unwrap();
-    assert_eq!(timed.state_key(&after).unwrap(), before_key);
+    let before_key = timed.state_key(state, &crate::ctx()).unwrap();
+    assert_eq!(timed.state_key(&after, &crate::ctx()).unwrap(), before_key);
     (step.transition().clone(), before_key)
 }
 
@@ -173,7 +173,7 @@ fn clock_size_counts_direct_and_optional_slots_on_source_and_strict_package() {
                     vec![true; usize::try_from(count.to_u64().unwrap()).unwrap()]
                 };
                 assert_eq!(
-                    timed.live_clocks(state.discrete()),
+                    timed.live_clocks(state.discrete(), &crate::ctx()),
                     u64::try_from(3 + bits.iter().filter(|&&present| present).count()).unwrap()
                 );
                 let read = exact_size_step(&timed, &state, bits.len(), ctx);
@@ -364,8 +364,8 @@ fn clock_size_round_trips_kind_and_record_shape_association() {
             .unwrap();
         assert_eq!(model_key(system, &restored, ctx), original);
         assert_eq!(
-            timed.live_clocks(&restored),
-            timed.live_clocks(state.discrete())
+            timed.live_clocks(&restored, &crate::ctx()),
+            timed.live_clocks(state.discrete(), &crate::ctx())
         );
         let steps = timed
             .guarded_steps_with_budget(&restored, IdentityLimits::default(), ctx)
@@ -678,12 +678,12 @@ fn clock_size_counts_only_actual_map_keys_on_source_and_strict_package() {
                 .restore_state_key(&key, IdentityLimits::default(), ctx)
                 .expect("the model's native Text keys and Clock shells restore");
             assert_eq!(model_key(system, &state, ctx), key);
-            assert_eq!(timed.live_clocks(&state), names.len() as u64);
+            assert_eq!(timed.live_clocks(&state, &crate::ctx()), names.len() as u64);
             assert_eq!(
                 timed
                     .places()
                     .iter()
-                    .filter(|place| timed.live(place, &state))
+                    .filter(|place| timed.live(place, &state, &crate::ctx()))
                     .count(),
                 names.len()
             );
@@ -788,7 +788,7 @@ fn clock_size_restores_actual_bytes_map_keys_on_source_and_strict_package() {
             .restore_state_key(&bytes, IdentityLimits::default(), ctx)
             .expect("the native Bytes map restores");
         let timed = checked_subject(system);
-        assert_eq!(timed.live_clocks(&restored), 2);
+        assert_eq!(timed.live_clocks(&restored, &crate::ctx()), 2);
         assert_eq!(model_key(system, &restored, ctx), bytes);
         let steps = timed
             .guarded_steps_with_budget(&restored, IdentityLimits::default(), ctx)
@@ -838,11 +838,11 @@ fn a_frame_granted_clock_map_requires_bound_on_both_routes() {
         &guards("size(self.keyed)", ""),
     );
     with_routes(&world, false, |system, _, _| {
-        let Err(NotSimulated::RequiresBound(bound)) = check_model_bounds(system, BOUND_POSITIONS)
+        let Err(NotSimulated::RequiresBound(bound)) = check_model_bounds(system, BOUND_POSITIONS, &crate::ctx())
         else {
             panic!("a frame cannot generate a clock-bearing Map");
         };
-        let owner = fsl_semantics::model::key::object_type_node_key(&clock_fixture_key("Call"))
+        let owner = fsl_semantics::model::key::object_type_node_key(&clock_fixture_key("Call"), crate::shared_bounds(), &crate::builder())
             .expect("the original Call type");
         let domains = bound
             .domains
@@ -937,11 +937,11 @@ fn clock_size_follows_a_real_source_filter_into_its_exact_post_guard() {
             })
             .into(),
     }];
-    assert_eq!(timed.live_clocks(state.discrete()), 12);
+    assert_eq!(timed.live_clocks(state.discrete(), &crate::ctx()), 12);
     for candidate in &expansion.steps {
         assert_operation(candidate, "reply");
         assert_eq!(candidate.post().reached_by().unwrap().written, written);
-        assert_eq!(timed.live_clocks(candidate.post()), 10);
+        assert_eq!(timed.live_clocks(candidate.post(), &crate::ctx()), 10);
     }
     let after = timed
         .guarded_expansion_with_budget(step.post(), IdentityLimits::default(), &mut ctx)
@@ -963,7 +963,7 @@ fn clock_size_keeps_the_filter_write_excluded_from_the_package() {
     use fsl_semantics::check::{CheckCause, ExcludedClauseForm, TemporalCause};
 
     let document = filter_document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()], crate::shared_bounds(), &crate::builder()).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -1145,7 +1145,7 @@ fn clock_size_reaches_an_absent_dynamic_outer_selection_on_both_routes() {
                     ctx,
                 )
                 .unwrap();
-            let admission = system.observe(state.discrete().state()).unwrap();
+            let admission = system.observe(state.discrete().state(), &crate::ctx()).unwrap();
             let mut environment = admission.environment().clone();
             environment.set_place_presence(observations);
             let [observed] = environment.clock_size_observations() else {

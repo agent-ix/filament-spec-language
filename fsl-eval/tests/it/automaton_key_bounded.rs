@@ -22,7 +22,7 @@ use crate::temporal_trace::{fixture, EVENT, INFINITE};
 fn occurrence(ordinal: u64) -> OccurrenceKey {
     OccurrenceKey::new(
         crate::support::ids::node_key([0xab]),
-        Origin::new(Role::new("temporal"), ordinal),
+        crate::origin("temporal", ordinal),
     )
 }
 
@@ -460,7 +460,7 @@ fn source_policy_keys_match_the_shared_canonical_translations() {
     };
     let root = crate::support::ids::node_key([0xab]);
     let parameter = crate::support::ids::node_key([0xcd]);
-    let claim = Origin::new(Role::new("temporal"), 0);
+    let claim = crate::origin("temporal", 0);
     let contexts = [PolicyContext {
         node: &root,
         claim: &claim,
@@ -572,7 +572,7 @@ fn source_policy_key_encoding_reports_the_original_cancel_cause() {
     let policy = StepPolicy::new(&fixture.clause).unwrap();
     let root = crate::support::ids::node_key([0xab]);
     let parameter = root.clone();
-    let claim = Origin::new(Role::new("temporal"), 0);
+    let claim = crate::origin("temporal", 0);
     let contexts = [PolicyContext {
         node: &root,
         claim: &claim,
@@ -720,7 +720,7 @@ fn compact_safety_source_monitors_resume_ordered_instances_and_violations() {
     assert_eq!(bytes, expected);
     let root = crate::support::ids::node_key([0xab]);
     let parameter = crate::support::ids::node_key([0xcd]);
-    let claim = Origin::new(Role::new("temporal"), 0);
+    let claim = crate::origin("temporal", 0);
     let contexts = ["b", "a"].map(|instance| PolicyContext {
         node: &root,
         claim: &claim,

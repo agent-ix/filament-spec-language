@@ -232,7 +232,7 @@ fn world_with_edited_graph(
     formulas: &[&str],
     start: &[(&str, Json)],
 ) -> SmtQuery {
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input([document], crate::shared_bounds(), &crate::builder()).unwrap();
     let clauses: String = formulas
         .iter()
         .enumerate()
@@ -354,6 +354,7 @@ impl SmtQuery {
             SmtItem::Clause(&self.clauses[clause]),
             kind,
             limits,
+            &mut crate::ctx(),
         )
         .map(|script| String::from_utf8(script).expect("a script is UTF-8"))
     }
@@ -371,6 +372,7 @@ impl SmtQuery {
             SmtItem::DeadlockFreedom,
             kind,
             &SmtEncodingLimits::default(),
+            &mut crate::ctx(),
         )
         .map(|script| String::from_utf8(script).expect("a script is UTF-8"))
     }
@@ -386,6 +388,7 @@ impl SmtQuery {
             SmtItem::Clause(&self.clauses[clause]),
             kind,
             &SmtEncodingLimits::default(),
+            &mut crate::ctx(),
         )
         .map(|script| String::from_utf8(script).expect("a script is UTF-8"))
     }
@@ -2322,6 +2325,7 @@ fn each_refusal_has_its_code() {
         SmtItem::Clause(&counter_world.clauses[2]),
         kind,
         &SmtEncodingLimits::default(),
+        &mut crate::ctx(),
     );
     assert_eq!(
         no_initial,
@@ -2330,6 +2334,7 @@ fn each_refusal_has_its_code() {
             SmtItem::Clause(&counter_world.clauses[2]),
             kind,
             &SmtEncodingLimits::default(),
+            &mut crate::ctx(),
         )
     );
     assert_eq!(
@@ -2514,6 +2519,7 @@ fn an_item_other_than_tp2_under_false_extension_is_a_fault() {
             SmtItem::Clause(&altered),
             kind,
             &SmtEncodingLimits::default(),
+            &mut crate::ctx(),
         )
         .map(|script| String::from_utf8(script).expect("UTF-8"));
         assert_eq!(
@@ -2542,6 +2548,7 @@ fn a_tp1_item_without_its_atom_is_a_fault_not_item_form() {
         SmtItem::Clause(&altered),
         SmtQueryKind::Unrolling { depth: 1 },
         &SmtEncodingLimits::default(),
+        &mut crate::ctx(),
     )
     .map(|script| String::from_utf8(script).expect("UTF-8"));
     assert_eq!(invariant_of(result), "a TP-1 item holds its one atom");

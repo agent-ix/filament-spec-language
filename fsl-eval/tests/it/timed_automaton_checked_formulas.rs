@@ -15,7 +15,7 @@ fn stamps(values: &[u64]) -> Vec<Rational> {
     values
         .iter()
         .copied()
-        .map(|value| Rational::from_integer(Integer::from(value)))
+        .map(|value| crate::support::kernel::whole(Integer::from(value)))
         .collect()
 }
 
@@ -211,6 +211,7 @@ fn checker_built_window_corpus_matches_timed_reference() {
                 fixture.source_clause.formula(),
                 &rational_stamps,
                 &mut read,
+                &crate::ctx(),
             )
             .unwrap_or_else(|error| panic!("{body} should be readable: {error:?}"));
             let expected = crate::timed_trace::at(body, &trace_stamps, &levels, 0);
@@ -245,7 +246,7 @@ fn checker_built_window_corpus_matches_timed_reference() {
                 )
                 .expect("the checked source atom is readable")
         };
-        match bounded_formula_verdict(fixture.source_clause.formula(), &rational_stamps, &mut read)
+        match bounded_formula_verdict(fixture.source_clause.formula(), &rational_stamps, &mut read, &crate::ctx())
         {
             Ok(actual) => {
                 let expected = super::at_fixture(&fixture, &trace_stamps, &levels, 0);
@@ -293,14 +294,14 @@ fn checker_built_claim_corpus_checks_operator_and_refusal_boundaries() {
 
     for body in formulas {
         let fixture = crate::timed_trace::timed(body);
-        let mut claim = TimedClaim::new(&fixture.source_clause, 64)
+        let mut claim = TimedClaim::new(&fixture.source_clause, 64, crate::shared_bounds(), &crate::builder())
             .unwrap_or_else(|error| panic!("{body} should lower: {error:?}"));
-        let initial = claim.initial().expect("the initial state is reachable");
+        let initial = claim.initial(crate::shared_bounds(), &crate::builder()).expect("the initial state is reachable");
         let false_edges = claim
-            .successors(initial, Letter::from_bits(0))
+            .successors(initial, Letter::from_bits(0), crate::shared_bounds(), &crate::builder())
             .expect("the false letter is read");
         let true_edges = claim
-            .successors(initial, Letter::from_bits(1))
+            .successors(initial, Letter::from_bits(1), crate::shared_bounds(), &crate::builder())
             .expect("the true letter is read");
         assert!(
             false_edges.len() + true_edges.len() <= 64,
@@ -320,7 +321,7 @@ fn checker_built_claim_corpus_checks_operator_and_refusal_boundaries() {
     for _ in 0..4_000 {
         let body = super::random_formula(&mut stream, 3);
         let fixture = super::timed(&body);
-        match TimedClaim::new(&fixture.source_clause, 1 << 20) {
+        match TimedClaim::new(&fixture.source_clause, 1 << 20, crate::shared_bounds(), &crate::builder()) {
             Ok(_) => {
                 let (held, violated) = super::agreement(&fixture, &body, &mut stream, 1, 6);
                 assert_eq!(held + violated, 1, "{body}");
@@ -343,7 +344,7 @@ fn checker_built_claim_corpus_checks_operator_and_refusal_boundaries() {
     let past_over_future =
         crate::timed_trace::timed("once[0 ms, 1 ms] eventually[0 ms, 1 ms] holds(c.level = 1)");
     assert!(matches!(
-        TimedClaim::new(&past_over_future.source_clause, 64),
+        TimedClaim::new(&past_over_future.source_clause, 64, crate::shared_bounds(), &crate::builder()),
         Err(AutomatonError::PastOverFuture)
     ));
 
@@ -351,7 +352,7 @@ fn checker_built_claim_corpus_checks_operator_and_refusal_boundaries() {
         "eventually[1 ms, 1 ms] eventually[1 ms, 1 ms] holds(c.level = 1)",
     );
     assert!(matches!(
-        TimedClaim::new(&repeated_punctual.source_clause, 64),
+        TimedClaim::new(&repeated_punctual.source_clause, 64, crate::shared_bounds(), &crate::builder()),
         Err(AutomatonError::RepeatedPunctualInterval)
     ));
 
@@ -362,6 +363,7 @@ fn checker_built_claim_corpus_checks_operator_and_refusal_boundaries() {
             nested_window.source_clause.formula(),
             &stamps(&[0, 1, 2]),
             &mut |_, _| AtomReading::True,
+            &crate::ctx(),
         ),
         Err(WindowRefusal::NestedWindow)
     ));
@@ -372,6 +374,7 @@ fn checker_built_claim_corpus_checks_operator_and_refusal_boundaries() {
             no_interval.source_clause.formula(),
             &stamps(&[0, 1, 2]),
             &mut |_, _| AtomReading::True,
+            &crate::ctx(),
         ),
         Err(WindowRefusal::UnsupportedForm)
     ));
@@ -382,6 +385,7 @@ fn checker_built_claim_corpus_checks_operator_and_refusal_boundaries() {
             unbounded.source_clause.formula(),
             &stamps(&[0, 1, 2]),
             &mut |_, _| AtomReading::True,
+            &crate::ctx(),
         ),
         Err(WindowRefusal::UnsupportedForm)
     ));

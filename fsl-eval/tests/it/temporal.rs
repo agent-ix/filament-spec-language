@@ -68,3 +68,16 @@ fn shared_bounds() -> &'static filament_exact::Bounds {
 pub(crate) fn ctx() -> fsl_eval::context::EvalContext<'static> {
     support::route::root(shared_bounds())
 }
+
+/// A builder storage budget of the route's size, for one construction.
+pub(crate) fn builder() -> filament_exact::StorageBudget {
+    support::route::builder(support::route::STORAGE_BYTES)
+}
+
+/// The occurrence `ordinal` of `role`, admitted under the route's bounds.
+pub(crate) fn origin(role: &str, ordinal: u64) -> filament_exact::Origin {
+    let role = filament_exact::Role::construct(role.to_owned(), shared_bounds(), &builder())
+        .expect("an admitted role");
+    filament_exact::Origin::construct(role, ordinal, shared_bounds(), &builder())
+        .expect("an admitted occurrence")
+}

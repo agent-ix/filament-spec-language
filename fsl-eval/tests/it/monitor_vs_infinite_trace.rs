@@ -20,7 +20,7 @@ use ix_trace_rs::trace;
 use crate::temporal_trace::{counter, counters, finite, Fixture, Letters, INFINITE};
 
 fn int(value: i64) -> Rational {
-    Rational::from_integer(Integer::from(value))
+    crate::support::kernel::whole(Integer::from(value))
 }
 
 /// The level an atom `holds(c.level = k)` reads.
@@ -70,7 +70,7 @@ fn agree(body: &str, levels: &[i64]) {
         activation_capacity: 8,
         unprojectable: Default::default(),
         exact: true,
-    });
+    }, crate::shared_bounds(), &crate::builder());
     let atoms: Vec<(usize, i64)> = source_formula
         .nodes()
         .iter()
@@ -191,7 +191,7 @@ fn monitor_and_batch(
         activation_capacity: 8,
         unprojectable: Default::default(),
         exact: true,
-    });
+    }, crate::shared_bounds(), &crate::builder());
     let atoms: Vec<(usize, &str)> = source_formula
         .nodes()
         .iter()

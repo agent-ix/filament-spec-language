@@ -75,7 +75,7 @@ fn stack_safe_step_value_has_no_public_route_past_one_layer() {
     let one = option_type("One", integer);
     // Admitted: the parameter is `Option<Integer>`.
     let admitted = document_with_parameter(&ident("One"), "required", vec![one.clone()]);
-    let packages = fsl_model_intake::package_input([admitted.as_slice()])
+    let packages = fsl_model_intake::package_input([admitted.as_slice()], crate::shared_bounds(), &crate::builder())
         .expect("the one-layer producer document reads");
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -95,13 +95,15 @@ fn stack_safe_step_value_has_no_public_route_past_one_layer() {
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        crate::shared_bounds(),
+        &crate::builder(),
     )
     .expect("the one-layer parameter admits through the actual model selection");
     // The refusal is the `malformed-declaration` of `InvalidModelBinding`, and
     // its detail names the IR rule that refused, so a fixture the schema
     // refuses for another reason does not pass.
     let assert_refused_by = |spelling: &str, document: Vec<u8>, rule: &str| {
-        let refusal = fsl_model_intake::package_input([document.as_slice()])
+        let refusal = fsl_model_intake::package_input([document.as_slice()], crate::shared_bounds(), &crate::builder())
             .expect_err("nested Option spellings refuse at the outer producer adapter");
         assert_eq!(refusal.code, Code::InvalidModelBinding, "{spelling}");
         assert_eq!(

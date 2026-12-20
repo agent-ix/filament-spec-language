@@ -36,7 +36,7 @@ use ix_trace_rs::trace;
 const UNLIMITED: u64 = u64::MAX;
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+    crate::support::kernel::rational(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
 }
 
 fn whole(value: i64) -> Rational {
@@ -118,7 +118,7 @@ impl WindowSource for Rows {
 }
 
 fn term(kind: AggregateKind, window: PastWindow, min_count: u64) -> AggregateTerm {
-    AggregateTerm::new(kind, window, min_count).expect("a well-formed term")
+    AggregateTerm::new(kind, window, min_count, crate::shared_bounds(), &crate::builder()).expect("a well-formed term")
 }
 
 fn seconds(a: i64, b: i64) -> PastWindow {
@@ -173,7 +173,7 @@ fn responses(unit: i64) -> (WindowTrace, Rows) {
         latencies.into_iter().map(|ms| ratio(ms, unit)).collect(),
         vec![true; 20],
     );
-    (WindowTrace::timed(stamps).expect("ordered"), rows)
+    (WindowTrace::timed(stamps, &crate::ctx()).expect("ordered"), rows)
 }
 
 /// FR-194-AC-1: the nearest-rank 95th percentile of the 20 latencies is the
@@ -443,7 +443,7 @@ fn a_cancelled_handle_stops_the_aggregate_without_a_value() {
 fn a_quantile_of_one_and_a_zero_min_count_are_refused() {
     let positions = || PastWindow::Positions { a: 0, b: 3 };
     assert!(matches!(
-        AggregateTerm::new(AggregateKind::Quantile(whole(1)), positions(), 1),
+        AggregateTerm::new(AggregateKind::Quantile(whole(1)), positions(), 1, crate::shared_bounds(), &crate::builder()),
         Err(TermRefusal::QuantileOutOfRange)
     ));
     for kind in [
@@ -453,12 +453,12 @@ fn a_quantile_of_one_and_a_zero_min_count_are_refused() {
         AggregateKind::Quantile(ratio(1, 2)),
     ] {
         assert!(matches!(
-            AggregateTerm::new(kind, positions(), 0),
+            AggregateTerm::new(kind, positions(), 0, crate::shared_bounds(), &crate::builder()),
             Err(TermRefusal::ZeroMinCount)
         ));
     }
     for kind in [AggregateKind::Count, AggregateKind::Sum] {
-        assert!(AggregateTerm::new(kind, positions(), 0).is_ok());
+        assert!(AggregateTerm::new(kind, positions(), 0, crate::shared_bounds(), &crate::builder()).is_ok());
     }
 }
 
@@ -469,19 +469,21 @@ fn a_quantile_of_one_and_a_zero_min_count_are_refused() {
 fn other_ill_formed_terms_and_unreadable_windows_are_refused() {
     let positions = || PastWindow::Positions { a: 0, b: 3 };
     assert!(matches!(
-        AggregateTerm::new(AggregateKind::Quantile(whole(0)), positions(), 1),
+        AggregateTerm::new(AggregateKind::Quantile(whole(0)), positions(), 1, crate::shared_bounds(), &crate::builder()),
         Err(TermRefusal::QuantileOutOfRange)
     ));
     assert!(matches!(
         AggregateTerm::new(
             AggregateKind::Count,
             PastWindow::Positions { a: 4, b: 3 },
-            1
+            1,
+            crate::shared_bounds(),
+            &crate::builder(),
         ),
         Err(TermRefusal::EmptyWindow)
     ));
     assert!(matches!(
-        AggregateTerm::new(AggregateKind::Count, seconds(-1, 3), 1),
+        AggregateTerm::new(AggregateKind::Count, seconds(-1, 3), 1, crate::shared_bounds(), &crate::builder()),
         Err(TermRefusal::NegativeDuration)
     ));
 
@@ -501,7 +503,7 @@ fn other_ill_formed_terms_and_unreadable_windows_are_refused() {
         Err(LetterStop::Window(WindowRefusal::WindowKindMismatch))
     ));
     assert!(matches!(
-        WindowTrace::timed(vec![whole(2), whole(1)]),
+        WindowTrace::timed(vec![whole(2), whole(1)], &crate::ctx()),
         Err(WindowRefusal::TimestampsDecrease)
     ));
     assert!(matches!(
@@ -547,6 +549,8 @@ fn clause() -> filament_checked::model::temporal::CheckedTemporalClause {
         built,
         SelectedModels::default(),
         Vec::new(),
+        crate::shared_bounds(),
+        &crate::builder(),
     )
     .expect("the unit assembles");
     let mut checked = check_clauses(&package);
@@ -793,6 +797,8 @@ impl Observed {
             unit,
             Vec::new(),
             Vec::new(),
+            crate::shared_bounds(),
+            &crate::builder(),
         )
         .expect("the unit assembles");
         declarations.types = types.clone();
@@ -818,6 +824,8 @@ impl Observed {
                         &types,
                         [(over.clone(), vec![("x", present), ("one", one)])],
                         &[],
+                        crate::shared_bounds(),
+                        &crate::builder(),
                     )
                     .expect("the object closes"),
                 )
@@ -1362,7 +1370,7 @@ fn an_undefined_position_at_the_limit_is_undefined_and_not_an_overflow() {
 }
 
 fn stamped(stamps: &[i64]) -> (WindowTrace, Rows) {
-    let trace = WindowTrace::timed(stamps.iter().copied().map(whole).collect()).expect("ordered");
+    let trace = WindowTrace::timed(stamps.iter().copied().map(whole).collect(), &crate::ctx()).expect("ordered");
     (trace, Rows::values(&vec![1; stamps.len()]))
 }
 

@@ -14,7 +14,7 @@ use fsl_eval::temporal::{
 use MeasureReading::{Censored, NoWeight, NotActivated, Pending, Value};
 
 fn number(value: u64) -> Rational {
-    Rational::from_integer(Integer::from(value))
+    crate::support::kernel::whole(Integer::from(value))
 }
 
 fn stamps(values: &[u64]) -> Vec<Rational> {
@@ -25,7 +25,7 @@ fn stamps(values: &[u64]) -> Vec<Rational> {
 /// the vectors read is closed.
 fn complete(values: &[u64], after: u64) -> TimedTrace {
     let last = values.last().copied().expect("a non-empty trace");
-    TimedTrace::through(stamps(values), number(last + after)).expect("a timed trace")
+    TimedTrace::through(stamps(values), number(last + after), &crate::ctx()).expect("a timed trace")
 }
 
 /// The truth slice of `length` positions holding exactly at `at`.
@@ -119,7 +119,7 @@ fn elapsed_starts_where_the_first_predicate_holds_however_late() {
     assert_eq!(elapsed(&late, &a, &b, 4), Value(number(3)));
     assert_eq!(steps(&late, &a, &b, 4), NotActivated);
     // No A at any position of a behaviour that loops on its last one.
-    let looping = TimedTrace::lasso(stamps(&[0, 9, 12]), 2, number(1)).expect("a lasso");
+    let looping = TimedTrace::lasso(stamps(&[0, 9, 12]), 2, number(1), &crate::ctx()).expect("a lasso");
     assert_eq!(elapsed(&looping, &only(3, &[]), &b, 4), NotActivated);
 }
 
@@ -130,12 +130,12 @@ fn elapsed_starts_where_the_first_predicate_holds_however_late() {
 fn a_lasso_extends_a_window_and_an_open_prefix_leaves_it_pending() {
     // Stamps 0, 2 and then 3, 4, 5 repeating the second position: over
     // [0, 5] five positions, the four repeating the second holding.
-    let looping = TimedTrace::lasso(stamps(&[0, 2]), 1, number(1)).expect("a lasso");
+    let looping = TimedTrace::lasso(stamps(&[0, 2]), 1, number(1), &crate::ctx()).expect("a lasso");
     assert_eq!(
         fraction(&looping, 0, &only(2, &[1]), 5),
         Value(number(4).div(&number(5)).expect("a non-zero divisor"))
     );
-    let open = TimedTrace::new(stamps(&[0, 2])).expect("a timed trace");
+    let open = TimedTrace::new(stamps(&[0, 2]), &crate::ctx()).expect("a timed trace");
     assert_eq!(fraction(&open, 0, &only(2, &[1]), 5), Pending);
     assert_eq!(steps(&open, &only(2, &[0]), &only(2, &[]), 5), Pending);
     assert_eq!(elapsed(&open, &only(2, &[0]), &only(2, &[]), 5), Pending);
@@ -233,7 +233,7 @@ fn a_delay_weight_clips_the_step_that_crosses_the_horizon() {
 fn a_tick_pins_the_positions_of_a_fraction() {
     // `time tick O period 2`: positions stamped 0, 0, 2, 4, 6, ...; P is
     // false only at the first.
-    let trace = TimedTrace::lasso(stamps(&[0, 0, 2, 4]), 3, number(2)).expect("a tick behaviour");
+    let trace = TimedTrace::lasso(stamps(&[0, 0, 2, 4]), 3, number(2), &crate::ctx()).expect("a tick behaviour");
     let holds = only(4, &[1, 2, 3]);
     assert_eq!(fraction(&trace, 0, &holds, 5), value(3, 4));
     assert_eq!(fraction(&trace, 0, &holds, 4), value(3, 4));
@@ -255,6 +255,7 @@ fn stutter_positions_move_a_fraction_between_one_half_and_one() {
             stamps(all),
             u64::try_from(all.len() - 1).expect("a few positions"),
             number(6 - last),
+            &crate::ctx(),
         )
         .expect("an idle tail");
         let holds: Vec<bool> = (0..all.len()).map(|position| position > 0).collect();
@@ -272,8 +273,8 @@ fn stutter_positions_move_a_fraction_between_one_half_and_one() {
 fn a_time_lock_before_the_window_completes_counts_zero() {
     // Positions stamped 0 and 2, the second a time-lock; P only at the first
     // and the step leaving it costs 1, the lock's stutter step 0.
-    let trace = TimedTrace::new(stamps(&[0, 2]))
-        .and_then(|trace| trace.locked_at(number(2), true))
+    let trace = TimedTrace::new(stamps(&[0, 2]), &crate::ctx())
+        .and_then(|trace| trace.locked_at(number(2), true, &crate::ctx()))
         .expect("a locked trace");
     let holds = only(2, &[0]);
     let weighted = |horizon: u64| {
@@ -341,8 +342,8 @@ fn a_strict_lock_at_the_close_stops_the_window_a_reached_one_completes() {
     // and the window never completes: 0.
     let holds = only(2, &[0]);
     let locked = |reached: bool| {
-        TimedTrace::new(stamps(&[0, 2]))
-            .and_then(|trace| trace.locked_at(number(2), reached))
+        TimedTrace::new(stamps(&[0, 2]), &crate::ctx())
+            .and_then(|trace| trace.locked_at(number(2), reached, &crate::ctx()))
             .expect("a locked trace")
     };
     assert_eq!(fraction(&locked(true), 0, &holds, 2), value(1, 2));
@@ -353,14 +354,14 @@ fn a_strict_lock_at_the_close_stops_the_window_a_reached_one_completes() {
 #[test]
 fn a_lock_before_the_last_position_or_on_a_lasso_is_refused() {
     use fsl_eval::temporal::TemporalRefusal;
-    let finite = TimedTrace::new(stamps(&[0, 2])).expect("a trace");
+    let finite = TimedTrace::new(stamps(&[0, 2]), &crate::ctx()).expect("a trace");
     assert!(matches!(
-        finite.locked_at(number(1), true),
+        finite.locked_at(number(1), true, &crate::ctx()),
         Err(TemporalRefusal::LockBeforeLastStamp)
     ));
-    let lasso = TimedTrace::lasso(stamps(&[0, 2]), 1, number(3)).expect("a lasso");
+    let lasso = TimedTrace::lasso(stamps(&[0, 2]), 1, number(3), &crate::ctx()).expect("a lasso");
     assert!(matches!(
-        lasso.locked_at(number(9), true),
+        lasso.locked_at(number(9), true, &crate::ctx()),
         Err(TemporalRefusal::LockedLasso)
     ));
 }

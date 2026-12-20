@@ -17,7 +17,7 @@ use ix_trace_rs::trace;
 use crate::timed_trace::timed;
 
 fn ratio(n: i64, d: i64) -> Rational {
-    Rational::new(Integer::from(n), Integer::from(d)).expect("nonzero")
+    crate::support::kernel::rational(Integer::from(n), Integer::from(d)).expect("nonzero")
 }
 
 struct Plan {
@@ -97,7 +97,7 @@ impl Plan {
             activation_capacity: 8,
             unprojectable: Default::default(),
             exact: false,
-        })
+        }, crate::shared_bounds(), &crate::builder())
     }
 }
 
@@ -352,6 +352,8 @@ fn tick_cover_vectors_decide_by_the_endpoint_rule() {
                     &u,
                     i128::from(case["request_tick"].as_i64().unwrap()),
                     i128::from(case["ack_tick"].as_i64().unwrap()),
+                    crate::shared_bounds(),
+                    &crate::builder(),
                 );
                 let want = match case["expected"].as_str().unwrap() {
                     "true" => Some(true),
@@ -364,7 +366,9 @@ fn tick_cover_vectors_decide_by_the_endpoint_rule() {
                 definitely_before(
                     &u,
                     i128::from(case["a_tick"].as_i64().unwrap()),
-                    i128::from(case["b_tick"].as_i64().unwrap())
+                    i128::from(case["b_tick"].as_i64().unwrap()),
+                    crate::shared_bounds(),
+                    &crate::builder(),
                 ),
                 case["expected"].as_bool().unwrap(),
                 "{}",

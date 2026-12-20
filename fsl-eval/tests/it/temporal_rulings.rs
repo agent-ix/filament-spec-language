@@ -193,7 +193,7 @@ fn a_faulted_instance_is_retained_and_the_instances_counter_counts_creations_onl
         fsl_eval::temporal::evidence::CallCounters::new(TemporalEvidenceLimits::default(), &mut meter);
     let activation = fsl_eval::temporal::evidence::activate(
         &fsl_eval::temporal::evidence::ClauseShape::of(
-            &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&env.fixture.clause),
+            &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&env.fixture.clause, crate::shared_bounds(), &crate::builder()),
         ),
         &env.obligation(),
         later,
@@ -254,7 +254,7 @@ fn one_evicted_visit_is_charged_per_hit() {
         one.evicted = evicted;
         fsl_eval::temporal::evidence::activate(
             &fsl_eval::temporal::evidence::ClauseShape::of(
-                &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&env.fixture.clause),
+                &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&env.fixture.clause, crate::shared_bounds(), &crate::builder()),
             ),
             &env.obligation(),
             one,
@@ -1251,6 +1251,8 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
         built,
         SelectedModels::default(),
         Vec::new(),
+        crate::shared_bounds(),
+        &crate::builder(),
     )
     .expect("the package assembles");
     let mut owner = fsl_package::UseEmissionBudget::new(
@@ -1400,7 +1402,7 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
         .clone()
         .with_package_bytes(serde_json::to_vec(&wire).expect("the package re-encodes"));
     let no_domains =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("empty model closure");
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), crate::shared_bounds(), &crate::builder()).expect("empty model closure");
     let read = read_evaluation_emission(
         &package,
         &forged,
@@ -1422,7 +1424,7 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
         EvidencePackage::from_read(&read, &mut V2ReadLimits::fixture().native_join_budget())
             .expect("the evaluator reads package rows");
     let subject = evidence
-        .subject(&declaration, Some(&claim(3)))
+        .subject(&declaration, Some(&claim(3)), &crate::ctx())
         .expect("ordinal 3 is a declared occurrence");
     let ordinals: Vec<_> = subject
         .occurrences

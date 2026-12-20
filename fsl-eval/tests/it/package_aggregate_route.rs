@@ -54,6 +54,8 @@ fn with_routes<R>(
         built,
         SelectedModels::default(),
         Vec::new(),
+        crate::shared_bounds(),
+        &crate::builder(),
     )
     .expect("the unit assembles");
     let mut owner = fsl_package::UseEmissionBudget::new(
@@ -94,7 +96,7 @@ fn with_routes<R>(
         })
         .expect("the checked package emits");
     let no_domains =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("empty model closure");
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), crate::shared_bounds(), &crate::builder()).expect("empty model closure");
     let read = read_evaluation_emission(
         &package,
         &emission,
@@ -178,7 +180,7 @@ fn values(values: &[i64]) -> Vec<Option<AggregateSample>> {
     values
         .iter()
         .map(|value| {
-            Some(AggregateSample::Value(Rational::from_integer(
+            Some(AggregateSample::Value(crate::support::kernel::whole(
                 Integer::from(*value),
             )))
         })

@@ -33,13 +33,13 @@ fn enabled(held: &ModelSystem<'_>, bits: &[bool]) -> bool {
     };
     let timed = TimedSystem::new(held, only.model(), &crate::ctx()).expect("a timed subject");
     let initial = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("native initial domain")
         .into_iter()
         .find(|state| option_bits(state) == bits)
         .expect("requested slot presence pattern");
     timed
-        .steps(&initial)
+        .steps(&initial, &mut crate::ctx())
         .unwrap_or_else(|stop| panic!("{} steps for {bits:?}: {stop:?}", only.model()))
         .iter()
         .any(|(step, _)| step.operation().contains("Call/work\""))
@@ -140,7 +140,7 @@ fn work_guard(
         .package_expression()
         .unwrap_or_else(|| panic!("missing package expression in {part:?}"));
     assert_eq!(predicate.binders().len(), 1, "only self is free");
-    bare.project_timed_predicate(predicate)
+    bare.project_timed_predicate(predicate, crate::shared_bounds(), &crate::builder())
         .expect("timed guard")
 }
 
@@ -230,5 +230,5 @@ fn assert_domain(bare: &fsl_package::BarePackage<'_>, model: &ModelSystem<'_>, e
     let [CheckedTerm::Reference { target }, _] = arguments.as_slice() else {
         panic!("expected place and owner, got {arguments:?}")
     };
-    assert_eq!(bare.node_key(target).as_ref(), Some(place));
+    assert_eq!(bare.node_key(target, crate::shared_bounds(), &crate::builder()).as_ref(), Some(place));
 }

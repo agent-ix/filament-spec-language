@@ -81,7 +81,7 @@ impl TemporalLetters for Script {
 fn translation(fixture: &Fixture) -> BoundedTranslation {
     let occurrence = OccurrenceKey::new(
         crate::support::ids::node_key([0xab]),
-        Origin::new(Role::new("temporal"), 0),
+        crate::origin("temporal", 0),
     );
     let context = StateContext::clause(&fixture.clause, occurrence, Vec::new());
     BoundedTranslation::clause(&fixture.clause, &context).expect("a bounded translation")

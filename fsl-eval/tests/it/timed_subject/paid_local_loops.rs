@@ -2,54 +2,10 @@
 //! Local timed-loop admission under the worker's original request scope.
 
 use super::*;
-use filament_exact::{
-    Cancel, CancelCause, LimitKind, 
-};
+use filament_exact::{CancelCause, Stop};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::ModelKeyError;
 use fsl_semantics::model::object_environment::{ClockSlotKey, ClockSlotObservation};
-
-struct Budget {
-    meter: Meter,
-    storage: usize,
-    bound: usize,
-}
-impl Budget {
-    fn new(scope: &WorkScope) -> Self {
-        Self {
-            meter: scope.meter(),
-            storage: 0,
-            bound: usize::MAX,
-        }
-    }
-}
-impl filament_exact::Reservation for Budget {
-    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        self.storage = self
-            .storage
-            .checked_add(bytes)
-            .filter(|bytes| *bytes <= self.bound)
-            .ok_or(ReservationDenied)?;
-        Ok(())
-    }
-}
-impl filament_exact::IntegerDecimalBudget for Budget {
-    fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-        self.meter
-            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units)))
-            .map_err(|_| ReservationDenied)
-    }
-}
-impl ModelKeyBudget for Budget {
-    fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
-        self.meter
-            .charge(
-                Charge::new(ChargePoint::GraphResultRetain)
-                    .size(LimitKind::IntegerBits, value.magnitude_bits()),
-            )
-            .map_err(|_| ReservationDenied)
-    }
-}
 
 #[trace("FR-204-AC-45")]
 #[test]
@@ -59,33 +15,28 @@ fn paid_local_loops_preserve_all_seven_optional_sequence_presence_cases() {
         "time invariant All when { forall(e in self.q : present(e)) } { self.x <= 5 ms }\n\
          urgent Due when { exists(e in self.q : present(e)) };\n",
     );
-    let scope = WorkScope::new(METER);
-    let cancel = Cancel::new();
+    let mut ctx = crate::ctx();
     let held = ModelSystem::new_probability_worker(
         model_request(&world, &["c"], 1_000_000),
-        scope.clone(),
-        &cancel,
+        &mut ctx,
     )
     .expect("the worker uses the one original scope");
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("checked timed subject");
     let initial = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture initial domain constructs");
     assert_eq!(
         initial.len(),
         7,
         "empty, two one-bit and four two-bit cases"
     );
-    let mut budget = Budget::new(&scope);
-    let before = scope.consumed_work();
     for state in &initial {
         let bits = option_bits(state);
         let presence = timed
             .place_presences_with_budget(
                 state.discrete().state(),
                 IdentityLimits::default(),
-                &mut budget,
-                &cancel,
+                &mut ctx,
             )
             .expect("ordinary presence buffers are paid");
         let q = presence
@@ -107,13 +58,12 @@ fn paid_local_loops_preserve_all_seven_optional_sequence_presence_cases() {
                     place,
                     state.discrete(),
                     IdentityLimits::default(),
-                    &mut budget,
-                    &cancel,
+                    &mut ctx,
                 )
                 .expect("the same owner admits local liveness work");
             assert_eq!(
                 live,
-                timed.live(place, state.discrete()),
+                timed.live(place, state.discrete(), &crate::ctx()),
                 "same existing live-place relation"
             );
             if timed.model().clock(place.clock()).expect("a clock").name() == "q" {
@@ -131,8 +81,7 @@ fn paid_local_loops_preserve_all_seven_optional_sequence_presence_cases() {
             .invariants_with_budget(
                 state.discrete(),
                 IdentityLimits::default(),
-                &mut budget,
-                &cancel,
+                &mut ctx,
             )
             .expect("original admission")
             .expect("defined predicate");
@@ -145,8 +94,7 @@ fn paid_local_loops_preserve_all_seven_optional_sequence_presence_cases() {
             .is_urgent_with_budget(
                 state.discrete(),
                 IdentityLimits::default(),
-                &mut budget,
-                &cancel,
+                &mut ctx,
             )
             .expect("original admission")
             .expect("defined urgency");
@@ -157,157 +105,114 @@ fn paid_local_loops_preserve_all_seven_optional_sequence_presence_cases() {
         );
         assert_eq!(
             urgent,
-            timed.is_urgent(state.discrete()).expect("legacy urgency")
+            timed.is_urgent(state.discrete(), &mut crate::ctx()).expect("legacy urgency")
         );
         assert_eq!(
             bounds,
-            timed.invariants(state.discrete()).expect("legacy bounds")
+            timed.invariants(state.discrete(), &mut crate::ctx()).expect("legacy bounds")
         );
         assert_eq!(
             timed
                 .is_quiescent_with_budget(
                     state.discrete(),
                     IdentityLimits::default(),
-                    &mut budget,
-                    &cancel,
+                    &mut ctx,
                 )
                 .expect("one original admission")
                 .expect("defined quiescence"),
             timed
-                .is_quiescent(state.discrete())
+                .is_quiescent(state.discrete(), &mut crate::ctx())
                 .expect("legacy quiescence")
         );
     }
-    assert!(
-        budget.storage > 0,
-        "real local map/vector/reference payloads were reserved"
-    );
-    assert!(
-        scope.consumed_work() > before,
-        "local and scalar work share the original scope"
-    );
 }
 
 #[trace("FR-204-AC-45")]
 #[test]
-fn paid_local_loops_honor_spent_storage_work_and_cancellation_prefixes() {
-    for mode in 0..3 {
+fn paid_local_loops_honor_a_starved_builder_and_a_cancellation() {
+    for cancelled in [false, true] {
         let world = option_sequence_world(
             &[],
             "time invariant All when { forall(e in self.q : present(e)) } { self.x <= 5 ms }\n\
              urgent Due when { exists(e in self.q : present(e)) };\n",
         );
-        let scope = WorkScope::new(METER);
-        let cancel = Cancel::new();
+        let mut ctx = crate::ctx();
         let held = ModelSystem::new_probability_worker(
             model_request(&world, &["c"], 1_000_000),
-            scope.clone(),
-            &cancel,
+            &mut ctx,
         )
         .expect("setup under the original scope");
-        let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("checked timed subject");
+        let timed = TimedSystem::new(&held, "M", &ctx).expect("checked timed subject");
         let state = timed
-            .initial()
+            .initial(&ctx)
             .expect("the fixture initial domain constructs")
             .pop()
             .expect("a nonempty real q");
-        let mut budget = Budget::new(&scope);
-        budget.storage = 17;
-        if mode == 0 {
-            budget.bound = 17;
-        }
-        if mode == 1 {
-            let remaining = METER.work_units - scope.consumed_work();
-            scope
-                .meter()
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(remaining)))
-                .expect("consume the actual remaining original entitlement");
-            assert_eq!(scope.consumed_work(), METER.work_units);
-        }
-        if mode == 2 {
-            cancel.cancel(CancelCause::Deadline);
-        }
-        let expected = if mode == 2 {
-            ModelKeyError::Cancelled(CancelCause::Deadline)
+        let bounds = if cancelled {
+            crate::support::route::cancelled(CancelCause::Deadline)
         } else {
-            ModelKeyError::Denied
+            crate::support::route::bounds()
         };
-        assert_eq!(
+        let mut query = if cancelled {
+            crate::support::route::root(&bounds)
+        } else {
+            paid_initial::starved(&bounds)
+        };
+        let refused = |error: ModelKeyError| {
+            if cancelled {
+                error
+                    == ModelKeyError::Stopped(Stop::Cancelled {
+                        cause: CancelCause::Deadline,
+                    })
+            } else {
+                paid_initial::workspace_refused(&error)
+            }
+        };
+        assert!(refused(
             timed
                 .place_presences_with_budget(
                     state.discrete().state(),
                     IdentityLimits::default(),
-                    &mut budget,
-                    &cancel,
+                    &query,
                 )
-                .unwrap_err(),
-            expected
-        );
-        assert_eq!(
+                .unwrap_err()
+        ));
+        assert!(refused(
             timed
-                .invariants_with_budget(
-                    state.discrete(),
-                    IdentityLimits::default(),
-                    &mut budget,
-                    &cancel,
-                )
-                .unwrap_err(),
-            expected
-        );
-        assert_eq!(
+                .invariants_with_budget(state.discrete(), IdentityLimits::default(), &mut query)
+                .unwrap_err()
+        ));
+        assert!(refused(
             timed
-                .is_urgent_with_budget(
-                    state.discrete(),
-                    IdentityLimits::default(),
-                    &mut budget,
-                    &cancel,
-                )
-                .unwrap_err(),
-            expected
-        );
-        assert_eq!(
+                .is_urgent_with_budget(state.discrete(), IdentityLimits::default(), &mut query)
+                .unwrap_err()
+        ));
+        assert!(refused(
             timed
                 .is_urgent_with_steps_and_budget(
                     state.discrete(),
                     &[],
                     IdentityLimits::default(),
-                    &mut budget,
-                    &cancel,
+                    &mut query,
                 )
-                .unwrap_err(),
-            expected
-        );
-        assert_eq!(
+                .unwrap_err()
+        ));
+        assert!(refused(
             timed
-                .is_quiescent_with_budget(
-                    state.discrete(),
-                    IdentityLimits::default(),
-                    &mut budget,
-                    &cancel,
-                )
-                .unwrap_err(),
-            expected
-        );
-        if mode != 0 {
-            assert_eq!(
+                .is_quiescent_with_budget(state.discrete(), IdentityLimits::default(), &mut query)
+                .unwrap_err()
+        ));
+        if cancelled {
+            assert!(refused(
                 timed
                     .live_with_budget(
                         &timed.places()[0],
                         state.discrete(),
                         IdentityLimits::default(),
-                        &mut budget,
-                        &cancel,
+                        &query,
                     )
-                    .unwrap_err(),
-                expected
-            );
-        }
-        assert_eq!(
-            budget.storage, 17,
-            "denial precedes the first new local buffer"
-        );
-        if mode == 1 {
-            assert_eq!(scope.consumed_work(), METER.work_units);
+                    .unwrap_err()
+            ));
         }
     }
 }
@@ -316,33 +221,27 @@ fn paid_local_loops_honor_spent_storage_work_and_cancellation_prefixes() {
 #[test]
 fn paid_urgency_reuses_complete_steps_and_preserves_rpc_waiting_urgency() {
     let world = world(&rpc_unit(4, "urgent Eager when { self.phase = 1 };"));
-    let scope = WorkScope::new(METER);
-    let cancel = Cancel::new();
+    let mut ctx = crate::ctx();
     let held = ModelSystem::new_probability_worker(
         model_request(&world, &["c"], 1_000_000),
-        scope.clone(),
-        &cancel,
+        &mut ctx,
     )
     .expect("original scoped worker");
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("checked timed subject");
-    let mut behaviour = TimedBehaviour::new(
-        timed
-            .initial()
+    let mut behaviour = TimedBehaviour::new(timed
+            .initial(&crate::ctx())
             .expect("the fixture initial domain constructs")
-            .remove(0),
-    );
+            .remove(0), &crate::ctx());
     let send = transition(&timed, &behaviour, "send");
     behaviour
         .advance(&timed, &exact(0, 1), &send)
         .expect("send at zero");
     let waiting = behaviour.last().state();
-    let mut budget = Budget::new(&scope);
     let steps = timed
         .guarded_expansion_with_budget(
             waiting.discrete(),
             IdentityLimits::default(),
-            &mut budget,
-            &cancel,
+            &mut ctx,
         )
         .expect("original expansion admission")
         .expect("complete guarded expansion");
@@ -352,13 +251,12 @@ fn paid_urgency_reuses_complete_steps_and_preserves_rpc_waiting_urgency() {
             waiting.discrete(),
             &steps.steps,
             IdentityLimits::default(),
-            &mut budget,
-            &cancel,
+            &mut ctx,
         )
         .expect("same original admission")
         .expect("defined urgency"));
     assert!(timed
-        .delay(waiting, &exact(1, 1000))
+        .delay(waiting, &exact(1, 1000), &mut crate::ctx())
         .expect("legacy delay classifier")
         .is_none());
 }
@@ -392,30 +290,26 @@ fn undefined_urgency_world(bounded: bool) -> World {
 #[test]
 fn paid_urgency_retains_the_original_undefined_predicate_stop() {
     let world = undefined_urgency_world(false);
-    let scope = WorkScope::new(METER);
-    let cancel = Cancel::new();
+    let mut ctx = crate::ctx();
     let held = ModelSystem::new_probability_worker(
         model_request(&world, &["c"], 1_000_000),
-        scope.clone(),
-        &cancel,
+        &mut ctx,
     )
     .expect("original scoped worker");
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("the predicate is checked, not evaluated");
     let initial = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture initial domain constructs")
         .remove(0);
     let original = timed
-        .is_urgent(initial.discrete())
+        .is_urgent(initial.discrete(), &mut crate::ctx())
         .expect_err("phase zero is an undefined integer divisor");
     assert!(matches!(&original, TimedStop::Undecided(reading) if reading.cause.is_some()));
-    let mut budget = Budget::new(&scope);
     let paid = timed
         .is_urgent_with_budget(
             initial.discrete(),
             IdentityLimits::default(),
-            &mut budget,
-            &cancel,
+            &mut ctx,
         )
         .expect("sufficient original admission")
         .expect_err("a semantic undefined read remains a timed predicate stop");
@@ -432,37 +326,33 @@ fn paid_urgency_retains_the_original_undefined_predicate_stop() {
 #[test]
 fn paid_quiescence_keeps_the_invariant_short_circuit_before_undefined_urgency() {
     let world = undefined_urgency_world(true);
-    let scope = WorkScope::new(METER);
-    let cancel = Cancel::new();
+    let mut ctx = crate::ctx();
     let held = ModelSystem::new_probability_worker(
         model_request(&world, &["c"], 1_000_000),
-        scope.clone(),
-        &cancel,
+        &mut ctx,
     )
     .expect("original scoped worker");
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("checked timed subject");
     let state = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture initial domain constructs")
         .remove(0);
     assert!(
         matches!(
-            timed.is_urgent(state.discrete()),
+            timed.is_urgent(state.discrete(), &mut crate::ctx()),
             Err(TimedStop::Undecided(_))
         ),
         "reading urgency by itself really is undefined"
     );
-    let mut budget = Budget::new(&scope);
     assert!(!timed
         .is_quiescent_with_budget(
             state.discrete(),
             IdentityLimits::default(),
-            &mut budget,
-            &cancel,
+            &mut ctx,
         )
         .expect("original admission")
         .expect("the applying bound settles non-quiescence first"));
     assert!(!timed
-        .is_quiescent(state.discrete())
+        .is_quiescent(state.discrete(), &mut crate::ctx())
         .expect("same legacy short circuit"));
 }

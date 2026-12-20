@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Synthetic clock rows, kept separately from the snapshot's data fields.
 use super::*;
-use filament_exact::{Cancel, CancelCause, Value};
+use filament_exact::{Bounds, Cancel, CancelCause, Stop, Value};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError, ModelRestoreError};
 use std::num::NonZeroU64;
@@ -72,7 +72,6 @@ fn staged_world(sequence: bool) -> World {
 #[trace("FR-230-AC-78")]
 fn nested_stages_admit_the_snapshot_and_presence_bits_before_pulling() {
     use fsl_eval::simulation::model::TimedSubjectRefusal;
-    use fsl_eval::simulation::{ExpansionLimit, CANCELLED_STOP};
     let world = staged_world(false);
     // Without a selected snapshot the open sequence is itself a data
     // generation root, so no ordinary product can reach staged pulls.
@@ -119,7 +118,7 @@ fn nested_stages_admit_the_snapshot_and_presence_bits_before_pulling() {
         "no denied pull may deliver a staged base"
     );
     let mut seen = Vec::new();
-    let result = timed.visit_initials(&mut Meter::new(METER), &Cancel::new(), |state| {
+    let result = visit(&timed, |state| {
         seen.push((
             lengths(&state),
             matches!(field_of(&state, "c", "v"), Value::Boolean(true)),
@@ -141,9 +140,8 @@ fn nested_stages_admit_the_snapshot_and_presence_bits_before_pulling() {
             (vec![0, 0], false)
         ]
     );
-    let mut paid = paid_initial::Budget::admitting();
     let all = timed
-        .initial_with_budget(IdentityLimits::default(), &mut paid, &Cancel::new())
+        .initial_with_budget(IdentityLimits::default(), &crate::ctx())
         .unwrap();
     assert_eq!(all.len(), seen.len() + 1);
     assert_eq!(lengths(all.last().unwrap()), [1]);
@@ -160,7 +158,7 @@ fn nested_stages_preserve_the_order_of_independent_optional_sequences() {
     let held = system(&world);
     let timed = TimedSystem::with_max_clocks(&held, "M", NonZeroU64::new(4).unwrap(), &crate::ctx()).unwrap();
     let mut seen = Vec::new();
-    let result = timed.visit_initials(&mut Meter::new(METER), &Cancel::new(), |state| {
+    let result = visit(&timed, |state| {
         if !lengths(&state).is_empty() {
             return Err(());
         }
@@ -194,7 +192,7 @@ fn lengths(state: &TimedState) -> Vec<u64> {
 }
 
 fn bytes(held: &ModelSystem<'_>, state: &TimedState) -> Vec<u8> {
-    held.state_key(state.discrete(), IdentityLimits::default())
+    held.state_key(state.discrete(), IdentityLimits::default(), &crate::ctx())
         .unwrap()
         .0
 }
@@ -219,7 +217,7 @@ fn nested_lengths_reach_the_first_real_excess_and_restore_by_shape() {
     for (limit, end) in [(4, 5), (5, 9)] {
         let timed =
             TimedSystem::with_max_clocks(&held, "M", NonZeroU64::new(limit).unwrap(), &crate::ctx()).unwrap();
-        let initials = timed.initial().unwrap();
+        let initials = timed.initial(&crate::ctx()).unwrap();
         assert_eq!(
             initials.iter().map(lengths).collect::<Vec<_>>(),
             layers[..end]
@@ -228,10 +226,10 @@ fn nested_lengths_reach_the_first_real_excess_and_restore_by_shape() {
         for state in &initials {
             let key = bytes(&held, state);
             let restored = held
-                .restore_state_key_for_reconstruction(&key, IdentityLimits::default())
+                .restore_state_key_for_reconstruction(&key, IdentityLimits::default(), &crate::ctx())
                 .expect("typed nested shape");
             assert_eq!(
-                held.state_key(&restored, IdentityLimits::default())
+                held.state_key(&restored, IdentityLimits::default(), &crate::ctx())
                     .unwrap()
                     .0,
                 key
@@ -239,14 +237,14 @@ fn nested_lengths_reach_the_first_real_excess_and_restore_by_shape() {
             assert!(keys.insert(key));
         }
         let mut seen = Vec::new();
-        let result = timed.visit_initials(&mut Meter::new(METER), &Cancel::new(), |state| {
+        let result = visit(&timed, |state| {
             seen.push(lengths(&state));
             Ok::<_, ()>(())
         });
         assert!(matches!(result,Err(TimedStop::MaxClocks{max_clocks}) if max_clocks==limit));
         assert_eq!(seen, layers[..end - 1]);
         assert!(
-            matches!(timed.steps(initials.last().unwrap()),Err(TimedStop::MaxClocks{max_clocks}) if max_clocks==limit)
+            matches!(timed.steps(initials.last().unwrap(), &mut crate::ctx()),Err(TimedStop::MaxClocks{max_clocks}) if max_clocks==limit)
         );
         let malformed = String::from_utf8(bytes(&held, &initials[2]))
             .unwrap()
@@ -254,7 +252,8 @@ fn nested_lengths_reach_the_first_real_excess_and_restore_by_shape() {
         assert!(matches!(
             held.restore_state_key_for_reconstruction(
                 malformed.as_bytes(),
-                IdentityLimits::default()
+                IdentityLimits::default(),
+                &crate::ctx(),
             ),
             Err(ModelRestoreError::Malformed(_))
         ));
@@ -267,7 +266,7 @@ fn nested_joint_layers_order_holders_and_respect_declared_row_bound() {
     let world = fixture(true, Some(shape(None, true, false)), Some(2), &[]);
     let held = system(&world);
     let timed = TimedSystem::with_max_clocks(&held, "M", NonZeroU64::new(5).unwrap(), &crate::ctx()).unwrap();
-    let initials = timed.initial().unwrap();
+    let initials = timed.initial(&crate::ctx()).unwrap();
     let counts = initials
         .iter()
         .map(|state| (lengths(state), number(field_of(state, "c", "u"))))
@@ -289,11 +288,11 @@ fn nested_joint_layers_order_holders_and_respect_declared_row_bound() {
     let system_open = system(&open);
     let timed_open =
         TimedSystem::with_max_clocks(&system_open, "M", NonZeroU64::new(5).unwrap(), &crate::ctx()).unwrap();
-    let three_empty = bytes(&system_open, &timed_open.initial().unwrap()[7]);
+    let three_empty = bytes(&system_open, &timed_open.initial(&crate::ctx()).unwrap()[7]);
     let bounded = fixture(true, None, Some(2), &[]);
     let bounded = system(&bounded);
     assert!(matches!(
-        bounded.restore_state_key_for_reconstruction(&three_empty, IdentityLimits::default()),
+        bounded.restore_state_key_for_reconstruction(&three_empty, IdentityLimits::default(), &crate::ctx()),
         Err(ModelRestoreError::Malformed(_))
     ));
     let mut impossible = shape(Some(5), false, true);
@@ -301,11 +300,11 @@ fn nested_joint_layers_order_holders_and_respect_declared_row_bound() {
     let impossible = fixture(true, Some(impossible), None, &[]);
     let constrained = system(&impossible);
     let empty_product = TimedSystem::new(&constrained, "M", &crate::ctx()).unwrap();
-    assert!(empty_product.initial().unwrap().is_empty());
+    assert!(empty_product.initial(&crate::ctx()).unwrap().is_empty());
 
     let granted = fixture(true, None, None, &["g"]);
     assert!(matches!(
-        check_model_bounds(&system(&granted), BOUND_POSITIONS),
+        check_model_bounds(&system(&granted), BOUND_POSITIONS, &crate::ctx()),
         Err(NotSimulated::RequiresBound(_))
     ));
 }
@@ -313,49 +312,44 @@ fn nested_joint_layers_order_holders_and_respect_declared_row_bound() {
 #[trace("FR-230-AC-78")]
 #[test]
 fn nested_cursor_stops_before_a_later_layer() {
-    use fsl_eval::simulation::{ExpansionLimit, CANCELLED_STOP};
     let world = fixture(true, None, None, &[]);
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).unwrap();
-    let mut empty = Meter::new(ScalarLimits {
-        work_units: 0,
-        ..METER
-    });
-    let result = timed.visit_initials(&mut empty, &Cancel::new(), |_| -> Result<(), ()> {
-        panic!("denied before materializing")
-    });
-    assert!(
-        matches!(result,Err(TimedStop::Expansion(stop)) if stop.limit==Some(ExpansionLimit::EvaluationMeter(filament_exact::LimitKind::WorkUnits)))
-    );
     for cause in [CancelCause::Deadline, CancelCause::Requested] {
         let cancel = Cancel::new();
+        let bounds = bounds_of(&cancel);
+        let ctx = crate::support::route::root(&bounds);
         let mut seen = 0;
-        let result = timed.visit_initials(&mut Meter::new(METER), &cancel, |_| {
-            seen += 1;
-            cancel.cancel(cause);
-            Ok::<_, ()>(())
-        });
-        assert!(matches!(result,Err(TimedStop::Expansion(stop)) if stop==CANCELLED_STOP));
+        let result = timed.visit_initials(
+            |_| {
+                seen += 1;
+                cancel.cancel(cause);
+                Ok::<_, ()>(())
+            },
+            &ctx,
+        );
+        assert!(cancelled_by(&result, cause), "{result:?}");
         assert_eq!(cancel.cause(), Some(cause));
         assert_eq!(seen, 1);
     }
-    let mut budget = paid_initial::Budget::admitting();
-    budget.storage_bound = 0;
+    let bounds = crate::support::route::bounds();
+    let refused =
+        timed.initial_with_budget(IdentityLimits::default(), &paid_initial::starved(&bounds));
+    assert!(
+        matches!(&refused, Err(ModelKeyExpansionError::Key(error)) if paid_initial::workspace_refused(error)),
+        "{refused:?}"
+    );
+    let bounds = crate::support::route::cancelled(CancelCause::Deadline);
+    let cancelled = timed.visit_initials(
+        |_| -> Result<(), ()> { panic!("stopped before materializing") },
+        &crate::support::route::root(&bounds),
+    );
+    assert!(
+        cancelled_by(&cancelled, CancelCause::Deadline),
+        "{cancelled:?}"
+    );
     assert!(matches!(
-        timed.initial_with_budget(IdentityLimits::default(), &mut budget, &Cancel::new()),
-        Err(ModelKeyExpansionError::Key(ModelKeyError::Denied))
-    ));
-    let cancel = Cancel::new();
-    let mut budget = paid_initial::Budget::admitting();
-    budget.cancel_integer = Some(cancel.clone());
-    assert!(matches!(
-        timed.initial_with_budget(IdentityLimits::default(), &mut budget, &cancel),
-        Err(ModelKeyExpansionError::Key(ModelKeyError::Cancelled(
-            CancelCause::Deadline
-        )))
-    ));
-    assert!(matches!(
-        timed.visit_initials(&mut Meter::new(METER), &Cancel::new(), |_| Err(7)),
+        visit(&timed, |_| Err(7)),
         Ok(Err(7))
     ));
 }
@@ -367,7 +361,7 @@ fn flat_clock_keys_keep_the_original_sequence_of_shells() {
     let base = system(&plain);
     let initial = TimedSystem::new(&base, "M", &crate::ctx())
         .unwrap()
-        .initial()
+        .initial(&crate::ctx())
         .unwrap()
         .remove(0);
     let mut expected: Json = serde_json::from_slice(&bytes(&base, &initial)).unwrap();
@@ -388,9 +382,9 @@ fn flat_clock_keys_keep_the_original_sequence_of_shells() {
     let world = fixture(false, Some(shape(None, true, false)), None, &[]);
     let held = system(&world);
     let timed = TimedSystem::with_max_clocks(&held, "M", NonZeroU64::new(5).unwrap(), &crate::ctx()).unwrap();
-    let key = bytes(&held, &timed.initial().unwrap()[2]);
+    let key = bytes(&held, &timed.initial(&crate::ctx()).unwrap()[2]);
     assert_eq!(key, expected);
-    held.restore_state_key_for_reconstruction(&key, IdentityLimits::default())
+    held.restore_state_key_for_reconstruction(&key, IdentityLimits::default(), &crate::ctx())
         .unwrap();
 }
 
@@ -435,10 +429,10 @@ fn nested_clock_domain_uses_actual_selectors_and_retains_inactive_seeds() {
         );
         let held = system(&world);
         let timed = TimedSystem::with_max_clocks(&held, "M", NonZeroU64::MIN, &crate::ctx()).unwrap();
-        let initial = timed.initial().unwrap().remove(0);
-        assert_eq!(timed.live_clocks(initial.discrete()), 1);
+        let initial = timed.initial(&crate::ctx()).unwrap().remove(0);
+        assert_eq!(timed.live_clocks(initial.discrete(), &crate::ctx()), 1);
         timed
-            .steps(&initial)
+            .steps(&initial, &mut crate::ctx())
             .unwrap()
             .into_iter()
             .map(|(_, post)| match field_of(&post, "c", "r") {
@@ -467,4 +461,26 @@ fn nested_clock_domain_uses_actual_selectors_and_retains_inactive_seeds() {
     let mut both = choices(&[0, 0, 1], Some(&early[0]));
     both.sort();
     assert_eq!(both, expected);
+}
+
+/// Every initial state of `timed`, visited under an ample context.
+fn visit<E>(
+    timed: &TimedSystem<'_, '_>,
+    accept: impl FnMut(TimedState) -> Result<(), E>,
+) -> Result<Result<(), E>, TimedStop> {
+    timed.visit_initials(accept, &crate::ctx())
+}
+
+/// Whether `result` is the expansion stop of a cancellation with `cause`.
+fn cancelled_by<E>(result: &Result<Result<(), E>, TimedStop>, cause: CancelCause) -> bool {
+    matches!(
+        result,
+        Err(TimedStop::Expansion(stop))
+            if matches!(stop.kernel_stop(), Some(Stop::Cancelled { cause: actual }) if *actual == cause)
+    )
+}
+
+/// Bounds over the route limits whose cancellation is `cancel`.
+fn bounds_of(cancel: &Cancel) -> Bounds {
+    Bounds::new(crate::support::route::LIMITS, cancel.clone())
 }

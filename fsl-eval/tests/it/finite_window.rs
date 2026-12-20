@@ -374,7 +374,7 @@ fn run_with(
         None => crate::ctx(),
     };
     let result = evaluate_finite_window(
-        &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&fixture.clause),
+        &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&fixture.clause, crate::shared_bounds(), &crate::builder()),
         &trace,
         &mut letters,
         &mut ctx,
@@ -533,7 +533,7 @@ fn a_same_position_guard_refusal_wins_over_an_unreached_lower_class_undefined() 
         };
         let mut window_meter = crate::ctx();
         let window_result = evaluate_finite_window(
-            &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&source.clause),
+            &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&source.clause, crate::shared_bounds(), &crate::builder()),
             &trace,
             &mut window_letters,
             &mut window_meter,
@@ -587,7 +587,7 @@ fn a_same_position_capture_refusal_wins_over_an_unreached_lower_class_undefined(
     };
     let mut window_meter = crate::ctx();
     let window_result = evaluate_finite_window(
-        &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&source.clause),
+        &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&source.clause, crate::shared_bounds(), &crate::builder()),
         &trace,
         &mut window_letters,
         &mut window_meter,
@@ -1738,7 +1738,7 @@ fn a_clause_under_another_profile_is_refused() {
     let mut letters = Letters::new(&control, &request, &trace);
     let mut meter = crate::ctx();
     let refused = evaluate_finite_window(
-        &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&control.clause),
+        &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&control.clause, crate::shared_bounds(), &crate::builder()),
         &trace,
         &mut letters,
         &mut meter,
@@ -2125,7 +2125,7 @@ fn carried_equals_batch(fixture: &Fixture, full: &Request, scope: ProgressClosur
     };
     let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
 
-    let facts = fsl_eval::temporal::evidence::ClauseFacts::of_checked(&fixture.clause);
+    let facts = fsl_eval::temporal::evidence::ClauseFacts::of_checked(&fixture.clause, crate::shared_bounds(), &crate::builder());
     let whole = full.admit(fixture).expect("the trace admits");
     let mut letters = Letters::new(fixture, full, &whole);
     let mut state =
@@ -2472,7 +2472,7 @@ fn a_carried_window_state_with_every_guard_false_reports_the_batch_result() {
         "on each (q: Counter) when (q.value = 1)",
         "eventually[0,2] holds(p)",
     );
-    let facts = fsl_eval::temporal::evidence::ClauseFacts::of_checked(&fixture.clause);
+    let facts = fsl_eval::temporal::evidence::ClauseFacts::of_checked(&fixture.clause, crate::shared_bounds(), &crate::builder());
     let rows: Vec<Row> = (0..8).map(|index| p(index * 3, "F")).collect();
     let full = request(rows, 0, None);
     for scope in [ProgressClosure::Open, ProgressClosure::Closed] {

@@ -669,7 +669,7 @@ mod operator_laws {
         let mut units = NoopWindowCharge;
         let mut meter = crate::ctx();
         evaluate_finite_window_at(
-            &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&fixture.clause),
+            &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&fixture.clause, crate::shared_bounds(), &crate::builder()),
             &trace,
             usize::try_from(position).expect("a short trace"),
             &mut letters,
