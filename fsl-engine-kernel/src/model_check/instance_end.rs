@@ -32,7 +32,6 @@ pub fn instance_end(cause: &IncompleteCause, limit: Option<&ReachedLimit>) -> En
         Some(
             ModelCheckLimit::MaxStates
             | ModelCheckLimit::MaxTransitions
-            | ModelCheckLimit::EvaluationMeter { .. }
             | ModelCheckLimit::AnalysisRetainedBytes
             | ModelCheckLimit::MaxClocks,
         ) => End::Run { cancel: false },
