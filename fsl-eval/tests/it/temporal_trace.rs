@@ -1481,7 +1481,9 @@ fn a_window_over_unrepresented_positions_is_visited_per_step_and_stops_at_a_boun
         panic!("the bound stops the scan: {settled:?}");
     };
     assert_eq!(incomplete.cause, StopCause::Deadline);
-    assert_eq!(spent, 10_000);
+    // The record counts the dispatch the deadline stopped, one past the
+    // 10,000 completed visits.
+    assert_eq!(spent, 10_001);
 }
 
 /// An open `[a,*]` is the limit of the closed `[a,b]`: the left operand of

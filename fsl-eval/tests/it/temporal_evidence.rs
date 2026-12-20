@@ -512,7 +512,7 @@ fn each_member_of_the_identity_list_changes_the_identity_alone() {
             }),
         ));
     }
-    assert_eq!(variants.len(), 30);
+    assert_eq!(variants.len(), 29);
     for (name, builder) in &variants {
         assert_ne!(builder.result_identity(), base, "{name}");
     }

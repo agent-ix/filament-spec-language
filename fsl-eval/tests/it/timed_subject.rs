@@ -8777,19 +8777,22 @@ fn a_clock_count_field_is_keyed_by_its_place_among_the_own_fields() {
         json!({"t": timer}),
     );
     let held = system(&world);
-    let roots: Vec<(Vec<u32>, String)> = held
+    let roots: Vec<(Vec<u32>, String, bool)> = held
         .rooted_domains(&crate::ctx())
         .expect("admitted")
         .into_iter()
         .filter(|(_, path, _)| path.first() == Some(&0))
-        .map(|(_, path, value_type)| (path, format!("{value_type:?}")))
+        .map(|(_, path, value_type)| {
+            let integer = matches!(value_type, filament_exact::ValueType::Integer);
+            (path, format!("{value_type:?}"), integer)
+        })
         .collect();
     // Own fields in UTF-8 name order: inflight, late, m, phase, t, x.
     // `m`'s unbounded count is the one `Integer` root.
     let counts: Vec<&Vec<u32>> = roots
         .iter()
-        .filter(|(_, value_type)| value_type == "Integer")
-        .map(|(path, _)| path)
+        .filter(|(_, _, integer)| *integer)
+        .map(|(path, _, _)| path)
         .collect();
     assert_eq!(counts, vec![&vec![0, 2]], "{roots:?}");
 }

@@ -114,6 +114,9 @@ fn even_an_empty_snapshot_funds_physical_banks_before_expansion() {
     let cancelled = TimedSystem::new(&held, "M", &crate::support::route::root(&bounds));
     let cause = match &cancelled {
         Err(TimedSubjectRefusal::Cancelled(cause)) => Some(*cause),
+        Err(TimedSubjectRefusal::NotSimulated(fsl_eval::simulation::NotSimulated::Stopped(
+            filament_exact::Stop::Cancelled { cause },
+        ))) => Some(*cause),
         Err(TimedSubjectRefusal::Construction(stop)) => match stop.kernel_stop() {
             Some(filament_exact::Stop::Cancelled { cause }) => Some(*cause),
             _ => None,

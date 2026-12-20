@@ -160,30 +160,26 @@ fn paid_local_loops_honor_a_starved_builder_and_a_cancellation() {
                 )
                 .unwrap_err()
         ));
-        assert!(refused(
-            timed
-                .invariants_with_budget(state.discrete(), IdentityLimits::default(), &mut query)
-                .unwrap_err()
+        assert!(nested_refused(
+            timed.invariants_with_budget(state.discrete(), IdentityLimits::default(), &mut query),
+            cancelled,
         ));
-        assert!(refused(
-            timed
-                .is_urgent_with_budget(state.discrete(), IdentityLimits::default(), &mut query)
-                .unwrap_err()
+        assert!(nested_refused(
+            timed.is_urgent_with_budget(state.discrete(), IdentityLimits::default(), &mut query),
+            cancelled,
         ));
-        assert!(refused(
-            timed
-                .is_urgent_with_steps_and_budget(
-                    state.discrete(),
-                    &[],
-                    IdentityLimits::default(),
-                    &mut query,
-                )
-                .unwrap_err()
+        assert!(nested_refused(
+            timed.is_urgent_with_steps_and_budget(
+                state.discrete(),
+                &[],
+                IdentityLimits::default(),
+                &mut query,
+            ),
+            cancelled,
         ));
-        assert!(refused(
-            timed
-                .is_quiescent_with_budget(state.discrete(), IdentityLimits::default(), &mut query)
-                .unwrap_err()
+        assert!(nested_refused(
+            timed.is_quiescent_with_budget(state.discrete(), IdentityLimits::default(), &mut query),
+            cancelled,
         ));
         if cancelled {
             assert!(refused(
@@ -325,4 +321,23 @@ fn paid_quiescence_keeps_the_invariant_short_circuit_before_undefined_urgency() 
     assert!(!timed
         .is_quiescent(state.discrete(), &mut crate::ctx())
         .expect("same legacy short circuit"));
+}
+
+/// Whether a paid query refused with the builder's workspace or, with
+/// `cancelled`, the deadline; the refusal surfaces either as the identity
+/// error or as the query's own stop.
+fn nested_refused<T>(
+    result: Result<Result<T, fsl_eval::simulation::model::TimedStop>, ModelKeyError>,
+    cancelled: bool,
+) -> bool {
+    use fsl_eval::simulation::model::TimedStop;
+    match result {
+        Err(ModelKeyError::Stopped(stop)) | Ok(Err(TimedStop::PredicateStopped(stop))) => {
+            paid_initial::kernel_refused(Some(&stop), cancelled)
+        }
+        Ok(Err(TimedStop::Expansion(stop))) => {
+            paid_initial::kernel_refused(stop.kernel_stop(), cancelled)
+        }
+        _ => false,
+    }
 }

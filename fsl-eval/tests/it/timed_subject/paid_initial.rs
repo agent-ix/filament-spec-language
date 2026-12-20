@@ -71,27 +71,14 @@ fn paid_timed_initial_preserves_count_distribution_order_and_bound_sentinel() {
 
     let bounds = crate::support::route::bounds();
     let refused = timed.initial_with_budget(IdentityLimits::default(), &starved(&bounds));
-    assert!(
-        matches!(&refused, Err(ModelKeyExpansionError::Key(error)) if workspace_refused(error)),
-        "{refused:?}"
-    );
+    assert!(initial_refused(&refused, false), "{refused:?}");
 
     let bounds = crate::support::route::cancelled(CancelCause::Deadline);
     let cancelled = timed.initial_with_budget(
         IdentityLimits::default(),
         &crate::support::route::root(&bounds),
     );
-    assert!(
-        matches!(
-            cancelled,
-            Err(ModelKeyExpansionError::Key(ModelKeyError::Stopped(
-                Stop::Cancelled {
-                    cause: CancelCause::Deadline
-                }
-            )))
-        ),
-        "{cancelled:?}"
-    );
+    assert!(initial_refused(&cancelled, true), "{cancelled:?}");
 }
 
 #[trace("FR-204-AC-45", "FR-230-AC-48")]
@@ -132,5 +119,35 @@ fn paid_timed_initial_and_state_copy_preserve_optional_presence_and_provenance()
             matches!(&refused, Err(error) if workspace_refused(error)),
             "{refused:?}"
         );
+    }
+}
+
+/// Whether `stop` is the builder's workspace refusal, or with `cancelled`
+/// the deadline the route was cancelled with.
+pub(super) fn kernel_refused(stop: Option<&Stop>, cancelled: bool) -> bool {
+    match stop {
+        Some(Stop::Cancelled {
+            cause: CancelCause::Deadline,
+        }) => cancelled,
+        Some(Stop::Physical(PhysicalStop::WorkspaceLimit { .. })) => !cancelled,
+        _ => false,
+    }
+}
+
+/// Whether a paid initial construction refused with the builder's workspace
+/// or, with `cancelled`, the deadline; the refusal surfaces either as the
+/// identity error or as the expansion's kernel stop.
+pub(super) fn initial_refused<T>(
+    result: &Result<T, ModelKeyExpansionError>,
+    cancelled: bool,
+) -> bool {
+    match result {
+        Err(ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop))) => {
+            kernel_refused(Some(stop), cancelled)
+        }
+        Err(ModelKeyExpansionError::Expansion(stop)) => {
+            kernel_refused(stop.kernel_stop(), cancelled)
+        }
+        _ => false,
     }
 }

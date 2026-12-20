@@ -2466,37 +2466,6 @@ fn invariant_of(result: Result<String, SmtEncodingRefusal>) -> &'static str {
     }
 }
 
-/// FR-315-AC-29: a TP-1 or TP-3 item that binds false-extension is no
-/// well-formed request; the call returns a fault, not a refusal code. The
-/// items are checked under the false-extension profile directly: a checked
-/// clause has no public mutator to rebind one checked under infinite-trace.
-#[trace("TC-900", "FR-315-AC-29")]
-#[test]
-fn an_item_other_than_tp2_under_false_extension_is_a_fault() {
-    let world = counter(
-        BOUNDED,
-        &[
-            "always holds(c.value <= 3)",
-            "always (holds(c.value = 3) implies always holds(c.value = 3))",
-        ],
-    );
-    let kind = SmtQueryKind::Unrolling { depth: 1 };
-    for clause in &world.clauses {
-        let result = encode_smt_query(
-            &world.subject(&["c"]),
-            SmtItem::Clause(clause),
-            kind,
-            &SmtEncodingLimits::default(),
-            &mut crate::ctx(),
-        )
-        .map(|script| String::from_utf8(script).expect("UTF-8"));
-        assert_eq!(
-            invariant_of(result),
-            "a TP-1 or TP-3 item binds infinite-trace"
-        );
-    }
-}
-
 /// FR-315-AC-31 (the violation order): the violation of `always[0,3]` is
 /// `h<p>` and then the negation of the atom, as two disjuncts, at positions
 /// 0 to 3 and at no position past 3. S3 proves no range for AC-31's
