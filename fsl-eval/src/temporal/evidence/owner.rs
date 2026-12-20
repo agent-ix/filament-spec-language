@@ -71,7 +71,7 @@ pub(super) fn admit_trace(
     occurrence: u64,
     trace: &TimestampedTrace,
     numbers: &Numbers<'_>,
-) -> Result<OwnerObservation, CallFailure> {
+) -> Result<OwnerObservation, OwnerFailure> {
     let definition = TraceDefinition {
         package_identity: &subject.package_identity,
         canonical_package_bytes: subject
@@ -101,7 +101,7 @@ fn admit_defined(
     binding: &AuthenticatedBinding,
     trace: &TimestampedTrace,
     numbers: &Numbers<'_>,
-) -> Result<OwnerObservation, CallFailure> {
+) -> Result<OwnerObservation, OwnerFailure> {
     let owner_limits = Limits::owner_max();
     if positions.len() > owner_limits.max_population_entries {
         return Err(owner_limit(
@@ -110,7 +110,8 @@ fn admit_defined(
             positions.len(),
             "filament_observation::authority::Limits.max_population_entries",
             None,
-        ));
+        )
+        .into());
     }
     let bytes = subject.canonical_package_bytes;
     let package_digest: [u8; 32] = Sha256::digest(bytes).into();
@@ -128,7 +129,8 @@ fn admit_defined(
                 value.len(),
                 "filament_observation::authority::Limits.max_string_bytes",
                 Some(&position.observation.identity),
-            ));
+            )
+            .into());
         }
         let nanos = scaled_nanos(position.position, &time_factor, position, numbers)?;
         anchor_of(
@@ -255,9 +257,7 @@ fn admit_defined(
             .find(|existing: &&AdmittedRecord| existing.identity == identity)
         {
             if existing != &record {
-                return Err(fault(
-                    "equal-observation-record-identities-have-equal-records",
-                ));
+                return Err(fault("equal-observation-record-identities-have-equal-records").into());
             }
         } else {
             records.push(record);
@@ -388,9 +388,11 @@ fn admit_defined(
             Ok(owner)
         }
         AdmissionOutcome::Incomplete { reasons } => {
-            Err(owner_fault("incomplete", &format!("{reasons:?}")))
+            Err(owner_fault("incomplete", &format!("{reasons:?}")).into())
         }
-        AdmissionOutcome::Refused { cause } => Err(owner_fault("refused", &format!("{cause:?}"))),
+        AdmissionOutcome::Refused { cause } => {
+            Err(owner_fault("refused", &format!("{cause:?}")).into())
+        }
     }
 }
 
@@ -682,7 +684,7 @@ fn canonical_text(value: &Value) -> Result<String, CallFailure> {
 fn canonical_position_value(
     position: &EvidencePosition,
     numbers: &Numbers<'_>,
-) -> Result<String, CallFailure> {
+) -> Result<String, OwnerFailure> {
     let interval = position.interval.map(|interval| {
         json!({
             "earliest": interval.earliest.to_string(),
@@ -771,26 +773,26 @@ fn valuation_value(value: &crate::temporal::Valuation) -> Value {
 fn aggregate_map(
     values: &BTreeMap<u64, AggregateSample>,
     numbers: &Numbers<'_>,
-) -> Result<Value, CallFailure> {
+) -> Result<Value, OwnerFailure> {
     values
         .iter()
         .map(|(index, value)| Ok((index.to_string(), aggregate_value(value, numbers)?)))
-        .collect::<Result<_, CallFailure>>()
+        .collect::<Result<_, OwnerFailure>>()
         .map(Value::Object)
 }
 
 fn instance_aggregate_map(
     values: &BTreeMap<SemanticTriggerIdentity, BTreeMap<u64, AggregateSample>>,
     numbers: &Numbers<'_>,
-) -> Result<Value, CallFailure> {
+) -> Result<Value, OwnerFailure> {
     values
         .iter()
         .map(|(trigger, values)| Ok((hex(trigger.as_bytes()), aggregate_map(values, numbers)?)))
-        .collect::<Result<_, CallFailure>>()
+        .collect::<Result<_, OwnerFailure>>()
         .map(Value::Object)
 }
 
-fn aggregate_value(value: &AggregateSample, numbers: &Numbers<'_>) -> Result<Value, CallFailure> {
+fn aggregate_value(value: &AggregateSample, numbers: &Numbers<'_>) -> Result<Value, OwnerFailure> {
     Ok(match value {
         AggregateSample::Excluded => json!("excluded"),
         AggregateSample::Value(value) => {
@@ -868,25 +870,40 @@ fn clock_unit(clock: &ClockConfiguration) -> &str {
     super::package::clock_time_unit(clock).unwrap_or("position")
 }
 
-fn arithmetic_stopped(_stop: filament_exact::Stop) -> CallFailure {
-    fault("clock-scale-arithmetic-stopped")
+/// Why owner admission ended without an observation: the call's own
+/// failure, or a kernel stop of the clock-scale arithmetic. The call reports
+/// that stop as its `incomplete` stop, never as a fault or a refusal.
+#[derive(Debug)]
+pub(super) enum OwnerFailure {
+    /// A refusal or a fault of the call.
+    Call(CallFailure),
+    /// The kernel stopped the arithmetic at a bound or an interruption.
+    Stopped(filament_exact::Stop),
+}
+
+impl From<CallFailure> for OwnerFailure {
+    fn from(failure: CallFailure) -> Self {
+        Self::Call(failure)
+    }
+}
+
+fn arithmetic_stopped(stop: filament_exact::Stop) -> OwnerFailure {
+    OwnerFailure::Stopped(stop)
 }
 
 fn nanos_per_tick(
     scale: &ClockScale,
     numbers: &Numbers<'_>,
-) -> Result<filament_exact::Rational, CallFailure> {
+) -> Result<filament_exact::Rational, OwnerFailure> {
     let scale = match scale {
-        ClockScale::Unreadable => return Err(fault("declared-time-unit-factor-is-readable")),
+        ClockScale::Unreadable => return Err(fault("declared-time-unit-factor-is-readable").into()),
         ClockScale::PerSecond(scale) => scale,
         // FR-944: a clock whose unit names no declared time unit counts steps
         // (an event position, a fixed-sample count, or a timestamped clock
         // with no `duration` window, FR-965): `s` = 1.
         ClockScale::Count => return numbers.one().map_err(arithmetic_stopped),
     };
-    let nanos = numbers
-        .count(1_000_000_000)
-        .map_err(arithmetic_stopped)?;
+    let nanos = numbers.count(1_000_000_000).map_err(arithmetic_stopped)?;
     numbers.mul(scale, &nanos).map_err(arithmetic_stopped)
 }
 
@@ -895,14 +912,14 @@ fn whole_nanos(
     member: &str,
     position: &EvidencePosition,
     numbers: &Numbers<'_>,
-) -> Result<i128, CallFailure> {
+) -> Result<i128, OwnerFailure> {
     if !value.is_integer() {
-        return Err(unrepresentable(position, member));
+        return Err(unrepresentable(position, member).into());
     }
     numbers
         .to_i128(value.numerator())
         .map_err(arithmetic_stopped)?
-        .ok_or_else(|| unrepresentable(position, member))
+        .ok_or_else(|| unrepresentable(position, member).into())
 }
 
 fn scaled_nanos(
@@ -910,7 +927,7 @@ fn scaled_nanos(
     time_factor: &filament_exact::Rational,
     position: &EvidencePosition,
     numbers: &Numbers<'_>,
-) -> Result<i128, CallFailure> {
+) -> Result<i128, OwnerFailure> {
     let ticks = numbers.count(ticks).map_err(arithmetic_stopped)?;
     let value = numbers
         .mul(time_factor, &ticks)
@@ -933,7 +950,7 @@ fn anchor_of(
     time_factor: &filament_exact::Rational,
     position: &EvidencePosition,
     numbers: &Numbers<'_>,
-) -> Result<Anchor, CallFailure> {
+) -> Result<Anchor, OwnerFailure> {
     match clock {
         ClockConfiguration::EventPosition { .. } => Ok(Anchor::EventPosition(stamp)),
         ClockConfiguration::TimestampedEvent { .. } | ClockConfiguration::Timed { .. } => {
@@ -945,7 +962,7 @@ fn anchor_of(
             let period_nanos = u64::try_from(period_nanos)
                 .map_err(|_| unrepresentable(position, "period_nanos"))?;
             if period_nanos == 0 {
-                return Err(unrepresentable(position, "period_nanos"));
+                return Err(unrepresentable(position, "period_nanos").into());
             }
             Ok(Anchor::FixedSample {
                 index: stamp,
@@ -961,7 +978,7 @@ fn scaled_clock_number(
     time_factor: &filament_exact::Rational,
     position: &EvidencePosition,
     numbers: &Numbers<'_>,
-) -> Result<i128, CallFailure> {
+) -> Result<i128, OwnerFailure> {
     use filament_exact::Integer;
     let whole = |text: &str| {
         text.parse::<i128>()
@@ -977,7 +994,14 @@ fn scaled_clock_number(
             denominator,
         } => numbers
             .ratio(&whole(numerator)?, &whole(denominator)?)
-            .map_err(|_| unrepresentable(position, "clock_number"))?,
+            // A zero denominator is the input's own refusal; a bound or an
+            // interruption is the call's stop.
+            .map_err(|stop| match stop {
+                filament_exact::Stop::Semantic(_) => {
+                    OwnerFailure::Call(unrepresentable(position, "clock_number"))
+                }
+                stop => arithmetic_stopped(stop),
+            })?,
     };
     let value = numbers
         .mul(&number, time_factor)
