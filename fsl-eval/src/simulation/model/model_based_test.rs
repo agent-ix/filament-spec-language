@@ -9,8 +9,8 @@ use std::ops::Deref;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_eval::{CallFailure, FamilyOutcome, FamilyResult};
 use filament_exact::{
-    EffectiveId, Integer, IntegerInterval, NodeKey, ObjectReference, Outcome, SemanticStop, Stop,
-    Value, ValueType,
+    Bounds, EffectiveId, Integer, IntegerInterval, NodeKey, ObjectReference, Outcome, SemanticStop,
+    Stop, StorageBox, StorageBudget, Value, ValueType,
 };
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -171,7 +171,7 @@ pub struct ModelBasedCaseProvenance {
     /// The seeded trace draw.
     pub sample: Option<SampleProvenance>,
     /// The typed parameter assignment for a value or pure-Boolean case.
-    pub assignment: Option<Vec<Value>>,
+    pub assignment: Option<StorageBox<Vec<Value>>>,
     /// The requested size bound for otherwise-unbounded integer roots.
     pub max_value_bits: Option<u64>,
 }
@@ -322,7 +322,7 @@ pub enum ModelBasedCounterexample {
     /// A shrunk trace replayable against the model system.
     Trace(Box<ModelTrace>),
     /// A typed assignment replayable against the checked value function.
-    ValueAssignment(Vec<Value>),
+    ValueAssignment(StorageBox<Vec<Value>>),
 }
 
 /// The evidence produced by a model-based test run.
@@ -591,10 +591,28 @@ pub struct ModelBasedTestSubject<'a> {
 /// Admission policy for each generated root (FR-752 "Partitions").
 pub trait RootAdmission {
     /// Whether a value is admitted at a parameter root.
-    fn parameter(&self, value_type: &ValueType, value: &Value) -> bool;
+    ///
+    /// # Errors
+    /// The caller's bounds or storage stop the admission check.
+    fn parameter(
+        &self,
+        value_type: &ValueType,
+        value: &Value,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop>;
 
     /// Whether a value is admitted at a field or initial-state root.
-    fn value(&self, value_type: &ValueType, value: &Value) -> bool;
+    ///
+    /// # Errors
+    /// The caller's bounds or storage stop the admission check.
+    fn value(
+        &self,
+        value_type: &ValueType,
+        value: &Value,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop>;
 }
 
 /// The production admission policy for model-based test roots.
@@ -602,12 +620,24 @@ pub trait RootAdmission {
 pub struct NativeAdmission;
 
 impl RootAdmission for NativeAdmission {
-    fn parameter(&self, value_type: &ValueType, value: &Value) -> bool {
-        value_type.admits(value)
+    fn parameter(
+        &self,
+        value_type: &ValueType,
+        value: &Value,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
+        value_type.admits(value, bounds, storage)
     }
 
-    fn value(&self, value_type: &ValueType, value: &Value) -> bool {
-        value_type.admits(value)
+    fn value(
+        &self,
+        value_type: &ValueType,
+        value: &Value,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
+        value_type.admits(value, bounds, storage)
     }
 }
 
@@ -781,8 +811,8 @@ fn run_model_based_test_with_model(
             .find(|clause| Some(&clause.identity) == clause_node.as_ref())
             .map(|clause| clause.claim.clone());
         contract.operation_anchor = input
-            .contract_operation(declaring, name)
-            .map_err(ModelBasedTestError::Fault)?
+            .contract_operation(declaring, name, ctx.bounds(), ctx.builder())
+            .map_err(subject_error)?
             .map(|(anchor, _)| anchor);
     }
     Ok(record)
@@ -992,18 +1022,21 @@ fn run_model_subject(
         },
     };
     let system = match (model, subject.initial.is_empty()) {
-        (Some(model), _) => ModelSystem::for_model_based_test_in_model(simulation, model),
-        (None, true) => ModelSystem::new_for_initial_domain(simulation),
-        (None, false) => ModelSystem::new(simulation),
+        (Some(model), _) => ModelSystem::for_model_based_test_in_model(simulation, model, ctx),
+        (None, true) => ModelSystem::new_for_initial_domain(simulation, ctx),
+        (None, false) => ModelSystem::new(simulation, ctx),
     }
     .map_err(subject_error)?;
     let _initial_bits = if subject.initial.is_empty() {
-        Some(install_value_bits(&system, request.max_value_bits, &[], true).map_err(entry_error)?)
+        Some(
+            install_value_bits(&system, request.max_value_bits, &[], true, ctx)
+                .map_err(entry_error)?,
+        )
     } else {
         None
     };
     if subject.initial.is_empty() {
-        super::check_model_bounds(&system, request.position_limit)
+        super::check_model_bounds(&system, request.position_limit, ctx)
             .map_err(|error| entry_error(ModelBasedTestError::NotSimulated(error)))?;
     }
     if let Some(cause) = ctx.bounds().cancel().cause() {
@@ -1016,15 +1049,15 @@ fn run_model_subject(
         Some((declaring, name)) => {
             if system
                 .input()
-                .contract_operation(&declaring, &name)
-                .map_err(ModelBasedTestError::Fault)?
+                .contract_operation(&declaring, &name, ctx.bounds(), ctx.builder())
+                .map_err(subject_error)?
                 .is_some_and(|(_, bound)| bound)
             {
                 return Err(request_error(refuse("clause", "unknown-member")));
             }
             Some((name, ModelBasedTestCause::NoContractLevelReading))
         }
-        None if bound_postcondition(&system, identity).map_err(ModelBasedTestError::Fault)? => {
+        None if bound_postcondition(&system, identity, ctx).map_err(subject_error)? => {
             let Some(name) = clause_name(&system, identity) else {
                 return Err(request_error(refuse("clause", "unknown-member")));
             };
@@ -1074,7 +1107,8 @@ fn run_model_subject(
 fn bound_postcondition(
     system: &ModelSystem<'_>,
     clause: &NodeKey,
-) -> Result<bool, filament_semantic_value::catalog::InternalFault> {
+    ctx: &EvalContext<'_>,
+) -> Result<bool, AdmissionFailure> {
     for (declaring, name) in system
         .contract_clauses()
         .into_iter()
@@ -1085,7 +1119,7 @@ fn bound_postcondition(
     {
         if system
             .input()
-            .contract_operation(&declaring, &name)?
+            .contract_operation(&declaring, &name, ctx.bounds(), ctx.builder())?
             .is_some_and(|(_, bound)| bound)
         {
             return Ok(true);
@@ -1119,6 +1153,7 @@ fn subject_error(failure: AdmissionFailure) -> ModelBasedTestError {
             })
         }
         AdmissionFailure::Fault(original) => ModelBasedTestError::Fault(original),
+        AdmissionFailure::Stopped(stop) => stop.into(),
     }
 }
 
@@ -1272,6 +1307,33 @@ pub enum ModelBasedTestError {
     NotSimulated(#[from] crate::simulation::NotSimulated),
 }
 
+impl From<Stop> for ModelBasedTestError {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(Box::new(stop))
+    }
+}
+
+/// A key or domain expansion failure as the run's error: a kernel stop stays
+/// the stop; any other failure is the simulation refusal it already reads as.
+impl From<super::ModelKeyExpansionError> for ModelBasedTestError {
+    fn from(error: super::ModelKeyExpansionError) -> Self {
+        match crate::simulation::NotSimulated::from(error) {
+            crate::simulation::NotSimulated::Stopped(stop) => Self::Stopped(Box::new(stop)),
+            other => Self::NotSimulated(other),
+        }
+    }
+}
+
+/// A bounded copy of a typed assignment, held under the run's storage.
+fn boxed_values(values: &[Value], ctx: &EvalContext<'_>) -> Result<StorageBox<Vec<Value>>, Stop> {
+    let (bounds, storage) = (ctx.bounds(), ctx.builder());
+    let copied = values
+        .iter()
+        .map(|value| value.checked_copy(bounds, storage))
+        .collect::<Result<Vec<_>, Stop>>()?;
+    StorageBox::admitted(copied, bounds, storage)
+}
+
 impl ModelBasedTestError {
     /// The FR-331 tool-failure defect this stop settles as, when it is one:
     /// FR-190 "Refusals" writes a run stopped by it as `failed`, never as a
@@ -1346,7 +1408,7 @@ pub fn run_model_based_state_invariant_with_value_bits(
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     validate_limits(max_cases, max_trace_length)?;
-    let _value_bits = install_value_bits(system, max_value_bits, &[], true)?;
+    let _value_bits = install_value_bits(system, max_value_bits, &[], true, ctx)?;
     let valid_invariant = system
         .input()
         .state_clauses
@@ -1676,7 +1738,7 @@ fn dispatch_model_based_test(
             .ok_or_else(|| ModelBasedTestError::InvalidClause {
                 clause: checked.name.clone(),
             })?;
-        let _value_bits = install_value_bits(system, max_value_bits, &[], true)?;
+        let _value_bits = install_value_bits(system, max_value_bits, &[], true, ctx)?;
         return run_model_based_contract_clause(
             system,
             &contract,
@@ -1707,7 +1769,7 @@ fn dispatch_model_based_test(
     };
     if let Some(clause) = temporal {
         validate_limits(max_cases, max_trace_length)?;
-        let _value_bits = install_value_bits(system, max_value_bits, &[], true)?;
+        let _value_bits = install_value_bits(system, max_value_bits, &[], true, ctx)?;
         return run_model_based_temporal_clause(
             system,
             &clause,
@@ -1733,7 +1795,7 @@ fn dispatch_model_based_test(
             .parameters()
             .map(|(_, value_type)| value_type.clone())
             .collect();
-        let _value_bits = install_value_bits(system, max_value_bits, &parameter_types, false)?;
+        let _value_bits = install_value_bits(system, max_value_bits, &parameter_types, false, ctx)?;
         return run_model_based_value_function(
             identity,
             &function,
@@ -2366,18 +2428,22 @@ fn run_model_based_value_function(
             )
         };
         if let Some(value) = &partition_value {
-            assignment[*parameter_index] = value.clone();
+            assignment[*parameter_index] = value.checked_copy(ctx.bounds(), ctx.builder())?;
         }
         counts.generated = counts.generated.saturating_add(1);
         provenance.push(ModelBasedCaseProvenance {
             sample: None,
-            assignment: partition_value.as_ref().map(|_| assignment.clone()),
+            assignment: partition_value
+                .as_ref()
+                .map(|_| boxed_values(&assignment, ctx))
+                .transpose()?,
             max_value_bits,
         });
 
-        let admitted = partition_value
-            .as_ref()
-            .is_some_and(|value| admission.parameter(value_type, value));
+        let admitted = match &partition_value {
+            Some(value) => admission.parameter(value_type, value, ctx.bounds(), ctx.builder())?,
+            None => false,
+        };
         match partition.kind {
             super::ModelBoundaryKind::LowerRefusal | super::ModelBoundaryKind::UpperRefusal => {
                 if admitted {
@@ -2423,15 +2489,16 @@ fn run_model_based_value_function(
                     CaseResult::Fail(disposition) => {
                         counts.failing = counts.failing.saturating_add(1);
                         counterexample_disposition = Some(disposition);
+                        let shrunk = shrink_value_assignment(
+                            function,
+                            &qualified_name,
+                            &domains,
+                            &assignment,
+                            &mut text_cache,
+                            ctx,
+                        )?;
                         counterexample = Some(ModelBasedCounterexample::ValueAssignment(
-                            shrink_value_assignment(
-                                function,
-                                &qualified_name,
-                                &domains,
-                                &assignment,
-                                &mut text_cache,
-                                ctx,
-                            )?,
+                            StorageBox::admitted(shrunk, ctx.bounds(), ctx.builder())?,
                         ));
                         case_index = case_index.saturating_add(1);
                         break;
@@ -2475,7 +2542,7 @@ fn run_model_based_value_function(
         counts.generated = counts.generated.saturating_add(1);
         provenance.push(ModelBasedCaseProvenance {
             sample: None,
-            assignment: Some(assignment.clone()),
+            assignment: Some(boxed_values(&assignment, ctx)?),
             max_value_bits,
         });
         let outcome = value_function_result(function, &qualified_name, &assignment, ctx)?;
@@ -2490,15 +2557,16 @@ fn run_model_based_value_function(
             CaseResult::Fail(disposition) => {
                 counts.failing = counts.failing.saturating_add(1);
                 counterexample_disposition = Some(disposition);
+                let shrunk = shrink_value_assignment(
+                    function,
+                    &qualified_name,
+                    &domains,
+                    &assignment,
+                    &mut text_cache,
+                    ctx,
+                )?;
                 counterexample = Some(ModelBasedCounterexample::ValueAssignment(
-                    shrink_value_assignment(
-                        function,
-                        &qualified_name,
-                        &domains,
-                        &assignment,
-                        &mut text_cache,
-                        ctx,
-                    )?,
+                    StorageBox::admitted(shrunk, ctx.bounds(), ctx.builder())?,
                 ));
             }
         }
@@ -3905,7 +3973,7 @@ fn contract_partition_cases(
     ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<PartitionRunCase>, ModelBasedTestError> {
     let mut cases = Vec::new();
-    for mut partition in system.boundary_partitions() {
+    for mut partition in system.boundary_partitions(ctx)? {
         let refusal = matches!(
             partition.kind,
             super::ModelBoundaryKind::LowerRefusal | super::ModelBoundaryKind::UpperRefusal
@@ -3913,16 +3981,17 @@ fn contract_partition_cases(
         if refusal {
             let parameter = partition_parameter_name(system, &partition)
                 .unwrap_or_else(|| format!("{:?}", partition.node));
-            let admitted = value_partition_refusal(&partition, ctx)
-                .map_err(|stop| ModelBasedTestError::Expansion(ExpansionStop::from_stop(stop)))?
+            let admitted = match value_partition_refusal(&partition, ctx)?
                 .zip(partition_value_type(system, &partition))
-                .is_some_and(|(value, value_type)| {
-                    if partition.path.first() == Some(&1) {
-                        admission.parameter(&value_type, &value)
-                    } else {
-                        admission.value(&value_type, &value)
-                    }
-                });
+            {
+                Some((value, value_type)) if partition.path.first() == Some(&1) => {
+                    admission.parameter(&value_type, &value, ctx.bounds(), ctx.builder())?
+                }
+                Some((value, value_type)) => {
+                    admission.value(&value_type, &value, ctx.bounds(), ctx.builder())?
+                }
+                None => false,
+            };
             require_refusal(admitted, parameter)?;
             cases.push(PartitionRunCase {
                 partition,
