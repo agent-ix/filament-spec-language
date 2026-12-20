@@ -13567,7 +13567,6 @@ fn add_target_body_operands(
     preferred_package: &str,
     operands: &mut BTreeMap<NodeKey, Box<str>>,
     bounds: &Bounds,
-    storage: &StorageBudget,
 ) -> Result<(), EmitRefusal> {
     add_key_operands(key, preferred_package, operands, bounds)?;
     if let Some((_, node)) = find_component_operand(package, preferred_package, key) {
@@ -13593,13 +13592,12 @@ fn add_clause_operands(
     packages: &HashMap<&str, &str>,
     operands: &mut BTreeMap<NodeKey, Box<str>>,
     bounds: &Bounds,
-    storage: &StorageBudget,
 ) -> Result<(), EmitRefusal> {
     if let (Some(preferred_package), Some(key)) = (
         packages.get(clause.component()).copied(),
         clause.clause().admitted(),
     ) {
-        add_target_body_operands(package, key, preferred_package, operands, bounds, storage)?;
+        add_target_body_operands(package, key, preferred_package, operands, bounds)?;
     }
     Ok(())
 }
@@ -13609,7 +13607,6 @@ fn component_operand_requirements(
     package: &CheckedPackage,
     graph: &SourceCheckedGraph,
     bounds: &Bounds,
-    storage: &StorageBudget,
 ) -> Result<BTreeMap<NodeKey, Box<str>>, EmitRefusal> {
     let mut operands = BTreeMap::new();
     for composition in graph.compositions() {
@@ -13627,12 +13624,11 @@ fn component_operand_requirements(
                     component.package(),
                     &mut operands,
                     bounds,
-                    storage,
                 )?;
             }
         }
         for clause in term.guarantees() {
-            add_clause_operands(package, clause, &packages, &mut operands, bounds, storage)?;
+            add_clause_operands(package, clause, &packages, &mut operands, bounds)?;
         }
         for premise in term.relies().iter().chain(term.liveness_dependencies()) {
             add_clause_operands(
@@ -13641,9 +13637,8 @@ fn component_operand_requirements(
                 &packages,
                 &mut operands,
                 bounds,
-                storage,
             )?;
-            add_clause_operands(package, premise.on(), &packages, &mut operands, bounds, storage)?;
+            add_clause_operands(package, premise.on(), &packages, &mut operands, bounds)?;
         }
     }
     Ok(operands)
@@ -13754,7 +13749,7 @@ fn interned_component_operands<'g>(
     for composition in graph.compositions() {
         local.insert(composition.semantic_node(bounds, storage)?.0.key());
     }
-    let mut pending = component_operand_requirements(package, graph, bounds, storage)?;
+    let mut pending = component_operand_requirements(package, graph, bounds)?;
     let mut interned = BTreeMap::new();
     while let Some((key, preferred_package)) = pending.pop_first() {
         if local.contains(&key) || foreign.holds(&key) {

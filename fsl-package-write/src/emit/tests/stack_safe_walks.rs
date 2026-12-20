@@ -562,7 +562,7 @@ fn recursive_key_operands(
 #[trace("FR-356-AC-14")]
 #[test]
 fn key_operands_match_recursive_order_and_preseeded_package_precedence() {
-    let (bounds, storage) = crate::emit::tests::execution();
+    let (bounds, _) = crate::emit::tests::execution();
     for depth in 0..6 {
         for repeated in 1..4 {
             let leaf = operand_key(vec![PathSegment::Text("leaf".into())], 0);
@@ -606,7 +606,7 @@ fn key_operands_match_recursive_order_and_preseeded_package_precedence() {
 #[trace("FR-356-AC-14")]
 #[test]
 fn key_operands_walk_a_deep_mixed_root_and_release_it_on_a_small_stack() {
-    let (bounds, storage) = crate::emit::tests::execution();
+    let (bounds, _) = crate::emit::tests::execution();
     on_small_stack(move || {
         let leaf = operand_key(vec![PathSegment::Text("leaf".into())], 0);
         let mut chain = leaf.clone();
@@ -664,7 +664,7 @@ fn key_operands_walk_a_deep_mixed_root_and_release_it_on_a_small_stack() {
 #[trace("FR-356-AC-14")]
 #[test]
 fn key_operands_expand_shared_descendants_independently_of_preseeded_entries() {
-    let (bounds, storage) = crate::emit::tests::execution();
+    let (bounds, _) = crate::emit::tests::execution();
     let leaf = operand_key(vec![PathSegment::Text("leaf".into())], 0);
     let mut shared = leaf.clone();
     for level in 0..24 {

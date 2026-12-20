@@ -1138,7 +1138,7 @@ fn verified_exports(emission: &Emission) -> BTreeMap<String, String> {
     match read_back(emission) {
         Read::Verified { package, .. } => package
             .exports()
-            .map(|(name, key)| (name.to_owned(), key_text(&key)))
+            .map(|(name, key)| (name.to_owned(), key_text(key)))
             .collect(),
         other => panic!("expected Verified, got {other:?}"),
     }
