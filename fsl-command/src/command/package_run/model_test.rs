@@ -106,7 +106,6 @@ pub(super) fn execute(
         &[],
         packages,
         normalization,
-        cancel,
         &mut budget,
     )
     .map_err(|cause| super::super::analyze::package_input_refusal(cause, bare.package().name()))?;
@@ -261,21 +260,25 @@ pub(super) fn execute(
             universes: binding.universes.clone(),
         }),
         expansion: work.limits.subject.expansion,
-        accounting: work.limits.subject.meter,
         normalization,
         observation: work.limits.subject.observation,
         emit: work.limits.subject.emit,
         exploration: fsl_eval::simulation::ExplorationLimits::default(),
         position_limit: work.limits.position_limit,
     };
+    // The model test is its own route root: the request's value limits over
+    // the caller's cancellation handle, which carries the route deadline.
+    let bounds = super::route_bounds(work.limits.value, cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     model
-        .prepare_model_based_target(&request)
+        .prepare_model_based_target(&request, ctx.bounds(), ctx.builder())
         .map_err(super::super::model_based_test::model_input_error)?;
     let record = fsl_eval::simulation::model::run_model_based_test(
         ModelBasedTestInput::Package(&model),
         &request,
         &fsl_eval::simulation::model::NativeAdmission,
-        cancel,
+        &mut ctx,
     )
     .map_err(super::super::model_based_test::model_input_error)?;
     let result = super::super::model_based_test::result_record(&record, bare.package().name())?;

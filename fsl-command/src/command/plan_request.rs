@@ -39,7 +39,8 @@ pub struct PlanRequest {
     pub policy: Vec<String>,
     /// The planner limits in force, defaults filled.
     pub limits: PlanSearchLimits,
-    /// The evaluation-meter overrides by counter.
+    /// The value-limit overrides by counter; each names one of the eight
+    /// value dimensions.
     pub accounting: BTreeMap<AccountingSetting, NonZeroU64>,
     /// The I2 reader work bound the request states (`i2.work_units`); the
     /// published default applies when absent (FSpec FR-805-AC-13).
@@ -178,7 +179,13 @@ impl PlanRequest {
             Some(Value::Object(members)) => {
                 for (name, value) in members {
                     let path = format!("/accounting/{}", escape(name));
-                    let Some(setting) = AccountingSetting::from_counter(name) else {
+                    // Only the value dimensions are bounded; `work_units`,
+                    // `result_units` and `projection_bytes` bound nothing.
+                    let Some(setting) = AccountingSetting::from_counter(name)
+                        .filter(|setting| {
+                            fsl_replay_base::limits::value_setting_bounds_a_value(*setting)
+                        })
+                    else {
                         return Err(refuse(&path, PlanRequestCause::UnknownMember));
                     };
                     accounting.insert(
@@ -596,12 +603,6 @@ fn cause_member(
         PlanStopCause::RetainedFamilySemanticIncomplete(cause) => {
             family_incomplete_member(cause.cause(), output_owner)?
         }
-        PlanStopCause::MeterIncomplete(incomplete) => json!({
-            "type": "limit-reached",
-            "limit": incomplete.limit_kind.as_str(),
-            "value": incomplete.limit,
-            "setting": format!("accounting.{}", incomplete.limit_kind.as_str()),
-        }),
         PlanStopCause::Inconclusive(cause) => json!({"type": cause.as_str()}),
     })
 }
@@ -729,6 +730,11 @@ mod tests {
             (
                 json!({"accounting": {"steps": 1}}),
                 "/request/synthesis/accounting/steps",
+                "unknown-member",
+            ),
+            (
+                json!({"accounting": {"work_units": 1}}),
+                "/request/synthesis/accounting/work_units",
                 "unknown-member",
             ),
             (
@@ -862,24 +868,25 @@ mod tests {
                 "occurrence_index": 2,
             })
         );
-        let meter_incomplete = filament_exact::Incomplete {
-            limit_kind: filament_exact::LimitKind::ProjectionBytes,
-            limit: 7,
-            consumed: 7,
-            next_charge: filament_exact::Integer::from(1_i64),
-            charge_point: filament_exact::ChargePoint::FunctionCall,
-        };
+        // A value-limit stop of the search keeps its own setting.
         assert_eq!(
             cause_member(
-                fsl_analyze::plan_search::PlanStopCause::MeterIncomplete(meter_incomplete),
+                fsl_analyze::plan_search::PlanStopCause::LimitReached {
+                    limit: fsl_foundation::stop_record::StopCause::ValueLimit.as_str(),
+                    value: 7,
+                    setting: fsl_foundation::stop_record::limit_setting(
+                        filament_exact::LimitKind::IntegerBits,
+                    )
+                    .to_owned(),
+                },
                 Some(&mut owner),
             )
             .unwrap(),
             json!({
                 "type": "limit-reached",
-                "limit": "projection_bytes",
+                "limit": "value-limit",
                 "value": 7,
-                "setting": "accounting.projection_bytes",
+                "setting": "value.integer_bits",
             })
         );
     }

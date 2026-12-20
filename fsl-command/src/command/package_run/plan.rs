@@ -147,7 +147,6 @@ pub(super) fn execute(
         &[],
         packages,
         limits.subject.normalization,
-        settle.cancel,
         &mut budget,
     )
     .map_err(|error| super::super::analyze::package_input_refusal(error, bare.package().name()))?
