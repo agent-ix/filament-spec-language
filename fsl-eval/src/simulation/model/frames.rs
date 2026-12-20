@@ -677,7 +677,10 @@ fn argument_domains(
             ) {
                 Some(support) => match &populations {
                     Some(_) => walk.diagnostic_support_domain(support).map(Some),
-                    None => Ok(Some(Domain::Listed(support.values()))),
+                    None => support
+                        .values(&walk.ctx())
+                        .map(|values| Some(Domain::Listed(values)))
+                        .map_err(super::walk::stopped),
                 },
                 None => match &populations {
                     Some(populations) => {

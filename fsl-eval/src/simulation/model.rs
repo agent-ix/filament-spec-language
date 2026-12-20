@@ -1715,6 +1715,9 @@ pub struct ModelSystem<'a> {
     populations: Vec<fsl_semantics::model::state::StatePopulation>,
     limits: ExpansionLimits,
     diagnostic_budget: Option<DiagnosticAccounting>,
+    /// Finite replay only: the first kernel stop an evaluation met, behind
+    /// the expansion stop or finding it becomes (FR-941).
+    replay_denial: Option<std::sync::OnceLock<Stop>>,
     footprints: footprints::FootprintCache,
     /// [`Self::universe_declaring`] per field, computed once.
     declaring: std::sync::Mutex<BTreeMap<DeclarationKey, Option<Vec<ObjectReference>>>>,
@@ -3486,6 +3489,7 @@ impl<'a> ModelSystem<'a> {
             populations,
             limits: request.limits.expansion,
             diagnostic_budget: None,
+            replay_denial: None,
             footprints: footprints::FootprintCache::default(),
             declaring: std::sync::Mutex::default(),
             applied: application::AppliedMemo::default(),

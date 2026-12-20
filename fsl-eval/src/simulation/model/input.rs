@@ -5321,6 +5321,8 @@ impl ModelEvaluator for BarePackage<'_> {
                 universes: &system.universes,
                 initial: &system.initial_base,
             },
+            bounds,
+            storage,
         )
         .map_err(super::LettersRefusal::ReferenceBindingsAdmission)
     }

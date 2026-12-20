@@ -176,7 +176,7 @@ pub(super) fn admit_universes(
             // A key is an object identity (FR-035): the empty key names
             // no object, so it is refused here, not where a key context
             // binds it.
-            if filament_exact::ObjectId::new(key.as_str()).is_err() {
+            if key.is_empty() {
                 return Err(refused(
                     Code::InvalidRuntimeInput,
                     "invalid-value",
@@ -245,8 +245,9 @@ impl<'a> ModelSystem<'a> {
             universes: universes.to_vec(),
             limits,
         };
-        let system =
-            Self::over_scoped(request, selections, None, InitialSet::Snapshots, Some(ctx))?;
+        let mut system =
+            Self::over_without_replay(request, selections, None, InitialSet::Snapshots, ctx)?;
+        system.replay_denial = Some(std::sync::OnceLock::new());
         let rewards = system.check_rewards_stopping(ctx);
         if let Some(cause) = ctx.bounds().cancel().cause() {
             return Err(PolicyStateError::Cancelled(cause).into());
