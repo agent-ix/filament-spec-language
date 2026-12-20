@@ -9,7 +9,7 @@ use filament_contract_model::{
     CheckedOccurrenceRole, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRegion,
     CheckedTerm, LiteralKind,
 };
-use filament_exact::EffectiveId;
+use filament_exact::{Bounds, EffectiveId, Stop, StorageBudget};
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::view_declarations::DeclarationRef;
@@ -113,7 +113,7 @@ pub(super) fn append<'a>(
             Ok(())
         })?;
         meter.section(|section| {
-            visit_model_literals(view, &mut |kind, value| {
+            visit_model_literals(view, admission, EmitRefusal::from, &mut |kind, value| {
                 let type_ref = match kind {
                     LiteralKind::Integer => 0,
                     LiteralKind::Text => 1,
@@ -179,22 +179,28 @@ fn source_region(region: &SourceRegion) -> CheckedSourceRegion {
 /// then its original declaration key. Counts delimit every variable list.
 fn visit_model_literals<E>(
     view: &fsl_semantics::model::normalize::EffectiveView,
+    admission: Admission<'_>,
+    stopped: impl Fn(Stop) -> E,
     visit: &mut impl FnMut(LiteralKind, &str) -> Result<(), E>,
 ) -> Result<(), E> {
     visit(LiteralKind::Integer, &view.declarations().len().to_string())?;
     for entry in view.declarations() {
-        visit_preimage(entry, visit)?;
+        visit_preimage(entry, admission, &stopped, visit)?;
     }
     Ok(())
 }
 
 fn visit_preimage<E>(
     entry: DeclarationRef<'_>,
+    admission: Admission<'_>,
+    stopped: &impl Fn(Stop) -> E,
     visit: &mut impl FnMut(LiteralKind, &str) -> Result<(), E>,
 ) -> Result<(), E> {
     visit_optional_effective_id(entry.owner_effective_type().as_ref(), visit)?;
     visit_declaration(entry.original(), visit)?;
-    let derivation = entry.derivation();
+    let derivation = entry
+        .derivation(admission.bounds, admission.storage)
+        .map_err(stopped)?;
     visit(LiteralKind::Integer, &derivation.len().to_string())?;
     for fact in &derivation {
         visit(LiteralKind::Integer, &fact.ordinal.to_string())?;
@@ -257,6 +263,11 @@ pub(super) enum StreamingBody<'a> {
         literal_types: Vec<CheckedNodeId>,
         type_refs: Vec<(LiteralKind, u32)>,
         view: &'a fsl_semantics::model::normalize::EffectiveView,
+        bounds: Bounds,
+        storage: StorageBudget,
+        /// The kernel stop that ended the final encode, which the
+        /// canonical error cannot carry.
+        stop: std::cell::OnceCell<Stop>,
     },
 }
 
@@ -265,6 +276,7 @@ pub(super) fn streaming_body<'a>(
     term: CheckedTerm,
     view: Option<&'a fsl_semantics::model::normalize::EffectiveView>,
     type_kinds: &std::collections::BTreeMap<CheckedNodeId, LiteralKind>,
+    admission: Admission<'_>,
 ) -> Result<StreamingBody<'a>, EmitRefusal> {
     let Some(view) = view else {
         return if matches!(term, CheckedTerm::ModelCorrespondence { .. }) {
@@ -301,6 +313,9 @@ pub(super) fn streaming_body<'a>(
         literal_types: ordered_ids,
         type_refs,
         view,
+        bounds: admission.bounds.clone(),
+        storage: admission.storage.clone(),
+        stop: std::cell::OnceCell::new(),
     })
 }
 
@@ -311,6 +326,16 @@ fn canonical_term(term: CheckedTerm) -> Result<CanonicalValue, EmitRefusal> {
     let bytes = filament_canonical::to_vec(&term, filament_canonical::Limits::new(u64::MAX))?;
     drop(term);
     CanonicalValue::new(&bytes, u64::MAX).map_err(encoding)
+}
+
+impl StreamingBody<'_> {
+    /// The kernel stop that ended an encode of this body, if one did.
+    pub(super) fn stopped(&self) -> Option<&Stop> {
+        match self {
+            Self::Encoded(_) => None,
+            Self::Correspondence { stop, .. } => stop.get(),
+        }
+    }
 }
 
 impl Encode for StreamingBody<'_> {
@@ -325,6 +350,9 @@ impl Encode for StreamingBody<'_> {
                 literal_types,
                 type_refs,
                 view,
+                bounds,
+                storage,
+                stop,
             } => {
                 writer.begin_object()?;
                 writer.name("term")?;
@@ -337,7 +365,14 @@ impl Encode for StreamingBody<'_> {
                 writer.end_array()?;
                 writer.name("members")?;
                 writer.begin_array()?;
-                visit_model_literals(view, &mut |kind, value| {
+                let stopped = |denial: Stop| {
+                    let _first = stop.set(denial);
+                    filament_canonical::Error::Internal {
+                        invariant: "model correspondence derivation was stopped",
+                    }
+                };
+                let admission = Admission { bounds, storage };
+                visit_model_literals(view, admission, stopped, &mut |kind, value| {
                     let type_ref = type_refs
                         .iter()
                         .find_map(|(candidate, index)| (*candidate == kind).then_some(*index))

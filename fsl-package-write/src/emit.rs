@@ -9323,6 +9323,7 @@ fn emit_package_nodes_with(
         keep_nodes
             || !selected_exact_declaration_rows.is_empty()
             || !selected_exact_field_rows.is_empty(),
+        Admission { bounds, storage },
     )?;
     let capability_report = [CheckedCapability {
         feature: root.into(),
@@ -9388,7 +9389,16 @@ fn emit_package_nodes_with(
                 &diagnostics,
                 fsl_package_base::internal::canonical_limits(limits),
             )
-            .map_err(fsl_package_base::EmitRefusal::from)
+            .map_err(|error| {
+                semantic_graph
+                    .nodes
+                    .iter()
+                    .find_map(|node| node.body.stopped())
+                    .map_or_else(
+                        || fsl_package_base::EmitRefusal::from(error),
+                        |stop| fsl_package_base::EmitRefusal::from(stop.clone()),
+                    )
+            })
         },
     )?;
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::FinalEncode));
@@ -9490,6 +9500,7 @@ fn assemble_typed_graph<'a>(
     streaming_views: Vec<Option<&'a fsl_semantics::model::normalize::EffectiveView>>,
     operand_rows: Vec<Vec<CheckedOperandEntry>>,
     keep_document: bool,
+    admission: Admission<'_>,
 ) -> Result<TypedGraph<'a>, EmitRefusal> {
     let type_kinds = nodes
         .iter()
@@ -9531,7 +9542,12 @@ fn assemble_typed_graph<'a>(
                 check_mode,
                 body,
             } = node;
-            let body = model_correspondence::streaming_body(body, view, &type_kinds)?;
+            let body = model_correspondence::streaming_body(
+                body,
+                view,
+                &type_kinds,
+                admission,
+            )?;
             Ok(CheckedSemanticNodeV2 {
                 node_id,
                 schema_version,
