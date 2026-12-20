@@ -279,9 +279,8 @@ fn point_column_preserves_late_child_denial_before_its_parent_slot() {
                 &Cancel::new(),
             );
             let mut producers = Producers::new(&owner);
-            let points =
-                super::prepare_source_points(source.checked(), &[], &owner, &mut producers)
-                    .unwrap_or_else(|_| panic!("actual native point preparation"));
+            let points = super::prepare_source_points(source.checked(), &[], &owner, &producers)
+                .unwrap_or_else(|_| panic!("actual native point preparation"));
             let prepared_bytes = owner.usage().retained_bytes;
             let mut first = None;
             points
@@ -316,9 +315,8 @@ fn point_column_preserves_late_child_denial_before_its_parent_slot() {
                 &Cancel::new(),
             );
             let mut producers = Producers::new(&owner);
-            let points =
-                super::prepare_source_points(source.checked(), &[], &owner, &mut producers)
-                    .unwrap_or_else(|_| panic!("same actual point setup fits measured prefix"));
+            let points = super::prepare_source_points(source.checked(), &[], &owner, &producers)
+                .unwrap_or_else(|_| panic!("same actual point setup fits measured prefix"));
             assert_eq!(owner.usage().retained_bytes, prepared_bytes);
             let mut called = 0;
             let result = super::prepare_wire_points(&points, &owner, &mut |_, origin, owner| {

@@ -100,7 +100,11 @@ fn view_type(view: &EffectiveView, label: &str) -> EffectiveId {
     view.declarations()
         .iter()
         .find(|entry| entry.owner_effective_type().is_none() && *entry.original() == original)
-        .map(|entry| entry.effective_id())
+        .map(|entry| {
+            crate::kernel::built(
+                entry.effective_id(&crate::kernel::bounds(), &crate::kernel::storage()),
+            )
+        })
         .unwrap_or_else(|| panic!("{label} has a type-level effective declaration"))
 }
 

@@ -140,7 +140,6 @@ pub(super) fn member(declaration: &NodeKey, name: &str) -> UnionMember {
 pub(super) trait Enumerated {
     fn size(&self) -> u128;
     fn at(&self, index: u128) -> Option<Value>;
-    fn position(&self, value: &Value) -> Option<u128>;
 }
 
 impl Enumerated for Domain {
@@ -150,10 +149,6 @@ impl Enumerated for Domain {
 
     fn at(&self, index: u128) -> Option<Value> {
         run(|ctx| self.nth(index, ctx).expect("roomy bounds"))
-    }
-
-    fn position(&self, value: &Value) -> Option<u128> {
-        run(|ctx| self.index_of(value, ctx).expect("roomy bounds"))
     }
 }
 

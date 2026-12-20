@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The kernel wrappers of [`crate::kernel_core`] that only the model and
+//! The kernel wrappers of [`super::kernel_core`] that only the model and
 //! temporal binaries call.
 
-use crate::kernel_core::{bounds, built, storage};
+use super::kernel_core::{bounds, built, storage};
 use filament_exact::{
     EffectiveId, Identifier, NodeKey, ObjectId, ObjectReference, OriginalDeclarationKey, Stop,
     UniverseId,

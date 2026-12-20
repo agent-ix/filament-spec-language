@@ -22,10 +22,10 @@ pub(crate) fn package_input<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
 ) -> Result<
     ModelPackageInput,
-    fsl_model_intake::ReadFailure<fsl_semantics::model::normalize::ModelRefusal>,
+    Box<fsl_model_intake::ReadFailure<fsl_semantics::model::normalize::ModelRefusal>>,
 > {
     let (bounds, storage) = kit();
-    fsl_model_intake::package_input(documents, &bounds, &storage)
+    fsl_model_intake::package_input(documents, &bounds, &storage).map_err(Box::new)
 }
 
 /// A unit's model selections admitted over `packages` under [`kit`].
@@ -33,9 +33,10 @@ pub(crate) fn admit_unit(
     selections: &[fsl_foundation::selection::ModelSelection],
     packages: &ModelPackageInput,
     limits: ModelNormalizationLimits,
-) -> Result<SelectedModels, UnitIntakeRefusal> {
+) -> Result<SelectedModels, Box<UnitIntakeRefusal>> {
     let (bounds, storage) = kit();
     fsl_semantics::model::intake::admit_unit(selections, packages, limits, &bounds, &storage)
+        .map_err(Box::new)
 }
 
 /// A unit's declarations assembled under [`kit`].
@@ -71,18 +72,6 @@ pub(crate) fn effective_id(package: &str, node: &str) -> filament_exact::Effecti
     .expect("a fixture declaration key fits the fixture bounds");
     filament_exact::EffectiveId::construct(None, original, &bounds, &storage)
         .expect("a fixture effective identity fits the fixture bounds")
-}
-
-/// The original declaration key of `node` in `package`, built under [`kit`].
-pub(crate) fn original_key(package: &str, node: &str) -> filament_exact::OriginalDeclarationKey {
-    let (bounds, storage) = kit();
-    filament_exact::OriginalDeclarationKey::construct(
-        package.to_owned(),
-        node.to_owned(),
-        &bounds,
-        &storage,
-    )
-    .expect("a fixture declaration key fits the fixture bounds")
 }
 
 /// The `String` value `text`, built under [`kit`].

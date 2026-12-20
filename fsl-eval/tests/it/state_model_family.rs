@@ -472,7 +472,14 @@ pub(super) fn no_std_absent_state_model_lookup() -> Result<(), CallFailure> {
     let record = cause.undefined_record();
     assert_eq!(record.reason.as_str(), "absent-key");
     assert_eq!(record.fields.get("key").map(String::as_str), Some("absent"));
-    let binding_identity = binding.population_id().node().to_string();
+    let binding_identity = crate::support::kernel::built(
+        binding
+            .population_id()
+            .node()
+            .to_identity_text(&route::bounds(), &route::builder(route::STORAGE_BYTES)),
+    )
+    .as_str()
+    .to_owned();
     assert_eq!(
         record.fields.get("binding").map(String::as_str),
         Some(binding_identity.as_str())
@@ -921,11 +928,15 @@ fn clause_set_combines_kernel_undefined_refused_and_incomplete_verdicts() {
         match x {
             "U" => assert!(matches!(
                 one.results[0].evaluation.evaluation.outcome,
-                FamilyOutcome::Evaluated(Outcome::Undefined(_))
+                FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::Semantic(
+                    filament_exact::SemanticStop::Undefined(_)
+                )))
             )),
             "R" => assert!(matches!(
                 one.results[0].evaluation.evaluation.outcome,
-                FamilyOutcome::Evaluated(Outcome::Refused(_))
+                FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::Semantic(
+                    filament_exact::SemanticStop::Refused(_)
+                )))
             )),
             _ => unreachable!(),
         }
@@ -1053,7 +1064,7 @@ fn observations_for(
         context: clause.context().clone(),
         operation: clause.operation().map(|operation| OperationFacts {
             declaring: operation.declaring().clone(),
-            declaration: operation.declaration().clone(),
+            declaration: crate::support::kernel::operation_copy(operation.declaration()),
         }),
         operations: Default::default(),
         named_populations: fsl_semantics::source::state_clause_named_reads(clause),
@@ -1157,9 +1168,7 @@ fn population_queries_are_typed_to_the_queried_type_and_the_declared_maximum() {
     );
     assert_eq!(
         function(&empty, "F").value_type(),
-        &ValueType::Option(std::sync::Arc::new(ValueType::Reference(object_type(
-            &view
-        )))),
+        &crate::support::kernel::option_type(ValueType::Reference(object_type(&view))),
         "empty mode"
     );
 }

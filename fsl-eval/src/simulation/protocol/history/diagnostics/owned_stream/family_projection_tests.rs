@@ -39,13 +39,9 @@ pub(super) fn native_family(
         .checker_record()
         .function_identity("refers")
         .expect("actual function");
-    let points = super::super::prepare_source_points(
-        source.checked(),
-        &[],
-        diagnostics.owner,
-        &mut producers,
-    )
-    .unwrap_or_else(|_| panic!("original point table"));
+    let points =
+        super::super::prepare_source_points(source.checked(), &[], diagnostics.owner, &producers)
+            .unwrap_or_else(|_| panic!("original point table"));
     drop(producers);
     let original = source
         .evaluate_join_predicate_with_points_diagnostic(

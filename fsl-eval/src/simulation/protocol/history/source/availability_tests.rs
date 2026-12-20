@@ -35,7 +35,7 @@ fn actual_native_unavailable_slot_resolves_without_post_stop_work_or_key_search(
                 .iter()
                 .find(|binder| binder.level() == 2)
                 .expect("native flag local slot");
-            let points = prepare_source_points(source.checked(), &[body], &owner, &mut producers)
+            let points = prepare_source_points(source.checked(), &[body], &owner, &producers)
                 .unwrap_or_else(|_| panic!("real source point preparation"));
             producers
                 .retain_node(flag.node())
@@ -214,9 +214,8 @@ protocol Lazy using p over (input: Boolean) on origin {
                 let owner = DiagnosticBudget::new(100_000_000, LIMITS, &Cancel::new());
                 let mut producers = Producers::new(&owner);
                 let body = &protocol.obligations().captures()[index].initializer();
-                let points =
-                    prepare_source_points(source.checked(), &[body], &owner, &mut producers)
-                        .unwrap_or_else(|_| panic!("same original point preparation"));
+                let points = prepare_source_points(source.checked(), &[body], &owner, &producers)
+                    .unwrap_or_else(|_| panic!("same original point preparation"));
                 let observation = ObjectEnvironment::default();
                 let native = Source {
                     evaluator: source,

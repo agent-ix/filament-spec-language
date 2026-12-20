@@ -62,7 +62,7 @@ fn run(
         .function_identity("seeded")
         .expect("checked function");
     let result = (|| {
-        let points = prepare_source_points(world.package.checked(), &[], &owner, &mut producers)?;
+        let points = prepare_source_points(world.package.checked(), &[], &owner, &producers)?;
         world
             .package
             .evaluate_join_predicate_with_points_diagnostic(

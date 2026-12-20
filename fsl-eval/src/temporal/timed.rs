@@ -806,98 +806,6 @@ pub(super) fn evaluate_activation_at<L: TemporalLetters>(
     evaluate_formula_at(clause.formula(), trace, position, letters, ctx, true)
 }
 
-#[cfg(test)]
-mod through_tests {
-    use super::*;
-    use crate::temporal::testing::{bounds, value_limits, with_context};
-    use filament_exact::{Bounds, Cancel, CancelCause, Integer};
-    use ix_trace_rs::trace;
-
-    fn rational(numerator: u64, denominator: u64) -> Rational {
-        let (bounds, storage) = (
-            bounds(),
-            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 20),
-        );
-        Rational::from_parts(
-            &Integer::from(numerator),
-            &Integer::from(denominator),
-            &bounds,
-            &storage,
-        )
-        .expect("non-zero denominator")
-    }
-
-    fn interval() -> TimedInterval {
-        let (bounds, storage) = (
-            bounds(),
-            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 20),
-        );
-        TimedInterval::new(
-            rational(0, 1),
-            true,
-            rational(1, 1),
-            true,
-            &bounds,
-            &storage,
-        )
-        .expect("valid interval")
-    }
-
-    #[trace("FR-1012-AC-23")]
-    #[test]
-    fn finite_through_completeness_keeps_the_closed_upper_boundary() {
-        let interval = interval();
-        let window = Window(Some(&interval));
-        for (through, complete) in [
-            (rational(1, 2), false),
-            (rational(1, 1), true),
-            (rational(3, 2), true),
-        ] {
-            let bounds = bounds();
-            with_context(&bounds, |ctx| {
-                let trace = TimedTrace::through(vec![rational(0, 1)], through, &*ctx)
-                    .expect("valid finite through trace");
-                let mut evaluator = Evaluator {
-                    stamps: &trace.stamps,
-                    tail: None,
-                    trace_through: trace.through.as_ref(),
-                    ctx,
-                    values: vec![vec![Tri::False]],
-                };
-                assert_eq!(
-                    evaluator
-                        .future(0, window, None, 0, false)
-                        .unwrap_or_else(|_| panic!("finite through evaluation is admitted")),
-                    if complete { Tri::False } else { Tri::Unknown },
-                );
-            });
-        }
-    }
-
-    #[trace("FR-1012-AC-23")]
-    #[test]
-    fn a_cancelled_comparison_is_a_stop_and_not_a_value() {
-        let interval = interval();
-        let cancel = Cancel::new();
-        cancel.cancel(CancelCause::Requested);
-        let bounds = Bounds::new(value_limits(), cancel.clone());
-        with_context(&bounds, |ctx| {
-            let evaluator = Evaluator {
-                stamps: &[],
-                tail: None,
-                trace_through: None,
-                ctx,
-                values: Vec::new(),
-            };
-            assert!(matches!(
-                evaluator.complete_by(Window(Some(&interval)), &rational(1, 1)),
-                Err(Stop::Incomplete(_)),
-            ));
-        });
-        assert_eq!(cancel.tripped(), Some(CancelCause::Requested));
-    }
-}
-
 /// Enumerate the prefix, every transient loop copy and one settled loop copy.
 /// The existing stabilization proof bounds all past memories of the body.
 #[implements("FR-1012-AC-17")]
@@ -1077,4 +985,96 @@ fn validate_stamps(
         previous = stamp;
     }
     Ok(stamps.is_empty().then_some(TemporalRefusal::EmptyTrace))
+}
+
+#[cfg(test)]
+mod through_tests {
+    use super::*;
+    use crate::temporal::testing::{bounds, value_limits, with_context};
+    use filament_exact::{Bounds, Cancel, CancelCause, Integer};
+    use ix_trace_rs::trace;
+
+    fn rational(numerator: u64, denominator: u64) -> Rational {
+        let (bounds, storage) = (
+            bounds(),
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 20),
+        );
+        Rational::from_parts(
+            &Integer::from(numerator),
+            &Integer::from(denominator),
+            &bounds,
+            &storage,
+        )
+        .expect("non-zero denominator")
+    }
+
+    fn interval() -> TimedInterval {
+        let (bounds, storage) = (
+            bounds(),
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 20),
+        );
+        TimedInterval::new(
+            rational(0, 1),
+            true,
+            rational(1, 1),
+            true,
+            &bounds,
+            &storage,
+        )
+        .expect("valid interval")
+    }
+
+    #[trace("FR-1012-AC-23")]
+    #[test]
+    fn finite_through_completeness_keeps_the_closed_upper_boundary() {
+        let interval = interval();
+        let window = Window(Some(&interval));
+        for (through, complete) in [
+            (rational(1, 2), false),
+            (rational(1, 1), true),
+            (rational(3, 2), true),
+        ] {
+            let bounds = bounds();
+            with_context(&bounds, |ctx| {
+                let trace = TimedTrace::through(vec![rational(0, 1)], through, &*ctx)
+                    .expect("valid finite through trace");
+                let mut evaluator = Evaluator {
+                    stamps: &trace.stamps,
+                    tail: None,
+                    trace_through: trace.through.as_ref(),
+                    ctx,
+                    values: vec![vec![Tri::False]],
+                };
+                assert_eq!(
+                    evaluator
+                        .future(0, window, None, 0, false)
+                        .unwrap_or_else(|_| panic!("finite through evaluation is admitted")),
+                    if complete { Tri::False } else { Tri::Unknown },
+                );
+            });
+        }
+    }
+
+    #[trace("FR-1012-AC-23")]
+    #[test]
+    fn a_cancelled_comparison_is_a_stop_and_not_a_value() {
+        let interval = interval();
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Requested);
+        let bounds = Bounds::new(value_limits(), cancel.clone());
+        with_context(&bounds, |ctx| {
+            let evaluator = Evaluator {
+                stamps: &[],
+                tail: None,
+                trace_through: None,
+                ctx,
+                values: Vec::new(),
+            };
+            assert!(matches!(
+                evaluator.complete_by(Window(Some(&interval)), &rational(1, 1)),
+                Err(Stop::Incomplete(_)),
+            ));
+        });
+        assert_eq!(cancel.tripped(), Some(CancelCause::Requested));
+    }
 }
