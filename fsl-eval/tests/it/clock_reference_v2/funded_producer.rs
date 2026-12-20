@@ -35,9 +35,17 @@ fn with_native_data(run: impl FnOnce(&filament_exact::ObjectReference, &PlaceIde
     let package = CheckedPackage::link(checked.graph);
     let model = StateModel::new(
         package.model_inputs(),
-        package.checked().scope().types(),
+        crate::kernel::built(
+            package
+                .checked()
+                .scope()
+                .types()
+                .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+        ),
         &checked.packages,
         ModelNormalizationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("original checked model");
     let seed = snapshot(&expected_place("c1", "x"), &expected_place("c2", "x"), true);

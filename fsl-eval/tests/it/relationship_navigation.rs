@@ -19,8 +19,8 @@ use filament_checked::model::domain_package::DomainPackageRef;
 use filament_eval::Evaluation;
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{
-    BoundViolation, CollectionKind, CollectionType, EffectiveId, LimitKind, ObjectId,
-    ObjectReference, OptionValue, Outcome, Refusal, Value, ValueType,
+    BoundViolation, CollectionKind, CollectionType, EffectiveId, ObjectReference, Outcome, Refusal,
+    SemanticStop, Stop, Value, ValueType,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::object_closure::ObjectClosure;
@@ -240,7 +240,7 @@ impl Orders {
         crate::object_reference(
             crate::support::ids::universe_id([9]),
             self.id(type_name),
-            crate::object_id(object.to_owned()),
+            crate::object_id(object),
         )
     }
 
@@ -468,12 +468,14 @@ fn refusal(
 /// A kernel cardinality refusal: violation, collection kind, bound, count.
 fn cardinality(evaluation: Evaluation) -> (BoundViolation, CollectionKind, (u64, u64), u64) {
     match evaluation.outcome {
-        FamilyOutcome::Evaluated(Outcome::Refused(Refusal::CardinalityOutOfBound {
-            violation,
-            kind,
-            bound,
-            count,
-        })) => (violation, kind, (bound.minimum(), bound.maximum()), count),
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::CardinalityOutOfBound {
+                violation,
+                kind,
+                bound,
+                count,
+            },
+        )))) => (violation, kind, (bound.minimum(), bound.maximum()), count),
         other => panic!("expected a cardinality refusal, got {other:?}"),
     }
 }
@@ -975,7 +977,7 @@ fn in_universe(orders: &Orders, universe: u8, type_name: &str, object: &str) -> 
     crate::object_reference(
         crate::support::ids::universe_id([universe]),
         orders.id(type_name),
-        crate::object_id(object.to_owned()),
+        crate::object_id(object),
     )
 }
 

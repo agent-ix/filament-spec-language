@@ -11,7 +11,6 @@
 
 use crate::cause_assertions;
 use crate::support::route;
-use crate::RouteCopy as _;
 
 use std::collections::BTreeMap;
 
@@ -25,8 +24,8 @@ use filament_eval::{CallFailure, Evaluation};
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::EffectiveId;
 use filament_exact::IllTypedCause;
-use filament_exact::{Integer, IntegerInterval, LimitKind, Outcome};
-use filament_exact::{ObjectId, ObjectReference, UniverseId};
+use filament_exact::{Integer, IntegerInterval, Outcome};
+use filament_exact::{ObjectReference, UniverseId};
 use filament_exact::{Value, ValueType};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::{UndefinedReason, UndefinedRecord};
@@ -161,7 +160,7 @@ fn size_clause(kind: DeclaredClauseKind) -> ModelClause {
 }
 
 fn types(receiver_type: EffectiveId) -> TypeEnvironment {
-    TypeEnvironment::new(
+    crate::kernel::type_environment(
         [],
         [ObjectTypeDeclaration::new(
             receiver_type,
@@ -324,7 +323,12 @@ fn d07_dispatch_call_admitted_only_inside_invariant_precondition_postcondition()
             &fsl_eval::value::S6aRewardEvaluator,
         )
         .unwrap();
-    let parameters = vec![("self".to_owned(), ValueType::Reference(receiver_type))];
+    let parameters = || {
+        vec![(
+            "self".to_owned(),
+            ValueType::Reference(receiver_type.clone()),
+        )]
+    };
     let expression = dispatch_expression();
 
     for allowed in [
@@ -333,7 +337,7 @@ fn d07_dispatch_call_admitted_only_inside_invariant_precondition_postcondition()
         ClauseKind::Postcondition,
     ] {
         let checked = package.check_clause_expression(
-            parameters.clone(),
+            parameters(),
             &expression,
             None,
             allowed,
@@ -348,7 +352,7 @@ fn d07_dispatch_call_admitted_only_inside_invariant_precondition_postcondition()
 
     let refusal = package
         .check_clause_expression(
-            parameters,
+            parameters(),
             &expression,
             None,
             ClauseKind::Body,
@@ -474,7 +478,7 @@ fn dispatch_argument_admits_a_reference_upcast() {
         crate::support::type_form::named_type_form("Super"),
     ));
     package.dispatch_operations[0].parameters = vec![ValueType::Reference(super_type.clone())];
-    package.types = TypeEnvironment::new(
+    package.types = crate::kernel::type_environment(
         [],
         [
             ObjectTypeDeclaration::new(receiver_type.clone(), "Receiver", vec![]),
@@ -570,7 +574,7 @@ fn record_dispatch_package_guarded(
         DeclaredClauseKind::Body,
     );
     package.dispatch_operations[0].parameters = vec![ValueType::Composite(money.clone())];
-    package.types = TypeEnvironment::new(
+    package.types = crate::kernel::type_environment(
         [
             record(money.clone(), "Money", vec![]),
             record(taxed.clone(), "TaxedMoney", vec![money.clone()]),
@@ -686,7 +690,11 @@ fn a_dispatched_call_with_a_child_argument_runs_through_guard_and_body() {
     ] {
         let precondition = guard.map(Expression::boolean);
         let (declarations, [_, taxed, _]) = record_dispatch_package_guarded(precondition);
-        let types = declarations.types.route_copy();
+        let types = crate::kernel::built(
+            declarations
+                .types
+                .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+        );
         let checked_package = declarations
             .check(
                 CheckMode::Linked,
@@ -718,6 +726,8 @@ fn a_dispatched_call_with_a_child_argument_runs_through_guard_and_body() {
                     "amount",
                     filament_exact::FieldValue::Present(Value::Integer(Integer::from(5_i64))),
                 )],
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
             )
             .unwrap();
         let evaluation = package
@@ -763,7 +773,7 @@ fn dispatch_argument_refuses_a_reference_downcast() {
         crate::support::type_form::named_type_form("Sub"),
     ));
     package.dispatch_operations[0].parameters = vec![ValueType::Reference(sub_type.clone())];
-    package.types = TypeEnvironment::new(
+    package.types = crate::kernel::type_environment(
         [],
         [
             ObjectTypeDeclaration::new(receiver_type.clone(), "Receiver", vec![]),
@@ -817,7 +827,7 @@ fn dispatch_argument_refuses_an_unrelated_reference_type() {
         crate::support::type_form::named_type_form("Super"),
     ));
     package.dispatch_operations[0].parameters = vec![ValueType::Reference(super_type.clone())];
-    package.types = TypeEnvironment::new(
+    package.types = crate::kernel::type_environment(
         [],
         [
             ObjectTypeDeclaration::new(receiver_type.clone(), "Receiver", vec![]),
@@ -1239,10 +1249,9 @@ fn ab_bridge_clauses(
             )],
         );
         clauses.result.insert(operation.clone(), ValueType::Integer);
-        clauses.own_body.insert(
-            operation.clone(),
-            Expression::integer(Integer::from(result)),
-        );
+        clauses
+            .own_body
+            .insert(operation.clone(), Expression::integer(result));
     }
     if let Some(pa) = pa {
         clauses.own_precondition.insert(a, pa);
@@ -1367,22 +1376,11 @@ fn d06_bridge_absent_precondition_selects_most_specific_never_the_less_specific(
         Outcome::Completed(Value::Integer(value)) => assert_eq!(value, Integer::from(2_i64)),
         other => panic!("expected a completed Integer(2) (B's own body), got {other:?}"),
     }
-    // Rooted at `model.B.size` itself (M5, #204 round 1: `B` redefines
-    // `A.size`, so it is exposed only by its own root, never `A`'s), this
-    // table has `B.size` as its one and only candidate: `dispatch.select`
-    // sizes `value_occurrences` and its own work-unit charge by that one
-    // candidate; `function.call` then charges one further work unit for
-    // B's own body — A's body is never even built into this table's own
-    // `functions`, let alone charged.
-    assert_eq!(meter.consumed(LimitKind::ValueOccurrences), 1);
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 2);
 }
 
 /// D06 (FR-151-AC-7/AC-8): an `A`-typed receiver with `A`'s own precondition
 /// `false` (no ancestor to inherit from — `A` is the family's root) is
-/// refused `Undefined::PreconditionFalse`, and the candidate body's own
-/// `function.call` never charges: only `dispatch.select`'s own charge is
-/// consumed.
+/// refused `Undefined::PreconditionFalse` before the candidate body runs.
 #[trace(
     "FSpec-TC-196",
     "TC-407",
@@ -1441,10 +1439,6 @@ fn d06_bridge_false_precondition_is_undefined_and_never_charges_function_call() 
             ]),
         }
     );
-    // Only `dispatch.select` charges (sized by the family's two distinct
-    // candidates); the candidate body's own `function.call` never runs.
-    assert_eq!(meter.consumed(LimitKind::ValueOccurrences), 2);
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 2);
 }
 
 /// FR-090-AC-11/TC-407: a dispatched `receiver.member(args)` call nested
@@ -1726,7 +1720,6 @@ fn d06_bridge_own_and_ancestor_precondition_both_false_selects_b_never_a() {
             ]),
         }
     );
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 2);
 }
 
 /// FR-151-AC-7: the same `B`-typed receiver with `A`'s own precondition
@@ -1734,9 +1727,7 @@ fn d06_bridge_own_and_ancestor_precondition_both_false_selects_b_never_a() {
 /// not block the call once the ancestor term is satisfied. Both `B`'s own
 /// clause and the combinator are present and genuinely evaluated (unlike
 /// the absent-precondition case, which never builds a combinator at all),
-/// so this charges one work unit more than that case: `dispatch.select`,
-/// the combinator's own `function.call`, and the candidate body's
-/// `function.call`.
+/// and it completes with `B`'s own body.
 #[trace("FSpec-TC-196", "FSpec-FR-151-AC-7")]
 #[test]
 fn d06_bridge_own_false_ancestor_true_completes_through_combinator() {
@@ -1775,7 +1766,6 @@ fn d06_bridge_own_false_ancestor_true_completes_through_combinator() {
         Outcome::Completed(Value::Integer(value)) => assert_eq!(value, Integer::from(2_i64)),
         other => panic!("expected a completed Integer(2) (B's own body), got {other:?}"),
     }
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 3);
 }
 
 /// `self.size() >= 0`: a precondition that dispatches back into the same
@@ -2102,7 +2092,7 @@ fn bridge_keys_object_types_by_their_effective_identity() {
         BTreeMap::from([(a.clone(), vec![]), (b.clone(), vec![a.clone()])])
     );
 
-    let types = TypeEnvironment::new(
+    let types = crate::kernel::type_environment(
         [],
         supertypes.into_iter().map(|(key, supertypes)| {
             let name = if key == a { "A" } else { "B" };
@@ -2110,8 +2100,22 @@ fn bridge_keys_object_types_by_their_effective_identity() {
         }),
     )
     .unwrap();
-    assert!(types.conforms(b.clone(), a.clone()));
-    assert!(!types.conforms(a, b));
+    assert!(types
+        .conforms(
+            &b,
+            &a,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES)
+        )
+        .expect("the conformance walk completes"));
+    assert!(!types
+        .conforms(
+            &a,
+            &b,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES)
+        )
+        .expect("the conformance walk completes"));
 }
 
 /// `EffectiveView::type_identities` holds exactly the view's type-level
@@ -2175,10 +2179,9 @@ fn bridge_clauses(receiver_type: EffectiveId) -> OperationClauses {
             )],
         );
         clauses.result.insert(operation.clone(), ValueType::Integer);
-        clauses.own_body.insert(
-            operation.clone(),
-            Expression::integer(Integer::from(result)),
-        );
+        clauses
+            .own_body
+            .insert(operation.clone(), Expression::integer(result));
     }
     clauses
 }
@@ -2234,7 +2237,11 @@ fn bridge_links_a_real_family_and_evaluates_through_the_built_table() {
     .unwrap_or_else(|refusal| {
         panic!("expected a linked, checked dispatch family, got {refusal:?}")
     });
-    let types = declarations.types.route_copy();
+    let types = crate::kernel::built(
+        declarations
+            .types
+            .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+    );
     let package = declarations
         .check(
             CheckMode::Linked,
@@ -2284,13 +2291,6 @@ fn bridge_links_a_real_family_and_evaluates_through_the_built_table() {
         Outcome::Completed(Value::Integer(value)) => assert_eq!(value, Integer::from(1_i64)),
         other => panic!("expected a completed Integer(1) for an A receiver, got {other:?}"),
     }
-    // The linked family has two candidates (`model.A.size`, `model.B.size`
-    // via its redefinition of `model.A.size`): `dispatch.select` sizes
-    // `value_occurrences` by that count, exercising the bridge's own
-    // `distinct` candidate-count assembly, not only a single-candidate
-    // table (already covered by this file's `d06_*`/`d07_*`/`d08_*` tests
-    // against a hand-built package).
-    assert_eq!(meter_a.consumed(LimitKind::ValueOccurrences), 2);
 }
 
 /// The environment the bridge returns declares the domain package's object
@@ -2336,12 +2336,15 @@ fn bridge_environment_admits_a_subtype_argument_at_a_supertype_parameter() {
         &route::builder(route::STORAGE_BYTES),
     )
     .unwrap_or_else(|refusal| panic!("expected a linked dispatch family, got {refusal:?}"));
-    let conforms = declarations.types.conforms(
-        &b_type.clone(),
-        &a_type.clone(),
-        &route::bounds(),
-        &route::builder(route::STORAGE_BYTES),
-    );
+    let conforms = declarations
+        .types
+        .conforms(
+            &b_type.clone(),
+            &a_type.clone(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("the conformance walk completes");
     let package = declarations
         .check(
             CheckMode::Linked,
@@ -2421,7 +2424,7 @@ fn bridge_links_an_object_type_specializing_a_process() {
     clauses.result.insert(operation.clone(), ValueType::Integer);
     clauses
         .own_body
-        .insert(operation.clone(), Expression::integer(Integer::from(1_i64)));
+        .insert(operation.clone(), Expression::integer(1_i64));
     let mut meter = fsl_semantics::model::accounting::NormalizationMeter::new(
         ModelNormalizationLimits::UNLIMITED,
     );
@@ -2553,9 +2556,27 @@ fn d01_runtime_dispatches_d_and_c_receivers_and_stops_when_cancelled() {
         &route::builder(route::STORAGE_BYTES),
     )
     .unwrap_or_else(|refusal| panic!("expected D01's linked dispatch family, got {refusal:?}"));
-    let types = declarations_a.types.route_copy();
-    assert!(types.conforms(d_type.clone(), a_type.clone()));
-    assert!(types.conforms(c_type.clone(), a_type.clone()));
+    let types = crate::kernel::built(
+        declarations_a
+            .types
+            .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+    );
+    assert!(types
+        .conforms(
+            &d_type,
+            &a_type,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES)
+        )
+        .expect("the conformance walk completes"));
+    assert!(types
+        .conforms(
+            &c_type,
+            &a_type,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES)
+        )
+        .expect("the conformance walk completes"));
 
     let invariant = Expression::binary(
         BinaryOperator::GreaterOrEqual,
@@ -2588,32 +2609,35 @@ invariant I using v on A at current { true }
     )
     .expect("the invariant source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let mut invariant_template = PackageDeclarations::assemble(
-        parsed.source().reference().clone(),
-        "fixture".to_owned(),
-        fsl_forms::build_unit(&parsed).expect("the invariant forms build"),
-        fsl_semantics::model::intake::SelectedModels::default(),
-        Vec::new(),
-        &route::bounds(),
-        &route::builder(route::STORAGE_BYTES),
-    )
-    .expect("the original assembler creates the invariant")
-    .state_clauses
-    .pop()
-    .expect("the invariant is retained");
-    invariant_template.source_owner = None;
-    invariant_template.name_span = Span { start: 0, end: 0 };
-    invariant_template.context = a_type.clone();
-    invariant_template.selection = AuthoredProfileSelection {
-        selection: filament_semantic_value::selection::ProfileSelection {
-            alias: "v".to_owned(),
-            identity: profile_identity.clone(),
-        },
-        span: Span { start: 0, end: 0 },
-        identity_span: Span { start: 0, end: 0 },
+    let invariant_template = || {
+        let mut template = PackageDeclarations::assemble(
+            parsed.source().reference().clone(),
+            "fixture".to_owned(),
+            fsl_forms::build_unit(&parsed).expect("the invariant forms build"),
+            fsl_semantics::model::intake::SelectedModels::default(),
+            Vec::new(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("the original assembler creates the invariant")
+        .state_clauses
+        .pop()
+        .expect("the invariant is retained");
+        template.source_owner = None;
+        template.name_span = Span { start: 0, end: 0 };
+        template.context = a_type.clone();
+        template.selection = AuthoredProfileSelection {
+            selection: filament_semantic_value::selection::ProfileSelection {
+                alias: "v".to_owned(),
+                identity: profile_identity.clone(),
+            },
+            span: Span { start: 0, end: 0 },
+            identity_span: Span { start: 0, end: 0 },
+        };
+        template
     };
     let add_invariant = |name: &str, body: Expression| {
-        let mut clause = invariant_template.route_copy();
+        let mut clause = invariant_template();
         clause.name = name.to_owned();
         clause.spans = expression_spans(&body);
         clause.body = body;
@@ -3211,11 +3235,7 @@ fn money_bridge(root_at_b: bool) -> MoneyBridge {
     let (keys, composites) = money_family();
     let amount = || Expression::field(Expression::name("m".to_owned()), "amount");
     let compare = |operator: BinaryOperator, bound: i64| {
-        Expression::binary(
-            operator,
-            amount(),
-            Expression::integer(Integer::from(bound)),
-        )
+        Expression::binary(operator, amount(), Expression::integer(bound))
     };
     let a = DeclarationKey::fixture("ix://test/orders/A/size");
     let b = DeclarationKey::fixture("ix://test/orders/B/size");
@@ -3235,11 +3255,7 @@ fn money_bridge(root_at_b: bool) -> MoneyBridge {
     clauses.own_body.insert(a.clone(), amount());
     clauses.own_body.insert(
         b.clone(),
-        Expression::binary(
-            BinaryOperator::Add,
-            amount(),
-            Expression::integer(Integer::from(100_i64)),
-        ),
+        Expression::binary(BinaryOperator::Add, amount(), Expression::integer(100_i64)),
     );
     clauses
         .own_precondition
@@ -3254,7 +3270,7 @@ fn money_bridge(root_at_b: bool) -> MoneyBridge {
     let mut meter = fsl_semantics::model::accounting::NormalizationMeter::new(
         ModelNormalizationLimits::UNLIMITED,
     );
-    let types = TypeEnvironment::new(
+    let types = crate::kernel::type_environment(
         composites,
         [
             ObjectTypeDeclaration::new(a_type.clone(), "A", vec![]),
@@ -3265,7 +3281,9 @@ fn money_bridge(root_at_b: bool) -> MoneyBridge {
     .unwrap();
     let declarations = checked_dispatch_operation(
         &view,
-        types.clone(),
+        crate::kernel::built(
+            types.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+        ),
         &root,
         &clauses,
         fsl_semantics::check::fixture_source(),

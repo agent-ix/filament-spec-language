@@ -10,7 +10,6 @@
 
 use super::*;
 use crate::support::route;
-use crate::RouteCopy as _;
 use filament_eval::{CheckedClosure, ExecutionBackendChoice, LiveContext, RequestRefusal};
 use filament_exact::IeeeFlag;
 use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
@@ -19,7 +18,6 @@ use fsl_eval::execution::{
     PrepareLimits, PreparedCall, PreparedEntries, SuppliedBackends,
 };
 use fsl_forms::BinaryOperator;
-use std::sync::OnceLock;
 
 struct MissingRoot<C>(C);
 
@@ -538,7 +536,7 @@ fn register_relay(registry: &mut Registry<Closure<'_>>, host: NodeKey, target: N
     relay
 }
 
-fn drive(session: filament_eval::Session<'_, Closure<'_>>) -> Result<Evaluation, CallFailure> {
+fn drive(session: filament_eval::Session<'_, '_, Closure<'_>>) -> Result<Evaluation, CallFailure> {
     let mut session = session;
     loop {
         match session.step() {

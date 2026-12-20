@@ -11,7 +11,7 @@ use crate::RouteCopy as _;
 use filament_eval::{
     CallFailure, Evaluation, ExecutionBackendChoice, FamilyOutcome, SessionLimits,
 };
-use filament_exact::{FieldValue, Integer, LimitKind, Outcome, Value, ValueType};
+use filament_exact::{FieldValue, Integer, Outcome, Value, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::execution::{ExecuteLimits, ExecuteRequest, ExecuteSelection, SuppliedBackends};
 use fsl_eval::value::CheckedPackageEvaluation;
@@ -21,7 +21,6 @@ use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::Arc;
 
 const DEPTH: u64 = 100_000;
 
@@ -260,15 +259,20 @@ pub(super) fn a_100_000_long_list_evaluates_compares_clones_and_drops() {
 #[test]
 pub(super) fn a_100_000_deep_value_type_clones_compares_hashes_formats_and_drops() {
     on_small_stack(|| {
+        let bounds = route::bounds();
+        let storage = route::builder(route::STORAGE_BYTES);
         let nest = |base: ValueType| {
             let mut value_type = base;
             for _ in 0..DEPTH {
-                value_type = ValueType::Option(Arc::new(value_type));
+                value_type = ValueType::option(value_type, &bounds, &storage)
+                    .expect("the route bounds admit one more option level");
             }
             value_type
         };
         let value_type = nest(ValueType::Boolean);
-        let cloned = value_type.route_copy();
+        let cloned = value_type
+            .checked_copy(&bounds, &storage)
+            .expect("the route bounds admit the copy");
         assert_eq!(value_type, cloned);
         assert_ne!(
             value_type,

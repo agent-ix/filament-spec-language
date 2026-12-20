@@ -16,7 +16,8 @@ use filament_checked::model::domain_package::OperationEffect;
 use filament_eval::Evaluation;
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{
-    EffectiveId, FieldValue, LimitKind, ObjectId, ObjectReference, Outcome, Presence, Value,
+    EffectiveId, FieldValue, LimitKind, ObjectReference, Outcome, Presence, SemanticStop, Stop,
+    Value,
 };
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::object_closure::ObjectClosure;
@@ -299,7 +300,7 @@ impl Orders {
         crate::object_reference(
             crate::support::ids::universe_id([9]),
             self.id(type_name),
-            crate::object_id(object.to_owned()),
+            crate::object_id(object),
         )
     }
 
@@ -1302,7 +1303,9 @@ fn an_observation_above_the_authored_bound_refuses_above_maximum() {
         &observed(3),
         &route::bounds(),
     );
-    let FamilyOutcome::Evaluated(Outcome::Refused(refusal)) = &above.outcome else {
+    let FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(refusal)))) =
+        &above.outcome
+    else {
         panic!("expected a kernel refusal, got {:?}", above.outcome);
     };
     assert!(matches!(
@@ -1313,9 +1316,15 @@ fn an_observation_above_the_authored_bound_refuses_above_maximum() {
             ..
         }
     ));
-    let record = fsl_eval::value::refusal_record(&above, |location| {
-        orders.package.checker_record().region(location)
-    })
+    let record = fsl_eval::value::refusal_record(
+        &above,
+        |location| orders.package.checker_record().region(location),
+        &fsl_foundation::diagnostic::Spelling::new(
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        ),
+    )
+    .expect("the refusal values spell")
     .expect("cardinality_out_of_bound has a catalog code");
     assert_eq!(
         record.code(),
@@ -1377,7 +1386,12 @@ fn a_bounded_population_refuses_for_a_clause_that_never_evaluates_a_reaches() {
                 &route::bounds(),
             );
             match (&evaluation.outcome, refused) {
-                (FamilyOutcome::Evaluated(Outcome::Refused(refusal)), true) => {
+                (
+                    FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                        SemanticStop::Refused(refusal),
+                    ))),
+                    true,
+                ) => {
                     assert!(
                         matches!(
                             refusal,
@@ -1515,7 +1529,9 @@ fn a_walked_field_edge_population_refuses_above_its_bound() {
     );
 
     let above = run(&bounded, 5);
-    let FamilyOutcome::Evaluated(Outcome::Refused(refusal)) = &above.outcome else {
+    let FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(refusal)))) =
+        &above.outcome
+    else {
         panic!("expected a kernel refusal, got {:?}", above.outcome);
     };
     assert!(matches!(
@@ -1526,9 +1542,15 @@ fn a_walked_field_edge_population_refuses_above_its_bound() {
             ..
         }
     ));
-    let record = fsl_eval::value::refusal_record(&above, |location| {
-        bounded.package.checker_record().region(location)
-    })
+    let record = fsl_eval::value::refusal_record(
+        &above,
+        |location| bounded.package.checker_record().region(location),
+        &fsl_foundation::diagnostic::Spelling::new(
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        ),
+    )
+    .expect("the refusal values spell")
     .expect("cardinality_out_of_bound has a catalog code");
     let fields: Vec<(&str, &str)> = record
         .fields()

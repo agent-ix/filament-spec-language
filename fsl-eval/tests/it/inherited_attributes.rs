@@ -11,14 +11,12 @@
 //! in `model_reference_queries.rs`, where `lookup` produces it.
 
 use crate::support::route;
-use crate::RouteCopy as _;
 use filament_checked::model::expression::ExpressionRecord;
 use filament_eval::CallFailure;
 use filament_eval::Evaluation;
 use filament_eval::FamilyOutcome;
 use filament_exact::{
-    EffectiveId, FieldValue, Integer, ObjectId, ObjectReference, Outcome, Presence, Value,
-    ValueType,
+    EffectiveId, FieldValue, Integer, ObjectReference, Outcome, Presence, Value, ValueType,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::declaration::{
@@ -59,14 +57,18 @@ fn object(
 }
 
 fn package(object_types: Vec<ObjectTypeDeclaration>) -> (CheckedPackage, TypeEnvironment) {
-    let types = TypeEnvironment::new([crate::support::ids::declared_type()], object_types).unwrap();
+    let types =
+        crate::kernel::type_environment([crate::support::ids::declared_type()], object_types)
+            .unwrap();
     let graph = {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
-        declarations.types = types.clone();
+        declarations.types = crate::kernel::built(
+            types.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+        );
         declarations
     }
     .check(
@@ -178,18 +180,20 @@ fn an_attribute_read_of_an_object_absent_from_the_current_state_is_a_fault() {
     let (package, types) = package(vec![object("M::A", vec![integer_field("x"), peer], &[])]);
     let root = reference("M::A", "root");
     let removed = reference("M::A", "removed");
-    let root_attributes = vec![
-        ("x", int(1)),
-        (
-            "peer",
-            FieldValue::Present(Value::Reference(removed.clone())),
-        ),
-    ];
+    let root_attributes = || {
+        vec![
+            ("x", int(1)),
+            (
+                "peer",
+                FieldValue::Present(Value::Reference(removed.clone())),
+            ),
+        ]
+    };
     let previous_state = ObjectEnvironment::new(
         ObjectClosure::new(
             &types,
             [
-                (root.clone(), root_attributes.route_copy()),
+                (root.clone(), root_attributes()),
                 (
                     removed.clone(),
                     vec![
@@ -211,7 +215,7 @@ fn an_attribute_read_of_an_object_absent_from_the_current_state_is_a_fault() {
     let current_state = ObjectEnvironment::new(
         ObjectClosure::new(
             &types,
-            [(root.clone(), root_attributes)],
+            [(root.clone(), root_attributes())],
             std::slice::from_ref(&removed),
             &route::bounds(),
             &route::builder(route::STORAGE_BYTES),

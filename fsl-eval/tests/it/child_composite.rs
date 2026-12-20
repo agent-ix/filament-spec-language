@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::FormulaNode;
 use filament_eval::FamilyOutcome;
-use filament_exact::{FieldValue, Integer, NodeKey, ObjectId, ObjectReference, Outcome, Value};
+use filament_exact::{FieldValue, Integer, NodeKey, Outcome, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::hyper::HyperSlot;
@@ -278,10 +278,10 @@ fn linked_ledger_clause(
     )
     .unwrap_or_else(|refusals| panic!("the linked-reference unit checks: {refusals:?}"));
     let package = CheckedPackage::link(graph);
-    let [Ok(CheckedHyper::Behaviours(clause))] = checked.as_slice() else {
-        panic!("one checked behaviours clause: {checked:?}");
+    let Ok([Ok(CheckedHyper::Behaviours(clause))]) = <[_; 1]>::try_from(checked) else {
+        panic!("one checked behaviours clause");
     };
-    (package, clause.as_ref().0.route_copy())
+    (package, clause.0)
 }
 
 /// The declaration key of the model record `name`.
@@ -383,7 +383,9 @@ fn boolean(package: &CheckedPackage, function: &str, arguments: Vec<Value>) -> b
 
 fn integer(package: &CheckedPackage, function: &str, arguments: Vec<Value>) -> i64 {
     match completed(package, function, arguments) {
-        Value::Integer(value) => value.to_string().parse().expect("a small integer"),
+        Value::Integer(value) => crate::kernel::integer_text(&value)
+            .parse()
+            .expect("a small integer"),
         other => panic!("{function} gives an Integer, not {other:?}"),
     }
 }
@@ -418,6 +420,7 @@ fn field_of(package: &CheckedPackage, value: &Value, name: &str) -> Value {
             &route::bounds(),
             &route::builder(route::STORAGE_BYTES),
         )
+        .expect("the record is declared")
         .expect("the record is declared");
     let filament_semantic_value::declaration::CompositeShape::Record(fields) = declaration.shape()
     else {
@@ -428,14 +431,18 @@ fn field_of(package: &CheckedPackage, value: &Value, name: &str) -> Value {
         .position(|field| field.name() == name)
         .unwrap_or_else(|| panic!("{name} is a field"));
     match &composite.slots()[index] {
-        FieldValue::Present(value) => value.clone(),
+        FieldValue::Present(value) => value.route_copy(),
         other => panic!("{name} is present, not {other:?}"),
     }
 }
 
 fn elements(value: &Value) -> Vec<Value> {
     match value {
-        Value::Collection(collection) => collection.elements().to_vec(),
+        Value::Collection(collection) => collection
+            .elements()
+            .iter()
+            .map(|element| element.route_copy())
+            .collect(),
         other => panic!("a collection, not {other:?}"),
     }
 }
@@ -533,7 +540,7 @@ fn a_child_is_read_through_a_record_field_an_option_and_a_sequence_element() {
             filament_exact::ValueType::Composite(declaration(&package, "OrderPlaced")),
             Some(filament_exact::CardinalityBound::new(0, 8).unwrap()),
         ),
-        vec![rush.clone(), express.route_copy(), plain],
+        vec![rush.route_copy(), express.route_copy(), plain],
     );
     let holder = record(
         &package,
@@ -672,12 +679,12 @@ fn equality_over_a_child_at_a_parent_typed_slot_is_a_boolean() {
         assert!(!boolean(
             &package,
             "same",
-            vec![left.clone(), right.clone()]
+            vec![left.route_copy(), right.route_copy()]
         ));
         assert!(boolean(
             &package,
             "differ",
-            vec![left.clone(), right.clone()]
+            vec![left.route_copy(), right.route_copy()]
         ));
     }
     // A grandchild against its ancestors and against another grandchild.
@@ -685,12 +692,12 @@ fn equality_over_a_child_at_a_parent_typed_slot_is_a_boolean() {
     assert!(!boolean(
         &package,
         "same",
-        vec![gifted.clone(), money.route_copy()]
+        vec![gifted.route_copy(), money.route_copy()]
     ));
     assert!(!boolean(
         &package,
         "same",
-        vec![gifted.clone(), taxed_money.route_copy()]
+        vec![gifted.route_copy(), taxed_money.route_copy()]
     ));
     assert!(boolean(
         &package,
@@ -904,10 +911,14 @@ fn collections_of_the_parent_hold_children_and_order_by_declaration_key() {
         [child_key.clone(), money_key]
     };
     for (first, second) in [
-        (money.clone(), child.route_copy()),
-        (child.clone(), money.route_copy()),
+        (money.route_copy(), child.route_copy()),
+        (child.route_copy(), money.route_copy()),
     ] {
-        let built = completed(&package, "sequenceOf", vec![first.clone(), second.clone()]);
+        let built = completed(
+            &package,
+            "sequenceOf",
+            vec![first.route_copy(), second.route_copy()],
+        );
         let keys = |name: &str| -> Vec<NodeKey> {
             elements(&field_of(&package, &built, name))
                 .iter()
@@ -931,7 +942,7 @@ fn collections_of_the_parent_hold_children_and_order_by_declaration_key() {
         assert!(boolean(
             &package,
             "found",
-            vec![built.clone(), child.route_copy()]
+            vec![built.route_copy(), child.route_copy()]
         ));
         // The child inside keeps its own fields.
         let held = elements(&field_of(&package, &built, "tags"))
@@ -1015,6 +1026,7 @@ fn two_aliases_of_one_model_agree_on_keys_order_and_equality() {
                     &route::builder(route::STORAGE_BYTES),
                 )
                 .unwrap()
+                .expect("the record is declared")
                 .shape()
             else {
                 panic!("a record shape");
@@ -1059,7 +1071,13 @@ fn a_mixed_pair_with_equal_text_leaves_is_unequal() {
         "function same using v(a: M::Ticket, b: M::Ticket): Boolean pure { a = b }",
     );
     let ticket = |name: &str, extra: Vec<(&str, Value)>| {
-        let mut fields = vec![("label", Value::String("EUR".to_owned()))];
+        let label = Value::string(
+            "EUR",
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("a short label");
+        let mut fields = vec![("label", label)];
         fields.extend(extra);
         record(&package, name, fields)
     };
@@ -1193,7 +1211,10 @@ fn admit_invocation(
         context: checked.context().clone(),
         operation: checked.operation().map(|operation| OperationFacts {
             declaring: operation.declaring().clone(),
-            declaration: operation.declaration().clone(),
+            declaration: operation
+                .declaration()
+                .checked_copy(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+                .expect("the route bounds admit the copy"),
         }),
         operations: Default::default(),
         named_populations: fsl_semantics::source::state_clause_named_reads(checked),

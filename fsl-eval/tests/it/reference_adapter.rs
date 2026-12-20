@@ -16,7 +16,7 @@ use filament_eval::{
     Registry, Resume, SessionLimits, Signature, Transition,
 };
 use filament_exact::{
-    Cancel, CancelCause, Integer, IntegerInterval, LimitKind, NodeKey, Outcome, Value, ValueType,
+    Cancel, CancelCause, Integer, IntegerInterval, NodeKey, Outcome, Value, ValueType,
 };
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::checking::CheckMode;

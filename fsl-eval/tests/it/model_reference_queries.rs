@@ -30,15 +30,16 @@ use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::NodeKey;
 use filament_exact::{CardinalityBound, CollectionKind, Integer, LimitKind, Outcome};
 use filament_exact::{CollectionType, Value, ValueType};
-use filament_exact::{IllTypedCause, ObjectId, ObjectReference, Presence, UniverseId};
+use filament_exact::{IllTypedCause, ObjectReference, Presence, UniverseId};
+use filament_exact::{SemanticStop, Stop};
 use filament_semantic_value::absence::AbsenceMode;
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::call::WrongSnapshotCause;
 use filament_semantic_value::catalog::UndefinedReason;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::declaration::{
-    CompositeDeclaration, CompositeShape, DeclarationCause, EnvironmentFailure, FieldDeclaration,
-    FieldRef, ObjectTypeDeclaration, TypeEnvironment,
+    CompositeDeclaration, CompositeShape, DeclarationCause, EnvironmentError, EnvironmentFailure,
+    FieldDeclaration, FieldRef, ObjectTypeDeclaration, TypeEnvironment,
 };
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
@@ -578,7 +579,7 @@ fn l07_scenario() -> Scenario {
 /// supertype `M::A` mirrors `fixture_f1`'s own `model.B -> model.A`, so
 /// check time and the runtime binding agree on conformance.
 fn types(scenario: &Scenario) -> TypeEnvironment {
-    TypeEnvironment::new(
+    crate::kernel::type_environment(
         [],
         [
             ObjectTypeDeclaration::new(scenario.a.clone(), "M::A", vec![]),
@@ -796,7 +797,7 @@ fn check(
 ) -> ExpressionRecord {
     let parameters = parameters
         .iter()
-        .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))
+        .map(|(name, value_type)| ((*name).to_owned(), type_copy(value_type)))
         .collect();
     package
         .checker_record()
@@ -821,7 +822,7 @@ fn check_refusal(
 ) -> SemanticCheckRefusal {
     let parameters = parameters
         .iter()
-        .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))
+        .map(|(name, value_type)| ((*name).to_owned(), type_copy(value_type)))
         .collect();
     match package.checker_record().check_expression(
         parameters,
@@ -851,7 +852,7 @@ fn check_postcondition(
 ) -> ExpressionRecord {
     let parameters = parameters
         .iter()
-        .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))
+        .map(|(name, value_type)| ((*name).to_owned(), type_copy(value_type)))
         .collect();
     package
         .checker_record()
@@ -882,6 +883,7 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
         session: SessionLimits {
             live_occurrences: 0,
             held: 0,
+            held_frames: 0,
         },
     };
 
@@ -932,9 +934,11 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
         assert!(
             matches!(
                 &through_package.outcome,
-                FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete))
-                    if incomplete.limit_kind == LimitKind::LiveOccurrences
-                        && incomplete.limit == 0
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+                    limit: LimitKind::LiveOccurrences,
+                    bound: 0,
+                    ..
+                }))
             ),
             "the non-default session bound is active: {:?}",
             through_package.outcome
@@ -955,22 +959,10 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
         },
         backend: ExecutionBackendChoice::Interpreter,
     };
-    let token = Arc::new(std::sync::Mutex::new(None::<filament_exact::Cancel>));
-    let observed = Arc::downgrade(&token);
-    let polls = std::sync::atomic::AtomicUsize::new(0);
-    let cancel = filament_exact::Cancel::observing(move || {
-        if polls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
-            if let Some(token) = observed.upgrade() {
-                token
-                    .lock()
-                    .expect("cancellation token lock")
-                    .as_ref()
-                    .expect("cancellation token initialized")
-                    .cancel(filament_exact::CancelCause::Deadline);
-            }
-        }
-    });
-    *token.lock().expect("cancellation token lock") = Some(cancel.clone());
+    // A handle cancelled before the call: the first poll observes it.
+    let cancel = filament_exact::Cancel::new();
+    cancel.cancel(filament_exact::CancelCause::Deadline);
+    let cancelled_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
     let mut supplied_run = filament_semantic_value::supplied_stop::SuppliedRun::new(
         filament_semantic_value::supplied_stop::SuppliedLimits::default(),
         route::bounds(),
@@ -982,7 +974,7 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
         &request,
         &SuppliedBackends::default(),
         &limits,
-        &mut route::root(&route::bounds()).with_cancel(cancel.clone()),
+        &mut route::root(&cancelled_bounds),
         &mut supplied_run,
         &cancel,
     )
@@ -998,7 +990,7 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
     );
     assert!(
         cancel.tripped().is_some(),
-        "the observer cancelled evaluation"
+        "the handle records its cancellation"
     );
 
     let postcondition_only = pre(all_instances(ValueType::Reference(scenario.a.clone())));
@@ -1048,7 +1040,7 @@ fn check_refusal_as_postcondition(
 ) -> SemanticCheckRefusal {
     let parameters = parameters
         .iter()
-        .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))
+        .map(|(name, value_type)| ((*name).to_owned(), type_copy(value_type)))
         .collect();
     match package.checker_record().check_postcondition_expression(
         parameters,
@@ -1570,7 +1562,7 @@ fn l14_lookup_expression_undefined_mode() {
             let record = cause.undefined_record();
             assert_eq!(record.reason, UndefinedReason::AbsentKey);
             assert_eq!(record.fields.get("key").map(String::as_str), Some("c9"));
-            let binding = scenario.binding.population_id().node().to_string();
+            let binding = key_text(scenario.binding.population_id().node());
             assert_eq!(
                 record.fields.get("binding").map(String::as_str),
                 Some(binding.as_str())
@@ -1602,7 +1594,7 @@ fn l15_lookup_expression_empty_mode() {
         ("p", ValueType::Population(Some(3))),
         ("r", ValueType::Reference(scenario.b.clone())),
     ];
-    let expression = lookup(target.route_copy(), AbsenceMode::Empty);
+    let expression = lookup(type_copy(&target), AbsenceMode::Empty);
 
     let present_reference = object_reference(&scenario.universe, &scenario.b, "b1");
     let present = run(
@@ -1635,7 +1627,7 @@ fn l15_lookup_expression_empty_mode() {
     let absent = run(
         &package,
         &parameters_absent,
-        &lookup(target.route_copy(), AbsenceMode::Empty),
+        &lookup(type_copy(&target), AbsenceMode::Empty),
         vec![
             population_argument(&scenario),
             Value::Reference(absent_reference),
@@ -1732,7 +1724,7 @@ fn l16_lookup_expression_refused_mode() {
 /// [`package`], plus an object type `M::C` ([`fixed_type`] `0xCC`) with no
 /// generalization relation to `M::A` or `M::B`.
 fn package_with_unrelated_type(scenario: &Scenario) -> CheckedPackage {
-    let types = TypeEnvironment::new(
+    let types = crate::kernel::type_environment(
         [],
         [
             ObjectTypeDeclaration::new(scenario.a.clone(), "M::A", vec![]),
@@ -1863,7 +1855,7 @@ fn a_surviving_object_compares_equal_across_pre_and_post() {
     let package = package(&scenario);
     let target = ValueType::Reference(scenario.a.clone());
     let expression = equal(
-        pre(lookup(target.route_copy(), AbsenceMode::Refused)),
+        pre(lookup(type_copy(&target), AbsenceMode::Refused)),
         lookup(target, AbsenceMode::Refused),
     );
     let reference = object_reference(&scenario.universe, &scenario.a, "a1");
@@ -2003,7 +1995,7 @@ fn attribute_world_of(
     b_fields: Vec<FieldDeclaration>,
     world: Vec<(ObjectReference, Vec<(&str, filament_exact::FieldValue)>)>,
 ) -> (CheckedPackage, ObjectEnvironment) {
-    let types = TypeEnvironment::new(
+    let types = crate::kernel::type_environment(
         [],
         [
             ObjectTypeDeclaration::new(scenario.a.clone(), "M::A", a_fields),
@@ -2280,7 +2272,7 @@ fn lookup_expression_admits_a_conforming_reference_type_at_check_time() {
     let checked = check(
         &package,
         &parameters,
-        &lookup(target.route_copy(), AbsenceMode::Undefined),
+        &lookup(type_copy(&target), AbsenceMode::Undefined),
     );
     assert_eq!(*checked.term().body().root().value_type(), target);
 }
@@ -2373,11 +2365,14 @@ fn population_refused_as_option_payload() {
     let package = package(&scenario);
     let parameters = [("p", ValueType::Population(Some(3)))];
     let expression = Expression::convert(
-        crate::support::type_form::type_form(&ValueType::option(
-            ValueType::Population(Some(3)),
-            &route::bounds(),
-            &route::builder(route::STORAGE_BYTES),
-        )),
+        crate::support::type_form::type_form(
+            &ValueType::option(
+                ValueType::Population(Some(3)),
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("the route bounds admit the option type"),
+        ),
         Expression::boolean(true),
     );
     let refusal = check_refusal(&package, &parameters, &expression);
@@ -2393,15 +2388,18 @@ fn population_refused_as_collection_element() {
     let package = package(&scenario);
     let parameters = [("p", ValueType::Population(Some(3)))];
     let expression = Expression::convert(
-        crate::support::type_form::type_form(&ValueType::collection(
-            CollectionType::new(
-                CollectionKind::Set,
-                ValueType::Population(Some(3)),
-                Some(CardinalityBound::new(0, 3).unwrap()),
-            ),
-            &route::bounds(),
-            &route::builder(route::STORAGE_BYTES),
-        )),
+        crate::support::type_form::type_form(
+            &ValueType::collection(
+                CollectionType::new(
+                    CollectionKind::Set,
+                    ValueType::Population(Some(3)),
+                    Some(CardinalityBound::new(0, 3).unwrap()),
+                ),
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("the route bounds admit the collection type"),
+        ),
         Expression::boolean(true),
     );
     let refusal = check_refusal(&package, &parameters, &expression);
@@ -2429,7 +2427,7 @@ fn population_refused_as_record_field() {
             Presence::Required,
         )]),
     );
-    let result = TypeEnvironment::new(
+    let result = crate::kernel::type_environment(
         [declaration],
         [
             ObjectTypeDeclaration::new(scenario.a.clone(), "M::A", vec![]),
@@ -2438,7 +2436,7 @@ fn population_refused_as_record_field() {
         ],
     );
     match result {
-        Err(EnvironmentFailure::Refused(invalid)) => assert_eq!(
+        Err(EnvironmentError::Failure(EnvironmentFailure::Refused(invalid))) => assert_eq!(
             invalid.cause,
             DeclarationCause::Type(IllTypedCause::OperatorIneligible)
         ),
@@ -2460,7 +2458,7 @@ fn population_refused_as_object_attribute() {
             Presence::Required,
         )],
     );
-    let result = TypeEnvironment::new(
+    let result = crate::kernel::type_environment(
         [],
         [
             ObjectTypeDeclaration::new(scenario.a.clone(), "M::A", vec![]),
@@ -2470,7 +2468,7 @@ fn population_refused_as_object_attribute() {
         ],
     );
     match result {
-        Err(EnvironmentFailure::Refused(invalid)) => assert_eq!(
+        Err(EnvironmentError::Failure(EnvironmentFailure::Refused(invalid))) => assert_eq!(
             invalid.cause,
             DeclarationCause::Type(IllTypedCause::OperatorIneligible)
         ),
@@ -2528,7 +2526,7 @@ fn lookup_refuses_non_population_operand_as_ineligible() {
 fn all_instances_expression_target_declared_but_not_in_model_is_type_mismatch() {
     let scenario = scenario();
     let foreign_key = fixed_type(0xCC);
-    let types = TypeEnvironment::new(
+    let types = crate::kernel::type_environment(
         [],
         [
             ObjectTypeDeclaration::new(scenario.a.clone(), "M::A", vec![]),
@@ -2708,7 +2706,7 @@ fn lookup_expression_absent_identity_in_a_foreign_universe_is_refused_not_absent
         let outcome = run_family(
             &package,
             &parameters,
-            &lookup(target.route_copy(), absence),
+            &lookup(type_copy(&target), absence),
             vec![
                 population_argument(&scenario),
                 Value::Reference(foreign_reference.clone()),
@@ -2747,7 +2745,7 @@ fn lookup_expression_inside_a_set_literal_keeps_the_most_specific_element_type()
     ];
     let expression = Expression::collection(
         CollectionKind::Set,
-        vec![lookup(target.route_copy(), AbsenceMode::Refused)],
+        vec![lookup(type_copy(&target), AbsenceMode::Refused)],
     );
     let expected = ValueType::collection(
         CollectionType::new(
@@ -2757,7 +2755,8 @@ fn lookup_expression_inside_a_set_literal_keeps_the_most_specific_element_type()
         ),
         &route::bounds(),
         &route::builder(route::STORAGE_BYTES),
-    );
+    )
+    .expect("the route bounds admit the collection type");
 
     let present_reference = object_reference(&scenario.universe, &scenario.b, "b1");
     let checked = package
@@ -2765,7 +2764,7 @@ fn lookup_expression_inside_a_set_literal_keeps_the_most_specific_element_type()
         .check_expression(
             parameters
                 .iter()
-                .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))
+                .map(|(name, value_type)| ((*name).to_owned(), type_copy(value_type)))
                 .collect(),
             &expression,
             Some(&expected),
@@ -2824,7 +2823,7 @@ fn l07_pre_all_instances_reads_the_invocation_pre_population() {
     let post_outcome = run(
         &package,
         &parameters,
-        &all_instances(target.route_copy()),
+        &all_instances(type_copy(&target)),
         vec![population_argument(&scenario)],
         &route::bounds(),
         &population_environment(&scenario),
@@ -2890,7 +2889,7 @@ fn l07_pre_lookup_reads_the_invocation_pre_population_and_a2_keeps_its_pre_type(
     let post_outcome = run(
         &package,
         &parameters,
-        &lookup(target.route_copy(), AbsenceMode::Empty),
+        &lookup(type_copy(&target), AbsenceMode::Empty),
         vec![population_argument(&scenario), Value::Reference(r2.clone())],
         &route::bounds(),
         &object_world,
@@ -2903,7 +2902,7 @@ fn l07_pre_lookup_reads_the_invocation_pre_population_and_a2_keeps_its_pre_type(
     let pre_outcome = run_postcondition(
         &package,
         &parameters,
-        &pre(lookup(target.route_copy(), AbsenceMode::Empty)),
+        &pre(lookup(type_copy(&target), AbsenceMode::Empty)),
         vec![population_argument(&scenario), Value::Reference(r2.clone())],
         &route::bounds(),
         &object_world,
@@ -2946,7 +2945,7 @@ fn pre_anchor_does_not_leak_into_a_sibling_post_anchored_query() {
     //   size(allInstances(p)) != pre_count
     let expression = Expression::let_in(
         "pre_count".to_owned(),
-        Expression::size(pre(all_instances(target.route_copy())), None),
+        Expression::size(pre(all_instances(type_copy(&target))), None),
         Expression::binary(
             BinaryOperator::NotEqual,
             Expression::size(all_instances(target), None),
@@ -3339,7 +3338,7 @@ fn pre_of_a_captured_post_reference_retains_its_post_observation() {
     // let v = size(allInstances(p)) in pre(size(allInstances(p)) != v)
     let expression = Expression::let_in(
         "v".to_owned(),
-        Expression::size(all_instances(target.route_copy()), None),
+        Expression::size(all_instances(type_copy(&target)), None),
         pre(Expression::binary(
             BinaryOperator::NotEqual,
             Expression::size(all_instances(target), None),
@@ -3407,7 +3406,7 @@ fn pre_of_an_integer_literal_is_refused() {
     let package = package(&scenario);
     let parameters: [(&str, ValueType); 0] = [];
 
-    let expression = pre(Expression::integer(Integer::from(1_u64)));
+    let expression = pre(Expression::integer(1_u64));
     let refusal = check_refusal_as_postcondition(&package, &parameters, &expression);
     assert!(matches!(
         refusal.cause.as_ref(),
@@ -3464,7 +3463,7 @@ fn nested_pre_is_idempotent() {
     let single = run_postcondition(
         &package,
         &parameters,
-        &pre(all_instances(target.route_copy())),
+        &pre(all_instances(type_copy(&target))),
         vec![population_argument(&scenario)],
         &route::bounds(),
         &population_environment(&scenario),
@@ -4193,8 +4192,6 @@ fn model_query_refusal_reaches_the_caller_with_its_own_code() {
     };
     let package = package(&scenario);
 
-    let direct_meter_bounds = route::bounds();
-    let mut direct_meter = route::root(&direct_meter_bounds);
     let direct = match fsl_semantics::model::population::all_instances(
         &scenario.binding,
         &DeclarationKey::fixture("model.A"),
@@ -4509,7 +4506,7 @@ fn a_refused_lookup_builds_a_record_at_the_lookup_expression() {
         )
         .expect("the call runs");
 
-    let record = fsl_eval::value::refusal_record(&evaluation, |location| {
+    let record = refusal_record(&evaluation, |location| {
         package.checker_record().region(location)
     })
     .expect("a family refusal builds a record");
@@ -4518,7 +4515,7 @@ fn a_refused_lookup_builds_a_record_at_the_lookup_expression() {
         filament_semantic_value::catalog::CatalogCode::new("invalid_runtime_input", "absent-key")
     );
     assert_eq!(record.category(), Category::Refusal);
-    let binding = scenario.binding.population_id().node().to_string();
+    let binding = key_text(scenario.binding.population_id().node());
     assert_eq!(
         record
             .fields()
@@ -4536,7 +4533,7 @@ fn a_refused_lookup_builds_a_record_at_the_lookup_expression() {
         location: None,
         ..evaluation
     };
-    let record = fsl_eval::value::refusal_record(&unlocated, |location| {
+    let record = refusal_record(&unlocated, |location| {
         package.checker_record().region(location)
     })
     .expect("a family refusal builds a record");
@@ -4587,7 +4584,7 @@ fn a_foreign_universe_lookup_builds_a_record_with_both_universes() {
         &route::bounds(),
         &object_world,
     );
-    let record = fsl_eval::value::refusal_record(&evaluation, |location| {
+    let record = refusal_record(&evaluation, |location| {
         package.checker_record().region(location)
     })
     .expect("foreign-universe has a key-table row");
@@ -4602,8 +4599,8 @@ fn a_foreign_universe_lookup_builds_a_record_with_both_universes() {
             .map(|(k, v)| (*k, v.clone()))
             .collect::<Vec<_>>(),
         [
-            ("required", scenario.universe.root_type().to_string()),
-            ("supplied", foreign_universe_id().root_type().to_string()),
+            ("required", key_text(scenario.universe.root_type())),
+            ("supplied", key_text(foreign_universe_id().root_type())),
         ]
     );
     assert_eq!(record.locus(), None);
@@ -4620,10 +4617,12 @@ fn a_kernel_refusal_builds_a_record_only_where_the_catalog_has_a_code() {
     let scenario = scenario();
     let package = package(&scenario);
     let evaluation = |refusal| Evaluation {
-        outcome: FamilyOutcome::Evaluated(Outcome::Refused(refusal)),
+        outcome: FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            refusal,
+        )))),
         location: None,
         losses: Vec::new(),
-        frame_depth: 0,
+        stop: None,
         peak_live_occurrences: 0,
     };
     let cardinality = evaluation(Refusal::CardinalityOutOfBound {
@@ -4632,7 +4631,7 @@ fn a_kernel_refusal_builds_a_record_only_where_the_catalog_has_a_code() {
         bound: CardinalityBound::new(1, 2).unwrap(),
         count: 3,
     });
-    let record = fsl_eval::value::refusal_record(&cardinality, |location| {
+    let record = refusal_record(&cardinality, |location| {
         package.checker_record().region(location)
     })
     .expect("cardinality_out_of_bound has a code");
@@ -4656,7 +4655,7 @@ fn a_kernel_refusal_builds_a_record_only_where_the_catalog_has_a_code() {
         cause: filament_exact::CheckedInvariantCause::CollectionElementNotAdmitted,
     });
     assert_eq!(
-        fsl_eval::value::refusal_record(&invariant, |location| package
+        refusal_record(&invariant, |location| package
             .checker_record()
             .region(location)),
         None
@@ -4675,16 +4674,18 @@ fn a_kernel_foreign_reference_builds_a_record_with_both_universes() {
     let scenario = scenario();
     let package = package(&scenario);
     let evaluation = Evaluation {
-        outcome: FamilyOutcome::Evaluated(Outcome::Refused(Refusal::ForeignReference {
-            required: scenario.universe.clone(),
-            supplied: foreign_universe_id(),
-        })),
+        outcome: FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::ForeignReference {
+                required: scenario.universe.clone(),
+                supplied: foreign_universe_id(),
+            },
+        )))),
         location: None,
         losses: Vec::new(),
-        frame_depth: 0,
+        stop: None,
         peak_live_occurrences: 0,
     };
-    let record = fsl_eval::value::refusal_record(&evaluation, |location| {
+    let record = refusal_record(&evaluation, |location| {
         package.checker_record().region(location)
     })
     .expect("foreign_reference has a code");
@@ -4699,8 +4700,8 @@ fn a_kernel_foreign_reference_builds_a_record_with_both_universes() {
             .map(|(k, v)| (*k, v.clone()))
             .collect::<Vec<_>>(),
         [
-            ("required", scenario.universe.root_type().to_string()),
-            ("supplied", foreign_universe_id().root_type().to_string()),
+            ("required", key_text(scenario.universe.root_type())),
+            ("supplied", key_text(foreign_universe_id().root_type())),
         ]
     );
 }
@@ -4953,6 +4954,7 @@ fn model_query_shapes_fault_at_the_real_producers_without_added_query_charges() 
                     &route::bounds(),
                     &route::builder(route::STORAGE_BYTES),
                 )
+                .expect("the route bounds admit the option type")
             } else {
                 ValueType::Reference(scenario.a.clone())
             };
@@ -5074,10 +5076,49 @@ pub(super) fn the_adapter_validates_a_population_request_by_its_declared_maximum
             .identity()
             .clone();
         let closure = PackageClosure::<&CheckedPackage, &ExpressionRecord>::new(&package);
+        let bounds = route::bounds();
+        let mut ctx = route::root(&bounds);
         assert_eq!(
-            closure.admit_request(&key, &[Value::Population(argument)], &environment),
+            closure.admit_request(
+                &key,
+                &[Value::Population(argument)],
+                &environment,
+                ctx.exec_mut(),
+            ),
             expected,
             "Population<{declared}>"
         );
     }
+}
+
+/// A copy of `value_type` under the route bounds.
+fn type_copy(value_type: &ValueType) -> ValueType {
+    value_type
+        .checked_copy(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .expect("the route bounds admit the type copy")
+}
+
+/// The canonical identity spelling of `key`, rendered under the route bounds.
+fn key_text(key: &NodeKey) -> String {
+    key.to_identity_text(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .expect("the route renders the node identity")
+        .as_str()
+        .to_owned()
+}
+
+/// `fsl_eval::value::refusal_record` with the refusal values spelled under
+/// the route bounds.
+fn refusal_record(
+    evaluation: &Evaluation,
+    resolve: impl Fn(&Location) -> Option<fsl_foundation::source::provenance::SourceRegion>,
+) -> Option<fsl_foundation::diagnostic::RefusalRecord> {
+    fsl_eval::value::refusal_record(
+        evaluation,
+        resolve,
+        &fsl_foundation::diagnostic::Spelling::new(
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        ),
+    )
+    .expect("the refusal values spell")
 }

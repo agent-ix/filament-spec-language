@@ -214,9 +214,17 @@ impl Unit {
             context: clause.context().clone(),
             operation: clause.operation().map(|operation| OperationFacts {
                 declaring: operation.declaring().clone(),
-                declaration: operation.declaration().clone(),
+                declaration: operation
+                    .declaration()
+                    .checked_copy(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+                    .expect("the route bounds admit the copy"),
             }),
-            operations: self.graph().scope().operations().clone(),
+            operations: self
+                .graph()
+                .scope()
+                .operations()
+                .checked_copy(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+                .expect("the route bounds admit the copy"),
             named_populations: fsl_semantics::source::state_clause_named_reads(clause),
         };
         admit_observations(
@@ -447,18 +455,25 @@ fn footprint(
     let graph = unit.graph();
     let model = StateModel::new(
         graph.checked().model_selections(),
-        graph.scope().types(),
+        crate::kernel::built(
+            graph
+                .scope()
+                .types()
+                .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+        ),
         &unit.packages,
         ModelNormalizationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("model views");
     let identity = model
         .type_identity(&key(object_type))
         .expect("the type is declared");
-    let OperationLookup::Declared {
+    let Ok(OperationLookup::Declared {
         declaring,
         operation,
-    } = graph.scope().operations().resolve(
+    }) = graph.scope().operations().resolve(
         graph.scope().types(),
         identity.clone(),
         operation,

@@ -6,7 +6,8 @@ use crate::support::route;
 use filament_eval::FamilyOutcome;
 use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice, SessionLimits};
 use filament_exact::{
-    Cancel, CancelCause, DivisionProfile, Integer, Outcome, Undefined, Value, ValueType,
+    Cancel, CancelCause, DivisionProfile, Integer, Outcome, SemanticStop, Stop, Undefined, Value,
+    ValueType,
 };
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
@@ -365,7 +366,9 @@ fn sum_out_of_domain_same_cause_call_and_clause() {
     assert!(
         matches!(
             evaluation.outcome,
-            FamilyOutcome::Evaluated(Outcome::Undefined(Undefined::SumOutOfDomain))
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+                Undefined::SumOutOfDomain
+            ))))
         ),
         "the typed cause matches the clause-run cause: {:?}",
         evaluation.outcome
@@ -555,12 +558,14 @@ fn integer_division_zero_and_signed_minimum_remain_exact() {
                 format!("{:?}", call_integer(&package, 7, 0)),
                 format!(
                     "{:?}",
-                    Outcome::<Value>::Undefined(Undefined::DivisionByZero)
+                    Outcome::<Value>::Stopped(Stop::Semantic(SemanticStop::Undefined(
+                        Undefined::DivisionByZero
+                    )))
                 )
             );
         }
         let div = integer_operator("div", Some(profile));
-        let expected: Integer = "170141183460469231731687303715884105728".parse().unwrap();
+        let expected = crate::kernel::parse_integer("170141183460469231731687303715884105728");
         assert_eq!(
             format!("{:?}", call_integer(&div, i128::MIN, -1)),
             format!("{:?}", Outcome::Completed(Value::Integer(expected)))
@@ -698,10 +703,12 @@ fn complete_value_slash_promotes_integers_only_with_a_rational_context() {
     assert!(matches!(
         &evaluation.outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Rational(value)))
-            if value == &filament_exact::Rational::construct(
-                Integer::from(7_i64),
-                Integer::from(3_i64)
-            , &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap()
+            if value == &filament_exact::Rational::from_parts(
+                &Integer::from(7_i64),
+                &Integer::from(3_i64),
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            ).unwrap()
     ));
 
     let refusals = operator_declarations("7 / 3 = 7 / 3", "", "Boolean")
