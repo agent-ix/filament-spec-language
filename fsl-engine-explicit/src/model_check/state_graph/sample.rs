@@ -271,9 +271,10 @@ impl Phase<'_, '_> {
                 return Err(fault("possible-has-a-target"));
             };
             targets.push((*target, PredicateRole::Target, view.over.as_ref()));
-            sampled
-                .witnesses
-                .insert((view.item, view.instance), (0..count).map(|_| None).collect());
+            sampled.witnesses.insert(
+                (view.item, view.instance),
+                (0..count).map(|_| None).collect(),
+            );
             sampled.stopped.insert((view.item, view.instance), 0);
         }
         for (initial, start) in starts.iter().enumerate() {
@@ -293,18 +294,11 @@ impl Phase<'_, '_> {
                         self.limits.max_walk_steps,
                     )
                 });
-                let walk = match self.walk(
-                    &sampler,
-                    start,
-                    trace,
-                    &asked,
-                    &pending,
-                    &mut truths,
-                    ctx,
-                )? {
-                    Ok(walk) => walk,
-                    Err(halt) => return Ok((sampled, Some(halt))),
-                };
+                let walk =
+                    match self.walk(&sampler, start, trace, &asked, &pending, &mut truths, ctx)? {
+                        Ok(walk) => walk,
+                        Err(halt) => return Ok((sampled, Some(halt))),
+                    };
                 let mut still = Vec::with_capacity(pending.len());
                 for (index, found) in pending.into_iter().zip(&walk.found) {
                     let view = instances[index];
@@ -534,9 +528,10 @@ mod tests {
     use filament_semantic_value::catalog::CatalogCode;
     use filament_semantic_value::declaration::TypeEnvironment;
     use fsl_eval::simulation::model::ClauseOutcome;
+    use fsl_eval::simulation::test_route::with_ctx;
     use fsl_eval::simulation::{
-        sample_request, sample_request_observed, Expansion, ExpansionStop, SampleRequest,
-        TransitionSystem,
+        sample_request, sample_request_observed, Expansion, ExpansionStop, InitialStream, Plain,
+        SampleRequest, TransitionSystem,
     };
     use fsl_replay_base::limits::model_check_limits::DEFAULT_WITNESS_SAMPLES;
     use fsl_replay_base::model_check::limits::DEFAULT_WITNESS_SEED;
@@ -556,10 +551,8 @@ mod tests {
 
         type InitialError = std::convert::Infallible;
 
-        fn initial_iter(
-            &self,
-        ) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-            std::iter::once(Ok(0))
+        fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
+            Plain(std::iter::once(Ok(0)))
         }
 
         fn key(&self, state: &Self::State) -> Self::Key {
@@ -569,6 +562,7 @@ mod tests {
         fn successors(
             &self,
             state: &Self::State,
+            _ctx: &mut EvalContext<'_>,
         ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop>
         {
             Ok(Expansion {
@@ -588,10 +582,8 @@ mod tests {
 
         type InitialError = std::convert::Infallible;
 
-        fn initial_iter(
-            &self,
-        ) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-            std::iter::once(Ok(0))
+        fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
+            Plain(std::iter::once(Ok(0)))
         }
 
         fn key(&self, state: &Self::State) -> Self::Key {
@@ -601,6 +593,7 @@ mod tests {
         fn successors(
             &self,
             state: &Self::State,
+            _ctx: &mut EvalContext<'_>,
         ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop>
         {
             if *state == 1 {
@@ -608,6 +601,7 @@ mod tests {
                     allocation_requested: None,
                     cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
                     limit: None,
+                    kernel: None,
                 });
             }
             Ok(Expansion {
@@ -619,6 +613,7 @@ mod tests {
         fn state_findings(
             &self,
             state: &Self::State,
+            _ctx: &mut EvalContext<'_>,
         ) -> Option<Result<Vec<Self::Finding>, ExpansionStop>> {
             Some(Ok(if *state == 1 {
                 vec!["stopped-one"]
@@ -634,26 +629,29 @@ mod tests {
         let domains: &[(NodeKey, &ValueType)] = &[];
         let types = TypeEnvironment::default();
         let mut closure = ObservedClosure::<usize>::default();
-        let result = sample_request_observed(
-            graph,
-            SampleRequest {
-                domains,
-                types: &types,
-                position_limit: BOUND_POSITIONS,
-                sampler: &sampler,
-                seed: DEFAULT_WITNESS_SEED,
-                trace,
-                max_steps: ceiling,
-                identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
-            },
-            |observation| {
-                if closure.observe(observation) {
-                    ObserverDecision::Stop
-                } else {
-                    ObserverDecision::Continue
-                }
-            },
-        )
+        let result = with_ctx(|ctx| {
+            sample_request_observed(
+                graph,
+                SampleRequest {
+                    domains,
+                    types: &types,
+                    position_limit: BOUND_POSITIONS,
+                    sampler: &sampler,
+                    seed: DEFAULT_WITNESS_SEED,
+                    trace,
+                    max_steps: ceiling,
+                    identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
+                },
+                |observation, _ctx| {
+                    if closure.observe(observation) {
+                        ObserverDecision::Stop
+                    } else {
+                        ObserverDecision::Continue
+                    }
+                },
+                ctx,
+            )
+        })
         .expect("sample request is bounded");
         let ObservedSample::ObserverStopped(prefix) = result else {
             panic!("walk did not prove closure before its ceiling");
@@ -686,20 +684,25 @@ mod tests {
             max_steps: 32,
             identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
         };
-        let ordinary = sample_request(
-            &graph,
-            domains,
-            &types,
-            BOUND_POSITIONS,
-            &sampler,
-            DEFAULT_WITNESS_SEED,
-            19,
-            32,
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-        )
+        let ordinary = with_ctx(|ctx| {
+            sample_request(
+                &graph,
+                domains,
+                &types,
+                BOUND_POSITIONS,
+                &sampler,
+                DEFAULT_WITNESS_SEED,
+                19,
+                32,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                ctx,
+            )
+        })
         .expect("ordinary trace");
-        let observed = sample_request_observed(&graph, request(), |_| ObserverDecision::Continue)
-            .expect("observed trace");
+        let observed = with_ctx(|ctx| {
+            sample_request_observed(&graph, request(), |_, _| ObserverDecision::Continue, ctx)
+        })
+        .expect("observed trace");
         let ObservedSample::Completed(observed) = observed else {
             panic!("always-continue observer must complete");
         };
@@ -725,39 +728,43 @@ mod tests {
         let types = TypeEnvironment::default();
         let mut saw_stop = false;
         let mut observations = 0;
-        let observed = sample_request_observed(
-            &StopsAtOne,
-            SampleRequest {
-                domains,
-                types: &types,
-                position_limit: BOUND_POSITIONS,
-                sampler: &sampler,
-                seed: DEFAULT_WITNESS_SEED,
-                trace: 0,
-                max_steps: 4,
-                identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
-            },
-            |observation| {
-                observations += 1;
-                match &observation.expansion {
-                    SampleExpansion::Stopped(stop) => {
-                        saw_stop = true;
-                        assert_eq!(observation.step, 1);
-                        assert_eq!(*observation.state, 1);
-                        let incoming = observation.incoming.expect("one edge reaches state one");
-                        assert_eq!(incoming.transition, 17);
-                        assert_eq!(incoming.ordinal, 0);
-                        assert_eq!(incoming.key.as_bytes(), b"1");
-                        assert_eq!(
-                            stop.cause,
-                            CatalogCode::new("resource_exhausted", "insufficient-next-charge")
-                        );
-                        ObserverDecision::Stop
+        let observed = with_ctx(|ctx| {
+            sample_request_observed(
+                &StopsAtOne,
+                SampleRequest {
+                    domains,
+                    types: &types,
+                    position_limit: BOUND_POSITIONS,
+                    sampler: &sampler,
+                    seed: DEFAULT_WITNESS_SEED,
+                    trace: 0,
+                    max_steps: 4,
+                    identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
+                },
+                |observation, _ctx| {
+                    observations += 1;
+                    match &observation.expansion {
+                        SampleExpansion::Stopped(stop) => {
+                            saw_stop = true;
+                            assert_eq!(observation.step, 1);
+                            assert_eq!(*observation.state, 1);
+                            let incoming =
+                                observation.incoming.expect("one edge reaches state one");
+                            assert_eq!(incoming.transition, 17);
+                            assert_eq!(incoming.ordinal, 0);
+                            assert_eq!(incoming.key.as_bytes(), b"1");
+                            assert_eq!(
+                                stop.cause,
+                                CatalogCode::new("resource_exhausted", "insufficient-next-charge")
+                            );
+                            ObserverDecision::Stop
+                        }
+                        SampleExpansion::Complete { .. } => ObserverDecision::Continue,
                     }
-                    SampleExpansion::Complete { .. } => ObserverDecision::Continue,
-                }
-            },
-        )
+                },
+                ctx,
+            )
+        })
         .expect("sample request is bounded");
         let ObservedSample::ObserverStopped(prefix) = observed else {
             panic!("observer stop must return a prefix");
@@ -850,7 +857,7 @@ mod tests {
     #[trace("FR-166-AC-1")]
     #[test]
     fn truth_memo_separates_states_and_target_instances() {
-        let mut memo = TruthMemo::new(TRUTH_CACHE_BYTES, &Cancel::new());
+        let mut memo = TruthMemo::new(TRUTH_CACHE_BYTES);
         let zero = StateKey::from_canonical_bytes(b"0".to_vec());
         let one = StateKey::from_canonical_bytes(b"1".to_vec());
         memo.retain(&zero, 0, &PredicateReading::False);
@@ -864,17 +871,19 @@ mod tests {
         eprintln!(
             "QSL4938 storage-measure route=fsl-engine-explicit owner=TruthMemo retained_bytes={retained_bytes} retained_entries=3 location=fsl-engine-explicit/src/model_check/state_graph/sample.rs::truth_memo_separates_states_and_target_instances"
         );
-        assert_eq!(memo.get(&zero, 0), Ok(Some(false)));
-        assert_eq!(memo.get(&zero, 1), Ok(Some(true)));
-        assert_eq!(memo.get(&one, 0), Ok(Some(true)));
-        assert_eq!(memo.get(&one, 1), Ok(None));
+        with_ctx(|ctx| {
+            assert_eq!(memo.get(&zero, 0, ctx), Ok(Some(false)));
+            assert_eq!(memo.get(&zero, 1, ctx), Ok(Some(true)));
+            assert_eq!(memo.get(&one, 0, ctx), Ok(Some(true)));
+            assert_eq!(memo.get(&one, 1, ctx), Ok(None));
+        });
     }
 
     /// An unreadable result is evaluated again, never reused as truth.
     #[trace("FR-166-AC-1", "FR-166-AC-5")]
     #[test]
     fn truth_memo_does_not_retain_unreadable_results() {
-        let mut memo = TruthMemo::new(TRUTH_CACHE_BYTES, &Cancel::new());
+        let mut memo = TruthMemo::new(TRUTH_CACHE_BYTES);
         let key = StateKey::from_canonical_bytes(b"0".to_vec());
         memo.retain(
             &key,
@@ -894,8 +903,10 @@ mod tests {
                 location: None,
             },
         );
-        assert_eq!(memo.get(&key, 0), Ok(None));
-        assert_eq!(memo.get(&key, 1), Ok(None));
+        with_ctx(|ctx| {
+            assert_eq!(memo.get(&key, 0, ctx), Ok(None));
+            assert_eq!(memo.get(&key, 1, ctx), Ok(None));
+        });
         assert!(memo.values.is_empty());
         assert_eq!(memo.storage.live(), 0);
     }
@@ -904,10 +915,10 @@ mod tests {
     #[trace("FR-166-AC-1", "FR-166-AC-4")]
     #[test]
     fn truth_memo_admits_storage_before_retaining_keys() {
-        let mut memo = TruthMemo::new(0, &Cancel::new());
+        let mut memo = TruthMemo::new(0);
         let key = StateKey::from_canonical_bytes(b"0".to_vec());
         memo.retain(&key, 0, &PredicateReading::False);
-        assert_eq!(memo.get(&key, 0), Ok(None));
+        with_ctx(|ctx| assert_eq!(memo.get(&key, 0, ctx), Ok(None)));
         assert!(memo.values.is_empty());
         assert_eq!(memo.storage.live(), 0);
     }
@@ -916,12 +927,18 @@ mod tests {
     #[trace("FR-166-AC-4")]
     #[test]
     fn truth_memo_hits_observe_cancellation() {
-        let cancel = Cancel::new();
-        let mut memo = TruthMemo::new(TRUTH_CACHE_BYTES, &cancel);
+        let mut memo = TruthMemo::new(TRUTH_CACHE_BYTES);
         let key = StateKey::from_canonical_bytes(b"0".to_vec());
         memo.retain(&key, 0, &PredicateReading::False);
-        assert_eq!(memo.get(&key, 0), Ok(Some(false)));
-        cancel.cancel(CancelCause::Requested);
-        assert_eq!(memo.get(&key, 0), Err(CancelCause::Requested));
+        with_ctx(|ctx| {
+            assert_eq!(memo.get(&key, 0, ctx), Ok(Some(false)));
+            ctx.bounds().cancel().cancel(CancelCause::Requested);
+            assert_eq!(
+                memo.get(&key, 0, ctx),
+                Err(Stop::Cancelled {
+                    cause: CancelCause::Requested
+                })
+            );
+        });
     }
 }

@@ -54,12 +54,12 @@ impl<'a> Run<'_, 'a> {
     }
 
     /// One instance of an HP-6 item.
-    fn projected_instance<'x, 'b>(
+    fn projected_instance<'x>(
         &'x self,
         instance: &'x [ParameterBinding],
         totals: &mut Totals,
-        ctx: &'x mut EvalContext<'b>,
-    ) -> Result<InstanceRun<'x, 'a, 'b>, ModelCheckRefusal> {
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<InstanceRun<'x, 'a>, ModelCheckRefusal> {
         let horizon = self.request.max_depth;
         let run = match self.explore(instance, horizon, totals, ctx)? {
             Ok(run) => run,
@@ -81,7 +81,7 @@ impl<'a> Run<'_, 'a> {
 
     /// Whether `transition` is a skip move: a component takes a skipped step.
     /// A visible move takes none.
-    fn is_skip_move(run: &super::Explored<'_, '_, '_>, transition: &HyperTransition) -> bool {
+    fn is_skip_move(run: &super::Explored<'_, '_>, transition: &HyperTransition) -> bool {
         transition.0.iter().enumerate().any(|(component, step)| {
             matches!(step, ComponentStep::Model(taken) if run.product.skipped(component, taken))
         })
@@ -92,7 +92,7 @@ impl<'a> Run<'_, 'a> {
     /// move enters a projected position (PA-2).
     pub(super) fn position_of(
         &self,
-        run: &super::Explored<'_, '_, '_>,
+        run: &super::Explored<'_, '_>,
         edges: &[&RetainedEdge<HyperTransition>],
     ) -> u64 {
         if self.projected {
@@ -113,7 +113,7 @@ impl<'a> Run<'_, 'a> {
 
     /// The mark of `component`'s step in the move `transition`.
     pub(super) fn mark(
-        run: &super::Explored<'_, '_, '_>,
+        run: &super::Explored<'_, '_>,
         component: usize,
         transition: &HyperTransition,
     ) -> StepMark {
@@ -131,7 +131,7 @@ impl<'a> Run<'_, 'a> {
     /// value limit.
     pub(super) fn confirmed_rejection(
         &self,
-        run: &super::Explored<'_, '_, '_>,
+        run: &super::Explored<'_, '_>,
         at: ProductStateId,
         totals: &Totals,
         ctx: &mut EvalContext<'_>,
@@ -178,7 +178,7 @@ impl<'a> Run<'_, 'a> {
     /// projected position the visible steps reach.
     pub(super) fn projected_counterexample(
         &self,
-        run: &super::Explored<'_, '_, '_>,
+        run: &super::Explored<'_, '_>,
         at: ProductStateId,
         ctx: &mut EvalContext<'_>,
     ) -> Result<HyperCounterexample, ModelCheckRefusal> {
