@@ -41,6 +41,18 @@ impl AccountingContext {
         }
     }
 
+    /// Borrow the original read limits and storage owner for a new planner
+    /// admission, observing the operation's cancellation handle.
+    pub(super) fn read_context(
+        &self,
+    ) -> Result<(filament_exact::Bounds, fsl_foundation::exec::StorageOwner), RequestRefusal> {
+        let native = self.original.0.lock().map_err(|_| RequestRefusal::BudgetPoisoned)?;
+        Ok((
+            filament_exact::Bounds::new(native.bounds().limits(), self.cancel.clone()),
+            fsl_foundation::exec::StorageOwner::new(native.storage().clone(), "storage.builder_bytes"),
+        ))
+    }
+
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub(super) fn poll(&self) -> Result<(), RequestRefusal> {
         if self.cancel.poll() {

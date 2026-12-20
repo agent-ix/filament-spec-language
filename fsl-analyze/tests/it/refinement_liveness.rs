@@ -671,6 +671,7 @@ fn the_lasso_names_the_initial_state_it_starts_from() {
             retained: None,
         },
         &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the refinement is checked");
     let counterexample = lasso(outcome);
@@ -702,6 +703,7 @@ fn peeker_run(limits: ModelCheckLimits, cancel: &Cancel) -> RefinementOutcome {
             retained: None,
         },
         cancel,
+        &mut crate::route::TestRoot::with_cancel(cancel).exec(),
     )
     .expect("the refinement is checked")
 }

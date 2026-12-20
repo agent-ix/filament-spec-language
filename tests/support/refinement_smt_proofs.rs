@@ -13,16 +13,16 @@ use fsl_replay_certificate_check::certificate::smt::{
     ProofFormat, RefinementSmtCertificate, RefinementSmtRequest, RefutedQuery,
 };
 
-use crate::refinement_fixture::{World, SPEC, UNLIMITED};
+use crate::refinement_fixture::{World, SPEC};
 
 /// The subjects of `world`'s refinement.
 pub(crate) fn subjects(world: &World) -> (ModelSubject<'_>, ModelSubject<'_>) {
     let concrete = ModelSubject {
-        simulation: world.concrete_request(UNLIMITED),
+        simulation: world.concrete_request(),
         proof_bounds: Vec::new(),
     };
     let abstract_ = ModelSubject {
-        simulation: world.request(SPEC, vec![world.abstract_initial()], UNLIMITED),
+        simulation: world.request(SPEC, vec![world.abstract_initial()]),
         proof_bounds: Vec::new(),
     };
     (concrete, abstract_)
@@ -86,7 +86,9 @@ pub(crate) fn encode(
     request: &RefinementCertificateRequest<'_>,
     kind: RefinementQueryKind,
 ) -> Result<String, SmtEncodingRefusal> {
-    encode_refinement_query(request, kind)
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let mut ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    encode_refinement_query(request, kind, &mut ctx)
         .map(|bytes| String::from_utf8(bytes).expect("a script is UTF-8"))
 }
 
