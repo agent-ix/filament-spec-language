@@ -306,46 +306,28 @@ pub(in crate::reader_protocol_projection) fn refusal_native(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::{
-        Charge, ChargePoint, Integer, Reservation, ReservationDenied, ScalarLimits,
-    };
-    use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
+    use crate::input_preparation::InputPreparation;
+    use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
+    use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
     use ix_trace_rs::trace;
 
-    struct Caller<'a> {
-        owner: &'a DiagnosticBudget,
-        stopped: Option<BudgetStop>,
-    }
-    impl Caller<'_> {
-        fn admit(&mut self, result: Result<(), BudgetStop>) -> Result<(), ReservationDenied> {
-            result.map_err(|original| {
-                if self.stopped.is_none() {
-                    self.stopped = Some(original);
-                }
-                ReservationDenied
-            })
-        }
-    }
-    impl Reservation for Caller<'_> {
-        fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-            self.admit(
-                self.owner
-                    .retain(u64::try_from(bytes).expect("fixture request fits")),
-            )
-        }
-    }
-    impl IntegerDecimalBudget for Caller<'_> {
-        fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-            self.admit(
-                self.owner
-                    .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units))),
-            )
+    fn limits() -> ValueLimits {
+        ValueLimits {
+            integer_bits: 64,
+            decimal_digits: 64,
+            scale_expansion: 64,
+            text_input_bytes: 1_000_000,
+            text_scalars: 1_000_000,
+            normalized_scalars: 1_000_000,
+            unit_edges: 1_000_000,
+            value_occurrences: 1_000_000,
         }
     }
 
     #[trace("FR-390-AC-67", "FR-226-AC-13")]
     #[test]
-    fn strict_admitted_nominal_reference_walk_keeps_original_targets_at_exact_bounds() {
+    fn strict_admitted_nominal_reference_walk_keeps_original_targets_and_stops_on_a_small_storage_budget(
+    ) {
         // The real strict reader supplies specialized/nominal bodies as well
         // as ordinary application, aggregate and reference terms. The public
         // legacy native API is the existing reference-order policy oracle;
@@ -365,100 +347,37 @@ mod tests {
             .map(|node| node.body.reference_targets())
             .collect();
         assert!(expected.iter().any(|targets| targets.len() > 1));
-        let run = |retained, work| {
-            let cancel = filament_exact::Cancel::new();
-            let _counting = cancel.count_charges();
-            let owner = DiagnosticBudget::new(
-                retained,
-                ScalarLimits {
-                    integer_bits: 64,
-                    decimal_digits: 64,
-                    scale_expansion: 64,
-                    text_input_bytes: 1_000_000,
-                    text_scalars: 1_000_000,
-                    normalized_scalars: 1_000_000,
-                    unit_edges: 1_000_000,
-                    value_occurrences: 1_000_000,
-                    work_units: work,
-                    result_units: 1_000_000,
-                    projection_bytes: 1_000_000,
-                },
-                &cancel,
-            );
-            let mut caller = Caller {
-                owner: &owner,
-                stopped: None,
-            };
-            let result = (|| {
-                let mut actual = Vec::new();
-                for node in &nodes {
-                    caller
-                        .work(1)
-                        .map_err(|_| WireGraphPreparationError::Denied)?;
-                    let mut found = Vec::new();
-                    visit_node_references_with(&node.body, &mut caller, &mut |id, budget| {
-                        push(budget, &mut found, id)
-                    })?;
-                    caller
-                        .reserve(std::mem::size_of::<Vec<&CheckedNodeId>>())
-                        .map_err(|_| WireGraphPreparationError::Denied)?;
-                    actual.try_reserve_exact(1)?;
-                    actual.push(found);
-                }
-                Ok::<_, WireGraphPreparationError>(actual)
-            })();
-            assert_eq!(cancel.charges(), 0);
-            (result, owner.usage(), caller.stopped)
+        let locus = NativeJoinLocus {
+            source: NativeJoinLocusSource::Package,
+            form: "reference_walk",
         };
-        let (result, measured, stopped) = run(1_000_000, 1_000_000);
-        assert_eq!(result.unwrap(), expected);
-        assert!(stopped.is_none());
-        assert!(measured.retained_bytes > 0);
-        assert!(measured.work_units > 0);
-        for retained in [
-            0,
-            measured.retained_bytes - 1,
-            measured.retained_bytes,
-            measured.retained_bytes + 1,
-        ] {
-            let (result, used, stopped) = run(retained, 1_000_000);
-            if retained < measured.retained_bytes {
-                assert!(matches!(result, Err(WireGraphPreparationError::Denied)));
-                let Some(BudgetStop::Limit(original)) = stopped else {
-                    panic!("original retained-byte stop");
-                };
-                assert_eq!(
-                    original.setting(),
-                    fsl_foundation::Setting::AnalysisRetainedBytes
-                );
-                assert_eq!(original.configured_bound(), retained);
-                assert!(used.retained_bytes <= retained);
-            } else {
-                assert_eq!(result.unwrap(), expected);
-                assert!(stopped.is_none());
-                assert_eq!(used, measured);
+        let run = |bounds: &Bounds, storage: &StorageBudget| {
+            let mut caller = InputPreparation::new(bounds, storage, locus);
+            let mut actual = Vec::new();
+            for node in &nodes {
+                let mut found = Vec::new();
+                visit_node_references_with(&node.body, &mut caller, &mut |id, budget| {
+                    push(budget, &mut found, id).map_err(|error| match error {
+                        WireGraphPreparationError::Stopped(stop) => stop,
+                        other => panic!("only a stop refuses the walk: {other:?}"),
+                    })
+                })
+                .map_err(|error| match error {
+                    filament_contract_model::CheckedReferenceTraversalError::Budget(stop) => stop,
+                    other => panic!("only a stop refuses the walk: {other:?}"),
+                })?;
+                caller.reserve_bytes(std::mem::size_of::<Vec<&CheckedNodeId>>() as u128)?;
+                actual.push(found);
             }
-        }
-        for work in [
-            0,
-            measured.work_units - 1,
-            measured.work_units,
-            measured.work_units + 1,
-        ] {
-            let (result, used, stopped) = run(1_000_000, work);
-            if work < measured.work_units {
-                assert!(matches!(result, Err(WireGraphPreparationError::Denied)));
-                let Some(BudgetStop::Accounting(original)) = stopped else {
-                    panic!("original native work stop");
-                };
-                assert_eq!(original.limit_kind, filament_exact::LimitKind::WorkUnits);
-                assert_eq!(original.limit, work);
-                assert!(used.work_units <= work);
-            } else {
-                assert_eq!(result.unwrap(), expected);
-                assert!(stopped.is_none());
-                assert_eq!(used, measured);
-            }
-        }
+            Ok::<_, filament_exact::Stop>(actual)
+        };
+        let bounds = Bounds::new(limits(), Cancel::new());
+        let funded = StorageBudget::new(StorageClass::Workspace, 1 << 24);
+        assert_eq!(run(&bounds, &funded).unwrap(), expected);
+        let empty = StorageBudget::new(StorageClass::Workspace, 0);
+        assert!(
+            run(&bounds, &empty).is_err(),
+            "an exhausted storage owner stops the reference walk"
+        );
     }
 }
