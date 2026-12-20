@@ -28,7 +28,7 @@ pub(super) fn admit(
     timed: &TimedSystem<'_, '_>,
     request: &ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &mut EvalContext<'_>,
+    exec: &ItemExec<'_>,
     subject: SubjectLimits<'_>,
 ) -> Result<(), Box<EngineReport>> {
     let claim = request.claim;
@@ -55,7 +55,7 @@ pub(super) fn admit(
         claim.subject(),
         limits,
         cancel,
-        &mut *exec,
+        exec,
         candidate::NativeProbabilityOperations,
     ) {
         Ok(source) => source,
@@ -109,7 +109,7 @@ pub(super) fn admit(
         let mut roots = Vec::with_capacity(source.states.len());
         for state in &source.states {
             let readings = system
-                .state_predicates(&state.model, &[(until, reference.as_ref())], exec)
+                .state_predicates(&state.model, &[(until, reference.as_ref())], &exec.ctx())
                 .map_err(|error| {
                     Box::new(build_refusal(ProductRefusal::Expansion(error), subject))
                 })?;
@@ -150,10 +150,18 @@ pub(super) fn admit(
                 actions,
             });
         }
-        match admits(&roots, &mut charge) {
+        match admits(&roots, exec) {
             Ok(true) => {}
             Ok(false) => return Err(premise()),
-            Err(()) => return Err(stopped()),
+            Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
+                return Err(Box::new(build_refusal(
+                    ProductRefusal::Stopped(crate::exact_probabilistic::ProductStop::Record(
+                        record,
+                    )),
+                    subject,
+                )))
+            }
+            Err(crate::exact_probabilistic::Fail::Kernel(_)) => return Err(Box::new(broken())),
         }
     }
     Ok(())

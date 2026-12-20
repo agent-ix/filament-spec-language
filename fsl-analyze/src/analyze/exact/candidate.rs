@@ -104,11 +104,17 @@ impl<'a> NativeProbabilityAdmission<'a> {
 
     /// Apply the route's integer bound before inspecting a constructed scalar.
     #[implements("FR-204-AC-45")]
-    pub(super) fn integer(&mut self, value: &filament_exact::Integer) -> Result<(), ReservationDenied> {
+    pub(super) fn integer(
+        &mut self,
+        value: &filament_exact::Integer,
+    ) -> Result<(), ReservationDenied> {
         self.poll()?;
         self.exec
             .bounds()
-            .check(filament_exact::LimitKind::IntegerBits, value.magnitude_bits())
+            .check(
+                filament_exact::LimitKind::IntegerBits,
+                value.magnitude_bits(),
+            )
             .map_err(|stop| {
                 let error = stop_error(self.exec, stop);
                 self.deny(error)
@@ -129,7 +135,10 @@ impl<'a> NativeProbabilityAdmission<'a> {
 
 /// A kernel stop as the document error that carries its portable record; a
 /// semantic or physical refusal keeps its own kernel cause.
-pub(super) fn stop_error(exec: &EvalContext<'_>, stop: filament_exact::Stop) -> ProbabilityDocumentError {
+pub(super) fn stop_error(
+    exec: &EvalContext<'_>,
+    stop: filament_exact::Stop,
+) -> ProbabilityDocumentError {
     match exec.route().stop_record(stop) {
         Ok(record) => ProbabilityDocumentError::Stopped(record),
         Err(fsl_foundation::stop_record::NotAStop(stop)) => {
@@ -141,11 +150,15 @@ pub(super) fn stop_error(exec: &EvalContext<'_>, stop: filament_exact::Stop) -> 
 /// A model key refusal as the document error: a kernel stop keeps its stop
 /// record, every other refusal its own cause.
 #[implements("FR-196-AC-28", "FR-204-AC-45")]
-pub(super) fn key_refusal(exec: &EvalContext<'_>, error: ModelKeyError) -> ProbabilityDocumentError {
+pub(super) fn key_refusal(
+    exec: &EvalContext<'_>,
+    error: ModelKeyError,
+) -> ProbabilityDocumentError {
     use ReferenceOriginProjectionError as OriginError;
 
-    let allocation =
-        |requested| ProbabilityDocumentError::KeyEncoding(EncodingRefusal::Allocation { requested });
+    let allocation = |requested| {
+        ProbabilityDocumentError::KeyEncoding(EncodingRefusal::Allocation { requested })
+    };
     let input_bytes = |bound, required| {
         ProbabilityDocumentError::KeyEncoding(EncodingRefusal::Limit(LimitExceeded::new(
             fsl_foundation::Setting::IdentityInputBytes,
@@ -701,11 +714,14 @@ pub(super) fn ranks_where(
     if committed.len() != count {
         return Err(ProbabilityDocumentError::Malformed);
     }
-    candidate.reserve(exec, count.saturating_mul(
-        std::mem::size_of::<Vec<usize>>()
-            + std::mem::size_of::<Option<u64>>()
-            + std::mem::size_of::<usize>(),
-    ))?;
+    candidate.reserve(
+        exec,
+        count.saturating_mul(
+            std::mem::size_of::<Vec<usize>>()
+                + std::mem::size_of::<Option<u64>>()
+                + std::mem::size_of::<usize>(),
+        ),
+    )?;
     let mut reverse = vec![Vec::new(); count];
     let mut rank: Vec<Option<u64>> = vec![None; count];
     let mut queue = VecDeque::new();
@@ -789,7 +805,7 @@ pub(super) fn build_product(
     cx: &ProductCx<'_>,
     mut request: ProductRequest<'_>,
     candidate_budget: Option<&mut candidate::CandidateBudget<'_>>,
-    exec: &mut EvalContext<'_>,
+    exec: &ItemExec<'_>,
     accounting: &mut accounting::Capture,
 ) -> Step<(ProbBuild, Option<PropertyMonitor>)> {
     let claim = cx.claim;
@@ -802,7 +818,7 @@ pub(super) fn build_product(
             build_retaining_monitor_with_budget_in_scope, BudgetedProductError,
         };
         let identity = budget.identity;
-        let mut admission = budget.admission(&*exec);
+        let mut admission = budget.admission(&exec.ctx());
         let proof_bounds = std::mem::take(&mut request.subject.proof_bounds);
         match build_retaining_monitor_with_budget_in_scope(
             accounting::product(accounting, request),
