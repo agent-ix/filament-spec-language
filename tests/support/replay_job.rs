@@ -12,9 +12,10 @@ pub(crate) fn replay(
 ) -> Result<ReplayResult, ReplayRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
     let mut owner = test_output_owner(&wire);
+    let cancel = filament_exact::Cancel::new();
     let request = fsl_replay_certificate_check::request::decoder::decode(wire, limits);
     fsl_replay_engine::execute::replay(fsl_replay_engine::execute::ReplayJob::new(
-        request, &packages, limits, &mut owner,
+        request, &packages, limits, &cancel, &mut owner,
     ))
 }
 

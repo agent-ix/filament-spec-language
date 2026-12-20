@@ -21,8 +21,8 @@ use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Integer, Value};
-use fsl_eval::context::EvalContext;
 use filament_semantic_value::checking::CheckingLimits;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
@@ -669,14 +669,13 @@ pub fn documents(variant: Variant) -> Vec<Vec<u8>> {
 /// The selected model documents admitted as one package input.
 pub fn packages(variant: Variant) -> fsl_semantics::model::intake::ModelPackageInput {
     let documents = documents(variant);
-    fsl_eval::simulation::test_route::with_ctx(|ctx| {
-        fsl_model_intake::package_input(
-            documents.iter().map(Vec::as_slice),
-            ctx.bounds(),
-            ctx.builder(),
-        )
-        .unwrap()
-    })
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    fsl_model_intake::package_input(
+        documents.iter().map(Vec::as_slice),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .unwrap()
 }
 
 /// The checked graph of the unit with `refinement`, or its refusals.
@@ -712,35 +711,34 @@ pub fn check_with_internals_mode(
     .expect("S1 parses the unit");
     assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
     let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let declarations = fsl_eval::simulation::test_route::with_ctx(|ctx| {
-        let models = admit_unit(
-            &built.selections().models,
-            &documents,
-            ModelNormalizationLimits::default(),
-            ctx.bounds(),
-            ctx.builder(),
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let models = admit_unit(
+        &built.selections().models,
+        &documents,
+        ModelNormalizationLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the model selections admit")
+    .with_parsed_operation_clauses(|text| {
+        fsl_forms::parse_clause_form(
+            &fsl_cst::ParserContext::new(),
+            text,
+            fsl_cst::SyntaxLimits::default(),
+            fixture.bounds().cancel(),
         )
-        .expect("the model selections admit")
-        .with_parsed_operation_clauses(|text| {
-            fsl_forms::parse_clause_form(
-                &fsl_cst::ParserContext::new(),
-                text,
-                fsl_cst::SyntaxLimits::default(),
-                &filament_exact::Cancel::new(),
-            )
-        })
-        .expect("the operation clauses parse");
-        PackageDeclarations::assemble(
-            parsed.source().reference().clone(),
-            "fixture".to_string(),
-            built,
-            models,
-            Vec::new(),
-            ctx.bounds(),
-            ctx.builder(),
-        )
-        .expect("the unit assembles")
-    });
+    })
+    .expect("the operation clauses parse");
+    let declarations = PackageDeclarations::assemble(
+        parsed.source().reference().clone(),
+        "fixture".to_string(),
+        built,
+        models,
+        Vec::new(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the unit assembles");
     let declarations = match internals {
         Some(internals) => declarations.with_refinement_internals(internals),
         None => declarations.with_unwritten_refinements(),
@@ -1069,10 +1067,9 @@ fn integer(value: i64) -> Value {
 }
 
 fn stored(value: Value) -> filament_exact::StorageBox<Value> {
-    fsl_eval::simulation::test_route::with_ctx(|ctx| {
-        filament_exact::StorageBox::admitted(value, ctx.bounds(), ctx.builder())
-            .expect("the fixture field fits")
-    })
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    filament_exact::StorageBox::admitted(value, fixture.bounds(), fixture.storage())
+        .expect("the fixture field fits")
 }
 
 /// The abstract state with the one counter `c` at `value`.
@@ -1084,10 +1081,7 @@ pub fn spec_state(value: i64) -> ModelState {
                 Arc::<str>::from("c"),
                 Arc::new(StateObject {
                     type_identity: key(SPEC, "Counter"),
-                    fields: BTreeMap::from([(
-                        key(SPEC, "Counter/value"),
-                        stored(integer(value)),
-                    )]),
+                    fields: BTreeMap::from([(key(SPEC, "Counter/value"), stored(integer(value)))]),
                 }),
             )])),
         )]),

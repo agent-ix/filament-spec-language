@@ -30,8 +30,7 @@ pub(crate) fn fixture_with_raised_limits(body: &str) -> Fixture {
         checking: SpineLimits::default()
             .checking
             .with_nodes(1 << 40)
-            .with_input_bytes(1 << 40)
-            .with_work_budget(1 << 40),
+            .with_input_bytes(1 << 40),
         package: fsl_replay_spine::spine::PackageEmissionLimits::default()
             .with_output_bytes(1 << 40),
         ..SpineLimits::default()
@@ -64,7 +63,10 @@ pub(crate) fn model_fixture(body: &str) -> Fixture {
         "language \"ix:native\" edition \"1-draft\";\n{MODEL_PROFILE}\
          model M = \"acme/orders\";\n{body}"
     );
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()], fixture.bounds(), fixture.storage())
+            .unwrap();
     let compiled = spine(&source, &packages);
     Fixture {
         source,
@@ -76,13 +78,17 @@ pub(crate) fn model_fixture(body: &str) -> Fixture {
 impl Fixture {
     /// The declared type of `function`'s one parameter.
     pub(crate) fn declared(&self, function: &str) -> ValueType {
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let graph = self.compiled.package.checker_record();
         let callable = graph
             .checked()
             .functions()
             .callable(function)
             .expect("declared");
-        callable.parameters()[0].1.clone()
+        callable.parameters()[0]
+            .1
+            .checked_copy(fixture.bounds(), fixture.storage())
+            .expect("the declared fixture type fits")
     }
 
     pub(crate) fn record_id(&self, name: &str) -> NodeKey {
@@ -115,7 +121,10 @@ impl Fixture {
 
     pub(crate) fn witness(&self, function: &str, value: &WitnessValue) -> ReplayRequestWire {
         let parameter = self.parameter(function);
-        let text = value.to_value_text().unwrap();
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let text = value
+            .to_value_text(fixture.bounds(), fixture.storage())
+            .unwrap();
         let transcript = format!(
             "<<<assertion|{function}|c|{}={text}>>>",
             fsl_replay_base::test_support::pn(&parameter)
