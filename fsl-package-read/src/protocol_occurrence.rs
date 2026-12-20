@@ -1218,9 +1218,27 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
+    use crate::term_scan::deep::limits as test_limits;
 
     fn key(name: &str) -> NodeKey {
-        NodeKey::new("pkg", vec![PathSegment::Text(name.to_owned())], 0).expect("a structural key")
+        let (bounds, storage) = test_limits();
+        fsl_semantics::check::structural_node_key(
+            "pkg",
+            vec![PathSegment::Text(name.to_owned())],
+            0,
+            &bounds,
+            &storage,
+        )
+        .expect("a structural key")
+    }
+
+    /// Runs `body` under limits generous enough for the test inputs.
+    fn with_limits<R>(body: impl FnOnce(Limits<'_>) -> R) -> R {
+        let (bounds, storage) = test_limits();
+        body(Limits {
+            bounds: &bounds,
+            storage: &storage,
+        })
     }
 
     fn control(name: &str, operator: ControlOperator, args: Vec<(&str, Term)>) -> Raw {
@@ -1254,7 +1272,8 @@ mod tests {
     #[test]
     fn a_string_maximum_is_not_an_integer_maximum() {
         let ok = repeat(Term::Integer(Integer::from(3_i64)));
-        let dimensions = held(&ok).expect("an integer maximum is read");
+        let dimensions =
+            with_limits(|limits| held(&ok, limits)).expect("an integer maximum is read");
         assert_eq!(
             dimensions
                 .into_iter()
@@ -1267,7 +1286,7 @@ mod tests {
         );
         let text = repeat(Term::Text("3".to_owned()));
         assert_eq!(
-            held(&text).err(),
+            with_limits(|limits| held(&text, limits)).err(),
             Some(OccurrenceRefusal::Malformed {
                 node: key("R"),
                 member: "maximum",
@@ -1284,21 +1303,20 @@ mod tests {
         };
         let three = checked(serde_json::json!(3));
         let digits = checked(serde_json::json!("3"));
+        let read = |kind, value: &_| {
+            with_limits(|limits| read_literal(kind, value, limits))
+                .expect("a literal within bounds")
+        };
         assert!(matches!(
-            read_literal(LiteralKind::Integer, &three),
+            read(LiteralKind::Integer, &three),
             Term::Integer(ref value) if *value == Integer::from(3_i64)
         ));
         assert!(matches!(
-            read_literal(LiteralKind::Integer, &digits),
+            read(LiteralKind::Integer, &digits),
             Term::Integer(ref value) if *value == Integer::from(3_i64)
         ));
-        assert!(
-            matches!(read_literal(LiteralKind::String, &digits), Term::Text(ref text) if text == "3")
-        );
-        assert!(matches!(
-            read_literal(LiteralKind::String, &three),
-            Term::Other
-        ));
+        assert!(matches!(read(LiteralKind::String, &digits), Term::Text(ref text) if text == "3"));
+        assert!(matches!(read(LiteralKind::String, &three), Term::Other));
     }
 
     /// An `effect` is owned through the `attempt` it is of; any other node
@@ -1387,7 +1405,8 @@ mod tests {
     }
 
     fn entries(nodes: &[Raw]) -> Vec<ControlEntry> {
-        let mut derived = derive(nodes).expect("a derivable protocol");
+        let mut derived =
+            with_limits(|limits| derive(nodes, limits)).expect("a derivable protocol");
         assert_eq!(derived.len(), 1);
         derived.remove(0).schema.controls
     }
@@ -1440,7 +1459,7 @@ mod tests {
             control("Fin", ControlOperator::Check, Vec::new()),
         ];
         assert_eq!(
-            derive(&nodes).err(),
+            with_limits(|limits| derive(&nodes, limits)).err(),
             Some(OccurrenceRefusal::UnknownNode { node: key("P") })
         );
     }
@@ -1454,18 +1473,41 @@ mod stack_safety {
 
     use super::*;
     use crate::term_scan::deep::{
-        aggregate_chain, binding_chain, dismantle, id, on_small_stack, DEPTH,
+        aggregate_chain, binding_chain, dismantle, id, limits as test_limits, on_small_stack, DEPTH,
     };
 
     fn key(name: &str) -> NodeKey {
-        NodeKey::new("pkg", vec![PathSegment::Text(name.to_owned())], 0).expect("a structural key")
+        let (bounds, storage) = test_limits();
+        fsl_semantics::check::structural_node_key(
+            "pkg",
+            vec![PathSegment::Text(name.to_owned())],
+            0,
+            &bounds,
+            &storage,
+        )
+        .expect("a structural key")
+    }
+
+    /// Runs `body` under limits generous enough for the test inputs.
+    fn with_limits<R>(body: impl FnOnce(Limits<'_>) -> R) -> R {
+        let (bounds, storage) = test_limits();
+        body(Limits {
+            bounds: &bounds,
+            storage: &storage,
+        })
     }
 
     /// A term as text, from the recursion this module's walks replaced.
     fn shape(term: &Term) -> String {
         match term {
             Term::Ref(key) => format!("ref:{key:?}"),
-            Term::Integer(integer) => format!("int:{integer}"),
+            Term::Integer(integer) => {
+                let (bounds, storage) = test_limits();
+                let text = integer
+                    .to_decimal_text(&bounds, &storage)
+                    .expect("an integer within bounds");
+                format!("int:{text}")
+            }
             Term::Text(text) => format!("text:{text}"),
             Term::List(items) => format!(
                 "[{}]",
@@ -1501,6 +1543,7 @@ mod stack_safety {
     fn recursive_read(
         term: &CheckedTerm,
         keys: &mut dyn FnMut(&filament_contract_model::CheckedNodeId) -> Option<NodeKey>,
+        limits: Limits<'_>,
     ) -> (Option<String>, Term) {
         match term {
             CheckedTerm::Reference { target } => {
@@ -1508,18 +1551,21 @@ mod stack_safety {
             }
             CheckedTerm::Literal {
                 value_kind, value, ..
-            } => (None, read_literal(*value_kind, value)),
+            } => (
+                None,
+                read_literal(*value_kind, value, limits).expect("a literal within bounds"),
+            ),
             CheckedTerm::Aggregate { members, .. } => (
                 None,
                 aggregate(
                     members
                         .iter()
-                        .map(|member| recursive_read(member, keys))
+                        .map(|member| recursive_read(member, keys, limits))
                         .collect(),
                 ),
             ),
             CheckedTerm::Binding { name, value, .. } => {
-                (Some(name.to_string()), recursive_read(value, keys).1)
+                (Some(name.to_string()), recursive_read(value, keys, limits).1)
             }
             _ => (None, Term::Other),
         }
@@ -1552,13 +1598,26 @@ mod stack_safety {
     fn read_term_matches_the_recursive_form() {
         let term = ordinary();
         let (mut asked, mut reference_asked) = (Vec::new(), Vec::new());
-        let read = read_term(&term, &mut |target| {
-            asked.push(target.clone());
-            Some(key("k"))
-        });
-        let expected = recursive_read(&term, &mut |target| {
-            reference_asked.push(target.clone());
-            Some(key("k"))
+        let read = with_limits(|limits| {
+            read_term(
+                &term,
+                &mut |target| {
+                    asked.push(target.clone());
+                    Ok(Some(key("k")))
+                },
+                limits,
+            )
+        })
+        .expect("a term within bounds");
+        let expected = with_limits(|limits| {
+            recursive_read(
+                &term,
+                &mut |target| {
+                    reference_asked.push(target.clone());
+                    Some(key("k"))
+                },
+                limits,
+            )
         });
         assert_eq!(read.0, expected.0);
         assert_eq!(shape(&read.1), shape(&expected.1));
@@ -1573,7 +1632,8 @@ mod stack_safety {
         on_small_stack(|| {
             let leaf = CheckedTerm::literal_text(id(1), "x");
             let term = aggregate_chain(DEPTH, binding_chain(1, "b", leaf));
-            let (name, read) = read_term(&term, &mut |_| None);
+            let (name, read) = with_limits(|limits| read_term(&term, &mut |_| Ok(None), limits))
+                .expect("a term within bounds");
             assert_eq!(name, None);
             assert_eq!(spine(&read), DEPTH);
             drop(read);
@@ -1586,7 +1646,8 @@ mod stack_safety {
     fn read_term_reads_a_deep_binding_chain() {
         on_small_stack(|| {
             let term = binding_chain(DEPTH, "b", CheckedTerm::literal_text(id(1), "x"));
-            let (name, read) = read_term(&term, &mut |_| None);
+            let (name, read) = with_limits(|limits| read_term(&term, &mut |_| Ok(None), limits))
+                .expect("a term within bounds");
             assert_eq!(name.as_deref(), Some("b"));
             assert_eq!(shape(&read), "text:x");
             dismantle(term);
@@ -1613,24 +1674,35 @@ mod stack_safety {
     /// recursive form did.
     #[test]
     fn member_term_matches_the_recursive_form() {
-        fn recursive(member: &MemberTerm) -> (Option<String>, Term) {
+        fn recursive(member: &MemberTerm, limits: Limits<'_>) -> (Option<String>, Term) {
             match member {
-                MemberTerm::Leaf(value) => (None, leaf(value)),
-                MemberTerm::Group(value) => (None, group(value)),
+                MemberTerm::Leaf(value) => {
+                    (None, leaf(value, limits).expect("a leaf within bounds"))
+                }
+                MemberTerm::Group(value) => {
+                    (None, group(value, limits).expect("a group within bounds"))
+                }
                 MemberTerm::Binding(binding) => (
                     Some(binding.name.clone()),
                     match &binding.value {
                         BindingValue::Aggregate(value) => {
-                            aggregate(value.members.iter().map(recursive).collect())
+                            aggregate(
+                                value
+                                    .members
+                                    .iter()
+                                    .map(|member| recursive(member, limits))
+                                    .collect(),
+                            )
                         }
-                        other => flat_binding_value(other),
+                        other => flat_binding_value(other, limits).expect("a value within bounds"),
                     },
                 ),
             }
         }
         let member = member_chain(3);
-        let (name, term) = member_term(&member);
-        let (expected_name, expected) = recursive(&member);
+        let (name, term) =
+            with_limits(|limits| member_term(&member, limits)).expect("a member within bounds");
+        let (expected_name, expected) = with_limits(|limits| recursive(&member, limits));
         assert_eq!(name, expected_name);
         assert_eq!(shape(&term), shape(&expected));
     }
@@ -1640,7 +1712,8 @@ mod stack_safety {
     fn member_term_adapts_a_deep_member_on_a_small_stack() {
         on_small_stack(|| {
             let member = member_chain(DEPTH);
-            let (name, term) = member_term(&member);
+            let (name, term) =
+                with_limits(|limits| member_term(&member, limits)).expect("a member within bounds");
             assert_eq!(name.as_deref(), Some("b"));
             assert_eq!(spine(&term), DEPTH);
             drop(term);

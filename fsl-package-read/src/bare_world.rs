@@ -858,7 +858,7 @@ impl BarePackage<'_> {
 #[cfg(test)]
 mod stack_safety {
     use super::holds_reference;
-    use crate::term_scan::deep::{on_small_stack, DEPTH};
+    use crate::term_scan::deep::{limits, on_small_stack, DEPTH};
     use filament_exact::{CardinalityBound, CollectionKind, CollectionType, ValueType};
 
     /// The recursive form this module replaced.
@@ -873,13 +873,19 @@ mod stack_safety {
     }
 
     fn wrapped(depth: usize, innermost: ValueType) -> ValueType {
+        let (bounds, storage) = limits();
         (0..depth).fold(innermost, |inner, level| match level % 2 {
-            0 => ValueType::Option(std::sync::Arc::new(inner)),
-            _ => ValueType::collection(CollectionType::new(
-                CollectionKind::Sequence,
-                inner,
-                CardinalityBound::new(0, 3).ok(),
-            )),
+            0 => ValueType::option(inner, &bounds, &storage).unwrap(),
+            _ => ValueType::collection(
+                CollectionType::new(
+                    CollectionKind::Sequence,
+                    inner,
+                    CardinalityBound::new(0, 3).ok(),
+                ),
+                &bounds,
+                &storage,
+            )
+            .unwrap(),
         })
     }
 

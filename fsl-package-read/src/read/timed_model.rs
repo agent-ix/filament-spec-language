@@ -1758,9 +1758,14 @@ mod intake_proofs {
         let text_type = literal_type(binding(&source.body, "kind").unwrap()).unwrap();
         let text = |value: &str| CheckedTerm::literal_text(text_type.clone(), value);
         let integer = |value| CheckedTerm::literal_integer(text_type.clone(), value);
+        let (bounds, storage) = crate::term_scan::deep::limits();
         let integer_type = || {
             checked_id(
-                fsl_semantics::check::builtin_integer_type_key(&source.node_id.package)
+                fsl_semantics::check::builtin_integer_type_key(
+                    &source.node_id.package,
+                    &bounds,
+                    &storage,
+                )
                     .expect("the built-in integer key"),
             )
         };

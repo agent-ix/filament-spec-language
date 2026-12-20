@@ -73,6 +73,7 @@ mod tests {
                 .unwrap()
         };
         let claim = id("claim");
+        let (bounds, owner) = crate::term_scan::deep::limits();
         let root = id("expression");
         let first = id("first");
         let second = id("second");
@@ -87,7 +88,13 @@ mod tests {
             CheckedTerm::reference(last.clone()),
         ]);
         let mut complete = vec![&claim];
-        push_children(&term, &root, &mut complete, &mut normal::new_budget(&claim)).unwrap();
+        push_children(
+            &term,
+            &root,
+            &mut complete,
+            &mut normal::new_budget(&claim, &bounds, &owner),
+        )
+        .unwrap();
         assert_eq!(complete, [&claim, &last, &second, &first]);
 
         let work = usize::try_from(super::super::FORMULA_VISITS).unwrap();
@@ -96,7 +103,7 @@ mod tests {
         )
         .unwrap();
         for (used, held) in [(work - 64, 0), (0, storage - 4096)] {
-            let mut budget = normal::new_budget(&claim);
+            let mut budget = normal::new_budget(&claim, &bounds, &owner);
             budget.charge(used, held).unwrap();
             let mut reached = vec![&claim];
             assert_eq!(

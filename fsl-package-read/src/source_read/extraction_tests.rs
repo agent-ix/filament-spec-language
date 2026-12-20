@@ -43,8 +43,14 @@ fn conformance_tank_reads_back_with_a_bare_variable_rate_and_reset() {
         published_json("proposals/checked-package-v2/fixtures/positive-all-families.json");
     let package = super::tests::admitted_fixture("fixtures/positive-all-families.json", &envelope)
         .expect("the positive all-families fixture is admitted");
-    let read = super::read_hybrids(&package, 10_000).expect("the fixture reads back");
-    let name = |text: &str| filament_exact::Identifier::new(text).expect("an identifier");
+    let (bounds, storage) = crate::term_scan::deep::limits();
+    let read = super::read_hybrids(&package, 10_000, &bounds, &storage)
+        .expect("the fixture reads back");
+    let name = |text: &str| {
+        crate::exact::identifier(text, &bounds, &storage)
+            .expect("an identifier is within bounds")
+            .expect("an identifier")
+    };
     let [tank] = read.models.as_slice() else {
         panic!("one model: {:?}", read.models);
     };
@@ -71,7 +77,10 @@ fn conformance_tank_reads_back_with_a_bare_variable_rate_and_reset() {
                 invariant: HybridTerm::Boolean(true),
                 rates: vec![
                     HybridTerm::Variable(VariableIndex::new(1)),
-                    HybridTerm::Constant(filament_exact::Rational::from_integer(1_i64.into())),
+                    HybridTerm::Constant(
+                        crate::exact::of_integer(&1_i64.into(), &bounds, &storage)
+                            .expect("one within bounds"),
+                    ),
                 ],
                 transitions: vec![CheckedTransition {
                     target: ModeIndex::new(0),

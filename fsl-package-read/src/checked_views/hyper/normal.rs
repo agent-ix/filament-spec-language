@@ -1223,16 +1223,17 @@ mod tests {
     #[trace("FR-940-AC-84")]
     #[test]
     fn argument_identity_preserves_segments_and_swaps_only_the_trace() {
+        let (bounds, owner) = crate::term_scan::deep::limits();
         let root: CheckedNodeId = serde_json::from_value(serde_json::json!({
             "package": "test", "path": ["claim"], "ordinal": 0
         }))
         .unwrap();
         let graph = crate::wire_id::WireGraph::new([&root]).unwrap();
         let claim = OccurrenceKey::new(
-            graph.key(&root).unwrap(),
-            filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
+            graph.key(&root, &bounds, &owner).unwrap(),
+            crate::exact::origin("claim", 0, &bounds, &owner).unwrap(),
         );
-        let mut budget = new_budget(&root);
+        let mut budget = new_budget(&root, &bounds, &owner);
         let ordinary = HyperNormalSlot::Ordinary(1, 0)
             .normal(None, &mut budget, &claim)
             .unwrap();
@@ -1277,14 +1278,15 @@ mod tests {
     #[trace("FR-940-AC-84")]
     #[test]
     fn argument_normals_and_swap_spend_one_cumulative_allowance() {
+        let (bounds, owner) = crate::term_scan::deep::limits();
         let root: CheckedNodeId = serde_json::from_value(serde_json::json!({
             "package": "test", "path": ["claim"], "ordinal": 0
         }))
         .unwrap();
         let graph = crate::wire_id::WireGraph::new([&root]).unwrap();
         let claim = OccurrenceKey::new(
-            graph.key(&root).unwrap(),
-            filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
+            graph.key(&root, &bounds, &owner).unwrap(),
+            crate::exact::origin("claim", 0, &bounds, &owner).unwrap(),
         );
         let nodes = BTreeMap::new();
         let rows = [1, 0].map(|trace| Conjunct {
@@ -1332,7 +1334,7 @@ mod tests {
             Ok::<_, BareClauseRefusal>(())
         };
         for swaps in [false, true] {
-            let mut budget = new_budget(&root);
+            let mut budget = new_budget(&root, &bounds, &owner);
             let (work, storage) = (budget.work, budget.storage);
             run(&mut budget, swaps).unwrap();
             let (work, storage) = (work - budget.work, storage - budget.storage);
@@ -1341,12 +1343,21 @@ mod tests {
                     node: &root,
                     work,
                     storage,
+                bounds: &bounds,
+                owner: &owner,
                 },
                 swaps,
             )
             .unwrap();
             for (work, storage) in [(work - 1, storage), (work, storage - 1)] {
-                assert!(matches!(run(&mut Budget {node:&root,work,storage}, swaps),
+                let mut budget = Budget {
+                    node: &root,
+                    work,
+                    storage,
+                    bounds: &bounds,
+                    owner: &owner,
+                };
+                assert!(matches!(run(&mut budget, swaps),
                     Err(BareClauseRefusal::Pending { fact:"hyper-normal-form-work", node }) if node == root));
             }
         }
@@ -1362,25 +1373,24 @@ mod tests {
         use filament_semantic_value::fairness::{
             FairnessGranularity, FairnessKind, FairnessOperation,
         };
+        let (bounds, owner) = crate::term_scan::deep::limits();
         let root: CheckedNodeId = serde_json::from_value(serde_json::json!({
             "package": "test", "path": ["claim"], "ordinal": 0
         }))
         .expect("node id");
-        let owner = filament_exact::EffectiveId::new(
-            None,
-            filament_exact::OriginalDeclarationKey::new("test", "ConfigVersion"),
-        );
+        let original = crate::exact::original_key("test", "ConfigVersion", &bounds, &owner).unwrap();
+        let effective = crate::exact::effective_id(None, original, &bounds, &owner).unwrap();
         let x = FairnessConstraint::new(
             FairnessKind::Weak,
-            FairnessOperation::new(owner.clone(), "step".into()),
+            FairnessOperation::new(effective.clone(), "step".into()),
             FairnessGranularity::Whole,
         );
         let y = FairnessConstraint::new(
             FairnessKind::Strong,
-            FairnessOperation::new(owner, "attemptUpdate".into()),
+            FairnessOperation::new(effective, "attemptUpdate".into()),
             FairnessGranularity::Each,
         );
-        let mut budget = new_budget(&root);
+        let mut budget = new_budget(&root, &bounds, &owner);
         let xy = fairness_set(vec![x.clone(), y.clone(), x.clone()], &mut budget)
             .expect("first occurrences");
         let yx = vec![y, x];
@@ -1395,7 +1405,7 @@ mod tests {
             same_fairness(&xy, &yx, &mut budget),
             Err(BareClauseRefusal::Pending { fact: "hyper-normal-form-work", node }) if node == root
         ));
-        let mut budget = new_budget(&root);
+        let mut budget = new_budget(&root, &bounds, &owner);
         budget.storage = 0;
         assert!(matches!(
             fairness_set(xy, &mut budget),
@@ -1407,14 +1417,15 @@ mod tests {
     #[trace("FR-940-AC-16")]
     #[test]
     fn atom_free_formulas_and_swap_trials_share_finite_work_and_storage() {
+        let (bounds, owner) = crate::term_scan::deep::limits();
         let root: CheckedNodeId = serde_json::from_value(serde_json::json!({
             "package": "test", "path": ["claim"], "ordinal": 0
         }))
         .expect("node id");
         let graph = crate::wire_id::WireGraph::new([&root]).expect("graph");
         let claim = OccurrenceKey::new(
-            graph.key(&root).expect("key"),
-            filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
+            graph.key(&root, &bounds, &owner).expect("key"),
+            crate::exact::origin("claim", 0, &bounds, &owner).expect("origin"),
         );
         let nodes = BTreeMap::new();
         let slots = BTreeMap::new();
@@ -1435,6 +1446,8 @@ mod tests {
                 node: &root,
                 work,
                 storage,
+                bounds: &bounds,
+                owner: &owner,
             };
             copy_group_with_budget(
                 Inputs {
@@ -1475,6 +1488,7 @@ mod tests {
     #[trace("FR-940-AC-16")]
     #[test]
     fn encoding_checks_the_complete_size_before_spending_or_allocating() {
+        let (bounds, owner) = crate::term_scan::deep::limits();
         let root: CheckedNodeId = serde_json::from_value(serde_json::json!({
             "package": "test", "path": ["claim"], "ordinal": 0
         }))
@@ -1484,6 +1498,8 @@ mod tests {
                 node: &root,
                 work,
                 storage,
+                bounds: &bounds,
+                owner: &owner,
             };
             assert!(matches!(
                 encode(b"x", &[], &mut budget),
@@ -1498,6 +1514,8 @@ mod tests {
             node: &root,
             work: 9,
             storage: 9,
+                bounds: &bounds,
+                owner: &owner,
         };
         assert_eq!(
             encode(b"x", &[], &mut budget).expect("exact bound").len(),
