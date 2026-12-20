@@ -2324,6 +2324,7 @@ fn emit_checked_never_returns_incomplete_across_the_fixture_set() {
                 | EmitRefusal::UseLocationInvariant { .. },
             ) => panic!("the fixture's consuming-use producer must remain available"),
             Err(EmitRefusal::Cancelled { .. }) => panic!("no handle was cancelled"),
+            Err(EmitRefusal::Stopped(_)) => panic!("no owner stopped the emitter"),
             Err(EmitRefusal::StaleProtocolReference { .. }) => {
                 panic!("the fixture set holds no protocol reference")
             }
