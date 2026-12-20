@@ -206,9 +206,8 @@ impl<'walk, 'state, 'tree, 'ctx, O> Host<'walk, 'state, 'tree, 'ctx, O> {
                         continue;
                     }
                     let identical = self.metadata(&mut |values| {
-                        values
-                            .budget
-                            .nodes_equal(clause.identity(), &observations.clause)
+                        let equal = values.nodes_equal(clause.identity(), &observations.clause);
+                        values.required(equal)
                     })?;
                     if !identical {
                         return Err(InputRefusal::ObservationsMismatch.into());
@@ -222,7 +221,8 @@ impl<'walk, 'state, 'tree, 'ctx, O> Host<'walk, 'state, 'tree, 'ctx, O> {
                 selected,
                 |key| {
                     self.metadata(&mut |values| {
-                        values.budget.nodes_equal(key, &observations.clause)
+                        let equal = values.nodes_equal(key, &observations.clause);
+                        values.required(equal)
                     })
                 },
                 |name| self.text_work(selected, name),

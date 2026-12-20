@@ -9,7 +9,7 @@
 use ix_trace_rs::implements;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{EffectiveId, Integer, NodeKey, ObjectReference, Value, ValueArc};
+use filament_exact::{EffectiveId, NodeKey, ObjectReference, Value, ValueArc};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_semantics::model::observation::Observation;
 use fsl_semantics::model::state::ModelState;
@@ -19,6 +19,8 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
+use super::clock_domain::construction_stop;
+use super::key_budget::ModelKeyExpansionError;
 use super::walk::{
     diagnostic_walk_with_observation, rows_of, sorted_contract_findings_at, stop, walk_of, Applied,
     CandidateCount, Row, Walk,
@@ -167,25 +169,38 @@ impl<'a> ModelSystem<'a> {
         {
             // A Clock reference in the record ranges over this universe's
             // declared places, never over nothing; no candidates, no domain.
-            let Some(clock_references) = self.clock_references_for(value_type, None)? else {
+            let Some(clock_references) = self.clock_references_for(value_type, None, ctx)? else {
                 return Ok(None);
             };
+            // Each candidate is charged as it is built, so the charge needs
+            // the context mutably while the space reads it.
             return super::domain::composite_values_with_clock_references(
                 value_type,
                 &references,
                 &clock_references,
                 self.types,
                 &self.record_orders,
-                || budget.charge(ctx),
-            );
+                ctx,
+                |ctx: &mut EvalContext<'_>| {
+                    budget.charge(ctx).map_err(ModelKeyExpansionError::from)
+                },
+            )
+            .map_err(construction_stop);
         }
-        let Some(domain) = self.value_domain(value_type, &references)? else {
+        let Some(domain) = self.value_domain(value_type, &references, ctx)? else {
             return Ok(None);
         };
         let mut values = Vec::new();
         let mut index = 0u128;
-        while let Some(value) = domain.nth(index) {
+        while let Some(value) = domain.nth(index, ctx).map_err(construction_stop)? {
             budget.charge(ctx)?;
+            values.try_reserve(1).map_err(|_| {
+                ExpansionStop::from_stop(filament_exact::Stop::Physical(
+                    filament_exact::PhysicalStop::Allocation {
+                        requested_bytes: size_of::<Value>(),
+                    },
+                ))
+            })?;
             values.push(value);
             index = index.saturating_add(1);
         }
@@ -197,11 +212,12 @@ impl<'a> ModelSystem<'a> {
     pub(crate) fn enumerates(
         &self,
         value_type: &filament_exact::ValueType,
+        ctx: &EvalContext<'_>,
     ) -> Result<bool, ExpansionStop> {
-        if !super::domain::enumerable_in(value_type, self.types) {
+        if !super::domain::enumerable_in(value_type, self.types, ctx).map_err(construction_stop)? {
             return Ok(false);
         }
-        self.clock_candidates_exist(value_type)
+        self.clock_candidates_exist(value_type, ctx)
     }
 
     /// The child-index paths of the leaves of `value_type` that
@@ -209,12 +225,17 @@ impl<'a> ModelSystem<'a> {
     pub(crate) fn unenumerable_paths(
         &self,
         value_type: &filament_exact::ValueType,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<Vec<u32>>, ExpansionStop> {
-        let mut paths = super::domain::unenumerable_paths(value_type, self.types);
-        if !self.clock_candidates_exist(value_type)? {
+        let mut paths = super::domain::unenumerable_paths(value_type, self.types, ctx)
+            .map_err(construction_stop)?;
+        if !self.clock_candidates_exist(value_type, ctx)? {
             // The Clock leaves cannot be ranged here (no declaration authority,
             // or too many places), so they are the unenumerable ones.
-            paths.extend(super::domain::clock_reference_paths(value_type, self.types));
+            paths.extend(
+                super::domain::clock_reference_paths(value_type, self.types, ctx)
+                    .map_err(construction_stop)?,
+            );
             paths.sort();
             paths.dedup();
         }
@@ -291,24 +312,39 @@ impl<'a> ModelSystem<'a> {
     }
 
     /// The application `operation` names at `row`, by its declaring type
-    /// and name in the row's effective view.
+    /// and name in the row's effective view, conformance decided under
+    /// `ctx`.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the conformance walk.
     pub(super) fn application_at(
         &self,
         row: &Row,
         operation: &OperationRef<'_>,
-    ) -> Option<&Application> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<&Application>, ExpansionStop> {
         if !self
             .types
-            .conforms(row.type_id().clone(), operation.receiver.clone())
+            .conforms(
+                row.type_id(),
+                &operation.receiver,
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .map_err(ExpansionStop::from_stop)?
         {
-            return None;
+            return Ok(None);
         }
-        self.applications
-            .get(row.type_id())?
-            .iter()
-            .find(|application| {
-                application.declaring == operation.declaring && application.name == operation.name
-            })
+        Ok(self
+            .applications
+            .get(row.type_id())
+            .and_then(|applications| {
+                applications.iter().find(|application| {
+                    application.declaring == operation.declaring
+                        && application.name == operation.name
+                })
+            }))
     }
 
     /// ADR-027 ST-1 and TS-3: every application of `operation` at the
@@ -452,7 +488,7 @@ impl<'a> ModelSystem<'a> {
         let mut contract = Vec::new();
         let mut successors = Vec::new();
         for row in &walk.rows {
-            let Some(application) = self.application_at(row, operation) else {
+            let Some(application) = self.application_at(row, operation, &walk.ctx())? else {
                 continue;
             };
             let clauses = walk.selected(row, application, select);
@@ -641,7 +677,7 @@ impl<'a> ModelSystem<'a> {
         domain: &super::BoundedDomain,
         candidates: &mut CandidateCount,
         construct_origins: &super::walk::DiagnosticOriginConstructor<'_>,
-        construct_value: &super::walk::DiagnosticValueConstructor<'_>,
+        _construct_value: &super::walk::DiagnosticValueConstructor<'_>,
         visitor: &dyn Fn(
             Value,
             fsl_semantics::model::object_environment::ReferenceOrigins,
@@ -649,30 +685,15 @@ impl<'a> ModelSystem<'a> {
         ) -> Result<(), ExpansionStop>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<(), ExpansionStop> {
-        let accounting = self
-            .diagnostic_budget
-            .as_ref()
-            .ok_or_else(|| stop(BROKEN))?;
-        let record = |cause| {
-            if let Err(original) = self.remember_diagnostic_stop(cause) {
-                let mut first = accounting.stopped.lock().expect("diagnostic stop lock");
-                if first.is_none() {
-                    *first = Some(original);
-                }
-            }
-        };
-        let fund = |bytes| super::walk::fund_reference_origins(self, bytes);
+        if self.diagnostic_budget.is_none() {
+            return Err(stop(BROKEN));
+        }
         for index in 0..domain.cardinality {
             candidates.charge(ctx)?;
             let (value, origins) = domain
                 .domain
-                .nth_with_origins(
-                    index,
-                    &fund,
-                    construct_value,
-                    &record,
-                    &Walk::origin_failure,
-                )?
+                .nth_with_origins(index, ctx)
+                .map_err(construction_stop)?
                 .ok_or_else(|| stop(BROKEN))?;
             visitor(value, construct_origins(origins)?, candidates)?;
         }
@@ -695,7 +716,7 @@ impl<'a> ModelSystem<'a> {
         let mut contract = Vec::new();
         let mut successors = Vec::new();
         for row in &walk.rows {
-            let Some(application) = self.application_at(row, operation) else {
+            let Some(application) = self.application_at(row, operation, &walk.ctx())? else {
                 continue;
             };
             let clauses = walk.selected(row, application, select);
@@ -738,7 +759,7 @@ impl<'a> ModelSystem<'a> {
         let mut successors = Vec::new();
         let mut transitions = Vec::new();
         for row in &walk.rows {
-            let Some(application) = self.application_at(row, operation) else {
+            let Some(application) = self.application_at(row, operation, &walk.ctx())? else {
                 continue;
             };
             let clauses = walk.selected(row, application, select);
@@ -779,7 +800,7 @@ impl<'a> ModelSystem<'a> {
         let rows = rows_of(self, observed.state(), ctx)?;
         let walk: Walk<'_, '_, '_> = walk_of(self, observed, None, ctx)?;
         for row in rows {
-            let Some(application) = self.application_at(&row, operation) else {
+            let Some(application) = self.application_at(&row, operation, &walk.ctx())? else {
                 continue;
             };
             let clauses = walk.selected(&row, application, select);
@@ -808,13 +829,13 @@ pub(crate) struct Observed<'s> {
     observation: OnceCell<Arc<Observation>>,
 }
 
-/// A field value as a departure from a base state names it.
+/// A field value as a departure from a base state names it. An integer or a
+/// string is not named: copying it needs the route's bounds, which the memo
+/// does not hold, so a state departing in one is observed afresh.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Held {
     Absent,
     Boolean(bool),
-    Integer(Integer),
-    String(String),
     Reference(ObjectReference),
 }
 
@@ -824,8 +845,6 @@ impl Held {
         Some(match value {
             None => Self::Absent,
             Some(Value::Boolean(held)) => Self::Boolean(*held),
-            Some(Value::Integer(held)) => Self::Integer(held.clone()),
-            Some(Value::String(held)) => Self::String(held.clone()),
             Some(Value::Reference(held)) => Self::Reference(held.clone()),
             Some(_) => return None,
         })
@@ -839,7 +858,7 @@ fn identical(left: &Value, right: &Value) -> bool {
     match (left, right) {
         (Value::Boolean(left), Value::Boolean(right)) => left == right,
         (Value::Integer(left), Value::Integer(right)) => left == right,
-        (Value::String(left), Value::String(right)) => left == right,
+        (Value::String(left), Value::String(right)) => left.as_str() == right.as_str(),
         (Value::Reference(left), Value::Reference(right)) => left == right,
         (Value::Option(left), Value::Option(right)) => ValueArc::ptr_eq(left, right),
         (Value::Composite(left), Value::Composite(right)) => ValueArc::ptr_eq(left, right),
@@ -881,7 +900,7 @@ fn departure(base: &ModelState, state: &ModelState) -> Option<Departure> {
                         population.clone(),
                         key.to_string(),
                         field.clone(),
-                        Held::of(held)?,
+                        Held::of(held.map(|held| &**held))?,
                     )),
                 }
             }
@@ -1015,40 +1034,43 @@ impl<'a> ModelSystem<'a> {
         ctx: &'s mut EvalContext<'b>,
     ) -> Result<Walk<'s, 'a, 'b>, ExpansionStop> {
         match self.remembered_observation(observed) {
-            Some(observation) => Ok(Walk {
-                result_policy: super::walk::ResultPolicy::FirstResult,
-                diagnostic_outcome_visitor: None,
-                dispatch_visitor: None,
-                diagnostic_recommendation_visitor: None,
-                diagnostic_origin_constructor: None,
-                diagnostic_value_constructor: None,
-                diagnostic_receiver_origin: None,
-                diagnostic_clause_stop: None,
-                diagnostic_clause_storage: None,
-                diagnostic_points: None,
-                diagnostic_selection: std::cell::RefCell::new(None),
-                diagnostic_package_clauses: None,
-                diagnostic_stop: None,
-                diagnostic_identity: None,
-                key_policy: None,
-                ctx: RefCell::new(ctx),
-                system: self,
-                state: observed.state(),
-                observation: Cow::Borrowed(observation.as_ref()),
-                rows: rows_of(self, observed.state().state(), ctx)?,
-                selected_cache: RefCell::new(BTreeMap::new()),
-                enforcement: None,
-                // Protocol attempts have no timed-profile selector authority.
-                // check_protocol_bounds runs the model's requires-bound
-                // preflight before an attempt can expand frames.
-                clock_selectors: None,
-                post_presence: None,
-                candidate_visitor: None,
-                omitted_preconditions: None,
-                visitor_stopped: std::cell::Cell::new(false),
-                plan_candidate_failure: RefCell::new(None),
-                retained_occurrences: std::cell::RefCell::new(filament_exact::Integer::one()),
-            }),
+            Some(observation) => {
+                let rows = rows_of(self, observed.state().state(), ctx)?;
+                Ok(Walk {
+                    result_policy: super::walk::ResultPolicy::FirstResult,
+                    diagnostic_outcome_visitor: None,
+                    dispatch_visitor: None,
+                    diagnostic_recommendation_visitor: None,
+                    diagnostic_origin_constructor: None,
+                    diagnostic_value_constructor: None,
+                    diagnostic_receiver_origin: None,
+                    diagnostic_clause_stop: None,
+                    diagnostic_clause_storage: None,
+                    diagnostic_points: None,
+                    diagnostic_selection: std::cell::RefCell::new(None),
+                    diagnostic_package_clauses: None,
+                    diagnostic_stop: None,
+                    diagnostic_identity: None,
+                    key_policy: None,
+                    ctx: RefCell::new(ctx),
+                    system: self,
+                    state: observed.state(),
+                    observation: Cow::Borrowed(observation.as_ref()),
+                    rows,
+                    selected_cache: RefCell::new(BTreeMap::new()),
+                    enforcement: None,
+                    // Protocol attempts have no timed-profile selector authority.
+                    // check_protocol_bounds runs the model's requires-bound
+                    // preflight before an attempt can expand frames.
+                    clock_selectors: None,
+                    post_presence: None,
+                    candidate_visitor: None,
+                    omitted_preconditions: None,
+                    visitor_stopped: std::cell::Cell::new(false),
+                    plan_candidate_failure: RefCell::new(None),
+                    retained_occurrences: std::cell::RefCell::new(filament_exact::Integer::one()),
+                })
+            }
             None => walk_of(self, observed.state(), None, ctx),
         }
     }
