@@ -411,8 +411,14 @@ fn real_public_enum_comparator_fault_retains_its_nested_ill_typed_cause() {
             );
             let result = route::with_ctx(|ctx| invoke(arguments(), ctx));
             if mixed_declarations {
-                let Err(CallFailure::Fault(fault)) = result else {
-                    panic!("real scheduled comparator producer");
+                // The bounded filament-eval delivers a broken body invariant as
+                // the body failure `Fault`.
+                let fault = match result {
+                    Err(CallFailure::Body(body)) => match *body {
+                        filament_eval::BodyFailure::Fault(fault) => fault,
+                        other => panic!("a body invariant fault, not {other:?}"),
+                    },
+                    other => panic!("real scheduled comparator producer, not {other:?}"),
                 };
                 assert_eq!(fault.stage(), "S6a");
                 assert_eq!(fault.invariant(), "checked-program-invariant");
@@ -428,9 +434,9 @@ fn real_public_enum_comparator_fault_retains_its_nested_ill_typed_cause() {
                     filament_semantic_value::catalog::Category::InternalFailure
                 );
                 if call {
-                    // A stop before the call's first dispatch, and a handle
-                    // cancelled before the call starts, both stop the call
-                    // before the faulting comparator runs.
+                    // A stop before the call's first dispatch stops the call
+                    // before the faulting comparator runs; a handle cancelled
+                    // before the call starts refuses the call at entry.
                     let stop_bounds = route::bounds();
                     let mut stopped = route::root(&stop_bounds).stopping_at(StopAtStep {
                         step: NonZeroU64::new(1).unwrap(),
@@ -441,8 +447,10 @@ fn real_public_enum_comparator_fault_retains_its_nested_ill_typed_cause() {
                     for cause in [CancelCause::Requested, CancelCause::Deadline] {
                         let cancelled = route::cancelled(cause);
                         let mut ctx = route::root(&cancelled);
-                        let evaluation = invoke(arguments(), &mut ctx).unwrap();
-                        assert_eq!(cancelled_by(&evaluation), Some(cause));
+                        assert!(matches!(
+                            invoke(arguments(), &mut ctx),
+                            Err(CallFailure::Cancelled(observed)) if observed == cause
+                        ));
                     }
                 }
             } else {
@@ -589,10 +597,6 @@ fn integers(values: &[i64]) -> Vec<Value> {
 
 fn typed(value_type: &ValueType) -> EqualityOperand {
     EqualityOperand::typed(copy_type(value_type))
-}
-
-fn converted(source: &ValueType, target: &ValueType) -> EqualityOperand {
-    EqualityOperand::converted(copy_type(source), copy_type(target))
 }
 
 /// The ill-typed refusal of an equality check that refused rather than
