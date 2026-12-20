@@ -697,7 +697,9 @@ fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
     let status = match &error {
         ProbabilitySourceError::Document(Document::Subject(failure)) => match failure.as_ref() {
             AdmissionFailure::Refused(_) => "refused",
-            AdmissionFailure::Incomplete(_) | AdmissionFailure::Fault(_) => "stopped",
+            AdmissionFailure::Incomplete(_)
+            | AdmissionFailure::Stopped(_)
+            | AdmissionFailure::Fault(_) => "stopped",
         },
         // FR-201 "Instancing outcomes": refusals of the entry, not stops.
         ProbabilitySourceError::Document(Document::Graph(
@@ -1095,6 +1097,12 @@ mod tests {
                     "observation-admission",
                     "missing-authority",
                 )),
+                "stopped",
+            ),
+            (
+                AdmissionFailure::Stopped(filament_exact::Stop::Cancelled {
+                    cause: CancelCause::Requested,
+                }),
                 "stopped",
             ),
         ] {

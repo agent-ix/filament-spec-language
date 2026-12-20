@@ -2,8 +2,8 @@
 //! Independently derived elapsed ratios checked from source in a fresh process.
 
 use super::bounded::{
-    check_request_document_with_accounting, compile_source_with, document, mutate,
-    request_with_accounting, run, run_with,
+    check_request_document, compile_source_with, document, mutate, request_with_mode, run,
+    run_with,
 };
 use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
@@ -80,13 +80,11 @@ fn requests() -> &'static [Value; 2] {
     REQUESTS.get_or_init(|| {
         [">=", "<="].map(|comparison| {
             let source = source(comparison);
-            let accounting = accounting();
-            let (request, settlement) = request_with_accounting(
+            let (request, settlement) = request_with_mode(
                 &source,
                 &snapshot(),
                 ExactProbLimits::default(),
                 &domain(),
-                accounting,
                 false,
             );
             let mut request = request.unwrap_or_else(|| {
@@ -95,23 +93,16 @@ fn requests() -> &'static [Value; 2] {
             request["limits"]["states"] = json!(4096);
             request["limits"]["edges"] = json!(65_536);
             request["limits"]["storage_bytes"] = json!(512_000_000);
-            request["limits"]["stages"]["accounting.work_units"] = json!(accounting.work_units);
             request
         })
     })
-}
-
-fn accounting() -> filament_exact::ScalarLimits {
-    let mut limits = fsl_replay::AccountingLimits::default().0;
-    limits.work_units = 1 << 30;
-    limits
 }
 
 fn check(
     request: &Value,
     cancel: &Cancel,
 ) -> Result<fsl_replay::ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    check_request_document_with_accounting(request, None, accounting(), cancel)
+    check_request_document(request, None, cancel)
 }
 
 fn check_summary(
@@ -298,7 +289,7 @@ fn timed_delay_long_run_retains_caller_stops_without_a_truth_value() {
         cancel.cancel(cause);
         let result = check(original, &cancel);
         assert!(
-            matches!(result, Err(ProbabilityDocumentError::Cancelled(found)) if found == cause),
+            matches!(&result, Err(error) if super::bounded::cancel_cause_of(error) == Some(cause)),
             "{}",
             check_summary(&result)
         );
@@ -319,12 +310,12 @@ fn timed_delay_long_run_retains_caller_stops_without_a_truth_value() {
         );
     }
     let mut request = original.clone();
-    request["limits"]["stages"]["accounting.work_units"] = json!(0);
+    request["limits"]["stages"]["exact_prob.max_state_edge_visits"] = json!(0);
     let (code, output) = run(&request);
     assert_eq!(code, 2, "{output}");
     assert_eq!(output["status"], "stopped", "{output}");
     assert_eq!(
-        output["limit"]["setting"], "accounting.work_units",
+        output["limit"]["setting"], "exact_prob.max_state_edge_visits",
         "{output}"
     );
     assert!(output.get("value").is_none(), "{output}");

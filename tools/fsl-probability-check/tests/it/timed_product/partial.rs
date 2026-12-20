@@ -152,10 +152,7 @@ fn an_initially_holding_clock_goal_has_zero_elapsed_lower() {
 fn clock_reading_exact_and_upper_documents_stay_outside_the_lower_profile() {
     let source = no_operation_source().replace("<= 3 ms", ">= 1 ms");
     let request = assert_partial_mean_time_lower(&source, 1, 1);
-    let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
-        &ExactProbLimits::default(),
-        fsl_replay::AccountingLimits::default().0,
-    );
+    let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(&ExactProbLimits::default());
     let cancel = filament_exact::Cancel::new();
     let base = fsl_replay::read_value_bounds_probability_certificate(
         request["certificate"].as_str().unwrap().as_bytes(),
@@ -525,10 +522,7 @@ fn a_finite_lower_equal_to_the_claim_threshold_acquires_no_replay_token() {
             witness.subsystem = Some(Box::new(
                 fsl_replay::subsystem_from_bytes(
                     &bytes,
-                    fsl_replay::ProbabilityDocumentLimits::for_exact(
-                        &ExactProbLimits::default(),
-                        fsl_replay::AccountingLimits::default().0,
-                    ),
+                    fsl_replay::ProbabilityDocumentLimits::for_exact(&ExactProbLimits::default()),
                     &filament_exact::Cancel::new(),
                 )
                 .unwrap(),
@@ -592,10 +586,7 @@ fn a_delay_only_original_policy_is_rejected_without_a_replay_token() {
             witness.subsystem = Some(Box::new(
                 fsl_replay::subsystem_from_bytes(
                     &bytes,
-                    fsl_replay::ProbabilityDocumentLimits::for_exact(
-                        &ExactProbLimits::default(),
-                        fsl_replay::AccountingLimits::default().0,
-                    ),
+                    fsl_replay::ProbabilityDocumentLimits::for_exact(&ExactProbLimits::default()),
                     &filament_exact::Cancel::new(),
                 )
                 .unwrap(),

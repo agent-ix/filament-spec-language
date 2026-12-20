@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Cyclic MDP certificates checked in a fresh analyzer-free process.
 use super::bounded::{
-    alter_keys, document, mutate, request_with, request_with_accounting, run, swap_source,
+    alter_keys, document, mutate, request_with, request_with_mode, run, swap_source,
 };
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 const SNAPSHOT: &[u8] = include_bytes!("../fixtures/link.snapshot.json");
-const CYCLIC_MDP_PRODUCER_WORK: u64 = 10_000_000;
 fn domain() -> String {
     include_str!("../fixtures/reward.semantic-ir.json").replace(
         "\"typeRef\":\"ix://filament/native/Boolean\"}],\"post\"",
@@ -51,16 +50,8 @@ fn a_partial_mdp_reward_lower_checks_every_enabled_action() {
         );
     let mut limits = ExactProbLimits::default();
     limits.model.limits.max_states = 1;
-    let mut accounting = fsl_replay::AccountingLimits::default().0;
-    accounting.work_units = CYCLIC_MDP_PRODUCER_WORK;
-    let (requests, settlement) = super::bounded::requests_with_accounting(
-        &source,
-        SNAPSHOT,
-        limits,
-        domain().as_bytes(),
-        accounting,
-        false,
-    );
+    let (requests, settlement) =
+        super::bounded::requests_with_mode(&source, SNAPSHOT, limits, domain().as_bytes(), false);
     let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = &settlement else {
         panic!("a partial reward lower settles terminal: {settlement:?}");
     };
@@ -139,14 +130,11 @@ fn proof(source: &str) -> Value {
     request.unwrap_or_else(|| panic!("expected MDP proof: {settlement:?}\n{source}"))
 }
 fn proof_with_producer_allowance(source: &str) -> Value {
-    let mut accounting = fsl_replay::AccountingLimits::default().0;
-    accounting.work_units = CYCLIC_MDP_PRODUCER_WORK;
-    let (request, settlement) = request_with_accounting(
+    let (request, settlement) = request_with_mode(
         source,
         SNAPSHOT,
         ExactProbLimits::default(),
         domain().as_bytes(),
-        accounting,
         false,
     );
     request

@@ -420,12 +420,15 @@ fn cyclic_evidence_mutations_and_caller_controls_prevent_acceptance() {
         assert_ne!(code, 0, "{name}: {output}");
         assert_eq!(output["status"], "stopped", "{name}: {output}");
     }
-    let mut work = request;
-    work["limits"]["stages"]["accounting.work_units"] = json!(0);
-    let (code, output) = run(&work);
+    let mut visits = request;
+    visits["limits"]["stages"]["exact_prob.max_state_edge_visits"] = json!(0);
+    let (code, output) = run(&visits);
     assert_ne!(code, 0, "{output}");
     assert_eq!(output["status"], "stopped");
-    assert_eq!(output["limit"]["setting"], "accounting.work_units");
+    assert_eq!(
+        output["limit"]["setting"],
+        "exact_prob.max_state_edge_visits"
+    );
     assert!(output.get("value").is_none());
 }
 
@@ -446,7 +449,7 @@ fn native_acyclicity_probe_uses_native_counts_and_working_storage_without_transp
         };
         let snapshots = [(initial.clone(), SNAPSHOT.to_vec())].into_iter().collect();
         let spine = fsl_replay::spine::SpineLimits::default();
-        let system = ModelSystem::new(ModelSimulationRequest {
+        let request = ModelSimulationRequest {
             input: fsl_eval::simulation::model::ModelCheckInput::source(checked.package()),
             packages: &packages,
             snapshots: &snapshots,
@@ -464,9 +467,11 @@ fn native_acyclicity_probe_uses_native_counts_and_working_storage_without_transp
                 expansion: ExpansionLimits {
                     max_candidates: 100_000,
                 },
-                meter: fsl_replay::AccountingLimits::default().0,
                 emit: spine.package.emit(),
             },
+        };
+        let system = super::bounded::with_route(&Cancel::new(), |ctx| {
+            ModelSystem::new(request, ctx)
         })
         .unwrap();
         fsl_analyze::analyze::acyclic_model_graph(&system, &exact, cancel)
@@ -509,10 +514,9 @@ fn native_acyclicity_probe_uses_native_counts_and_working_storage_without_transp
     ));
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
-    assert!(matches!(
-        probe(&source, ExactProbLimits::default(), &cancel),
-        Err(fsl_replay::ProbabilityDocumentError::Cancelled(
-            CancelCause::Requested
-        ))
-    ));
+    let result = probe(&source, ExactProbLimits::default(), &cancel);
+    assert!(
+        matches!(&result, Err(error) if super::bounded::cancel_cause_of(error) == Some(CancelCause::Requested)),
+        "{result:?}"
+    );
 }

@@ -8,8 +8,8 @@
 //! emits for the same model, with the values the criterion names.
 
 use super::bounded::{
-    document, model_source, mutate, replace_source, request_with, request_with_accounting,
-    requests_offering, requests_with_mode, run, DOMAIN,
+    document, model_source, mutate, replace_source, request_with, requests_offering,
+    requests_with_mode, run, DOMAIN,
 };
 use super::certificate_kinds::likely;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -27,7 +27,6 @@ pub(crate) mod mutation;
 
 const SNAPSHOT: &[u8] = include_bytes!("../fixtures/link.snapshot.json");
 const VALUE_BOUNDS: &str = "filament.probability-objective/value-bounds/v1";
-const BOUNDED_FAIR_PRODUCER_WORK: u64 = 10_000_000;
 
 fn domain() -> String {
     include_str!("../fixtures/reward.semantic-ir.json").replace(
@@ -126,16 +125,7 @@ fn bounded_fair_source() -> String {
 }
 
 fn bounded_fair_proof(source: &str) -> Value {
-    let mut accounting = fsl_replay::AccountingLimits::default().0;
-    accounting.work_units = BOUNDED_FAIR_PRODUCER_WORK;
-    let (request, settlement) = request_with_accounting(
-        source,
-        SNAPSHOT,
-        ExactProbLimits::default(),
-        DOMAIN,
-        accounting,
-        false,
-    );
+    let (request, settlement) = request_with(source, SNAPSHOT, ExactProbLimits::default(), DOMAIN);
     request.unwrap_or_else(|| panic!("the bounded-fair proof is emitted: {settlement:?}"))
 }
 
@@ -1891,14 +1881,13 @@ fn from_two_initials(
             expansion: ExpansionLimits {
                 max_candidates: 100_000,
             },
-            meter: fsl_replay::AccountingLimits::default().0,
             emit: limits.package.emit(),
         },
     };
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: simulation.limits.meter.work_units,
-            output_bytes: simulation.limits.meter.projection_bytes,
+            work_units: u64::MAX,
+            output_bytes: simulation.limits.emit.output_bytes,
         },
     );
     let item = fsl_analyze::analyze::exact_probabilistic_item(
