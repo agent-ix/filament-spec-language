@@ -57,6 +57,7 @@ pub trait Ample<S: TransitionSystem> {
         state: &S::State,
         findings: &[S::Finding],
         successors: &[(&S::TransitionId, bool)],
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Choice<S::TransitionId>, ExpansionStop>;
 }
 
@@ -1180,6 +1181,7 @@ where
                 &expansion.findings,
                 &mut successors,
                 &mut known,
+                ctx,
             )? {
                 Ok(()) => {}
                 Err(cause) => {
@@ -1363,6 +1365,7 @@ fn apply_ample_choice<S: RetainedTransitionSystem>(
     findings: &[S::Finding],
     successors: &mut Vec<CanonicalSuccessor<S>>,
     known: &mut SeenSet,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Result<(), CatalogCode>, SpillStorageError> {
     let Some(ample) = ample else {
         return Ok(Ok(()));
@@ -1371,7 +1374,7 @@ fn apply_ample_choice<S: RetainedTransitionSystem>(
     for (_, _, state_identity, transition, ..) in successors.iter() {
         candidates.push((transition, known.get(state_identity)?.is_none()));
     }
-    match ample.choose(source_state, findings, &candidates) {
+    match ample.choose(source_state, findings, &candidates, ctx) {
         Ok(Choice::All) => Ok(Ok(())),
         Ok(Choice::Only(chosen)) => {
             successors.retain(|(_, _, _, transition, ..)| chosen.contains(transition));
