@@ -226,3 +226,13 @@ pub fn fixture_object_reference(
     )
     .expect("a fixture object reference is admissible")
 }
+
+/// A whole-number terminal rational under the fixture limits.
+pub fn fixture_exact(value: i64) -> crate::ExactRational {
+    crate::ExactRational::new(
+        fixture_rational(value.unsigned_abs(), 1),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("a fixture terminal rational is admissible")
+}
