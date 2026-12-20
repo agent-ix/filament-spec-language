@@ -998,19 +998,27 @@ mod tests {
         assert_eq!(format!("{term:x?}"), format!("{mirror:x?}"));
     }
 
-    /// An integer as the oracle holds it: its `Debug` form, which also
-    /// decides its equality.
-    #[derive(Clone, Eq, PartialEq)]
-    pub(super) struct Shown(String);
+    /// An integer as the oracle holds it: written with the integer's own
+    /// `Debug` under the caller's flags, equal when its `Debug` form is.
+    #[derive(Clone, Copy)]
+    pub(super) struct Shown<'t>(&'t Integer);
 
-    impl std::fmt::Debug for Shown {
+    impl std::fmt::Debug for Shown<'_> {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str(&self.0)
+            std::fmt::Debug::fmt(self.0, f)
         }
     }
 
-    fn shown(value: &Integer) -> Shown {
-        Shown(format!("{value:?}"))
+    impl PartialEq for Shown<'_> {
+        fn eq(&self, other: &Self) -> bool {
+            format!("{:?}", self.0) == format!("{:?}", other.0)
+        }
+    }
+
+    impl Eq for Shown<'_> {}
+
+    fn shown(value: &Integer) -> Shown<'_> {
+        Shown(value)
     }
 
     /// The derived `Debug` of a term, kept as the hand form's oracle.
@@ -1019,33 +1027,33 @@ mod tests {
         reason = "the fields are read through the derived trait oracles"
     )]
     #[derive(Clone, Debug, Eq, PartialEq)]
-    enum Derived {
+    enum Derived<'t> {
         Bool(bool),
         Cond(bool),
-        Int(Shown),
-        Const(String),
-        Not(Box<Derived>),
-        And(Vec<Derived>),
-        Or(Vec<Derived>),
-        Implies(Box<Derived>, Box<Derived>),
-        Equal(Box<Derived>, Box<Derived>),
-        Compare(Comparison, Box<Derived>, Box<Derived>),
-        Add(Vec<Derived>),
-        Subtract(Box<Derived>, Box<Derived>),
-        Negate(Box<Derived>),
-        Scale(Shown, Box<Derived>),
-        Modulo(Box<Derived>, Shown),
-        If(Box<Derived>, Box<Derived>, Box<Derived>),
+        Int(Shown<'t>),
+        Const(&'t str),
+        Not(Box<Derived<'t>>),
+        And(Vec<Derived<'t>>),
+        Or(Vec<Derived<'t>>),
+        Implies(Box<Derived<'t>>, Box<Derived<'t>>),
+        Equal(Box<Derived<'t>>, Box<Derived<'t>>),
+        Compare(Comparison, Box<Derived<'t>>, Box<Derived<'t>>),
+        Add(Vec<Derived<'t>>),
+        Subtract(Box<Derived<'t>>, Box<Derived<'t>>),
+        Negate(Box<Derived<'t>>),
+        Scale(Shown<'t>, Box<Derived<'t>>),
+        Modulo(Box<Derived<'t>>, Shown<'t>),
+        If(Box<Derived<'t>>, Box<Derived<'t>>, Box<Derived<'t>>),
     }
 
-    fn derived(term: &Term) -> Derived {
-        let boxed = |term: &Term| Box::new(derived(term));
-        let all = |terms: &[Term]| terms.iter().map(derived).collect();
+    fn derived<'t>(term: &'t Term) -> Derived<'t> {
+        let boxed = |term: &'t Term| Box::new(derived(term));
+        let all = |terms: &'t [Term]| terms.iter().map(derived).collect();
         match term {
             Term::Bool(value) => Derived::Bool(*value),
             Term::Cond(value) => Derived::Cond(*value),
             Term::Int(value) => Derived::Int(shown(value)),
-            Term::Const(symbol) => Derived::Const(symbol.clone()),
+            Term::Const(symbol) => Derived::Const(symbol),
             Term::Not(inner) => Derived::Not(boxed(inner)),
             Term::And(terms) => Derived::And(all(terms)),
             Term::Or(terms) => Derived::Or(all(terms)),

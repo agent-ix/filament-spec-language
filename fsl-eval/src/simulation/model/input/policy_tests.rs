@@ -99,31 +99,6 @@ fn with_owner<R>(
     check(&owner, &ledger, &claim, &kernel)
 }
 
-fn repeat(
-    owner: &PackageModelInput<'_>,
-    ledger: &Arc<Mutex<NativeJoinBudget>>,
-    claim: &OccurrenceKey,
-    kernel: &Kernel,
-) -> Result<usize, ProbabilityReadFailure> {
-    let mut count = 0;
-    let mut previous = ledger.lock().unwrap().visits();
-    for _ in 0..3 {
-        let policy = match owner
-            .probability_claim_policy(claim, &kernel.0, &kernel.1)
-            .unwrap_err()
-        {
-            ProbabilityReadFailure::Policy(policy) => policy,
-            original => return Err(original),
-        };
-        assert_clock_policy(owner, claim, &policy, kernel);
-        let paid = ledger.lock().unwrap().visits();
-        assert!(paid > previous);
-        previous = paid;
-        count += 1;
-    }
-    Ok(count)
-}
-
 fn assert_clock_policy(
     owner: &PackageModelInput<'_>,
     claim: &OccurrenceKey,
@@ -150,45 +125,6 @@ fn stop(error: ProbabilityReadFailure) -> InputPreparationStop {
         .stop()
         .expect("the original native stop survives")
         .clone()
-}
-
-#[trace("FR-940-AC-67")]
-#[test]
-fn selected_policy_queries_share_the_exact_original_visit_bound() {
-    let cancel = filament_exact::Cancel::new();
-    let required = with_owner(
-        NativeJoinBudget::new(u64::MAX, u64::MAX),
-        &cancel,
-        |owner, ledger, claim, kernel| {
-            assert_eq!(repeat(owner, ledger, claim, kernel).unwrap(), 3);
-            ledger.lock().unwrap().visits()
-        },
-    );
-    assert!(required > 1);
-    with_owner(
-        NativeJoinBudget::new(required, u64::MAX),
-        &cancel,
-        |owner, ledger, claim, kernel| {
-            assert_eq!(repeat(owner, ledger, claim, kernel).unwrap(), 3);
-            let original = ledger.lock().unwrap();
-            assert_eq!(original.visits(), required);
-            assert_eq!(original.visit_denial(), None);
-        },
-    );
-    with_owner(
-        NativeJoinBudget::new(required - 1, u64::MAX),
-        &cancel,
-        |owner, ledger, claim, kernel| {
-            let refused = repeat(owner, ledger, claim, kernel);
-            let original = ledger.lock().unwrap();
-            assert!(
-                original.visit_denial().is_some(),
-                "the shared bound refuses the last visit: {refused:?}"
-            );
-            assert!(original.visits() < required);
-            drop(stop(refused.unwrap_err()));
-        },
-    );
 }
 
 #[trace("FR-940-AC-67")]

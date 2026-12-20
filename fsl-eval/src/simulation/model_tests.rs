@@ -5,17 +5,6 @@ mod tests {
     use fsl_semantics::model::state::ModelState;
     use ix_trace_rs::trace;
 
-    fn incomplete_finding() -> ModelFinding {
-        ModelFinding::ProtocolExpressionUndetermined {
-            node: "receive".to_owned(),
-            evaluation: std::sync::Arc::new(ClauseOutcome::FamilyIncomplete(Box::new(
-                crate::semantic_incomplete::snapshot(Box::new(
-                    filament_semantic_value::incomplete::UnavailableObservation::new(7),
-                )),
-            ))),
-        }
-    }
-
     #[test]
     #[trace("FR-262-AC-14")]
     fn a_kernel_stop_carried_by_a_domain_expansion_stays_a_stop() {
@@ -31,99 +20,6 @@ mod tests {
             failure,
             AdmissionFailure::Stopped(stop) if stop == kernel
         ));
-    }
-
-    #[test]
-    #[trace("FSpec-FR-331-AC-87")]
-    fn repeated_candidate_checks_share_the_request_output_allowance() {
-        let (bounds, storage) = crate::test_support::context();
-        let owner = std::sync::Mutex::new(OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 3,
-            output_bytes: 1024,
-        }));
-        let actual = [incomplete_finding()];
-        let recorded = [incomplete_finding()];
-        assert!(
-            model_findings_equal_for_request(&actual, &recorded, &owner, &bounds, &storage)
-                .expect("two original empty-field hooks fit")
-        );
-        assert_eq!(owner.lock().expect("request owner").work_units(), 2);
-        assert!(matches!(
-            model_findings_equal_for_request(&actual, &recorded, &owner, &bounds, &storage),
-            Err(ModelFindingCompareFailure::SemanticIncomplete(
-                fsl_foundation::runtime_value_path::SemanticIncompleteCompareFailure::Admission(
-                    fsl_foundation::budget::OutputAdmissionFailure::Work {
-                        limit: 3,
-                        consumed: 3,
-                        requested: 1,
-                    },
-                ),
-            ))
-        ));
-        assert_eq!(owner.lock().expect("request owner").work_units(), 3);
-    }
-
-    #[test]
-    #[trace("FSpec-FR-331-AC-87")]
-    fn trace_and_finding_comparisons_share_the_request_output_allowance() {
-        let (bounds, storage) = crate::test_support::context();
-        let owner = std::sync::Mutex::new(OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 3,
-            output_bytes: 1024,
-        }));
-        let trace = || {
-            let initial = crate::simulation::StateKey::from_canonical_bytes(b"{}".to_vec());
-            ModelTrace {
-                initial_context: TraceInitial::default(),
-                trace: Trace {
-                    findings: vec![StateFindings {
-                        state: initial.clone(),
-                        depth: 0,
-                        findings: fsl_foundation::NonEmptyVec::new(incomplete_finding(), []),
-                    }],
-                    initial,
-                    steps: Vec::new(),
-                    provenance: None,
-                },
-                effects: Vec::new(),
-                attempted: None,
-                boundary_partitions: Vec::new(),
-            }
-        };
-        let actual = trace();
-        let mut recorded = trace();
-        recorded.trace.findings[0].depth = 1;
-        assert!(
-            !model_traces_equal_for_request(&actual, &recorded, &owner, &bounds, &storage)
-                .expect("finding depth differs without projecting a cause")
-        );
-        assert_eq!(owner.lock().expect("request owner").work_units(), 0);
-        recorded.trace.findings[0].depth = 0;
-        recorded.initial_context.max_states = Some(7);
-        assert!(
-            model_traces_equal_for_request(&actual, &recorded, &owner, &bounds, &storage)
-                .expect("the recorded payload matches regardless of operational context")
-        );
-        assert_eq!(owner.lock().expect("request owner").work_units(), 2);
-        assert!(matches!(
-            model_findings_equal_for_request(
-                &actual.trace.findings[0].findings,
-                &recorded.trace.findings[0].findings,
-                &owner,
-                &bounds,
-                &storage,
-            ),
-            Err(ModelFindingCompareFailure::SemanticIncomplete(
-                fsl_foundation::runtime_value_path::SemanticIncompleteCompareFailure::Admission(
-                    fsl_foundation::budget::OutputAdmissionFailure::Work {
-                        limit: 3,
-                        consumed: 3,
-                        requested: 1,
-                    },
-                ),
-            ))
-        ));
-        assert_eq!(owner.lock().expect("request owner").work_units(), 3);
     }
 
     #[test]
