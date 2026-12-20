@@ -117,7 +117,7 @@ impl PackageModelInput<'_> {
                 view,
                 &system.model,
                 &self.operations,
-                &self.probabilistic,
+                &self.source_probabilistic,
                 source,
                 preparation,
             )
