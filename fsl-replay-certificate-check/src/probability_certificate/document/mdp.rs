@@ -220,7 +220,7 @@ enum CyclicMdpProbabilityPhase {
     CertificateGraph,
 });
 
-struct Context<'a, 'control, 'c> {
+struct Context<'a, 'control, 'c, 'observe> {
     limits: ProbabilityDocumentLimits,
     cancel: &'a Cancel,
     fair_mdp: bool,
@@ -231,7 +231,7 @@ struct Context<'a, 'control, 'c> {
     reward: bool,
     reward_control: Option<&'a super::super::reward::RewardControl<'control>>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
-    observe: Option<&'a mut dyn FnMut(CyclicMdpProbabilityPhase)>,
+    observe: Option<&'observe mut dyn FnMut(CyclicMdpProbabilityPhase)>,
 }
 
 struct FairProgress<'a> {
@@ -257,7 +257,7 @@ fn fair_minimum_zero_states(
     item: &ObligationIdentity,
     graph: &CheckerGraph,
     objective: ProbabilityObjective,
-    cx: &mut Context<'_, '_, '_>,
+    cx: &mut Context<'_, '_, '_, '_>,
 ) -> Result<Option<BTreeSet<ProbabilityProductKey>>, ProbabilityDocumentError> {
     if !cx.fair_mdp || objective != ProbabilityObjective::Minimum {
         return Ok(None);
@@ -322,13 +322,13 @@ pub(super) fn fair_scheduler_is_fair(
         Some(true)
     ))
 }
-impl<'a, 'control, 'c> Context<'a, 'control, 'c> {
+impl<'a, 'control, 'c, 'observe> Context<'a, 'control, 'c, 'observe> {
     #[implements("FR-203-AC-29")]
     fn new(
         limits: ProbabilityDocumentLimits,
         cancel: &'a Cancel,
         meter: &'a ProbabilityCheck<'c>,
-        observe: Option<&'a mut dyn FnMut(CyclicMdpProbabilityPhase)>,
+        observe: Option<&'observe mut dyn FnMut(CyclicMdpProbabilityPhase)>,
     ) -> Self {
         Self {
             limits,
@@ -504,7 +504,7 @@ fn subject(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
-    cx: &mut Context<'_, '_, '_>,
+    cx: &mut Context<'_, '_, '_, '_>,
     capture: Option<&super::super::cyclic::CapturedStates>,
 ) -> Result<
     (
@@ -692,7 +692,7 @@ type Sums = BTreeMap<ProbabilityProductKey, Vec<Rational>>;
 fn rows(
     graph: &CheckerGraph,
     certificate: &ExactProbabilityCertificate,
-    cx: &mut Context<'_, '_, '_>,
+    cx: &mut Context<'_, '_, '_, '_>,
     allow_partial: bool,
 ) -> Result<CertificateValues, ProbabilityDocumentError> {
     for row in &certificate.values {
@@ -760,7 +760,7 @@ fn expected_reward_infinite_states(
     graph: &CheckerGraph,
     objective: ProbabilityObjective,
     reward: &super::super::reward::RewardGraph,
-    cx: &mut Context<'_, '_, '_>,
+    cx: &mut Context<'_, '_, '_, '_>,
 ) -> Result<BTreeSet<ProbabilityProductKey>, ProbabilityDocumentError> {
     let targets = graph
         .states
@@ -942,7 +942,7 @@ fn expected_reward_infinite_states(
     }
 }
 
-struct ExpectedRewardInput<'a, 'limits, 'control, 'c> {
+struct ExpectedRewardInput<'a, 'limits, 'control, 'c, 'observe> {
     graph: &'a CheckerGraph,
     objective: ProbabilityObjective,
     bound: &'a Bound,
@@ -951,13 +951,13 @@ struct ExpectedRewardInput<'a, 'limits, 'control, 'c> {
     infinity_rows: &'a [ProbabilityProductKey],
     ranking_rows: &'a [(ProbabilityProductKey, u64)],
     bytes: &'a [u8],
-    cx: &'a mut Context<'limits, 'control, 'c>,
+    cx: &'a mut Context<'limits, 'control, 'c, 'observe>,
 }
 
 #[implements("FSpec-FR-412-AC-45", "FR-203-AC-24")]
 #[implements("FR-201-AC-44", "FR-201-AC-45")]
 fn check_expected_reward_exact(
-    input: ExpectedRewardInput<'_, '_, '_, '_>,
+    input: ExpectedRewardInput<'_, '_, '_, '_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let ExpectedRewardInput {
         graph,
@@ -1219,7 +1219,7 @@ fn sums(
     graph: &CheckerGraph,
     values: &Values,
     reward: Option<&super::super::reward::RewardGraph>,
-    cx: &mut Context<'_, '_, '_>,
+    cx: &mut Context<'_, '_, '_, '_>,
 ) -> Result<Sums, ProbabilityDocumentError> {
     let mut sums = BTreeMap::new();
     for (key, state) in &graph.states {
@@ -1281,7 +1281,7 @@ fn equality_failure(
     values: &Values,
     sums: &Sums,
     objective: ProbabilityObjective,
-    cx: &mut Context<'_, '_, '_>,
+    cx: &mut Context<'_, '_, '_, '_>,
 ) -> Result<Option<ProbabilityProductKey>, ProbabilityDocumentError> {
     for (key, state) in &graph.states {
         cx.tick(CyclicMdpProbabilityPhase::ActionSums)?;
@@ -1335,7 +1335,7 @@ fn progress_failure(
     sums: &Sums,
     ranks: &BTreeMap<ProbabilityProductKey, u64>,
     objective: ProbabilityObjective,
-    cx: &mut Context<'_, '_, '_>,
+    cx: &mut Context<'_, '_, '_, '_>,
 ) -> Result<Option<(ProbabilityCertificateRule, ProbabilityProductKey)>, ProbabilityDocumentError> {
     progress_failure_with_fair_zero(
         graph,
@@ -1358,7 +1358,7 @@ fn progress_failure_with_fair_zero(
     ranks: &BTreeMap<ProbabilityProductKey, u64>,
     objective: ProbabilityObjective,
     fair: FairProgress<'_>,
-    cx: &mut Context<'_, '_, '_>,
+    cx: &mut Context<'_, '_, '_, '_>,
 ) -> Result<Option<(ProbabilityCertificateRule, ProbabilityProductKey)>, ProbabilityDocumentError> {
     for (key, state) in &graph.states {
         let value = values.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
@@ -1498,7 +1498,7 @@ fn derive_ranks(
     values: &Values,
     sums: &Sums,
     objective: ProbabilityObjective,
-    cx: &mut Context<'_, '_, '_>,
+    cx: &mut Context<'_, '_, '_, '_>,
 ) -> Result<BTreeMap<ProbabilityProductKey, u64>, ProbabilityDocumentError> {
     derive_ranks_with_fair_zero(graph, values, sums, objective, None, cx)
 }
@@ -1510,7 +1510,7 @@ fn derive_ranks_with_fair_zero(
     sums: &Sums,
     objective: ProbabilityObjective,
     fair_zero: Option<&BTreeSet<ProbabilityProductKey>>,
-    cx: &mut Context<'_, '_, '_>,
+    cx: &mut Context<'_, '_, '_, '_>,
 ) -> Result<BTreeMap<ProbabilityProductKey, u64>, ProbabilityDocumentError> {
     let mut ranks = BTreeMap::new();
     for (key, state) in &graph.states {
@@ -1606,7 +1606,7 @@ fn derive_ranks_with_fair_zero(
 
 fn admitted_vector<T>(
     count: usize,
-    cx: &mut Context<'_, '_, '_>,
+    cx: &mut Context<'_, '_, '_, '_>,
 ) -> Result<Vec<T>, ProbabilityDocumentError> {
     let requested = count
         .checked_mul(std::mem::size_of::<T>())
@@ -1622,14 +1622,14 @@ fn admitted_vector<T>(
 }
 
 #[cfg(feature = "test-support")]
-pub(super) fn check<'a>(
+pub(super) fn check(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &'a Cancel,
-    observe: Option<&'a mut dyn FnMut(CyclicMdpProbabilityPhase)>,
+    cancel: &Cancel,
+    observe: Option<&mut dyn FnMut(CyclicMdpProbabilityPhase)>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let own_bounds = ProbabilityBounds::new(&limits, cancel);
     let own_check = ProbabilityCheck::start(&own_bounds);
@@ -1693,7 +1693,7 @@ fn check_with_context(
     item: &ObligationIdentity,
     bytes: &[u8],
     offer: Offer<'_>,
-    mut cx: Context<'_, '_, '_>,
+    mut cx: Context<'_, '_, '_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let limits = cx.limits;
     let cancel = cx.cancel;
@@ -2051,7 +2051,7 @@ fn check_with_context(
 fn targets_match(
     graph: &CheckerGraph,
     targets: &[ProbabilityProductKey],
-    cx: &mut Context<'_, '_, '_>,
+    cx: &mut Context<'_, '_, '_, '_>,
 ) -> Result<bool, ProbabilityDocumentError> {
     let mut targets = targets.iter();
     let mut matched = true;
@@ -2070,7 +2070,7 @@ fn targets_match(
 fn offered_ranks(
     graph: &CheckerGraph,
     ranking: Vec<(ProbabilityProductKey, u64)>,
-    cx: &mut Context<'_, '_, '_>,
+    cx: &mut Context<'_, '_, '_, '_>,
 ) -> Result<Option<BTreeMap<ProbabilityProductKey, u64>>, ProbabilityDocumentError> {
     let mut ranks = BTreeMap::new();
     for (key, rank) in ranking {
@@ -2113,7 +2113,7 @@ fn schedules_at(
     system: &ModelSystem<'_>,
     captured: &super::super::cyclic::CapturedStates,
     key: &ProbabilityProductKey,
-    cx: &mut Context<'_, '_, '_>,
+    cx: &mut Context<'_, '_, '_, '_>,
 ) -> Result<Vec<crate::Schedule>, ProbabilityDocumentError> {
     let state = captured
         .borrow()
@@ -2155,7 +2155,7 @@ fn hinted_choices(
     graph: &CheckerGraph,
     captured: &super::super::cyclic::CapturedStates,
     rows: &[super::value_bounds::PolicyHint],
-    cx: &mut Context<'_, '_, '_>,
+    cx: &mut Context<'_, '_, '_, '_>,
 ) -> Result<BTreeMap<ProbabilityProductKey, Option<usize>>, ProbabilityDocumentError> {
     let malformed = || ProbabilityDocumentError::MalformedMember("policy");
     let mut hints = BTreeMap::new();
@@ -2206,7 +2206,7 @@ fn progresses(
     successor: ProgressSuccessor,
     values: &Values,
     ranks: &BTreeMap<ProbabilityProductKey, u64>,
-    cx: &mut Context<'_, '_, '_>,
+    cx: &mut Context<'_, '_, '_, '_>,
 ) -> Result<bool, ProbabilityDocumentError> {
     let choice = state
         .choices
@@ -2255,7 +2255,7 @@ fn bound_failure(
     side: SubsystemBoundKind,
     hints: &BTreeMap<ProbabilityProductKey, Option<usize>>,
     fair_zero: Option<&BTreeSet<ProbabilityProductKey>>,
-    cx: &mut Context<'_, '_, '_>,
+    cx: &mut Context<'_, '_, '_, '_>,
 ) -> Result<
     Result<
         Vec<(ProbabilityProductKey, crate::ProductAction)>,
@@ -2466,7 +2466,7 @@ fn fair_upper_bound_failure(
     values: &Values,
     sums: &Sums,
     policy: &BTreeMap<ProbabilityProductKey, usize>,
-    cx: &mut Context<'_, '_, '_>,
+    cx: &mut Context<'_, '_, '_, '_>,
 ) -> Result<Option<ProbabilityProductKey>, ProbabilityDocumentError> {
     for (key, state) in &graph.states {
         if state.terminal.is_some() {

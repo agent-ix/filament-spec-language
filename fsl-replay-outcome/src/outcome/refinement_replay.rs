@@ -357,35 +357,42 @@ mod tests {
             value.evaluation.as_mut().unwrap().site.locus = UndefinedLocus::Contract(name.into());
             value
         };
-        let mut other = mapping();
-        let row = MappingRowRef::Object {
-            concrete_type: filament_checked::key::DeclarationKey {
-                package: "unit".into(),
-                node: "U".into(),
-            },
+        let row_pair = || {
+            let mut other = mapping();
+            let row = MappingRowRef::Object {
+                concrete_type: filament_checked::key::DeclarationKey {
+                    package: "unit".into(),
+                    node: "U".into(),
+                },
+            };
+            other.failure = RefinementFailure::Undefined {
+                position: 2,
+                row: row.clone(),
+            };
+            other.evaluation.as_mut().unwrap().site.locus =
+                UndefinedLocus::Mapping(Box::new(MappingSite { row, object: None }));
+            (mapping(), other)
         };
-        other.failure = RefinementFailure::Undefined {
-            position: 2,
-            row: row.clone(),
-        };
-        other.evaluation.as_mut().unwrap().site.locus =
-            UndefinedLocus::Mapping(Box::new(MappingSite { row, object: None }));
-        for (member, expected, recomputed) in [
-            ("row", mapping(), other),
-            ("clause", contract("guard"), contract("post")),
-        ] {
-            let mut wire = written(expected.clone(), recomputed.clone()).unwrap();
+        let clause_pair = || (contract("guard"), contract("post"));
+        let cases: [(&str, Box<dyn Fn() -> (FailureEvidence, FailureEvidence)>); 2] = [
+            ("row", Box::new(row_pair)),
+            ("clause", Box::new(clause_pair)),
+        ];
+        for (member, make_pair) in cases {
+            let (expected, recomputed) = make_pair();
+            let mut wire = written(expected, recomputed).unwrap();
             wire["disagreement"]["recomputed"]["where"]["locus"][member] =
                 wire["disagreement"]["expected"][member].clone();
             assert!(RefinementReplayOutput::read_row(&wire).is_err(), "{wire}");
 
+            let (expected, recomputed) = make_pair();
             let mut wrong = expected;
             wrong.failure = recomputed.failure.clone();
             let cause = DisagreementCause::Failure {
                 expected: Box::new(wrong),
                 recomputed: Box::new(recomputed),
             };
-            assert!(cause.to_json(None).is_err(), "{member}");
+            assert!(cause.to_json(None, crate::outcome::writer_wire_limits()).is_err(), "{member}");
         }
     }
 

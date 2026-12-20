@@ -59,10 +59,6 @@ fn replay_value_parity_with_input(
     crate::execute::replay_value_parity(wire, &packages, claim, limits, &mut owner)
 }
 
-#[path = "../../../tests/support/admitted_charge.rs"]
-mod admitted_charge;
-use admitted_charge::admitted_charge_points;
-
 use crate::replay_jobs::{
     replay, replay_with_cancel, replay_with_cancel_and_temporal_selections,
     replay_with_temporal_selections, test_output_owner,
@@ -2194,9 +2190,7 @@ fn every_received_kernel_cause_survives_both_replay_fault_adapters() {
 fn an_out_of_type_stored_value_refuses_where_the_equality_fault_once_reached_replay() {
     use filament_checked::key::DeclarationKey;
     use filament_checked::model::domain_package::DomainPackageRef;
-    use filament_exact::{
-        ChargePoint, FieldValue, Integer, IntegerInterval, Meter, Value, ValueType,
-    };
+    use filament_exact::{FieldValue, Integer, IntegerInterval, Value, ValueType};
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use filament_semantic_value::declaration::{
         FieldDeclaration, ObjectTypeDeclaration, TypeEnvironment,
@@ -2306,24 +2300,26 @@ fn an_out_of_type_stored_value_refuses_where_the_equality_fault_once_reached_rep
     .unwrap();
     let objects = ObjectEnvironment::new(closure);
     for call in [false, true] {
-        let mut meter = Meter::new(UNLIMITED);
+        let bounds = fsl_replay_spine::route::test_bounds();
+        let mut ctx = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits::default(),
+        );
         let arguments = vec![Value::Reference(reference.clone())];
         let result = if call {
             package.call(
                 &QualifiedName::unqualified("Compare").unwrap(),
                 arguments,
                 &objects,
-                &mut meter,
+                &mut ctx,
             )
         } else {
-            package.evaluate(&expression, arguments, &objects, &mut meter)
+            package.evaluate(&expression, arguments, &objects, &mut ctx)
         };
         // QSL-1565 (FR-049-AC-2/AC-3): the stored -1 is caller input outside
-        // the declared `Int[0, 9]`; the entry refuses the object environment
-        // before any charge, so no equality-source fault reaches replay from
-        // caller input.
+        // the declared `Int[0, 9]`; object-environment admission refuses it,
+        // so no equality-source fault reaches replay from caller input.
         let failure = result.expect_err("an out-of-type stored value refuses at entry");
-        assert_eq!(admitted_charge_points(&meter), &[] as &[ChargePoint]);
         // Replay reports it as the typed object-environment refusal, not an
         // internal fault (FR-049-AC-2).
         let refusal = call_failure_to_replay_refusal(failure);
@@ -2350,7 +2346,7 @@ fn an_out_of_type_stored_value_refuses_where_the_equality_fault_once_reached_rep
 fn actual_empty_admitted_identity_fault_propagates_from_package_into_replay_failure() {
     use filament_checked::key::DeclarationKey;
     use filament_checked::model::domain_package::DomainPackageRef;
-    use filament_exact::{ChargePoint, Meter, Value, ValueType};
+    use filament_exact::{Value, ValueType};
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use filament_semantic_value::declaration::{ObjectTypeDeclaration, TypeEnvironment};
     use fsl_eval::value::CheckedPackageEvaluation;
@@ -2469,16 +2465,20 @@ fn actual_empty_admitted_identity_fault_propagates_from_package_into_replay_fail
         )
         .unwrap();
     for call in [false, true] {
-        let mut meter = Meter::new(UNLIMITED);
+        let bounds = fsl_replay_spine::route::test_bounds();
+        let mut ctx = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits::default(),
+        );
         let failure = if call {
             package.call(
                 &QualifiedName::unqualified("Count").unwrap(),
                 vec![argument.clone()],
                 &objects,
-                &mut meter,
+                &mut ctx,
             )
         } else {
-            package.evaluate(&expression, vec![argument.clone()], &objects, &mut meter)
+            package.evaluate(&expression, vec![argument.clone()], &objects, &mut ctx)
         }
         .expect_err("real empty identity bridge violation");
         let refusal = call_failure_to_replay_refusal(failure);
@@ -2492,16 +2492,6 @@ fn actual_empty_admitted_identity_fault_propagates_from_package_into_replay_fail
         let terminal = TerminalValue::from(&refusal);
         assert!(matches!(terminal, TerminalValue::Failed));
         assert_eq!(terminal.category(), Category::InternalFailure);
-        let mut expected = vec![];
-        if call {
-            expected.push(ChargePoint::FunctionCall);
-        }
-        expected.extend([
-            ChargePoint::PopulationVisit,
-            ChargePoint::CollectionBound,
-            ChargePoint::CollectionResultRetain,
-        ]);
-        assert_eq!(admitted_charge_points(&meter), expected);
     }
     // This is the actual package -> replay fault-adapter path. A full replay
     // witness request cannot admit Population input under the existing input
@@ -2511,7 +2501,7 @@ fn actual_empty_admitted_identity_fault_propagates_from_package_into_replay_fail
 #[test]
 #[trace("TC-918", "FR-096-AC-19", "FR-090-AC-17")]
 fn actual_public_package_comparator_fault_keeps_the_nested_cause_in_replay() {
-    use filament_exact::{ChargePoint, EnumMember, Meter, Value, ValueType};
+    use filament_exact::{EnumMember, Value, ValueType};
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use fsl_eval::value::CheckedPackageEvaluation;
     use fsl_forms::{BinaryOperator, BuiltinType, Expression, FunctionDeclaration, TypeForm};
@@ -2597,7 +2587,11 @@ fn actual_public_package_comparator_fault_keeps_the_nested_cause_in_replay() {
         .unwrap();
     let objects = ObjectEnvironment::default();
     for call in [false, true] {
-        let mut meter = Meter::new(UNLIMITED);
+        let bounds = fsl_replay_spine::route::test_bounds();
+        let mut ctx = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits::default(),
+        );
         let arguments = vec![
             Value::Enum(EnumMember::new(left.variant(), 0)),
             Value::Enum(EnumMember::new(right.variant(), 1)),
@@ -2607,10 +2601,10 @@ fn actual_public_package_comparator_fault_keeps_the_nested_cause_in_replay() {
                 &QualifiedName::unqualified("Compare").unwrap(),
                 arguments,
                 &objects,
-                &mut meter,
+                &mut ctx,
             )
         } else {
-            package.evaluate(&expression, arguments, &objects, &mut meter)
+            package.evaluate(&expression, arguments, &objects, &mut ctx)
         }
         .expect_err("real scheduled comparator rejects distinct declarations");
         let refusal = call_failure_to_replay_refusal(failure);
@@ -2632,12 +2626,6 @@ fn actual_public_package_comparator_fault_keeps_the_nested_cause_in_replay() {
         let terminal = TerminalValue::from(&refusal);
         assert!(matches!(terminal, TerminalValue::Failed));
         assert_eq!(terminal.category(), Category::InternalFailure);
-        let prefix: &[ChargePoint] = if call {
-            &[ChargePoint::FunctionCall]
-        } else {
-            &[]
-        };
-        assert_eq!(admitted_charge_points(&meter), prefix);
     }
 }
 

@@ -2,7 +2,7 @@
 //! FR-398's admitted dimension-equivalence projection through the public
 //! replay facade.
 
-use filament_exact::{Integer, Meter, Quantity, Rational, ScalarLimits};
+use filament_exact::{Integer, Quantity, Rational};
 use filament_semantic_value::quantity::{convert_quantity, ConvertedValue, QuantityTarget};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::{
@@ -11,6 +11,14 @@ use fsl_replay::{
 };
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
+
+macro_rules! convert_bounded {
+    ($source:expr, $unit:expr, $target:expr $(,)?) => {
+        fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            convert_quantity($source, $unit, $target, ctx.bounds(), ctx.builder())
+        })
+    };
+}
 
 const SOURCE_PREFIX: &str = "language \"ix:native\" edition \"1-draft\";\n\
 profile v = \"filament.model.complete/v1\";\n\
@@ -111,11 +119,10 @@ fn admitted_dimension_equivalence_preserves_exact_root_ratio_and_wrong_kind() {
         .unit_table()
         .resolve(&quantity)
         .expect("the context unit table resolves its admitted s id");
-    let converted = convert_quantity(
+    let converted = convert_bounded!(
         resolved,
         seconds_as_period.quantity_unit(),
         &QuantityTarget::Exact,
-        &mut conversion_meter(),
     )
     .expect("equivalent dimensions permit quantity conversion");
     let filament_exact::Outcome::Completed(converted) = converted else {
@@ -231,11 +238,10 @@ fn dimension_equivalence_ratio_changes_body_not_identity_and_absence_refuses_con
         .unit_table()
         .resolve(&quantity)
         .expect("s resolves in the scaled unit table");
-    let converted = convert_quantity(
+    let converted = convert_bounded!(
         resolved,
         scaled_period.quantity_unit(),
         &QuantityTarget::Exact,
-        &mut conversion_meter(),
     )
     .expect("the declared equivalence permits exact conversion");
     let filament_exact::Outcome::Completed(converted) = converted else {
@@ -274,27 +280,10 @@ fn dimension_equivalence_ratio_changes_body_not_identity_and_absence_refuses_con
         .unit_table()
         .resolve(&quantity)
         .expect("s resolves in the unit table");
-    assert!(convert_quantity(
+    assert!(convert_bounded!(
         resolved,
         first.quantity_unit(),
         &QuantityTarget::Exact,
-        &mut conversion_meter(),
     )
     .is_err());
-}
-
-fn conversion_meter() -> Meter {
-    Meter::new(ScalarLimits {
-        integer_bits: 4096,
-        decimal_digits: 4096,
-        scale_expansion: 4096,
-        text_input_bytes: 4096,
-        text_scalars: 4096,
-        normalized_scalars: 4096,
-        unit_edges: 4096,
-        value_occurrences: 4096,
-        work_units: 4096,
-        result_units: 4096,
-        projection_bytes: 4096,
-    })
 }

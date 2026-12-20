@@ -1568,7 +1568,7 @@ pub fn replay_timed_counterexample<P: FamilyPayload + Borrow<TemporalCounterexam
     subject: &CheckedSubject<'_>,
     reading: &TimedReplay,
     envelope: &WitnessEnvelope<P>,
-    ctx: &EvalContext<'_>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     poll_cancel(ctx)?;
     let result = (|| {

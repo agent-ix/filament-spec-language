@@ -23,7 +23,7 @@ fn hybrid_plugin_cause_reads_insufficient_horizon() {
     use fsl_replay_base::test_support::{fixture_bounds, fixture_rational, fixture_storage};
     let horizon = SolverHorizon::new(fixture_rational(1, 1), fixture_bounds(), fixture_storage())
         .expect("nonnegative");
-    let read = read_plugin_inconclusive_cause(&cause).unwrap();
+    let read = read_plugin_inconclusive_cause(&cause).unwrap().expect("valid plugin cause");
     let InconclusiveCause::InsufficientHorizon {
         horizon: actual_horizon,
         jumps,
