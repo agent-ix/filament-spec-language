@@ -216,7 +216,7 @@ pub(super) fn validate_row(row: &Value) -> Result<(), CauseCodecError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::{Integer, Rational, Undefined};
+    use filament_exact::Undefined;
     use filament_semantic_value::model_transition::ModelTransition;
     use fsl_eval::temporal::UndefinedCause;
     use fsl_replay_base::model_check::counterexample::{
@@ -300,10 +300,10 @@ mod tests {
     #[test]
     #[trace("FR-630-AC-15", "FSpec-FR-323-AC-53")]
     fn failure_pair_changed_time_only() {
-        let timed = |stamp: i64| {
+        let timed = |stamp: u64| {
             let mut value = mapping();
             value.evaluation.as_mut().unwrap().site.time = Some(Box::new(TimedPoint {
-                stamp: Rational::new(Integer::from(stamp), Integer::from(2_i64)).unwrap(),
+                stamp: fsl_replay_base::test_support::fixture_rational(stamp, 2),
                 clocks: vec![],
             }));
             value

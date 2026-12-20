@@ -98,7 +98,6 @@ fn native_frame_storage_stops_move_through_zero_grant_terminal_transport() {
         let mut grant = grant();
         grant.retained_bytes = 0;
         let request = filament_exact::Cancel::new();
-        let _polls = request.count_charges();
         let owner = grant.budget(&request);
         let before = owner.usage();
         let stop = DiagnosticStop::from(error);
@@ -219,9 +218,9 @@ fn native_frame_storage_stops_move_through_zero_grant_terminal_transport() {
         assert!(std::ptr::eq(read[0].record(), &source.items[0]));
         assert_eq!(owner.usage(), before);
         assert_eq!(
-            request.charges(),
-            0,
-            "transport does not poll the verdict token"
+            request.cause(),
+            None,
+            "transport leaves the verdict token untouched"
         );
     }
 }

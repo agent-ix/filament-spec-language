@@ -101,14 +101,16 @@ use counterexample::task_source_transition_wire;
 use fsl_replay_base::outcome::hint;
 pub use refinement_replay::{RefinementReplayOutput, RefinementReplayTarget};
 
-use filament_exact::{CancelCause, Integer};
+use filament_exact::{CancelCause, Needed};
+use fsl_foundation::stop_record::{StopCause, StopRecord};
+use fsl_replay_spine::spine::native_result::wire::stop_limit_name;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_cst::format::FormatRefusal;
 use fsl_foundation::diagnostic::{Code, StageFailure, Staged, Stopped};
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::RequestIndex;
-use fsl_replay_base::proof_result::solver_basis::{BoundDimension, SolverHorizon};
+use fsl_replay_base::proof_result::solver_basis::BoundDimension;
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 use serde::ser::SerializeStruct;
@@ -419,7 +421,9 @@ pub struct ItemCause {
     #[serde(skip_serializing_if = "Option::is_none")]
     depth: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    horizon: Option<SolverHorizon>,
+    /// The horizon's `{numerator, denominator}` wire, written from its
+    /// already spelled parts.
+    horizon: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     jumps: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -479,9 +483,9 @@ pub struct ItemCause {
     #[serde(skip_serializing_if = "Option::is_none")]
     counter: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    lower: Option<ExactRational>,
+    lower: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    upper: Option<ExactRational>,
+    upper: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     setting: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -599,12 +603,17 @@ enum VerdictOutput {
 #[derive(Clone, Debug, Serialize)]
 #[serde(untagged)]
 enum ProofBasisOutput {
-    Native(Box<ProofBasis>),
     Funded(std::sync::Arc<proof_basis_funding::FundedBasis>),
     SharedSource(
         #[serde(serialize_with = "serialize_shared_proof_basis")] std::sync::Arc<TerminalValue>,
     ),
     Backend(ReferenceOutput),
+    /// A context-free projection whose copy the fixed serde context stopped.
+    /// The stop is carried to the writer, which fails with it.
+    Stopped(
+        #[serde(serialize_with = "serialize_stopped_proof_basis")]
+        std::sync::Arc<CauseCodecError>,
+    ),
 }
 
 enum BasisPreparation {
@@ -641,12 +650,21 @@ impl BasisPreparation {
 
     fn take_or_legacy(&mut self, basis: &ProofBasis) -> ProofBasisOutput {
         match self {
-            Self::Legacy => ProofBasisOutput::Native(Box::new(basis.clone())),
+            Self::Legacy => proof_basis_funding::project_unadmitted(basis)
+                .unwrap_or_else(|stop| ProofBasisOutput::Stopped(std::sync::Arc::new(stop))),
             Self::Funded(prepared) => prepared
                 .take()
                 .expect("the funded canonical builder prepared this owned proof basis"),
         }
     }
+}
+
+/// Fail the writer with the stop that ended a context-free basis copy.
+fn serialize_stopped_proof_basis<S: serde::Serializer>(
+    stop: &std::sync::Arc<CauseCodecError>,
+    _serializer: S,
+) -> Result<S::Ok, S::Error> {
+    Err(serde::ser::Error::custom(stop))
 }
 
 /// Reuse the native basis serializer while borrowing its admitted source.
@@ -898,7 +916,8 @@ impl ItemCause {
                 jumps,
                 exhaustive,
             }) => {
-                item.horizon = Some(horizon.clone());
+                // Two decimal strings: writing them into a JSON value cannot fail.
+                item.horizon = serde_json::to_value(horizon).ok();
                 item.jumps = Some(*jumps);
                 item.exhaustive = Some(exhaustive.clone());
             }
@@ -1125,12 +1144,12 @@ impl ItemCause {
     pub fn required(&self) -> Option<&str> {
         self.required.as_deref()
     }
-    /// The original lower endpoint.
-    pub fn lower(&self) -> Option<&ExactRational> {
+    /// The original lower endpoint's `{numerator, denominator}` object.
+    pub fn lower(&self) -> Option<&serde_json::Value> {
         self.lower.as_ref()
     }
-    /// The original upper endpoint.
-    pub fn upper(&self) -> Option<&ExactRational> {
+    /// The original upper endpoint's `{numerator, denominator}` object.
+    pub fn upper(&self) -> Option<&serde_json::Value> {
         self.upper.as_ref()
     }
     /// The original text position.
@@ -1214,6 +1233,70 @@ impl Serialize for ItemDiagnostics {
     }
 }
 
+/// The storage leases a prepared owner holds from the original native
+/// operation while the bytes they reserved stay live.
+#[derive(Debug, Default)]
+struct HeldStorage(Option<filament_exact::StorageLease>);
+
+impl HeldStorage {
+    /// Keep `lease` with the leases already held.
+    fn hold(&mut self, lease: filament_exact::StorageLease) -> Result<(), NativeProtocolPrefixRefusal> {
+        match &mut self.0 {
+            None => {
+                self.0 = Some(lease);
+                Ok(())
+            }
+            Some(held) => held.merge(lease).map_err(|_| {
+                NativeProtocolPrefixRefusal::Fault("one native owner's storage leases merge")
+            }),
+        }
+    }
+}
+
+/// An allocation refusal of `requested` bytes, as the producer prefix reports it.
+fn allocation_refusal(requested: usize) -> NativeProtocolPrefixRefusal {
+    NativeProtocolPrefixRefusal::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
+        fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+    ))
+}
+
+/// The producer-owned native protocol owner a prepared value reserves from:
+/// the original operation's system and budget under the route's bounds.
+struct NativeOwner<'o, 's, M: fsl_eval::simulation::protocol::MemoryModel> {
+    system: &'o fsl_eval::simulation::protocol::ProtocolSystem<'s, M>,
+    original: &'o fsl_eval::simulation::model::ReferenceBudget,
+    bounds: &'o filament_exact::Bounds,
+    locus: filament_contract_model::NativeJoinLocus,
+}
+
+impl<M: fsl_eval::simulation::protocol::MemoryModel> NativeOwner<'_, '_, M> {
+    /// Observe the owner's visit denial, cancellation and deadline.
+    fn work(&self) -> Result<(), NativeProtocolPrefixRefusal> {
+        fsl_replay_engine::protocol_analysis::admit_native_protocol_work(
+            self.system,
+            self.original,
+            self.bounds,
+            self.locus,
+        )
+    }
+
+    /// Reserve `bytes` before the allocation they pay for, and hold the lease.
+    fn reserve(
+        &self,
+        held: &mut HeldStorage,
+        bytes: usize,
+    ) -> Result<(), NativeProtocolPrefixRefusal> {
+        let lease = fsl_replay_engine::protocol_analysis::reserve_native_protocol_storage(
+            self.system,
+            self.original,
+            self.bounds,
+            bytes,
+            self.locus,
+        )?;
+        held.hold(lease)
+    }
+}
+
 /// Bounded preparation of the existing Document locus and diagnostic array.
 /// Actual labels/paths are copied before the prefix; actual pointer text is
 /// filled into its already admitted buffer only once its refusal exists.
@@ -1226,6 +1309,8 @@ pub struct RecordingDocumentDiagnosticStorage {
     message: String,
     values: Vec<OutcomeDiagnostic>,
     cell: std::sync::Arc<std::sync::OnceLock<Vec<OutcomeDiagnostic>>>,
+    /// The leases of the buffers above, held until the preparation is used.
+    _storage: HeldStorage,
 }
 
 /// The document identity and source paths for one recording diagnostic.
@@ -1247,86 +1332,49 @@ impl RecordingDocumentDiagnosticStorage {
     pub fn prepare<M: fsl_eval::simulation::protocol::MemoryModel>(
         system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
         original: &fsl_eval::simulation::model::ReferenceBudget,
-        cancel: &filament_exact::Cancel,
+        bounds: &filament_exact::Bounds,
         location: RecordingDocumentDiagnosticLocation<'_>,
         pointer_capacity: usize,
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<Self, NativeProtocolPrefixRefusal> {
-        use filament_contract_model::NativeJoinChargeKind as Kind;
-        use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal as P;
-        let mut own = |text: &str| -> Result<String, P> {
-            fsl_replay_engine::protocol_analysis::admit_native_protocol_charge(
-                system,
-                original,
-                cancel,
-                Kind::Work,
-                text.len() as u128,
-                locus,
-            )?;
-            fsl_replay_engine::protocol_analysis::admit_native_protocol_charge(
-                system,
-                original,
-                cancel,
-                Kind::Storage,
-                text.len() as u128,
-                locus,
-            )?;
+        let owner = NativeOwner {
+            system,
+            original,
+            bounds,
+            locus,
+        };
+        let mut storage = HeldStorage::default();
+        let mut own = |text: &str| -> Result<String, NativeProtocolPrefixRefusal> {
+            owner.work()?;
+            owner.reserve(&mut storage, text.len())?;
             let mut owned = String::new();
-            owned.try_reserve_exact(text.len()).map_err(|_| {
-                P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                    fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                        requested: text.len(),
-                    },
-                ))
-            })?;
+            owned
+                .try_reserve_exact(text.len())
+                .map_err(|_| allocation_refusal(text.len()))?;
             owned.push_str(text);
             Ok(owned)
         };
         let document = RawSourceRef::new(own(location.authority)?, own(location.identity)?)
-            .map_err(|_| P::Fault("original recording reference was not admitted"))?;
+            .map_err(|_| {
+                NativeProtocolPrefixRefusal::Fault("original recording reference was not admitted")
+            })?;
         let recording_path = location.recording_path.map(&mut own).transpose()?;
         let invocation_path = location.invocation_path.map(&mut own).transpose()?;
         let message = own("recording lifecycle evidence")?;
-        fsl_replay_engine::protocol_analysis::admit_native_protocol_charge(
-            system,
-            original,
-            cancel,
-            Kind::Storage,
-            pointer_capacity as u128,
-            locus,
-        )?;
+        owner.reserve(&mut storage, pointer_capacity)?;
         let mut pointer = String::new();
-        pointer.try_reserve_exact(pointer_capacity).map_err(|_| {
-            P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                    requested: pointer_capacity,
-                },
-            ))
-        })?;
-        fsl_replay_engine::protocol_analysis::admit_native_protocol_charge(
-            system,
-            original,
-            cancel,
-            Kind::Storage,
-            std::mem::size_of::<OutcomeDiagnostic>() as u128,
-            locus,
-        )?;
+        pointer
+            .try_reserve_exact(pointer_capacity)
+            .map_err(|_| allocation_refusal(pointer_capacity))?;
+        owner.reserve(&mut storage, std::mem::size_of::<OutcomeDiagnostic>())?;
         let mut values = Vec::new();
-        values.try_reserve_exact(1).map_err(|_| {
-            P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                    requested: std::mem::size_of::<OutcomeDiagnostic>(),
-                },
-            ))
-        })?;
-        fsl_replay_engine::protocol_analysis::admit_native_protocol_charge(
-            system,
-            original,
-            cancel,
-            Kind::Storage,
-            (std::mem::size_of::<std::sync::OnceLock<Vec<OutcomeDiagnostic>>>()
-                + 2 * std::mem::size_of::<usize>()) as u128,
-            locus,
+        values
+            .try_reserve_exact(1)
+            .map_err(|_| allocation_refusal(std::mem::size_of::<OutcomeDiagnostic>()))?;
+        owner.reserve(
+            &mut storage,
+            std::mem::size_of::<std::sync::OnceLock<Vec<OutcomeDiagnostic>>>()
+                + 2 * std::mem::size_of::<usize>(),
         )?;
         Ok(Self {
             document,
@@ -1336,6 +1384,7 @@ impl RecordingDocumentDiagnosticStorage {
             message,
             values,
             cell: std::sync::Arc::new(std::sync::OnceLock::new()),
+            _storage: storage,
         })
     }
     /// Finalize the diagnostic against its document or selection path.
@@ -1607,22 +1656,21 @@ impl<D> OutcomeItem<D> {
     /// The existing native proof basis, when this storage carries one.
     pub fn native_basis(&self) -> Option<&ProofBasis> {
         match self.basis.as_ref()? {
-            ProofBasisOutput::Native(basis) => Some(basis),
             ProofBasisOutput::Funded(basis) => match basis.as_ref() {
                 proof_basis_funding::FundedBasis::Native(basis) => Some(basis),
                 proof_basis_funding::FundedBasis::BoundedSolver { .. } => None,
             },
             ProofBasisOutput::SharedSource(source) => source.proof_basis(),
-            ProofBasisOutput::Backend(_) => None,
+            ProofBasisOutput::Backend(_) | ProofBasisOutput::Stopped(_) => None,
         }
     }
     /// The existing backend proof basis, when this storage carries one.
     pub fn backend_basis(&self) -> Option<&ReferenceOutput> {
         match self.basis.as_ref()? {
             ProofBasisOutput::Backend(basis) => Some(basis),
-            ProofBasisOutput::Native(_)
-            | ProofBasisOutput::Funded(_)
-            | ProofBasisOutput::SharedSource(_) => None,
+            ProofBasisOutput::Funded(_)
+            | ProofBasisOutput::SharedSource(_)
+            | ProofBasisOutput::Stopped(_) => None,
         }
     }
     /// Whether a proof basis is stored, including a backend or funded solver basis.
@@ -1915,6 +1963,7 @@ pub struct RecordingFailureStorage {
     )>,
     items: std::sync::Arc<Vec<OutcomeItem>>,
     entry_detail: Option<(String, String, String)>,
+    storage: HeldStorage,
 }
 
 #[derive(Debug)]
@@ -2058,6 +2107,11 @@ impl RecordingHeaderStorage {
             TerminalValue::Incomplete(IncompleteCause::LimitReached { required: None, .. }) => {
                 (Some("limit-reached"), None, None)
             }
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) => match stop_source(stop)
+            {
+                Some(source) => (Some("cancelled"), None, Some(source)),
+                None => (Some("limit-reached"), None, None),
+            },
             TerminalValue::Incomplete(
                 cause @ (IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted),
             ) => (Some(cause.as_str()), None, None),
@@ -2118,6 +2172,17 @@ impl RecordingHeaderStorage {
             self.cause.limit = Some(CauseLimit::Name(limit.as_str()));
             self.cause.value = Some(*value);
             self.cause.setting = Some(limit.setting());
+        }
+        // The prepared header copies only static and scalar members of a
+        // bound stop: no allocation happens after the record exists.
+        if let TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) = value {
+            if stop_source(stop).is_none() {
+                // The members a reached limit writes: the prepared prefix
+                // admits exactly this closed family.
+                self.cause.limit = Some(CauseLimit::Name(stop_limit_name(stop)));
+                self.cause.value = stop.bound;
+                self.cause.setting = stop.setting;
+            }
         }
         let diagnostic = if let Some(shared) = record.recording_diagnostic() {
             Some(shared.shared_item())
@@ -2247,21 +2312,23 @@ impl RecordingFailureStorage {
     pub fn prepare<M: fsl_eval::simulation::protocol::MemoryModel>(
         system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
         original: &fsl_eval::simulation::model::ReferenceBudget,
-        cancel: &filament_exact::Cancel,
+        bounds: &filament_exact::Bounds,
         indices: &[RequestIndex],
         pointer_capacity: usize,
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<Self, NativeProtocolPrefixRefusal> {
+        let owner = NativeOwner {
+            system,
+            original,
+            bounds,
+            locus,
+        };
         Self::prepare_using(
             indices,
             pointer_capacity,
-            locus,
             |_| None,
-            |kind, amount, at| {
-                fsl_replay_engine::protocol_analysis::admit_native_protocol_charge(
-                    system, original, cancel, kind, amount, at,
-                )
-            },
+            &mut || owner.work(),
+            &mut |held, bytes| owner.reserve(held, bytes),
         )
     }
 
@@ -2276,14 +2343,23 @@ impl RecordingFailureStorage {
         locus: filament_contract_model::NativeJoinLocus,
         backend: impl Fn(RequestIndex) -> Option<&'a str>,
     ) -> Result<Self, NativeProtocolPrefixRefusal> {
-        let mut charge = |kind, amount, at| {
-            fsl_replay_engine::protocol_analysis::admit_recording_read_charge(
-                original, cancel, kind, amount, at,
-            )
-        };
         // One read failure has at most one attributed entry. Other retained
         // entries use root locus; their headers need no candidate-sized buffers.
-        let mut storage = Self::prepare_using(indices, 0, locus, backend, &mut charge)?;
+        let mut storage = Self::prepare_using(
+            indices,
+            0,
+            backend,
+            &mut || {
+                fsl_replay_engine::protocol_analysis::admit_recording_read_work(
+                    original, cancel, locus,
+                )
+            },
+            &mut |held, bytes| {
+                held.hold(fsl_replay_engine::protocol_analysis::reserve_recording_read(
+                    original, cancel, bytes, locus,
+                )?)
+            },
+        )?;
         storage.prepare_entry_detail(original, cancel, pointer_capacity, locus)?;
         Ok(storage)
     }
@@ -2299,13 +2375,8 @@ impl RecordingFailureStorage {
         pointer_capacity: usize,
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<(), NativeProtocolPrefixRefusal> {
-        use filament_contract_model::NativeJoinChargeKind;
-        let charge = |kind, amount, at| {
-            fsl_replay_engine::protocol_analysis::admit_recording_read_charge(
-                original, cancel, kind, amount, at,
-            )
-        };
-        charge(NativeJoinChargeKind::Work, 0, locus)?;
+        use fsl_replay_engine::protocol_analysis::{admit_recording_read_work, reserve_recording_read};
+        admit_recording_read_work(original, cancel, locus)?;
         if self
             .entry_detail
             .as_ref()
@@ -2321,65 +2392,49 @@ impl RecordingFailureStorage {
         let mut outer = String::new();
         let mut value = String::new();
         for buffer in [&mut pointer, &mut outer, &mut value] {
-            charge(
-                NativeJoinChargeKind::Work,
-                1 + pointer_capacity as u128,
+            admit_recording_read_work(original, cancel, locus)?;
+            self.storage.hold(reserve_recording_read(
+                original,
+                cancel,
+                pointer_capacity,
                 locus,
-            )?;
-            charge(
-                NativeJoinChargeKind::Storage,
-                pointer_capacity as u128,
-                locus,
-            )?;
-            buffer.try_reserve_exact(pointer_capacity).map_err(|_| {
-                NativeProtocolPrefixRefusal::Key(
-                    fsl_eval::simulation::model::ModelKeyError::Encoding(
-                        fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                            requested: pointer_capacity,
-                        },
-                    ),
-                )
-            })?;
+            )?)?;
+            buffer
+                .try_reserve_exact(pointer_capacity)
+                .map_err(|_| allocation_refusal(pointer_capacity))?;
         }
         self.entry_detail = Some((pointer, outer, value));
         Ok(())
     }
 
+    /// Prepare rows and headers for `indices`: `work` observes the owner's
+    /// visit denial and stops, and `reserve` leases bytes before each
+    /// allocation and holds the lease in the given storage.
     fn prepare_using<'a>(
         indices: &[RequestIndex],
         pointer_capacity: usize,
-        locus: filament_contract_model::NativeJoinLocus,
         backend: impl Fn(RequestIndex) -> Option<&'a str>,
-        mut charge: impl FnMut(
-            filament_contract_model::NativeJoinChargeKind,
-            u128,
-            filament_contract_model::NativeJoinLocus,
-        ) -> Result<(), NativeProtocolPrefixRefusal>,
+        work: &mut dyn FnMut() -> Result<(), NativeProtocolPrefixRefusal>,
+        reserve: &mut dyn FnMut(&mut HeldStorage, usize) -> Result<(), NativeProtocolPrefixRefusal>,
     ) -> Result<Self, NativeProtocolPrefixRefusal> {
-        use filament_contract_model::NativeJoinChargeKind;
-        use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal as Refusal;
-        charge(NativeJoinChargeKind::Work, indices.len() as u128, locus)?;
+        let overflow =
+            || NativeProtocolPrefixRefusal::Key(fsl_eval::simulation::model::ModelKeyError::SizeOverflow);
+        let mut storage = HeldStorage::default();
+        work()?;
         let item_bytes = indices
             .len()
             .checked_mul(std::mem::size_of::<OutcomeItem>())
-            .ok_or(Refusal::Key(
-                fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
-            ))?;
-        charge(NativeJoinChargeKind::Storage, item_bytes as u128, locus)?;
+            .ok_or_else(overflow)?;
+        reserve(&mut storage, item_bytes)?;
         let mut items = Vec::new();
-        items.try_reserve_exact(indices.len()).map_err(|_| {
-            Refusal::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                    requested: item_bytes,
-                },
-            ))
-        })?;
-        charge(
-            NativeJoinChargeKind::Storage,
-            std::mem::size_of::<std::sync::Arc<Vec<OutcomeItem>>>() as u128
-                + std::mem::size_of::<Vec<OutcomeItem>>() as u128
-                + 2 * std::mem::size_of::<usize>() as u128,
-            locus,
+        items
+            .try_reserve_exact(indices.len())
+            .map_err(|_| allocation_refusal(item_bytes))?;
+        reserve(
+            &mut storage,
+            std::mem::size_of::<std::sync::Arc<Vec<OutcomeItem>>>()
+                + std::mem::size_of::<Vec<OutcomeItem>>()
+                + 2 * std::mem::size_of::<usize>(),
         )?;
         let items = std::sync::Arc::new(items);
         let pending_bytes = indices
@@ -2389,30 +2444,20 @@ impl RecordingFailureStorage {
                 Option<SharedRecordingOutput>,
                 RecordingHeaderStorage,
             )>())
-            .ok_or(Refusal::Key(
-                fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
-            ))?;
-        charge(NativeJoinChargeKind::Storage, pending_bytes as u128, locus)?;
+            .ok_or_else(overflow)?;
+        reserve(&mut storage, pending_bytes)?;
         let mut pending = Vec::new();
-        pending.try_reserve_exact(indices.len()).map_err(|_| {
-            Refusal::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                    requested: pending_bytes,
-                },
-            ))
-        })?;
+        pending
+            .try_reserve_exact(indices.len())
+            .map_err(|_| allocation_refusal(pending_bytes))?;
         for &index in indices {
             let fields = RecordingHeaderStorage::FIELDS.len();
             let header_bytes = fields * std::mem::size_of::<RecordingHeaderValue>();
-            charge(NativeJoinChargeKind::Storage, header_bytes as u128, locus)?;
+            reserve(&mut storage, header_bytes)?;
             let mut values = Vec::new();
-            values.try_reserve_exact(fields).map_err(|_| {
-                Refusal::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                    fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                        requested: header_bytes,
-                    },
-                ))
-            })?;
+            values
+                .try_reserve_exact(fields)
+                .map_err(|_| allocation_refusal(header_bytes))?;
             for field in RecordingHeaderStorage::FIELDS {
                 let capacity =
                     if matches!(*field, "pointer" | "locus" | "detail" | "member" | "path") {
@@ -2423,16 +2468,11 @@ impl RecordingFailureStorage {
                         39
                     };
                 // One actual owned member, key bytes and reserved value bytes.
-                charge(NativeJoinChargeKind::Work, 1, locus)?;
-                charge(NativeJoinChargeKind::Storage, capacity as u128, locus)?;
+                work()?;
+                reserve(&mut storage, capacity)?;
                 let mut text = String::new();
-                text.try_reserve_exact(capacity).map_err(|_| {
-                    Refusal::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                        fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                            requested: capacity,
-                        },
-                    ))
-                })?;
+                text.try_reserve_exact(capacity)
+                    .map_err(|_| allocation_refusal(capacity))?;
                 let scalar = RecordingHeaderScalar::Text;
                 values.push(RecordingHeaderValue { text, scalar });
             }
@@ -2442,41 +2482,18 @@ impl RecordingFailureStorage {
                 .map(|code| code.as_str().len())
                 .max()
                 .unwrap_or(0);
-            charge(
-                NativeJoinChargeKind::Storage,
-                (std::mem::size_of::<ItemCause>() + code_capacity) as u128,
-                locus,
-            )?;
+            reserve(&mut storage, std::mem::size_of::<ItemCause>() + code_capacity)?;
             let cause = Box::new(ItemCause::kind(""));
             let mut code = String::new();
-            code.try_reserve_exact(code_capacity).map_err(|_| {
-                Refusal::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                    fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                        requested: code_capacity,
-                    },
-                ))
-            })?;
+            code.try_reserve_exact(code_capacity)
+                .map_err(|_| allocation_refusal(code_capacity))?;
             let actual_backend = backend(index).unwrap_or("");
-            charge(
-                NativeJoinChargeKind::Work,
-                actual_backend.len() as u128,
-                locus,
-            )?;
-            charge(
-                NativeJoinChargeKind::Storage,
-                actual_backend.len() as u128,
-                locus,
-            )?;
+            work()?;
+            reserve(&mut storage, actual_backend.len())?;
             let mut backend = String::new();
             backend
                 .try_reserve_exact(actual_backend.len())
-                .map_err(|_| {
-                    Refusal::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                        fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                            requested: actual_backend.len(),
-                        },
-                    ))
-                })?;
+                .map_err(|_| allocation_refusal(actual_backend.len()))?;
             backend.push_str(actual_backend);
             pending.push((
                 index,
@@ -2493,6 +2510,7 @@ impl RecordingFailureStorage {
             pending,
             items,
             entry_detail: None,
+            storage,
         })
     }
 
@@ -2673,6 +2691,8 @@ impl RecordingFailureStorage {
 pub struct RecordingDiagnosticStorage {
     header: RecordingHeaderStorage,
     cell: std::sync::Arc<std::sync::OnceLock<ItemDiagnostic>>,
+    /// The leases of the header and cell, held until the preparation is used.
+    _storage: HeldStorage,
 }
 impl RecordingDiagnosticStorage {
     /// Reserve storage for one item's recording diagnostic before native work begins.
@@ -2680,37 +2700,40 @@ impl RecordingDiagnosticStorage {
     pub fn prepare<M: fsl_eval::simulation::protocol::MemoryModel>(
         system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
         original: &fsl_eval::simulation::model::ReferenceBudget,
-        cancel: &filament_exact::Cancel,
+        bounds: &filament_exact::Bounds,
         index: RequestIndex,
         backend: &str,
         pointer_capacity: usize,
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<Self, NativeProtocolPrefixRefusal> {
-        let mut charge = |kind, amount, at| {
-            fsl_replay_engine::protocol_analysis::admit_native_protocol_charge(
-                system, original, cancel, kind, amount, at,
-            )
+        let owner = NativeOwner {
+            system,
+            original,
+            bounds,
+            locus,
         };
         let mut prepared = RecordingFailureStorage::prepare_using(
             &[index],
             pointer_capacity,
-            locus,
             |_| Some(backend),
-            &mut charge,
+            &mut || owner.work(),
+            &mut |held, bytes| owner.reserve(held, bytes),
         )?;
-        let (_, _, header) = prepared
-            .pending
-            .pop()
-            .expect("the original single index was prepared");
-        charge(
-            filament_contract_model::NativeJoinChargeKind::Storage,
-            (std::mem::size_of::<std::sync::OnceLock<ItemDiagnostic>>()
-                + 2 * std::mem::size_of::<usize>()) as u128,
-            locus,
+        let Some((_, _, header)) = prepared.pending.pop() else {
+            return Err(NativeProtocolPrefixRefusal::Fault(
+                "the original single index was prepared",
+            ));
+        };
+        let mut storage = prepared.storage;
+        owner.reserve(
+            &mut storage,
+            std::mem::size_of::<std::sync::OnceLock<ItemDiagnostic>>()
+                + 2 * std::mem::size_of::<usize>(),
         )?;
         Ok(Self {
             header,
             cell: std::sync::Arc::new(std::sync::OnceLock::new()),
+            _storage: storage,
         })
     }
     /// Borrow the pre-funded header fields before finalizing the diagnostic.
@@ -3136,33 +3159,27 @@ impl SharedConformancePrefixOutput {
         mut raw_payload: serde_json::Value,
         system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
         original: &fsl_eval::simulation::model::ReferenceBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &fsl_eval::context::EvalContext<'_>,
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<serde_json::Value, NativeProtocolPrefixRefusal> {
-        use filament_contract_model::NativeJoinChargeKind as K;
+        let mut owner = PrefixProjection {
+            owner: NativeOwner {
+                system,
+                original,
+                bounds: ctx.bounds(),
+                locus,
+            },
+            ctx,
+            held: HeldStorage::default(),
+        };
         // Verify the actual original owner and observe its latched first denial
         // before touching or copying any metadata.
-        fsl_replay_engine::protocol_analysis::admit_native_protocol_charge(
-            system,
-            original,
-            cancel,
-            K::Work,
-            0,
-            locus,
-        )?;
+        owner.owner.work()?;
         let raw = raw_payload
             .as_object_mut()
             .ok_or(NativeProtocolPrefixRefusal::Fault(
                 "prepared recording prefix raw payload is an object",
             ))?;
-        fsl_replay_engine::protocol_analysis::admit_native_protocol_charge(
-            system,
-            original,
-            cancel,
-            K::Work,
-            (raw.len() as u128 + 1) * ("obligations".len() as u128 + 1),
-            locus,
-        )?;
         let obligations = raw
             .remove("obligations")
             .ok_or(NativeProtocolPrefixRefusal::Fault(
@@ -3175,86 +3192,55 @@ impl SharedConformancePrefixOutput {
         }
         let mut output = serde_json::Map::new();
         if let Some(cause) = self.cause.as_deref() {
-            let value = shared_prefix_cause_payload(cause, system, original, cancel, locus)?;
-            shared_prefix_payload_member(
-                &mut output,
-                "cause",
-                value,
-                system,
-                original,
-                cancel,
-                locus,
-            )?;
+            let value = shared_prefix_cause_payload(cause, &mut owner)?;
+            shared_prefix_payload_member(&mut output, "cause", value, &mut owner)?;
         }
         if let Some(diagnostic) = &self.diagnostic {
-            let value =
-                shared_prefix_diagnostic_payload(diagnostic, system, original, cancel, locus)?;
-            shared_prefix_payload_member(
-                &mut output,
-                "diagnostic",
-                value,
-                system,
-                original,
-                cancel,
-                locus,
-            )?;
+            let value = shared_prefix_diagnostic_payload(diagnostic, &mut owner)?;
+            shared_prefix_payload_member(&mut output, "diagnostic", value, &mut owner)?;
         }
         if let Some(summaries) = &self.summaries {
-            let value = project_native_protocol_output(
-                system,
-                original,
-                cancel,
-                summaries.as_slice(),
-                locus,
-            )?;
-            shared_prefix_payload_member(
-                &mut output,
-                "instance_recovery",
-                value,
-                system,
-                original,
-                cancel,
-                locus,
-            )?;
+            let value = owner.project(summaries.as_slice())?;
+            shared_prefix_payload_member(&mut output, "instance_recovery", value, &mut owner)?;
         }
-        let count = shared_prefix_unsigned_payload(
-            self.observations as u128,
-            system,
-            original,
-            cancel,
-            locus,
-        )?;
-        shared_prefix_payload_member(
-            &mut output,
-            "observations",
-            count,
-            system,
-            original,
-            cancel,
-            locus,
-        )?;
+        let count = shared_prefix_unsigned_payload(self.observations as u128, &mut owner)?;
+        shared_prefix_payload_member(&mut output, "observations", count, &mut owner)?;
         if let Some(label) = self.label {
-            let label = project_native_protocol_output(system, original, cancel, &label, locus)?;
-            shared_prefix_payload_member(
-                &mut output,
-                "label",
-                label,
-                system,
-                original,
-                cancel,
-                locus,
-            )?;
+            let label = owner.project(&label)?;
+            shared_prefix_payload_member(&mut output, "label", label, &mut owner)?;
         }
-        shared_prefix_payload_member(
-            &mut output,
-            "obligations",
-            obligations,
-            system,
-            original,
-            cancel,
-            locus,
-        )?;
+        shared_prefix_payload_member(&mut output, "obligations", obligations, &mut owner)?;
         Ok(serde_json::Value::Object(output))
+    }
+}
+
+/// A prefix payload projected under the original native owner: the route
+/// context its projections run under, and the leases of the members it
+/// builds, held until the payload is returned.
+struct PrefixProjection<'o, 's, 'c, M: fsl_eval::simulation::protocol::MemoryModel> {
+    owner: NativeOwner<'o, 's, M>,
+    ctx: &'o fsl_eval::context::EvalContext<'c>,
+    held: HeldStorage,
+}
+
+impl<M: fsl_eval::simulation::protocol::MemoryModel> PrefixProjection<'_, '_, '_, M> {
+    /// Reserve `bytes` before the allocation they pay for.
+    fn reserve(&mut self, bytes: usize) -> Result<(), NativeProtocolPrefixRefusal> {
+        self.owner.reserve(&mut self.held, bytes)
+    }
+
+    /// Project a fixed-shape value through the original writer.
+    fn project<T: filament_canonical::FixedShape + ?Sized>(
+        &self,
+        value: &T,
+    ) -> Result<serde_json::Value, NativeProtocolPrefixRefusal> {
+        project_native_protocol_output(
+            self.owner.system,
+            self.owner.original,
+            self.ctx,
+            value,
+            self.owner.locus,
+        )
     }
 }
 
@@ -3263,37 +3249,14 @@ fn shared_prefix_payload_member<M: fsl_eval::simulation::protocol::MemoryModel>(
     object: &mut serde_json::Map<String, serde_json::Value>,
     name: &str,
     value: serde_json::Value,
-    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
-    original: &fsl_eval::simulation::model::ReferenceBudget,
-    cancel: &filament_exact::Cancel,
-    locus: filament_contract_model::NativeJoinLocus,
+    owner: &mut PrefixProjection<'_, '_, '_, M>,
 ) -> Result<(), NativeProtocolPrefixRefusal> {
-    use filament_contract_model::NativeJoinChargeKind as K;
-    fsl_replay_engine::protocol_analysis::admit_native_protocol_charge(
-        system,
-        original,
-        cancel,
-        K::Work,
-        (name.len() as u128 + 1) * (object.len() as u128 + 1),
-        locus,
-    )?;
+    owner.owner.work()?;
     // The original Admission JSON builder's object-node metadata tariff.
-    fsl_replay_engine::protocol_analysis::admit_native_protocol_charge(
-        system,
-        original,
-        cancel,
-        K::Storage,
-        (4 * std::mem::size_of::<(String, serde_json::Value)>()) as u128 + name.len() as u128,
-        locus,
-    )?;
+    owner.reserve(4 * std::mem::size_of::<(String, serde_json::Value)>() + name.len())?;
     let mut key = String::new();
-    key.try_reserve_exact(name.len()).map_err(|_| {
-        NativeProtocolPrefixRefusal::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-            fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                requested: name.len(),
-            },
-        ))
-    })?;
+    key.try_reserve_exact(name.len())
+        .map_err(|_| allocation_refusal(name.len()))?;
     key.push_str(name);
     object.insert(key, value);
     Ok(())
@@ -3302,21 +3265,9 @@ fn shared_prefix_payload_member<M: fsl_eval::simulation::protocol::MemoryModel>(
 #[implements("FR-621-AC-42", "FR-895-AC-58")]
 fn shared_prefix_cause_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
     cause: &ItemCause,
-    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
-    original: &fsl_eval::simulation::model::ReferenceBudget,
-    cancel: &filament_exact::Cancel,
-    locus: filament_contract_model::NativeJoinLocus,
+    owner: &mut PrefixProjection<'_, '_, '_, M>,
 ) -> Result<serde_json::Value, NativeProtocolPrefixRefusal> {
-    fsl_replay_engine::protocol_analysis::admit_native_protocol_charge(
-        system,
-        original,
-        cancel,
-        filament_contract_model::NativeJoinChargeKind::Work,
-        // The exhaustive pattern below inspects each of ItemCause's 70
-        // original fields once, including its six permitted borrowed fields.
-        70,
-        locus,
-    )?;
+    owner.owner.work()?;
     // Exhaustive typed admission of the original native header's closed cause.
     // No unrelated protocol-identity serializer is run to inspect its shape.
     let ItemCause {
@@ -3399,16 +3350,8 @@ fn shared_prefix_cause_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
     let mut output = serde_json::Map::new();
     macro_rules! member {
         ($name:literal,$value:expr) => {{
-            let value = project_native_protocol_output(system, original, cancel, $value, locus)?;
-            shared_prefix_payload_member(
-                &mut output,
-                $name,
-                value,
-                system,
-                original,
-                cancel,
-                locus,
-            )?;
+            let value = owner.project($value)?;
+            shared_prefix_payload_member(&mut output, $name, value, owner)?;
         }};
     }
     if let Some(kind) = kind {
@@ -3429,17 +3372,8 @@ fn shared_prefix_cause_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
         member!("limit", name);
     }
     if let Some(value) = value {
-        let projected =
-            shared_prefix_unsigned_payload(u128::from(*value), system, original, cancel, locus)?;
-        shared_prefix_payload_member(
-            &mut output,
-            "value",
-            projected,
-            system,
-            original,
-            cancel,
-            locus,
-        )?;
+        let projected = shared_prefix_unsigned_payload(u128::from(*value), owner)?;
+        shared_prefix_payload_member(&mut output, "value", projected, owner)?;
     }
     if let Some(setting) = setting {
         member!("setting", setting);
@@ -3450,132 +3384,67 @@ fn shared_prefix_cause_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
 #[implements("FR-621-AC-42", "FR-895-AC-58")]
 fn shared_prefix_diagnostic_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
     diagnostic: &ItemDiagnostic,
-    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
-    original: &fsl_eval::simulation::model::ReferenceBudget,
-    cancel: &filament_exact::Cancel,
-    locus: filament_contract_model::NativeJoinLocus,
+    owner: &mut PrefixProjection<'_, '_, '_, M>,
 ) -> Result<serde_json::Value, NativeProtocolPrefixRefusal> {
     let mut output = serde_json::Map::new();
     let (item_code, item_cause, item_detail) = diagnostic::item_parts(diagnostic);
-    let code = project_native_protocol_output(system, original, cancel, item_code, locus)?;
-    shared_prefix_payload_member(&mut output, "code", code, system, original, cancel, locus)?;
+    let code = owner.project(item_code)?;
+    shared_prefix_payload_member(&mut output, "code", code, owner)?;
     if !item_cause.is_empty() {
-        let cause = project_native_protocol_output(system, original, cancel, item_cause, locus)?;
-        shared_prefix_payload_member(&mut output, "cause", cause, system, original, cancel, locus)?;
+        let cause = owner.project(item_cause)?;
+        shared_prefix_payload_member(&mut output, "cause", cause, owner)?;
     }
-    let detail = shared_prefix_detail_payload(item_detail, system, original, cancel, locus)?;
-    shared_prefix_payload_member(
-        &mut output,
-        "detail",
-        detail,
-        system,
-        original,
-        cancel,
-        locus,
-    )?;
+    let detail = shared_prefix_detail_payload(item_detail, owner)?;
+    shared_prefix_payload_member(&mut output, "detail", detail, owner)?;
     Ok(serde_json::Value::Object(output))
 }
 
 #[implements("FR-621-AC-42", "FR-895-AC-58")]
 fn shared_prefix_detail_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
     mut detail: &ItemDiagnosticDetail,
-    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
-    original: &fsl_eval::simulation::model::ReferenceBudget,
-    cancel: &filament_exact::Cancel,
-    locus: filament_contract_model::NativeJoinLocus,
+    owner: &mut PrefixProjection<'_, '_, '_, M>,
 ) -> Result<serde_json::Value, NativeProtocolPrefixRefusal> {
-    use filament_contract_model::NativeJoinChargeKind as K;
     loop {
-        fsl_replay_engine::protocol_analysis::admit_native_protocol_charge(
-            system,
-            original,
-            cancel,
-            K::Work,
-            1,
-            locus,
-        )?;
+        owner.owner.work()?;
         match detail {
             ItemDiagnosticDetail::Shared(shared) => {
                 detail = diagnostic::item_parts(shared.item()).2
             }
             ItemDiagnosticDetail::Ordinary(fields) => {
                 let mut output = serde_json::Map::new();
-                let mut fields = fields.iter();
-                loop {
-                    fsl_replay_engine::protocol_analysis::admit_native_protocol_charge(
-                        system,
-                        original,
-                        cancel,
-                        K::Work,
-                        1,
-                        locus,
+                for (name, value) in fields {
+                    owner.owner.work()?;
+                    let cloned = clone_recording_read_json(
+                        owner.owner.original,
+                        owner.ctx,
+                        value,
+                        owner.owner.locus,
                     )?;
-                    let Some((name, value)) = fields.next() else {
-                        break;
-                    };
-                    let cloned = clone_recording_read_json(original, cancel, value, locus)?;
-                    shared_prefix_payload_member(
-                        &mut output,
-                        name,
-                        cloned,
-                        system,
-                        original,
-                        cancel,
-                        locus,
-                    )?;
+                    shared_prefix_payload_member(&mut output, name, cloned, owner)?;
                 }
                 return Ok(serde_json::Value::Object(output));
             }
             ItemDiagnosticDetail::Recording(fields) => {
                 let mut output = serde_json::Map::new();
-                let mut names = RecordingHeaderStorage::FIELDS.iter().enumerate();
-                loop {
-                    fsl_replay_engine::protocol_analysis::admit_native_protocol_charge(
-                        system,
-                        original,
-                        cancel,
-                        K::Work,
-                        1,
-                        locus,
-                    )?;
-                    let Some((at, name)) = names.next() else {
-                        break;
-                    };
+                for (at, name) in RecordingHeaderStorage::FIELDS.iter().enumerate() {
+                    owner.owner.work()?;
                     if fields.used & (1 << at) == 0 {
                         continue;
                     }
                     let value = &fields.values[at];
                     let projected = match value.scalar {
-                        RecordingHeaderScalar::Text => project_native_protocol_output(
-                            system,
-                            original,
-                            cancel,
-                            value.text.as_str(),
-                            locus,
-                        )?,
-                        RecordingHeaderScalar::Static(value) => {
-                            project_native_protocol_output(system, original, cancel, value, locus)?
-                        }
+                        RecordingHeaderScalar::Text => owner.project(value.text.as_str())?,
+                        RecordingHeaderScalar::Static(value) => owner.project(value)?,
                         RecordingHeaderScalar::Unsigned(value) => {
-                            shared_prefix_unsigned_payload(value, system, original, cancel, locus)?
+                            shared_prefix_unsigned_payload(value, owner)?
                         }
                         RecordingHeaderScalar::Signed(value) => {
-                            shared_prefix_signed_payload(value, system, original, cancel, locus)?
+                            shared_prefix_signed_payload(value, owner)?
                         }
-                        RecordingHeaderScalar::Bool(value) => {
-                            project_native_protocol_output(system, original, cancel, &value, locus)?
-                        }
+                        RecordingHeaderScalar::Bool(value) => owner.project(&value)?,
                         RecordingHeaderScalar::Null => serde_json::Value::Null,
                     };
-                    shared_prefix_payload_member(
-                        &mut output,
-                        name,
-                        projected,
-                        system,
-                        original,
-                        cancel,
-                        locus,
-                    )?;
+                    shared_prefix_payload_member(&mut output, name, projected, owner)?;
                 }
                 return Ok(serde_json::Value::Object(output));
             }
@@ -3595,61 +3464,25 @@ fn cancel_source_text(source: CancelCause) -> &'static str {
 /// Admit the public primitive Number constructor's actual decimal buffer before
 /// its bounded formatter and owned text copy. No numeric text is parsed here.
 #[implements("FR-621-AC-42", "FR-895-AC-58")]
-fn shared_prefix_integer_buffer(
+fn shared_prefix_integer_buffer<M: fsl_eval::simulation::protocol::MemoryModel>(
     mut magnitude: u128,
     negative: bool,
-    system: &fsl_eval::simulation::protocol::ProtocolSystem<
-        '_,
-        impl fsl_eval::simulation::protocol::MemoryModel,
-    >,
-    original: &fsl_eval::simulation::model::ReferenceBudget,
-    cancel: &filament_exact::Cancel,
-    locus: filament_contract_model::NativeJoinLocus,
+    owner: &mut PrefixProjection<'_, '_, '_, M>,
 ) -> Result<(), NativeProtocolPrefixRefusal> {
-    use filament_contract_model::NativeJoinChargeKind as K;
-    let mut digits = 1u128;
-    loop {
-        fsl_replay_engine::protocol_analysis::admit_native_protocol_charge(
-            system,
-            original,
-            cancel,
-            K::Work,
-            1,
-            locus,
-        )?;
-        if magnitude < 10 {
-            break;
-        }
+    owner.owner.work()?;
+    let mut digits = 1usize;
+    while magnitude >= 10 {
         magnitude /= 10;
         digits += 1;
     }
-    let bytes = digits + u128::from(negative);
-    fsl_replay_engine::protocol_analysis::admit_native_protocol_charge(
-        system,
-        original,
-        cancel,
-        K::Work,
-        bytes * 2 + 1,
-        locus,
-    )?;
-    fsl_replay_engine::protocol_analysis::admit_native_protocol_charge(
-        system,
-        original,
-        cancel,
-        K::Storage,
-        bytes,
-        locus,
-    )
+    owner.reserve(digits + usize::from(negative))
 }
 #[implements("FR-621-AC-42", "FR-895-AC-58")]
 fn shared_prefix_unsigned_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
     value: u128,
-    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
-    original: &fsl_eval::simulation::model::ReferenceBudget,
-    cancel: &filament_exact::Cancel,
-    locus: filament_contract_model::NativeJoinLocus,
+    owner: &mut PrefixProjection<'_, '_, '_, M>,
 ) -> Result<serde_json::Value, NativeProtocolPrefixRefusal> {
-    shared_prefix_integer_buffer(value, false, system, original, cancel, locus)?;
+    shared_prefix_integer_buffer(value, false, owner)?;
     // serde_json's public From<u128> uses its bounded itoa buffer then copies
     // the admitted digits. Its infallible copy has the existing owned-number
     // clone's allocator limitation; no parser or hidden TOKEN is involved.
@@ -3658,27 +3491,9 @@ fn shared_prefix_unsigned_payload<M: fsl_eval::simulation::protocol::MemoryModel
 #[implements("FR-621-AC-42", "FR-895-AC-58")]
 fn shared_prefix_signed_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
     value: i128,
-    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
-    original: &fsl_eval::simulation::model::ReferenceBudget,
-    cancel: &filament_exact::Cancel,
-    locus: filament_contract_model::NativeJoinLocus,
+    owner: &mut PrefixProjection<'_, '_, '_, M>,
 ) -> Result<serde_json::Value, NativeProtocolPrefixRefusal> {
-    fsl_replay_engine::protocol_analysis::admit_native_protocol_charge(
-        system,
-        original,
-        cancel,
-        filament_contract_model::NativeJoinChargeKind::Work,
-        1,
-        locus,
-    )?;
-    shared_prefix_integer_buffer(
-        value.unsigned_abs(),
-        value < 0,
-        system,
-        original,
-        cancel,
-        locus,
-    )?;
+    shared_prefix_integer_buffer(value.unsigned_abs(), value < 0, owner)?;
     Ok(serde_json::Value::Number(serde_json::Number::from(value)))
 }
 
@@ -3998,83 +3813,8 @@ impl OutcomeItem {
                 }
                 Some(item)
             }
-            TerminalValue::Incomplete(cause) => {
-                let mut item = ItemCause::kind(cause.as_str());
-                match cause {
-                    IncompleteCause::Cancelled { source } => item.source = Some(*source),
-                    IncompleteCause::LimitReached {
-                        limit,
-                        value,
-                        required,
-                    } => {
-                        item.limit = Some(CauseLimit::Name(limit.as_str()));
-                        item.value = Some(*value);
-                        item.setting = Some(limit.setting());
-                        item.required = required.as_ref().map(ToString::to_string);
-                    }
-                    IncompleteCause::IdleTailUndecided(stop) => {
-                        item.state = Some((&stop.state).into());
-                        item.search_reason = Some(stop.reason.as_str());
-                    }
-                    IncompleteCause::PrecisionBudget { lower, upper } => {
-                        item.lower = Some((**lower).clone());
-                        item.upper = Some((**upper).clone());
-                    }
-                    IncompleteCause::UnresolvedDynamics => {
-                        item.search_reason = Some("unresolved-dynamics");
-                    }
-                    IncompleteCause::CertificateUnchecked => {
-                        item.search_reason = Some("certificate-unchecked");
-                    }
-                    IncompleteCause::RouteUnavailableRegionMdp => {
-                        item.search_reason = Some("region-mdp");
-                    }
-                    IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted => {}
-                    IncompleteCause::FamilySemanticIncomplete(_)
-                    | IncompleteCause::RetainedFamilySemanticIncomplete(_)
-                    | IncompleteCause::SharedFamilySemanticIncomplete(_) => {}
-                }
-                Some(item)
-            }
-            TerminalValue::IncompleteShared(cause) => {
-                let cause = cause.as_ref();
-                let mut item = ItemCause::kind(cause.as_str());
-                match cause {
-                    IncompleteCause::Cancelled { source } => item.source = Some(*source),
-                    IncompleteCause::LimitReached {
-                        limit,
-                        value,
-                        required,
-                    } => {
-                        item.limit = Some(CauseLimit::Name(limit.as_str()));
-                        item.value = Some(*value);
-                        item.setting = Some(limit.setting());
-                        item.required = required.as_ref().map(ToString::to_string);
-                    }
-                    IncompleteCause::IdleTailUndecided(stop) => {
-                        item.state = Some((&stop.state).into());
-                        item.search_reason = Some(stop.reason.as_str());
-                    }
-                    IncompleteCause::PrecisionBudget { lower, upper } => {
-                        item.lower = Some((**lower).clone());
-                        item.upper = Some((**upper).clone());
-                    }
-                    IncompleteCause::UnresolvedDynamics => {
-                        item.search_reason = Some("unresolved-dynamics");
-                    }
-                    IncompleteCause::CertificateUnchecked => {
-                        item.search_reason = Some("certificate-unchecked");
-                    }
-                    IncompleteCause::RouteUnavailableRegionMdp => {
-                        item.search_reason = Some("region-mdp");
-                    }
-                    IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted => {}
-                    IncompleteCause::FamilySemanticIncomplete(_)
-                    | IncompleteCause::RetainedFamilySemanticIncomplete(_)
-                    | IncompleteCause::SharedFamilySemanticIncomplete(_) => {}
-                }
-                Some(item)
-            }
+            TerminalValue::Incomplete(cause) => Some(incomplete_item_cause(cause)),
+            TerminalValue::IncompleteShared(cause) => Some(incomplete_item_cause(cause.as_ref())),
             TerminalValue::ToolFailed(failure) => {
                 let mut item = ItemCause::kind("tool-failure");
                 item.defect = Some(failure.defect());
@@ -4981,9 +4721,7 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
                 "unsupported_projection",
                 "missing-fairness-premise",
             )),
-            TemporalVerdict::Incomplete(incomplete) => {
-                Some(accounting_limit_cause(incomplete, "limit-reached", None))
-            }
+            TemporalVerdict::Incomplete(stop) => Some(stop_cause(stop, "limit-reached", None)),
             TemporalVerdict::FamilyIncomplete(_)
             | TemporalVerdict::SharedFamilyIncomplete(_)
             | TemporalVerdict::SharedWindowFamilyIncomplete(_) => None,
@@ -5100,13 +4838,19 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
                     ..ItemCause::kind(cause.cause.unwrap_or_else(|| cause.code.as_str()))
                 })
         }
-        ClauseDisposition::Evaluate(CallOutcome::Incomplete(incomplete)) => {
-            Some(accounting_limit_cause(
-                &incomplete.record,
+        ClauseDisposition::Evaluate(CallOutcome::Incomplete(incomplete)) => Some(stop_cause(
+            &incomplete.stop,
+            "resource_exhausted",
+            Some("resource_exhausted"),
+        )),
+        ClauseDisposition::ArgumentRefusal(refusal) => match refusal.as_ref() {
+            RunRefusal::Stopped(stop) => Some(stop_cause(
+                stop,
                 "resource_exhausted",
                 Some("resource_exhausted"),
-            ))
-        }
+            )),
+            _ => classified_cause(report),
+        },
         ClauseDisposition::Evaluate(CallOutcome::FamilyIncomplete(cause)) => Some(ItemCause {
             kind: Some("family-semantic-incomplete"),
             code: Some(cause.code.clone()),
@@ -5120,15 +4864,20 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
             let (CallRefusal::Record { code, .. } | CallRefusal::Family { code, .. }) = refusal;
             Some(catalog(code.code(), code.cause()))
         }
-        _ => classify_clause_run(report)
-            .classification
-            .causes
-            .first()
-            .map(|cause| ItemCause {
-                code: Some(cause.code.as_str().to_owned()),
-                ..ItemCause::kind(cause.cause.unwrap_or_else(|| cause.code.as_str()))
-            }),
+        _ => classified_cause(report),
     }
+}
+
+/// The first cause the clause-run classification names.
+fn classified_cause(report: &ClauseRunReport) -> Option<ItemCause> {
+    classify_clause_run(report)
+        .classification
+        .causes
+        .first()
+        .map(|cause| ItemCause {
+            code: Some(cause.code.as_str().to_owned()),
+            ..ItemCause::kind(cause.cause.unwrap_or_else(|| cause.code.as_str()))
+        })
 }
 
 fn has_timed_trace_subject_refusal(refusal: &CompileRefusal) -> bool {
@@ -5147,27 +4896,118 @@ fn has_timed_trace_subject_refusal(refusal: &CompileRefusal) -> bool {
     })
 }
 
-fn accounting_limit_cause(
-    incomplete: &filament_exact::Incomplete,
-    kind: &'static str,
-    code: Option<&'static str>,
-) -> ItemCause {
-    let counter = if incomplete.limit_kind.is_cumulative() {
-        Integer::from(incomplete.consumed).add(&incomplete.next_charge)
-    } else {
-        incomplete.next_charge.clone()
-    };
-    let setting = fsl_replay_base::limits::AccountingLimits::setting_name(incomplete.limit_kind);
-    ItemCause {
-        code: code.map(str::to_owned),
-        limit: Some(CauseLimit::Name(incomplete.limit_kind.as_str())),
-        value: Some(incomplete.limit),
-        counter: Some(counter.to_string()),
-        bound: Some(incomplete.limit.to_string()),
-        field: Some(incomplete.limit_kind.as_str()),
-        setting: Some(setting),
-        ..ItemCause::kind(kind)
+/// The cancellation source of a deadline or cancel stop; `None` for a bound.
+fn stop_source(stop: &StopRecord) -> Option<CancelCause> {
+    match stop.cause {
+        StopCause::Cancelled => Some(CancelCause::Requested),
+        StopCause::Deadline => Some(CancelCause::Deadline),
+        StopCause::ValueLimit
+        | StopCause::StorageLimit
+        | StopCause::SearchLimit
+        | StopCause::LiveFrames
+        | StopCause::InputLimit => None,
     }
+}
+
+/// What a bound stop needed, as the decimal counter an item cause carries.
+fn stop_counter(stop: &StopRecord) -> Option<String> {
+    stop.needed.map(|needed| match needed.amount {
+        Needed::Exact(amount) | Needed::AtLeast(amount) => amount.to_string(),
+        Needed::Unrepresentable => "unrepresentable".to_owned(),
+    })
+}
+
+/// Fill `item` from a stop record (FR-286): a bound names its limit, the
+/// configured bound, the setting that raises it and what was needed; a
+/// deadline or cancellation names its source. A stop is never a verdict.
+fn fill_stop(item: &mut ItemCause, stop: &StopRecord) {
+    if let Some(source) = stop_source(stop) {
+        item.source = Some(source);
+        return;
+    }
+    let limit = stop_limit_name(stop);
+    item.limit = Some(CauseLimit::Name(limit));
+    item.value = stop.bound;
+    item.counter = stop_counter(stop);
+    item.bound = stop.bound.map(|bound| bound.to_string());
+    item.field = Some(limit);
+    item.setting = stop.setting;
+}
+
+/// The item cause of an FR-331 incomplete cause.
+fn incomplete_item_cause(cause: &IncompleteCause) -> ItemCause {
+    let mut item = ItemCause::kind(cause.as_str());
+    match cause {
+        IncompleteCause::Cancelled { source } => item.source = Some(*source),
+        IncompleteCause::Stopped { stop } => fill_stop(&mut item, stop),
+        IncompleteCause::LimitReached {
+            limit,
+            value,
+            required,
+        } => {
+            item.limit = Some(CauseLimit::Name(limit.as_str()));
+            item.value = Some(*value);
+            item.setting = Some(limit.setting());
+            item.required = required.as_ref().and_then(spelled_count);
+        }
+        IncompleteCause::IdleTailUndecided(stop) => {
+            item.state = Some((&stop.state).into());
+            item.search_reason = Some(stop.reason.as_str());
+        }
+        IncompleteCause::PrecisionBudget { lower, upper } => {
+            item.lower = exact_rational_wire(lower);
+            item.upper = exact_rational_wire(upper);
+        }
+        IncompleteCause::UnresolvedDynamics => {
+            item.search_reason = Some("unresolved-dynamics");
+        }
+        IncompleteCause::CertificateUnchecked => {
+            item.search_reason = Some("certificate-unchecked");
+        }
+        IncompleteCause::RouteUnavailableRegionMdp => {
+            item.search_reason = Some("region-mdp");
+        }
+        IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted => {}
+        IncompleteCause::FamilySemanticIncomplete(_)
+        | IncompleteCause::RetainedFamilySemanticIncomplete(_)
+        | IncompleteCause::SharedFamilySemanticIncomplete(_) => {}
+    }
+    item
+}
+
+/// The decimal spelling of a required sample count. This projection has no
+/// route context, so a count past `u64` is spelled under the fixed serde
+/// context; `None` when even that context cannot spell it.
+fn spelled_count(count: &filament_exact::Integer) -> Option<String> {
+    if let Some(count) = count.to_u64() {
+        return Some(count.to_string());
+    }
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    fsl_foundation::diagnostic::Spelling::new(bounds, storage)
+        .integer(count)
+        .ok()
+}
+
+/// An endpoint's `{numerator, denominator}` object. The record spelled its
+/// parts under the run's bounds, so this only copies the two strings.
+fn exact_rational_wire(value: &ExactRational) -> Option<serde_json::Value> {
+    serde_json::to_value(value).ok()
+}
+
+/// The item cause of a stop: `kind` for a bound, `cancelled` with its source
+/// for a deadline or cancellation.
+fn stop_cause(stop: &StopRecord, kind: &'static str, code: Option<&'static str>) -> ItemCause {
+    let kind = if stop_source(stop).is_some() {
+        "cancelled"
+    } else {
+        kind
+    };
+    let mut item = ItemCause {
+        code: code.map(str::to_owned),
+        ..ItemCause::kind(kind)
+    };
+    fill_stop(&mut item, stop);
+    item
 }
 
 fn pointer_member(pointer: &str) -> Option<String> {
@@ -5209,7 +5049,7 @@ pub enum ExecuteResult {
         /// The exhausted limit.
         limit: ResultLimit,
     },
-    /// A semantic family incomplete cause, distinct from meter exhaustion.
+    /// A semantic family incomplete cause, distinct from a bound stop.
     #[serde(rename = "incomplete")]
     FamilyIncomplete {
         /// The shared family catalog code.
@@ -7079,6 +6919,26 @@ impl OutcomeDocument {
                     )
             }
             RunRefusal::Cancelled(cause) => Self::cancelled(operation, *cause),
+            RunRefusal::Stopped(stop) => match stop_source(stop) {
+                Some(cause) => Self::cancelled(operation, cause),
+                None => {
+                    // The same incomplete result a stop met during the call writes.
+                    let incomplete = fsl_replay_spine::spine::CallIncomplete {
+                        stop: (**stop).clone(),
+                        location: None,
+                    };
+                    let mut document = Self::new(operation, None, refusal.category());
+                    document.result = Some(OutcomeResult::Execute(ExecuteResult::Incomplete {
+                        limit: ResultLimit::from(&incomplete),
+                    }));
+                    document.with_diagnostics(vec![OutcomeDiagnostic::new(
+                        Some(stop.cause.as_str()),
+                        refusal.code().as_str(),
+                        None,
+                        refusal.to_string(),
+                    )])
+                }
+            },
             RunRefusal::Fault(fault) => Self::faulted(operation, fault),
             RunRefusal::SourceEnum(error) => {
                 Self::new(operation, Some(OutcomeStage::S6a), refusal.category()).with_diagnostics(
@@ -7344,7 +7204,7 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::ParityBound(_)
         | ReplayRefusal::Supplied(_)
         | ReplayRefusal::UnsupportedHelper(_)
-        | ReplayRefusal::Cancelled(_)
+        | ReplayRefusal::Stopped(_)
         | ReplayRefusal::NativePayload { .. }
         | ReplayRefusal::ModelTrace(_)
         | ReplayRefusal::HybridTrace(_)
@@ -7412,7 +7272,7 @@ mod tests {
     use fsl_foundation::{BackendId, Position, RequestIndex, SourceIdentity};
     use ix_trace_rs::trace;
 
-    use filament_exact::{Cancel, CancelCause, Identifier, ScalarLimits};
+    use filament_exact::{Cancel, CancelCause, Identifier};
     use filament_semantic_value::catalog::{CatalogCode, InternalFault};
     use fsl_foundation::diagnostic::LimitExceeded;
     use fsl_foundation::Setting;
@@ -8263,7 +8123,7 @@ mod tests {
         DisagreementCause, EvaluatedValue, InputArmResult, ReplayResultVerdict, WitnessCheck,
     };
     use fsl_replay_spine::spine::{
-        check, default_accounting, package, parse, run, select, Call, CallLocus, DependencyInput,
+        check, package, parse, run, select, Call, CallLocus, DependencyInput,
         PackageEmissionLimits, ParseRequest, SpineLimits,
     };
 
@@ -8290,20 +8150,25 @@ mod tests {
     fn compiled(text: &str) -> (Checked, Option<Packaged>) {
         let source = SourceIdentity::new("agent-ix", "test:outcome");
         let limits = SpineLimits::default();
-        let cancel = Cancel::new();
+        let bounds = fsl_replay_spine::route::test_bounds();
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            fsl_replay_spine::route::DEFAULT_BUILDER_BYTES,
+        );
         let request = ParseRequest {
             source: &source,
             path: "unit.native",
             bytes: text.as_bytes(),
         };
-        let parsed = parse(&request, limits.source, &cancel)
+        let parsed = parse(&request, limits.source, bounds.cancel())
             .expect("parses")
             .into_value();
         let models = select(
             &parsed,
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             limits.model,
-            &cancel,
+            &bounds,
+            &storage,
         )
         .expect("selects")
         .into_value();
@@ -8314,11 +8179,16 @@ mod tests {
                 &models,
                 &DependencyInput::default(),
                 limits,
-                &cancel,
+                &bounds,
+                &storage,
             ),
         );
         let emitted = checked.as_ref().ok().map(|staged| {
-            package::<UseEmissionBudget>(staged.value(), PackageEmissionLimits::default(), &cancel)
+            package::<UseEmissionBudget>(
+                staged.value(),
+                PackageEmissionLimits::default(),
+                bounds.cancel(),
+            )
         });
         (checked, emitted)
     }
@@ -8440,10 +8310,12 @@ mod tests {
             snapshot: None,
             function: "seven".to_owned(),
             arguments: Vec::new(),
-            accounting: default_accounting(0),
+            accounting: fsl_replay_spine::route::test_limits(),
+            storage: filament_eval::StorageLimits::default(),
             supplied: Default::default(),
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
-            live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
+            // No frame may be live, so entering `seven` stops the call.
+            live_occurrences: 0,
         };
         let mut outcome = run::<UseEmissionBudget>(fsl_replay_spine::spine::call::RunRequest::new(
             fixture_unit(FIXTURE),
@@ -8469,11 +8341,11 @@ mod tests {
                 "diagnostics": [],
                 "artifacts": [],
                 "result": {"kind": "incomplete", "limit": {
-                    "kind": "work_units",
+                    "kind": "live-frames",
                     "bound": "0",
                     "counter": "1",
-                    "field": "work_units",
-                    "setting": "accounting.work_units"
+                    "field": "evaluation.live_occurrences",
+                    "setting": "evaluation.live_occurrences"
                 }}
             }),
         );
@@ -8516,9 +8388,14 @@ mod tests {
                 output_bytes: 32_768,
             },
         );
+        let bounds = fsl_replay_spine::route::test_bounds();
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            fsl_replay_spine::route::DEFAULT_BUILDER_BYTES,
+        );
         let cause = UnavailableObservation::new(3)
-            .attach_value_path(path, 2, &mut |request| owner.admit_value_funding(request))
-            .expect("the source index is funded and appended to the typed prefix");
+            .attach_value_path(path, 2, &bounds, &storage)
+            .expect("the source index is reserved and appended to the typed prefix");
         let cause = fsl_foundation::semantic_incomplete::SemanticIncomplete {
             code: "unavailable_observation".to_owned(),
             cause: "missing-required-valuation".to_owned(),
@@ -10119,7 +9996,6 @@ mod tests {
             Some(EvaluatedValue::Boolean(true)),
             WitnessCheck::Agrees(None),
             Vec::new(),
-            default_accounting(0),
         );
         assert!(matches!(
             replay.disagreement(),
@@ -10166,6 +10042,8 @@ mod tests {
         let packages = fsl_semantics::model::intake::ModelPackageInput::new();
         let compiled = spine(&source, &packages);
         let function = name(&["f"]);
+        let bounds = fsl_replay_spine::route::test_bounds();
+        let exec = fsl_replay_spine::route::route_exec(&bounds);
         let site = fsl_replay_spine::spine::call_site::call_site::<UseEmissionBudget, _>(
             &fsl_cst::ParserContext::new(),
             SourceIdentity::new(AUTHORITY, IDENTITY),
@@ -10174,10 +10052,13 @@ mod tests {
                 IDENTITY,
                 compiled.emitted_unit.sources()[0].text().as_bytes(),
             ),
-            &packages,
-            &fsl_replay_spine::spine::DependencyInput::default(),
-            &fsl_replay_base::shared_wire::request_clocks::RequestClocks::default(),
+            fsl_replay_spine::spine::call_site::CallSiteInputs {
+                packages: &packages,
+                dependencies: &fsl_replay_spine::spine::DependencyInput::default(),
+                clocks: &fsl_replay_base::shared_wire::request_clocks::RequestClocks::default(),
+            },
             &function,
+            &exec,
         )
         .expect("the real function is located");
         let mut wire = request(
@@ -10193,7 +10074,7 @@ mod tests {
             .obligation_identity;
         let mut output = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: wire.accounting_limits.work_units,
+                work_units: u64::MAX,
                 output_bytes: u64::MAX,
             },
         );
@@ -10206,6 +10087,7 @@ mod tests {
                 ))),
             },
             ReplayLimits::default(),
+            &Cancel::new(),
             &mut output,
         );
         assert!(
@@ -10373,12 +10255,16 @@ mod tests {
     #[trace("TC-638", "FR-203-AC-2")]
     #[test]
     fn precision_budget_cause_serializes_its_exact_interval() {
-        let lower = fsl_replay_base::result::terminal_data::ExactRational::new(
-            filament_exact::Rational::new(1_i64.into(), 3_i64.into()).expect("nonzero divisor"),
-        );
-        let upper = fsl_replay_base::result::terminal_data::ExactRational::new(
-            filament_exact::Rational::new(2_i64.into(), 3_i64.into()).expect("nonzero divisor"),
-        );
+        use fsl_replay_base::test_support::{fixture_bounds, fixture_rational, fixture_storage};
+        let exact = |numerator: u64| {
+            fsl_replay_base::result::terminal_data::ExactRational::new(
+                fixture_rational(numerator, 3),
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("a third spells under the fixture bounds")
+        };
+        let (lower, upper) = (exact(1), exact(2));
         let document = OutcomeDocument::settled(
             Operation::Analyze,
             None,
@@ -10493,9 +10379,9 @@ mod tests {
         );
     }
 
-    /// FR-255-AC-7: `seven` under the accounting limits the settings
-    /// operation returns for `accounting.work_units=0` settles `Incomplete` naming the
-    /// counter, bound, count and setting; under `accounting.work_units=1000000` it
+    /// FR-255-AC-7: `seven` under the value limits the settings operation
+    /// returns for `value.integer_bits=0` settles `Incomplete` naming the
+    /// needed count, bound and setting; under `value.integer_bits=64` it
     /// completes with 7.
     #[trace("TC-921", "FR-255-AC-7")]
     #[test]
@@ -10503,8 +10389,7 @@ mod tests {
         let run_under = |operand: &str| {
             let accounting = fsl_replay_base::limits::CallerLimits::from_operands([operand])
                 .expect("a settings operand")
-                .accounting
-                .0;
+                .value;
             let call = Call {
                 clocks: Default::default(),
                 wire_arguments: Vec::new(),
@@ -10513,6 +10398,7 @@ mod tests {
                 function: "seven".to_owned(),
                 arguments: Vec::new(),
                 accounting,
+                storage: filament_eval::StorageLimits::default(),
                 supplied: Default::default(),
                 backend: filament_eval::ExecutionBackendChoice::Interpreter,
                 live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -10534,14 +10420,21 @@ mod tests {
                     .expect("non-semantic call outcome serializes"),
             )
         };
+        let stopped = run_under("value.integer_bits=0");
+        let limit = &stopped["limit"];
+        assert_eq!(stopped["kind"], "incomplete", "{stopped}");
+        assert_eq!(limit["kind"], "value-limit", "{stopped}");
+        assert_eq!(limit["bound"], "0", "{stopped}");
+        assert_eq!(limit["field"], "value.integer_bits", "{stopped}");
+        assert_eq!(limit["setting"], "value.integer_bits", "{stopped}");
+        // The bits 7 needs: a positive count beyond the zero bound.
+        let needed: u64 = limit["counter"]
+            .as_str()
+            .and_then(|counter| counter.parse().ok())
+            .expect("the stop names the bits it needed");
+        assert!(needed > 0, "{stopped}");
         assert_eq!(
-            run_under("accounting.work_units=0"),
-            json!({"kind": "incomplete", "limit": {
-                "kind": "work_units", "bound": "0", "counter": "1",
-                "field": "work_units", "setting": "accounting.work_units"}})
-        );
-        assert_eq!(
-            run_under("accounting.work_units=1000000"),
+            run_under("value.integer_bits=64"),
             json!({"kind": "completed", "value": {"integer": "7"}})
         );
     }
@@ -10559,7 +10452,8 @@ mod tests {
             snapshot: None,
             function: "seven".to_owned(),
             arguments: Vec::new(),
-            accounting: default_accounting(1_000_000),
+            accounting: fsl_replay_spine::route::test_limits(),
+            storage: filament_eval::StorageLimits::default(),
             supplied: Default::default(),
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -10585,8 +10479,9 @@ mod tests {
             json!({"kind": "completed", "value": {"integer": "7"}})
         );
 
+        // No frame may be live, so entering `seven` stops the call.
         let starved = Call {
-            accounting: default_accounting(0),
+            live_occurrences: 0,
             supplied: Default::default(),
             ..call
         };
@@ -10609,19 +10504,24 @@ mod tests {
         assert_eq!(
             result_value_of(&incomplete),
             json!({"kind": "incomplete", "limit": {
-                    "kind": "work_units", "bound": "0", "counter": "1", "field": "work_units",
-                    "setting": "accounting.work_units"}})
+                    "kind": "live-frames", "bound": "0", "counter": "1",
+                    "field": "evaluation.live_occurrences",
+                    "setting": "evaluation.live_occurrences"}})
         );
 
         let source = SourceIdentity::new("agent-ix", "test:outcome");
         let limits = SpineLimits::default();
-        let live = Cancel::new();
+        let live = fsl_replay_spine::route::test_bounds();
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            fsl_replay_spine::route::DEFAULT_BUILDER_BYTES,
+        );
         let request = ParseRequest {
             source: &source,
             path: "unit.native",
             bytes: FIXTURE.as_bytes(),
         };
-        let parsed = parse(&request, limits.source, &live)
+        let parsed = parse(&request, limits.source, live.cancel())
             .expect("parses")
             .into_value();
         let models = select(
@@ -10629,11 +10529,16 @@ mod tests {
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             limits.model,
             &live,
+            &storage,
         )
         .expect("selects")
         .into_value();
-        let cancelled = Cancel::new();
-        cancelled.cancel(CancelCause::Requested);
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Requested);
+        let cancelled = fsl_replay_spine::route::route_bounds(
+            fsl_replay_spine::route::test_limits(),
+            &cancel,
+        );
         let result = check::<UseEmissionBudget>(
             &parsed,
             fsl_replay_spine::spine::UnitCheckOptions::new(
@@ -10642,6 +10547,7 @@ mod tests {
                 &DependencyInput::default(),
                 limits,
                 &cancelled,
+                &storage,
             ),
         );
         let document = OutcomeDocument::from_check(&result);
@@ -10814,19 +10720,6 @@ mod tests {
     #[trace("TC-770", "FR-286-AC-3")]
     #[test]
     fn replay_documents_follow_the_arm_and_the_refusal() {
-        let charges = ScalarLimits {
-            integer_bits: 64,
-            decimal_digits: 34,
-            scale_expansion: 8,
-            text_input_bytes: 1024,
-            text_scalars: 1024,
-            normalized_scalars: 1024,
-            unit_edges: 4,
-            value_occurrences: 16,
-            work_units: 100,
-            result_units: 10,
-            projection_bytes: 1024,
-        };
         let success = ReplayResultVerdict::from_category(Category::Success);
         let arm = InputArmResult::settle(
             success,
@@ -10835,7 +10728,6 @@ mod tests {
             Some(EvaluatedValue::Boolean(true)),
             WitnessCheck::Agrees(None),
             Vec::new(),
-            charges,
         );
         let replay = ReplayResult::Input(arm);
         let row: Value = serde_json::from_str(
@@ -10891,18 +10783,12 @@ mod tests {
                 "18446744073709551616",
             ),
         ] {
+            // Value materialization and path comparison now stop on the
+            // route's bounds; only these two forms carry an owner denial.
             for refusal in [
                 ReplayRefusal::OutputAdmission(failure),
-                ReplayRefusal::ValueMaterialization(filament_exact::ValueFundingError::Policy(
-                    failure,
-                )),
                 ReplayRefusal::RuntimeValuePathComparison(
                     RuntimeValuePathCompareFailure::Admission(failure),
-                ),
-                ReplayRefusal::RuntimeValuePathComparison(
-                    RuntimeValuePathCompareFailure::ValueFunding(
-                        filament_exact::ValueFundingError::Policy(failure),
-                    ),
                 ),
             ] {
                 assert_eq!(refusal.native_allocation_requested(), None);
@@ -10982,16 +10868,18 @@ mod tests {
     #[trace("FR-286-AC-21", "FR-286-AC-43")]
     #[test]
     fn replay_native_allocation_details_follow_only_physical_carriers() {
-        use filament_exact::ValueFundingError;
         use fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure;
+        let denied = || {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: 4096,
+            })
+        };
         for refusal in [
-            ReplayRefusal::ValueMaterialization(ValueFundingError::Allocation { requested: 4096 }),
+            ReplayRefusal::ValueMaterialization(denied()),
             ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested: 4096 },
-            ReplayRefusal::RuntimeValuePathComparison(
-                RuntimeValuePathCompareFailure::ValueFunding(ValueFundingError::Allocation {
-                    requested: 4096,
-                }),
-            ),
+            ReplayRefusal::RuntimeValuePathComparison(RuntimeValuePathCompareFailure::Stopped(
+                denied(),
+            )),
         ] {
             assert_eq!(refusal.native_allocation_requested(), Some(4096));
             assert!(refusal.output_admission_failure().is_none());
@@ -11012,13 +10900,16 @@ mod tests {
             );
             assert_eq!(refusal.native_allocation_requested(), Some(4096));
         }
+        let overflow = || {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                requested: filament_exact::Needed::Exact(4096),
+            })
+        };
         for refusal in [
-            ReplayRefusal::ValueMaterialization(ValueFundingError::Capacity { requested: 4096 }),
-            ReplayRefusal::RuntimeValuePathComparison(
-                RuntimeValuePathCompareFailure::ValueFunding(ValueFundingError::Capacity {
-                    requested: 4096,
-                }),
-            ),
+            ReplayRefusal::ValueMaterialization(overflow()),
+            ReplayRefusal::RuntimeValuePathComparison(RuntimeValuePathCompareFailure::Stopped(
+                overflow(),
+            )),
         ] {
             assert_eq!(refusal.native_allocation_requested(), None);
             assert!(refusal.output_admission_failure().is_none());
@@ -11033,12 +10924,10 @@ mod tests {
             assert_eq!(diagnostic.cause(), Some("reservation-size-overflow"));
             assert_eq!(diagnostic.details(), None);
             match &refusal {
-                ReplayRefusal::ValueMaterialization(ValueFundingError::Capacity { requested })
+                ReplayRefusal::ValueMaterialization(stop)
                 | ReplayRefusal::RuntimeValuePathComparison(
-                    RuntimeValuePathCompareFailure::ValueFunding(ValueFundingError::Capacity {
-                        requested,
-                    }),
-                ) => assert_eq!(*requested, 4096),
+                    RuntimeValuePathCompareFailure::Stopped(stop),
+                ) => assert_eq!(stop, &overflow()),
                 _ => panic!("the original native capacity refusal remains unchanged"),
             }
         }
@@ -11146,7 +11035,8 @@ mod tests {
                 snapshot: None,
                 function: function.to_owned(),
                 arguments: Vec::new(),
-                accounting: default_accounting(1_000_000),
+                accounting: fsl_replay_spine::route::test_limits(),
+                storage: filament_eval::StorageLimits::default(),
                 supplied: Default::default(),
                 backend: filament_eval::ExecutionBackendChoice::Interpreter,
                 live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,

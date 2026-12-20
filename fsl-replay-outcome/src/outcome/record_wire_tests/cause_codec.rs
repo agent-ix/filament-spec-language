@@ -3,7 +3,7 @@
 
 use fsl_replay_certificate_check::execute::refusal::ReplayAllocation as _;
 use fsl_replay_base::result::{CauseCodecError, IncompleteProjectionNativeFailure};
-use filament_exact::{IntegerReserveError, ValueFundingError};
+use filament_exact::IntegerReserveError;
 use filament_semantic_value::declaration::EnvironmentFailure;
 use fsl_foundation::budget::OutputAdmissionFailure;
 use fsl_foundation::value_wire::ValueWireError;
@@ -25,20 +25,6 @@ fn codec_diagnostic_keeps_direct_and_nested_owner_denials() {
             consumed: u64::MAX - 1,
             requested: 2,
         }),
-        CauseCodecError::IdentityComparison(ValueFundingError::Policy(
-            OutputAdmissionFailure::Work {
-                limit: 29,
-                consumed: 23,
-                requested: 7,
-            },
-        )),
-        CauseCodecError::ProofBasisIdentityCopy(ValueFundingError::Policy(
-            OutputAdmissionFailure::OutputBytes {
-                limit: 31,
-                consumed: 29,
-                requested: 3,
-            },
-        )),
     ] {
         let original = error
             .output_admission_failure()
@@ -127,14 +113,13 @@ fn codec_diagnostic_distinguishes_native_allocation_and_capacity() {
             43,
         ),
         (
-            CauseCodecError::IdentityComparison(ValueFundingError::Allocation { requested: 47 }),
+            CauseCodecError::IdentityComparison(filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::Allocation {
+                    requested_bytes: 47,
+                },
+            )),
             "allocation-failed",
             47,
-        ),
-        (
-            CauseCodecError::IdentityComparison(ValueFundingError::Capacity { requested: 53 }),
-            "reservation-size-overflow",
-            53,
         ),
         (
             CauseCodecError::IncompleteProjectionNative(
@@ -233,59 +218,51 @@ fn codec_diagnostic_distinguishes_native_allocation_and_capacity() {
         CauseCodecError::ValueWire(ValueWireError::PathAdmissionSizeOverflow).catalog(),
         overflow.catalog(),
     );
-    use filament_semantic_value::declaration::{StorageRequest, StorageUnit};
-    let storage = CauseCodecError::ValueWire(ValueWireError::Storage {
-        member: "record",
-        failure: EnvironmentFailure::Capacity(StorageRequest::new(
-            71,
-            StorageUnit::AdditionalElements,
-        )),
+    // Native storage failures are kernel stops: a capacity overflow keeps
+    // its needed amount typed, and only an allocator denial names bytes.
+    let capacity = filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+        requested: filament_exact::Needed::Exact(71),
     });
+    let storage = CauseCodecError::ValueWire(ValueWireError::Stopped(capacity.clone()));
     let wire =
         serde_json::to_value(fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic::from_cause_codec_error(&storage)).unwrap();
     assert_eq!(wire["cause"], "reservation-size-overflow");
     assert!(
         wire["details"].is_null(),
-        "native element amount/unit stay typed"
+        "the native needed amount stays typed"
     );
-    let CauseCodecError::ValueWire(ValueWireError::Storage {
-        failure: EnvironmentFailure::Capacity(request),
-        ..
-    }) = &storage
-    else {
-        panic!("same native storage failure");
-    };
-    assert_eq!(request.amount(), 71);
-    assert_eq!(request.unit(), StorageUnit::AdditionalElements);
-    for (failure, expected) in [
+    assert_eq!(storage.stop(), Some(&capacity));
+    for (error, expected) in [
         (
-            EnvironmentFailure::Allocation(StorageRequest::new(73, StorageUnit::Bytes)),
+            CauseCodecError::ValueWire(ValueWireError::Stopped(filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::Allocation {
+                    requested_bytes: 73,
+                },
+            ))),
             serde_json::json!({"requested":"73"}),
         ),
         (
-            EnvironmentFailure::Allocation(StorageRequest::new(
-                79,
-                StorageUnit::AdditionalElements,
-            )),
+            CauseCodecError::ValueWire(ValueWireError::Stopped(filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::Capacity {
+                    requested: filament_exact::Needed::Exact(83),
+                },
+            ))),
             serde_json::Value::Null,
         ),
         (
-            EnvironmentFailure::Capacity(StorageRequest::new(83, StorageUnit::Bytes)),
-            serde_json::Value::Null,
-        ),
-        (
-            EnvironmentFailure::Limit(filament_semantic_value::declaration::EnvironmentLimit::new(
-                filament_semantic_value::declaration::EnvironmentLimitKind::WorkUnits,
-                89,
-                97,
-            )),
+            CauseCodecError::Storage {
+                member: "record",
+                failure: EnvironmentFailure::Limit(
+                    filament_semantic_value::declaration::EnvironmentLimit::new(
+                        filament_semantic_value::declaration::EnvironmentLimitKind::AncestorSteps,
+                        89,
+                        97,
+                    ),
+                ),
+            },
             serde_json::Value::Null,
         ),
     ] {
-        let error = CauseCodecError::Storage {
-            member: "record",
-            failure,
-        };
         let wire =
             serde_json::to_value(fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic::from_cause_codec_error(&error)).unwrap();
         assert_eq!(

@@ -12,8 +12,11 @@ use fsl_replay_base::proof_result::{
 use fsl_foundation::RequestIndex;
 use fsl_replay_base::proof_result::TerminalRecord;
 use fsl_replay_base::proof_result::{TerminalValue};
-use filament_exact::{Integer, Rational};
+use filament_exact::Rational;
 use fsl_foundation::budget::{OutputAdmissionFailure, OutputAdmissionLimits};
+use fsl_replay_base::test_support::{
+    fixture_bounds, fixture_integer, fixture_object_reference, fixture_rational, fixture_storage,
+};
 
 fn owner(work_units: u64, output_bytes: u64) -> OutputAdmission {
     OutputAdmission::new(OutputAdmissionLimits {
@@ -23,15 +26,15 @@ fn owner(work_units: u64, output_bytes: u64) -> OutputAdmission {
 }
 
 fn number() -> ExactRational {
-    ExactRational::new(
-        Rational::new(
-            "12345678901234567890123456789012345678901"
-                .parse::<Integer>()
-                .unwrap(),
-            Integer::from(7_i64),
-        )
-        .unwrap(),
+    let value = Rational::from_parts(
+        &fixture_integer("12345678901234567890123456789012345678901"),
+        &fixture_integer("7"),
+        fixture_bounds(),
+        fixture_storage(),
     )
+    .expect("the fixture rational fits the fixture bounds");
+    ExactRational::new(value, fixture_bounds(), fixture_storage())
+        .expect("the fixture rational spells under the fixture bounds")
 }
 
 fn dynamic_basis() -> ProofBasis {
@@ -39,10 +42,10 @@ fn dynamic_basis() -> ProofBasis {
         value: number(),
         entries: vec![ExactEntry {
             initial: 3,
-            binding: Some(ObjectReference::new(
+            binding: Some(fixture_object_reference(
                 fsl_replay_base::test_support::fixture_universe(1),
                 fsl_replay_base::test_support::fixture_effective(2),
-                filament_exact::ObjectId::new("bound").unwrap(),
+                "bound",
             )),
             instance: None,
             value: ExactOrBounds::Bounds {
@@ -192,7 +195,9 @@ fn basis_projection_canonical_frame_preserves_every_variant_and_bounded_dimensio
             ProofBasis::BoundedSolver {
                 method: fsl_replay_base::proof_result::solver_basis::SolverMethod::DeltaComplete,
                 horizon: fsl_replay_base::proof_result::solver_basis::SolverHorizon::new(
-                    Rational::new(Integer::from(13_i64), Integer::from(17_i64)).unwrap(),
+                    fixture_rational(13, 17),
+                    fixture_bounds(),
+                    fixture_storage(),
                 )
                 .unwrap(),
                 jumps: 19,
