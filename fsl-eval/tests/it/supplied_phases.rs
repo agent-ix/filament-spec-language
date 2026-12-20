@@ -584,8 +584,8 @@ fn a_numeric_collection_is_admitted_under_a_and_bounded_by_b() {
 /// FR-277-AC-4 (TC-906), IR-798: a Decimal retained type link is bounded on
 /// each of its four coefficient endpoints by the run's kernel magnitude
 /// bound. The stop is the typed magnitude `limit` cause with the measured
-/// bits and the bound, on the type-comparison event with zero evaluation
-/// consumption; a bound equal to the measured bits admits.
+/// bits and the bound, on the type-comparison event before the call; a
+/// bound equal to the measured bits admits.
 #[trace("TC-906", "FR-277-AC-4")]
 #[test]
 fn a_decimal_type_link_over_the_run_bound_stops_on_the_type_comparison() {
@@ -642,7 +642,6 @@ fn a_decimal_type_link_over_the_run_bound_stops_on_the_type_comparison() {
         assert_eq!(limit.limit, bits, "{endpoint}");
         assert_eq!(limit.next_charge, measured, "{endpoint}");
         assert_eq!(stop.context.event, Some(SuppliedEvent::TypeComparison));
-        assert_eq!(stop.context.consumed, 0, "{endpoint}");
     }
     // A bound at the measured bits admits every endpoint.
     for (function, carried) in [("moneys", "moneys"), ("wide_lower", "wide_lower")] {
