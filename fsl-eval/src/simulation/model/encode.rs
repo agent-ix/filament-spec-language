@@ -1236,24 +1236,30 @@ pub(super) fn object_enc(
     projection::object(model, object, typing, placeholder)
 }
 
+/// One object's initial `record` (FR-120), projected under the route
+/// `funded` and read by `inspect` while its tree is still owned there.
+///
+/// # Errors
+///
+/// The route's stop or refusal, or the one `inspect` returns.
 #[implements("FR-120-AC-37", "FR-126-AC-26")]
-pub(super) fn initial_object_enc(
-    model: &StateModel,
-    object: &fsl_semantics::model::state::StateObject,
+pub(super) fn with_initial_object_enc<T>(
+    source: (&StateModel, &fsl_semantics::model::state::StateObject),
     identity: (&DeclarationKey, &str),
     typing: Typing<'_>,
     placeholder: &Placeholder<'_>,
-    overrides: &InitialOverrides,
-    renaming: &InitialRenaming,
-) -> Enc {
-    projection::initial_object(
-        model,
-        object,
+    initial: (&InitialOverrides, &InitialRenaming),
+    funded: &Funded<'_>,
+    inspect: impl FnOnce(&Enc) -> Result<T, super::ModelKeyError>,
+) -> Result<T, super::ModelKeyError> {
+    projection::with_initial_object(
+        source,
         identity,
         typing,
         placeholder,
-        overrides,
-        renaming,
+        initial,
+        funded,
+        inspect,
     )
 }
 
@@ -1279,21 +1285,22 @@ pub(super) fn model_key_tree(model: &StateModel, state: &ModelState, typing: Typ
     projection::model_state(model, state, typing)
 }
 
+/// The initial state key tree of `state` (FR-120), projected under the route
+/// `funded` and read by `inspect` while it is still owned there.
+///
+/// # Errors
+///
+/// The route's stop or refusal, or the one `inspect` returns.
 #[implements("FR-120-AC-4")]
-pub(super) fn initial_model_key(
+pub(super) fn with_initial_model_key<T>(
     model: &StateModel,
     state: &ModelState,
     typing: Typing<'_>,
-    overrides: &InitialOverrides,
-    renaming: &InitialRenaming,
-) -> ModelKey {
-    ModelKey(
-        ModelKeyValue::Tree(projection::initial_model_state(
-            model, state, typing, overrides, renaming,
-        )),
-        #[cfg(feature = "engine-probe")]
-        None,
-    )
+    initial: (&InitialOverrides, &InitialRenaming),
+    funded: &Funded<'_>,
+    inspect: impl FnOnce(&Enc) -> Result<T, super::ModelKeyError>,
+) -> Result<T, super::ModelKeyError> {
+    projection::with_initial_model_state(model, state, typing, initial, funded, inspect)
 }
 
 #[cfg(test)]

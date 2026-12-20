@@ -888,6 +888,7 @@ impl ModelSystem<'_> {
         ctx: &EvalContext<'_>,
     ) -> Result<Vec<u8>, InitialStateRefusal> {
         let limits = identity;
+        let funded = encode::Funded::new(ctx, Some(identity));
         let permutation = if let Some(group) = symmetry.filter(|group| !group.is_trivial()) {
             let limits = filament_canonical::Limits::new(identity.input_bytes);
             let mut placeholders = Vec::new();
@@ -934,25 +935,21 @@ impl ModelSystem<'_> {
                         sorted.push((Vec::new(), key));
                         continue;
                     };
-                    let bytes = match filament_canonical::to_vec(
-                        &encode::initial_object_enc(
-                            &self.model,
-                            original,
-                            (&class.population, key),
-                            self.typing(),
-                            &placeholder,
-                            overrides,
-                            &Vec::new(),
-                        ),
-                        limits,
-                    ) {
-                        Ok(bytes) => bytes,
-                        Err(error) => {
-                            return Err(InitialStateRefusal::Encoding(
-                                fsl_foundation::diagnostic::EncodingRefusal::of(&error, identity),
-                            ));
-                        }
-                    };
+                    let bytes = encode::with_initial_object_enc(
+                        (&self.model, original),
+                        (&class.population, key),
+                        self.typing(),
+                        &placeholder,
+                        (overrides, &Vec::new()),
+                        &funded,
+                        |record| {
+                            filament_canonical::to_vec(record, limits).map_err(|error| {
+                                fsl_foundation::diagnostic::EncodingRefusal::of(&error, identity)
+                                    .into()
+                            })
+                        },
+                    )
+                    .map_err(initial_key_refusal)?;
                     sorted.push((bytes, key));
                 }
                 sorted.sort_by(|left, right| left.0.cmp(&right.0));
@@ -980,18 +977,15 @@ impl ModelSystem<'_> {
                 Ok((universes, mapping.clone()))
             })
             .collect::<Result<_, InitialStateRefusal>>()?;
-        key::state_key(
-            &encode::initial_model_key(
-                &self.model,
-                base.state(),
-                self.typing(),
-                overrides,
-                &renaming,
-            ),
-            limits,
+        encode::with_initial_model_key(
+            &self.model,
+            base.state(),
+            self.typing(),
+            (overrides, &renaming),
+            &funded,
+            |tree| Ok(key::state_key(tree, limits)?.0),
         )
-        .map(|(bytes, _)| bytes)
-        .map_err(InitialStateRefusal::Encoding)
+        .map_err(initial_key_refusal)
     }
 
     /// Evaluate `row` over `observed`, with `bindings` for
@@ -1298,6 +1292,18 @@ impl ModelSystem<'_> {
     /// model declares it.
     pub fn type_key_of(&self, reference: &ObjectReference) -> Option<&DeclarationKey> {
         self.model.type_key(reference.object_type().clone())
+    }
+}
+
+/// An initial projection key's refusal under its route: a kernel stop stays
+/// a stop, an encoding refusal keeps its kind.
+fn initial_key_refusal(error: super::ModelKeyError) -> InitialStateRefusal {
+    match error {
+        super::ModelKeyError::Stopped(stopped) => {
+            InitialStateRefusal::Expansion(ExpansionStop::from_stop(stopped))
+        }
+        super::ModelKeyError::Encoding(refusal) => InitialStateRefusal::Encoding(refusal),
+        _ => InitialStateRefusal::Expansion(stop(BROKEN)),
     }
 }
 

@@ -802,14 +802,14 @@ impl StructuralSink for Retained<'_, '_> {
     }
 }
 
-struct InitialProjectionSink<'a> {
-    retained: Retained<'static, 'static>,
+struct InitialProjectionSink<'a, 'w, 'f> {
+    retained: Retained<'w, 'f>,
     overrides: &'a InitialOverrides,
     selected: Option<&'a BTreeMap<DeclarationKey, Value>>,
     renaming: &'a InitialRenaming,
 }
 
-impl InitialProjectionSink<'_> {
+impl InitialProjectionSink<'_, '_, '_> {
     /// The reference this projection's renaming gives `reference`, built
     /// under the retained bounds; `None` when no renaming applies.
     fn renamed(
@@ -836,12 +836,26 @@ impl InitialProjectionSink<'_> {
         )?))
     }
 
-    fn finish(self) -> Enc {
-        self.retained.finish()
+    /// Read the projected root while the funded tree stays owned by its
+    /// cleanup scope.
+    fn inspect<T>(
+        &self,
+        inspect: impl FnOnce(&Enc) -> Result<T, ModelKeyError>,
+    ) -> Result<T, ModelKeyError> {
+        assert!(
+            self.retained.stack.is_empty(),
+            "the private projection closes every container"
+        );
+        inspect(
+            self.retained
+                .root
+                .as_ref()
+                .expect("the private projection emits one root"),
+        )
     }
 }
 
-impl StructuralSink for InitialProjectionSink<'_> {
+impl StructuralSink for InitialProjectionSink<'_, '_, '_> {
     type Error = ModelKeyError;
 
     fn begin_object(&mut self) -> Result<(), Self::Error> {
@@ -867,7 +881,7 @@ impl StructuralSink for InitialProjectionSink<'_> {
     }
 }
 
-impl ValueSink for InitialProjectionSink<'_> {
+impl ValueSink for InitialProjectionSink<'_, '_, '_> {
     #[implements("FR-120-AC-4")]
     fn empty_map(&mut self) -> Result<(), Self::Error> {
         project_empty_map(self)
@@ -1188,47 +1202,53 @@ pub(super) fn object(
     retained(|sink| project_object(sink, model, source, typing, Some(placeholder)))
 }
 
+/// Project the initial record of one object under the route `funded` and
+/// read it with `inspect` while its tree stays owned by the cleanup scope.
 #[implements("FR-120-AC-37", "FR-126-AC-26")]
-pub(super) fn initial_object(
-    model: &StateModel,
-    source: &StateObject,
+pub(super) fn with_initial_object<T>(
+    source: (&StateModel, &StateObject),
     identity: (&DeclarationKey, &str),
     typing: Typing<'_>,
     placeholder: &Placeholder<'_>,
-    overrides: &InitialOverrides,
-    renaming: &InitialRenaming,
-) -> Enc {
+    (overrides, renaming): (&InitialOverrides, &InitialRenaming),
+    funded: &Funded<'_>,
+    inspect: impl FnOnce(&Enc) -> Result<T, ModelKeyError>,
+) -> Result<T, ModelKeyError> {
+    let (model, source) = source;
     let mut sink = InitialProjectionSink {
-        retained: Retained::default(),
+        retained: Retained::funded(funded),
         overrides,
         selected: None,
         renaming,
     };
     sink.select_object(identity.0, identity.1);
-    let _ = project_object(&mut sink, model, source, typing, Some(placeholder));
-    sink.finish()
+    project_object(&mut sink, model, source, typing, Some(placeholder))?;
+    sink.inspect(inspect)
 }
 
 pub(super) fn model_state(model: &StateModel, state: &ModelState, typing: Typing<'_>) -> Enc {
     retained(|sink| project_model_state(sink, model, state, typing))
 }
 
+/// Project the initial model state under the route `funded` and read it with
+/// `inspect` while its tree stays owned by the cleanup scope.
 #[implements("FR-120-AC-37", "FR-126-AC-26")]
-pub(super) fn initial_model_state(
+pub(super) fn with_initial_model_state<T>(
     model: &StateModel,
     state: &ModelState,
     typing: Typing<'_>,
-    overrides: &InitialOverrides,
-    renaming: &InitialRenaming,
-) -> Enc {
+    (overrides, renaming): (&InitialOverrides, &InitialRenaming),
+    funded: &Funded<'_>,
+    inspect: impl FnOnce(&Enc) -> Result<T, ModelKeyError>,
+) -> Result<T, ModelKeyError> {
     let mut sink = InitialProjectionSink {
-        retained: Retained::default(),
+        retained: Retained::funded(funded),
         overrides,
         selected: None,
         renaming,
     };
-    let _ = project_model_state(&mut sink, model, state, typing);
-    sink.finish()
+    project_model_state(&mut sink, model, state, typing)?;
+    sink.inspect(inspect)
 }
 
 fn tagged<S: StructuralSink>(
