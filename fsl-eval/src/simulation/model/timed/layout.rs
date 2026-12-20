@@ -122,7 +122,7 @@ impl TimedSystem<'_, '_> {
             .applications
             .values()
             .flatten()
-            .map(|application| (&application.key, &*application.declaration))
+            .map(|application| (&application.key, application.declaration))
     }
 
     /// Whether some clock coordinates must be resolved in a discrete state.

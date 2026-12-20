@@ -113,7 +113,7 @@ impl Change {
             Self::Receive { .. } | Self::Lose { .. } => 1,
             Self::Finish { .. } => 0,
         };
-        super::driver::work(owner, references + 1)?;
+        super::driver::work(owner)?;
         owner
             .retain(u64::try_from(references * 8).map_err(|_| super::driver::overflow())?)
             .map_err(ProjectionStop::Owned)?;
@@ -216,7 +216,7 @@ impl Queues {
             return Ok(false);
         }
         for (left, right) in self.queues.iter().zip(&other.queues) {
-            work(owner, 1)?;
+            work(owner)?;
             if left.entries.len() != right.entries.len()
                 || !key_equal(&left.key, &right.key, owner)?
             {
@@ -224,7 +224,7 @@ impl Queues {
             }
             roots(left.start, right.start)?;
             for (left, right) in left.entries.iter().zip(&right.entries) {
-                work(owner, 1)?;
+                work(owner)?;
                 if left.send != right.send
                     || !message_group_equal(&left.message, &right.message, owner)?
                     || (keep_messages && left.message.ordinal() != right.message.ordinal())
@@ -237,7 +237,7 @@ impl Queues {
             }
         }
         for (left, right) in self.pending.iter().zip(&other.pending) {
-            work(owner, 1)?;
+            work(owner)?;
             if left.node != right.node
                 || left.remaining != right.remaining
                 || left.next_delivery != right.next_delivery
@@ -255,7 +255,7 @@ impl Queues {
                 return Ok(false);
             }
             for (left, right) in self.next_deliveries.iter().zip(&other.next_deliveries) {
-                work(owner, 1)?;
+                work(owner)?;
                 if left.next != right.next || !message_equal(&left.message, &right.message, owner)?
                 {
                     return Ok(false);
@@ -276,20 +276,14 @@ impl Queues {
         delivery_read: bool,
         owner: &DiagnosticBudget,
     ) -> Result<bool, ProjectionStop> {
-        work(owner, 1)?;
+        work(owner)?;
         if self.queues.len() != other.queues.len() || self.pending.len() != other.pending.len() {
             return Ok(false);
         }
         // Unordered native entry-byte order can depend on delivery text. Keep
         // those labels until the original native edge-lifting recipe is shared.
         // A pending interval likewise retains the original concrete labels.
-        work(
-            owner,
-            self.queues
-                .len()
-                .checked_add(other.queues.len())
-                .ok_or_else(overflow)?,
-        )?;
+        work(owner)?;
         let unordered = self
             .queues
             .iter()
@@ -300,7 +294,7 @@ impl Queues {
             !self.pending.is_empty() || !other.pending.is_empty(),
         );
         let concrete = unordered || projection.is_concrete();
-        work(owner, self.pending.len())?;
+        work(owner)?;
         for (left, right) in self.pending.iter().zip(&other.pending) {
             // Copying a configuration preserves this actual immutable product.
             // Different products remain distinct even when their values agree.
@@ -309,7 +303,7 @@ impl Queues {
             }
         }
         for (left, right) in self.queues.iter().zip(&other.queues) {
-            work(owner, 1)?;
+            work(owner)?;
             if left.start != right.start
                 || left.entries.len() != right.entries.len()
                 || !key_equal(&left.key, &right.key, owner)?
@@ -317,7 +311,7 @@ impl Queues {
                 return Ok(false);
             }
             for (position, (left, right)) in left.entries.iter().zip(&right.entries).enumerate() {
-                work(owner, 1)?;
+                work(owner)?;
                 let rank = u64::try_from(position).map_err(|_| overflow())?;
                 let same_label = if concrete {
                     left.delivery == right.delivery
@@ -339,7 +333,7 @@ impl Queues {
                 return Ok(false);
             }
             for (left, right) in self.next_deliveries.iter().zip(&other.next_deliveries) {
-                work(owner, 1)?;
+                work(owner)?;
                 if left.start != right.start
                     || left.next != right.next
                     || !message_equal(&left.message, &right.message, owner)?
@@ -380,7 +374,7 @@ impl Queues {
         owner: &DiagnosticBudget,
         mut visit: impl FnMut(&Arc<QueueKey>, usize, &Arc<Entry>) -> Result<(), E>,
     ) -> Result<(), E> {
-        work(owner, self.queues.len())?;
+        work(owner)?;
         for queue in &self.queues {
             if queue.start != start || queue.key.channel != channel {
                 continue;
@@ -390,7 +384,7 @@ impl Queues {
             } else {
                 queue.entries.len()
             };
-            work(owner, limit)?;
+            work(owner)?;
             for (position, entry) in queue.entries.iter().take(limit).enumerate() {
                 if Some(entry.send) == from {
                     visit(&queue.key, position, entry)?;
@@ -441,11 +435,11 @@ impl Queues {
     ) -> Result<(), QueueStop> {
         match change {
             Change::Finish { start } => {
-                work(owner, self.queues.len())?;
+                work(owner)?;
                 self.queues.retain(|queue| queue.start != start);
-                work(owner, self.next_deliveries.len())?;
+                work(owner)?;
                 self.next_deliveries.retain(|next| next.start != start);
-                work(owner, self.pending.len())?;
+                work(owner)?;
                 self.pending.retain(|send| send.start != start);
             }
             Change::Send {
@@ -495,7 +489,7 @@ impl Queues {
                 let index = self.required(&key, start, owner)?;
                 let entries = &mut self.queues[index].entries;
                 let original = entries.get(source).ok_or_else(invalid_position)?;
-                work(owner, 1)?;
+                work(owner)?;
                 // This is a retained evidence reference comparison, not a
                 // native canonical identity or payload equality test.
                 if original.sender != entry.sender || original.start != entry.start {
@@ -523,7 +517,7 @@ impl Queues {
         // No live queue root remains after its final receipt/loss. The
         // producer arena's reachability collector can now release the sender
         // unless another binding, duplicate, active context or witness owns it.
-        work(owner, self.queues.len())?;
+        work(owner)?;
         self.queues.retain(|queue| !queue.entries.is_empty());
         Ok(())
     }
@@ -539,9 +533,9 @@ impl Queues {
             &Arc<Entry>,
         ) -> Result<(), E>,
     ) -> Result<(), E> {
-        work(owner, self.queues.len())?;
+        work(owner)?;
         for queue in &self.queues {
-            work(owner, queue.entries.len())?;
+            work(owner)?;
             for (position, entry) in queue.entries.iter().enumerate() {
                 visit(&queue.key, queue.start, position, &queue.entries, entry)?;
             }
@@ -571,12 +565,12 @@ impl Queues {
             } else {
                 let mut at = 0;
                 for (position, entry) in entries.iter().enumerate() {
-                    work(owner, 1)?;
+                    work(owner)?;
                     if Some(position) == displaced {
                         continue;
                     }
                     // Byte comparison allocates no private working storage.
-                    work(owner, entry.bytes.len().min(bytes.len()).saturating_add(1))?;
+                    work(owner)?;
                     if entry.bytes.as_slice() <= bytes {
                         at += 1;
                     } else {
@@ -599,7 +593,7 @@ impl Queues {
         owner: &DiagnosticBudget,
     ) -> Result<Option<&Arc<PendingSend>>, ProjectionStop> {
         for send in &self.pending {
-            work(owner, 1)?;
+            work(owner)?;
             if send.start == start
                 && send.node == node
                 && super::native::equal_path(&send.path, path, owner)?
@@ -616,7 +610,7 @@ impl Queues {
         owner: &DiagnosticBudget,
     ) -> Result<(), ProjectionStop> {
         for current in &mut self.pending {
-            work(owner, 1)?;
+            work(owner)?;
             if current.start == send.start
                 && current.node == send.node
                 && super::native::equal_path(&current.path, &send.path, owner)?
@@ -642,13 +636,13 @@ impl Queues {
     ) -> Result<(), ProjectionStop> {
         let mut at = 0;
         while at < self.pending.len() {
-            work(owner, 1)?;
+            work(owner)?;
             let current = &self.pending[at];
             if current.start == start
                 && current.node == node
                 && super::native::equal_path(&current.path, path, owner)?
             {
-                work(owner, self.pending.len() - at)?;
+                work(owner)?;
                 self.pending.remove(at);
             } else {
                 at += 1;
@@ -664,7 +658,7 @@ impl Queues {
         owner: &DiagnosticBudget,
     ) -> Result<Option<u64>, ProjectionStop> {
         for next in &self.next_deliveries {
-            work(owner, 1)?;
+            work(owner)?;
             if next.start == start && message_equal(&next.message, message, owner)? {
                 return Ok(Some(next.next));
             }
@@ -677,20 +671,20 @@ impl Queues {
         owner: &DiagnosticBudget,
         mut visit: impl FnMut(ProducerIndex) -> Result<(), E>,
     ) -> Result<(), E> {
-        work(owner, self.queues.len())?;
+        work(owner)?;
         for queue in &self.queues {
             visit(queue.start)?;
-            work(owner, queue.entries.len())?;
+            work(owner)?;
             for entry in &queue.entries {
                 visit(entry.sender)?;
                 visit(entry.start)?;
             }
         }
-        work(owner, self.next_deliveries.len())?;
+        work(owner)?;
         for next in &self.next_deliveries {
             visit(next.start)?;
         }
-        work(owner, self.pending.len())?;
+        work(owner)?;
         for send in &self.pending {
             visit(send.start)?;
             visit(send.sender)?;
@@ -706,7 +700,7 @@ impl Queues {
         owner: &DiagnosticBudget,
     ) -> Result<u64, QueueStop> {
         for next in &self.next_deliveries {
-            work(owner, 1)?;
+            work(owner)?;
             if next.start == entry.start && message_equal(&next.message, &entry.message, owner)? {
                 return Ok(next.next);
             }
@@ -724,7 +718,7 @@ impl Queues {
         owner: &DiagnosticBudget,
     ) -> Result<(), ProjectionStop> {
         for next in &mut self.next_deliveries {
-            work(owner, 1)?;
+            work(owner)?;
             if next.start == start && message_equal(&next.message, message, owner)? {
                 next.next = following;
                 return Ok(());
@@ -751,14 +745,7 @@ impl Queues {
         for (index, queue) in self.queues.iter().enumerate() {
             // FIFO keys are actual native canonical bytes. Admission is
             // charged before comparing them, not after a denied operation.
-            let bytes = key
-                .fifo
-                .as_ref()
-                .map_or(0, Vec::len)
-                .checked_add(queue.key.fifo.as_ref().map_or(0, Vec::len))
-                .and_then(|n| n.checked_add(1))
-                .ok_or_else(overflow)?;
-            work(owner, bytes)?;
+            work(owner)?;
             if queue.start == start && queue.key.as_ref() == key {
                 return Ok(Some(index));
             }
@@ -806,7 +793,7 @@ fn insert_entry(
     if position > entries.len() {
         return Err(invalid_position());
     }
-    work(owner, entries.len() - position + 1)?;
+    work(owner)?;
     owner.retain(8).map_err(ProjectionStop::Owned)?;
     entries
         .try_reserve_exact(1)
@@ -822,7 +809,7 @@ fn remove(
     if position >= entries.len() {
         return Err(invalid_position());
     }
-    work(owner, entries.len() - position)?;
+    work(owner)?;
     entries.remove(position);
     Ok(())
 }
@@ -831,7 +818,7 @@ fn reserve<T>(
     entry: u64,
     owner: &DiagnosticBudget,
 ) -> Result<Vec<T>, ProjectionStop> {
-    work(owner, entries)?;
+    work(owner)?;
     let bytes = u64::try_from(entries)
         .ok()
         .and_then(|n| n.checked_mul(entry))
@@ -859,7 +846,7 @@ fn invalid_position() -> QueueStop {
         "a-native-queue-effect-names-its-selected-entry",
     ))
 }
-fn work(owner: &DiagnosticBudget, units: usize) -> Result<(), ProjectionStop> {
+fn work(owner: &DiagnosticBudget) -> Result<(), ProjectionStop> {
     owner
         .bounds()
         .poll()
@@ -875,14 +862,7 @@ fn key_equal(
     right: &QueueKey,
     owner: &DiagnosticBudget,
 ) -> Result<bool, ProjectionStop> {
-    let bytes = left
-        .fifo
-        .as_ref()
-        .map_or(0, Vec::len)
-        .checked_add(right.fifo.as_ref().map_or(0, Vec::len))
-        .and_then(|n| n.checked_add(1))
-        .ok_or_else(overflow)?;
-    work(owner, bytes)?;
+    work(owner)?;
     Ok(left == right)
 }
 
@@ -894,13 +874,7 @@ fn message_group_equal(
     if !super::native::equal_path(left.path(), right.path(), owner)? {
         return Ok(false);
     }
-    work(
-        owner,
-        left.node()
-            .len()
-            .checked_add(right.node().len())
-            .ok_or_else(overflow)?,
-    )?;
+    work(owner)?;
     Ok(left.instance() == right.instance() && left.node() == right.node())
 }
 
@@ -912,12 +886,7 @@ fn message_equal(
     if !super::native::equal_path(left.path(), right.path(), owner)? {
         return Ok(false);
     }
-    let bytes = left
-        .node()
-        .len()
-        .checked_add(right.node().len())
-        .ok_or_else(overflow)?;
-    work(owner, bytes)?;
+    work(owner)?;
     Ok(left.instance() == right.instance()
         && left.ordinal() == right.ordinal()
         && left.node() == right.node())

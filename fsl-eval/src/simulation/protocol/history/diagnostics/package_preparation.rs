@@ -187,7 +187,7 @@ fn visit_slots(
             || program.captures.iter(),
             &mut |capture: &PackageCapture| visit(&capture.initializer),
         )?;
-        super::super::driver::work(owner, 1).map_err(projection_stop)?;
+        super::super::driver::work(owner).map_err(projection_stop)?;
         if let Some(activation) = &program.activation {
             if let Some(guard) = &activation.guard {
                 visit(guard)?;
@@ -244,11 +244,11 @@ fn visit_slots(
                 Ok(())
             },
         )?;
-        super::super::driver::work(owner, 1).map_err(projection_stop)?;
+        super::super::driver::work(owner).map_err(projection_stop)?;
         if let Some(slot) = &program.finish {
             visit(slot)?;
         }
-        super::super::driver::work(owner, 1).map_err(projection_stop)?;
+        super::super::driver::work(owner).map_err(projection_stop)?;
         if let PackageTerminal::When(slot) = &program.terminal {
             visit(slot)?;
         }
@@ -272,10 +272,10 @@ fn selected_clause(
     let Some((declaring, operation)) = &clause.operation else {
         return Ok(false);
     };
-    super::super::driver::work(owner, 1).map_err(projection_stop)?;
+    super::super::driver::work(owner).map_err(projection_stop)?;
     let mut attempts = program.attempts.values();
     loop {
-        super::super::driver::work(owner, 1).map_err(projection_stop)?;
+        super::super::driver::work(owner).map_err(projection_stop)?;
         let Some(attempt) = attempts.next() else {
             break;
         };
@@ -292,10 +292,10 @@ fn selected_clause(
             return Ok(true);
         }
     }
-    super::super::driver::work(owner, 1).map_err(projection_stop)?;
+    super::super::driver::work(owner).map_err(projection_stop)?;
     let mut recommendations = program.recommendations.values();
     loop {
-        super::super::driver::work(owner, 1).map_err(projection_stop)?;
+        super::super::driver::work(owner).map_err(projection_stop)?;
         let Some(recommendation) = recommendations.next() else {
             break;
         };
@@ -312,10 +312,10 @@ fn selected_clause(
             return Ok(true);
         }
     }
-    super::super::driver::work(owner, 1).map_err(projection_stop)?;
+    super::super::driver::work(owner).map_err(projection_stop)?;
     let mut templates = program.templates.iter();
     loop {
-        super::super::driver::work(owner, 1).map_err(projection_stop)?;
+        super::super::driver::work(owner).map_err(projection_stop)?;
         let Some(template) = templates.next() else {
             break;
         };
@@ -340,10 +340,10 @@ fn selected_key(
     key: &NodeKey,
     owner: &DiagnosticBudget,
 ) -> Result<bool, SetupStop> {
-    super::super::driver::work(owner, 1).map_err(projection_stop)?;
+    super::super::driver::work(owner).map_err(projection_stop)?;
     let mut keys = keys.iter();
     loop {
-        super::super::driver::work(owner, 1).map_err(projection_stop)?;
+        super::super::driver::work(owner).map_err(projection_stop)?;
         let Some(candidate) = keys.next() else {
             return Ok(false);
         };
@@ -363,7 +363,7 @@ fn same_anchor(
     right_name: &str,
     owner: &DiagnosticBudget,
 ) -> Result<bool, ProjectionStop> {
-    super::super::driver::work(owner, 1)?;
+    super::super::driver::work(owner)?;
     Ok(left == right && left_name == right_name)
 }
 
@@ -398,7 +398,7 @@ fn copy_clause(
 ) -> Result<fsl_package_read::BareStateClauseDeclaration, ProjectionStop> {
     let name = copy_text(&original.name, owner)?;
     let identity = copy_node(&original.identity, owner)?;
-    super::super::driver::work(owner, 1)?;
+    super::super::driver::work(owner)?;
     retain(owner, 8)?;
     let claim = original.claim.clone();
     let context = copy_effective(&original.context, owner)?;
@@ -423,7 +423,7 @@ fn copy_clause(
 /// A key shares the original's storage owner; the copy retains its handle.
 #[implements("FR-226-AC-13")]
 fn copy_node(original: &NodeKey, owner: &DiagnosticBudget) -> Result<NodeKey, ProjectionStop> {
-    super::super::driver::work(owner, 1)?;
+    super::super::driver::work(owner)?;
     retain(owner, 8)?;
     Ok(original.clone())
 }
@@ -434,7 +434,7 @@ fn copy_effective(
     original: &EffectiveId,
     owner: &DiagnosticBudget,
 ) -> Result<EffectiveId, ProjectionStop> {
-    super::super::driver::work(owner, 1)?;
+    super::super::driver::work(owner)?;
     retain(owner, 8)?;
     Ok(original.clone())
 }
@@ -442,7 +442,7 @@ fn copy_effective(
 /// A retained text copy, its bytes retained in the request owner first.
 #[implements("FR-226-AC-13")]
 fn copy_text(original: &str, owner: &DiagnosticBudget) -> Result<String, ProjectionStop> {
-    super::super::driver::work(owner, 1)?;
+    super::super::driver::work(owner)?;
     retain(owner, original.len())?;
     let mut text = String::new();
     text.try_reserve_exact(original.len()).map_err(|_| {
@@ -479,7 +479,7 @@ fn collect_equality_inputs<'package>(
 ) -> Result<(), SetupStop> {
     let covered = package.try_for_each_projection_equality_input_with_work(
         projection,
-        &mut |units| {
+        &mut |_| {
             owner
                 .bounds()
                 .poll()
@@ -491,10 +491,10 @@ fn collect_equality_inputs<'package>(
                 .map_err(|original| SetupStop::native(native::Stop::Frame(original)))
         },
         &mut |original| {
-            super::super::driver::work(owner, 1).map_err(projection_stop)?;
+            super::super::driver::work(owner).map_err(projection_stop)?;
             let mut previous = kept.iter();
             loop {
-                super::super::driver::work(owner, 1).map_err(projection_stop)?;
+                super::super::driver::work(owner).map_err(projection_stop)?;
                 let Some(previous) = previous.next() else {
                     break;
                 };

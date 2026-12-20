@@ -3294,7 +3294,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 // FR-142: no unit edge, no rounding and no loss record; the
                 // bound is decided after every addition.
                 let quantity =
-                    carried_sum::add(carried, &total, &summand, self.ctx).map_err(Halt::from)?;
+                    carried_sum::add(carried, &total, &summand, self.ctx)?;
                 Ok(Value::Quantity(quantity))
             }
             _ => Err(invariant("sum-accumulator-value-invalid")),
@@ -6332,7 +6332,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             self.ctx.bounds().poll()?;
             if types.conforms(
                 reference.object_type(),
-                &target,
+                target,
                 self.ctx.bounds(),
                 self.ctx.builder(),
             )? {
@@ -6417,7 +6417,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         self.named_covers(members, target.clone())?;
         if !self.world.types().conforms(
             reference.object_type(),
-            &target,
+            target,
             self.ctx.bounds(),
             self.ctx.builder(),
         )? {
@@ -7046,11 +7046,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             NodeKind::Fold { .. } => Shape::Fold,
             _ => return Err(invariant("iteration-node-invalid")),
         };
-        let source_is_filter = matches!(
-            node.kind(),
-            NodeKind::Query { source, .. }
-                if matches!(node.at(*source).kind(), NodeKind::Query { visit: Visit::Filter, .. })
-        );
         Ok(Spec::new(shape, node.value_type()))
     }
 

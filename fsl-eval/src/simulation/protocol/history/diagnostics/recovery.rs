@@ -289,10 +289,10 @@ impl crate::simulation::protocol::preparation::RoleUniverseProvision for PaidRol
         input: impl FnOnce() -> I,
     ) -> Result<Vec<T>, Self::Error> {
         let mut ready = Vec::new();
-        driver::work(self.owner, 1)?;
+        driver::work(self.owner)?;
         let mut input = input();
         loop {
-            driver::work(self.owner, 1)?;
+            driver::work(self.owner)?;
             let Some(child) = input.next() else { break };
             let child = child?;
             // Inner reference and outer universe children are complete before
@@ -349,7 +349,7 @@ fn compare(
     right: &ObjectReference,
     owner: &DiagnosticBudget,
 ) -> Result<Ordering, SetupStop> {
-    driver::work(owner, 1)?;
+    driver::work(owner)?;
     Ok(left.cmp(right))
 }
 
@@ -366,7 +366,7 @@ fn order_unique(
             if compare(&objects[at - 1], &objects[at], owner)? != Ordering::Greater {
                 break;
             }
-            driver::work(owner, 1)?;
+            driver::work(owner)?;
             objects.swap(at - 1, at);
             at -= 1;
         }
@@ -376,7 +376,7 @@ fn order_unique(
         if compare(&objects[at - 1], &objects[at], owner)? == Ordering::Equal {
             // One removed native cell and its actual suffix moves; no new
             // initialized payload or physical allocation occurs here.
-            driver::work(owner, objects.len() - at)?;
+            driver::work(owner)?;
             objects.remove(at);
         } else {
             at += 1;

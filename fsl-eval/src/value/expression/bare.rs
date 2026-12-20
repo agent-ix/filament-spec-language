@@ -383,7 +383,7 @@ pub enum BareValueInvariantFailure {
 
 /// FR-652, FR-940: the no-clause value-invariant selection over the admitted
 /// package's own invariant table and nodes, under the caller's original
-/// native ledger `budget` and `cancel` for the funded table read and the
+/// native ledger `budget` (with its bounds' cancellation) for the funded table read and the
 /// execution context `ctx` for evaluation. The original request's `owner` funds
 /// ordering the typed value paths and spans every selection in the request.
 ///
@@ -403,7 +403,6 @@ pub fn evaluate_bare_value_invariant_selection(
     observations: &fsl_semantics::model::observation::ValueInvariantObservations,
     ctx: &mut EvalContext<'_>,
     budget: &mut filament_contract_model::NativeJoinBudget,
-    cancel: &filament_exact::Cancel,
     owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ValueInvariantEvaluation, BareValueInvariantFailure> {
     use fsl_package_read::BareTypeInvariantFailure as Read;

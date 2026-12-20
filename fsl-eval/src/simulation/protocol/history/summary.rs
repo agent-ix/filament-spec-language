@@ -23,10 +23,7 @@ struct HeldLocation {
 }
 impl HeldLocation {
     fn get(&self, owner: &DiagnosticBudget) -> Result<&Location, driver::Stop> {
-        driver::work(
-            owner,
-            self.offset.checked_add(1).ok_or_else(driver::overflow)?,
-        )?;
+        driver::work(owner)?;
         let locations = if self.write {
             &self.effect.data().footprint.writes
         } else {
@@ -82,7 +79,7 @@ impl Summary {
         mut visit: impl FnMut(&'summary Location) -> Result<(), E>,
     ) -> Result<(), E> {
         for held in &self.locations {
-            driver::work(owner, 1)?;
+            driver::work(owner)?;
             let locations = if held.write {
                 &held.effect.data().footprint.writes
             } else {
@@ -91,7 +88,7 @@ impl Summary {
             // The complete native footprint remains alive in Effect. Visiting
             // all its keys also keeps sibling native fields valid during GC.
             for location in locations {
-                driver::work(owner, 1)?;
+                driver::work(owner)?;
                 visit(location)?;
             }
         }
@@ -142,17 +139,13 @@ impl Summary {
         write: bool,
         offset: usize,
         native: &Native<'_, '_, '_>,
-        producers: &mut Producers<'_>,
     ) -> Result<usize, driver::Stop> {
         let locations = if write {
             &effect.data().footprint.writes
         } else {
             &effect.data().footprint.reads
         };
-        driver::work(
-            native.owner,
-            offset.checked_add(1).ok_or_else(driver::overflow)?,
-        )?;
+        driver::work(native.owner)?;
         let wanted = locations
             .iter()
             .nth(offset)
@@ -214,23 +207,22 @@ impl Summary {
         ra: bool,
         effect: &Effect,
         native: &Native<'_, '_, '_>,
-        producers: &mut Producers<'_>,
     ) -> Result<(), driver::Stop> {
         let mut reads = driver::capacity(effect.data().footprint.reads.len(), native.owner)?;
         for offset in 0..effect.data().footprint.reads.len() {
-            let ready = self.intern_location(effect, false, offset, native, producers)?;
+            let ready = self.intern_location(effect, false, offset, native)?;
             driver::push_ready(&mut reads, ready, 8, native.owner)?;
         }
         let mut writes = driver::capacity(effect.data().footprint.writes.len(), native.owner)?;
         for offset in 0..effect.data().footprint.writes.len() {
-            let ready = self.intern_location(effect, true, offset, native, producers)?;
+            let ready = self.intern_location(effect, true, offset, native)?;
             driver::push_ready(&mut writes, ready, 8, native.owner)?;
         }
         // Remember exactly the native weak-branch footprint unions. A later
         // sibling can establish sharing of a previously local access.
         for step in lineage {
             for held in &self.branches {
-                driver::work(native.owner, 1)?;
+                driver::work(native.owner)?;
                 if held.parallel.0 != step.parallel.0 || held.branch == step.branch {
                     continue;
                 }
@@ -255,7 +247,7 @@ impl Summary {
             }
             let mut index = None;
             for (at, held) in self.branches.iter().enumerate() {
-                driver::work(native.owner, 1)?;
+                driver::work(native.owner)?;
                 if held.parallel.0 == step.parallel.0 && held.branch == step.branch {
                     index = Some(at);
                     break;
@@ -292,7 +284,7 @@ impl Summary {
                 (|| -> Result<Step<usize, usize>, driver::Stop> {
                     let mut shared = driver::capacity(selection.len(), native.owner)?;
                     for (index, selected) in selection.iter().enumerate() {
-                        driver::work(native.owner, 1)?;
+                        driver::work(native.owner)?;
                         if *selected {
                             let ready = locations[index].get(native.owner)?;
                             driver::push_ready(&mut shared, ready, 8, native.owner)?;
@@ -364,7 +356,7 @@ impl Summary {
         parallel: ParallelIndex,
         owner: &DiagnosticBudget,
     ) -> Result<(), ProjectionStop> {
-        driver::work(owner, self.branches.len())?;
+        driver::work(owner)?;
         self.branches.retain(|branch| branch.parallel != parallel);
         Ok(())
     }
@@ -376,7 +368,6 @@ impl Summary {
         threads: &[Option<usize>],
         parallels: &[Option<usize>],
         native: &Native<'_, '_, '_>,
-        producers: &mut Producers<'_>,
     ) -> Result<bool, driver::Stop> {
         if self.locations.len() != other.locations.len()
             || self.endpoints.len() != other.endpoints.len()
@@ -399,7 +390,7 @@ impl Summary {
             let Some(target) = target else {
                 return Ok(false);
             };
-            driver::work(native.owner, locations.len())?;
+            driver::work(native.owner)?;
             if locations.contains(&target) || self.actual[index] != other.actual[target] {
                 return Ok(false);
             }
@@ -417,7 +408,7 @@ impl Summary {
             let Some(target) = target else {
                 return Ok(false);
             };
-            driver::work(native.owner, endpoints.len())?;
+            driver::work(native.owner)?;
             if endpoints.contains(&target) {
                 return Ok(false);
             }
@@ -435,7 +426,7 @@ impl Summary {
             };
             let mut matched = false;
             for candidate in &other.branches {
-                driver::work(native.owner, 1)?;
+                driver::work(native.owner)?;
                 if candidate.parallel.0 != parallel || candidate.branch != branch.branch {
                     continue;
                 }
@@ -483,7 +474,7 @@ fn insert(
     owner: &DiagnosticBudget,
 ) -> Result<(), ProjectionStop> {
     for held in target.iter() {
-        driver::work(owner, 1)?;
+        driver::work(owner)?;
         if *held == value {
             return Ok(());
         }
@@ -506,7 +497,7 @@ fn mapped_set(
         let Some(mapped) = mapping.get(*value) else {
             return Ok(false);
         };
-        driver::work(owner, right.len())?;
+        driver::work(owner)?;
         if !right.contains(mapped) {
             return Ok(false);
         }

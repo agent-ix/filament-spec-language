@@ -85,7 +85,7 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
             || decisions.iter().copied(),
             &mut |decision: &AdmittedEqualityDecision| {
                 for operand in [decision.left(), decision.right()] {
-                    super::super::driver::work(owner, 1)?;
+                    super::super::driver::work(owner)?;
                     keep(owner, &mut self.types, operand.source())?;
                     if let Some(target) = operand.target() {
                         keep(owner, &mut self.types, target)?;
@@ -164,7 +164,7 @@ struct ReaderRoots<'held, 'data, 'owner, 'producer> {
 impl<'data> ReaderStorageSink<'data> for ReaderRoots<'_, 'data, '_, '_> {
     type Error = ProjectionStop;
     #[implements("FR-226-AC-13")]
-    fn work(&mut self, units: u64) -> Result<(), Self::Error> {
+    fn work(&mut self, _: u64) -> Result<(), Self::Error> {
         self.data
             .owner
             .bounds()
@@ -211,10 +211,10 @@ fn keep<'data, T>(
     kept: &mut Vec<&'data T>,
     original: &'data T,
 ) -> Result<(), ProjectionStop> {
-    super::super::driver::work(owner, 1)?;
+    super::super::driver::work(owner)?;
     let mut previous = kept.iter();
     loop {
-        super::super::driver::work(owner, 1)?;
+        super::super::driver::work(owner)?;
         let Some(previous) = previous.next() else {
             break;
         };

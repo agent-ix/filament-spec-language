@@ -330,7 +330,7 @@ fn binding_frame<'name>(
         for parameter in parameters {
             let mut admitted = None;
             for (name, value) in observations.parameters() {
-                text_comparison(values, parameter, name)?;
+                text_comparison(values)?;
                 if name == parameter {
                     admitted = Some(value);
                     break;
@@ -353,7 +353,7 @@ fn binding_frame<'name>(
             };
             let mut original = None;
             for (name, origins) in &observations.origins().parameters {
-                text_comparison(values, parameter, name)?;
+                text_comparison(values)?;
                 if name == parameter {
                     original = Some(origins);
                     break;
@@ -386,17 +386,7 @@ fn binding_frame<'name>(
     })
 }
 
-fn text_comparison(
-    values: &mut Values<'_>,
-    left: &str,
-    right: &str,
-) -> Result<(), ModelKeyExpansionError> {
-    let units = left
-        .len()
-        .checked_add(right.len())
-        .and_then(|units| units.checked_add(1))
-        .and_then(|units| u64::try_from(units).ok())
-        .ok_or(super::ModelKeyError::SizeOverflow)?;
+fn text_comparison(values: &mut Values<'_>) -> Result<(), ModelKeyExpansionError> {
     let work = values.poll();
     values.required(work)
 }

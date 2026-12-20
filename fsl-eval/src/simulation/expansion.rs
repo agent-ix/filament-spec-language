@@ -42,7 +42,7 @@ pub struct ExpansionStop {
     /// The kernel stop the expansion stopped with, when a kernel operation
     /// raised it. `cause`, `limit` and `allocation_requested` are derived from
     /// it; this keeps the stop itself.
-    pub kernel: Option<Stop>,
+    pub kernel: Option<Box<Stop>>,
 }
 
 impl From<Stop> for ExpansionStop {
@@ -106,7 +106,7 @@ impl ExpansionStop {
             },
         };
         Self {
-            kernel: Some(stop),
+            kernel: Some(Box::new(stop)),
             ..derived
         }
     }
@@ -114,8 +114,8 @@ impl ExpansionStop {
     /// The kernel stop this expansion stop carries, if a kernel operation
     /// raised it.
     #[must_use]
-    pub const fn kernel_stop(&self) -> Option<&Stop> {
-        self.kernel.as_ref()
+    pub fn kernel_stop(&self) -> Option<&Stop> {
+        self.kernel.as_deref()
     }
 
     /// The carried kernel stop, or this expansion stop when it carries none.
@@ -125,7 +125,7 @@ impl ExpansionStop {
     /// Returns `self` unchanged when no kernel stop is carried.
     pub fn into_kernel_stop(self) -> Result<Stop, Self> {
         match self.kernel {
-            Some(stop) => Ok(stop),
+            Some(stop) => Ok(*stop),
             None => Err(self),
         }
     }

@@ -16,7 +16,7 @@ pub(super) fn free_ordinal(
     owner: &fsl_foundation::budget::DiagnosticBudget,
 ) -> Result<u64, Stop> {
     crate::simulation::protocol::roles::free_instance_ordinal_using(|candidate| {
-        driver::work(owner, configuration.lifecycle.len().saturating_add(1))?;
+        driver::work(owner)?;
         Ok::<_, Stop>(configuration.lifecycle.contains_key(&candidate))
     })
 }
@@ -35,7 +35,7 @@ pub(super) fn extend(
     if native.program.activation.is_none() {
         return Ok(false);
     }
-    driver::work(native.owner, 1)?;
+    driver::work(native.owner)?;
     let at_bound = crate::simulation::protocol::roles::live_instance_bound_reached(
         configuration.lifecycle.len(),
         native.max_live_instances,
@@ -43,7 +43,7 @@ pub(super) fn extend(
     let ordinal = free_ordinal(configuration, native.owner)?;
     let mut extended = false;
     for input in inputs {
-        driver::work(native.owner, 1)?;
+        driver::work(native.owner)?;
         if at_bound {
             // SAME original AE-4 policy: enabled activation stays unexpanded.
             // This is not an unexplored payload/dependency or a private cap.
