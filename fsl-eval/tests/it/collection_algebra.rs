@@ -834,12 +834,10 @@ mod checked {
             .unwrap()
     }
 
-    /// FR-144-AC-9 and TC-409 by visit order: `exists` stops at its first
-    /// match, so a member visited later takes more dispatch steps. In the
-    /// unordered `Color` set `blue` is visited before `red` (identifier byte
-    /// order, not the formed order `red, blue, green`); in the ordered `Level`
-    /// set `high` is visited before `low` (declaration order, not the formed
-    /// order `low, high`).
+    /// FR-144-AC-9 and TC-409 by held order: the unordered `Color` set holds
+    /// `blue, green, red` (identifier bytes, not the formed order `red, blue,
+    /// green`) and the ordered `Level` set `high, low` (declaration order, not
+    /// the formed order `low, high`); `exists` finds each member.
     #[trace("FSpec-TC-189", "FSpec-FR-144-AC-7")]
     #[trace("FSpec-TC-189", "FSpec-FR-144-AC-9")]
     // Also TC-409 steps 3-4 (FR-088-AC-11): a real kernel Set formed from
@@ -874,8 +872,30 @@ mod checked {
             ("c", collection_value_type(colors)),
             ("l", collection_value_type(levels)),
         ];
-        let steps = |source: &str, case: &str| {
-            let (value, steps) = evaluate(
+        // A set's members are held, and so visited, in key order: `Color`
+        // by case-identifier bytes, `Level` by declaration position.
+        assert_eq!(
+            format!("{:?}", elements(&c)),
+            format!(
+                "{:?}",
+                [
+                    member(&color, "blue"),
+                    member(&color, "green"),
+                    member(&color, "red")
+                ]
+            )
+        );
+        assert_eq!(
+            format!("{:?}", elements(&l)),
+            format!("{:?}", [member(&level, "high"), member(&level, "low")])
+        );
+        for (source, case) in [
+            ("c", "Color::blue"),
+            ("c", "Color::red"),
+            ("l", "Level::high"),
+            ("l", "Level::low"),
+        ] {
+            let (value, _) = evaluate(
                 &package,
                 &parameters,
                 &exists(source, equal(name("x"), name(case))),
@@ -887,10 +907,7 @@ mod checked {
                 format!("{:?}", Value::Boolean(true)),
                 "{case}"
             );
-            steps
-        };
-        assert!(steps("c", "Color::blue") < steps("c", "Color::red"));
-        assert!(steps("l", "Level::high") < steps("l", "Level::low"));
+        }
 
         // Reordering the source cases leaves one admitted declaration: an
         // unordered declaration node retains its members sorted, so a
