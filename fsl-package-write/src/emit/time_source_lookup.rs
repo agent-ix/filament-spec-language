@@ -2,12 +2,29 @@
 //! Time-source preparation using the producer's shared structural keys.
 
 use super::*;
+use filament_exact::{Bounds, StorageBudget};
 use ix_trace_rs::implements;
 
 pub(super) type TimedClockPlaces = HashMap<
     NodeKey,
     Result<fsl_package_read::CheckedClockPlace, fsl_package_read::TimedModelError>,
 >;
+
+/// A clock place read that did not end in a shape defect: the caller's stop
+/// stays its stop, and a canonical codec refusal keeps its own text.
+fn clock_place_refusal(failure: fsl_package_read::TimedModelReadFailure) -> EmitRefusal {
+    use fsl_package_read::TimedModelReadFailure as Failure;
+    match failure {
+        Failure::Stopped(stop) => EmitRefusal::from(stop),
+        Failure::Preparation(failure) => match failure.stop() {
+            Some(stop) => EmitRefusal::from(stop.clone()),
+            None => encoding(failure),
+        },
+        Failure::Shape(_) => EmitRefusal::TimedModelWriterInvariant(
+            "a clock place shape defect is kept with its node",
+        ),
+    }
+}
 
 pub(super) struct TimeSourceLookup {
     pub(super) keys: StructuralKeys,
@@ -21,6 +38,8 @@ impl TimeSourceLookup {
         ids: &StructuralIds,
         nodes: &[CheckedSemanticNodeV2],
         requested_places: impl IntoIterator<Item = &'k NodeKey>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, EmitRefusal> {
         let requested: HashSet<_> = requested_places.into_iter().cloned().collect();
         let mut lookup = Self {
@@ -31,12 +50,16 @@ impl TimeSourceLookup {
         // Every tag contributes to duplicate suppression. Only projection
         // work is filtered, and replacement follows the original node order.
         for node in nodes {
-            let key = admitted_key(&mut lookup.keys, &node.node_id)?;
+            let key = admitted_key(&mut lookup.keys, &node.node_id, bounds, storage)?;
             if requested.contains(&key) {
-                lookup.clock_place_nodes.insert(
-                    key.clone(),
-                    fsl_package_read::internal::read::project_clock_place(node),
-                );
+                let place = match fsl_package_read::internal::read::project_clock_place(
+                    node, bounds, storage,
+                ) {
+                    Ok(place) => Ok(place),
+                    Err(fsl_package_read::TimedModelReadFailure::Shape(shape)) => Err(shape),
+                    Err(other) => return Err(clock_place_refusal(other)),
+                };
+                lookup.clock_place_nodes.insert(key.clone(), place);
             }
             lookup.existing_node_ids.insert(key);
         }

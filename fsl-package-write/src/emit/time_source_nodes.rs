@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Timed source node projection for checked-package emission.
 
-use filament_exact::NodeKey;
+use filament_exact::{Bounds, NodeKey, StorageBudget};
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, HashSet};
 
@@ -20,6 +20,8 @@ pub(super) struct TimeSourceNodeRequest<'a> {
     pub(super) rational_type: &'a CheckedNodeId,
     pub(super) nodes: &'a mut Vec<CheckedSemanticNodeV2>,
     pub(super) source_map: &'a mut Vec<CheckedSourceMapEntry>,
+    pub(super) bounds: &'a Bounds,
+    pub(super) storage: &'a StorageBudget,
 }
 
 #[implements("FR-093-CON-2", "FSpec-FR-322-AC-120")]
@@ -37,6 +39,8 @@ pub(super) fn append_time_source_nodes(
         rational_type,
         nodes,
         source_map,
+        bounds,
+        storage,
     } = request;
     for (index, source) in graph.time_sources().iter().enumerate() {
         let source_timed_models = timed_models_by_source
@@ -48,9 +52,11 @@ pub(super) fn append_time_source_nodes(
                 graph.checked().package_name(),
                 vec![PathSegment::Text(format!("timed-pending-{kind}-{index}"))],
                 0,
+                bounds,
+                storage,
             )
             .map(|key| node_id(ids, key))
-            .map_err(encoding)
+            .map_err(EmitRefusal::from)
         };
         let root_id = time_source_root_id(ids, graph, index)?;
         let unit_source = source
@@ -67,6 +73,8 @@ pub(super) fn append_time_source_nodes(
             },
             text_type.clone(),
             rational_type.clone(),
+            bounds,
+            storage,
         )?;
         let source_region = SourceRegion::new(
             unit_source.clone(),
@@ -87,6 +95,8 @@ pub(super) fn append_time_source_nodes(
             text_type,
             "text",
             &generated,
+            bounds,
+            storage,
         )?;
         if matches!(
             &source.source,
@@ -100,6 +110,8 @@ pub(super) fn append_time_source_nodes(
                 rational_type,
                 "rational",
                 &generated,
+                bounds,
+                storage,
             )?;
         }
         // FSpec FR-322 "Timed-model nodes": the template `clock_place`
@@ -107,8 +119,11 @@ pub(super) fn append_time_source_nodes(
         // names it, read back from its emitted node.
         let integer_type = node_id(
             ids,
-            fsl_semantics::check::builtin_integer_type_key(graph.checked().package_name())
-                .map_err(encoding)?,
+            fsl_semantics::check::builtin_integer_type_key(
+                graph.checked().package_name(),
+                bounds,
+                storage,
+            )?,
         );
         model.clock_places = projected_clock_places(
             source_timed_models
@@ -257,6 +272,8 @@ pub(super) fn append_time_source_nodes(
                 &integer_type,
                 "integer",
                 &generated,
+                bounds,
+                storage,
             )?;
             model.literal_types.integer = Some(integer_type);
         }
@@ -267,7 +284,7 @@ pub(super) fn append_time_source_nodes(
             fsl_package_base::EmitRefusal::TimedModelWriterInvariant(error.invariant())
         })? {
             // A clock place is S3's node, emitted with the graph.
-            let key = admitted_key(keys, &node.node_id)?;
+            let key = admitted_key(keys, &node.node_id, bounds, storage)?;
             if existing_node_ids.contains(&key) {
                 if super::timed_model::is_root(&node) {
                     let first = nodes

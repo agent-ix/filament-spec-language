@@ -5,9 +5,12 @@
 
 use crate::{
     AdmittedPackageRead, BarePackage, BareSupply, DependencyArtifact, DependencyJoinRefusal,
-    IdentityFileRefusal, NativeJoinFailure, ReadEqualityRows, ReadIdentityRows,
+    IdentityFileRefusal, NativeJoinFailure, NativeRowError, ReadEqualityRows, ReadIdentityRows,
 };
-use filament_contract_model::{CheckedPackageV2, NativeJoinBudget};
+use filament_contract_model::{
+    CheckedPackageV2, NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
+};
+use fsl_package_read::equality_file::EqualityFileRefusal;
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
@@ -60,6 +63,43 @@ fn rows(
     Ok((identities, equality))
 }
 
+/// A refused identity-row write: the caller's stop and the row refusals keep
+/// their cause, any other refusal is an internal fault.
+fn identity_bytes_refusal(
+    refusal: IdentityFileRefusal,
+    budget: &NativeJoinBudget,
+    fault: &'static str,
+) -> SourceSupplyRefusal {
+    match refusal {
+        IdentityFileRefusal::Rows(rows) => SourceSupplyRefusal::Native(
+            fsl_package_base::NativeJoinFailure::Rows(rows).with_budget(budget),
+        ),
+        _ => SourceSupplyRefusal::Incomplete(fault),
+    }
+}
+
+/// A refused equality-row write: the caller's stop keeps its cause, any
+/// other refusal is an internal fault.
+fn equality_bytes_refusal(
+    refusal: EqualityFileRefusal,
+    budget: &NativeJoinBudget,
+    fault: &'static str,
+) -> SourceSupplyRefusal {
+    match refusal {
+        EqualityFileRefusal::Stopped(stop) => SourceSupplyRefusal::Native(
+            fsl_package_base::NativeJoinFailure::Rows(NativeRowError::stopped(
+                stop,
+                NativeJoinLocus {
+                    source: NativeJoinLocusSource::Package,
+                    form: "equality-file",
+                },
+            ))
+            .with_budget(budget),
+        ),
+        _ => SourceSupplyRefusal::Incomplete(fault),
+    }
+}
+
 /// The witnesses this read's own emission and library emissions produced,
     /// each charged to `budget`, the caller's one native allowance.
     ///
@@ -89,12 +129,12 @@ pub fn source_supply(
             let (identities, equality) = rows(emission, package, budget)?;
             let serialize = "a library witness serializes";
             let identity_bytes: Arc<[u8]> = identities
-                .to_bytes(package)
-                .map_err(|_| SourceSupplyRefusal::Incomplete(serialize))?
+                .to_bytes(package, budget.bounds(), budget.storage())
+                .map_err(|refusal| identity_bytes_refusal(refusal, budget, serialize))?
                 .into();
             let equality_bytes: Arc<[u8]> = equality
-                .to_bytes(package)
-                .map_err(|_| SourceSupplyRefusal::Incomplete(serialize))?
+                .to_bytes(package, budget.bounds(), budget.storage())
+                .map_err(|refusal| equality_bytes_refusal(refusal, budget, serialize))?
                 .into();
             dependencies.push(DependencyArtifact::from_admission(
                 dependency,
@@ -104,8 +144,10 @@ pub fn source_supply(
         }
         let (identities, equality) = rows(read.emission(), read.admitted(), budget)?;
         let identity_bytes = identities
-            .to_bytes(read.admitted())
-            .map_err(|_| SourceSupplyRefusal::Incomplete("the root witness serializes"))?;
+            .to_bytes(read.admitted(), budget.bounds(), budget.storage())
+            .map_err(|refusal| {
+                identity_bytes_refusal(refusal, budget, "the root witness serializes")
+            })?;
         Ok(SourceSupply {
             dependencies,
             identities,
@@ -131,14 +173,19 @@ impl SourceSupply {
     ///
     /// # Errors
     ///
-    /// [`SourceSupplyRefusal::Incomplete`] when the rows do not serialize.
+    /// [`SourceSupplyRefusal::Native`] with the caller's stop when `budget`
+    /// stops the write; [`SourceSupplyRefusal::Incomplete`] when the rows do
+    /// not serialize.
     pub fn equality_bytes(
         &self,
         read: &AdmittedPackageRead<'_>,
+        budget: &NativeJoinBudget,
     ) -> Result<Vec<u8>, SourceSupplyRefusal> {
         self.equality
-            .to_bytes(read.admitted())
-            .map_err(|_| SourceSupplyRefusal::Incomplete("the root witness serializes"))
+            .to_bytes(read.admitted(), budget.bounds(), budget.storage())
+            .map_err(|refusal| {
+                equality_bytes_refusal(refusal, budget, "the root witness serializes")
+            })
     }
 
     /// The bare package over `read`'s admitted package with this supply

@@ -13,6 +13,7 @@ use fsl_package_read::{
     ClockResetNode, TimeInvariantNode, TimedLiteralTypes, TimedModelError, TimedModelNodes,
     TimedNodeMetadata, UrgencyNode,
 };
+use filament_exact::{Bounds, StorageBudget};
 use ix_trace_rs::implements;
 
 #[implements("FR-850-AC-18")]
@@ -23,6 +24,8 @@ pub(crate) fn from_checked_time_source(
     owner: CheckedNodeOwner,
     text_type: CheckedNodeId,
     rational_type: CheckedNodeId,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<TimedModelNodes, EmitRefusal> {
     let model = checked_id(&source.model_node);
     let source_metadata = TimedNodeMetadata {
@@ -48,7 +51,11 @@ pub(crate) fn from_checked_time_source(
             Some(checked_id(source.tick_operation_anchor.as_ref().ok_or(
                 EmitRefusal::TimedModelWriterInvariant("checked tick source has no operation anchor"),
             )?)),
-            Some(format!("{}/{}", period.numerator(), period.denominator())),
+            Some(format!(
+                "{}/{}",
+                period.numerator().to_decimal_text(bounds, storage)?.as_str(),
+                period.denominator().to_decimal_text(bounds, storage)?.as_str()
+            )),
             Some(rational_type),
         ),
     };

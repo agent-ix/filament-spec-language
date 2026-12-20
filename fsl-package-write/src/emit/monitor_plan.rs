@@ -18,10 +18,10 @@ use std::{
 use crate::UseEmissionBudget;
 use filament_contract_model::CheckedNodePathSegment as Segment;
 use filament_contract_model::{
-    CheckedNodeKind, CheckedSemanticNodeV2, CheckedTerm, CompositeTypeForm, ScalarTypeForm,
-    TemporalForm, ValueForm,
+    CheckedNodeKind, CheckedSemanticNodeV2, CheckedTerm, CheckedTraversalBudget,
+    CompositeTypeForm, ScalarTypeForm, TemporalForm, ValueForm,
 };
-use filament_exact::Rational;
+use filament_exact::{Bounds, Rational, Stop, StorageBudget};
 use ix_trace_rs::implements;
 #[cfg(test)]
 use ix_trace_rs::trace;
@@ -106,12 +106,17 @@ fn declared(
     Ok(first.0)
 }
 
-fn canonical_rational(value: &Rational) -> String {
+fn canonical_rational(
+    value: &Rational,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<String, Stop> {
+    let numerator = value.numerator().to_decimal_text(bounds, storage)?;
     if value.is_integer() {
-        value.numerator().to_string()
-    } else {
-        format!("{}/{}", value.numerator(), value.denominator())
+        return Ok(numerator.as_str().into());
     }
+    let denominator = value.denominator().to_decimal_text(bounds, storage)?;
+    Ok(format!("{}/{}", numerator.as_str(), denominator.as_str()))
 }
 
 /// `id` with every `Name` segment equal to a source spelling replaced.
@@ -607,8 +612,10 @@ fn emit_monitor_plan(
             ])
         })
         .collect();
-    let rate_text = canonical_rational(plan.max_event_rate);
-    let uncertainty_text = canonical_rational(plan.uncertainty);
+    let rate_text =
+        canonical_rational(plan.max_event_rate, use_budget.bounds(), use_budget.storage())?;
+    let uncertainty_text =
+        canonical_rational(plan.uncertainty, use_budget.bounds(), use_budget.storage())?;
     let reference = |id: &CheckedNodeId| CheckedTerm::reference(id.clone());
     let members = vec![
         CheckedTerm::binding("clause", reference(&clause.node_id)),
@@ -894,7 +901,9 @@ impl Rekey<'_> {
 pub(super) fn carry_rows(
     retained: &Emission,
     changes: &[(CheckedNodeId, CheckedNodeId)],
-) -> RetainedRows {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<RetainedRows, EmitRefusal> {
     use filament_contract_model as m;
     let rekey = Rekey(changes);
     let mut omitted = fsl_package_base::Emission::omitted(retained).to_vec();
@@ -1149,8 +1158,10 @@ pub(super) fn carry_rows(
         } = row;
         rekey.id(record_node);
     }
-    let mut producers =
-        fsl_package_base::Emission::equality_producer_identity_rows(retained).to_vec();
+    let mut producers = fsl_package_base::Emission::equality_producer_identity_rows(retained)
+        .iter()
+        .map(|row| row.checked_copy(bounds, storage))
+        .collect::<Result<Vec<_>, Stop>>()?;
     for row in &mut producers {
         let (checked_node, source_map_entry) =
             fsl_package_base::internal::equality_producer_rekey_parts_mut(row);
@@ -1206,7 +1217,7 @@ pub(super) fn carry_rows(
         } = row;
         rekey.id(declaration);
     }
-    RetainedRows {
+    Ok(RetainedRows {
         omitted,
         selected_operation_member_rows: operation,
         selected_tuple_declaration_rows: tuples,
@@ -1235,7 +1246,7 @@ pub(super) fn carry_rows(
         equality_fact_witness_rows: facts,
         temporal_binding_rows: temporal,
         temporal_rows,
-    }
+    })
 }
 
 /// Sets every member's `admitted_name` of each source record row to the
@@ -1502,7 +1513,12 @@ pub(super) fn finish(
     let nodes = super::document_nodes(semantic_graph, &mut probe)?;
     #[cfg(test)]
     WRITTEN_NODES.with(|written| *written.borrow_mut() = nodes.clone());
-    let mut rows = carry_rows(retained, changes);
+    let mut rows = carry_rows(
+        retained,
+        changes,
+        use_budget.bounds(),
+        use_budget.storage(),
+    )?;
     super::value_validity_requirements::ordinals::relabel_equality_rows(
         &mut rows.equality_producer_identity_rows,
         &mut rows.equality_fact_witness_rows,
