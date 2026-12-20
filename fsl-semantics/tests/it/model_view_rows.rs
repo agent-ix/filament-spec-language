@@ -203,6 +203,9 @@ fn check(shapes: &[Shape]) -> Result<bool, TestCaseError> {
         NormalizeOutcome::Incomplete(stop) => {
             return Err(TestCaseError::fail(format!("unlimited: {stop:?}")))
         }
+        NormalizeOutcome::Stopped(stop) => {
+            return Err(TestCaseError::fail(format!("the roomy test limits stopped: {stop:?}")))
+        }
     };
     let declarations = view.declarations();
     let owned = declarations.to_vec();
@@ -246,7 +249,7 @@ fn check(shapes: &[Shape]) -> Result<bool, TestCaseError> {
 
     // An owner the view does not hold, or a member identity, owns nothing.
     let foreign = crate::kernel::built(effective_id_of(None, &DeclarationKey::fixture("model.Foreign"), &crate::kernel::bounds(), &crate::kernel::storage()));
-    let member = crate::kernel::built(effective_id_of(Some(type_id(0)), &field_key(0), &crate::kernel::bounds(), &crate::kernel::storage()));
+    let member = crate::kernel::built(effective_id_of(Some(&type_id(0)), &field_key(0), &crate::kernel::bounds(), &crate::kernel::storage()));
     for owner in [&foreign, &member] {
         prop_assert_eq!(declarations.members_of(owner).count(), 0);
         prop_assert_eq!(Declarations::from(&owned).members_of(owner).count(), 0);
@@ -329,7 +332,7 @@ fn check(shapes: &[Shape]) -> Result<bool, TestCaseError> {
                     expected.push((
                         RULE_INHERIT.identity,
                         vec![type_key(parent), field_key(member)],
-                        Some(effective_id_of(Some(type_id(parent)), &field_key(member), &crate::kernel::bounds(), &crate::kernel::storage())),
+                        Some(crate::kernel::built(effective_id_of(Some(&type_id(parent)), &field_key(member), &crate::kernel::bounds(), &crate::kernel::storage()))),
                     ));
                 }
             }

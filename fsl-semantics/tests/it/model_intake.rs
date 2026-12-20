@@ -6,7 +6,6 @@ use filament_checked::model::domain_package::DomainPackageRef;
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::selection::ModelSelection;
 use fsl_foundation::{Code, Span};
-use fsl_semantics::check::test_support::TestExec;
 use fsl_semantics::model::accounting::{
     ModelNormalizationLimits, NormalizationChargePoint, NormalizationLimitKind, NormalizationMeter,
 };
@@ -3158,7 +3157,7 @@ mod float_members {
         declarations
             .types
             .composite(
-                key.clone(),
+                key,
                 &crate::kernel::bounds(),
                 &crate::kernel::storage(),
             )
@@ -3448,7 +3447,7 @@ mod float_members {
             "converted float addition retains nearest-even rounding metadata"
         );
 
-        let exec = TestExec::roomy();
+        let exec = fsl_semantics::check::test_support::TestExec::roomy();
         let reading = filament_exact::IeeeValue::binary64(0x3ff0_0000_0000_0000);
         let limit = filament_exact::IeeeValue::binary64(0x3ca0_0000_0000_0000);
         let strict = filament_exact::evaluate_ieee(
@@ -3492,7 +3491,7 @@ mod float_members {
         ] {
             assert_eq!(check_clause(clause), Ok(()), "{clause}");
         }
-        let exec = TestExec::roomy();
+        let exec = fsl_semantics::check::test_support::TestExec::roomy();
         let nan = filament_exact::IeeeValue::binary64(0x7ff8_0000_0000_0000);
         let plus_zero = filament_exact::IeeeValue::binary64(0);
         let minus_zero = filament_exact::IeeeValue::binary64(0x8000_0000_0000_0000);

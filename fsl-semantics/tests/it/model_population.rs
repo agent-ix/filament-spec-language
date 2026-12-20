@@ -1315,6 +1315,8 @@ fn oqe_lookup_across_connected_components_refuses_as_foreign_universe() {
                 ModelRefusalCause::ForeignUniverse {
                     actual: e_binding.universe().root_type().clone(),
                     expected: ab_binding.universe().clone(),
+                    required: root_text(ab_binding.universe()),
+                    supplied: root_text(e_binding.universe()),
                 }
             );
         }
