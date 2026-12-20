@@ -37,6 +37,13 @@ pub struct ExpansionStop {
     pub allocation_requested: Option<usize>,
 }
 
+impl From<Stop> for ExpansionStop {
+    /// See [`ExpansionStop::from_stop`].
+    fn from(stop: Stop) -> Self {
+        Self::from_stop(stop)
+    }
+}
+
 impl ExpansionStop {
     /// The original ordinary physical failure as the shared admission record.
     /// No configured limit, allowance or verdict counter is introduced.
