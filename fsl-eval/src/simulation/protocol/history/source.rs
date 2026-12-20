@@ -177,7 +177,11 @@ impl Source<'_> {
                     body,
                     frame,
                     observation,
-                    (*session, *identity),
+                    (
+                        &mut super::admission::diagnostic_context(owner),
+                        *session,
+                        *identity,
+                    ),
                     owner,
                     points,
                 )

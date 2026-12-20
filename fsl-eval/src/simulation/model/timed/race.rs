@@ -10,6 +10,7 @@ use ix_trace_rs::implements;
 
 use super::window_start::{AtOrigin, WindowStart};
 use super::{GuardedStep, TimedBehaviour, TimedState, TimedStop, TimedSystem};
+use crate::context::EvalContext;
 use crate::simulation::choice::{weighted_choice_counted, ChoicePoint};
 use crate::simulation::model::TransitionId;
 use crate::simulation::sampled::{
