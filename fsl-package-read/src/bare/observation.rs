@@ -979,7 +979,7 @@ fn model_field_type(
 #[cfg(test)]
 mod stack_safety {
     use super::*;
-    use crate::term_scan::deep::on_small_stack;
+    use crate::term_scan::deep::{limits, on_small_stack};
     use filament_checked::key::DeclarationKey;
     use fsl_semantics::model::domain_package::{
         AliasTypeRecord, NativeValueType, ScalarTypeRecord, ScalarValueDomain,
@@ -1025,24 +1025,39 @@ mod stack_safety {
     };
 
     /// The recursive form this module replaced, for ordinary inputs.
-    fn recursive_reference(domain: &DomainPackage, value_type: &ValueTypeRef) -> Option<ValueType> {
+    fn recursive_reference(
+        domain: &DomainPackage,
+        value_type: &ValueTypeRef,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Option<ValueType> {
         let value_type = match value_type {
             ValueTypeRef::Clock => fsl_semantics::model::clock_reference::reference_type(),
-            ValueTypeRef::Resolved(value_type) => (**value_type).clone(),
+            ValueTypeRef::Resolved(value_type) => value_type.checked_copy(bounds, storage).ok()?,
             ValueTypeRef::Native(native) => native_value_type(*native)?,
             ValueTypeRef::Package(key) => {
                 let record = domain.records.iter().find(|record| record.key() == key)?;
                 match record {
                     DomainPackageRecord::AliasType(alias) => {
-                        return recursive_reference(domain, &alias.target);
+                        return recursive_reference(domain, &alias.target, bounds, storage);
                     }
                     DomainPackageRecord::ScalarType(scalar) => match &scalar.domain {
                         ScalarValueDomain::Integer { lower, upper } => ValueType::Int(
-                            IntegerInterval::new(Integer::from(*lower), Integer::from(*upper))
-                                .ok()?,
+                            IntegerInterval::construct(
+                                Integer::from(*lower),
+                                Integer::from(*upper),
+                                bounds,
+                                storage,
+                            )
+                            .ok()?,
                         ),
                         ScalarValueDomain::Native(native) => {
-                            return recursive_reference(domain, &ValueTypeRef::Native(*native));
+                            return recursive_reference(
+                                domain,
+                                &ValueTypeRef::Native(*native),
+                                bounds,
+                                storage,
+                            );
                         }
                         _ => return None,
                     },
@@ -1057,6 +1072,7 @@ mod stack_safety {
     /// The loop agrees with the recursive form on each kind of alias end.
     #[test]
     fn alias_free_type_matches_the_recursive_form() {
+        let (bounds, storage) = limits();
         let scalar_integer = DomainPackageRecord::ScalarType(ScalarTypeRecord {
             key: key(10),
             domain: ScalarValueDomain::Integer { lower: 0, upper: 9 },
@@ -1079,8 +1095,8 @@ mod stack_safety {
             ValueTypeRef::Unit("u".to_owned()),
         ] {
             assert_eq!(
-                model_field_type(&domain, &start, ONE),
-                recursive_reference(&domain, &start),
+                model_field_type(&domain, &start, ONE, &bounds, &storage).unwrap(),
+                recursive_reference(&domain, &start, &bounds, &storage),
                 "{start:?}"
             );
         }
@@ -1092,10 +1108,17 @@ mod stack_safety {
     #[test]
     fn model_field_type_follows_a_deep_alias_chain_on_a_small_stack() {
         on_small_stack(|| {
+            let (bounds, storage) = limits();
             let domain = alias_chain(10_000, ValueTypeRef::Native(NativeValueType::Integer));
             assert_eq!(
-                model_field_type(&domain, &ValueTypeRef::Package(key(0)), ONE),
-                Some(ValueType::Integer)
+                model_field_type(
+                    &domain,
+                    &ValueTypeRef::Package(key(0)),
+                    ONE,
+                    &bounds,
+                    &storage
+                ),
+                Ok(Some(ValueType::Integer))
             );
         });
     }
@@ -1103,12 +1126,19 @@ mod stack_safety {
     /// An alias cycle names no type, where the recursive form never returned.
     #[test]
     fn an_alias_cycle_resolves_to_nothing() {
+        let (bounds, storage) = limits();
         let mut records = alias_chain(3, ValueTypeRef::Package(key(0))).records;
         records.truncate(3);
         let domain = package(records);
         assert_eq!(
-            model_field_type(&domain, &ValueTypeRef::Package(key(0)), ONE),
-            None
+            model_field_type(
+                &domain,
+                &ValueTypeRef::Package(key(0)),
+                ONE,
+                &bounds,
+                &storage
+            ),
+            Ok(None)
         );
     }
 }

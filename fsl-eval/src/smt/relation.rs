@@ -72,6 +72,26 @@ pub(crate) fn check_domains(subject: &SymbolicSubject<'_>) -> Result<(), SmtEnco
     Ok(())
 }
 
+/// The positions of the subject's objects whose type conforms to `sup`, in
+/// object order.
+///
+/// # Errors
+/// The kernel stop of a bounded conformance test.
+pub(crate) fn conforming_objects(
+    subject: &SymbolicSubject<'_>,
+    sup: &filament_exact::EffectiveId,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Vec<usize>, filament_exact::Stop> {
+    let mut conforming = Vec::new();
+    for (index, object) in subject.objects.iter().enumerate() {
+        if subject.types.conforms(&object.type_id, sup, bounds, storage)? {
+            conforming.push(index);
+        }
+    }
+    Ok(conforming)
+}
+
 /// Whether `domain` is enumerated: its values are listed, not unbounded or
 /// more than FR-120 enumerates. The one place a domain is decided.
 fn is_enumerated(domain: &ParameterValues) -> bool {

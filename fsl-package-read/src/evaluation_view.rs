@@ -259,11 +259,6 @@ impl<'package> AdmittedEvaluationView<'package> {
     }
 
     /// Every protocol slot this reader-backed view projected at creation.
-    #[cfg(all(test, feature = "std", not(feature = "test-support")))]
-    pub(crate) fn reader_slots(&self) -> Option<&ReaderProtocolSlots> {
-        self.reader.as_ref().map(|reader| reader.slots.as_ref())
-    }
-
     #[cfg(all(feature = "std", feature = "test-support"))]
     #[doc(hidden)]
     pub fn reader_slots(&self) -> Option<&ReaderProtocolSlots> {

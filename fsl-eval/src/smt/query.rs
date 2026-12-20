@@ -26,18 +26,20 @@ use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::CheckedNode;
-use filament_exact::Integer;
+use filament_exact::{Bounds, Integer, StorageBudget};
 use filament_semantic_value::fairness::PropertyForm;
 use fsl_package_read::source_read::PackageTerminalDeclaration;
 
 use crate::automaton::{bounded_shape, closure_shape, invariant_atom, BoundedKind};
+use crate::context::EvalContext;
 use crate::model_subject::ModelSubject;
 use crate::simulation::model::{ModelSystem, SymbolicSubject};
 use crate::smt::expression::{Reader, Sym, Views};
 use crate::smt::layout::{StateCopy, StateLayout, StateRef};
 use crate::smt::monitor::MonitorTable;
 use crate::smt::relation::{
-    applications, check_domains, count_applications, Application, CopyFacts, StepRelation,
+    applications, check_domains, conforming_objects, count_applications, Application, CopyFacts,
+    StepRelation,
 };
 use crate::smt::script::{Script, Sort, Term};
 use crate::smt::SmtEncodingLimits;
@@ -128,6 +130,8 @@ struct Atoms<'q, 'a> {
     layout: &'q StateLayout,
     subject: &'q SymbolicSubject<'a>,
     instances: Vec<usize>,
+    bounds: &'q Bounds,
+    storage: &'q StorageBudget,
 }
 
 impl Atoms<'_, '_> {
@@ -177,24 +181,16 @@ impl Atoms<'_, '_> {
         let over = *self.instances.get(instance).ok_or_else(|| {
             SmtEncodingRefusal::fault("a guarded activation's clause has an instance")
         })?;
+        let (bounds, storage) = (self.bounds, self.storage);
         let trigger = if self.subject.types.conforms(
-            self.subject.objects[over].type_id.clone(),
-            trigger_type.clone(),
-        ) {
+            &self.subject.objects[over].type_id,
+            &trigger_type,
+            bounds,
+            storage,
+        )? {
             over
         } else {
-            let triggers: Vec<usize> = self
-                .subject
-                .objects
-                .iter()
-                .enumerate()
-                .filter(|(_, object)| {
-                    self.subject
-                        .types
-                        .conforms(object.type_id.clone(), trigger_type.clone())
-                })
-                .map(|(index, _)| index)
-                .collect();
+            let triggers = conforming_objects(self.subject, &trigger_type, bounds, storage)?;
             let [trigger] = triggers.as_slice() else {
                 return Err(Refusal::SeveralInstances {
                     count: triggers.len(),
@@ -314,6 +310,7 @@ pub fn encode_smt_query(
     item: SmtItem<'_>,
     kind: SmtQueryKind,
     limits: &SmtEncodingLimits,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<u8>, SmtEncodingRefusal> {
     let clause = match item {
         SmtItem::Clause(clause) => Some(clause),
@@ -430,7 +427,7 @@ pub fn encode_smt_query(
     // Only a TP-2 item is read past the end of a finite behaviour.
     let infinite = bounded.is_none();
     // Row 4: the subject's admission.
-    let system = ModelSystem::new(subject.simulation.clone())
+    let system = ModelSystem::new(subject.simulation.clone(), ctx)
         .map_err(|failure| Refusal::SubjectAdmission(Box::new(failure)))?;
     // Rows 5 to 8: FR-125's instancing outcomes in its order, from the one
     // `claim_instances`, before the subject rows that follow them.
@@ -449,6 +446,7 @@ pub fn encode_smt_query(
     };
     // Rows 9 to 13: the subject.
     let symbolic = system.symbolic()?;
+    let (bounds, storage) = (ctx.bounds(), ctx.builder());
     let layout = StateLayout::of(&symbolic)?;
     // Row 12: parameter-domain.
     check_domains(&symbolic)?;
@@ -483,20 +481,27 @@ pub fn encode_smt_query(
             _ => return Err(SmtEncodingRefusal::fault("an `over` that is no reference")),
         };
         for instance in found.as_slice() {
-            let position = symbolic
-                .objects
-                .iter()
-                .position(|object| {
-                    object.population == instance.population && object.key == instance.key
-                })
-                .filter(|position| {
-                    symbolic
-                        .types
-                        .conforms(symbolic.objects[*position].type_id.clone(), over.clone())
-                })
-                .ok_or_else(|| Refusal::InstanceType {
-                    key: instance.key.clone(),
-                })?;
+            let position = symbolic.objects.iter().position(|object| {
+                object.population == instance.population && object.key == instance.key
+            });
+            let position = match position {
+                Some(position)
+                    if symbolic.types.conforms(
+                        &symbolic.objects[position].type_id,
+                        &over,
+                        bounds,
+                        storage,
+                    )? =>
+                {
+                    position
+                }
+                _ => {
+                    return Err(Refusal::InstanceType {
+                        key: instance.key.clone(),
+                    }
+                    .into())
+                }
+            };
             instances.push(position);
         }
         node = Some(
@@ -579,12 +584,16 @@ pub fn encode_smt_query(
             layout: &layout,
             subject: &symbolic,
             instances,
+            bounds,
+            storage,
         }),
         property,
         infinite,
         first,
         limits,
         terminals,
+        bounds,
+        storage,
     }
     .script()
     .map(Script::render)
@@ -607,6 +616,8 @@ struct Query<'q, 'a> {
     /// FR-411: the package's `terminal` declarations, read from its emitted
     /// `temporal`/`terminal` nodes.
     terminals: Vec<fsl_package_read::source_read::PackageTerminal<'a>>,
+    bounds: &'q Bounds,
+    storage: &'q StorageBudget,
 }
 
 impl Query<'_, '_> {
@@ -991,18 +1002,12 @@ impl Query<'_, '_> {
                 PackageTerminalDeclaration::When(predicate) => {
                     let bindings = match predicate.parameters() {
                         [] => vec![Vec::new()],
-                        [(_, filament_exact::ValueType::Reference(context))] => self
-                            .subject
-                            .objects
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, object)| {
-                                self.subject
-                                    .types
-                                    .conforms(object.type_id.clone(), context.clone())
-                            })
-                            .map(|(index, _)| vec![Some(Sym::Object(index))])
-                            .collect(),
+                        [(_, filament_exact::ValueType::Reference(context))] => {
+                            conforming_objects(self.subject, context, self.bounds, self.storage)?
+                                .into_iter()
+                                .map(|index| vec![Some(Sym::Object(index))])
+                                .collect()
+                        }
                         _ => {
                             return Err(SmtEncodingRefusal::fault(
                                 "a terminal predicate with invalid parameters",

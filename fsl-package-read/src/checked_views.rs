@@ -38,8 +38,6 @@ pub use predicate::{
     checked_predicate, instance_bound_atoms, CheckedPredicateView, PredicateKind,
     PredicateSelection,
 };
-#[cfg(all(test, not(feature = "test-support")))]
-pub(crate) use subject::temporal_subject_within;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use subject::temporal_subject_within;

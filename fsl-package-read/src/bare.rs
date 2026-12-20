@@ -276,12 +276,15 @@ mod population_node_key_equality_tests {
     use filament_exact::PathSegment;
 
     fn nested_key(depth: usize) -> NodeKey {
-        let mut key =
-            NodeKey::new("pkg", vec![PathSegment::Text("leaf".into())], 0).expect("a leaf key");
+        let (bounds, storage) = crate::term_scan::deep::limits();
+        let key = |segment| {
+            fsl_semantics::check::structural_node_key("pkg", vec![segment], 0, &bounds, &storage)
+        };
+        let mut node = key(PathSegment::Text("leaf".into())).expect("a leaf key");
         for _ in 0..depth {
-            key = NodeKey::new("pkg", vec![PathSegment::Node(key)], 0).expect("a nested key");
+            node = key(PathSegment::Node(node)).expect("a nested key");
         }
-        key
+        node
     }
 
     #[test]
