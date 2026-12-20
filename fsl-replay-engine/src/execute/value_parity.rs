@@ -14,7 +14,9 @@
 use fsl_replay_base::proof_result::scalar_agreement::ScalarAgreement;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use filament_eval::FamilyOutcome;
-use filament_exact::{Cancel, Incomplete, Meter, ScalarLimits};
+use filament_exact::Cancel;
+use fsl_eval::context::EvalContext;
+use fsl_foundation::stop_record::StopRecord;
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::supplied_stop::{SuppliedFailure, SuppliedRun, SuppliedStop};
@@ -25,7 +27,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 
 use super::argument::{self, Stopped};
 use super::{
-    arguments, call_failure_to_replay_refusal, consumed, function_target, recompile,
+    arguments, call_failure_to_replay_refusal, function_target, recompile,
     request_limits, select, Claim, ReplayRefusal, ScalarIdentityMismatch, Selected,
 };
 use fsl_replay_base::bounds::ReplayLimits;
@@ -53,8 +55,6 @@ pub enum ValueParityResult {
         fsl: ScalarOutcome,
         /// The generated outcome the witness carried.
         generated: ScalarOutcome,
-        /// The accounting charges the evaluation incurred.
-        charges: ScalarLimits,
     },
     /// FSL's outcome equals the generated one: the counterexample does not
     /// reproduce, which is `inconclusive` with
@@ -62,16 +62,14 @@ pub enum ValueParityResult {
     Agrees {
         /// The claim and the outcome both sides reached.
         agreement: ScalarAgreement,
-        /// The accounting charges the evaluation incurred.
-        charges: ScalarLimits,
     },
     /// The bindings fail S6a admission against the function's declared
     /// signature (a value of the wrong kind, or outside a parameter's
     /// declared domain). Inputs are refused; no outcome is compared.
     RefusedInput(InputRefusal),
-    /// The evaluation reached a limit before it produced an outcome, so
-    /// there is nothing to compare.
-    Incomplete(Box<Incomplete>),
+    /// The evaluation stopped at a value limit or cancellation before it
+    /// produced an outcome, so there is nothing to compare.
+    Incomplete(Box<StopRecord>),
     /// A pre-call limit of the request stopped the arguments' conversion or
     /// admission before the call (FR-277), so there is nothing to compare.
     PreCallIncomplete(Box<SuppliedStop>),
@@ -148,15 +146,28 @@ impl ValueParityResult {
 /// `Boolean` refuses [`ReplayRefusal::NotAValueFunction`]. The report carries
 /// the full claim identity on every outcome ([`ValueParityReport::claim`]).
 /// `replay_limits` is `replay.input_bytes`, as [`crate::execute::replay`](fn@crate::execute::replay) takes it.
+///
+/// The entry is its route's root: the request's value limits over the
+/// caller's `cancel` handle bound every stage, the call included, with the
+/// published storage defaults.
 pub fn replay_value_parity(
     wire: ReplayRequestWire,
     packages: &ModelPackageInput,
     value_claim: ValueClaim,
     replay_limits: ReplayLimits,
+    cancel: &Cancel,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> ValueParityReport {
     let claim = ValueIdentity::sent(&wire, &value_claim);
-    let result = match settle(wire, packages, &claim, replay_limits, output_owner) {
+    let settled = fsl_replay_certificate_check::request::decoder::decode(wire, replay_limits)
+        .map_err(ReplayRefusal::from)
+        .and_then(|request| {
+            let bounds = fsl_replay_spine::route::route_bounds(request.value_limits(), cancel);
+            let mut ctx =
+                fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+            settle(request, packages, &claim, replay_limits, output_owner, &mut ctx)
+        });
+    let result = match settled {
         Ok(result) => result,
         Err(refusal) => match refusal.input_refusal() {
             Some(input) => ValueParityResult::RefusedInput(input.clone()),
@@ -222,13 +233,14 @@ fn check_identity(
 
 #[deny(clippy::wildcard_enum_match_arm)]
 fn settle(
-    wire: ReplayRequestWire,
+    request: ReplayRequest,
     packages: &ModelPackageInput,
     claim: &ValueIdentity,
     replay_limits: ReplayLimits,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ValueParityResult, ReplayRefusal> {
-    let request = fsl_replay_certificate_check::request::decoder::decode(wire, replay_limits)?;
+    ctx.poll().map_err(ReplayRefusal::Stopped)?;
     let function = function_target(&request, ReplayEntry::ReplayValueParity)?;
     // FR-484: a value-parity claim has no proving run, so it carries no
     // profile selection; lock rows are never read here.
@@ -237,53 +249,54 @@ fn settle(
             selections: request.profile_selections().to_vec(),
         });
     }
-    let limits = request_limits(
-        request.stage_limits(),
-        request.accounting_limits(),
-        replay_limits,
-    )?;
+    let limits = request_limits(request.stage_limits(), request.value_limits(), replay_limits)?;
     crate::execute::admit_function_source_observation(
         &request,
         limits.observation,
-        &Cancel::new(),
+        ctx,
         output_owner,
     )?;
-    let compiled = recompile::<fsl_package::UseEmissionBudget>(&request, packages, &limits)?;
+    let compiled =
+        recompile::<fsl_package::UseEmissionBudget>(&request, packages, &limits, ctx.route())?;
     let package = compiled.checked.package();
     let call = select(compiled.own(), function, Claim::ValueParity)?;
     check_identity(&request, package, &call, function)?;
     let joined = arguments(&call, request.source(), request.obligation_identity(), None)?;
-    let limits = request.accounting_limits();
-    let mut run = SuppliedRun::new(request.supplied_limits(), Cancel::new())
-        .map_err(ReplayRefusal::Supplied)?;
+    let mut run = SuppliedRun::new(
+        request.supplied_limits(),
+        ctx.bounds().clone(),
+        ctx.builder().clone(),
+    )
+    .map_err(ReplayRefusal::Supplied)?;
     let converted = match argument::convert_arguments(
         package,
         &call.types,
         &joined,
-        &limits,
         &mut run,
         &super::argument::reference_model(&compiled, package),
     ) {
         Ok(converted) => converted,
         Err(Stopped::Refusal(refusal)) => return Err(*refusal),
         Err(Stopped::Supplied(failure)) => return pre_call(failure),
+        Err(Stopped::Kernel(stop)) => return Err(super::stop_refusal(ctx, stop)),
     };
-    let mut meter = Meter::new(limits);
     let evaluation = match package.call_supplied(
         &call.name,
         converted.values,
         &ObjectEnvironment::default(),
-        &mut meter,
+        ctx,
         &mut run,
     ) {
         Ok(evaluation) => evaluation,
         Err(failure) => {
             return match run.failure() {
                 Some(recorded) => pre_call(recorded.clone()),
-                None => Err(call_failure_to_replay_refusal(failure)),
+                None => Err(call_failure_to_replay_refusal(failure, ctx)),
             };
         }
     };
+    ctx.poll().map_err(ReplayRefusal::Stopped)?;
+    let at = evaluation.stop;
     let outcome = match evaluation.outcome {
         FamilyOutcome::Evaluated(outcome) => outcome,
         // A function's call is a kernel evaluation; a family-owned result
@@ -302,15 +315,26 @@ fn settle(
     };
     let fsl = match evaluated(outcome).map_err(ReplayRefusal::Fault)? {
         Evaluated::Outcome(fsl) => fsl,
-        Evaluated::Incomplete(incomplete) => return Ok(ValueParityResult::Incomplete(incomplete)),
+        Evaluated::Stopped(stop) => {
+            return match ctx.portable_stop(stop, at.as_deref()) {
+                Ok(record) => Ok(ValueParityResult::Incomplete(record)),
+                Err(not_a_stop) => Err(ReplayRefusal::ValueMaterialization(not_a_stop.0)),
+            }
+        }
     };
-    let charges = consumed(&meter);
-    Ok(match scalar_agreement(ScalarClaim::Function(Box::new(claim.clone())), fsl) {
-        Ok(agreement) => ValueParityResult::Agrees { agreement, charges },
-        Err(fsl) => ValueParityResult::Diverged {
-            fsl,
-            generated: claim.generated.clone(),
-            charges,
+    let wire = fsl_foundation::identity_text::WireLimits {
+        bounds: ctx.bounds(),
+        storage: ctx.builder(),
+    };
+    Ok(
+        match scalar_agreement(ScalarClaim::Function(Box::new(claim.clone())), fsl, &wire)
+            .map_err(|stop| super::stop_refusal(ctx, stop))?
+        {
+            Ok(agreement) => ValueParityResult::Agrees { agreement },
+            Err(fsl) => ValueParityResult::Diverged {
+                fsl,
+                generated: claim.generated.clone(),
+            },
         },
-    })
+    )
 }

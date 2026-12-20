@@ -15,8 +15,9 @@
 use filament_exact::NodeKey;
 use std::collections::BTreeMap;
 
-use filament_exact::{plan_equality, planned_equality, Meter, Outcome, ScalarLimits, Value};
+use filament_exact::{planned_equality, Bounds, Outcome, Stop, Value, ValueLimits};
 use filament_exact::{Cancel, IntegerInterval};
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::supplied_stop::{
@@ -39,7 +40,7 @@ use crate::execute::refusal::fault;
 use crate::execute::scalar_site::operand_identities;
 use crate::execute::ScalarIdentityMismatch;
 use crate::execute::{
-    consumed, function_target, recompile, request_limits, Recompiled, ReplayRefusal,
+    function_target, recompile, request_limits, Recompiled, ReplayRefusal,
 };
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 use fsl_replay_certificate_check::request::ReplayRequest;
@@ -61,34 +62,45 @@ struct Prepared {
     covered: bool,
 }
 
+/// The decoded request of `wire`, and the route bounds its value limits make
+/// over the caller's `cancel` handle: each entry is the root of its route.
+fn route(
+    wire: ReplayRequestWire,
+    replay_limits: ReplayLimits,
+    cancel: &Cancel,
+) -> Result<(ReplayRequest, Bounds), ReplayRefusal> {
+    let request = fsl_replay_certificate_check::request::decoder::decode(wire, replay_limits)?;
+    let bounds = fsl_replay_spine::route::route_bounds(request.value_limits(), cancel);
+    Ok((request, bounds))
+}
+
 /// FR-358's common steps, in order, stopping at the first refusal.
 fn prepare(
-    wire: ReplayRequestWire,
+    request: ReplayRequest,
     packages: &ModelPackageInput,
     claim: &CompositeParityClaim,
     replay_limits: ReplayLimits,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Prepared, ReplayRefusal> {
-    let request = fsl_replay_certificate_check::request::decoder::decode(wire, replay_limits)?;
+    ctx.poll().map_err(ReplayRefusal::Stopped)?;
     let function = function_target(&request, ReplayEntry::ReplayCompositeParity)?;
-    let limits = request_limits(
-        request.stage_limits(),
-        request.accounting_limits(),
-        replay_limits,
-    )?;
+    let limits = request_limits(request.stage_limits(), request.value_limits(), replay_limits)?;
     crate::execute::admit_function_source_observation(
         &request,
         limits.observation,
-        &Cancel::new(),
+        ctx,
         output_owner,
     )?;
-    let compiled = recompile::<fsl_package::UseEmissionBudget>(&request, packages, &limits)?;
+    let compiled =
+        recompile::<fsl_package::UseEmissionBudget>(&request, packages, &limits, ctx.route())?;
     let site = locate(
         &compiled,
         function,
         &claim.node,
         &claim.occurrence,
         claim.operator,
+        ctx,
     )?;
     let package = compiled.checked.package();
     let parameters = distinct_parameters(&site);
@@ -245,12 +257,17 @@ pub(crate) fn parity_preimage(
 /// F-1 a refinement disagreement, F-2 a native stop, F-3 an operand failing
 /// admission, F-4 an accounting limit hit while admitting, F-5 FSL's own
 /// exact-evaluation limit, F-6 a refinement ceiling and F-7 the comparison.
+///
+/// The entry is its route's root: the request's value limits over the
+/// caller's `cancel` handle bound every stage, with the published storage
+/// defaults.
 pub fn replay_composite_parity(
     wire: ReplayRequestWire,
     packages: &ModelPackageInput,
     claim: CompositeParityClaim,
     falsified: FalsifiedParity,
     replay_limits: ReplayLimits,
+    cancel: &Cancel,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> CompositeParityReport {
     let obligation = wire.obligation_identity.clone();
@@ -259,9 +276,12 @@ pub fn replay_composite_parity(
         &claim,
         CompositeEvidence::Falsified(Box::new(falsified.clone())),
     );
-    let result = match prepare(wire, packages, &claim, replay_limits, output_owner)
-        .and_then(|prepared| falsified_rows(&prepared, &claim, &identity, falsified))
-    {
+    let result = match route(wire, replay_limits, cancel).and_then(|(request, bounds)| {
+        let mut ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+        let prepared = prepare(request, packages, &claim, replay_limits, output_owner, &mut ctx)?;
+        falsified_rows(&prepared, &claim, &identity, falsified, &ctx)
+    }) {
         Ok(result) => result,
         Err(refusal) => CompositeParityResult::Refused(Box::new(refusal)),
     };
@@ -273,6 +293,7 @@ fn falsified_rows(
     claim: &CompositeParityClaim,
     identity: &CompositeIdentity,
     falsified: FalsifiedParity,
+    ctx: &EvalContext<'_>,
 ) -> Result<CompositeParityResult, ReplayRefusal> {
     // F-1.
     if falsified.refinement == Refinement::Disagreed {
@@ -288,7 +309,7 @@ fn falsified_rows(
         NativeParityObservation::Completed(_) | NativeParityObservation::Refused(_) => {}
     }
     // F-3 and F-4.
-    let admitted = match admit(prepared, &falsified.operands)? {
+    let admitted = match admit(prepared, &falsified.operands, ctx)? {
         Admission::Admitted(admitted) => admitted,
         Admission::Refused(index) => {
             return Ok(CompositeParityResult::RefusedInput(OperandRefusal {
@@ -303,11 +324,11 @@ fn falsified_rows(
     };
     // F-5.
     let [left, right] = admitted.as_ref();
-    let (exact, charges) = match exact_equality(left, right, claim.operator, claim.limits)? {
-        Exact::Outcome(exact, charges) => (exact, charges),
-        Exact::Stopped(incomplete) => {
+    let exact = match exact_equality(left, right, claim.operator, claim.limits, ctx)? {
+        Exact::Outcome(exact) => exact,
+        Exact::Stopped(stop) => {
             return Ok(CompositeParityResult::Incomplete {
-                stage: IncompleteStage::ExactEvaluation(incomplete),
+                stage: IncompleteStage::ExactEvaluation(stop),
             })
         }
     };
@@ -318,12 +339,19 @@ fn falsified_rows(
         });
     }
     // F-7.
+    let wire = fsl_foundation::identity_text::WireLimits {
+        bounds: ctx.bounds(),
+        storage: ctx.builder(),
+    };
     Ok(match scalar_agreement(
         ScalarClaim::CompositeEquality(Box::new(identity.clone())),
         ScalarOutcome::Equality(exact),
-    ) {
-        Ok(agreement) => CompositeParityResult::Agrees { agreement, charges },
-        Err(_) => CompositeParityResult::Diverged { exact, shadow: falsified.shadow, charges },
+        &wire,
+    )
+    .map_err(|stop| crate::execute::stop_refusal(ctx, stop))?
+    {
+        Ok(agreement) => CompositeParityResult::Agrees { agreement },
+        Err(_) => CompositeParityResult::Diverged { exact, shadow: falsified.shadow },
     })
 }
 
@@ -337,15 +365,22 @@ enum Admission {
 }
 
 /// Admit each operand against its domain through FR-098's conversion and
-/// S6a admission, under the request's accounting limits: a parameter operand
+/// S6a admission, under the route's bounds and storage: a parameter operand
 /// against its declared type, a literal operand when it equals the
 /// package's literal under the kernel's equality relation.
-fn admit(prepared: &Prepared, operands: &[WitnessValue; 2]) -> Result<Admission, ReplayRefusal> {
+fn admit(
+    prepared: &Prepared,
+    operands: &[WitnessValue; 2],
+    ctx: &EvalContext<'_>,
+) -> Result<Admission, ReplayRefusal> {
     let package = prepared.compiled.checked.package();
-    let limits = prepared.request.accounting_limits();
     // One run for both operands: the helper budgets are cumulative.
-    let mut run = SuppliedRun::new(prepared.request.supplied_limits(), Cancel::new())
-        .map_err(ReplayRefusal::Supplied)?;
+    let mut run = SuppliedRun::new(
+        prepared.request.supplied_limits(),
+        ctx.bounds().clone(),
+        ctx.builder().clone(),
+    )
+    .map_err(ReplayRefusal::Supplied)?;
     let mut admitted = Vec::with_capacity(2);
     for (index, (operand, witness)) in prepared.operands.iter().zip(operands).enumerate() {
         let declared = std::slice::from_ref(operand.value_type());
@@ -353,7 +388,6 @@ fn admit(prepared: &Prepared, operands: &[WitnessValue; 2]) -> Result<Admission,
             package,
             declared,
             std::slice::from_ref(witness),
-            &limits,
             &mut run,
             &argument::reference_model(&prepared.compiled, package),
         ) {
@@ -365,6 +399,7 @@ fn admit(prepared: &Prepared, operands: &[WitnessValue; 2]) -> Result<Admission,
                 other => return Err(other),
             },
             Err(Stopped::Supplied(failure)) => return stopped(index, failure),
+            Err(Stopped::Kernel(stop)) => return Err(crate::execute::stop_refusal(ctx, stop)),
         };
         let value = converted
             .values
@@ -383,13 +418,16 @@ fn admit(prepared: &Prepared, operands: &[WitnessValue; 2]) -> Result<Admission,
             return stopped(index, failure);
         }
         if let Operand::Literal { value: literal, .. } = operand {
-            let mut meter = Meter::new(argument::UNLIMITED);
-            match planned_equality(&value, literal, &mut meter) {
+            match planned_equality(&value, literal, ctx.bounds(), ctx.builder()) {
                 Outcome::Completed(true) => {}
-                Outcome::Completed(false)
-                | Outcome::Undefined(_)
-                | Outcome::Refused(_)
-                | Outcome::Incomplete(_) => return Ok(Admission::Refused(index)),
+                Outcome::Completed(false) | Outcome::Stopped(Stop::Semantic(_)) => {
+                    return Ok(Admission::Refused(index))
+                }
+                Outcome::Stopped(stop) => {
+                    return Err(crate::execute::stop_refusal(
+                        ctx, stop,
+                    ))
+                }
             }
         }
         admitted.push(value);
@@ -418,44 +456,43 @@ fn stopped(index: usize, failure: SuppliedFailure) -> Result<Admission, ReplayRe
 
 /// FSL's exact equality.
 enum Exact {
-    Outcome(EqualityOutcome, ScalarLimits),
-    Stopped(Box<filament_exact::Incomplete>),
+    Outcome(EqualityOutcome),
+    Stopped(Box<fsl_foundation::stop_record::StopRecord>),
 }
 
-/// The kernel's equality relation on `left` and `right` under `limits`: the
-/// verdict under `operator` (`NotEqual` negates `Equal`, with the same pair
-/// count) and the occurrence-pair count, counted with no early exit after an
-/// unequal pair (FSpec FR-149).
+/// The kernel's equality relation on `left` and `right` under the claim's
+/// `limits` and the route's cancellation handle and builder storage: the
+/// verdict under `operator` (`NotEqual` negates `Equal`). A value limit or
+/// cancellation is FSL's exact-evaluation stop (row F-5).
+///
+/// The bounded kernel keeps no occurrence-pair counter, and the pair count is
+/// diagnostic only (FR-358, FSpec FR-149): the exact outcome carries none.
 fn exact_equality(
     left: &Value,
     right: &Value,
     operator: EqualityOperator,
-    limits: ScalarLimits,
+    limits: ValueLimits,
+    ctx: &EvalContext<'_>,
 ) -> Result<Exact, ReplayRefusal> {
-    let mut meter = Meter::new(limits);
-    let verdict = match planned_equality(left, right, &mut meter) {
+    let bounds = Bounds::new(limits, ctx.bounds().cancel().clone());
+    let verdict = match planned_equality(left, right, &bounds, ctx.builder()) {
         Outcome::Completed(verdict) => verdict,
-        Outcome::Incomplete(incomplete) => return Ok(Exact::Stopped(Box::new(incomplete))),
-        Outcome::Undefined(_) | Outcome::Refused(_) => {
-            return Err(fault("admitted-operands-compare"))
+        Outcome::Stopped(Stop::Semantic(_)) => return Err(fault("admitted-operands-compare")),
+        Outcome::Stopped(stop) => {
+            return match ctx.portable_stop(stop, None) {
+                Ok(record) => Ok(Exact::Stopped(record)),
+                Err(not_a_stop) => Err(ReplayRefusal::ValueMaterialization(not_a_stop.0)),
+            }
         }
     };
-    let pairs = plan_equality(left, right)
-        .map_err(|_| fault("admitted-operands-plan"))?
-        .pair_events()
-        .to_u64()
-        .ok_or_else(|| fault("pair-count-fits-u64"))?;
     let equal = match operator {
         EqualityOperator::Equal => verdict,
         EqualityOperator::NotEqual => !verdict,
     };
-    Ok(Exact::Outcome(
-        EqualityOutcome {
-            equal,
-            pair_count: pairs,
-        },
-        consumed(&meter),
-    ))
+    Ok(Exact::Outcome(EqualityOutcome {
+        equal,
+        pair_count: None,
+    }))
 }
 
 /// FR-358: settle a verified composite `bounded_shadow` item.
@@ -467,18 +504,26 @@ fn exact_equality(
 /// a refinement ceiling (`Incomplete`), V-3 no SUCCESS check (the vacuous
 /// `Proved { 0 }`), V-4 an exhaustive refinement with every derived position
 /// covered (`Proved`) and V-5 otherwise (`Tested`, never promoted).
+///
+/// The entry is its route's root, as [`replay_composite_parity`] is.
 pub fn settle_verified_shadow(
     wire: ReplayRequestWire,
     packages: &ModelPackageInput,
     claim: CompositeParityClaim,
     verified: VerifiedShadow,
     replay_limits: ReplayLimits,
+    cancel: &Cancel,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> VerifiedShadowReport {
     let obligation = wire.obligation_identity.clone();
     let identity =
         CompositeIdentity::new(obligation, &claim, CompositeEvidence::Verified(verified));
-    let result = match prepare(wire, packages, &claim, replay_limits, output_owner) {
+    let prepared = route(wire, replay_limits, cancel).and_then(|(request, bounds)| {
+        let mut ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+        prepare(request, packages, &claim, replay_limits, output_owner, &mut ctx)
+    });
+    let result = match prepared {
         Ok(prepared) => verified_rows(&prepared, verified),
         Err(refusal) => VerifiedShadowResult::Refused(Box::new(refusal)),
     };

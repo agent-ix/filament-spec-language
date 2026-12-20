@@ -4557,7 +4557,7 @@ pub(crate) mod ordinary_item_number_tests;
 /// The replay refusal of a kernel `stop`: a value limit, cancellation or
 /// deadline is the route's portable stop record; a semantic or physical stop
 /// is carried unchanged. A stop is never read as a verdict.
-pub(crate) fn stop_refusal(ctx: &EvalContext<'_>, stop: Stop) -> ReplayRefusal {
+pub fn stop_refusal(ctx: &EvalContext<'_>, stop: Stop) -> ReplayRefusal {
     if matches!(stop, Stop::Semantic(_) | Stop::Physical(_)) {
         return ReplayRefusal::ValueMaterialization(stop);
     }

@@ -42,17 +42,16 @@ pub fn copy_assessed_root_funded<M: fsl_eval::simulation::protocol::MemoryModel>
     AssessedRootDraft,
     fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal,
 > {
-    use filament_contract_model::NativeJoinChargeKind as K;
     use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal as P;
     let charge = |kind, amount| {
         crate::protocol_analysis::admit_native_protocol_charge(
             system, original, cancel, kind, amount, locus,
         )
     };
-    charge(K::Work, 1)?;
+    funds.poll()?;
     let text = |value: &str| {
-        charge(K::Work, value.len() as u128)?;
-        charge(K::Storage, value.len() as u128)?;
+        funds.poll()?;
+        funds.reserve(value.len() as u128)?;
         let mut copy = String::new();
         copy.try_reserve_exact(value.len()).map_err(|_| {
             P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
@@ -81,21 +80,17 @@ pub fn copy_assessed_root_funded<M: fsl_eval::simulation::protocol::MemoryModel>
             object
                 .try_clone_with_funding(&mut |request| {
                     match request {
-                        filament_exact::ValueFundingRequest::Work { units } => {
-                            charge(K::Work, u128::from(units))
-                        }
+                        filament_exact::ValueFundingRequest::Work { units } => funds.poll(),
                         filament_exact::ValueFundingRequest::Reserve { bytes } => {
-                            charge(K::Storage, bytes as u128)
+                            funds.reserve(bytes as u128)
                         }
                         filament_exact::ValueFundingRequest::InitializePayload {
                             retention,
                             initialized_bytes,
                         } => match retention {
-                            filament_exact::ValueRetention::Temporary => {
-                                charge(K::Work, initialized_bytes as u128)
-                            }
+                            filament_exact::ValueRetention::Temporary => funds.poll(),
                             filament_exact::ValueRetention::Kept => {
-                                charge(K::Storage, initialized_bytes as u128)
+                                funds.reserve(initialized_bytes as u128)
                             }
                         },
                         // ObjectReference copies identifiers and structural-key handles;
@@ -220,7 +215,6 @@ impl AssessedRoot {
         SeparatingWitnessRecord,
         fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal,
     > {
-        use filament_contract_model::NativeJoinChargeKind as K;
         use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal as P;
         use std::fmt::Write;
         let text =

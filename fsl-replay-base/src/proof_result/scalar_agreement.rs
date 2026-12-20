@@ -75,7 +75,7 @@ impl ScalarOutcome {
     ) -> Result<bool, filament_exact::Stop> {
         Ok(match (self, other) {
             (Self::Value(left), Self::Value(right)) => same_element(left, right, w)?,
-            (Self::Equality(left), Self::Equality(right)) => left == right,
+            (Self::Equality(left), Self::Equality(right)) => left.agrees(right),
             (Self::OutOfRange, Self::OutOfRange)
             | (Self::Undefined, Self::Undefined)
             | (Self::OtherRefusal, Self::OtherRefusal) => true,
@@ -555,7 +555,7 @@ impl ScalarAgreement {
             },
             ScalarClaim::CompositeEquality(identity) => matches!(
                 (&identity.evidence, &outcome),
-                (CompositeEvidence::Falsified(item), ScalarOutcome::Equality(exact)) if item.shadow == *exact
+                (CompositeEvidence::Falsified(item), ScalarOutcome::Equality(exact)) if item.shadow.agrees(exact)
             ),
         };
         Ok(if same {

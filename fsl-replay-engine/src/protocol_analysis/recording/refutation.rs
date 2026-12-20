@@ -38,7 +38,6 @@ pub(super) fn prepare_recording_counterexample<M: fsl_eval::simulation::protocol
         cancel,
         locus,
     } = native;
-    use filament_contract_model::NativeJoinChargeKind as K;
     let mut admit = |kind, amount| {
         crate::protocol_analysis::admit_native_protocol_charge(
             system, original, cancel, kind, amount, locus,

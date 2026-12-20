@@ -46,11 +46,7 @@ fn prepare_closed_form<'a>(
             claim: claim_identity,
         });
     }
-    let limits = request_limits(
-        request.stage_limits(),
-        request.accounting_limits(),
-        request.limits(),
-    )
+    let limits = request_limits(request.stage_limits(), request.value_limits(), request.limits())
     .map_err(CertificateRefusal::Recompile)?;
     Ok(SourceRequest {
         packages,

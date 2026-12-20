@@ -23,11 +23,11 @@ use std::sync::Arc;
 use filament_checked::model::expression::ExpressionRecord;
 use filament_checked::CheckedNode;
 use filament_eval::{
-    Admission, BodyFactory, CallFailure, Evaluation, Progress, Registry, Session, SessionLimits,
-    Signature,
+    Admission, BodyFactory, CallFailure, Evaluation, Exec, Progress, Registry, Session,
+    SessionLimits, Signature,
 };
 use filament_exact::{
-    Identifier, Meter, NodeKey, Origin as OccurrenceOrigin, Presence, Role, UnionMember, Value,
+    Identifier, NodeKey, Origin as OccurrenceOrigin, Presence, Role, UnionMember, Value,
     ValueType, VariantId,
 };
 use filament_semantic_value::declaration::CompositeShape;
@@ -867,14 +867,14 @@ impl ApplicationRegistry {
     /// The caller's `limits` are forwarded unchanged; set `held` when an
     /// enclosing application already owns live frames.
     #[implements("FR-284-AC-4", "FR-485-AC-19")]
-    pub fn begin_call<'a>(
+    pub fn begin_call<'a, 'e>(
         &mut self,
         selection: &CallableSelection,
         arguments: Vec<Value>,
         limits: SessionLimits,
         environment: &'a ApplicationEnvironment,
-        meter: &'a mut Meter,
-    ) -> Result<CheckedApplicationSession<'a>, ApplicationBeginRefusal> {
+        exec: &'a mut Exec<'e>,
+    ) -> Result<CheckedApplicationSession<'a, 'e>, ApplicationBeginRefusal> {
         if !Arc::ptr_eq(&self.acquisition, &selection.acquisition) {
             return Err(ApplicationBeginRefusal::WrongAcquisition);
         }
@@ -884,7 +884,7 @@ impl ApplicationRegistry {
                 arguments,
                 limits,
                 &environment.0,
-                meter,
+                exec,
             )
             .map(|inner| CheckedApplicationSession { inner })
             .map_err(ApplicationBeginRefusal::Call)
@@ -895,19 +895,19 @@ impl ApplicationRegistry {
     /// Use [`Self::begin_call`] when this call inherits a caller's bound or
     /// held live-occurrence count.
     #[implements("FR-284-AC-4")]
-    pub fn begin_call_default<'a>(
+    pub fn begin_call_default<'a, 'e>(
         &mut self,
         selection: &CallableSelection,
         arguments: Vec<Value>,
         environment: &'a ApplicationEnvironment,
-        meter: &'a mut Meter,
-    ) -> Result<CheckedApplicationSession<'a>, ApplicationBeginRefusal> {
+        exec: &'a mut Exec<'e>,
+    ) -> Result<CheckedApplicationSession<'a, 'e>, ApplicationBeginRefusal> {
         self.begin_call(
             selection,
             arguments,
             SessionLimits::default(),
             environment,
-            meter,
+            exec,
         )
     }
 
@@ -917,15 +917,15 @@ impl ApplicationRegistry {
     }
 }
 
-/// A live leaf application whose meter belongs to its caller.
-pub struct CheckedApplicationSession<'a> {
-    inner: Session<'a, Adapter>,
+/// A live leaf application whose execution context belongs to its caller.
+pub struct CheckedApplicationSession<'a, 'e> {
+    inner: Session<'a, 'e, Adapter>,
 }
 
-impl<'a> CheckedApplicationSession<'a> {
+impl<'a, 'e> CheckedApplicationSession<'a, 'e> {
     /// Take one leaf transition, consuming this session.
     #[implements("FR-284-AC-4")]
-    pub fn step(self) -> CheckedApplicationProgress<'a> {
+    pub fn step(self) -> CheckedApplicationProgress<'a, 'e> {
         match self.inner.step() {
             Progress::Runnable(inner) => CheckedApplicationProgress::Runnable(Self { inner }),
             Progress::Terminal(result) => CheckedApplicationProgress::Terminal(result),
@@ -946,9 +946,9 @@ impl<'a> CheckedApplicationSession<'a> {
 
 /// The runnable or terminal state of one leaf step.
 #[must_use = "dropping a runnable session abandons the application"]
-pub enum CheckedApplicationProgress<'a> {
+pub enum CheckedApplicationProgress<'a, 'e> {
     /// The same application can be stepped again.
-    Runnable(CheckedApplicationSession<'a>),
+    Runnable(CheckedApplicationSession<'a, 'e>),
     /// The application ended and its session was consumed.
     Terminal(Result<Evaluation, CallFailure>),
 }

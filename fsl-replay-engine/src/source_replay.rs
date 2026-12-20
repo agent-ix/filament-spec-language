@@ -317,13 +317,15 @@ pub fn replay_protocol_model_subject_with_temporal_selections<
     )
 }
 
-/// Replay a graph witness without additional temporal selections.
+/// Replay a graph witness without additional temporal selections,
+/// under the caller's original cancellation handle.
 pub fn replay_model_graph(
     wire: ReplayRequestWire,
     evidence: GraphSourceReplayEvidence<'_, '_, '_, '_>,
     reference_budget: Option<fsl_eval::simulation::model::ReferenceBudget>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     replay_limits: ReplayLimits,
+    cancel: &Cancel,
 ) -> Result<ReplayResult, ReplayRefusal> {
     let GraphSourceReplayEvidence {
         packages,
@@ -343,13 +345,14 @@ pub fn replay_model_graph(
             reference_budget,
             identity,
             replay_limits,
-            &Cancel::new(),
+            cancel,
         ),
         graph_replay::replay_model_graph,
     )
 }
 
-/// Replay a graph witness with the selected clocks.
+/// Replay a graph witness with the selected clocks, under the caller's
+/// original cancellation handle.
 pub fn replay_model_graph_with_temporal_selections(
     wire: ReplayRequestWire,
     evidence: GraphSourceReplayEvidence<'_, '_, '_, '_>,
@@ -357,6 +360,7 @@ pub fn replay_model_graph_with_temporal_selections(
     reference_budget: Option<fsl_eval::simulation::model::ReferenceBudget>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     replay_limits: ReplayLimits,
+    cancel: &Cancel,
 ) -> Result<ReplayResult, ReplayRefusal> {
     let GraphSourceReplayEvidence {
         packages,
@@ -376,7 +380,7 @@ pub fn replay_model_graph_with_temporal_selections(
             reference_budget,
             identity,
             replay_limits,
-            &Cancel::new(),
+            cancel,
         ),
         graph_replay::replay_model_graph_with_temporal_selections,
     )

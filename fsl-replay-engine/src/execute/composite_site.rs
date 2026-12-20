@@ -13,7 +13,8 @@ use filament_checked::CheckedNode;
 use filament_eval::FamilyOutcome;
 use filament_exact::NodeKey;
 use filament_exact::Origin as BodyKey;
-use filament_exact::{Meter, Outcome, Value, ValueType};
+use filament_exact::{Outcome, Stop, Value, ValueType};
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::location::ExpressionOwner as BodyOrigin;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -68,6 +69,7 @@ pub(crate) fn locate(
     node: &NodeKey,
     occurrence: &BodyKey,
     operator: EqualityOperator,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Site, ReplayRefusal> {
     let package_name = compiled.package.clone();
     let mismatch = |cause: ScalarIdentityMismatch| ReplayRefusal::ScalarIdentity(Box::new(cause));
@@ -125,7 +127,7 @@ pub(crate) fn locate(
     let (left, right) = equality_operands(state.body(), &location)
         .ok_or_else(|| fault("claimed-node-has-a-checked-twin"))?;
     let parameters = callable_parameter_keys(package, &callable).map_err(ReplayRefusal::Fault)?;
-    let operand = |position: usize, checked: CheckedNode<'_>| -> Result<Operand, ReplayRefusal> {
+    let mut operand = |position: usize, checked: CheckedNode<'_>| -> Result<Operand, ReplayRefusal> {
         let refused = || {
             mismatch(ScalarIdentityMismatch::Operand {
                 node: node.clone(),
@@ -146,18 +148,24 @@ pub(crate) fn locate(
         if reads_a_local(checked) {
             return Err(refused());
         }
-        let mut meter = Meter::new(super::argument::UNLIMITED);
         let evaluation = evaluate_closed_with_frame(
             package,
             checked,
             state.slots(),
             Vec::new(),
             state.formed_units(),
-            &mut meter,
+            ctx,
         )
         .map_err(ReplayRefusal::Fault)?;
-        let FamilyOutcome::Evaluated(Outcome::Completed(value)) = evaluation.outcome else {
+        let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
             return Err(fault("literal-operand-evaluates-to-a-value"));
+        };
+        let value = match outcome {
+            Outcome::Completed(value) => value,
+            Outcome::Stopped(Stop::Semantic(_)) => {
+                return Err(fault("literal-operand-evaluates-to-a-value"))
+            }
+            Outcome::Stopped(stop) => return Err(super::stop_refusal(ctx, stop)),
         };
         Ok(Operand::Literal {
             value_type: checked.value_type().clone(),

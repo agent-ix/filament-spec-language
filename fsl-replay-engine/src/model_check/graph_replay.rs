@@ -74,7 +74,7 @@ pub fn replay_model_graph<'a>(step: GraphReplay<'a>) -> GraphVerdict<'a> {
 }
 
 /// The original source inputs or the compilation the checker requested.
-/// The default entry supplies an empty selection and a fresh cancellation handle.
+/// Every entry carries the caller's original cancellation handle.
 pub type GraphReplay<'a> = SourcePhase<
     (
         ReplayRequestWire,

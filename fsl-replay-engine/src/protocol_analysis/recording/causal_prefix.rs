@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Borrowed causal subsets of the original admitted recording.
 
+use super::inputs::{NativeFunds, RecordingFunds};
 use super::{
     AdmittedRecording, Observation, RecordingAssessment, RecordingClosure, RecordingRefusal,
 };
@@ -19,11 +20,8 @@ pub(crate) fn recording_counterexample_indices_funded<
     native: super::NativeSubject<'_, '_, M>,
     at_least: usize,
 ) -> Result<(Vec<usize>, Option<usize>), RecordingRefusal> {
-    use filament_contract_model::NativeJoinChargeKind::Work;
-    let mut charge = |kind, amount| {
-        (operations.charge)(native, kind, amount).map_err(RecordingRefusal::native_prefix_failure)
-    };
-    charge(Work, 1)?;
+    let mut funds = NativeFunds::new(operations, native);
+    funds.poll()?;
     let decisive = assessment.decisive_obligation().ok_or_else(|| {
         RecordingRefusal::fault(
             "recording-counterexample-owner",
@@ -32,23 +30,20 @@ pub(crate) fn recording_counterexample_indices_funded<
     })?;
     if deciding_key.is_none() {
         let detail = "the original decisive checked node is unavailable";
-        charge(Work, detail.len() as u128)?;
-        charge(
-            filament_contract_model::NativeJoinChargeKind::Storage,
-            detail.len() as u128,
-        )?;
+        funds.poll()?;
+        funds.reserve(detail.len() as u128)?;
         return Err(RecordingRefusal::unavailable(detail));
     }
-    let local_position = causal_local_position(assessment.trace_position, admitted, &mut charge)?;
-    let order = causal_prefix_order_admitted(admitted, &mut charge)?;
+    let local_position = causal_local_position(assessment.trace_position, admitted, &mut funds)?;
+    let order = causal_prefix_order_admitted(admitted, &mut funds)?;
     let through = if let Some(position) = local_position {
         // The cut holds the deciding observation and every witness of the
         // decisive row, and is at least as long as the caller asks.
-        let mut through = causal_cut(&order, position, &mut charge)?;
+        let mut through = causal_cut(&order, position, &mut funds)?;
         for witness in &decisive.witness {
-            let witness = causal_local_position(Some(*witness), admitted, &mut charge)?;
+            let witness = causal_local_position(Some(*witness), admitted, &mut funds)?;
             if let Some(witness) = witness {
-                through = through.max(causal_cut(&order, witness, &mut charge)?);
+                through = through.max(causal_cut(&order, witness, &mut funds)?);
             }
         }
         through.max(at_least).min(order.len())
@@ -64,19 +59,19 @@ pub(crate) fn recording_counterexample_indices_funded<
         }
         order.len()
     };
-    let mut kept = causal_storage::<usize>(through, &mut charge)?;
+    let mut kept = causal_storage::<usize>(through, &mut funds)?;
     for index in &order[..through] {
-        charge(Work, 1)?;
+        funds.poll()?;
         kept.push(*index);
     }
     for at in 1..kept.len() {
         let mut cursor = at;
         while cursor > 0 {
-            charge(Work, 1)?;
+            funds.poll()?;
             if kept[cursor - 1] <= kept[cursor] {
                 break;
             }
-            charge(Work, 1)?;
+            funds.poll()?;
             kept.swap(cursor - 1, cursor);
             cursor -= 1;
         }
@@ -95,13 +90,10 @@ pub(crate) fn recording_counterexample_indices_funded<
 fn causal_cut(
     order: &[usize],
     position: usize,
-    charge: &mut impl FnMut(
-        filament_contract_model::NativeJoinChargeKind,
-        u128,
-    ) -> Result<(), RecordingRefusal>,
+    funds: &mut dyn RecordingFunds,
 ) -> Result<usize, RecordingRefusal> {
     for (rank, index) in order.iter().copied().enumerate() {
-        charge(filament_contract_model::NativeJoinChargeKind::Work, 1)?;
+        funds.poll()?;
         if index == position {
             return Ok(rank + 1);
         }
@@ -116,25 +108,21 @@ fn causal_cut(
 fn causal_local_position(
     original_position: Option<usize>,
     admitted: &AdmittedRecording,
-    charge: &mut impl FnMut(
-        filament_contract_model::NativeJoinChargeKind,
-        u128,
-    ) -> Result<(), RecordingRefusal>,
+    funds: &mut dyn RecordingFunds,
 ) -> Result<Option<usize>, RecordingRefusal> {
-    use filament_contract_model::NativeJoinChargeKind::Work;
     // Rows have already been remapped exactly once by their original owner;
     // retained document relations remain in LOCAL observation-array scope.
     original_position
         .map(|original_position| {
             if let Some(indices) = &admitted.original_indices {
                 for (local, original) in indices.iter().copied().enumerate() {
-                    charge(Work, 1)?;
+                    funds.poll()?;
                     if original == original_position {
                         return Ok(local);
                     }
                 }
             } else {
-                charge(Work, 1)?;
+                funds.poll()?;
                 if original_position < admitted.observations.len() {
                     return Ok(original_position);
                 }
@@ -151,13 +139,10 @@ fn causal_local_position(
 fn causal_original_indices(
     kept: &mut [usize],
     admitted: &AdmittedRecording,
-    charge: &mut impl FnMut(
-        filament_contract_model::NativeJoinChargeKind,
-        u128,
-    ) -> Result<(), RecordingRefusal>,
+    funds: &mut dyn RecordingFunds,
 ) -> Result<(), RecordingRefusal> {
     for index in kept {
-        charge(filament_contract_model::NativeJoinChargeKind::Work, 1)?;
+        funds.poll()?;
         if let Some(original_indices) = &admitted.original_indices {
             *index = *original_indices.get(*index).ok_or_else(|| {
                 RecordingRefusal::fault(
@@ -181,18 +166,12 @@ fn causal_size_overflow() -> RecordingRefusal {
 #[implements("FR-895-AC-58")]
 pub(super) fn causal_storage<T>(
     count: usize,
-    charge: &mut impl FnMut(
-        filament_contract_model::NativeJoinChargeKind,
-        u128,
-    ) -> Result<(), RecordingRefusal>,
+    funds: &mut dyn RecordingFunds,
 ) -> Result<Vec<T>, RecordingRefusal> {
     let bytes = count
         .checked_mul(std::mem::size_of::<T>())
         .ok_or_else(causal_size_overflow)?;
-    charge(
-        filament_contract_model::NativeJoinChargeKind::Storage,
-        bytes as u128,
-    )?;
+    funds.reserve(bytes as u128)?;
     let mut result = Vec::new();
     result.try_reserve_exact(count).map_err(|_| {
         RecordingRefusal::native_prefix_failure(
@@ -209,45 +188,41 @@ pub(super) fn causal_storage<T>(
 #[implements("FR-895-AC-58", "FR-895-AC-61")]
 pub(super) fn causal_prefix_order_admitted(
     admitted: &AdmittedRecording,
-    charge: &mut impl FnMut(
-        filament_contract_model::NativeJoinChargeKind,
-        u128,
-    ) -> Result<(), RecordingRefusal>,
+    funds: &mut dyn RecordingFunds,
 ) -> Result<Vec<usize>, RecordingRefusal> {
-    use filament_contract_model::NativeJoinChargeKind::Work;
     // Two sequential callbacks borrow the same admission function; this stack
     // cell owns no budget, token, policy or allocation.
-    let meter = std::cell::RefCell::new(charge);
-    meter.borrow_mut()(Work, 1)?;
+    let meter = std::cell::RefCell::new(funds);
+    meter.borrow_mut().poll()?;
     let count = admitted.observations.len();
     causal_prefix_order_core(
         count,
         |visit| {
             let mut orders = admitted.local_order.values();
             loop {
-                meter.borrow_mut()(Work, 1)?;
+                meter.borrow_mut().poll()?;
                 let Some(order) = orders.next() else {
                     break;
                 };
-                meter.borrow_mut()(Work, 1)?;
+                meter.borrow_mut().poll()?;
                 let length = order.len();
                 for position in 1..length {
-                    meter.borrow_mut()(Work, 1)?;
+                    meter.borrow_mut().poll()?;
                     let from = order[position - 1];
-                    meter.borrow_mut()(Work, 1)?;
+                    meter.borrow_mut().poll()?;
                     let to = order[position];
                     visit(from, to)?;
                 }
             }
             let mut correlations = admitted.correlations.iter();
             loop {
-                meter.borrow_mut()(Work, 1)?;
+                meter.borrow_mut().poll()?;
                 let Some(pair) = correlations.next() else {
                     break;
                 };
-                meter.borrow_mut()(Work, 1)?;
+                meter.borrow_mut().poll()?;
                 let from = pair.send;
-                meter.borrow_mut()(Work, 1)?;
+                meter.borrow_mut().poll()?;
                 let to = pair.receive;
                 visit(from, to)?;
             }
@@ -267,15 +242,11 @@ pub(super) fn causal_prefix_order_core(
     edges: impl FnMut(
         &mut dyn FnMut(usize, usize) -> Result<(), RecordingRefusal>,
     ) -> Result<(), RecordingRefusal>,
-    charge: &mut impl FnMut(
-        filament_contract_model::NativeJoinChargeKind,
-        u128,
-    ) -> Result<(), RecordingRefusal>,
+    funds: &mut dyn RecordingFunds,
 ) -> Result<Vec<usize>, RecordingRefusal> {
-    use filament_contract_model::NativeJoinChargeKind::Work;
-    let (mut ordered, placed) = causal_extension(count, edges, |a, b| a < b, charge)?;
+    let (mut ordered, placed) = causal_extension(count, edges, |a, b| a < b, funds)?;
     for (position, placed) in placed.into_iter().enumerate() {
-        charge(Work, 1)?;
+        funds.poll()?;
         if !placed {
             ordered.push(position);
         }
@@ -292,19 +263,15 @@ pub(super) fn causal_graph(
     mut edges: impl FnMut(
         &mut dyn FnMut(usize, usize) -> Result<(), RecordingRefusal>,
     ) -> Result<(), RecordingRefusal>,
-    charge: &mut impl FnMut(
-        filament_contract_model::NativeJoinChargeKind,
-        u128,
-    ) -> Result<(), RecordingRefusal>,
+    funds: &mut dyn RecordingFunds,
 ) -> Result<CausalGraph, RecordingRefusal> {
-    use filament_contract_model::NativeJoinChargeKind::Work;
-    let mut capacities = causal_storage::<usize>(count, charge)?;
+    let mut capacities = causal_storage::<usize>(count, funds)?;
     for _ in 0..count {
-        charge(Work, 1)?;
+        funds.poll()?;
         capacities.push(0);
     }
     edges(&mut |from, to| {
-        charge(Work, 1)?;
+        funds.poll()?;
         if from < count && to < count {
             capacities[from] = capacities[from]
                 .checked_add(1)
@@ -312,27 +279,27 @@ pub(super) fn causal_graph(
         }
         Ok(())
     })?;
-    let mut outgoing = causal_storage::<Vec<usize>>(count, charge)?;
-    let mut indegree = causal_storage::<usize>(count, charge)?;
-    let mut placed = causal_storage::<bool>(count, charge)?;
+    let mut outgoing = causal_storage::<Vec<usize>>(count, funds)?;
+    let mut indegree = causal_storage::<usize>(count, funds)?;
+    let mut placed = causal_storage::<bool>(count, funds)?;
     for capacity in capacities {
-        charge(Work, 1)?;
-        outgoing.push(causal_storage::<usize>(capacity, charge)?);
+        funds.poll()?;
+        outgoing.push(causal_storage::<usize>(capacity, funds)?);
         indegree.push(0);
         placed.push(false);
     }
     edges(&mut |from, to| {
-        charge(Work, 1)?;
+        funds.poll()?;
         if from >= count || to >= count {
             return Ok(());
         }
         for previous in &outgoing[from] {
-            charge(Work, 1)?;
+            funds.poll()?;
             if *previous == to {
                 return Ok(());
             }
         }
-        charge(Work, 1)?;
+        funds.poll()?;
         outgoing[from].push(to);
         indegree[to] = indegree[to]
             .checked_add(1)
@@ -351,17 +318,13 @@ pub(super) fn causal_extension(
         &mut dyn FnMut(usize, usize) -> Result<(), RecordingRefusal>,
     ) -> Result<(), RecordingRefusal>,
     precedes: impl Fn(usize, usize) -> bool,
-    charge: &mut impl FnMut(
-        filament_contract_model::NativeJoinChargeKind,
-        u128,
-    ) -> Result<(), RecordingRefusal>,
+    funds: &mut dyn RecordingFunds,
 ) -> Result<(Vec<usize>, Vec<bool>), RecordingRefusal> {
-    use filament_contract_model::NativeJoinChargeKind::Work;
-    let (outgoing, mut indegree, mut placed) = causal_graph(count, edges, charge)?;
-    let mut ready = causal_storage::<usize>(count, charge)?;
-    let mut ordered = causal_storage::<usize>(count, charge)?;
+    let (outgoing, mut indegree, mut placed) = causal_graph(count, edges, funds)?;
+    let mut ready = causal_storage::<usize>(count, funds)?;
+    let mut ordered = causal_storage::<usize>(count, funds)?;
     for (position, degree) in indegree.iter().copied().enumerate() {
-        charge(Work, 1)?;
+        funds.poll()?;
         if degree == 0 {
             ready.push(position);
         }
@@ -369,17 +332,17 @@ pub(super) fn causal_extension(
     while !ready.is_empty() {
         let mut minimum = 0;
         for position in 1..ready.len() {
-            charge(Work, 1)?;
+            funds.poll()?;
             if precedes(ready[position], ready[minimum]) {
                 minimum = position;
             }
         }
-        charge(Work, 1)?;
+        funds.poll()?;
         let position = ready.swap_remove(minimum);
         ordered.push(position);
         placed[position] = true;
         for target in outgoing[position].iter().copied() {
-            charge(Work, 1)?;
+            funds.poll()?;
             indegree[target] -= 1;
             if indegree[target] == 0 {
                 ready.push(target);
@@ -399,14 +362,11 @@ pub(crate) fn recording_prefix_bytes_funded<M: fsl_eval::simulation::protocol::M
     kept: &[usize],
     native: super::NativeSubject<'_, '_, M>,
 ) -> Result<Vec<u8>, RecordingRefusal> {
-    use filament_contract_model::NativeJoinChargeKind as K;
-    let mut charge = |kind, amount| {
-        (operations.charge)(native, kind, amount).map_err(RecordingRefusal::native_prefix_failure)
-    };
-    prefix_check_kept(admitted, kept, &mut charge)?;
+    let mut funds = NativeFunds::new(operations, native);
+    prefix_check_kept(admitted, kept, &mut funds)?;
     // The first existing serializer pass scans the actual admitted input's
     // dynamic strings. Its sink only counts; no encoded buffer exists yet.
-    charge(K::Work, admitted.input_bytes as u128)?;
+    funds.poll()?;
     let value = BorrowedRecordingPrefix {
         closure: &assessment.closure,
         admitted,
@@ -414,15 +374,15 @@ pub(crate) fn recording_prefix_bytes_funded<M: fsl_eval::simulation::protocol::M
     };
     let mut count = RecordingPrefixCount {
         bytes: 0,
-        poll: &mut || charge(K::Work, 0),
+        poll: &mut || funds.poll(),
         failure: None,
     };
     if serde_json::to_writer(&mut count, &value).is_err() {
         return Err(count.failure.take().unwrap_or_else(causal_size_overflow));
     }
     let bytes = count.bytes;
-    charge(K::Work, bytes as u128)?;
-    charge(K::Storage, bytes as u128)?;
+    funds.poll()?;
+    funds.reserve(bytes as u128)?;
     let mut output = Vec::new();
     output.try_reserve_exact(bytes).map_err(|_| {
         RecordingRefusal::native_prefix_failure(
@@ -436,7 +396,7 @@ pub(crate) fn recording_prefix_bytes_funded<M: fsl_eval::simulation::protocol::M
     let mut sink = RecordingPrefixBytes {
         output: &mut output,
         bound: bytes,
-        poll: &mut || charge(K::Work, 0),
+        poll: &mut || funds.poll(),
         failure: None,
     };
     if serde_json::to_writer(&mut sink, &value).is_err() {
@@ -447,7 +407,7 @@ pub(crate) fn recording_prefix_bytes_funded<M: fsl_eval::simulation::protocol::M
             )
         }));
     }
-    charge(K::Work, 0)?;
+    funds.poll()?;
     Ok(output)
 }
 
@@ -1114,13 +1074,13 @@ mod retained_prefix_encoding_tests {
             )
             .map_err(RecordingRefusal::native_prefix_failure)
         };
-        let local = causal_local_position(Some(5), &admitted, &mut charge)
+        let local = causal_local_position(Some(5), &admitted, &mut funds)
             .unwrap()
             .unwrap();
         assert_eq!(local, 3);
-        let order = causal_prefix_order_admitted(&admitted, &mut charge).unwrap();
+        let order = causal_prefix_order_admitted(&admitted, &mut funds).unwrap();
         let through = order.iter().position(|index| *index == local).unwrap() + 1;
-        let mut kept = causal_storage::<usize>(through, &mut charge).unwrap();
+        let mut kept = causal_storage::<usize>(through, &mut funds).unwrap();
         kept.extend_from_slice(&order[..through]);
         let compact = kept.binary_search(&local).unwrap();
         assert_eq!(compact, 3);
@@ -1142,44 +1102,44 @@ mod retained_prefix_encoding_tests {
         assert_eq!(encoded["observations"].as_array().unwrap().len(), 4);
         assert_eq!(encoded["local_order"], json!({"A":[0,1,2,3]}));
         assert_eq!(encoded["correlations"], json!([{"send":0,"receive":3}]));
-        causal_original_indices(&mut kept, &admitted, &mut charge).unwrap();
+        causal_original_indices(&mut kept, &admitted, &mut funds).unwrap();
         assert_eq!(kept, vec![1, 2, 4, 5]);
         assert_eq!(
             admitted.original_indices.as_deref(),
             Some(&[1, 2, 4, 5, 6][..])
         );
-        assert!(causal_local_position(Some(0), &admitted, &mut charge).is_err());
+        assert!(causal_local_position(Some(0), &admitted, &mut funds).is_err());
     }
 }
 
 macro_rules! owned_prefix_value {
-    (workflow_instance, $value:expr, $system:expr, $original:expr, $cancel:expr, $locus:expr, $charge:expr, $operations:expr, $native:expr) => {
+    (workflow_instance, $value:expr, $system:expr, $original:expr, $cancel:expr, $locus:expr, $funds:expr, $operations:expr, $native:expr) => {
         ($operations.project_workflow_instance)($native, $value)
             .map_err(RecordingRefusal::native_prefix_failure)
     };
-    (role_instance, $value:expr, $system:expr, $original:expr, $cancel:expr, $locus:expr, $charge:expr, $operations:expr, $native:expr) => {
+    (role_instance, $value:expr, $system:expr, $original:expr, $cancel:expr, $locus:expr, $funds:expr, $operations:expr, $native:expr) => {
         ($operations.project_role_instance)($native, $value)
             .map_err(RecordingRefusal::native_prefix_failure)
     };
-    (occurrence_ordinal, $value:expr, $system:expr, $original:expr, $cancel:expr, $locus:expr, $charge:expr, $operations:expr, $native:expr) => {
+    (occurrence_ordinal, $value:expr, $system:expr, $original:expr, $cancel:expr, $locus:expr, $funds:expr, $operations:expr, $native:expr) => {
         ($operations.project_occurrence_ordinal)($native, $value)
             .map_err(RecordingRefusal::native_prefix_failure)
     };
-    (closure_premises, $value:expr, $system:expr, $original:expr, $cancel:expr, $locus:expr, $charge:expr, $operations:expr, $native:expr) => {
+    (closure_premises, $value:expr, $system:expr, $original:expr, $cancel:expr, $locus:expr, $funds:expr, $operations:expr, $native:expr) => {
         ($operations.project_premises)($native, $value)
             .map_err(RecordingRefusal::native_prefix_failure)
     };
-    (compact_index, $value:expr, $system:expr, $original:expr, $cancel:expr, $locus:expr, $charge:expr, $operations:expr, $native:expr) => {
+    (compact_index, $value:expr, $system:expr, $original:expr, $cancel:expr, $locus:expr, $funds:expr, $operations:expr, $native:expr) => {
         ($operations.project_compact_index)($native, $value)
             .map_err(RecordingRefusal::native_prefix_failure)
     };
-    (json, $value:expr, $system:expr, $original:expr, $cancel:expr, $locus:expr, $charge:expr, $operations:expr, $native:expr) => {
+    (json, $value:expr, $system:expr, $original:expr, $cancel:expr, $locus:expr, $funds:expr, $operations:expr, $native:expr) => {
         crate::protocol_analysis::native_prefix::clone_recording_read_json(
             $original, $cancel, $value, $locus,
         )
         .map_err(RecordingRefusal::native_prefix_failure)
     };
-    ($kind:ident, $value:expr, $system:expr, $original:expr, $cancel:expr, $locus:expr, $charge:expr, $operations:expr, $native:expr) => {
+    ($kind:ident, $value:expr, $system:expr, $original:expr, $cancel:expr, $locus:expr, $funds:expr, $operations:expr, $native:expr) => {
         owned_prefix_dispatch!(
             $kind,
             $value,
@@ -1187,41 +1147,41 @@ macro_rules! owned_prefix_value {
             $original,
             $cancel,
             $locus,
-            $charge,
+            $funds,
             $operations,
             $native
         )
     };
 }
 macro_rules! owned_prefix_dispatch {
-    (text, $v:expr, $s:expr, $o:expr, $c:expr, $l:expr, $charge:expr, $operations:expr, $native:expr) => {
-        prefix_owned_text($v, $charge)
+    (text, $v:expr, $s:expr, $o:expr, $c:expr, $l:expr, $funds:expr, $operations:expr, $native:expr) => {
+        prefix_owned_text($v, $funds)
     };
-    (json_map, $v:expr, $s:expr, $o:expr, $c:expr, $l:expr, $charge:expr, $operations:expr, $native:expr) => {
-        prefix_owned_json_map($v, $s, $o, $c, $l, $charge)
+    (json_map, $v:expr, $s:expr, $o:expr, $c:expr, $l:expr, $funds:expr, $operations:expr, $native:expr) => {
+        prefix_owned_json_map($v, $s, $o, $c, $l, $funds)
     };
-    (identity, $v:expr, $s:expr, $o:expr, $c:expr, $l:expr, $charge:expr, $operations:expr, $native:expr) => {
-        prefix_owned_identity($v, $s, $o, $c, $l, $charge)
+    (identity, $v:expr, $s:expr, $o:expr, $c:expr, $l:expr, $funds:expr, $operations:expr, $native:expr) => {
+        prefix_owned_identity($v, $s, $o, $c, $l, $funds)
     };
-    (occurrence, $v:expr, $s:expr, $o:expr, $c:expr, $l:expr, $charge:expr, $operations:expr, $native:expr) => {
-        prefix_owned_occurrence($v, $charge, $operations, $native)
+    (occurrence, $v:expr, $s:expr, $o:expr, $c:expr, $l:expr, $funds:expr, $operations:expr, $native:expr) => {
+        prefix_owned_occurrence($v, $funds, $operations, $native)
     };
-    (observations, $v:expr, $s:expr, $o:expr, $c:expr, $l:expr, $charge:expr, $operations:expr, $native:expr) => {
-        prefix_owned_observations($v, $charge, $operations, $native)
+    (observations, $v:expr, $s:expr, $o:expr, $c:expr, $l:expr, $funds:expr, $operations:expr, $native:expr) => {
+        prefix_owned_observations($v, $funds, $operations, $native)
     };
-    (orders, $v:expr, $s:expr, $o:expr, $c:expr, $l:expr, $charge:expr, $operations:expr, $native:expr) => {
-        prefix_owned_orders($v, $charge, $operations, $native)
+    (orders, $v:expr, $s:expr, $o:expr, $c:expr, $l:expr, $funds:expr, $operations:expr, $native:expr) => {
+        prefix_owned_orders($v, $funds, $operations, $native)
     };
-    (correlations, $v:expr, $s:expr, $o:expr, $c:expr, $l:expr, $charge:expr, $operations:expr, $native:expr) => {
-        prefix_owned_correlations($v, $charge, $operations, $native)
+    (correlations, $v:expr, $s:expr, $o:expr, $c:expr, $l:expr, $funds:expr, $operations:expr, $native:expr) => {
+        prefix_owned_correlations($v, $funds, $operations, $native)
     };
-    (closure, $v:expr, $s:expr, $o:expr, $c:expr, $l:expr, $charge:expr, $operations:expr, $native:expr) => {
-        prefix_owned_closure($v, $charge, $operations, $native)
+    (closure, $v:expr, $s:expr, $o:expr, $c:expr, $l:expr, $funds:expr, $operations:expr, $native:expr) => {
+        prefix_owned_closure($v, $funds, $operations, $native)
     };
-    (lifecycle, $v:expr, $s:expr, $o:expr, $c:expr, $l:expr, $charge:expr, $operations:expr, $native:expr) => {
-        prefix_owned_lifecycle(($v).0, ($v).1, $charge, $operations, $native)
+    (lifecycle, $v:expr, $s:expr, $o:expr, $c:expr, $l:expr, $funds:expr, $operations:expr, $native:expr) => {
+        prefix_owned_lifecycle(($v).0, ($v).1, $funds, $operations, $native)
     };
-    (evidence, $v:expr, $s:expr, $o:expr, $c:expr, $l:expr, $charge:expr, $operations:expr, $native:expr) => {
+    (evidence, $v:expr, $s:expr, $o:expr, $c:expr, $l:expr, $funds:expr, $operations:expr, $native:expr) => {
         prefix_owned_evidence(
             ($v).0,
             ($v).1,
@@ -1230,7 +1190,7 @@ macro_rules! owned_prefix_dispatch {
             $o,
             $c,
             $l,
-            $charge,
+            $funds,
             $operations,
             $native,
         )
@@ -1255,10 +1215,8 @@ pub(crate) fn recording_counterexample_payload_funded<
         cancel,
         locus,
     } = native;
-    let mut charge = |kind, amount| {
-        (operations.charge)(native, kind, amount).map_err(RecordingRefusal::native_prefix_failure)
-    };
-    prefix_check_kept(admitted, kept_local, &mut charge)?;
+    let mut funds = NativeFunds::new(operations, native);
+    prefix_check_kept(admitted, kept_local, &mut funds)?;
     let view = BorrowedRecordingPrefix {
         closure: &assessment.closure,
         admitted,
@@ -1268,17 +1226,9 @@ pub(crate) fn recording_counterexample_payload_funded<
     macro_rules! emit {
         ($kind:ident, $name:literal, $value:expr) => {{
             let value = owned_prefix_value!(
-                $kind,
-                $value,
-                system,
-                original,
-                cancel,
-                locus,
-                &mut charge,
-                operations,
-                native
+                $kind, $value, system, original, cancel, locus, &mut funds, operations, native
             )?;
-            prefix_owned_member(&mut object, $name, value, &mut charge)?;
+            prefix_owned_member(&mut object, $name, value, &mut funds)?;
         }};
     }
     recording_fields!(&view, emit);
@@ -1288,25 +1238,18 @@ pub(crate) fn recording_counterexample_payload_funded<
 #[implements("FR-895-AC-57", "FR-895-AC-58")]
 fn prefix_owned_text(
     text: &str,
-    charge: &mut impl FnMut(
-        filament_contract_model::NativeJoinChargeKind,
-        u128,
-    ) -> Result<(), RecordingRefusal>,
+    funds: &mut dyn RecordingFunds,
 ) -> Result<serde_json::Value, RecordingRefusal> {
-    prefix_owned_string(text, charge).map(serde_json::Value::String)
+    prefix_owned_string(text, funds).map(serde_json::Value::String)
 }
 
 #[implements("FR-895-AC-58")]
 fn prefix_owned_string(
     text: &str,
-    charge: &mut impl FnMut(
-        filament_contract_model::NativeJoinChargeKind,
-        u128,
-    ) -> Result<(), RecordingRefusal>,
+    funds: &mut dyn RecordingFunds,
 ) -> Result<String, RecordingRefusal> {
-    use filament_contract_model::NativeJoinChargeKind as K;
-    charge(K::Work, text.len() as u128 + 1)?;
-    charge(K::Storage, text.len() as u128)?;
+    funds.poll()?;
+    funds.reserve(text.len() as u128)?;
     let mut output = String::new();
     output
         .try_reserve_exact(text.len())
@@ -1329,21 +1272,11 @@ fn prefix_owned_member(
     object: &mut serde_json::Map<String, serde_json::Value>,
     name: &str,
     value: serde_json::Value,
-    charge: &mut impl FnMut(
-        filament_contract_model::NativeJoinChargeKind,
-        u128,
-    ) -> Result<(), RecordingRefusal>,
+    funds: &mut dyn RecordingFunds,
 ) -> Result<(), RecordingRefusal> {
-    use filament_contract_model::NativeJoinChargeKind as K;
-    charge(
-        K::Storage,
-        (4 * std::mem::size_of::<(String, serde_json::Value)>()) as u128,
-    )?;
-    let key = prefix_owned_string(name, charge)?;
-    charge(
-        K::Work,
-        (name.len() as u128 + 1) * (object.len() as u128 + 1),
-    )?;
+    funds.reserve((4 * std::mem::size_of::<(String, serde_json::Value)>()) as u128)?;
+    let key = prefix_owned_string(name, funds)?;
+    funds.poll()?;
     object.insert(key, value);
     Ok(())
 }
@@ -1351,15 +1284,9 @@ fn prefix_owned_member(
 fn prefix_check_kept(
     admitted: &AdmittedRecording,
     kept: &[usize],
-    charge: &mut impl FnMut(
-        filament_contract_model::NativeJoinChargeKind,
-        u128,
-    ) -> Result<(), RecordingRefusal>,
+    funds: &mut dyn RecordingFunds,
 ) -> Result<(), RecordingRefusal> {
-    charge(
-        filament_contract_model::NativeJoinChargeKind::Work,
-        kept.len() as u128 * 2 + 1,
-    )?;
+    funds.poll()?;
     if kept
         .iter()
         .any(|index| *index >= admitted.observations.len())
@@ -1380,16 +1307,13 @@ fn prefix_owned_identity<M: fsl_eval::simulation::protocol::MemoryModel>(
     _original: &fsl_eval::simulation::model::ReferenceBudget,
     _cancel: &filament_exact::Cancel,
     _locus: filament_contract_model::NativeJoinLocus,
-    charge: &mut impl FnMut(
-        filament_contract_model::NativeJoinChargeKind,
-        u128,
-    ) -> Result<(), RecordingRefusal>,
+    funds: &mut dyn RecordingFunds,
 ) -> Result<serde_json::Value, RecordingRefusal> {
     let mut object = serde_json::Map::new();
     macro_rules! emit {
         (text,$name:literal,$value:expr) => {{
-            let value = prefix_owned_text($value, charge)?;
-            prefix_owned_member(&mut object, $name, value, charge)?;
+            let value = prefix_owned_text($value, funds)?;
+            prefix_owned_member(&mut object, $name, value, funds)?;
         }};
     }
     identity_fields!(value, emit);
@@ -1398,10 +1322,7 @@ fn prefix_owned_identity<M: fsl_eval::simulation::protocol::MemoryModel>(
 #[implements("FR-895-AC-57", "FR-895-AC-58")]
 fn prefix_owned_occurrence<M: fsl_eval::simulation::protocol::MemoryModel>(
     value: &super::EffectOccurrenceDocument,
-    charge: &mut impl FnMut(
-        filament_contract_model::NativeJoinChargeKind,
-        u128,
-    ) -> Result<(), RecordingRefusal>,
+    funds: &mut dyn RecordingFunds,
     operations: &super::NativeRecordingOperations<M>,
     native: super::NativeSubject<'_, '_, M>,
 ) -> Result<serde_json::Value, RecordingRefusal> {
@@ -1415,9 +1336,9 @@ fn prefix_owned_occurrence<M: fsl_eval::simulation::protocol::MemoryModel>(
     macro_rules! emit {
         ($kind:ident,$name:literal,$value:expr) => {{
             let value = owned_prefix_value!(
-                $kind, $value, _system, _original, _cancel, _locus, charge, operations, native
+                $kind, $value, _system, _original, _cancel, _locus, funds, operations, native
             )?;
-            prefix_owned_member(&mut object, $name, value, charge)?;
+            prefix_owned_member(&mut object, $name, value, funds)?;
         }};
     }
     occurrence_fields!(value, emit);
@@ -1426,10 +1347,7 @@ fn prefix_owned_occurrence<M: fsl_eval::simulation::protocol::MemoryModel>(
 #[implements("FR-895-AC-57", "FR-895-AC-58", "FR-895-AC-61")]
 fn prefix_owned_closure<M: fsl_eval::simulation::protocol::MemoryModel>(
     value: &BorrowedRecordingPrefix<'_>,
-    charge: &mut impl FnMut(
-        filament_contract_model::NativeJoinChargeKind,
-        u128,
-    ) -> Result<(), RecordingRefusal>,
+    funds: &mut dyn RecordingFunds,
     operations: &super::NativeRecordingOperations<M>,
     native: super::NativeSubject<'_, '_, M>,
 ) -> Result<serde_json::Value, RecordingRefusal> {
@@ -1443,9 +1361,9 @@ fn prefix_owned_closure<M: fsl_eval::simulation::protocol::MemoryModel>(
     macro_rules! emit {
         ($kind:ident,$name:literal,$value:expr) => {{
             let value = owned_prefix_value!(
-                $kind, $value, _system, _original, _cancel, _locus, charge, operations, native
+                $kind, $value, _system, _original, _cancel, _locus, funds, operations, native
             )?;
-            prefix_owned_member(&mut object, $name, value, charge)?;
+            prefix_owned_member(&mut object, $name, value, funds)?;
         }};
     }
     closure_fields!(value, emit);
@@ -1454,10 +1372,7 @@ fn prefix_owned_closure<M: fsl_eval::simulation::protocol::MemoryModel>(
 #[implements("FR-895-AC-57", "FR-895-AC-58", "FR-895-AC-61")]
 fn prefix_owned_observations<M: fsl_eval::simulation::protocol::MemoryModel>(
     value: &BorrowedRecordingPrefix<'_>,
-    charge: &mut impl FnMut(
-        filament_contract_model::NativeJoinChargeKind,
-        u128,
-    ) -> Result<(), RecordingRefusal>,
+    funds: &mut dyn RecordingFunds,
     operations: &super::NativeRecordingOperations<M>,
     native: super::NativeSubject<'_, '_, M>,
 ) -> Result<serde_json::Value, RecordingRefusal> {
@@ -1467,11 +1382,10 @@ fn prefix_owned_observations<M: fsl_eval::simulation::protocol::MemoryModel>(
         cancel: _cancel,
         locus: _locus,
     } = native;
-    use filament_contract_model::NativeJoinChargeKind as K;
-    let mut output = causal_storage(value.kept.len(), charge)?;
+    let mut output = causal_storage(value.kept.len(), funds)?;
     let mut entries = value.kept.iter();
     loop {
-        charge(K::Work, 1)?;
+        funds.poll()?;
         let Some(index) = entries.next() else {
             break;
         };
@@ -1479,9 +1393,9 @@ fn prefix_owned_observations<M: fsl_eval::simulation::protocol::MemoryModel>(
         macro_rules! emit {
             ($kind:ident,$name:literal,$value:expr) => {{
                 let value = owned_prefix_value!(
-                    $kind, $value, _system, _original, _cancel, _locus, charge, operations, native
+                    $kind, $value, _system, _original, _cancel, _locus, funds, operations, native
                 )?;
-                prefix_owned_member(&mut object, $name, value, charge)?;
+                prefix_owned_member(&mut object, $name, value, funds)?;
             }};
         }
         observation_fields!(
@@ -1501,15 +1415,12 @@ fn prefix_owned_json_map<M: fsl_eval::simulation::protocol::MemoryModel>(
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,
     locus: filament_contract_model::NativeJoinLocus,
-    charge: &mut impl FnMut(
-        filament_contract_model::NativeJoinChargeKind,
-        u128,
-    ) -> Result<(), RecordingRefusal>,
+    funds: &mut dyn RecordingFunds,
 ) -> Result<serde_json::Value, RecordingRefusal> {
     let mut output = serde_json::Map::new();
     let mut entries = value.iter();
     loop {
-        charge(filament_contract_model::NativeJoinChargeKind::Work, 1)?;
+        funds.poll()?;
         let Some((name, value)) = entries.next() else {
             break;
         };
@@ -1517,32 +1428,28 @@ fn prefix_owned_json_map<M: fsl_eval::simulation::protocol::MemoryModel>(
             original, cancel, value, locus,
         )
         .map_err(RecordingRefusal::native_prefix_failure)?;
-        prefix_owned_member(&mut output, name, cloned, charge)?;
+        prefix_owned_member(&mut output, name, cloned, funds)?;
     }
     Ok(serde_json::Value::Object(output))
 }
 #[implements("FR-895-AC-58", "FR-895-AC-61")]
 fn prefix_owned_orders<M: fsl_eval::simulation::protocol::MemoryModel>(
     value: &BorrowedRecordingPrefix<'_>,
-    charge: &mut impl FnMut(
-        filament_contract_model::NativeJoinChargeKind,
-        u128,
-    ) -> Result<(), RecordingRefusal>,
+    funds: &mut dyn RecordingFunds,
     operations: &super::NativeRecordingOperations<M>,
     native: super::NativeSubject<'_, '_, M>,
 ) -> Result<serde_json::Value, RecordingRefusal> {
-    use filament_contract_model::NativeJoinChargeKind as K;
     let mut output = serde_json::Map::new();
     let mut roles = value.admitted.local_order.iter();
     loop {
-        charge(K::Work, 1)?;
+        funds.poll()?;
         let Some((role, order)) = roles.next() else {
             break;
         };
-        let mut owned = causal_storage(order.len(), charge)?;
+        let mut owned = causal_storage(order.len(), funds)?;
         let mut entries = order.iter();
         loop {
-            charge(K::Work, value.kept.len() as u128 + 1)?;
+            funds.poll()?;
             let Some(index) = entries.next() else {
                 break;
             };
@@ -1553,17 +1460,14 @@ fn prefix_owned_orders<M: fsl_eval::simulation::protocol::MemoryModel>(
                 );
             }
         }
-        prefix_owned_member(&mut output, role, serde_json::Value::Array(owned), charge)?;
+        prefix_owned_member(&mut output, role, serde_json::Value::Array(owned), funds)?;
     }
     Ok(serde_json::Value::Object(output))
 }
 #[implements("FR-895-AC-58", "FR-895-AC-61")]
 fn prefix_owned_correlations<M: fsl_eval::simulation::protocol::MemoryModel>(
     value: &BorrowedRecordingPrefix<'_>,
-    charge: &mut impl FnMut(
-        filament_contract_model::NativeJoinChargeKind,
-        u128,
-    ) -> Result<(), RecordingRefusal>,
+    funds: &mut dyn RecordingFunds,
     operations: &super::NativeRecordingOperations<M>,
     native: super::NativeSubject<'_, '_, M>,
 ) -> Result<serde_json::Value, RecordingRefusal> {
@@ -1573,11 +1477,10 @@ fn prefix_owned_correlations<M: fsl_eval::simulation::protocol::MemoryModel>(
         cancel: _cancel,
         locus: _locus,
     } = native;
-    use filament_contract_model::NativeJoinChargeKind as K;
-    let mut output = causal_storage(value.admitted.correlations.len(), charge)?;
+    let mut output = causal_storage(value.admitted.correlations.len(), funds)?;
     let mut entries = value.admitted.correlations.iter();
     loop {
-        charge(K::Work, value.kept.len() as u128 * 2 + 1)?;
+        funds.poll()?;
         let Some(pair) = entries.next() else {
             break;
         };
@@ -1589,10 +1492,10 @@ fn prefix_owned_correlations<M: fsl_eval::simulation::protocol::MemoryModel>(
             macro_rules! emit {
                 ($kind:ident,$name:literal,$value:expr) => {{
                     let value = owned_prefix_value!(
-                        $kind, $value, _system, _original, _cancel, _locus, charge, operations,
+                        $kind, $value, _system, _original, _cancel, _locus, funds, operations,
                         native
                     )?;
-                    prefix_owned_member(&mut object, $name, value, charge)?;
+                    prefix_owned_member(&mut object, $name, value, funds)?;
                 }};
             }
             correlation_fields!((send, receive), emit);
@@ -1644,10 +1547,7 @@ fn prefix_horizon_replaced(field: &str, value: &serde_json::Value, count: usize)
 fn prefix_owned_lifecycle<M: fsl_eval::simulation::protocol::MemoryModel>(
     prefix: &BorrowedRecordingPrefix<'_>,
     value: &serde_json::Value,
-    charge: &mut impl FnMut(
-        filament_contract_model::NativeJoinChargeKind,
-        u128,
-    ) -> Result<(), RecordingRefusal>,
+    funds: &mut dyn RecordingFunds,
     operations: &super::NativeRecordingOperations<M>,
     native: super::NativeSubject<'_, '_, M>,
 ) -> Result<serde_json::Value, RecordingRefusal> {
@@ -1657,7 +1557,6 @@ fn prefix_owned_lifecycle<M: fsl_eval::simulation::protocol::MemoryModel>(
         locus,
         ..
     } = native;
-    use filament_contract_model::NativeJoinChargeKind as K;
     let Some(fields) = value.as_object() else {
         return crate::protocol_analysis::native_prefix::clone_recording_read_json(
             original, cancel, value, locus,
@@ -1667,17 +1566,17 @@ fn prefix_owned_lifecycle<M: fsl_eval::simulation::protocol::MemoryModel>(
     let mut output = serde_json::Map::new();
     let mut fields = fields.iter();
     loop {
-        charge(K::Work, 1)?;
+        funds.poll()?;
         let Some((name, value)) = fields.next() else {
             break;
         };
-        charge(K::Work, name.len() as u128 + 1)?;
+        funds.poll()?;
         let projected = match prefix_lifecycle_member(name) {
             PrefixLifecycleMember::Bindings => {
-                prefix_owned_bindings(prefix, value, charge, operations, native)?
+                prefix_owned_bindings(prefix, value, funds, operations, native)?
             }
             PrefixLifecycleMember::Horizon => {
-                prefix_owned_horizon(prefix, value, charge, operations, native)?
+                prefix_owned_horizon(prefix, value, funds, operations, native)?
             }
             PrefixLifecycleMember::Other => {
                 crate::protocol_analysis::native_prefix::clone_recording_read_json(
@@ -1686,7 +1585,7 @@ fn prefix_owned_lifecycle<M: fsl_eval::simulation::protocol::MemoryModel>(
                 .map_err(RecordingRefusal::native_prefix_failure)?
             }
         };
-        prefix_owned_member(&mut output, name, projected, charge)?;
+        prefix_owned_member(&mut output, name, projected, funds)?;
     }
     Ok(serde_json::Value::Object(output))
 }
@@ -1694,10 +1593,7 @@ fn prefix_owned_lifecycle<M: fsl_eval::simulation::protocol::MemoryModel>(
 fn prefix_owned_bindings<M: fsl_eval::simulation::protocol::MemoryModel>(
     prefix: &BorrowedRecordingPrefix<'_>,
     value: &serde_json::Value,
-    charge: &mut impl FnMut(
-        filament_contract_model::NativeJoinChargeKind,
-        u128,
-    ) -> Result<(), RecordingRefusal>,
+    funds: &mut dyn RecordingFunds,
     operations: &super::NativeRecordingOperations<M>,
     native: super::NativeSubject<'_, '_, M>,
 ) -> Result<serde_json::Value, RecordingRefusal> {
@@ -1707,26 +1603,20 @@ fn prefix_owned_bindings<M: fsl_eval::simulation::protocol::MemoryModel>(
         locus,
         ..
     } = native;
-    use filament_contract_model::NativeJoinChargeKind as K;
     let Some(values) = value.as_array() else {
         return crate::protocol_analysis::native_prefix::clone_recording_read_json(
             original, cancel, value, locus,
         )
         .map_err(RecordingRefusal::native_prefix_failure);
     };
-    let mut output = causal_storage(values.len(), charge)?;
+    let mut output = causal_storage(values.len(), funds)?;
     let mut entries = values.iter();
     loop {
-        charge(K::Work, 1)?;
+        funds.poll()?;
         let Some(value) = entries.next() else {
             break;
         };
-        charge(
-            K::Work,
-            prefix.kept.len() as u128
-                + value.as_object().map_or(0, |fields| fields.len()) as u128 * 12
-                + 1,
-        )?;
+        funds.poll()?;
         let value = match prefix_binding(value, prefix.kept, prefix.admitted.observations.len()) {
             PrefixBinding::Keep => {
                 crate::protocol_analysis::native_prefix::clone_recording_read_json(
@@ -1736,7 +1626,7 @@ fn prefix_owned_bindings<M: fsl_eval::simulation::protocol::MemoryModel>(
             }
             PrefixBinding::Omit => continue,
             PrefixBinding::Compact(compact) => {
-                prefix_owned_binding(value, compact, charge, operations, native)?
+                prefix_owned_binding(value, compact, funds, operations, native)?
             }
         };
         output.push(value);
@@ -1747,10 +1637,7 @@ fn prefix_owned_bindings<M: fsl_eval::simulation::protocol::MemoryModel>(
 fn prefix_owned_binding<M: fsl_eval::simulation::protocol::MemoryModel>(
     value: &serde_json::Value,
     compact: usize,
-    charge: &mut impl FnMut(
-        filament_contract_model::NativeJoinChargeKind,
-        u128,
-    ) -> Result<(), RecordingRefusal>,
+    funds: &mut dyn RecordingFunds,
     operations: &super::NativeRecordingOperations<M>,
     native: super::NativeSubject<'_, '_, M>,
 ) -> Result<serde_json::Value, RecordingRefusal> {
@@ -1760,7 +1647,6 @@ fn prefix_owned_binding<M: fsl_eval::simulation::protocol::MemoryModel>(
         locus,
         ..
     } = native;
-    use filament_contract_model::NativeJoinChargeKind as K;
     let Some(fields) = value.as_object() else {
         return crate::protocol_analysis::native_prefix::clone_recording_read_json(
             original, cancel, value, locus,
@@ -1770,11 +1656,11 @@ fn prefix_owned_binding<M: fsl_eval::simulation::protocol::MemoryModel>(
     let mut output = serde_json::Map::new();
     let mut fields = fields.iter();
     loop {
-        charge(K::Work, 1)?;
+        funds.poll()?;
         let Some((name, value)) = fields.next() else {
             break;
         };
-        charge(K::Work, name.len() as u128 + 1)?;
+        funds.poll()?;
         let projected = if prefix_binding_observation(name) {
             (operations.project_compact_index)(native, &compact)
                 .map_err(RecordingRefusal::native_prefix_failure)?
@@ -1784,7 +1670,7 @@ fn prefix_owned_binding<M: fsl_eval::simulation::protocol::MemoryModel>(
             )
             .map_err(RecordingRefusal::native_prefix_failure)?
         };
-        prefix_owned_member(&mut output, name, projected, charge)?;
+        prefix_owned_member(&mut output, name, projected, funds)?;
     }
     Ok(serde_json::Value::Object(output))
 }
@@ -1792,10 +1678,7 @@ fn prefix_owned_binding<M: fsl_eval::simulation::protocol::MemoryModel>(
 fn prefix_owned_horizon<M: fsl_eval::simulation::protocol::MemoryModel>(
     prefix: &BorrowedRecordingPrefix<'_>,
     value: &serde_json::Value,
-    charge: &mut impl FnMut(
-        filament_contract_model::NativeJoinChargeKind,
-        u128,
-    ) -> Result<(), RecordingRefusal>,
+    funds: &mut dyn RecordingFunds,
     operations: &super::NativeRecordingOperations<M>,
     native: super::NativeSubject<'_, '_, M>,
 ) -> Result<serde_json::Value, RecordingRefusal> {
@@ -1805,7 +1688,6 @@ fn prefix_owned_horizon<M: fsl_eval::simulation::protocol::MemoryModel>(
         locus,
         ..
     } = native;
-    use filament_contract_model::NativeJoinChargeKind as K;
     let Some(fields) = value.as_object() else {
         return crate::protocol_analysis::native_prefix::clone_recording_read_json(
             original, cancel, value, locus,
@@ -1815,11 +1697,11 @@ fn prefix_owned_horizon<M: fsl_eval::simulation::protocol::MemoryModel>(
     let mut output = serde_json::Map::new();
     let mut fields = fields.iter();
     loop {
-        charge(K::Work, 1)?;
+        funds.poll()?;
         let Some((name, value)) = fields.next() else {
             break;
         };
-        charge(K::Work, name.len() as u128 + 1)?;
+        funds.poll()?;
         let projected = if prefix_horizon_replaced(name, value, prefix.admitted.observations.len())
         {
             (operations.project_compact_index)(native, &prefix.kept.len())
@@ -1830,7 +1712,7 @@ fn prefix_owned_horizon<M: fsl_eval::simulation::protocol::MemoryModel>(
             )
             .map_err(RecordingRefusal::native_prefix_failure)?
         };
-        prefix_owned_member(&mut output, name, projected, charge)?;
+        prefix_owned_member(&mut output, name, projected, funds)?;
     }
     Ok(serde_json::Value::Object(output))
 }
@@ -1914,14 +1796,10 @@ fn prefix_owned_evidence<M: fsl_eval::simulation::protocol::MemoryModel>(
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,
     locus: filament_contract_model::NativeJoinLocus,
-    charge: &mut impl FnMut(
-        filament_contract_model::NativeJoinChargeKind,
-        u128,
-    ) -> Result<(), RecordingRefusal>,
+    funds: &mut dyn RecordingFunds,
     operations: &super::NativeRecordingOperations<M>,
     native: super::NativeSubject<'_, '_, M>,
 ) -> Result<serde_json::Value, RecordingRefusal> {
-    use filament_contract_model::NativeJoinChargeKind as K;
     let Some(fields) = value.as_object() else {
         return crate::protocol_analysis::native_prefix::clone_recording_read_json(
             original, cancel, value, locus,
@@ -1931,11 +1809,11 @@ fn prefix_owned_evidence<M: fsl_eval::simulation::protocol::MemoryModel>(
     let mut output = serde_json::Map::new();
     let mut fields = fields.iter();
     loop {
-        charge(K::Work, 1)?;
+        funds.poll()?;
         let Some((field, value)) = fields.next() else {
             break;
         };
-        charge(K::Work, field.len() as u128 + kept.len() as u128 + 1)?;
+        funds.poll()?;
         let projected = if let Some(compact) = prefix_trigger_compact(field, value, kept, count) {
             (operations.project_compact_index)(native, &compact)
                 .map_err(RecordingRefusal::native_prefix_failure)?
@@ -1945,7 +1823,7 @@ fn prefix_owned_evidence<M: fsl_eval::simulation::protocol::MemoryModel>(
             )
             .map_err(RecordingRefusal::native_prefix_failure)?
         };
-        prefix_owned_member(&mut output, field, projected, charge)?;
+        prefix_owned_member(&mut output, field, projected, funds)?;
     }
     Ok(serde_json::Value::Object(output))
 }
@@ -2015,16 +1893,10 @@ pub(super) fn observation_units(left: &Observation, right: Option<&Observation>)
 pub(super) fn charge_comparison(
     left: &Observation,
     right: Option<&Observation>,
-    charge: &mut dyn FnMut(
-        filament_contract_model::NativeJoinChargeKind,
-        u128,
-    ) -> Result<(), RecordingRefusal>,
+    funds: &mut dyn RecordingFunds,
 ) -> Result<(), RecordingRefusal> {
     let operands = operand_bytes(left).saturating_add(right.map_or(0, operand_bytes));
-    charge(
-        filament_contract_model::NativeJoinChargeKind::Work,
-        operands.saturating_add(1),
-    )
+    funds.poll()
 }
 
 /// The units of comparing the `key` member of two admitted observations.

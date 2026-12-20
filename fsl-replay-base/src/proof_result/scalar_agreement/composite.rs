@@ -10,14 +10,24 @@ use fsl_package_base::ObligationIdentity;
 use crate::witness::WitnessValue;
 
 /// One equality evaluation's outcome: the verdict under the claimed
-/// operator and the occurrence-pair count, counted with no early exit after
-/// an unequal pair (FSpec FR-149).
+/// operator and, when its producer counted one, the occurrence-pair count
+/// (FSpec FR-149).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EqualityOutcome {
     /// The verdict under the claimed operator: `NotEqual` negates `Equal`.
     pub equal: bool,
-    /// The occurrence-pair count.
-    pub pair_count: u64,
+    /// The occurrence-pair count the producer reported, counted with no early
+    /// exit after an unequal pair. Diagnostic only and never compared
+    /// (FR-358): FSL's bounded exact evaluation reports none.
+    pub pair_count: Option<u64>,
+}
+
+impl EqualityOutcome {
+    /// Whether two outcomes agree: the verdicts are equal. The pair count is
+    /// diagnostic and never compared (FR-358, FSpec FR-149).
+    pub fn agrees(&self, other: &Self) -> bool {
+        self.equal == other.equal
+    }
 }
 
 /// The driver's descriptor of why a native run stopped, carried verbatim and

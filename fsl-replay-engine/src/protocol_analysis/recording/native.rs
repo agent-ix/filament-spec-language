@@ -15,8 +15,8 @@ use fsl_eval::model_subject::CapacityBinding;
 use fsl_eval::simulation::model::ReferenceBudget;
 use fsl_eval::simulation::protocol::{ProtocolSystem, Ra, Sc, Tso};
 use fsl_foundation::{RequestIndex, WorkflowInstanceKey};
-use std::sync::Arc;
 use ix_trace_rs::implements;
+use std::sync::Arc;
 
 /// A borrowed system with one of the three existing concrete native memory owners.
 #[derive(Clone, Copy)]

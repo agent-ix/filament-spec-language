@@ -158,7 +158,7 @@ impl GraphReplayData<'_> {
             dependencies,
             byte_provision,
             source: ReplaySource::ModelGraph(Box::new(envelope)),
-            accounting_limits: selected.limits.meter,
+            value_limits: envelope.run_limits(),
             stage_limits,
             documents: crate::settlement_replay::documents(selected, &[], owner)?,
             certificate: None,

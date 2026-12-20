@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use super::inputs::{NativeFunds, RecordingFunds};
 use filament_exact::NodeKey;
 use fsl_replay_base::outcome::counterexample::ProtocolWireStep;
 use fsl_replay_base::outcome::recording_vocabulary::{
@@ -400,7 +401,7 @@ pub(super) fn preserve_causality(
     document: &AdmittedRecording,
     original_indices: &[usize],
     prepared: &PreparedLifecycle,
-    charge: &mut MetadataCharge<'_>,
+    funds: &mut dyn RecordingFunds,
 ) -> Result<(), RecordingRefusal> {
     let mut compare = |from: usize, to: usize| {
         let Some(left) = document.observations.get(from) else {
@@ -409,7 +410,7 @@ pub(super) fn preserve_causality(
         let Some(right) = document.observations.get(to) else {
             return Ok(());
         };
-        super::charge_comparison(left, Some(right), charge)?;
+        super::charge_comparison(left, Some(right), funds)?;
         let original_left = original_indices[from];
         let original_right = original_indices[to];
         let (Some(a), Some(b)) = (
@@ -443,22 +444,21 @@ pub(super) fn preserve_causality(
             // the first duplicate among all its entries, in supplied binding
             // order (FSpec FR-737-AC-17).
             let position = if a == b && left.kind == ObservationKind::Recommend {
-                first_duplicate_entry(prepared, a, |units| charge(ChargeKind::Work, units))?
-                    .ok_or_else(|| {
-                        RecordingRefusal::fault(
-                            "recording-lifecycle-binding",
-                            "a duplicate binding lost its entries",
-                        )
-                    })?
+                first_duplicate_entry(prepared, a, |units| funds.poll())?.ok_or_else(|| {
+                    RecordingRefusal::fault(
+                        "recording-lifecycle-binding",
+                        "a duplicate binding lost its entries",
+                    )
+                })?
             } else if a == b {
                 entry(original_left)?.max(entry(original_right)?)
             } else {
                 entry(original_right)?
             };
-            let pair = metadata_index("/lifecycle/bindings", position, charge)?;
+            let pair = metadata_index("/lifecycle/bindings", position, funds)?;
             Err(fail(
                 "invalid-value",
-                metadata_member(&pair, "transition", charge)?,
+                metadata_member(&pair, "transition", funds)?,
             ))
         } else {
             Ok(())
@@ -476,7 +476,7 @@ pub(super) fn preserve_causality(
     // local-order edge connects its two admitted occurrences.
     for (right, observation) in document.observations.iter().enumerate() {
         for (left, previous) in document.observations[..right].iter().enumerate() {
-            super::charge_comparison(previous, Some(observation), charge)?;
+            super::charge_comparison(previous, Some(observation), funds)?;
             if replay(previous, observation) {
                 let a = prepared.by_observation[original_indices[left]];
                 let b = prepared.by_observation[original_indices[right]];
@@ -488,10 +488,10 @@ pub(super) fn preserve_causality(
                                 "a replay lost its original binding pair",
                             )
                         })?;
-                    let pair = metadata_index("/lifecycle/bindings", position, charge)?;
+                    let pair = metadata_index("/lifecycle/bindings", position, funds)?;
                     return Err(fail(
                         "invalid-value",
-                        metadata_member(&pair, "transition", charge)?,
+                        metadata_member(&pair, "transition", funds)?,
                     ));
                 }
             }
@@ -602,33 +602,33 @@ pub(super) fn admit_carrier_with(
     original_count: usize,
     selected: Option<&super::RecordingWorkflowBindings>,
     lifecycle: Option<&PreparedLifecycle>,
-    charge: &mut MetadataCharge<'_>,
+    funds: &mut dyn RecordingFunds,
 ) -> Result<bool, RecordingRefusal> {
     let Some(selected) = selected else {
         return Ok(false);
     };
-    let invalid = |entry: usize, members: &[&str], charge: &mut MetadataCharge<'_>| {
-        let mut pointer = metadata_index("/workflow_bindings/entries", entry, charge)?;
+    let invalid = |entry: usize, members: &[&str], funds: &mut dyn RecordingFunds| {
+        let mut pointer = metadata_index("/workflow_bindings/entries", entry, funds)?;
         for member in members {
-            pointer = metadata_member(&pointer, member, charge)?;
+            pointer = metadata_member(&pointer, member, funds)?;
         }
         let mut refusal = RecordingRefusal::lifecycle_evidence("invalid-value", pointer);
         refusal.kind = super::RefusalKind::LifecycleSelection;
         Ok::<_, RecordingRefusal>(refusal)
     };
     for (entry, binding) in selected.entries().iter().enumerate() {
-        charge(ChargeKind::Work, entry as u128 + 1)?;
+        funds.poll()?;
         if binding.observation() >= original_count
             || selected.entries()[..entry]
                 .iter()
                 .any(|previous| previous.observation() == binding.observation())
         {
-            return Err(invalid(entry, &["observation"], charge)?);
+            return Err(invalid(entry, &["observation"], funds)?);
         }
     }
     let mut complete = selected.entries().len() == original_count;
     for (observation, original) in document.observations.iter().zip(original_indices) {
-        charge(ChargeKind::Work, selected.entries().len() as u128 + 1)?;
+        funds.poll()?;
         let Some((entry, binding)) = selected
             .entries()
             .iter()
@@ -639,20 +639,12 @@ pub(super) fn admit_carrier_with(
             continue;
         };
         let supplied = observation.instance.as_ref();
-        charge(
-            ChargeKind::Work,
-            (binding.instance().authority().len()
-                + binding.instance().identity().len()
-                + selected.authority().as_str().len()
-                + supplied.map_or(0, |key| key.authority().len() + key.identity().len()))
-                as u128
-                + 1,
-        )?;
+        funds.poll()?;
         if binding.instance().authority() != selected.authority().as_str() {
-            return Err(invalid(entry, &["instance", "authority"], charge)?);
+            return Err(invalid(entry, &["instance", "authority"], funds)?);
         }
         if supplied.is_some_and(|key| key != binding.instance()) {
-            return Err(invalid(entry, &["instance"], charge)?);
+            return Err(invalid(entry, &["instance"], funds)?);
         }
         // A missing observation key withholds authority, but the supplied
         // selection must still agree with the prefix.
@@ -662,7 +654,7 @@ pub(super) fn admit_carrier_with(
             continue;
         };
         if binding.activation() >= lifecycle.steps.len() {
-            return Err(invalid(entry, &["activation"], charge)?);
+            return Err(invalid(entry, &["activation"], funds)?);
         }
     }
     Ok(complete)
@@ -686,18 +678,13 @@ fn admit_carrier(
         &mut |_, _| Ok(()),
     )
 }
-
-
-use filament_contract_model::NativeJoinChargeKind as ChargeKind;
-type MetadataCharge<'a> = dyn FnMut(ChargeKind, u128) -> Result<(), RecordingRefusal> + 'a;
-
 #[implements("FR-895-AC-58")]
 pub(super) fn metadata_text(
     value: &str,
-    charge: &mut MetadataCharge<'_>,
+    funds: &mut dyn RecordingFunds,
 ) -> Result<String, RecordingRefusal> {
-    charge(ChargeKind::Work, value.len() as u128 + 1)?;
-    charge(ChargeKind::Storage, value.len() as u128)?;
+    funds.poll()?;
+    funds.reserve(value.len() as u128)?;
     let mut result = String::new();
     result.try_reserve_exact(value.len()).map_err(|_| {
         RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::Key(
@@ -714,9 +701,9 @@ pub(super) fn metadata_text(
 fn metadata_member(
     base: &str,
     member: &str,
-    charge: &mut MetadataCharge<'_>,
+    funds: &mut dyn RecordingFunds,
 ) -> Result<String, RecordingRefusal> {
-    charge(ChargeKind::Work, member.len() as u128 + 1)?;
+    funds.poll()?;
     let escapes = member
         .bytes()
         .filter(|byte| matches!(byte, b'~' | b'/'))
@@ -731,7 +718,7 @@ fn metadata_member(
                 fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
             ))
         })?;
-    charge(ChargeKind::Storage, length as u128)?;
+    funds.reserve(length as u128)?;
     let mut result = String::new();
     result.try_reserve_exact(length).map_err(|_| {
         RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::Key(
@@ -754,7 +741,7 @@ fn metadata_member(
 fn metadata_index(
     base: &str,
     index: usize,
-    charge: &mut MetadataCharge<'_>,
+    funds: &mut dyn RecordingFunds,
 ) -> Result<String, RecordingRefusal> {
     use std::fmt::Write;
     // Reserve the real maximum index text capacity before std's stack formatter.
@@ -763,8 +750,8 @@ fn metadata_index(
             fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
         ))
     })?;
-    charge(ChargeKind::Work, length as u128)?;
-    charge(ChargeKind::Storage, length as u128)?;
+    funds.poll()?;
+    funds.reserve(length as u128)?;
     let mut result = String::new();
     result.try_reserve_exact(length).map_err(|_| {
         RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::Key(
@@ -780,53 +767,44 @@ fn metadata_index(
 fn metadata_failure(
     cause: &'static str,
     pointer: &str,
-    charge: &mut MetadataCharge<'_>,
+    funds: &mut dyn RecordingFunds,
 ) -> Result<RecordingRefusal, RecordingRefusal> {
     Ok(RecordingRefusal::lifecycle_evidence(
         cause,
-        metadata_text(pointer, charge)?,
+        metadata_text(pointer, funds)?,
     ))
 }
 fn metadata_closed<'a>(
     value: &'a Value,
     fields: &[&str],
     pointer: &str,
-    charge: &mut MetadataCharge<'_>,
+    funds: &mut dyn RecordingFunds,
 ) -> Result<&'a Map<String, Value>, RecordingRefusal> {
-    charge(ChargeKind::Work, 1)?;
+    funds.poll()?;
     let Some(map) = value.as_object() else {
-        return Err(metadata_failure("invalid-value", pointer, charge)?);
+        return Err(metadata_failure("invalid-value", pointer, funds)?);
     };
     let height = usize::BITS - map.len().leading_zeros();
     for field in fields {
-        charge(
-            ChargeKind::Work,
-            ((field.len() + 1) as u128) * (2 * height as u128 + 1),
-        )?;
+        funds.poll()?;
         if !map.contains_key(*field) {
             return Err(RecordingRefusal::lifecycle_evidence(
                 "missing-member",
-                metadata_member(pointer, field, charge)?,
+                metadata_member(pointer, field, funds)?,
             ));
         }
     }
     let mut keys = map.keys();
     loop {
-        charge(ChargeKind::Work, 1)?;
+        funds.poll()?;
         let Some(key) = keys.next() else {
             break;
         };
-        charge(
-            ChargeKind::Work,
-            fields
-                .iter()
-                .map(|field| key.len().min(field.len()) as u128 + 1)
-                .sum(),
-        )?;
+        funds.poll()?;
         if !fields.contains(&key.as_str()) {
             return Err(RecordingRefusal::lifecycle_evidence(
                 "unknown-member",
-                metadata_member(pointer, key, charge)?,
+                metadata_member(pointer, key, funds)?,
             ));
         }
     }
@@ -835,24 +813,24 @@ fn metadata_closed<'a>(
 fn metadata_selector(
     value: &Value,
     pointer: &str,
-    charge: &mut MetadataCharge<'_>,
+    funds: &mut dyn RecordingFunds,
 ) -> Result<usize, RecordingRefusal> {
-    charge(ChargeKind::Work, 1)?;
+    funds.poll()?;
     match value
         .as_u64()
         .filter(|value| *value <= MAX_SELECTOR)
         .and_then(|value| usize::try_from(value).ok())
     {
         Some(value) => Ok(value),
-        None => Err(metadata_failure("invalid-value", pointer, charge)?),
+        None => Err(metadata_failure("invalid-value", pointer, funds)?),
     }
 }
 pub(super) fn metadata_reserve<T>(
     values: &mut Vec<T>,
     extra: usize,
-    charge: &mut MetadataCharge<'_>,
+    funds: &mut dyn RecordingFunds,
 ) -> Result<(), RecordingRefusal> {
-    charge(ChargeKind::Work, 1)?;
+    funds.poll()?;
     let needed = values.len().checked_add(extra).ok_or_else(|| {
         RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::Key(
             fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
@@ -875,13 +853,15 @@ pub(super) fn metadata_reserve<T>(
                     fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
                 ))
             })?;
-        charge(ChargeKind::Storage, bytes as u128)?;
+        funds.reserve(bytes as u128)?;
         values
             .try_reserve_exact(capacity - values.len())
             .map_err(|_| {
                 RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::Key(
                     fsl_eval::simulation::model::ModelKeyError::Encoding(
-                        fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: bytes },
+                        fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                            requested: bytes,
+                        },
                     ),
                 ))
             })?;
@@ -900,12 +880,12 @@ pub(super) fn admit_definitions(
     protocol: &super::CheckedProtocol<'_>,
     document: &mut super::RecordingDocument<'_>,
     original_indices: Option<&[usize]>,
-    charge: &mut MetadataCharge<'_>,
+    funds: &mut dyn RecordingFunds,
     reader: &mut dyn FnMut(&super::ObservationEvidence) -> Result<NodeKey, RecordingRefusal>,
 ) -> Result<(), RecordingRefusal> {
     let mut observations = document.observations.iter_mut().enumerate();
     loop {
-        charge(ChargeKind::Work, 1)?;
+        funds.poll()?;
         let Some((position, observation)) = observations.next() else {
             break;
         };
@@ -917,10 +897,10 @@ pub(super) fn admit_definitions(
             ObservationKind::Recovery => &["definition", "checkpoint"],
             _ if observation.evidence.is_none() => continue,
             _ => {
-                let base = metadata_index("/observations", original, charge)?;
+                let base = metadata_index("/observations", original, funds)?;
                 return Err(ordinary_failure(
                     "invalid-value",
-                    metadata_member(&base, "evidence", charge)?,
+                    metadata_member(&base, "evidence", funds)?,
                     original,
                 ));
             }
@@ -929,7 +909,7 @@ pub(super) fn admit_definitions(
         let mut unique = None;
         let mut templates = protocol.obligations.compensations.iter().enumerate();
         loop {
-            charge(ChargeKind::Work, 1)?;
+            funds.poll()?;
             let Some((index, template)) = templates.next() else {
                 break;
             };
@@ -943,7 +923,7 @@ pub(super) fn admit_definitions(
                 observation.compensation_definition = unique;
                 continue;
             }
-            let base = metadata_index("/observations", original, charge)?;
+            let base = metadata_index("/observations", original, funds)?;
             let member = if kind == ObservationKind::CompensationAttempt && candidates == 0 {
                 "node"
             } else {
@@ -956,14 +936,14 @@ pub(super) fn admit_definitions(
             };
             return Err(ordinary_failure(
                 cause,
-                metadata_member(&base, member, charge)?,
+                metadata_member(&base, member, funds)?,
                 original,
             ));
         };
-        let base = metadata_index("/observations", original, charge)?;
-        let evidence_pointer = metadata_member(&base, "evidence", charge)?;
+        let base = metadata_index("/observations", original, funds)?;
+        let evidence_pointer = metadata_member(&base, "evidence", funds)?;
         let object =
-            metadata_closed(raw, fields, &evidence_pointer, charge).map_err(|mut error| {
+            metadata_closed(raw, fields, &evidence_pointer, funds).map_err(|mut error| {
                 if error.is_lifecycle_evidence() {
                     error.kind = super::RefusalKind::Recording;
                     if error.cause == "unknown-member" {
@@ -979,8 +959,8 @@ pub(super) fn admit_definitions(
             } else {
                 &["checkpoint"][..]
             } {
-                let pointer = metadata_member(&evidence_pointer, member, charge)?;
-                metadata_selector(&object[*member], &pointer, charge).map_err(|mut error| {
+                let pointer = metadata_member(&evidence_pointer, member, funds)?;
+                metadata_selector(&object[*member], &pointer, funds).map_err(|mut error| {
                     if error.is_lifecycle_evidence() {
                         error.kind = super::RefusalKind::Recording;
                     }
@@ -989,7 +969,7 @@ pub(super) fn admit_definitions(
                 })?;
             }
         }
-        let definition_pointer = metadata_member(&evidence_pointer, "definition", charge)?;
+        let definition_pointer = metadata_member(&evidence_pointer, "definition", funds)?;
         let key = reader(raw).map_err(|mut error| {
             error.position = Some(original);
             error
@@ -1014,7 +994,7 @@ pub(super) fn admit_definitions(
                 if let Some(category) = category {
                     error.kind = super::RefusalKind::Recording;
                     error.pointer = Some(match category {
-                        Some(member) => metadata_member(&definition_pointer, member, charge)?,
+                        Some(member) => metadata_member(&definition_pointer, member, funds)?,
                         None => definition_pointer,
                     });
                 } else {
@@ -1028,11 +1008,11 @@ pub(super) fn admit_definitions(
         let mut resolved = None;
         let mut definitions = protocol.order_keys.compensation_subjects().iter();
         loop {
-            charge(ChargeKind::Work, 1)?;
+            funds.poll()?;
             let Some((index, declared)) = definitions.next() else {
                 break;
             };
-            if same_definition(declared, &key, charge)? {
+            if same_definition(declared, &key, funds)? {
                 resolved = Some(*index);
                 break;
             }
@@ -1181,25 +1161,17 @@ pub(super) fn admit_recommend(
 pub(super) fn same_definition(
     left: &NodeKey,
     right: &NodeKey,
-    charge: &mut MetadataCharge<'_>,
+    funds: &mut dyn RecordingFunds,
 ) -> Result<bool, RecordingRefusal> {
     left.compare_with_funding(right, &mut |request| match request {
-        filament_exact::ValueFundingRequest::Work { units } => {
-            charge(ChargeKind::Work, u128::from(units))
-        }
-        filament_exact::ValueFundingRequest::Reserve { bytes } => {
-            charge(ChargeKind::Storage, bytes as u128)
-        }
+        filament_exact::ValueFundingRequest::Work { units } => funds.poll(),
+        filament_exact::ValueFundingRequest::Reserve { bytes } => funds.reserve(bytes as u128),
         filament_exact::ValueFundingRequest::InitializePayload {
             retention,
             initialized_bytes,
         } => match retention {
-            filament_exact::ValueRetention::Temporary => {
-                charge(ChargeKind::Work, initialized_bytes as u128)
-            }
-            filament_exact::ValueRetention::Kept => {
-                charge(ChargeKind::Storage, initialized_bytes as u128)
-            }
+            filament_exact::ValueRetention::Temporary => funds.poll(),
+            filament_exact::ValueRetention::Kept => funds.reserve(initialized_bytes as u128),
         },
         filament_exact::ValueFundingRequest::InitializeInteger {
             previous_limbs32,
@@ -1207,7 +1179,7 @@ pub(super) fn same_definition(
         } => {
             let before = (previous_limbs32 as u128).div_ceil(2) * 8;
             let after = (previous_limbs32 as u128 + initialized_limbs32 as u128).div_ceil(2) * 8;
-            charge(ChargeKind::Storage, after - before)
+            funds.reserve(after - before)
         }
     })
     .map(|order| order.is_eq())
@@ -1232,7 +1204,7 @@ fn evidence_with(
     observation: &Observation,
     original: usize,
     count: usize,
-    charge: &mut MetadataCharge<'_>,
+    funds: &mut dyn RecordingFunds,
     definition: &mut dyn FnMut(
         &super::ObservationEvidence,
         String,
@@ -1242,9 +1214,9 @@ fn evidence_with(
         return Ok(None);
     }
     let pointer = metadata_member(
-        &metadata_index("/observations", original, charge)?,
+        &metadata_index("/observations", original, funds)?,
         "evidence",
-        charge,
+        funds,
     )?;
     let fields = match observation.kind {
         ObservationKind::Activate => &["definition", "trigger", "checkpoint"][..],
@@ -1266,14 +1238,14 @@ fn evidence_with(
             pointer,
         ));
     };
-    let value = metadata_closed(raw, fields, &pointer, charge)?;
-    let identity_pointer = metadata_member(&pointer, "definition", charge)?;
+    let value = metadata_closed(raw, fields, &pointer, funds)?;
+    let identity_pointer = metadata_member(&pointer, "definition", funds)?;
     let identity = definition(raw, identity_pointer)?;
-    let checkpoint_pointer = metadata_member(&pointer, "checkpoint", charge)?;
-    let checkpoint = metadata_selector(&value["checkpoint"], &checkpoint_pointer, charge)?;
+    let checkpoint_pointer = metadata_member(&pointer, "checkpoint", funds)?;
+    let checkpoint = metadata_selector(&value["checkpoint"], &checkpoint_pointer, funds)?;
     Ok(Some(if observation.kind == ObservationKind::Activate {
-        let trigger_pointer = metadata_member(&pointer, "trigger", charge)?;
-        let trigger = metadata_selector(&value["trigger"], &trigger_pointer, charge)?;
+        let trigger_pointer = metadata_member(&pointer, "trigger", funds)?;
+        let trigger = metadata_selector(&value["trigger"], &trigger_pointer, funds)?;
         if trigger >= count {
             return Err(RecordingRefusal::lifecycle_evidence(
                 "invalid-value",
@@ -1299,7 +1271,7 @@ fn prepare_with(
     document: &mut AdmittedRecording,
     original_indices: &[usize],
     original_count: usize,
-    charge: &mut MetadataCharge<'_>,
+    funds: &mut dyn RecordingFunds,
     definition: &mut dyn FnMut(
         &super::ObservationEvidence,
         String,
@@ -1313,7 +1285,7 @@ fn prepare_with(
         ));
     }
     for (position, index) in original_indices.iter().enumerate() {
-        charge(ChargeKind::Work, position as u128 + 1)?;
+        funds.poll()?;
         if *index >= original_count || original_indices[..position].contains(index) {
             return Err(RecordingRefusal::fault(
                 "recording-original-indices",
@@ -1323,11 +1295,11 @@ fn prepare_with(
     }
     let mut annotations = EvidenceIndex::default();
     for (observation, original) in document.observations.iter().zip(original_indices) {
-        charge(ChargeKind::Work, 1)?;
+        funds.poll()?;
         if let Some(value) =
-            evidence_with(observation, *original, original_count, charge, definition)?
+            evidence_with(observation, *original, original_count, funds, definition)?
         {
-            metadata_reserve(&mut annotations.0, 1, charge)?;
+            metadata_reserve(&mut annotations.0, 1, funds)?;
             annotations.0.push((*original, value));
         }
     }
@@ -1338,15 +1310,15 @@ fn prepare_with(
         &raw,
         &["initial_state", "prefix", "bindings", "horizon"],
         "/lifecycle",
-        charge,
+        funds,
     )?;
     let initial_state =
-        metadata_selector(&value["initial_state"], "/lifecycle/initial_state", charge)?;
+        metadata_selector(&value["initial_state"], "/lifecycle/initial_state", funds)?;
     let Some(prefix) = value["prefix"].as_array() else {
         return Err(metadata_failure(
             "invalid-value",
             "/lifecycle/prefix",
-            charge,
+            funds,
         )?);
     };
     let prefix_len = prefix.len();
@@ -1354,30 +1326,30 @@ fn prepare_with(
         &value["horizon"],
         &["observations", "checkpoint"],
         "/lifecycle/horizon",
-        charge,
+        funds,
     )?;
     if metadata_selector(
         &horizon["observations"],
         "/lifecycle/horizon/observations",
-        charge,
+        funds,
     )? != original_count
     {
         return Err(metadata_failure(
             "invalid-value",
             "/lifecycle/horizon/observations",
-            charge,
+            funds,
         )?);
     }
     if metadata_selector(
         &horizon["checkpoint"],
         "/lifecycle/horizon/checkpoint",
-        charge,
+        funds,
     )? != prefix_len
     {
         return Err(metadata_failure(
             "invalid-value",
             "/lifecycle/horizon/checkpoint",
-            charge,
+            funds,
         )?);
     }
     let prefix = raw
@@ -1387,23 +1359,23 @@ fn prepare_with(
         .ok_or_else(|| {
             RecordingRefusal::fault("recording-lifecycle-prefix", "admitted prefix array")
         })?;
-    let initial_pointer = metadata_text("/lifecycle/initial_state", charge)?;
+    let initial_pointer = metadata_text("/lifecycle/initial_state", funds)?;
     let mut step_fact_pointers = Vec::new();
     let mut post_state_pointers = Vec::new();
-    metadata_reserve(&mut step_fact_pointers, prefix_len, charge)?;
-    metadata_reserve(&mut post_state_pointers, prefix_len, charge)?;
+    metadata_reserve(&mut step_fact_pointers, prefix_len, funds)?;
+    metadata_reserve(&mut post_state_pointers, prefix_len, funds)?;
     let mut steps = Vec::new();
-    metadata_reserve(&mut steps, prefix_len, charge)?;
+    metadata_reserve(&mut steps, prefix_len, funds)?;
     for (index, value) in std::mem::take(prefix).into_iter().enumerate() {
-        charge(ChargeKind::Work, 1)?;
-        let pointer = metadata_index("/lifecycle/prefix", index, charge)?;
+        funds.poll()?;
+        let pointer = metadata_index("/lifecycle/prefix", index, funds)?;
         let member = if value.get("recovery_summary").is_some() {
             "recovery_summary"
         } else {
             "send_record"
         };
-        step_fact_pointers.push(metadata_member(&pointer, member, charge)?);
-        post_state_pointers.push(metadata_member(&pointer, "post_state", charge)?);
+        step_fact_pointers.push(metadata_member(&pointer, member, funds)?);
+        post_state_pointers.push(metadata_member(&pointer, "post_state", funds)?);
         steps.push(step_reader(value, pointer)?);
     }
     let value = raw.as_object().ok_or_else(|| {
@@ -1413,23 +1385,23 @@ fn prepare_with(
         return Err(metadata_failure(
             "invalid-value",
             "/lifecycle/bindings",
-            charge,
+            funds,
         )?);
     };
     let mut by_observation = Vec::new();
     let mut binding_positions = Vec::new();
-    metadata_reserve(&mut by_observation, original_count, charge)?;
-    metadata_reserve(&mut binding_positions, original_count, charge)?;
+    metadata_reserve(&mut by_observation, original_count, funds)?;
+    metadata_reserve(&mut binding_positions, original_count, funds)?;
     by_observation.resize(original_count, None);
     binding_positions.resize(original_count, None);
     for (index, pair) in bindings.iter().enumerate() {
-        charge(ChargeKind::Work, 1)?;
-        let pointer = metadata_index("/lifecycle/bindings", index, charge)?;
-        let pair = metadata_closed(pair, &["observation", "transition"], &pointer, charge)?;
-        let observation_pointer = metadata_member(&pointer, "observation", charge)?;
-        let observation = metadata_selector(&pair["observation"], &observation_pointer, charge)?;
-        let transition_pointer = metadata_member(&pointer, "transition", charge)?;
-        let transition = metadata_selector(&pair["transition"], &transition_pointer, charge)?;
+        funds.poll()?;
+        let pointer = metadata_index("/lifecycle/bindings", index, funds)?;
+        let pair = metadata_closed(pair, &["observation", "transition"], &pointer, funds)?;
+        let observation_pointer = metadata_member(&pointer, "observation", funds)?;
+        let observation = metadata_selector(&pair["observation"], &observation_pointer, funds)?;
+        let transition_pointer = metadata_member(&pointer, "transition", funds)?;
+        let transition = metadata_selector(&pair["transition"], &transition_pointer, funds)?;
         if observation >= original_count {
             return Err(RecordingRefusal::lifecycle_evidence(
                 "invalid-value",
@@ -1445,14 +1417,14 @@ fn prepare_with(
         binding_positions[observation] = Some(index);
     }
     for (original, annotation) in annotations.iter() {
-        charge(ChargeKind::Work, 1)?;
+        funds.poll()?;
         if let Some(transition) = by_observation[*original] {
             if annotation.checkpoint() != transition + 1 {
-                let observation = metadata_index("/observations", *original, charge)?;
+                let observation = metadata_index("/observations", *original, funds)?;
                 let pointer = metadata_member(
-                    &metadata_member(&observation, "evidence", charge)?,
+                    &metadata_member(&observation, "evidence", funds)?,
                     "checkpoint",
-                    charge,
+                    funds,
                 )?;
                 return Err(RecordingRefusal::lifecycle_evidence(
                     "invalid-value",
@@ -1461,11 +1433,11 @@ fn prepare_with(
             }
             if let Evidence::Activation { trigger, .. } = annotation {
                 if by_observation[*trigger].is_some_and(|causing| causing != transition) {
-                    let observation = metadata_index("/observations", *original, charge)?;
-                    let evidence = metadata_member(&observation, "evidence", charge)?;
+                    let observation = metadata_index("/observations", *original, funds)?;
+                    let evidence = metadata_member(&observation, "evidence", funds)?;
                     return Err(RecordingRefusal::lifecycle_evidence(
                         "invalid-value",
-                        metadata_member(&evidence, "trigger", charge)?,
+                        metadata_member(&evidence, "trigger", funds)?,
                     ));
                 }
             }
@@ -3310,8 +3282,6 @@ fn inspect_effect_sources<M: MemoryModel>(
     }
     Ok(None)
 }
-
-use filament_contract_model::NativeJoinChargeKind;
 use std::sync::Arc;
 
 pub(super) fn original_definition_text<'a>(
@@ -3365,18 +3335,15 @@ fn prepare_native<M: MemoryModel>(
         cancel,
         locus,
     } = native;
-    let mut charge = |kind, amount| {
-        (operations.charge)(native, kind, amount).map_err(RecordingRefusal::native_prefix_failure)
-    };
+    let mut funds = NativeFunds::new(operations, native);
     prepare_with(
         document,
         indices,
         count,
-        &mut charge,
+        &mut funds,
         &mut |raw, pointer| {
             // Borrow original RawValue text; no parsed-Value rendering/copy.
-            (operations.charge)(native, NativeJoinChargeKind::Work, raw.source.len() as u128)
-                .map_err(RecordingRefusal::native_prefix_failure)?;
+            (operations.poll)(native).map_err(RecordingRefusal::native_prefix_failure)?;
             let text = original_definition_text(raw, bytes)?;
             read_native_protocol_node_key(system, original, cancel, text, locus).map_err(
                 |failure| RecordingRefusal::native_prefix_failure(failure).at_recording(pointer),
@@ -3402,7 +3369,8 @@ fn classify_prefix(
         }
         NativeProtocolPrefixRefusal::Mismatch { step, member } => {
             let pointers = match member {
-                NativeProtocolPrefixMember::SendRecord | NativeProtocolPrefixMember::RecoverySummary => {
+                NativeProtocolPrefixMember::SendRecord
+                | NativeProtocolPrefixMember::RecoverySummary => {
                     Some(&mut prepared.step_fact_pointers)
                 }
                 NativeProtocolPrefixMember::PostState => Some(&mut prepared.post_state_pointers),
@@ -3444,20 +3412,10 @@ fn classify_prefix(
 }
 
 #[implements("FR-895-AC-58")]
-fn own_text<M: MemoryModel>(
-    operations: &super::NativeRecordingOperations<M>,
-    native: super::NativeSubject<'_, '_, M>,
-    text: &str,
-) -> Result<(), RecordingRefusal> {
+fn own_text(funds: &mut dyn RecordingFunds, text: &str) -> Result<(), RecordingRefusal> {
     // Existing shallow owner tariff: one directly owned buffer plus its initialized bytes.
-    (operations.charge)(native, NativeJoinChargeKind::Work, 1)
-        .map_err(RecordingRefusal::native_prefix_failure)?;
-    (operations.charge)(
-        native,
-        NativeJoinChargeKind::Storage,
-        text.len() as u128 + 1,
-    )
-    .map_err(RecordingRefusal::native_prefix_failure)
+    funds.poll()?;
+    funds.reserve(text.len() as u128 + 1)
 }
 #[implements("FR-895-AC-58")]
 fn own_recording<M: MemoryModel>(
@@ -3465,44 +3423,36 @@ fn own_recording<M: MemoryModel>(
     native: super::NativeSubject<'_, '_, M>,
     document: &AdmittedRecording,
 ) -> Result<(), RecordingRefusal> {
-    let charge = |kind, amount| {
-        (operations.charge)(native, kind, amount).map_err(RecordingRefusal::native_prefix_failure)
-    };
+    let mut funds = NativeFunds::new(operations, native);
     if let Some(tables) = document.join_tables.as_ref() {
-        charge(NativeJoinChargeKind::Work, tables.len() as u128 + 1)?;
+        funds.poll()?;
         for (name, values) in tables {
-            own_text(operations, native, name)?;
-            charge(NativeJoinChargeKind::Storage, values.len() as u128)?;
+            own_text(&mut funds, name)?;
+            funds.reserve(values.len() as u128)?;
         }
     }
-    own_text(operations, native, &document.protocol)?;
-    charge(
-        NativeJoinChargeKind::Storage,
-        document.observations.len() as u128 + 1,
-    )?;
+    own_text(&mut funds, &document.protocol)?;
+    funds.reserve(document.observations.len() as u128 + 1)?;
     for observation in &document.observations {
-        charge(NativeJoinChargeKind::Work, 1)?;
-        own_text(operations, native, &observation.node)?;
-        own_text(operations, native, &observation.role)?;
+        funds.poll()?;
+        own_text(&mut funds, &observation.node)?;
+        own_text(&mut funds, &observation.role)?;
         if let Some(instance) = observation.instance.as_ref() {
-            own_text(operations, native, instance.authority())?;
-            charge(
-                NativeJoinChargeKind::Storage,
-                instance.identity().len() as u128 + 1,
-            )?;
+            own_text(&mut funds, instance.authority())?;
+            funds.reserve(instance.identity().len() as u128 + 1)?;
         }
         if let Some(instance) = observation.role_instance.as_ref() {
-            own_text(operations, native, &instance.authority)?;
-            own_text(operations, native, &instance.identity)?;
+            own_text(&mut funds, &instance.authority)?;
+            own_text(&mut funds, &instance.identity)?;
         }
         if let Some(outcome) = observation.outcome.as_ref() {
-            own_text(operations, native, outcome)?;
+            own_text(&mut funds, outcome)?;
         }
         for map in [&observation.keys, &observation.clocks] {
-            charge(NativeJoinChargeKind::Storage, map.len() as u128 + 1)?;
+            funds.reserve(map.len() as u128 + 1)?;
             for (name, value) in map {
-                charge(NativeJoinChargeKind::Work, 1)?;
-                own_text(operations, native, name)?;
+                funds.poll()?;
+                own_text(&mut funds, name)?;
                 (operations.json_ownership)(native, value)
                     .map_err(RecordingRefusal::native_prefix_failure)?;
             }
@@ -3520,19 +3470,13 @@ fn own_recording<M: MemoryModel>(
                 .map_err(RecordingRefusal::native_prefix_failure)?;
         }
     }
-    charge(
-        NativeJoinChargeKind::Storage,
-        document.local_order.len() as u128 + 1,
-    )?;
+    funds.reserve(document.local_order.len() as u128 + 1)?;
     for (role, indices) in &document.local_order {
-        charge(NativeJoinChargeKind::Work, 1)?;
-        own_text(operations, native, role)?;
-        charge(NativeJoinChargeKind::Storage, indices.len() as u128 + 1)?;
+        funds.poll()?;
+        own_text(&mut funds, role)?;
+        funds.reserve(indices.len() as u128 + 1)?;
     }
-    charge(
-        NativeJoinChargeKind::Storage,
-        document.correlations.len() as u128 + 1,
-    )?;
+    funds.reserve(document.correlations.len() as u128 + 1)?;
     if let Some(raw) = document.lifecycle.as_ref() {
         (operations.json_ownership)(native, raw)
             .map_err(RecordingRefusal::native_prefix_failure)?;
@@ -3541,24 +3485,13 @@ fn own_recording<M: MemoryModel>(
 }
 
 #[implements("FR-895-AC-58")]
-fn own_workflow_key<M: MemoryModel>(
-    operations: &super::NativeRecordingOperations<M>,
-    native: super::NativeSubject<'_, '_, M>,
+fn own_workflow_key(
+    funds: &mut dyn RecordingFunds,
     key: &fsl_foundation::WorkflowInstanceKey,
 ) -> Result<(), RecordingRefusal> {
-    own_text(operations, native, key.authority())?;
-    (operations.charge)(
-        native,
-        NativeJoinChargeKind::Work,
-        key.identity().len() as u128 + 1,
-    )
-    .map_err(RecordingRefusal::native_prefix_failure)?;
-    (operations.charge)(
-        native,
-        NativeJoinChargeKind::Storage,
-        key.identity().len() as u128 + 1,
-    )
-    .map_err(RecordingRefusal::native_prefix_failure)
+    own_text(funds, key.authority())?;
+    funds.poll()?;
+    funds.reserve(key.identity().len() as u128 + 1)
 }
 
 #[implements("FR-895-AC-58")]
@@ -3569,6 +3502,7 @@ fn retain_selected<M: MemoryModel>(
     carrier: Option<&super::RecordingWorkflowBindings>,
     on_each: bool,
 ) -> Result<SelectedWorkflow, RecordingRefusal> {
+    let mut funds = NativeFunds::new(operations, native);
     if !on_each {
         let key = origin.ok_or_else(|| {
             RecordingRefusal::fault(
@@ -3576,19 +3510,14 @@ fn retain_selected<M: MemoryModel>(
                 "ordinary admission kept selected origin",
             )
         })?;
-        own_workflow_key(operations, native, key)?;
+        own_workflow_key(&mut funds, key)?;
         return Ok(SelectedWorkflow::Origin(key.clone()));
     }
     if let Some(carrier) = carrier {
-        own_text(operations, native, carrier.authority().as_str())?;
-        (operations.charge)(
-            native,
-            NativeJoinChargeKind::Storage,
-            std::mem::size_of_val(carrier.entries()) as u128,
-        )
-        .map_err(RecordingRefusal::native_prefix_failure)?;
+        own_text(&mut funds, carrier.authority().as_str())?;
+        funds.reserve(std::mem::size_of_val(carrier.entries()) as u128)?;
         for entry in carrier.entries() {
-            own_workflow_key(operations, native, entry.instance())?;
+            own_workflow_key(&mut funds, entry.instance())?;
         }
     }
     Ok(SelectedWorkflow::OnEach(carrier.cloned()))
@@ -3599,17 +3528,14 @@ fn retain_selected<M: MemoryModel>(
 pub(super) fn deciding_key<'a>(
     assessment: &'a super::RecordingAssessment,
     protocol: &'a super::CheckedProtocol<'_>,
-    charge: &mut MetadataCharge<'_>,
+    funds: &mut dyn RecordingFunds,
 ) -> Result<Option<&'a NodeKey>, RecordingRefusal> {
     let Some(decisive) = assessment.decisive_obligation() else {
         return Ok(None);
     };
-    charge(NativeJoinChargeKind::Work, 1)?;
+    funds.poll()?;
     if matches!(decisive.publication_key.subject, super::Subject::Closure) {
-        charge(
-            NativeJoinChargeKind::Work,
-            protocol.order_keys.control_subjects().len() as u128 + 1,
-        )?;
+        funds.poll()?;
     }
     Ok(deciding_key_legacy(assessment, protocol))
 }
@@ -3653,10 +3579,10 @@ pub(super) fn deciding_key_legacy<'a>(
 pub(super) fn remap_assessment_to_original(
     assessment: &mut super::RecordingAssessment,
     indices: &[usize],
-    charge: &mut MetadataCharge<'_>,
+    funds: &mut dyn RecordingFunds,
 ) -> Result<(), RecordingRefusal> {
-    let index = |value: &mut usize, charge: &mut MetadataCharge<'_>| {
-        charge(ChargeKind::Work, 1)?;
+    let index = |value: &mut usize, funds: &mut dyn RecordingFunds| {
+        funds.poll()?;
         *value = *indices.get(*value).ok_or_else(|| {
             RecordingRefusal::fault(
                 "recording-original-indices",
@@ -3667,47 +3593,47 @@ pub(super) fn remap_assessment_to_original(
     };
     let mut rows = assessment.obligations.iter_mut();
     loop {
-        charge(ChargeKind::Work, 1)?;
+        funds.poll()?;
         let Some(row) = rows.next() else {
             break;
         };
         let mut witness = row.witness.iter_mut();
         loop {
-            charge(ChargeKind::Work, 1)?;
+            funds.poll()?;
             let Some(value) = witness.next() else {
                 break;
             };
-            index(value, charge)?;
+            index(value, funds)?;
         }
         if let Some(attempts) = row.attempt_outcomes.as_mut() {
             let mut attempts = attempts.iter_mut();
             loop {
-                charge(ChargeKind::Work, 1)?;
+                funds.poll()?;
                 let Some(attempt) = attempts.next() else {
                     break;
                 };
-                index(&mut attempt.observation, charge)?;
+                index(&mut attempt.observation, funds)?;
             }
         }
         row.publication_key
             .occurrence
-            .remap(|position| index(position, charge))?;
+            .remap(|position| index(position, funds))?;
     }
     if let Some(position) = assessment.trace_position.as_mut() {
-        index(position, charge)?;
+        index(position, funds)?;
     }
     let mut facts = assessment.facts.iter_mut();
     loop {
-        charge(ChargeKind::Work, 1)?;
+        funds.poll()?;
         let Some(fact) = facts.next() else {
             break;
         };
         match fact {
             super::RecordingFact::AttemptOutcome { observation, .. }
-            | super::RecordingFact::Recovery { observation, .. } => index(observation, charge)?,
+            | super::RecordingFact::Recovery { observation, .. } => index(observation, funds)?,
             super::RecordingFact::DuplicateBusinessEffect { observations, .. } => {
                 for observation in observations {
-                    index(observation, charge)?;
+                    index(observation, funds)?;
                 }
             }
             super::RecordingFact::ReplayedObservation { .. }
@@ -3752,18 +3678,16 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
             "recording and native subject do not share their original checked owner",
         ));
     }
-    let mut charge = |kind, amount| {
-        (operations.charge)(native, kind, amount).map_err(RecordingRefusal::native_prefix_failure)
-    };
+    let mut funds = NativeFunds::new(operations, native);
     // Both handles must exist to preserve the prepared safe rows if later
     // ownership admission fails. No payload is retained by these empty slots.
-    charge(NativeJoinChargeKind::Storage, PREPARED_HANDLES_STORAGE)?;
+    funds.reserve(PREPARED_HANDLES_STORAGE)?;
     let count = original_indices
         .as_ref()
         .map_or(document.observations.len(), |(_, count)| *count);
     document.original_count = count;
     if let Some((indices, _)) = original_indices {
-        charge(ChargeKind::Work, indices.len() as u128 * 2 + 1)?;
+        funds.poll()?;
         if indices.len() != document.observations.len()
             || indices.iter().any(|index| *index >= count)
             || indices.windows(2).any(|pair| pair[0] >= pair[1])
@@ -3773,10 +3697,10 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
                 "the original owner supplies sorted unique in-range indices",
             ));
         }
-        remap_assessment_to_original(&mut assessment, &indices, &mut charge)?;
+        remap_assessment_to_original(&mut assessment, &indices, &mut funds)?;
         document.original_indices = Some(indices);
     }
-    let deciding_key = deciding_key(&assessment, protocol, &mut charge)?;
+    let deciding_key = deciding_key(&assessment, protocol, &mut funds)?;
     let prepared = before_prefix(&assessment, &document, deciding_key);
     let mut preparation_refusal = None;
     assessment.safe_output = Some(match prepared {
@@ -3810,11 +3734,11 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
     let retained = (|| {
         own_recording(operations, native, &document)?;
         if let Some(key) = document.execution_instance.as_ref() {
-            own_workflow_key(operations, native, key)?;
+            own_workflow_key(&mut funds, key)?;
         }
         if let Some(identity) = document.recording_identity.as_ref() {
-            own_text(operations, native, &identity.authority)?;
-            own_text(operations, native, &identity.identity)?;
+            own_text(&mut funds, &identity.authority)?;
+            own_text(&mut funds, &identity.identity)?;
         }
         let selected = retain_selected(
             operations,
@@ -3826,8 +3750,8 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
         if document.original_indices.is_none() {
             let length = document.observations.len();
             let mut indices = Vec::new();
-            metadata_reserve(&mut indices, length, &mut charge)?;
-            charge(ChargeKind::Work, length as u128)?;
+            metadata_reserve(&mut indices, length, &mut funds)?;
+            funds.poll()?;
             indices.extend(0..length);
             document.original_indices = Some(indices);
         }
@@ -3988,10 +3912,8 @@ fn qualify_native_document<'a, M: MemoryModel + 'static>(
     let Some(prepared) = facts.lifecycle.as_mut() else {
         return Ok(());
     };
-    let mut charge = |kind, amount| {
-        (operations.charge)(native, kind, amount).map_err(RecordingRefusal::native_prefix_failure)
-    };
-    if let Err(error) = preserve_causality(document, indices, prepared, &mut charge) {
+    let mut funds = NativeFunds::new(operations, native);
+    if let Err(error) = preserve_causality(document, indices, prepared, &mut funds) {
         facts.authority = if error.is_lifecycle_evidence() {
             NativeAuthority::EvidenceRefused(error)
         } else {
@@ -4015,7 +3937,7 @@ fn qualify_native_document<'a, M: MemoryModel + 'static>(
         facts.original_count,
         carrier,
         Some(prepared),
-        &mut charge,
+        &mut funds,
     ) {
         facts.authority = if error.is_lifecycle_evidence() {
             NativeAuthority::EvidenceRefused(error)

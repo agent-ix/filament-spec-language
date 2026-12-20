@@ -26,11 +26,13 @@ use fsl_semantics::source::{
 
 use super::obligation_order::{NodeMember, NodeSubject};
 use super::recording::RecordingRefusal;
-use super::required_clause::{package_required_clauses, RequirementOrder};
 #[cfg(feature = "test-support")]
 pub use super::required_clause::form_probe;
 #[doc(hidden)]
-pub use super::required_clause::{package_replay_required_clauses, RequiredClause, RequiredRefusal};
+pub use super::required_clause::{
+    package_replay_required_clauses, RequiredClause, RequiredRefusal,
+};
+use super::required_clause::{package_required_clauses, RequirementOrder};
 use ix_trace_rs::implements;
 
 fn required_form_refusal(error: PendingClauseForm) -> RecordingRefusal {
@@ -568,7 +570,9 @@ impl ProtocolOrderKeys {
                     .checked()
                     .temporal_clauses()
                     .get(requirement.temporal())
-                    .map(|clause| OccurrenceKey::new(clause.identity().clone(), clause.claim().clone()))
+                    .map(|clause| {
+                        OccurrenceKey::new(clause.identity().clone(), clause.claim().clone())
+                    })
                     .ok_or_else(missing_key)
             })
             .collect::<Result<_, _>>()?;
@@ -581,7 +585,6 @@ impl ProtocolOrderKeys {
         })
     }
 }
-
 
 /// One `requires temporal` clause of a protocol, in its route's form (the
 /// same pattern as [`Await`] and [`Parallel`]).
@@ -739,7 +742,11 @@ impl<'a> Protocol<'a> {
                     overflow: channel.overflow(),
                 })
                 .collect(),
-            requirements: source.requirements().iter().map(Requirement::Source).collect(),
+            requirements: source
+                .requirements()
+                .iter()
+                .map(Requirement::Source)
+                .collect(),
             awaits: source.awaits().iter().map(Await::Source).collect(),
             parallels: source.parallels().iter().map(Parallel::Source).collect(),
             recommendations: source
@@ -825,17 +832,21 @@ impl<'a> Protocol<'a> {
             return Ok(None);
         };
         let required = if assess_requirements {
-            package_required_clauses(input, &program.form, RequirementOrder::Authored).map_err(|error| match error {
-                RequiredRefusal::Broken => missing_key(),
-                RequiredRefusal::Unavailable(_) => RecordingRefusal::unavailable(
-                    "unavailable_protocol_requirement_provenance",
-                ),
-                RequiredRefusal::AmbiguousOwner => RecordingRefusal::unavailable(
-                    "ambiguous_protocol_requirement_owner",
-                ),
-                RequiredRefusal::Native(error) => RecordingRefusal::native_prefix_failure(error),
-                RequiredRefusal::Form(error) => required_form_refusal(*error),
-            })?
+            package_required_clauses(input, &program.form, RequirementOrder::Authored).map_err(
+                |error| match error {
+                    RequiredRefusal::Broken => missing_key(),
+                    RequiredRefusal::Unavailable(_) => {
+                        RecordingRefusal::unavailable("unavailable_protocol_requirement_provenance")
+                    }
+                    RequiredRefusal::AmbiguousOwner => {
+                        RecordingRefusal::unavailable("ambiguous_protocol_requirement_owner")
+                    }
+                    RequiredRefusal::Native(error) => {
+                        RecordingRefusal::native_prefix_failure(error)
+                    }
+                    RequiredRefusal::Form(error) => required_form_refusal(*error),
+                },
+            )?
         } else {
             Vec::new()
         };
@@ -887,11 +898,16 @@ impl<'a> Protocol<'a> {
         };
         let capacity = required.len();
         let allocation = |bytes| {
-            RecordingRefusal::native_prefix_failure(super::recording::recording_value_allocation(bytes))
+            RecordingRefusal::native_prefix_failure(super::recording::recording_value_allocation(
+                bytes,
+            ))
         };
-        order_keys.requirements.try_reserve_exact(capacity).map_err(|_| {
-            allocation(capacity.saturating_mul(core::mem::size_of::<OccurrenceKey>()))
-        })?;
+        order_keys
+            .requirements
+            .try_reserve_exact(capacity)
+            .map_err(|_| {
+                allocation(capacity.saturating_mul(core::mem::size_of::<OccurrenceKey>()))
+            })?;
         let mut requirements = Vec::new();
         requirements.try_reserve_exact(capacity).map_err(|_| {
             allocation(capacity.saturating_mul(core::mem::size_of::<Requirement<'_>>()))

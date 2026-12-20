@@ -10,8 +10,6 @@
 //! generated code, never a property of a spec, so no result here is
 //! `Refuted`.
 
-use filament_exact::{Incomplete, ScalarLimits};
-
 use crate::execute::ReplayRefusal;
 use fsl_replay_base::proof_result::scalar_agreement::ScalarAgreement;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
@@ -37,9 +35,9 @@ pub enum IncompleteStage {
     /// value, the successful spend and the denied amount (FR-277). No exact
     /// evaluation ran and no charge point is named.
     Admission(Box<filament_semantic_value::supplied_stop::SuppliedStop>),
-    /// FSL's exact evaluation reached a limit: FSL's counter, its configured
-    /// value and the count reached.
-    ExactEvaluation(Box<Incomplete>),
+    /// FSL's exact evaluation stopped on a value, storage or search bound or
+    /// an interruption: the portable stop record.
+    ExactEvaluation(Box<fsl_foundation::stop_record::StopRecord>),
     /// The refinement run reached a ceiling before it finished (CG
     /// FR-028-AC-24).
     RefinementCeiling,
@@ -74,16 +72,12 @@ pub enum CompositeParityResult {
         exact: EqualityOutcome,
         /// The retained shadow outcome.
         shadow: EqualityOutcome,
-        /// The accounting charges the evaluation incurred.
-        charges: ScalarLimits,
     },
     /// Row F-7: the exact outcome equals the shadow's: the counterexample
     /// does not reproduce, `Inconclusive(ScalarAgrees)`.
     Agrees {
         /// The claim and the outcome both sides reached.
         agreement: ScalarAgreement,
-        /// The accounting charges the evaluation incurred.
-        charges: ScalarLimits,
     },
     /// A common step refused: the request is not this claim.
     Refused(Box<ReplayRefusal>),
