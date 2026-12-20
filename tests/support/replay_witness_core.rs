@@ -177,7 +177,10 @@ pub(crate) fn selection(
 pub(crate) fn clause_request(clause: &str, snapshot: Snapshot, self_key: &str) -> ClauseRunRequest {
     let (selection, snapshots) = selection(clause, snapshot, self_key);
     let document = config_version_domain_document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()], fixture.bounds(), fixture.storage())
+            .unwrap();
     let mut request = config_version_request_for(
         witness_unit_text(),
         packages,

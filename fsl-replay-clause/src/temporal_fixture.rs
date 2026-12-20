@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Private canonical inputs for the fixed Undefined source-run fixture.
 use fsl_replay_spine::spine::{
-    ClauseRunRequest, ClauseRunSelection, ClauseRunSource, DependencyInput, OverObject,
-    SpineLimits,
+    ClauseRunRequest, ClauseRunSelection, ClauseRunSource, DependencyInput, OverObject, SpineLimits,
 };
 use fsl_semantics::model::intake::{ModelPackageDocument, ModelPackageInput};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
@@ -81,7 +80,10 @@ pub(crate) fn unit_and_packages(
     operations: &[&str],
 ) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
     let document = serde_json::to_vec(&fixture::document(operations, &[])).expect("fixture");
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()], fixture.bounds(), fixture.storage())
+            .unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -150,13 +152,18 @@ pub(crate) fn fixed_packages() -> Result<ModelPackageInput, String> {
     document
         .check_collection_maxima(u32::MAX)
         .map_err(|error| format!("counter collection limit: {error:?}"))?;
-    if document.tree().pointer("/package/identity").and_then(serde_json::Value::as_str)
+    if document
+        .tree()
+        .pointer("/package/identity")
+        .and_then(serde_json::Value::as_str)
         != Some(PACKAGE)
     {
         return Err("counter fixture has the wrong package identity".into());
     }
     let mut packages = ModelPackageInput::new();
-    packages.insert(PACKAGE.to_owned(), document, length).map_err(|error| error.to_string())?;
+    packages
+        .insert(PACKAGE.to_owned(), document, length)
+        .map_err(|error| error.to_string())?;
     Ok(packages)
 }
 

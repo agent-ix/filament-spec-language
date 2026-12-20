@@ -44,7 +44,7 @@ pub(crate) fn request_from_package(
         replay_target: target
             .try_into()
             .expect("the fixture replay target is external"),
-        source: witness_source(),
+        source: std::sync::Arc::new(witness_source()),
         invocation: None,
         observation: None,
         source_invocation: None,
