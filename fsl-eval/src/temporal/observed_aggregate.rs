@@ -5,14 +5,16 @@
 //! sample and each fixed capture after it. The finite-window route reads a
 //! duration window against the trace's time stamps through it.
 
+use crate::context::EvalContext;
 use filament_checked::model::state_graph::StatePredicate;
 use filament_checked::model::temporal::CheckedAggregateConditionsRef;
 use filament_checked::CheckedNode;
-use filament_eval::{FamilyOutcome, FamilyResult};
-use filament_exact::{Meter, Outcome, Rational, Value};
+use filament_exact::{Rational, Value};
 use fsl_package_base::CheckedPackage;
 use ix_trace_rs::implements;
 
+use super::letters::{classify, copy_value, copy_values, Classified};
+use super::numbers::Numbers;
 use super::window::{WindowRead, WindowSource};
 use super::{LetterStop, TemporalPosition, UndefinedCause};
 
@@ -48,55 +50,30 @@ pub(super) fn read(
     expression: (CheckedNode<'_>, usize),
     bindings: Vec<Value>,
     refusal: &mut Option<filament_eval::Evaluation>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Reading, LetterStop> {
     let (body, slots) = expression;
-    let evaluation = evaluate_expression(package, &Expression { body, slots }, bindings, meter)?;
-    reading(evaluation, refusal)
+    let evaluation = evaluate_expression(package, &Expression { body, slots }, bindings, ctx)?;
+    reading(ctx, evaluation, refusal)
 }
 
 /// Preserve the same whole outcome for source and admitted-package expressions.
-#[deny(clippy::wildcard_enum_match_arm)]
 #[implements("FR-063-AC-7", "FR-531-AC-76")]
 pub(super) fn reading(
+    ctx: &EvalContext<'_>,
     evaluation: filament_eval::Evaluation,
     refusal: &mut Option<filament_eval::Evaluation>,
 ) -> Result<Reading, LetterStop> {
-    if let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) = &evaluation.outcome {
-        let outcome = crate::simulation::model::ClauseOutcome::family_refusal(
-            cause.as_ref(),
-            evaluation.location.as_ref(),
-        );
-        if outcome.allocation_stop().is_some() {
-            return Err(LetterStop::NativeConstruction(Box::new(outcome)));
+    match classify(ctx, evaluation) {
+        Classified::Completed(value) => Ok(Reading::Defined(value)),
+        Classified::Undefined(cause) => Ok(Reading::Undefined(cause)),
+        Classified::Stopped(record) => Err(LetterStop::Incomplete(record)),
+        Classified::FamilyIncomplete(cause) => Err(LetterStop::FamilyIncomplete(cause)),
+        Classified::Native(stop) => Err(stop),
+        Classified::Refused(evaluation) => {
+            refusal.get_or_insert(evaluation);
+            Err(LetterStop::Refused)
         }
-    }
-    if matches!(
-        evaluation.outcome,
-        FamilyOutcome::Evaluated(Outcome::Refused(_))
-            | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_))
-    ) {
-        refusal.get_or_insert(evaluation);
-        return Err(LetterStop::Refused);
-    }
-    match evaluation.outcome {
-        FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok(Reading::Defined(value)),
-        FamilyOutcome::Evaluated(Outcome::Undefined(undefined)) => {
-            Ok(Reading::Undefined(UndefinedCause::Kernel(undefined)))
-        }
-        FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
-            Err(LetterStop::Incomplete(incomplete))
-        }
-        FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => Err(
-            LetterStop::FamilyIncomplete(Box::new(crate::semantic_incomplete::snapshot(cause))),
-        ),
-        FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) => Ok(Reading::Undefined(
-            UndefinedCause::Family(cause.undefined_record()),
-        )),
-        FamilyOutcome::Evaluated(Outcome::Refused(_))
-        | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => Err(LetterStop::Refused),
-        #[cfg(seam_probe_eval_downstream)]
-        FamilyOutcome::__SeamProbe => unreachable!("never constructed outside the probe build"),
     }
 }
 
@@ -104,7 +81,7 @@ fn evaluate_expression(
     package: &CheckedPackage,
     predicate: &Expression<'_>,
     bindings: Vec<Value>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<filament_eval::Evaluation, LetterStop> {
     let environment = Default::default();
     crate::value::evaluate_state_predicate_with(
@@ -113,7 +90,7 @@ fn evaluate_expression(
         &environment,
         None,
         bindings,
-        meter,
+        ctx,
     )
     .map_err(|_| {
         crate::temporal::letters::letter_stop(
@@ -125,11 +102,15 @@ fn evaluate_expression(
 
 /// The magnitude of a numeric value: an integer, a rational or a quantity
 /// (its magnitude, in the unit the checker converted the threshold into).
-pub(super) fn magnitude(value: Value) -> Result<Rational, LetterStop> {
+pub(super) fn magnitude(ctx: &EvalContext<'_>, value: Value) -> Result<Rational, LetterStop> {
     match value {
-        Value::Integer(value) => Ok(Rational::from_integer(value)),
+        Value::Integer(value) => Numbers::of(ctx)
+            .rational(&value)
+            .map_err(|stop| LetterStop::of_kernel(ctx, stop)),
         Value::Rational(value) => Ok(value),
-        Value::Quantity(quantity) => Ok(quantity.magnitude().clone()),
+        Value::Quantity(quantity) => Numbers::of(ctx)
+            .copy(quantity.magnitude())
+            .map_err(|stop| LetterStop::of_kernel(ctx, stop)),
         _ => Err(crate::temporal::letters::letter_stop(
             "temporal.observed-aggregate",
             "aggregate-value-is-number",
@@ -182,7 +163,7 @@ impl SampleWindowSource<'_> {
         &mut self,
         expression: Option<(CheckedNode<'_>, usize)>,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<WindowRead<Value>, LetterStop> {
         let expression = expression.ok_or_else(|| {
             crate::temporal::letters::letter_stop(
@@ -199,13 +180,13 @@ impl SampleWindowSource<'_> {
         else {
             return Ok(WindowRead::Missing);
         };
-        let mut bindings = vec![sample.clone()];
+        let mut bindings = vec![copy_value(&*ctx, sample)?];
         if self.trigger {
-            bindings.push(sample.clone());
+            bindings.push(copy_value(&*ctx, sample)?);
         }
-        bindings.extend(self.captures.iter().cloned());
+        bindings.extend(copy_values(&*ctx, &self.captures)?);
         Ok(
-            match read(self.package, expression, bindings, &mut self.refused, meter)? {
+            match read(self.package, expression, bindings, &mut self.refused, ctx)? {
                 Reading::Defined(value) => WindowRead::Defined(value),
                 Reading::Undefined(cause) => WindowRead::Undefined(cause),
             },
@@ -216,9 +197,9 @@ impl SampleWindowSource<'_> {
         &mut self,
         expression: Option<(CheckedNode<'_>, usize)>,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<WindowRead<bool>, LetterStop> {
-        match self.read(expression, position, meter)? {
+        match self.read(expression, position, ctx)? {
             WindowRead::Defined(Value::Boolean(held)) => Ok(WindowRead::Defined(held)),
             WindowRead::Defined(_) => Err(crate::temporal::letters::letter_stop(
                 "temporal.observed-aggregate",
@@ -234,22 +215,22 @@ impl WindowSource for SampleWindowSource<'_> {
     fn admits(
         &mut self,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<WindowRead<bool>, LetterStop> {
         match self.expressions.filter {
             None => Ok(WindowRead::Defined(true)),
-            filter => self.boolean(filter, position, meter),
+            filter => self.boolean(filter, position, ctx),
         }
     }
 
     fn value(
         &mut self,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<WindowRead<Rational>, LetterStop> {
         let expression = self.expressions.value;
-        match self.read(expression, position, meter)? {
-            WindowRead::Defined(value) => Ok(WindowRead::Defined(magnitude(value)?)),
+        match self.read(expression, position, ctx)? {
+            WindowRead::Defined(value) => Ok(WindowRead::Defined(magnitude(&*ctx, value)?)),
             WindowRead::Undefined(cause) => Ok(WindowRead::Undefined(cause)),
             WindowRead::Missing => Ok(WindowRead::Missing),
         }
@@ -258,9 +239,9 @@ impl WindowSource for SampleWindowSource<'_> {
     fn predicate(
         &mut self,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<WindowRead<bool>, LetterStop> {
         let expression = self.expressions.predicate;
-        self.boolean(expression, position, meter)
+        self.boolean(expression, position, ctx)
     }
 }

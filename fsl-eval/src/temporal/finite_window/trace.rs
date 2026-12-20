@@ -2,11 +2,13 @@
 //! The timestamped trace and its progress (FR-501 Inputs).
 
 use super::cover::{ClockCover, Extent, StampInterval};
+use crate::context::EvalContext;
 use crate::temporal::ledger::{ProgressClosure, ProgressCompleteness};
+use crate::temporal::letters::LetterStop;
+use crate::temporal::numbers::Numbers;
 use crate::temporal::outcome::TemporalRefusal;
 use crate::temporal::position::TemporalPosition;
 use crate::temporal::window::{PastWindow, WindowTrace};
-use filament_exact::{Integer, Rational};
 
 /// Whether the completeness assertion covers every tick up to `tick`.
 pub(super) fn covers(completeness: ProgressCompleteness, tick: i128) -> bool {
@@ -212,12 +214,13 @@ impl TimestampedTrace {
     pub(crate) fn aggregate_window_trace(
         &self,
         window: &PastWindow,
-    ) -> Result<WindowTrace, crate::temporal::window::WindowRefusal> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<WindowTrace, LetterStop> {
         match window {
             PastWindow::Positions { .. } => Ok(WindowTrace::positions(
                 u64::try_from(self.len()).unwrap_or(u64::MAX),
             )),
-            PastWindow::Duration { .. } => self.timed_window_trace(),
+            PastWindow::Duration { .. } => self.timed_window_trace(ctx),
         }
     }
 
@@ -226,13 +229,16 @@ impl TimestampedTrace {
     /// (FR-194 "Evaluation").
     pub(crate) fn timed_window_trace(
         &self,
-    ) -> Result<WindowTrace, crate::temporal::window::WindowRefusal> {
-        WindowTrace::timed(
-            self.positions
-                .iter()
-                .map(|position| Rational::from_integer(Integer::from(position.stamp)))
-                .collect(),
-        )
+        ctx: &EvalContext<'_>,
+    ) -> Result<WindowTrace, LetterStop> {
+        let numbers = Numbers::of(ctx);
+        let stamps = self
+            .positions
+            .iter()
+            .map(|position| numbers.from_count(position.stamp))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|stop| LetterStop::of_kernel(ctx, stop))?;
+        WindowTrace::timed(stamps, ctx)
     }
 
     /// Admit `positions`, given in any order. A trace with no position is

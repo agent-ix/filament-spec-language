@@ -30,34 +30,36 @@
 //! one full period past the window's lower end. Every value of a lasso is
 //! two-valued except an undefined atom's.
 //!
-//! Work: one unit for each atom read at a position, one for each (node,
-//! position) value and one for each window position a scan reads.
+//! Steps: each atom read at a position, each (node, position) value and each
+//! window position a scan reads is one dispatch of the context's step
+//! counter, which is a diagnostic and never a bound. The derived tables (the
+//! unrolled stamps of a lasso and the table of node values) reserve their
+//! bytes from the context's pending owner while they live.
 
+use crate::context::EvalContext;
 use filament_checked::model::temporal::{
     BinaryTemporal, CheckedFormula, CheckedInterval, CheckedTemporalClause, FormulaNode,
     TemporalProfile, UnaryTemporal,
 };
-use filament_exact::{Charge, ChargePoint, Incomplete, Integer, Meter, NonZeroInteger, Rational};
+use filament_exact::{Integer, OrderingOperator, Rational};
 use filament_semantic_value::bound::TimedInterval;
+use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 
 use super::letters::{AtomReading, LetterStop, TemporalLetters, UndefinedCause};
+use super::numbers::Numbers;
 use super::outcome::{
     InsufficientDataEvaluation, TemporalOutcome, TemporalRefusal, UndefinedEvaluation,
 };
 use super::plan::fault;
 use super::position::{PositionRefusal, TemporalPosition};
 
-mod plan_funding;
-
-/// The named point every unit of work charges, as the step evaluator does:
-/// `temporal.visit`.
-pub(super) const VISIT: ChargePoint = ChargePoint::TemporalVisit;
+mod prepare;
 
 /// A finite timed trace (FR-231 "Inputs"): the time stamp of each position,
 /// in the clause binding's unit, non-negative and non-decreasing. It is a
 /// prefix of a time-divergent behaviour whose continuation is unknown.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct TimedTrace {
     pub(super) stamps: Vec<Rational>,
     /// The latest time through which a finite recording is complete.
@@ -72,7 +74,7 @@ pub struct TimedTrace {
 
 /// The loop of a timed lasso (ADR-026 CT-2): the position its end re-enters
 /// and its total delay.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub(super) struct TimedLoop {
     pub(super) start: usize,
     pub(super) delay: Rational,
@@ -80,46 +82,27 @@ pub(super) struct TimedLoop {
 
 impl TimedTrace {
     /// The trace whose position `i` has the stamp `stamps[i]`, refusing an
-    /// empty trace, a negative stamp and a stamp below its predecessor.
-    #[implements("FR-1012-AC-19")]
-    pub fn new(stamps: Vec<Rational>) -> Result<Self, TemporalRefusal> {
-        match Self::new_with_operations(stamps, |left, right| {
-            Ok::<_, std::convert::Infallible>(left.cmp(right))
-        }) {
-            Ok(result) => result,
-            Err(impossible) => match impossible {},
-        }
-    }
-
-    /// Validate original stamps through the caller's native funding callback.
-    /// Ready stamp storage is moved, not copied or charged a second time.
+    /// empty trace, a negative stamp and a stamp below its predecessor. The
+    /// stamps are compared under the bounds and storage of `ctx`.
     ///
     /// # Errors
-    /// Original native funding failure is separate from trace-shape refusal.
+    ///
+    /// The shape refusals above, and [`TemporalRefusal::Stopped`] where a
+    /// comparison stops at a bound or an interruption.
     #[implements("FR-1012-AC-19")]
-    pub(crate) fn new_with_funding<E>(
-        stamps: Vec<Rational>,
-        before: &mut impl FnMut(filament_exact::ValueFundingRequest) -> Result<(), E>,
-    ) -> Result<Result<Self, TemporalRefusal>, filament_exact::ValueFundingError<E>> {
-        Self::new_with_operations(stamps, |left, right| {
-            left.compare_with_funding(right, before)
-        })
-    }
-
-    #[implements("FR-1012-AC-19")]
-    fn new_with_operations<E>(
-        stamps: Vec<Rational>,
-        compare: impl FnMut(&Rational, &Rational) -> Result<std::cmp::Ordering, E>,
-    ) -> Result<Result<Self, TemporalRefusal>, E> {
-        if let Some(refusal) = validate_stamps_with(&stamps, compare)? {
-            return Ok(Err(refusal));
+    pub fn new(stamps: Vec<Rational>, ctx: &EvalContext<'_>) -> Result<Self, TemporalRefusal> {
+        let numbers = Numbers::of(ctx);
+        if let Some(refusal) =
+            validate_stamps(&stamps, &numbers).map_err(|stop| super::visit::refusal(ctx, stop))?
+        {
+            return Err(refusal);
         }
-        Ok(Ok(Self {
+        Ok(Self {
             stamps,
             through: None,
             looping: None,
             locked: None,
-        }))
+        })
     }
 
     /// The finite trace that ends in a time-lock at `stamp` (FR-416): time
@@ -131,24 +114,48 @@ impl TimedTrace {
     /// # Errors
     ///
     /// [`TemporalRefusal::LockBeforeLastStamp`] where `stamp` precedes the
-    /// last position, and [`TemporalRefusal::LockedLasso`] for a
-    /// lasso, whose time diverges.
-    pub fn locked_at(mut self, stamp: Rational, reached: bool) -> Result<Self, TemporalRefusal> {
+    /// last position, [`TemporalRefusal::LockedLasso`] for a
+    /// lasso, whose time diverges, and [`TemporalRefusal::Stopped`] where the
+    /// comparison stops at a bound or an interruption.
+    pub fn locked_at(
+        mut self,
+        stamp: Rational,
+        reached: bool,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, TemporalRefusal> {
         if self.looping.is_some() {
             return Err(TemporalRefusal::LockedLasso);
         }
-        if self.stamps.last().is_some_and(|last| &stamp < last) {
-            return Err(TemporalRefusal::LockBeforeLastStamp);
+        if let Some(last) = self.stamps.last() {
+            let before = Numbers::of(ctx)
+                .holds(OrderingOperator::Less, &stamp, last)
+                .map_err(|stop| super::visit::refusal(ctx, stop))?;
+            if before {
+                return Err(TemporalRefusal::LockBeforeLastStamp);
+            }
         }
         self.locked = Some((stamp, reached));
         Ok(self)
     }
 
     /// The finite trace whose recording is complete through `through`.
-    pub fn through(stamps: Vec<Rational>, through: Rational) -> Result<Self, TemporalRefusal> {
-        let mut trace = Self::new(stamps)?;
-        if trace.stamps.last().is_some_and(|last| &through < last) {
-            return Err(TemporalRefusal::ThroughBeforeLastStamp);
+    ///
+    /// # Errors
+    ///
+    /// What [`Self::new`] refuses, and [`TemporalRefusal::ThroughBeforeLastStamp`].
+    pub fn through(
+        stamps: Vec<Rational>,
+        through: Rational,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, TemporalRefusal> {
+        let mut trace = Self::new(stamps, ctx)?;
+        if let Some(last) = trace.stamps.last() {
+            let before = Numbers::of(ctx)
+                .holds(OrderingOperator::Less, &through, last)
+                .map_err(|stop| super::visit::refusal(ctx, stop))?;
+            if before {
+                return Err(TemporalRefusal::ThroughBeforeLastStamp);
+            }
         }
         trace.through = Some(through);
         Ok(trace)
@@ -167,76 +174,85 @@ impl TimedTrace {
         stamps: Vec<Rational>,
         loop_start: u64,
         loop_delay: Rational,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self, TemporalRefusal> {
-        let trace = Self::new(stamps)?;
-        match Self::lasso_with_operations(
-            trace,
-            loop_start,
-            loop_delay,
-            |left, right| Ok::<_, std::convert::Infallible>(left.cmp(right)),
-            |left, right| Ok::<_, std::convert::Infallible>(left.add(right)),
-        ) {
-            Ok(result) => result,
-            Err(impossible) => match impossible {},
-        }
-    }
-
-    /// The same original timed lasso with funded numeric validation.
-    ///
-    /// # Errors
-    /// Original funding failure remains separate from the original refusal.
-    #[implements("FR-1012-AC-19")]
-    pub(crate) fn lasso_with_funding<E>(
-        stamps: Vec<Rational>,
-        loop_start: u64,
-        loop_delay: Rational,
-        before: &mut impl FnMut(filament_exact::ValueFundingRequest) -> Result<(), E>,
-    ) -> Result<Result<Self, TemporalRefusal>, filament_exact::ValueFundingError<E>> {
-        let trace = match Self::new_with_funding(stamps, before)? {
-            Ok(trace) => trace,
-            Err(refusal) => return Ok(Err(refusal)),
-        };
-        let original = std::cell::RefCell::new(before);
-        Self::lasso_with_operations(
-            trace,
-            loop_start,
-            loop_delay,
-            |left, right| left.compare_with_funding(right, &mut **original.borrow_mut()),
-            |left, right| left.add_with_funding(right, &mut **original.borrow_mut()),
-        )
-    }
-
-    #[implements("FR-1012-AC-19")]
-    fn lasso_with_operations<E>(
-        trace: Self,
-        loop_start: u64,
-        loop_delay: Rational,
-        mut compare: impl FnMut(&Rational, &Rational) -> Result<std::cmp::Ordering, E>,
-        mut add: impl FnMut(&Rational, &Rational) -> Result<Rational, E>,
-    ) -> Result<Result<Self, TemporalRefusal>, E> {
+        let trace = Self::new(stamps, ctx)?;
+        let stopped = |stop| super::visit::refusal(ctx, stop);
         let Some(start) = usize::try_from(loop_start)
             .ok()
             .filter(|start| *start < trace.stamps.len())
         else {
-            return Ok(Err(TemporalRefusal::EmptyLoop));
+            return Err(TemporalRefusal::EmptyLoop);
         };
-        if !compare(&loop_delay, &Rational::from_integer(Integer::zero()))?.is_gt() {
-            return Ok(Err(TemporalRefusal::NonPositiveLoopDelay));
+        let numbers = Numbers::of(ctx);
+        let zero = numbers.zero().map_err(stopped)?;
+        if !numbers
+            .holds(OrderingOperator::Greater, &loop_delay, &zero)
+            .map_err(stopped)?
+        {
+            return Err(TemporalRefusal::NonPositiveLoopDelay);
         }
-        let reentry = add(&trace.stamps[start], &loop_delay)?;
+        let reentry = numbers
+            .add(&trace.stamps[start], &loop_delay)
+            .map_err(stopped)?;
         if let Some(last) = trace.stamps.last() {
-            if compare(&reentry, last)?.is_lt() {
-                return Ok(Err(TemporalRefusal::LoopReentersBeforeLastStamp));
+            if numbers
+                .holds(OrderingOperator::Less, &reentry, last)
+                .map_err(stopped)?
+            {
+                return Err(TemporalRefusal::LoopReentersBeforeLastStamp);
             }
         }
-        Ok(Ok(Self {
+        Ok(Self {
             looping: Some(TimedLoop {
                 start,
                 delay: loop_delay,
             }),
             through: None,
             ..trace
-        }))
+        })
+    }
+
+    /// A copy of this trace under the bounds and storage of `ctx`.
+    ///
+    /// # Errors
+    ///
+    /// The stop of a copy that exceeds a bound or is interrupted.
+    pub fn copy(&self, ctx: &EvalContext<'_>) -> Result<Self, TemporalRefusal> {
+        let numbers = Numbers::of(ctx);
+        let stopped = |stop| super::visit::refusal(ctx, stop);
+        let mut stamps = Vec::new();
+        stamps.try_reserve_exact(self.stamps.len()).map_err(|_| {
+            TemporalRefusal::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                requested: self
+                    .stamps
+                    .len()
+                    .saturating_mul(std::mem::size_of::<Rational>()),
+            })
+        })?;
+        for stamp in &self.stamps {
+            stamps.push(numbers.copy(stamp).map_err(stopped)?);
+        }
+        let one = |value: &Rational| numbers.copy(value).map_err(stopped);
+        Ok(Self {
+            stamps,
+            through: self.through.as_ref().map(one).transpose()?,
+            looping: self
+                .looping
+                .as_ref()
+                .map(|looping| {
+                    Ok(TimedLoop {
+                        start: looping.start,
+                        delay: one(&looping.delay)?,
+                    })
+                })
+                .transpose()?,
+            locked: self
+                .locked
+                .as_ref()
+                .map(|(stamp, reached)| Ok((one(stamp)?, *reached)))
+                .transpose()?,
+        })
     }
 
     /// The time stamp of each represented position, in position order.
@@ -286,14 +302,14 @@ impl Tri {
 
 /// Why evaluation stopped before a value.
 pub(super) enum Stop {
-    Incomplete(Incomplete),
+    Incomplete(Box<StopRecord>),
     FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
     Refused(TemporalRefusal),
 }
 
-impl From<Incomplete> for Stop {
-    fn from(incomplete: Incomplete) -> Self {
-        Self::Incomplete(incomplete)
+impl From<Box<StopRecord>> for Stop {
+    fn from(record: Box<StopRecord>) -> Self {
+        Self::Incomplete(record)
     }
 }
 
@@ -301,7 +317,9 @@ impl From<LetterStop> for Stop {
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn from(stop: LetterStop) -> Self {
         match stop {
-            LetterStop::PopulationRefused { at, refusal } => Self::Refused(TemporalRefusal::PopulationRefused { at, refusal }),
+            LetterStop::PopulationRefused { at, refusal } => {
+                Self::Refused(TemporalRefusal::PopulationRefused { at, refusal })
+            }
             LetterStop::NativeConstruction(outcome) => {
                 Self::Refused(TemporalRefusal::NativeConstruction(outcome))
             }
@@ -341,23 +359,6 @@ impl<'a> Window<'a> {
             Some(CheckedInterval::Steps(_)) => Err(broken("timed-clause-holds-timed-intervals")),
         }
     }
-
-    /// Whether the difference `offset >= 0` lies in the window.
-    fn contains(self, offset: &Rational) -> bool {
-        self.0.is_none_or(|interval| interval.contains(offset))
-    }
-
-    /// Whether some difference of the window is at least `offset`.
-    fn reaches(self, offset: &Rational) -> bool {
-        self.0.is_none_or(|interval| interval.reaches(offset))
-    }
-
-    /// Whether `through` closes every possible position in this window.
-    fn complete_by(self, offset: &Rational) -> bool {
-        self.0
-            .and_then(TimedInterval::upper)
-            .is_some_and(|upper| upper <= offset)
-    }
 }
 
 /// The repetition of a timed lasso's last unrolled loop copy (FR-231
@@ -371,22 +372,31 @@ struct Tail<'a> {
 }
 
 /// The reference evaluator over one trace.
-struct Evaluator<'a> {
+struct Evaluator<'a, 'c> {
     stamps: &'a [Rational],
     /// The lasso's repetition past the last stamp; none for a finite prefix.
     tail: Option<Tail<'a>>,
     /// The finite recording's completeness boundary; none for an open prefix.
     trace_through: Option<&'a Rational>,
-    meter: &'a mut Meter,
-    fund_plan_word: bool,
+    ctx: &'a mut EvalContext<'c>,
     /// The value of each formula node at each position, once computed.
     values: Vec<Vec<Tri>>,
 }
 
-impl Evaluator<'_> {
+impl<'a> Evaluator<'a, '_> {
+    /// One dispatch of the step counter.
     fn charge(&mut self) -> Result<(), Stop> {
-        self.meter.charge(Charge::new(VISIT))?;
+        super::visit::visit(self.ctx)?;
         Ok(())
+    }
+
+    /// An exact-number operation under the bounds and storage of the
+    /// context, its kernel stop read at this point of the evaluation.
+    fn number<T>(
+        &self,
+        apply: impl FnOnce(&Numbers<'_>) -> Result<T, filament_exact::Stop>,
+    ) -> Result<T, Stop> {
+        apply(&Numbers::of(&*self.ctx)).map_err(|stop| prepare::kernel(&*self.ctx, stop))
     }
 
     fn value(&self, node: usize, position: usize) -> Result<Tri, Stop> {
@@ -397,72 +407,57 @@ impl Evaluator<'_> {
             .ok_or_else(|| broken("operand-valued-first"))
     }
 
-    fn stamp(&self, position: usize) -> Result<&Rational, Stop> {
-        self.stamps
+    fn stamp(&self, position: usize) -> Result<&'a Rational, Stop> {
+        let stamps: &'a [Rational] = self.stamps;
+        stamps
             .get(position)
             .ok_or_else(|| broken("position-has-a-stamp"))
     }
 
-    fn origin_stamp(&mut self, position: usize) -> Result<Rational, Stop> {
-        let stamp = self.stamps.get(position).ok_or_else(|| broken("position-has-a-stamp"))?;
-        if self.fund_plan_word {
-            plan_funding::copy_stamp(stamp, self.meter)
+    fn difference(
+        &self,
+        position: usize,
+        origin: &Rational,
+        future: bool,
+    ) -> Result<Rational, Stop> {
+        let stamp = self.stamp(position)?;
+        let (left, right) = if future {
+            (stamp, origin)
         } else {
-            Ok(stamp.clone())
-        }
-    }
-
-    fn difference(&mut self, position: usize, origin: &Rational, future: bool) -> Result<Rational, Stop> {
-        let stamp = self.stamps.get(position).ok_or_else(|| broken("position-has-a-stamp"))?;
-        let (left, right) = if future { (stamp, origin) } else { (origin, stamp) };
-        self.subtract(left, right)
-    }
-
-    fn subtract(&mut self, left: &Rational, right: &Rational) -> Result<Rational, Stop> {
-        if self.fund_plan_word {
-            plan_funding::number(self.meter, |mut fund| left.sub_with_funding(right, &mut fund))
-        } else {
-            Ok(left.sub(right))
-        }
-    }
-
-    fn reaches(&mut self, window: Window<'_>, offset: &Rational) -> Result<bool, Stop> {
-        if !self.fund_plan_word {
-            return Ok(window.reaches(offset));
-        }
-        let Some((limit, closed)) = window.0.and_then(|w| w.upper().map(|upper| (upper, w.upper_closed()))) else {
-            return Ok(true);
+            (origin, stamp)
         };
-        let order = plan_funding::number(self.meter, |mut fund| offset.compare_with_funding(limit, &mut fund))?;
-        Ok(order.is_lt() || (closed && order.is_eq()))
+        self.number(|numbers| numbers.sub(left, right))
     }
 
-    fn within_lower(&mut self, window: Window<'_>, offset: &Rational) -> Result<bool, Stop> {
-        if !self.fund_plan_word {
-            return Ok(window.contains(offset));
-        }
+    /// Whether some difference of the window is at least `offset`.
+    fn reaches(&self, window: Window<'_>, offset: &Rational) -> Result<bool, Stop> {
         let Some(interval) = window.0 else {
             return Ok(true);
         };
-        let order = plan_funding::number(self.meter, |mut fund| offset.compare_with_funding(interval.lower(), &mut fund))?;
-        Ok(order.is_gt() || (interval.lower_closed() && order.is_eq()))
+        self.number(|numbers| interval.reaches(offset, numbers.bounds(), numbers.storage()))
+    }
+
+    /// Whether `offset` is within the window's lower end; the upper end is
+    /// [`Self::reaches`].
+    fn within_lower(&self, window: Window<'_>, offset: &Rational) -> Result<bool, Stop> {
+        let Some(interval) = window.0 else {
+            return Ok(true);
+        };
+        let operator = if interval.lower_closed() {
+            OrderingOperator::GreaterOrEqual
+        } else {
+            OrderingOperator::Greater
+        };
+        self.number(|numbers| numbers.holds(operator, offset, interval.lower()))
     }
 
     /// Whether the finite recording reaches the upper edge of `window`.
-    /// Tick-plan evaluation funds this rational comparison on its original
-    /// meter; ordinary finite-prefix evaluation keeps its existing path.
     #[implements("FR-1012-AC-23")]
-    fn complete_by(&mut self, window: Window<'_>, offset: &Rational) -> Result<bool, Stop> {
-        if !self.fund_plan_word {
-            return Ok(window.complete_by(offset));
-        }
+    fn complete_by(&self, window: Window<'_>, offset: &Rational) -> Result<bool, Stop> {
         let Some(upper) = window.0.and_then(TimedInterval::upper) else {
             return Ok(false);
         };
-        let order = plan_funding::number(self.meter, |mut fund| {
-            upper.compare_with_funding(offset, &mut fund)
-        })?;
-        Ok(!order.is_gt())
+        self.number(|numbers| numbers.holds(OrderingOperator::LessOrEqual, upper, offset))
     }
 
     /// `eventually`/`until` at `i` (`always`/`release` when `dual`): the
@@ -475,12 +470,12 @@ impl Evaluator<'_> {
         witness: usize,
         dual: bool,
     ) -> Result<Tri, Stop> {
-        let here = self.origin_stamp(i)?;
+        let here = self.stamp(i)?;
         let mut acc = Tri::False;
         let mut held = Tri::True;
         for j in i..self.stamps.len() {
             self.charge()?;
-            let offset = self.difference(j, &here, true)?;
+            let offset = self.difference(j, here, true)?;
             if !self.reaches(window, &offset)? {
                 // Every later position, represented or not, lies past the
                 // window.
@@ -501,15 +496,14 @@ impl Evaluator<'_> {
             return self.future_past_the_trace(tail, here, window, guard, witness, dual, acc, held);
         }
         // A position past the prefix has a stamp of at least the last one.
-        let last_index = self.stamps.len().checked_sub(1).ok_or_else(|| broken("trace-not-empty"))?;
-        let last = self.difference(last_index, &here, true)?;
+        let last_index = self
+            .stamps
+            .len()
+            .checked_sub(1)
+            .ok_or_else(|| broken("trace-not-empty"))?;
+        let last = self.difference(last_index, here, true)?;
         let through_remainder = match self.trace_through {
-            Some(through) if self.fund_plan_word => {
-                Some(plan_funding::number(self.meter, |mut fund| {
-                    through.sub_with_funding(&here, &mut fund)
-                })?)
-            }
-            Some(through) => Some(through.sub(&here)),
+            Some(through) => Some(self.number(|numbers| numbers.sub(through, here))?),
             None => None,
         };
         let incomplete_through = match through_remainder.as_ref() {
@@ -529,7 +523,7 @@ impl Evaluator<'_> {
     fn future_past_the_trace(
         &mut self,
         tail: Tail<'_>,
-        here: Rational,
+        here: &Rational,
         window: Window<'_>,
         guard: Option<usize>,
         witness: usize,
@@ -546,16 +540,13 @@ impl Evaluator<'_> {
         let mut in_window = 0_usize;
         loop {
             self.charge()?;
-            let count = Rational::from_integer(Integer::from(repetition));
             let base = self.stamp(copy)?;
-            let stamp = if self.fund_plan_word {
-                let base = &self.stamps[copy];
-                let amount = plan_funding::number(self.meter, |mut fund| tail.delay.mul_with_funding(&count, &mut fund))?;
-                plan_funding::number(self.meter, |mut fund| base.add_with_funding(&amount, &mut fund))?
-            } else {
-                base.add(&tail.delay.mul(&count))
-            };
-            let offset = self.subtract(&stamp, &here)?;
+            let stamp = self.number(|numbers| {
+                let count = numbers.from_count(repetition)?;
+                let amount = numbers.mul(tail.delay, &count)?;
+                numbers.add(base, &amount)
+            })?;
+            let offset = self.number(|numbers| numbers.sub(&stamp, here))?;
             if !self.reaches(window, &offset)? {
                 return Ok(acc.flip(dual));
             }
@@ -571,18 +562,15 @@ impl Evaluator<'_> {
             // window once `loop_len` consecutive positions were: positions
             // that share a stamp are separate classes, so a stamp-based test
             // would stop early.
-            in_window = if inside {
-                in_window + 1
-            } else {
-                0
-            };
+            in_window = if inside { in_window + 1 } else { 0 };
             if acc == Tri::True || held == Tri::False || in_window >= tail.loop_len {
                 return Ok(acc.flip(dual));
             }
             copy += 1;
             if copy == len {
                 copy = first;
-                repetition = repetition.checked_add(1)
+                repetition = repetition
+                    .checked_add(1)
                     .ok_or(Stop::Refused(TemporalRefusal::TraceTooLong))?;
             }
         }
@@ -597,12 +585,12 @@ impl Evaluator<'_> {
         witness: usize,
         dual: bool,
     ) -> Result<Tri, Stop> {
-        let here = self.origin_stamp(i)?;
+        let here = self.stamp(i)?;
         let mut acc = Tri::False;
         let mut held = Tri::True;
         for j in (0..=i).rev() {
             self.charge()?;
-            let offset = self.difference(j, &here, false)?;
+            let offset = self.difference(j, here, false)?;
             if !self.reaches(window, &offset)? {
                 break;
             }
@@ -696,13 +684,15 @@ fn read_atoms<L: TemporalLetters>(
     for position in 0..represented {
         let at =
             TemporalPosition::new(u64::try_from(position).map_err(|_| broken("position-in-u64"))?);
-        match super::letters::enter_position(letters, at, evaluator.meter) {
+        match super::letters::enter_position(letters, at, evaluator.ctx) {
             Ok(()) => {}
             Err(LetterStop::PopulationRefused { refusal, .. }) => {
                 read.population_refusal = Some((at, refusal));
                 return Ok(read);
             }
-            Err(LetterStop::Refused) => return Err(Stop::Refused(TemporalRefusal::ConditionRefused { at })),
+            Err(LetterStop::Refused) => {
+                return Err(Stop::Refused(TemporalRefusal::ConditionRefused { at }))
+            }
             Err(stop) => return Err(stop.into()),
         }
         for atom in atom_indices(formula) {
@@ -710,7 +700,7 @@ fn read_atoms<L: TemporalLetters>(
             let id = formula
                 .node_id(atom)
                 .ok_or_else(|| broken("atom-has-node-id"))?;
-            let value = match letters.atom(id, at, &mut *evaluator.meter)? {
+            let value = match letters.atom(id, at, &mut *evaluator.ctx)? {
                 AtomReading::True => Tri::True,
                 AtomReading::False => Tri::False,
                 AtomReading::Undefined(UndefinedCause::InsufficientData(data)) => {
@@ -753,7 +743,10 @@ fn read_atoms<L: TemporalLetters>(
 }
 
 fn atom_indices(formula: &CheckedFormula) -> impl Iterator<Item = usize> + '_ {
-    formula.nodes().iter().enumerate()
+    formula
+        .nodes()
+        .iter()
+        .enumerate()
         .filter(|(_, node)| matches!(node, FormulaNode::Holds))
         .map(|(index, _)| index)
 }
@@ -771,14 +764,14 @@ pub fn evaluate_timed_at<L: TemporalLetters>(
     trace: &TimedTrace,
     position: TemporalPosition,
     letters: &mut L,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<TemporalOutcome, TemporalRefusal> {
     if clause.profile() != TemporalProfile::Timed {
         return Err(TemporalRefusal::NotTimedProfile {
             profile: clause.profile(),
         });
     }
-    evaluate_timed_formula_at(clause.formula(), trace, position, letters, meter)
+    evaluate_timed_formula_at(clause.formula(), trace, position, letters, ctx)
 }
 
 /// [`evaluate_timed_at`] over a formula checked under the timed profile
@@ -794,9 +787,9 @@ pub fn evaluate_timed_formula_at<L: TemporalLetters>(
     trace: &TimedTrace,
     position: TemporalPosition,
     letters: &mut L,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<TemporalOutcome, TemporalRefusal> {
-    evaluate_formula_at(formula, trace, position, letters, meter, false)
+    evaluate_formula_at(formula, trace, position, letters, ctx, false)
 }
 
 /// Read an activation's actual entry in the shared unrolled table, preserving
@@ -807,101 +800,105 @@ pub(super) fn evaluate_activation_at<L: TemporalLetters>(
     trace: &TimedTrace,
     position: TemporalPosition,
     letters: &mut L,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<TemporalOutcome, TemporalRefusal> {
     if clause.profile() != TemporalProfile::Timed {
         return Err(TemporalRefusal::NotTimedProfile {
             profile: clause.profile(),
         });
     }
-    evaluate_formula_at(clause.formula(), trace, position, letters, meter, true)
+    evaluate_formula_at(clause.formula(), trace, position, letters, ctx, true)
 }
 
 #[cfg(test)]
-mod through_funding_tests {
+mod through_tests {
     use super::*;
-    use filament_exact::ScalarLimits;
+    use crate::temporal::testing::{bounds, value_limits, with_context};
+    use filament_exact::{Bounds, Cancel, CancelCause};
     use ix_trace_rs::trace;
 
     fn rational(numerator: u64, denominator: u64) -> Rational {
-        Rational::from_integer(Integer::from(numerator))
-            .div(&Rational::from_integer(Integer::from(denominator)))
-            .expect("non-zero denominator")
+        let (bounds, storage) = (
+            bounds(),
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 20),
+        );
+        Rational::from_parts(
+            &Integer::from(numerator),
+            &Integer::from(denominator),
+            &bounds,
+            &storage,
+        )
+        .expect("non-zero denominator")
     }
 
-    fn evaluator<'a>(meter: &'a mut Meter) -> Evaluator<'a> {
-        Evaluator {
-            stamps: &[],
-            tail: None,
-            trace_through: None,
-            meter,
-            fund_plan_word: true,
-            values: Vec::new(),
-        }
+    fn interval() -> TimedInterval {
+        let (bounds, storage) = (
+            bounds(),
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 20),
+        );
+        TimedInterval::new(
+            rational(0, 1),
+            true,
+            rational(1, 1),
+            true,
+            &bounds,
+            &storage,
+        )
+        .expect("valid interval")
     }
 
     #[trace("FR-1012-AC-23")]
     #[test]
     fn finite_through_completeness_keeps_the_closed_upper_boundary() {
-        let interval = filament_semantic_value::bound::TimedInterval::new(
-            rational(0, 1),
-            true,
-            rational(1, 1),
-            true,
-        ).expect("valid interval");
+        let interval = interval();
         let window = Window(Some(&interval));
         for (through, complete) in [
             (rational(1, 2), false),
             (rational(1, 1), true),
             (rational(3, 2), true),
         ] {
-            let trace = TimedTrace::through(vec![rational(0, 1)], through.clone())
-                .expect("valid finite through trace");
-            let mut meter = Meter::new(crate::test_support::scalar_limits());
-            let mut evaluator = Evaluator {
-                stamps: &trace.stamps,
-                tail: None,
-                trace_through: trace.through.as_ref(),
-                meter: &mut meter,
-                fund_plan_word: true,
-                values: vec![vec![Tri::False]],
-            };
-            assert_eq!(
-                evaluator
-                    .future(0, window, None, 0, false)
-                    .unwrap_or_else(|_| panic!("funded finite through evaluation is admitted")),
-                if complete { Tri::False } else { Tri::Unknown },
-                "through={through}",
-            );
+            let bounds = bounds();
+            with_context(&bounds, |ctx| {
+                let trace = TimedTrace::through(vec![rational(0, 1)], through, &*ctx)
+                    .expect("valid finite through trace");
+                let mut evaluator = Evaluator {
+                    stamps: &trace.stamps,
+                    tail: None,
+                    trace_through: trace.through.as_ref(),
+                    ctx,
+                    values: vec![vec![Tri::False]],
+                };
+                assert_eq!(
+                    evaluator
+                        .future(0, window, None, 0, false)
+                        .unwrap_or_else(|_| panic!("finite through evaluation is admitted")),
+                    if complete { Tri::False } else { Tri::Unknown },
+                );
+            });
         }
     }
 
     #[trace("FR-1012-AC-23")]
     #[test]
-    fn finite_through_comparison_keeps_the_first_meter_denial() {
-        let interval = filament_semantic_value::bound::TimedInterval::new(
-            rational(0, 1),
-            true,
-            rational(1, 1),
-            true,
-        ).expect("valid interval");
-        let mut limits: ScalarLimits =
-            *Meter::new(crate::test_support::scalar_limits()).limits();
-        limits.work_units = 0;
-        let mut meter = Meter::new(limits);
-        assert!(matches!(
-            evaluator(&mut meter).complete_by(Window(Some(&interval)), &rational(1, 1)),
-            Err(Stop::Incomplete(_)),
-        ));
-
-        let cancel = filament_exact::Cancel::new();
-        cancel.cancel(filament_exact::CancelCause::Requested);
-        let mut meter = Meter::new(crate::test_support::scalar_limits()).with_cancel(cancel.clone());
-        assert!(matches!(
-            evaluator(&mut meter).complete_by(Window(Some(&interval)), &rational(1, 1)),
-            Err(Stop::Incomplete(_)),
-        ));
-        assert_eq!(cancel.tripped(), Some(filament_exact::CancelCause::Requested));
+    fn a_cancelled_comparison_is_a_stop_and_not_a_value() {
+        let interval = interval();
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Requested);
+        let bounds = Bounds::new(value_limits(), cancel.clone());
+        with_context(&bounds, |ctx| {
+            let evaluator = Evaluator {
+                stamps: &[],
+                tail: None,
+                trace_through: None,
+                ctx,
+                values: Vec::new(),
+            };
+            assert!(matches!(
+                evaluator.complete_by(Window(Some(&interval)), &rational(1, 1)),
+                Err(Stop::Incomplete(_)),
+            ));
+        });
+        assert_eq!(cancel.tripped(), Some(CancelCause::Requested));
     }
 }
 
@@ -911,12 +908,12 @@ mod through_funding_tests {
 pub(super) fn activation_positions(
     clause: &CheckedTemporalClause,
     trace: &TimedTrace,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<std::ops::Range<usize>, Stop> {
     let end = match clause.activation() {
         filament_checked::model::temporal::Activation::Origin => 1,
         filament_checked::model::temporal::Activation::Each { .. } => match &trace.looping {
-            Some(looping) => plan_funding::position_count(trace, looping, clause.formula(), meter)?,
+            Some(looping) => prepare::position_count(trace, looping, clause.formula(), ctx)?,
             None => trace.stamps.len(),
         },
     };
@@ -929,22 +926,22 @@ fn evaluate_formula_at<L: TemporalLetters>(
     trace: &TimedTrace,
     position: TemporalPosition,
     letters: &mut L,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
     activation: bool,
 ) -> Result<TemporalOutcome, TemporalRefusal> {
     let represented = trace.stamps.len();
-    let stamps = match (&trace.looping, activation) {
-        (None, false) => Ok(trace.stamps.clone()),
-        (None, true) => plan_funding::copy_trace(trace, meter),
-        (Some(looping), false) => unrolled(trace, looping, formula, meter),
-        (Some(looping), true) => plan_funding::unroll(trace, looping, formula, meter),
+    let unrolled = match &trace.looping {
+        None => None,
+        Some(looping) => match prepare::unroll(trace, looping, formula, ctx) {
+            Ok(unrolled) => Some(unrolled),
+            Err(stop) => return outcome_of(stop),
+        },
     };
-    let stamps = match stamps {
-        Ok(stamps) => stamps,
-        Err(Stop::Incomplete(incomplete)) => return Ok(TemporalOutcome::Incomplete(incomplete)),
-        Err(Stop::FamilyIncomplete(cause)) => return Ok(TemporalOutcome::FamilyIncomplete(cause)),
-        Err(Stop::Refused(refusal)) => return Err(refusal),
-    };
+    let stamps: &[Rational] = unrolled
+        .as_ref()
+        .map_or(trace.stamps.as_slice(), |unrolled| {
+            unrolled.stamps.as_slice()
+        });
     let tail = trace.looping.as_ref();
     let loop_start = tail.map_or(0, |looping| looping.start);
     let loop_len = represented - loop_start;
@@ -965,26 +962,19 @@ fn evaluate_formula_at<L: TemporalLetters>(
             }
         }
     };
-    let values = if activation {
-        match plan_funding::table(formula.nodes().len(), stamps.len(), meter) {
-            Ok(values) => values,
-            Err(Stop::Incomplete(incomplete)) => return Ok(TemporalOutcome::Incomplete(incomplete)),
-            Err(Stop::FamilyIncomplete(cause)) => return Ok(TemporalOutcome::FamilyIncomplete(cause)),
-            Err(Stop::Refused(refusal)) => return Err(refusal),
-        }
-    } else {
-        vec![vec![Tri::Unknown; stamps.len()]; formula.nodes().len()]
+    let table = match prepare::table(formula.nodes().len(), stamps.len(), ctx) {
+        Ok(table) => table,
+        Err(stop) => return outcome_of(stop),
     };
     let mut evaluator = Evaluator {
-        stamps: &stamps,
+        stamps,
         tail: tail.map(|looping| Tail {
             loop_len,
             delay: &looping.delay,
         }),
         trace_through: trace.through.as_ref(),
-        meter,
-        fund_plan_word: activation,
-        values,
+        ctx,
+        values: table.rows,
     };
     match evaluate(
         formula,
@@ -1001,9 +991,16 @@ fn evaluate_formula_at<L: TemporalLetters>(
             (Tri::True, None, None) => TemporalOutcome::Holds,
             (Tri::Unknown, None, None) => TemporalOutcome::Pending,
         }),
-        Err(Stop::Incomplete(incomplete)) => Ok(TemporalOutcome::Incomplete(incomplete)),
-        Err(Stop::FamilyIncomplete(cause)) => Ok(TemporalOutcome::FamilyIncomplete(cause)),
-        Err(Stop::Refused(refusal)) => Err(refusal),
+        Err(stop) => outcome_of(stop),
+    }
+}
+
+/// The outcome a stop of the evaluation is.
+fn outcome_of(stop: Stop) -> Result<TemporalOutcome, TemporalRefusal> {
+    match stop {
+        Stop::Incomplete(record) => Ok(TemporalOutcome::Incomplete(record)),
+        Stop::FamilyIncomplete(cause) => Ok(TemporalOutcome::FamilyIncomplete(cause)),
+        Stop::Refused(refusal) => Err(refusal),
     }
 }
 
@@ -1061,87 +1058,25 @@ fn solve_formula(
     evaluator.value(formula.root().index(), at)
 }
 
-/// The stamps of `trace`'s lasso with its loop repeated until every node's
-/// value is the same on every later repetition (ADR-026 CT-3): the loop
-/// repeats `floor(sum of finite upper bounds / D) + #temporal nodes + 3`
-/// times, each repetition adding the loop's total delay `D` to the stamps of
-/// the loop's positions.
-///
-/// Why that suffices: a future node reads its operands at later positions
-/// and is periodic wherever they are, so it moves the point from which a
-/// value repeats by no repetition. A past node with window upper bound `b`
-/// reads back at most `b` ms, that is `ceil(b / D)` repetitions, and one
-/// more for the repetition it sits in, so it moves the point from which its
-/// value repeats by at most `ceil(b / D) + 1` repetitions past its operands'.
-/// Along any nesting chain these add to at most `sum(b) / D + #temporal`
-/// plus one for the prefix, which `floor(..) + #temporal + 3` covers with
-/// two to spare, so every node, the root included, repeats in the last copy.
-fn unrolled(
-    trace: &TimedTrace,
-    looping: &TimedLoop,
-    formula: &CheckedFormula,
-    meter: &mut Meter,
-) -> Result<Vec<Rational>, Stop> {
-    let reach = formula
-        .nodes()
-        .iter()
-        .filter_map(|node| match node {
-            FormulaNode::Unary { interval, .. } | FormulaNode::Binary { interval, .. } => {
-                match interval {
-                    Some(CheckedInterval::Timed(interval)) => {
-                        Some(interval.upper().unwrap_or(interval.lower()))
-                    }
-                    Some(CheckedInterval::Steps(_)) | None => None,
-                }
-            }
-            _ => None,
-        })
-        .fold(Rational::from_integer(Integer::zero()), |sum, upper| {
-            sum.add(upper)
-        });
-    let temporal = formula
-        .nodes()
-        .iter()
-        .filter(|node| matches!(node, FormulaNode::Unary { .. } | FormulaNode::Binary { .. }))
-        .count();
-    let periods = reach
-        .div(&looping.delay)
-        .and_then(|periods| {
-            let denominator = NonZeroInteger::try_from(periods.denominator()).ok()?;
-            Some(periods.numerator().div_mod_floor(denominator).0)
-        })
-        .and_then(|periods| periods.to_u64())
-        .and_then(|periods| periods.checked_add(u64::try_from(temporal).ok()?))
-        .and_then(|copies| copies.checked_add(3))
-        .ok_or(Stop::Refused(TemporalRefusal::TraceTooLong))?;
-    let loop_stamps = &trace.stamps[looping.start..];
-    let mut stamps = trace.stamps.clone();
-    let mut shift = Rational::from_integer(Integer::zero());
-    for _ in 0..periods {
-        shift = shift.add(&looping.delay);
-        for _ in loop_stamps {
-            meter.charge(Charge::new(VISIT))?;
-        }
-        stamps.extend(loop_stamps.iter().map(|stamp| stamp.add(&shift)));
-    }
-    Ok(stamps)
-}
-
+/// The refusal of `stamps` as a trace's stamps, if they have one: the first
+/// stamp below zero or below its predecessor, or none at all.
 #[implements("FR-1012-AC-19")]
-fn validate_stamps_with<E>(
+fn validate_stamps(
     stamps: &[Rational],
-    mut compare: impl FnMut(&Rational, &Rational) -> Result<std::cmp::Ordering, E>,
-) -> Result<Option<TemporalRefusal>, E> {
-    let zero = Rational::from_integer(Integer::zero());
+    numbers: &Numbers<'_>,
+) -> Result<Option<TemporalRefusal>, filament_exact::Stop> {
+    let zero = numbers.zero()?;
     let mut previous = &zero;
     for (index, stamp) in stamps.iter().enumerate() {
-        if compare(stamp, previous)?.is_lt() {
+        if numbers.holds(OrderingOperator::Less, stamp, previous)? {
             let position = TemporalPosition::new(u64::try_from(index).unwrap_or(u64::MAX));
-            return Ok(Some(if compare(stamp, &zero)?.is_lt() {
-                TemporalRefusal::NegativeStamp { position }
-            } else {
-                TemporalRefusal::DecreasingStamp { position }
-            }));
+            return Ok(Some(
+                if numbers.holds(OrderingOperator::Less, stamp, &zero)? {
+                    TemporalRefusal::NegativeStamp { position }
+                } else {
+                    TemporalRefusal::DecreasingStamp { position }
+                },
+            ));
         }
         previous = stamp;
     }

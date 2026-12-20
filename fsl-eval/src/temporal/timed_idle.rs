@@ -10,9 +10,13 @@ use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::UnaryTemporal;
-use filament_exact::{Integer, Rational};
+use filament_exact::{Integer, OrderingOperator, Rational};
 
 use ix_trace_rs::implements;
+
+use super::numbers::{sort_by, Numbers};
+use super::outcome::TemporalRefusal;
+use crate::context::EvalContext;
 
 /// Whether every completion of a dense idle tail gives the unweighted
 /// fraction of `held` window positions out of `positions` one value, or its
@@ -21,6 +25,11 @@ use ix_trace_rs::implements;
 ///
 /// Returns the value at `m = 0` where every completion reads alike, and
 /// `None` where two completions differ or there is no position.
+///
+/// # Errors
+///
+/// [`TemporalRefusal::Stopped`] where the arithmetic stops at a bound or an
+/// interruption.
 #[implements("FR-254-AC-7")]
 #[implements("FR-254-AC-8")]
 pub fn idle_tail_fraction(
@@ -28,25 +37,64 @@ pub fn idle_tail_fraction(
     positions: u64,
     tail: bool,
     event: Option<&Bound>,
-) -> Option<Rational> {
-    let first = Rational::from_integer(Integer::from(held))
-        .div(&Rational::from_integer(Integer::from(positions)))?;
+    ctx: &EvalContext<'_>,
+) -> Result<Option<Rational>, TemporalRefusal> {
+    let numbers = Numbers::of(ctx);
+    fraction(held, positions, tail, event, &numbers)
+        .map_err(|stop| super::visit::refusal(ctx, stop))
+}
+
+fn fraction(
+    held: u64,
+    positions: u64,
+    tail: bool,
+    event: Option<&Bound>,
+    numbers: &Numbers<'_>,
+) -> Result<Option<Rational>, filament_exact::Stop> {
+    if positions == 0 {
+        return Ok(None);
+    }
+    let first = numbers.ratio(&Integer::from(held), &Integer::from(positions))?;
     // The value moves monotonically from `first` towards `limit` and never
     // reaches it, unless the two are equal.
-    let limit = Rational::from_integer(Integer::from(u64::from(tail)));
+    let limit = numbers.from_count(u64::from(tail))?;
     if first == limit {
-        return Some(first);
+        return Ok(Some(first));
     }
-    let event = event?;
-    let rising = limit > first;
+    let Some(event) = event else {
+        return Ok(None);
+    };
+    let rising = numbers.holds(OrderingOperator::Greater, &limit, &first)?;
     // Whether the event holds of the values near the limit, and of `first`.
     // Values just under a rising limit are at most `c` exactly when the limit
     // is; just over a falling one, only when the limit is below `c`.
     let (eventually, at_first) = match event {
-        Bound::AtMost(c) => (if rising { limit <= *c } else { limit < *c }, first <= *c),
-        Bound::AtLeast(c) => (if rising { limit > *c } else { limit >= *c }, first >= *c),
+        Bound::AtMost(c) => (
+            numbers.holds(
+                if rising {
+                    OrderingOperator::LessOrEqual
+                } else {
+                    OrderingOperator::Less
+                },
+                &limit,
+                c,
+            )?,
+            numbers.holds(OrderingOperator::LessOrEqual, &first, c)?,
+        ),
+        Bound::AtLeast(c) => (
+            numbers.holds(
+                if rising {
+                    OrderingOperator::Greater
+                } else {
+                    OrderingOperator::GreaterOrEqual
+                },
+                &limit,
+                c,
+            )?,
+            numbers.holds(OrderingOperator::GreaterOrEqual, &first, c)?,
+        ),
     };
-    (at_first == eventually).then_some(first)
+    Ok((at_first == eventually).then_some(first))
 }
 
 /// The most interval pieces a completion search enumerates: `2^12` readings.
@@ -62,20 +110,30 @@ const MAX_PIECES: usize = 12;
 /// another, an operator other than `eventually`, `always`, `until` and
 /// `release`, or an unbounded interval, and where there are more than
 /// `MAX_PIECES` pieces.
+///
+/// # Errors
+///
+/// [`TemporalRefusal::Stopped`] where the arithmetic stops at a bound or an
+/// interruption.
 #[implements("FR-254-AC-7")]
 #[implements("FR-254-AC-8")]
 pub fn idle_tail_stutters(
     formula: &CheckedFormula,
     from: &Rational,
     to: &Rational,
-) -> Option<Vec<Rational>> {
-    piece_stamps(&flat_interval_bounds(formula)?, from, to)
+    ctx: &EvalContext<'_>,
+) -> Result<Option<Vec<Rational>>, TemporalRefusal> {
+    let Some(bounds) = flat_interval_bounds(formula) else {
+        return Ok(None);
+    };
+    piece_stamps(&bounds, from, to, &Numbers::of(ctx))
+        .map_err(|stop| super::visit::refusal(ctx, stop))
 }
 
 /// The cut points of a formula whose temporal operators each have a bounded
 /// time interval and no temporal operator inside them, or `None` for any
 /// other formula.
-fn flat_interval_bounds(formula: &CheckedFormula) -> Option<Vec<Rational>> {
+fn flat_interval_bounds(formula: &CheckedFormula) -> Option<Vec<&Rational>> {
     let nodes = formula.nodes();
     let mut bounds = Vec::new();
     for found in nodes {
@@ -102,8 +160,8 @@ fn flat_interval_bounds(formula: &CheckedFormula) -> Option<Vec<Rational>> {
         let Some(CheckedInterval::Timed(interval)) = interval else {
             return None;
         };
-        bounds.push(interval.lower().clone());
-        bounds.push(interval.upper()?.clone());
+        bounds.push(interval.lower());
+        bounds.push(interval.upper()?);
     }
     Some(bounds)
 }
@@ -128,36 +186,57 @@ fn is_state(nodes: &[FormulaNode], id: FormulaNodeId) -> bool {
     true
 }
 
-fn piece_stamps(bounds: &[Rational], from: &Rational, to: &Rational) -> Option<Vec<Rational>> {
-    let mut cuts: Vec<Rational> = bounds
-        .iter()
-        .filter(|bound| *bound > from && *bound < to)
-        .cloned()
-        .collect();
-    cuts.push(to.clone());
-    cuts.sort();
-    cuts.dedup();
-    if cuts.len().saturating_mul(2) > MAX_PIECES {
-        return None;
+fn piece_stamps(
+    bounds: &[&Rational],
+    from: &Rational,
+    to: &Rational,
+    numbers: &Numbers<'_>,
+) -> Result<Option<Vec<Rational>>, filament_exact::Stop> {
+    let mut cuts: Vec<&Rational> = Vec::new();
+    for bound in bounds {
+        if numbers.holds(OrderingOperator::Greater, bound, from)?
+            && numbers.holds(OrderingOperator::Less, bound, to)?
+        {
+            cuts.push(bound);
+        }
     }
-    let two = Rational::from_integer(Integer::from(2u64));
-    let mut previous = from.clone();
+    cuts.push(to);
+    sort_by(&mut cuts, |left, right| numbers.order(left, right))?;
+    cuts.dedup_by(|right, left| **right == **left);
+    if cuts.len().saturating_mul(2) > MAX_PIECES {
+        return Ok(None);
+    }
+    let two = numbers.from_count(2)?;
+    let mut previous = from;
     let mut pieces = Vec::with_capacity(cuts.len() * 2);
     for cut in cuts {
-        pieces.push(previous.add(&cut).div(&two)?);
-        pieces.push(cut.clone());
+        let sum = numbers.add(previous, cut)?;
+        let Some(middle) = numbers.div(&sum, &two)? else {
+            return Ok(None);
+        };
+        pieces.push(middle);
+        pieces.push(numbers.copy(cut)?);
         previous = cut;
     }
-    Some(pieces)
+    Ok(Some(pieces))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::temporal::testing::{bounds, with_context};
+    use filament_exact::{StorageBudget, StorageClass};
     use ix_trace_rs::trace;
 
     fn rational(numerator: i64, denominator: i64) -> Rational {
-        Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("a ratio")
+        let (bounds, storage) = (bounds(), StorageBudget::new(StorageClass::Builder, 1 << 20));
+        Rational::from_parts(
+            &Integer::from(numerator),
+            &Integer::from(denominator),
+            &bounds,
+            &storage,
+        )
+        .expect("a ratio")
     }
 
     /// One position of two holds and the idle state does not, so the value is
@@ -165,19 +244,27 @@ mod tests {
     #[trace("FR-254-AC-7", "FR-254-AC-8")]
     #[test]
     fn a_falling_fraction_is_decided_only_where_every_completion_agrees() {
-        let read = |event: Bound| idle_tail_fraction(1, 2, false, Some(&event));
-        let first = Some(rational(1, 2));
-        // True for every `m`.
-        assert_eq!(read(Bound::AtMost(rational(3, 5))), first);
-        assert_eq!(read(Bound::AtLeast(rational(0, 1))), first);
-        // False for every `m`: the value never reaches 0.
-        assert_eq!(read(Bound::AtMost(rational(0, 1))), first);
-        assert_eq!(read(Bound::AtLeast(rational(3, 5))), first);
-        // The truth changes with `m`.
-        assert_eq!(read(Bound::AtMost(rational(2, 5))), None);
-        assert_eq!(read(Bound::AtLeast(rational(2, 5))), None);
-        // A mean reads the value itself, which changes with `m`.
-        assert_eq!(idle_tail_fraction(1, 2, false, None), None);
+        let bounds = bounds();
+        with_context(&bounds, |ctx| {
+            let read = |event: Bound| {
+                idle_tail_fraction(1, 2, false, Some(&event), &*ctx).expect("within bounds")
+            };
+            let first = Some(rational(1, 2));
+            // True for every `m`.
+            assert_eq!(read(Bound::AtMost(rational(3, 5))), first);
+            assert_eq!(read(Bound::AtLeast(rational(0, 1))), first);
+            // False for every `m`: the value never reaches 0.
+            assert_eq!(read(Bound::AtMost(rational(0, 1))), first);
+            assert_eq!(read(Bound::AtLeast(rational(3, 5))), first);
+            // The truth changes with `m`.
+            assert_eq!(read(Bound::AtMost(rational(2, 5))), None);
+            assert_eq!(read(Bound::AtLeast(rational(2, 5))), None);
+            // A mean reads the value itself, which changes with `m`.
+            assert_eq!(
+                idle_tail_fraction(1, 2, false, None, &*ctx).expect("within bounds"),
+                None
+            );
+        });
     }
 
     /// The recursive `is_state` the work stack replaced, kept as its oracle.
