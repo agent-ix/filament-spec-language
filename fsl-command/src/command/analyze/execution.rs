@@ -12,6 +12,7 @@ use fsl_analyze::provider::ProviderOptions;
 use fsl_foundation::{Setting, SettingLimits};
 use fsl_package::{CheckedPackage, DependencyArtifact};
 use fsl_replay::CertificationPolicy;
+use fsl_replay_base::limits::ValueLimitsExt as _;
 use fsl_semantics::model::observation::DocumentProvision;
 use serde::Serialize;
 
@@ -140,7 +141,7 @@ pub(super) mod outcome_read_tests {
         fs::write(directory.path().join("start.json"), snapshot.to_string()).unwrap();
         let grant = DiagnosticGrant {
             retained_bytes: 1_000_000,
-            scalar_limits: fsl_replay::spine::default_accounting(1_000_000),
+            scalar_limits: fsl_replay_base::limits::default_value_limits(),
             max_candidates: 1_000_000,
         };
         let request = json!({"format":"native-prove/1","request":{
@@ -568,7 +569,8 @@ impl<'a> AnalyzeInputs<'a> {
         let diagnostics = self.limits.diagnostics.map(|grant| DiagnosticMeaning {
             retained_bytes: grant.retained_bytes.to_string(),
             max_candidates: grant.max_candidates.to_string(),
-            scalar: fsl_replay::AccountingLimits(grant.scalar_limits)
+            scalar: grant
+                .scalar_limits
                 .bounds()
                 .into_iter()
                 .map(|(setting, bound)| (setting.name(), bound.to_string()))
@@ -755,7 +757,8 @@ struct Meaning<'a> {
 #[implements("FR-620-AC-19")]
 #[implements("FR-621-AC-34")]
 fn meaning_settings(limits: &AnalyzeLimits) -> BTreeMap<&'static str, u64> {
-    let mut settings: BTreeMap<_, _> = fsl_replay::AccountingLimits(limits.subject.meter)
+    let mut settings: BTreeMap<_, _> = limits
+        .value
         .bounds()
         .into_iter()
         .map(|(setting, bound)| (setting.name(), bound))

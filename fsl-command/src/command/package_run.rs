@@ -281,20 +281,35 @@ pub(super) fn unsupported_over_package(pointer: &str, reason: &str, message: &st
 #[implements("FR-1039-AC-7", "FR-110-AC-16", "FR-255-AC-51", "FR-286-AC-42")]
 #[ix_trace_rs::string_edge]
 fn package_refusal(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
-    if let Some(fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(failure)) =
-        refusal.reader_failure.as_deref()
-    {
-        return RunCause::AnalyzePackage {
-            code: fsl_foundation::Code::RuntimeInvariant,
-            cause: None,
-            pointer: None,
-            message: format!(
-                "host allocation failed while reading the package {}: requested {} bytes after {} bytes were admitted",
-                fsl_package::refusal_text::package_read_stage_text(failure.stage),
-                failure.requested,
-                failure.consumed
-            ),
-        };
+    use filament_exact::{CancelCause, PhysicalStop, Stop};
+    match refusal.reader_failure.as_deref() {
+        Some(fsl_package::PackageAdmissionReaderFailure::Stopped(Stop::Physical(
+            PhysicalStop::Allocation { requested_bytes },
+        ))) => {
+            return RunCause::AnalyzePackage {
+                code: fsl_foundation::Code::RuntimeInvariant,
+                cause: None,
+                pointer: None,
+                message: format!(
+                    "host allocation failed while reading the package: requested {requested_bytes} bytes"
+                ),
+            };
+        }
+        // The caller's cancellation stopped the read: the run's stop, with
+        // its cause.
+        Some(fsl_package::PackageAdmissionReaderFailure::Stopped(Stop::Cancelled { cause })) => {
+            let cause = match cause {
+                CancelCause::Requested => "requested",
+                CancelCause::Deadline => "deadline",
+            };
+            return RunCause::AnalyzePackage {
+                code: fsl_foundation::Code::Cancelled,
+                cause: Some(cause.to_owned()),
+                pointer: Some("/request/package".to_owned()),
+                message: format!("cancelled/{cause} at /request/package"),
+            };
+        }
+        _ => {}
     }
     if let Some(fsl_package::PackageAdmissionReaderFailure::CatalogUnavailable(error)) =
         refusal.reader_failure.as_deref()
@@ -1261,7 +1276,7 @@ fn admit_core_cached<'d>(
             )?
             .with_cancel(cancel);
             intake.remaining = core.remaining;
-            let budget = admitted_budget(stage, core.consumed)?;
+            let budget = run_join_budget(&stage.imports, cancel);
             (core, budget, intake)
         }
         None => {
@@ -1345,8 +1360,6 @@ struct AdmissionCore {
     sources: Vec<fsl_foundation::Source>,
     /// The intake bytes left after the package and its inputs were read.
     remaining: usize,
-    /// The work and storage the package read charged to its budget.
-    consumed: filament_contract_model::NativeJoinCharge,
 }
 
 /// FR-1039-AC-16: the one admission of an items request's package, shared by
@@ -1508,7 +1521,7 @@ fn admit_core<'d>(
             .map_err(package_refusal)?;
             super::handoff::supply_extension_definitions(&mut evidence, &definition_catalog)
                 .map_err(super::handoff::AdmissionFailure::for_run)?;
-            let mut budget = limits.native_join_budget();
+            let mut budget = run_join_budget(&limits, cancel);
             let admitted = fsl_package::admit_checked_package_with_catalog(
                 &bytes,
                 &evidence,
@@ -1560,7 +1573,6 @@ fn admit_core<'d>(
             .collect(),
         sources,
         remaining: intake.remaining,
-        consumed: budget.consumed(),
     };
     Ok((core, budget, intake))
 }
@@ -2405,11 +2417,10 @@ pub(super) fn execute_value_invariants(
 mod reader_failure_tests {
     use super::{package_refusal, RunCause};
     use filament_contract_model::{
-        CatalogReadError, CheckedPackageBudgetIncomplete, CheckedPackageHostAllocationFailed,
-        CheckedPackageIncomplete, CheckedPackageLimit, CheckedPackageReadExhausted,
-        CheckedPackageRefusalCause, NativeJoinLocus, NativeJoinLocusSource,
-        PackageReadDeniedCharge, PackageReadResource, PackageReadStage,
+        CatalogReadError, CheckedPackageIncomplete, CheckedPackageLimit,
+        CheckedPackageRefusalCause,
     };
+    use filament_exact::{CancelCause, LimitKind, Needed, PhysicalStop, Stop};
     use fsl_foundation::Code;
     use fsl_package::{
         PackageAdmissionReaderFailure as Failure, PackageAdmissionRefusal as Refusal,
@@ -2428,14 +2439,6 @@ mod reader_failure_tests {
     }
 
     fn reader_failures() -> Vec<(&'static str, Refusal, Code, Option<&'static str>)> {
-        let locus = NativeJoinLocus {
-            source: NativeJoinLocusSource::PackageRead(PackageReadStage::Envelope, 0),
-            form: "package_bytes",
-        };
-        let denied = PackageReadDeniedCharge {
-            resource: PackageReadResource::Work,
-            amount: 1,
-        };
         vec![
             (
                 "catalog unavailable",
@@ -2466,47 +2469,37 @@ mod reader_failure_tests {
                 None,
             ),
             (
-                "budget incomplete",
+                "value limit stopped",
                 refusal(
-                    Failure::BudgetIncomplete(CheckedPackageBudgetIncomplete {
-                        denied: PackageReadDeniedCharge {
-                            resource: PackageReadResource::Work,
-                            amount: 1,
-                        },
-                        limit: 0,
-                        consumed: 0,
-                        path: None,
+                    Failure::Stopped(Stop::ValueLimit {
+                        limit: LimitKind::IntegerBits,
+                        bound: 0,
+                        needed: Needed::Exact(1),
                     }),
                     Code::StageLimitExceeded,
-                    Some(CheckedPackageRefusalCause::InsufficientNextCharge),
+                    None,
                 ),
                 Code::StageLimitExceeded,
-                Some("insufficient-next-charge"),
+                None,
             ),
             (
-                "diagnostic budget exhausted",
+                "cancelled",
                 refusal(
-                    Failure::Exhausted(CheckedPackageReadExhausted {
-                        denied,
-                        configured_bound: 0,
-                        locus,
-                        pending: None,
+                    Failure::Stopped(Stop::Cancelled {
+                        cause: CancelCause::Deadline,
                     }),
-                    Code::StageLimitExceeded,
-                    Some(CheckedPackageRefusalCause::InsufficientNextCharge),
+                    Code::Cancelled,
+                    None,
                 ),
-                Code::StageLimitExceeded,
-                Some("insufficient-next-charge"),
+                Code::Cancelled,
+                Some("deadline"),
             ),
             (
                 "host allocation failed",
                 refusal(
-                    Failure::HostAllocationFailed(CheckedPackageHostAllocationFailed {
-                        stage: PackageReadStage::Envelope,
-                        locus,
-                        requested: 32,
-                        consumed: 64,
-                    }),
+                    Failure::Stopped(Stop::Physical(PhysicalStop::Allocation {
+                        requested_bytes: 32,
+                    })),
                     Code::RuntimeInvariant,
                     None,
                 ),
@@ -2616,56 +2609,43 @@ fn prepare_claim(
     })
 }
 
-/// The budget a selection starts with after the package it runs over was
-/// read: the stage's native-join allowance with the work and storage that
-/// read charged, so every selection of an items request runs under the budget
-/// a standalone run holds after its own read.
-fn admitted_budget(
-    stage: &fsl_replay::spine::SpineLimits,
-    consumed: filament_contract_model::NativeJoinCharge,
-) -> Result<filament_contract_model::NativeJoinBudget> {
-    use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource};
-    let locus = NativeJoinLocus {
-        source: NativeJoinLocusSource::Package,
-        form: "admitted-package-read",
-    };
-    let mut budget = stage.imports.native_join_budget();
-    for (kind, amount) in [
-        (NativeJoinChargeKind::Work, consumed.work),
-        (NativeJoinChargeKind::Storage, consumed.storage),
-    ] {
-        budget
-            .accounted_charge(kind, u128::from(amount), locus)
-            .map_err(|_| {
-                RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
-                    filament_semantic_value::catalog::InternalFault::new(
-                        "native-join",
-                        "admitted-read-charge-fits-its-own-allowance",
-                    ),
-                )))
-            })?;
-    }
-    Ok(budget)
+/// The stage's native-join budget for one selection of the run: its read
+/// limits and live storage owner, observing the run's own cancellation
+/// (R8). Every selection of an items request starts from the same limits a
+/// standalone run's read holds; the read keeps no storage live after it.
+fn run_join_budget(
+    limits: &fsl_package_base::V2ReadLimits,
+    cancel: &filament_exact::Cancel,
+) -> filament_contract_model::NativeJoinBudget {
+    let budget = limits.native_join_budget();
+    let bounds = filament_exact::Bounds::new(*budget.bounds().limits(), cancel.clone());
+    let storage = budget.storage().clone();
+    budget.with_execution(&bounds, &storage)
 }
 
 #[cfg(test)]
-mod admitted_budget_tests {
+mod run_join_budget_tests {
     use super::*;
 
     /// FR-1039-AC-16: the budget a later selection of an items request
-    /// starts with holds the same limits and charges as the one the package
-    /// read left.
+    /// starts with holds the same limits as the one the package read used,
+    /// and observes the run's cancellation.
     #[test]
-    fn a_rebuilt_budget_holds_the_charges_of_the_read() {
+    fn a_selection_budget_holds_the_read_limits_and_the_run_cancel() {
         let stage = fsl_replay::spine::SpineLimits::default();
-        let consumed = filament_contract_model::NativeJoinCharge {
-            work: 11,
-            storage: 7,
-        };
-        let budget = admitted_budget(&stage, consumed).expect("the charge fits the allowance");
+        let cancel = filament_exact::Cancel::new();
+        let budget = run_join_budget(&stage.imports, &cancel);
         let fresh = stage.imports.native_join_budget();
-        assert_eq!(budget.consumed(), consumed);
-        assert_eq!(budget.work_limit(), fresh.work_limit());
-        assert_eq!(budget.storage_limit(), fresh.storage_limit());
+        assert_eq!(budget.visit_limit(), fresh.visit_limit());
+        assert_eq!(budget.storage().bound(), fresh.storage().bound());
+        assert_eq!(budget.bounds().limits(), fresh.bounds().limits());
+        assert!(budget.bounds().poll().is_ok());
+        cancel.cancel(filament_exact::CancelCause::Requested);
+        assert_eq!(
+            budget.bounds().poll(),
+            Err(filament_exact::Stop::Cancelled {
+                cause: filament_exact::CancelCause::Requested
+            })
+        );
     }
 }

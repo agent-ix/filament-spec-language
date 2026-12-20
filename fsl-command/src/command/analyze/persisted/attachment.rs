@@ -6,10 +6,10 @@ use std::{cell::RefCell, fmt::Write as _, io};
 use filament_canonical::{
     Encode, Error, Limits, Reservation, ReservationDenied, ReservationRequest, Sink, Writer,
 };
-use filament_contract_model::{
-    NativeJoinChargeKind as Charge, NativeJoinLocus, NativeJoinLocusSource,
-};
+use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
+use filament_exact::{Needed, PhysicalStop, Stop, StorageLease};
 use fsl_analyze::analyze::document::AnalyzeSelection;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::RequestIndex;
 use ix_trace_rs::implements;
 use serde_json::Value;
@@ -55,13 +55,16 @@ impl AnalyzeReadContext<'_> {
             .selection
             .recording_read_byte_ceiling()
             .ok_or(AnalyzeReadError::NativePrefix(Prefix::MissingBudget))?;
+        let bounds = self.bounds();
+        let ctx = super::read_ctx(&bounds);
         let mut funding = ProjectionFunding::new(
             &self.selection,
+            &ctx,
             item,
             ceiling,
             "evidence-attachment-outcome-encode",
         );
-        funding.charge(Charge::Work, 0)?;
+        funding.poll()?;
         if !matches!(self.inputs.package, Package::Source(_)) {
             return Err(AnalyzeReadError::Unsupported("/package").into());
         }
@@ -72,7 +75,7 @@ impl AnalyzeReadContext<'_> {
             .filter(|request| request.get("recording").is_some())
             .ok_or(AnalyzeReadError::Context("/items/request_index"))?;
         for slot in &owner.recording_settlements {
-            funding.charge(Charge::Work, 1)?;
+            funding.poll()?;
             if slot.request_index() == item && slot.assessment().native_facts().is_some() {
                 return self
                     .project_recording_attachment(
@@ -94,7 +97,7 @@ impl AnalyzeReadContext<'_> {
         request: &Value,
         document: &Value,
         item: RequestIndex,
-        funding: &mut ProjectionFunding<'_, '_>,
+        funding: &mut ProjectionFunding<'_, '_, '_>,
     ) -> Result<RecordingAttachment<'result>, AnalyzeReadError> {
         funding.preflight(document)?;
         let bytes = funding.encode(|writer| document.encode_into(writer))?;
@@ -127,10 +130,7 @@ impl AnalyzeReadContext<'_> {
         if !found_source {
             return Err(AnalyzeReadError::Context("/source"));
         }
-        funding.charge(
-            Charge::Work,
-            reference.authority().len() as u128 + reference.identity().len() as u128,
-        )?;
+        funding.poll()?;
         let source = funding.name(|writer| {
             writer.begin_object()?;
             writer.name("authority")?;
@@ -139,9 +139,7 @@ impl AnalyzeReadContext<'_> {
             writer.string(reference.identity())?;
             writer.end_object()
         })?;
-        // The original retained package bytes bound the exact lock's source
-        // strings and sequences, including bytes of its nested member names.
-        funding.charge(Charge::Work, emission.package().bytes().len() as u128)?;
+        funding.poll()?;
         let package = funding.name(|writer| writer.serialize(emission.package().identity()))?;
         let claim = request
             .get("claim")
@@ -172,7 +170,7 @@ impl AnalyzeReadContext<'_> {
             .get("kind")
             .and_then(Value::as_str)
             .ok_or(AnalyzeReadError::Context("/items/request/kind"))?;
-        funding.charge(Charge::Work, backend.len() as u128 + kind.len() as u128)?;
+        funding.poll()?;
         let method_provider = funding.name(|writer| {
             writer.begin_object()?;
             writer.name("backend")?;
@@ -185,16 +183,8 @@ impl AnalyzeReadContext<'_> {
             .inputs
             .invocation
             .ok_or(AnalyzeReadError::Context("/invocation"))?;
-        for text in [
-            &invocation.authority,
-            &invocation.identity,
-            &invocation.revision_namespace,
-            &invocation.revision,
-        ] {
-            funding.charge(Charge::Work, text.len() as u128)?;
-        }
+        funding.poll()?;
         let mut index_bytes = [0; usize::BITS as usize];
-        funding.charge(Charge::Work, u128::from(usize::BITS))?;
         let mut cursor = io::Cursor::new(&mut index_bytes[..]);
         io::Write::write_fmt(&mut cursor, format_args!("{}", item.get()))
             .map_err(|_| AnalyzeReadError::Context("/items/request_index"))?;
@@ -215,7 +205,7 @@ impl AnalyzeReadContext<'_> {
             writer.string(index)?;
             writer.end_object()
         })?;
-        funding.charge(Charge::Work, 0)?;
+        funding.poll()?;
         Ok(RecordingAttachment::from_projection(
             result,
             RecordingNames {
@@ -231,48 +221,85 @@ impl AnalyzeReadContext<'_> {
     }
 }
 
-struct ProjectionFunding<'a, 'owner> {
+/// The projection's admission on the original recording owner: each step
+/// polls the route, and the storage it reserves stays live, in one lease,
+/// until the projection ends.
+struct ProjectionFunding<'a, 'owner, 'c> {
     owner: &'a AnalyzeSelection<'owner>,
+    ctx: &'a EvalContext<'c>,
     locus: NativeJoinLocus,
     ceiling: u64,
+    held: RefCell<Option<StorageLease>>,
     stop: RefCell<Option<Prefix>>,
 }
 
-impl<'a, 'owner> ProjectionFunding<'a, 'owner> {
+impl<'a, 'owner, 'c> ProjectionFunding<'a, 'owner, 'c> {
     fn new(
         owner: &'a AnalyzeSelection<'owner>,
+        ctx: &'a EvalContext<'c>,
         item: RequestIndex,
         ceiling: u64,
         form: &'static str,
     ) -> Self {
         Self {
             owner,
+            ctx,
             locus: NativeJoinLocus {
                 source: NativeJoinLocusSource::AdapterRow(item.get()),
                 form,
             },
             ceiling,
+            held: RefCell::new(None),
             stop: RefCell::new(None),
         }
     }
 
-    fn charge(&self, kind: Charge, amount: u128) -> Result<(), AnalyzeReadError> {
-        self.owner
-            .admit_recording_read(kind, amount, self.locus)
-            .map_err(AnalyzeReadError::NativePrefix)
+    /// Observe the route's cancellation and the owner's first stop.
+    fn admit(&self) -> Result<(), Prefix> {
+        self.owner.admit_recording_read_work(self.ctx, self.locus)
     }
 
-    fn canonical_charge(&self, kind: Charge, amount: usize) -> Result<(), ReservationDenied> {
-        self.owner
-            .admit_recording_read(kind, amount as u128, self.locus)
-            .map_err(|stop| {
-                self.stop.borrow_mut().get_or_insert(stop);
-                ReservationDenied
-            })
+    /// Keep `bytes` more of the owner's storage live for the projection.
+    fn hold(&self, bytes: usize) -> Result<(), Prefix> {
+        let mut held = self.held.borrow_mut();
+        let Some(lease) = held.as_mut() else {
+            *held = Some(self.owner.reserve_recording_read(self.ctx, bytes, self.locus)?);
+            return Ok(());
+        };
+        self.admit()?;
+        let stopped = |stop| Prefix::Stopped {
+            stop,
+            locus: Some(self.locus),
+        };
+        let total = u64::try_from(bytes)
+            .ok()
+            .and_then(|bytes| lease.bytes().checked_add(bytes))
+            .ok_or_else(|| {
+                stopped(Stop::Physical(PhysicalStop::Capacity {
+                    requested: Needed::Unrepresentable,
+                }))
+            })?;
+        lease.resize(total).map_err(stopped)
     }
 
-    fn compare_text(&self, left: &str, right: &str) -> Result<(), AnalyzeReadError> {
-        self.charge(Charge::Work, left.len() as u128 + right.len() as u128)
+    fn poll(&self) -> Result<(), AnalyzeReadError> {
+        self.admit().map_err(AnalyzeReadError::NativePrefix)
+    }
+
+    fn reserve(&self, bytes: usize) -> Result<(), AnalyzeReadError> {
+        self.hold(bytes).map_err(AnalyzeReadError::NativePrefix)
+    }
+
+    /// Keep the first stop for the canonical writer's caller.
+    fn canonical(&self, admitted: Result<(), Prefix>) -> Result<(), ReservationDenied> {
+        admitted.map_err(|stop| {
+            self.stop.borrow_mut().get_or_insert(stop);
+            ReservationDenied
+        })
+    }
+
+    fn compare_text(&self, _left: &str, _right: &str) -> Result<(), AnalyzeReadError> {
+        self.poll()
     }
 
     fn allocation(requested: usize) -> AnalyzeReadError {
@@ -283,7 +310,7 @@ impl<'a, 'owner> ProjectionFunding<'a, 'owner> {
         let mut pending = Vec::new();
         self.push(&mut pending, root)?;
         while let Some(value) = pending.pop() {
-            self.charge(Charge::Work, 1)?;
+            self.poll()?;
             match value {
                 Value::Array(items) => {
                     for value in items {
@@ -291,14 +318,12 @@ impl<'a, 'owner> ProjectionFunding<'a, 'owner> {
                     }
                 }
                 Value::Object(members) => {
-                    for (name, value) in members {
-                        self.charge(Charge::Work, name.len() as u128)?;
+                    for (_, value) in members {
                         self.push(&mut pending, value)?;
                     }
                 }
-                Value::String(value) => self.charge(Charge::Work, value.len() as u128)?,
+                Value::String(_) => {}
                 Value::Number(value) => {
-                    self.charge(Charge::Work, (value.as_str().len() as u128) * 5)?;
                     let integer = value
                         .as_i64()
                         .map(i128::from)
@@ -324,7 +349,7 @@ impl<'a, 'owner> ProjectionFunding<'a, 'owner> {
         pending: &mut Vec<&'v Value>,
         value: &'v Value,
     ) -> Result<(), AnalyzeReadError> {
-        self.charge(Charge::Work, 1)?;
+        self.poll()?;
         if pending.len() == pending.capacity() {
             let capacity = pending
                 .capacity()
@@ -334,7 +359,7 @@ impl<'a, 'owner> ProjectionFunding<'a, 'owner> {
             let bytes = capacity
                 .checked_mul(std::mem::size_of::<&Value>())
                 .ok_or_else(|| Self::allocation(usize::MAX))?;
-            self.charge(Charge::Storage, bytes as u128)?;
+            self.reserve(bytes)?;
             pending
                 .try_reserve_exact(capacity - pending.len())
                 .map_err(|_| Self::allocation(bytes))?;
@@ -345,7 +370,7 @@ impl<'a, 'owner> ProjectionFunding<'a, 'owner> {
 
     fn encode(
         &self,
-        write: impl FnOnce(&mut Writer<'_, ProjectionSink<'_, 'a, 'owner>>) -> Result<(), Error>,
+        write: impl FnOnce(&mut Writer<'_, ProjectionSink<'_, 'a, 'owner, 'c>>) -> Result<(), Error>,
     ) -> Result<Vec<u8>, AnalyzeReadError> {
         let mut sink = ProjectionSink {
             owner: self,
@@ -364,22 +389,21 @@ impl<'a, 'owner> ProjectionFunding<'a, 'owner> {
 
     fn name(
         &self,
-        write: impl FnOnce(&mut Writer<'_, ProjectionSink<'_, 'a, 'owner>>) -> Result<(), Error>,
+        write: impl FnOnce(&mut Writer<'_, ProjectionSink<'_, 'a, 'owner, 'c>>) -> Result<(), Error>,
     ) -> Result<String, AnalyzeReadError> {
         let bytes = self.encode(write)?;
-        self.charge(Charge::Work, bytes.len() as u128)?;
+        self.poll()?;
         String::from_utf8(bytes).map_err(|_| AnalyzeReadError::Context("/attachment/name"))
     }
 
     fn digest(&self, bytes: &[u8]) -> Result<String, AnalyzeReadError> {
         let mut digest = Sha256::new();
         for chunk in bytes.chunks(8192) {
-            self.charge(Charge::Work, chunk.len() as u128)?;
+            self.poll()?;
             digest.update(chunk);
         }
         const DIGEST_TEXT_BYTES: usize = 71;
-        self.charge(Charge::Work, 64 + DIGEST_TEXT_BYTES as u128)?;
-        self.charge(Charge::Storage, DIGEST_TEXT_BYTES as u128)?;
+        self.reserve(DIGEST_TEXT_BYTES)?;
         let mut text = String::new();
         text.try_reserve_exact(DIGEST_TEXT_BYTES)
             .map_err(|_| Self::allocation(DIGEST_TEXT_BYTES))?;
@@ -389,16 +413,16 @@ impl<'a, 'owner> ProjectionFunding<'a, 'owner> {
     }
 }
 
-struct ProjectionReservation<'p, 'a, 'owner>(&'p ProjectionFunding<'a, 'owner>);
+struct ProjectionReservation<'p, 'a, 'owner, 'c>(&'p ProjectionFunding<'a, 'owner, 'c>);
 
-impl Reservation for ProjectionReservation<'_, '_, '_> {
+impl Reservation for ProjectionReservation<'_, '_, '_, '_> {
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        self.0.canonical_charge(Charge::Storage, bytes)
+        self.0.canonical(self.0.hold(bytes))
     }
 
     fn request(&mut self, request: ReservationRequest) -> Result<(), ReservationDenied> {
         match request {
-            ReservationRequest::Work { units, .. } => self.0.canonical_charge(Charge::Work, units),
+            ReservationRequest::Work { .. } => self.0.canonical(self.0.admit()),
             ReservationRequest::Initialized { bytes, .. }
             | ReservationRequest::Capacity { bytes } => self.reserve(bytes),
             _ => Err(ReservationDenied),
@@ -406,12 +430,12 @@ impl Reservation for ProjectionReservation<'_, '_, '_> {
     }
 }
 
-struct ProjectionSink<'p, 'a, 'owner> {
-    owner: &'p ProjectionFunding<'a, 'owner>,
+struct ProjectionSink<'p, 'a, 'owner, 'c> {
+    owner: &'p ProjectionFunding<'a, 'owner, 'c>,
     bytes: Vec<u8>,
 }
 
-impl Sink for ProjectionSink<'_, '_, '_> {
+impl Sink for ProjectionSink<'_, '_, '_, '_> {
     fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
         let required = self
             .bytes
@@ -420,12 +444,10 @@ impl Sink for ProjectionSink<'_, '_, '_> {
             .ok_or(Error::Allocation {
                 requested: usize::MAX,
             })?;
-        let charge = |kind, requested| {
-            self.owner
-                .canonical_charge(kind, requested)
-                .map_err(|_| Error::ReservationDenied { requested })
-        };
-        charge(Charge::Work, bytes.len())?;
+        let denied = |requested| move |_| Error::ReservationDenied { requested };
+        self.owner
+            .canonical(self.owner.admit())
+            .map_err(denied(bytes.len()))?;
         if required > self.bytes.capacity() {
             let ceiling = usize::try_from(self.owner.ceiling).unwrap_or(usize::MAX);
             let capacity = self
@@ -434,8 +456,13 @@ impl Sink for ProjectionSink<'_, '_, '_> {
                 .saturating_mul(2)
                 .max(required)
                 .min(ceiling);
-            charge(Charge::Work, self.bytes.len())?;
-            charge(Charge::Storage, capacity)?;
+            // The growth keeps the buffer's added bytes live.
+            self.owner
+                .canonical(
+                    self.owner
+                        .hold(capacity.saturating_sub(self.bytes.capacity())),
+                )
+                .map_err(denied(capacity))?;
             self.bytes
                 .try_reserve_exact(capacity - self.bytes.len())
                 .map_err(|_| Error::Allocation {
@@ -491,8 +518,11 @@ mod tests {
         let encode_locus = "evidence-attachment-outcome-encode";
         let can_preflight = |storage| {
             completed_with_storage(directory.path(), storage, |context, result| {
+                let bounds = context.bounds();
+                let ctx = super::super::read_ctx(&bounds);
                 let funding = ProjectionFunding::new(
                     context.selection(),
+                    &ctx,
                     item,
                     context.selection().recording_read_byte_ceiling().unwrap(),
                     encode_locus,
@@ -525,20 +555,17 @@ mod tests {
                 source: NativeJoinLocusSource::AdapterRow(item.get()),
                 form: encode_locus,
             };
+            // The owner's own storage stop, at its configured bound and the
+            // writer's locus: never a relabelled refusal.
             assert!(
-                matches!(&first, Prefix::Budget { denied, consumed, limits, locus }
-                if denied.kind == Charge::Storage
-                    && denied.amount > 0
-                    && consumed.storage == high && limits.storage == high
+                matches!(&first, Prefix::Stopped {
+                    stop: Stop::Physical(PhysicalStop::WorkspaceLimit { bound, requested, .. }),
+                    locus,
+                }
+                if *bound == high
+                    && matches!(requested, Needed::Exact(needed) if *needed > high)
                     && *locus == Some(expected_locus)),
                 "{first:?}"
-            );
-            assert_eq!(
-                context
-                    .selection()
-                    .admit_recording_read(Charge::Work, 0, expected_locus)
-                    .unwrap_err(),
-                first,
             );
             println!("public attachment projection denial: {first:?}");
         })
