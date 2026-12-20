@@ -337,6 +337,21 @@
 //! ```
 //! use fsl_replay::{object_reference_witness, DeclarationKey, ObjectReferenceError, ModelNormalizationLimits};
 //!
+//! # use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
+//! # let bounds = Bounds::new(
+//! #     ValueLimits {
+//! #         integer_bits: 1 << 16,
+//! #         decimal_digits: 1 << 16,
+//! #         scale_expansion: 1 << 16,
+//! #         text_input_bytes: 1 << 20,
+//! #         text_scalars: 1 << 20,
+//! #         normalized_scalars: 1 << 20,
+//! #         unit_edges: 1 << 10,
+//! #         value_occurrences: 1 << 20,
+//! #     },
+//! #     Cancel::new(),
+//! # );
+//! # let storage = StorageBudget::new(StorageClass::Builder, 1 << 24);
 //! let limits = ModelNormalizationLimits::default();
 //! let node = DeclarationKey { package: "test/graph".to_owned(), node: "ix://test/graph/Node".to_owned() };
 //! // No model is selected, so no model declares `Node`.
@@ -346,6 +361,8 @@
 //!     limits,
 //!     &node,
 //!     "a",
+//!     &bounds,
+//!     &storage,
 //! );
 //! assert!(matches!(refusal, Err(ObjectReferenceError::UndeclaredType(_))));
 //! ```
@@ -356,20 +373,37 @@
 //! [`CallSiteRefusal::UnknownFunction`]. Passing a bare `&str` fails at compile time.
 //!
 //! ```compile_fail,E0277
-//! # use fsl_replay::{call_site, CallSiteUnit, DependencyInput, Identifier, QualifiedName, SourceIdentity};
+//! # use fsl_replay::{call_site, CallSiteInputs, CallSiteUnit, DependencyInput, Identifier, QualifiedName, SourceIdentity};
 //! # let unit = "language \"ix:native\" edition \"1-draft\";\n\
 //! #     profile v = \"filament.value.complete/v1\";\n\
 //! #     function f using v(x: Int[0, 9]): Integer pure { x + 5 }\n";
+//! # let bounds = fsl_replay_spine::route::route_bounds(
+//! #     filament_exact::ValueLimits {
+//! #         integer_bits: 1 << 16,
+//! #         decimal_digits: 1 << 16,
+//! #         scale_expansion: 1 << 16,
+//! #         text_input_bytes: 1 << 20,
+//! #         text_scalars: 1 << 20,
+//! #         normalized_scalars: 1 << 20,
+//! #         unit_edges: 1 << 10,
+//! #         value_occurrences: 1 << 20,
+//! #     },
+//! #     &filament_exact::Cancel::new(),
+//! # );
+//! # let exec = fsl_replay_spine::route::route_exec(&bounds);
 //! let f = QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap();
 //! let parser = fsl_cst::ParserContext::new();
 //! let site = call_site(
 //!     &parser,
 //!     SourceIdentity::new("a", "u"),
 //!     CallSiteUnit::new("fixture", "u", unit.as_bytes()),
-//!     &fsl_semantics::model::intake::ModelPackageInput::new(),
-//!     &DependencyInput::default(),
-//!     &fsl_replay::RequestClocks::default(),
+//!     CallSiteInputs {
+//!         packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+//!         dependencies: &DependencyInput::default(),
+//!         clocks: &fsl_replay::RequestClocks::default(),
+//!     },
 //!     "f",
+//!     &exec,
 //! )
 //! .unwrap();
 //! assert_eq!(site.site.parameters[0].0.as_str(), "x");
@@ -378,20 +412,37 @@
 //! Selecting `f` by its `QualifiedName` locates its parameter.
 //!
 //! ```
-//! # use fsl_replay::{call_site, CallSiteUnit, DependencyInput, Identifier, QualifiedName, SourceIdentity};
+//! # use fsl_replay::{call_site, CallSiteInputs, CallSiteUnit, DependencyInput, Identifier, QualifiedName, SourceIdentity};
 //! # let unit = "language \"ix:native\" edition \"1-draft\";\n\
 //! #     profile v = \"filament.value.complete/v1\";\n\
 //! #     function f using v(x: Int[0, 9]): Integer pure { x + 5 }\n";
+//! # let bounds = fsl_replay_spine::route::route_bounds(
+//! #     filament_exact::ValueLimits {
+//! #         integer_bits: 1 << 16,
+//! #         decimal_digits: 1 << 16,
+//! #         scale_expansion: 1 << 16,
+//! #         text_input_bytes: 1 << 20,
+//! #         text_scalars: 1 << 20,
+//! #         normalized_scalars: 1 << 20,
+//! #         unit_edges: 1 << 10,
+//! #         value_occurrences: 1 << 20,
+//! #     },
+//! #     &filament_exact::Cancel::new(),
+//! # );
+//! # let exec = fsl_replay_spine::route::route_exec(&bounds);
 //! let f = QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap();
 //! let parser = fsl_cst::ParserContext::new();
 //! let site = call_site(
 //!     &parser,
 //!     SourceIdentity::new("a", "u"),
 //!     CallSiteUnit::new("fixture", "u", unit.as_bytes()),
-//!     &fsl_semantics::model::intake::ModelPackageInput::new(),
-//!     &DependencyInput::default(),
-//!     &fsl_replay::RequestClocks::default(),
+//!     CallSiteInputs {
+//!         packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+//!         dependencies: &DependencyInput::default(),
+//!         clocks: &fsl_replay::RequestClocks::default(),
+//!     },
 //!     &f,
+//!     &exec,
 //! )
 //! .unwrap();
 //! assert_eq!(site.site.parameters[0].0.as_str(), "x");
@@ -406,25 +457,28 @@
 //! # use fsl_replay::spine::{
 //! #     check, AdmittedModels, DependencyInput, SpineLimits, UnitCheckOptions,
 //! # };
-//! # use filament_exact::Cancel;
-//! let _ = check(
-//!     b"language \"ix:native\" edition \"1-draft\";",
-//!     UnitCheckOptions::new(
-//!         "fixture".to_owned(),
-//!         &AdmittedModels::default(),
-//!         &DependencyInput::default(),
-//!         SpineLimits::default(),
-//!         &Cancel::new(),
-//!     ),
-//! );
+//! # use filament_exact::{Bounds, StorageBudget};
+//! fn wrong_stage(bounds: &Bounds, storage: &StorageBudget) {
+//!     let _ = check(
+//!         b"language \"ix:native\" edition \"1-draft\";",
+//!         UnitCheckOptions::new(
+//!             "fixture".to_owned(),
+//!             &AdmittedModels::default(),
+//!             &DependencyInput::default(),
+//!             SpineLimits::default(),
+//!             bounds,
+//!             storage,
+//!         ),
+//!     );
+//! }
 //! ```
 //!
 //! ```
 //! # use fsl_replay::spine::{
 //! #     check, AdmittedModels, DependencyInput, ParsedUnitSource, SpineLimits, UnitCheckOptions,
 //! # };
-//! # use filament_exact::Cancel;
-//! fn control(parsed: &ParsedUnitSource) {
+//! # use filament_exact::{Bounds, StorageBudget};
+//! fn control(parsed: &ParsedUnitSource, bounds: &Bounds, storage: &StorageBudget) {
 //!     let _ = check(
 //!         parsed,
 //!         UnitCheckOptions::new(
@@ -432,7 +486,8 @@
 //!             &AdmittedModels::default(),
 //!             &DependencyInput::default(),
 //!             SpineLimits::default(),
-//!             &Cancel::new(),
+//!             bounds,
+//!             storage,
 //!         ),
 //!     );
 //! }
@@ -729,13 +784,13 @@ pub use fsl_replay_spine::source_inventory;
 pub mod spine {
     pub use clause::{
         assertion_json, assertion_of, authenticate_emission, authenticate_package_trace,
-        disposition_report, incomplete_json, incomplete_of, name_clause_atom,
+        disposition_report, name_clause_atom,
         package_function_claim_refusal, package_function_claim_report,
         package_function_claim_snapshot_refusal, pending_report, profile_reads, render_clause_atom,
         run_bare_value_invariants, run_clause, run_clause_batch, run_clause_with_cancel,
         run_package_behaviours, run_package_frame, run_package_sampled, run_package_snapshots,
         run_package_state_clause, run_package_temporal, run_package_trace_subject,
-        run_package_valuation, run_program_batch, run_program_batch_with_cancel,
+        run_package_valuation, run_program_batch_with_cancel,
         run_temporal_behaviours, run_temporal_behaviours_with_cancel, run_temporal_valuation,
         run_temporal_valuation_with_cancel, run_trace_subject_clause, run_value_invariants,
         settle_correction, settle_run_correction, temporal_batch_exit_code, temporal_batch_outcome,
@@ -773,7 +828,7 @@ pub mod spine {
     pub use fsl_replay_spine::spine::{
         admit_canonical_value_form, admit_parsed_unit_list, canonical_function_arguments,
         classify_clause_run, classify_compile, classify_refusal, core_vocabulary,
-        default_accounting, effective_form, extension_forms, from_source_diagnostic,
+        effective_form, extension_forms, from_source_diagnostic,
         invalid_snapshot_relationship_identity, item_run_disposition_value, item_run_result_value,
         node_key_form, parse, parse_selecting_extensions, parse_selecting_extensions_context,
         parse_with_context, parse_with_extensions, parse_with_extensions_context,
@@ -799,7 +854,7 @@ pub mod spine {
         CommandErrorRecord, CompileRefusal, ComponentKind, CorrectionRefusal, CounterexampleRead,
         CoverWire, DeclarationProfileComponent, DependencyComponent, DependencyInput,
         DependencyInputRefusal, DependencyLimits, DependencyReferenceComponent, DimensionRead,
-        DocumentObject, DomainPackages, EffectiveIdRead, EmitRefusal, EmittedUnit, EvaluationUsage,
+        DocumentObject, DomainPackages, EffectiveIdRead, EmitRefusal, EmittedUnit,
         EvidenceLedgerFile, EvidenceLedgerReadError, EvidenceLimits, ExportLimits,
         ExtractionBinding, ExtractionBody, ExtractionMap, ExtractionOriginal, ExtractionOutcome,
         ExtractionPosition, ExtractionRecord, ExtractionRegion, ExtractionSegment,
@@ -836,7 +891,7 @@ pub mod spine {
         TimestampedOrderKey, TimestampedParts, TlClosure, TlSupport, TlTarget, TlUnmatched,
         TypeDeclaration, TypeReport, TypeRequirement, UndefinedLocusRead, UnitBoundDefect,
         UnitCheckOptions, UnitListRefusal, UnsupportedDiagnostic, ValueInvariantEvaluation,
-        WireArgument, DEFAULT_LIVE_OCCURRENCES, DEFAULT_MODEL_MAX_CANDIDATES, DEFAULT_WORK_UNITS,
+        WireArgument, DEFAULT_LIVE_OCCURRENCES, DEFAULT_MODEL_MAX_CANDIDATES,
         EMIT_OUTPUT_BYTES_DEFAULT, EVIDENCE_LEDGER_FORMAT, I2_NATIVE_JOIN_STORAGE_DEFAULT,
         SAMPLE_AUTHORITY,
     };
@@ -981,7 +1036,7 @@ pub use certificate::resources::CheckerResources;
 pub use certificate::settlement::ModelCheckSettlementError;
 pub use certificate::simulation::{
     check_simulation_certificate, CertifiedEdge, CertifiedPosition, EvaluationOutcome, FailedStep,
-    IncompleteLimit, SimulationCertificate, SimulationCertificateRequest, SimulationRefusal,
+    SimulationCertificate, SimulationCertificateRequest, SimulationRefusal,
     UndeterminedStep,
 };
 pub use certificate::smt::{
@@ -1032,6 +1087,7 @@ pub use fsl_foundation::ident::{PopulationName, PopulationRef};
 pub use fsl_package_base::wire_id::{structural_key, WireGraph, WireIdError};
 pub use fsl_replay_base::certificate::product::vocabulary::{HyperProductMember, ProductEvidence};
 pub use fsl_replay_base::model_check::state_graph_certificate::StateGraphCertificate;
+pub use fsl_replay_base::proof_result::failed_step::IncompleteLimit;
 pub use fsl_replay_base::proof_result::subject_universes::{
     bind_universes, check_universes, unique_source_population, AmbiguousUniversePopulation,
     SubjectDocuments, UniverseSelectionRefusal,
@@ -1047,9 +1103,9 @@ pub use fsl_replay_engine::application::{
 pub use fsl_replay_engine::spine::{call_site, run_with_requirements};
 pub use fsl_replay_settle::settle::plugin_replay::ReplayRunToken;
 pub use fsl_replay_spine::spine::call_site::{
-    locate_in_checked, CallSite, CallSiteContext, CallSiteRefusal, CallSiteSelection, CallSiteUnit,
-    ClauseName, ClauseSite, FieldName, FieldSite, FunctionSite, ImportedFunctionName,
-    ImportedFunctionSite, OperationSite, PopulationSite, ValueParitySite,
+    locate_in_checked, CallSite, CallSiteContext, CallSiteInputs, CallSiteRefusal,
+    CallSiteSelection, CallSiteUnit, ClauseName, ClauseSite, FieldName, FieldSite, FunctionSite,
+    ImportedFunctionName, ImportedFunctionSite, OperationSite, PopulationSite, ValueParitySite,
 };
 pub use limits::model_check_limits::ProbabilityDocumentIoLimits;
 pub use limits::spine_limits::{StageLimitNameRefusal, StageLimits};
@@ -1158,7 +1214,7 @@ pub use identity::PackageId;
 pub use identity::{DeclaredDomain, DefinitionSourceRef, ProfileSelection, TracePosition};
 pub use limits::spine_limits::LimitAboveReader;
 pub use limits::{
-    AccountingLimits, CallerLimits, EngineLimits, RenderLimits, SmtRunLimits, WorkerCounts,
+    CallerLimits, EngineLimits, RenderLimits, SmtRunLimits, WorkerCounts,
 };
 pub use model_check::counterexample::{
     undefined_finding, ClaimPredicate, ClauseRunCounterexample, ClosureStutter, CounterexampleKind,
@@ -1233,7 +1289,7 @@ pub use model_check::item::{
     CheckItem, CheckItemData, Instance, InvariantClause, ItemRefusal, LivenessTranslation,
     ModelCheckInstanceContext, ModelCheckItem, OwnedCheckItem, Translation,
 };
-pub use model_check::limits::{meter_bound, DEFAULT_WITNESS_SEED};
+pub use model_check::limits::DEFAULT_WITNESS_SEED;
 pub use model_check::outcome::{
     MemoryCause, ModelCheckOutcome, ReductionCause, RunStats, UndecidedCause,
 };
@@ -1693,8 +1749,8 @@ mod redaction_tests {
     use super::*;
     use filament_exact::Identifier;
 
-    fn scalar_limits(seed: u64) -> filament_exact::ScalarLimits {
-        filament_exact::ScalarLimits {
+    fn value_limits(seed: u64) -> filament_exact::ValueLimits {
+        filament_exact::ValueLimits {
             integer_bits: seed,
             decimal_digits: seed,
             scale_expansion: seed,
@@ -1703,9 +1759,6 @@ mod redaction_tests {
             normalized_scalars: seed,
             unit_edges: seed,
             value_occurrences: seed,
-            work_units: seed,
-            result_units: seed,
-            projection_bytes: seed,
         }
     }
 
@@ -1732,10 +1785,10 @@ mod redaction_tests {
                 QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap(),
                 crate::target::test_key(),
             ),
-            source: ReplaySource::Input(vec![CanonicalAssignment {
+            source: std::sync::Arc::new(ReplaySource::Input(vec![CanonicalAssignment {
                 parameter: crate::fixture_node(9),
                 value: WitnessValue::Integer(1),
-            }]),
+            }])),
             invocation: Some(crate::test_invocation_ref()),
             observation: Some(crate::ObservationIdentity {
                 authority: "test".to_owned(),
@@ -1745,7 +1798,7 @@ mod redaction_tests {
             obligation_identity: crate::ObligationIdentity::new(crate::fixture_node(2), None, 0),
             backend: "kani-backend-1".to_owned(),
             state_environment: StateEnvironment::new(vec![]),
-            accounting_limits: scalar_limits(1),
+            value_limits: value_limits(1),
             stage_limits: std::collections::BTreeMap::new(),
             supplied_limits: None,
             object_environment: None,
