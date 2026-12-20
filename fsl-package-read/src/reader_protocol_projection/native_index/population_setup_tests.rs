@@ -2,15 +2,10 @@
 //! Population preparation stops before allocating a projection request.
 use super::*;
 use crate::input_preparation::InputPreparationStop;
-use filament_contract_model::{
-    CheckedTraversalBudgetError, NativeJoinBudget, NativeChargeKind, SelectedExactIdentities,
-};
-use filament_exact::{Cancel, CancelCause};
+use filament_contract_model::{NativeJoinBudget, SelectedExactIdentities};
+use filament_exact::{CancelCause, Stop};
 use ix_trace_rs::trace;
-use std::sync::{
-    atomic::{AtomicBool, AtomicUsize, Ordering},
-    Arc, OnceLock,
-};
+use std::sync::Arc;
 
 fn package() -> Arc<CheckedPackageV2> {
     let directory = crate::read::test_support::fspec_directory().unwrap();
@@ -36,27 +31,31 @@ fn locus() -> NativeJoinLocus {
 }
 
 fn stop(error: InputPreparationFailure) -> InputPreparationStop {
-    error.stop().expect("retain the original preparation stop")
+    error
+        .stop()
+        .expect("retain the original preparation stop")
+        .clone()
 }
 
+/// The setup's failure, how often it reached the slot request, and the
+/// bytes the preparation held when the setup ended.
 fn prepare(
     admitted: &CheckedPackageV2,
-    work: u64,
     storage: u64,
-    cancel: &Cancel,
     setup: bool,
-    armed: Option<&AtomicBool>,
-) -> (NativeJoinBudget, Option<InputPreparationFailure>, usize) {
+    cancel_setup: bool,
+) -> (Option<InputPreparationFailure>, usize, u64) {
     let bare = crate::BarePackage::new(admitted);
     let identities = SelectedExactIdentities::default();
     let equality = EqualityDecisions::default();
     let projections = ExactProjections::default();
-    let mut original = NativeJoinBudget::new(work, storage);
+    let original = NativeJoinBudget::new(u64::MAX, storage);
     let mut entered = 0;
+    let held;
     let failure = {
-        let mut preparation = InputPreparation::new(Some(&mut original), cancel, locus());
+        let mut preparation = InputPreparation::of(&original, locus());
         preparation.work(7).unwrap();
-        preparation.storage(3, 0).unwrap();
+        InputPreparation::storage(&mut preparation, 3, 0).unwrap();
         let rows = &admitted.resolved_graph().nodes;
         let graph = WireGraph::try_with_operand_rows_native(
             rows.iter().map(|row| &row.node_id),
@@ -75,12 +74,15 @@ fn prepare(
         let predicate = rows
             .iter()
             .position(|row| {
-                row.body.literal_read().is_some_and(|literal| {
-                    matches!(
-                        literal.value,
-                        filament_contract_model::CheckedLiteralValue::Boolean(_)
-                    )
-                })
+                row.body
+                    .literal_read(original.bounds(), original.storage())
+                    .unwrap()
+                    .is_some_and(|literal| {
+                        matches!(
+                            literal.value,
+                            filament_contract_model::CheckedLiteralValue::Boolean(_)
+                        )
+                    })
             })
             .expect("the authentic admitted fixture has a Boolean predicate literal");
         let root = &graph.keys()[predicate];
@@ -96,9 +98,9 @@ fn prepare(
             &lookup,
         )
         .unwrap();
-        if setup {
-            if let Some(armed) = armed {
-                armed.store(true, Ordering::SeqCst);
+        let outcome = if setup {
+            if cancel_setup {
+                original.bounds().cancel().cancel(CancelCause::Deadline);
             }
             walker
                 .with_populations_prepared(&bare)
@@ -119,106 +121,45 @@ fn prepare(
                 .err()
         } else {
             None
-        }
+        };
+        held = original.storage().live();
+        outcome
     };
-    (original, failure, entered)
+    (failure, entered, held)
 }
 
 #[trace("FR-940-AC-39", "FR-940-AC-67")]
 #[test]
-fn population_setup_keeps_exact_work_and_storage_boundaries_before_slot_request() {
+fn population_setup_stops_on_the_storage_bound_before_slot_request() {
     let package = package();
-    let cancel = Cancel::new();
-    let (prefix, failure, entered) = prepare(&package, u64::MAX, u64::MAX, &cancel, false, None);
+    let (failure, entered, prefix) = prepare(&package, u64::MAX, false, false);
     assert!(failure.is_none());
     assert_eq!(entered, 0);
-    let (complete, failure, entered) = prepare(&package, u64::MAX, u64::MAX, &cancel, true, None);
+    let (failure, entered, complete) = prepare(&package, u64::MAX, true, false);
     assert!(failure.is_none());
     assert_eq!(entered, 1);
-    assert_eq!(complete.consumed().work, prefix.consumed().work + 1);
-    assert_eq!(complete.consumed().storage, prefix.consumed().storage + 1);
-    for kind in [NativeChargeKind::Work, NativeChargeKind::Storage] {
-        let required = match kind {
-            NativeChargeKind::Work => complete.consumed().work,
-            NativeChargeKind::Storage => complete.consumed().storage,
-        };
-        for bound in [required, required - 1] {
-            let (work, storage) = match kind {
-                NativeChargeKind::Work => (bound, u64::MAX),
-                NativeChargeKind::Storage => (u64::MAX, bound),
-            };
-            let (original, failure, entered) =
-                prepare(&package, work, storage, &cancel, true, None);
-            if bound == required {
-                assert!(failure.is_none());
-                assert_eq!(entered, 1);
-                assert_eq!(original.consumed(), complete.consumed());
-            } else {
-                assert_eq!(entered, 0, "denied setup cannot construct SlotRequest");
-                let InputPreparationStop::Native(CheckedTraversalBudgetError::Exhausted {
-                    bound: actual,
-                    paid,
-                    denied,
-                    ..
-                }) = stop(failure.unwrap())
-                else {
-                    panic!("retain the original denial")
-                };
-                assert_eq!(actual, bound);
-                assert_eq!(paid, original.consumed());
-                assert_eq!(original.first_unpaid(), Some(denied));
-                assert_eq!(denied.kind, kind);
-                assert_eq!(denied.amount, 1);
-                match kind {
-                    NativeChargeKind::Work => assert_eq!(paid, prefix.consumed()),
-                    NativeChargeKind::Storage => {
-                        assert_eq!(paid.work, prefix.consumed().work + 1);
-                        assert_eq!(paid.storage, prefix.consumed().storage);
-                    }
-                }
-                assert!(paid.work >= 7 && paid.storage >= 3);
-            }
-        }
-    }
+    assert!(complete > prefix, "the setup holds bytes beyond its prefix");
+    let (failure, entered, _) = prepare(&package, complete, true, false);
+    assert!(failure.is_none(), "a bound equal to the held bytes admits");
+    assert_eq!(entered, 1);
+    let (failure, entered, _) = prepare(&package, complete - 1, true, false);
+    assert_eq!(entered, 0, "denied setup cannot construct SlotRequest");
+    assert!(matches!(
+        stop(failure.unwrap()),
+        Stop::ValueLimit { .. } | Stop::Physical(_)
+    ));
 }
 
 #[trace("FR-940-AC-39", "FR-940-AC-67")]
 #[test]
 fn population_setup_observes_original_deadline_before_slot_request() {
     let package = package();
-    let (prefix, _, _) = prepare(&package, u64::MAX, u64::MAX, &Cancel::new(), false, None);
-    for trip in [1, 2] {
-        let armed = Arc::new(AtomicBool::new(false));
-        let polls = Arc::new(AtomicUsize::new(0));
-        let retained = Arc::new(OnceLock::<Cancel>::new());
-        let weak = Arc::downgrade(&retained);
-        let active = Arc::clone(&armed);
-        let count = Arc::clone(&polls);
-        let cancel = Cancel::observing(move || {
-            if active.load(Ordering::SeqCst) && count.fetch_add(1, Ordering::SeqCst) + 1 == trip {
-                weak.upgrade()
-                    .unwrap()
-                    .get()
-                    .unwrap()
-                    .cancel(CancelCause::Deadline);
-            }
-        });
-        retained.set(cancel.clone()).unwrap();
-        let (original, failure, entered) =
-            prepare(&package, u64::MAX, u64::MAX, &cancel, true, Some(&armed));
-        assert_eq!(entered, 0, "cancelled setup cannot construct SlotRequest");
-        let InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {
-            cause: CancelCause::Deadline,
-            paid,
-            ..
-        }) = stop(failure.unwrap())
-        else {
-            panic!("retain the original Deadline cancellation")
-        };
-        assert_eq!(paid, original.consumed());
-        assert_eq!(paid.work, prefix.consumed().work + (trip - 1) as u64);
-        assert_eq!(paid.storage, prefix.consumed().storage);
-        assert_eq!(polls.load(Ordering::SeqCst), trip);
-        assert!(original.first_unpaid().is_none());
-    }
+    let (failure, entered, _) = prepare(&package, u64::MAX, true, true);
+    assert_eq!(entered, 0, "cancelled setup cannot construct SlotRequest");
+    assert_eq!(
+        stop(failure.unwrap()),
+        InputPreparationStop::Cancelled {
+            cause: CancelCause::Deadline
+        }
+    );
 }

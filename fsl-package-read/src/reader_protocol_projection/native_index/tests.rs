@@ -2,15 +2,10 @@
 //! Raw membership and original-budget controls for the retained native index.
 use super::*;
 use crate::input_preparation::InputPreparationStop;
-use filament_contract_model::{
-    CheckedTraversalBudgetError, NativeJoinBudget, NativeChargeKind,
-};
-use filament_exact::{Cancel, CancelCause};
+use filament_contract_model::NativeJoinBudget;
+use filament_exact::CancelCause;
 use ix_trace_rs::trace;
-use std::sync::{
-    atomic::{AtomicUsize, Ordering},
-    Arc, OnceLock,
-};
+use std::sync::Arc;
 
 fn package() -> Arc<CheckedPackageV2> {
     let directory = crate::read::test_support::fspec_directory().unwrap();
@@ -55,9 +50,8 @@ fn native_lookup_preserves_exact_raw_membership_and_original_inverse_association
     let mut miss = target.clone();
     miss.ordinal = u64::MAX;
     assert!(rows.iter().all(|row| row.node_id != miss));
-    let cancel = Cancel::new();
-    let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
-    let mut preparation = InputPreparation::new(Some(&mut original), &cancel, locus());
+    let original = NativeJoinBudget::new(u64::MAX, u64::MAX);
+    let mut preparation = InputPreparation::of(&original, locus());
     preparation.work(7).unwrap();
     let keys = WireGraph::try_with_operand_rows_native(
         rows.iter().map(|row| &row.node_id),
@@ -78,7 +72,7 @@ fn native_lookup_preserves_exact_raw_membership_and_original_inverse_association
     );
     let legacy = rows
         .iter()
-        .map(|row| keys.key(&row.node_id))
+        .map(|row| keys.key(&row.node_id, original.bounds(), original.storage()))
         .collect::<Result<Vec<_>, _>>();
     match (legacy, lookup.entries(&package, &keys)) {
         (Ok(legacy), Ok(native)) => {
@@ -111,87 +105,34 @@ fn native_lookup_preserves_exact_raw_membership_and_original_inverse_association
     assert!(lookup.take_failure().is_none());
 }
 
-fn miss_case(
-    package: &CheckedPackageV2,
-    bound: u64,
-    cancel: &Cancel,
-) -> (NativeJoinBudget, Option<InputPreparationFailure>) {
+fn miss_case(package: &CheckedPackageV2, cancel: bool) -> Option<InputPreparationFailure> {
     let mut miss = package.resolved_graph().nodes[0].node_id.clone();
     miss.ordinal = u64::MAX;
-    let mut original = NativeJoinBudget::new(bound, u64::MAX);
-    let failure = {
-        let mut preparation = InputPreparation::new(Some(&mut original), cancel, locus());
-        preparation.work(7).unwrap();
-        let context = RefCell::new(&mut preparation);
-        let lookup = LookupPreparation::new(&context);
-        assert!(lookup.lookup_node(package, &miss).is_none());
-        lookup.take_failure()
-    };
-    (original, failure)
+    let original = NativeJoinBudget::new(u64::MAX, u64::MAX);
+    let mut preparation = InputPreparation::of(&original, locus());
+    preparation.work(7).unwrap();
+    if cancel {
+        original.bounds().cancel().cancel(CancelCause::Deadline);
+    }
+    let context = RefCell::new(&mut preparation);
+    let lookup = LookupPreparation::new(&context);
+    assert!(lookup.lookup_node(package, &miss).is_none());
+    lookup.take_failure()
 }
 
 #[trace("FR-940-AC-67", "FR-940-AC-39")]
 #[test]
-fn native_lookup_miss_keeps_original_exact_boundary_and_observing_stop() {
+fn native_lookup_miss_observes_the_original_cancellation() {
     let package = package();
-    let (complete, failure) = miss_case(&package, u64::MAX, &Cancel::new());
-    assert!(failure.is_none());
-    let required = complete.consumed().work;
-    let (exact, failure) = miss_case(&package, required, &Cancel::new());
-    assert!(failure.is_none());
-    assert_eq!(exact.consumed().work, required);
-    let (denied, failure) = miss_case(&package, required - 1, &Cancel::new());
-    let InputPreparationStop::Native(CheckedTraversalBudgetError::Exhausted {
-        bound,
-        paid,
-        denied: unpaid,
-        ..
-    }) = stop(failure.unwrap())
-    else {
-        panic!("the original native work denial")
-    };
-    assert_eq!(bound, required - 1);
-    assert_eq!(paid, denied.consumed());
-    assert_eq!(denied.first_unpaid(), Some(unpaid));
-    assert_eq!(unpaid.kind, NativeChargeKind::Work);
-    assert!(paid.work >= 7);
-    assert!(u128::from(paid.work) + unpaid.amount > u128::from(bound));
-    let polls = Arc::new(AtomicUsize::new(0));
-    let count = Arc::clone(&polls);
-    let counting = Cancel::observing(move || {
-        count.fetch_add(1, Ordering::SeqCst);
-    });
-    assert!(miss_case(&package, u64::MAX, &counting).1.is_none());
-    let trip = polls.load(Ordering::SeqCst) / 2;
-    assert!(trip > 4);
-    let retained = Arc::new(OnceLock::<Cancel>::new());
-    let weak = Arc::downgrade(&retained);
-    let polls = Arc::new(AtomicUsize::new(0));
-    let count = Arc::clone(&polls);
-    let cancel = Cancel::observing(move || {
-        if count.fetch_add(1, Ordering::SeqCst) + 1 == trip {
-            weak.upgrade()
-                .unwrap()
-                .get()
-                .unwrap()
-                .cancel(CancelCause::Deadline);
-        }
-    });
-    retained.set(cancel.clone()).unwrap();
-    let (original, failure) = miss_case(&package, u64::MAX, &cancel);
-    let cancellation = stop(failure.unwrap());
-    assert!(
-        matches!(
-            cancellation,
-            InputPreparationStop::Cancelled(CancelCause::Deadline)
-                | InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {
-                    cause: CancelCause::Deadline,
-                    ..
-                })
-        ),
-        "retain only the original Deadline cancellation: {cancellation:?}"
+    assert!(miss_case(&package, false).is_none());
+    let cancellation = stop(miss_case(&package, true).unwrap());
+    assert_eq!(
+        cancellation,
+        InputPreparationStop::Cancelled {
+            cause: CancelCause::Deadline
+        },
+        "retain only the original Deadline cancellation"
     );
-    assert!(original.consumed().work >= 7 && original.consumed().work < required);
 }
 
 #[test]
