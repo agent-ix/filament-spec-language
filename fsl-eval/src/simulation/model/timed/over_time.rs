@@ -1491,13 +1491,15 @@ mod tests {
     }
 
     fn constraint(clock: usize, bound: i64) -> CheckedClockConstraint {
+        let live = bounds(Cancel::new());
+        let ctx = EvalContext::route_root(&live, storage(1 << 20), SETTINGS);
         filament_checked::construct::checked_clock_constraint(
             filament_checked::model::timed::ClockId::from_index(clock),
             Vec::new(),
             Vec::new(),
             None,
             filament_checked::model::task::ClockOp::GreaterOrEqual,
-            exact(bound),
+            exact(bound, &ctx),
             None,
         )
     }
@@ -1754,9 +1756,11 @@ mod tests {
         let ctx = EvalContext::route_root(&live, storage(1 << 20), SETTINGS);
         let ctx = &ctx;
         let x = |value| exact(value, ctx);
-        let interval = |op, bound| DelayInterval::of(&x(0), op, &x(bound), ctx).expect("ample bounds");
-        let covered =
-            |intervals: &[DelayInterval], delay| covers(intervals, &x(delay), ctx).expect("ample bounds");
+        let interval =
+            |op, bound| DelayInterval::of(&x(0), op, &x(bound), ctx).expect("ample bounds");
+        let covered = |intervals: &[DelayInterval], delay| {
+            covers(intervals, &x(delay), ctx).expect("ample bounds")
+        };
         assert!(covered(
             &[
                 interval(ClockOp::LessOrEqual, 1),

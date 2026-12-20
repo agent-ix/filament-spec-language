@@ -496,11 +496,7 @@ mod tests {
             .expect("a small rational fits the test bounds")
     }
 
-    fn held_exact(
-        numerator: i64,
-        denominator: i64,
-        ctx: &EvalContext<'_>,
-    ) -> StorageBox<Rational> {
+    fn held_exact(numerator: i64, denominator: i64, ctx: &EvalContext<'_>) -> StorageBox<Rational> {
         held(exact(numerator, denominator, ctx), ctx).expect("the test route holds one rational")
     }
 
@@ -544,8 +540,13 @@ mod tests {
             conditioned_exponential(&exact(1, 1, ctx), ranges, u, 64, ctx).expect("a delay");
         let numbers = Numbers::of(ctx);
         assert!(
-            numbers.order(&delay, &exact(low, scale, ctx)).expect("ample bounds") != Ordering::Less
-                && numbers.order(&delay, &exact(high, scale, ctx)).expect("ample bounds")
+            numbers
+                .order(&delay, &exact(low, scale, ctx))
+                .expect("ample bounds")
+                != Ordering::Less
+                && numbers
+                    .order(&delay, &exact(high, scale, ctx))
+                    .expect("ample bounds")
                     != Ordering::Greater,
             "{delay:?} is outside [{low}, {high}] / {scale}"
         );
@@ -775,8 +776,7 @@ mod tests {
             // (2, 4] at u = 0, q = 2: the raw delay 2 is excluded, so the
             // delay is 2 + (4 - 2) / 2^(2+1) = 2 + 2/8 = 9/4.
             let open = range((2, false), (4, true), ctx);
-            let drawn =
-                conditioned_uniform(&[open], &exact(0, 1, ctx), 2, ctx).expect("a draw");
+            let drawn = conditioned_uniform(&[open], &exact(0, 1, ctx), 2, ctx).expect("a draw");
             assert_eq!(drawn, exact(9, 4, ctx));
         });
     }

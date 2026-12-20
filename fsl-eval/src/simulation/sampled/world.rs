@@ -269,7 +269,8 @@ impl World {
             .map(|(name, identity)| format!("profile {name} = \"{identity}\";\n"))
             .collect::<String>();
         let document = model.document_with(queries);
-        let packages = fsl_model_intake::package_input([document.as_slice()], &bounds, &storage).expect("one model");
+        let packages = fsl_model_intake::package_input([document.as_slice()], &bounds, &storage)
+            .expect("one model");
         let unit = format!(
             "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\n{profiles}\
              model M = \"{}\";\n{}\n",
@@ -426,9 +427,11 @@ impl World {
 
 /// `system`'s one initial state.
 pub(crate) fn initial(system: &ModelSystem<'_>) -> ModelSimState {
-    let [state] = <[_; 1]>::try_from(crate::simulation::test_route::with_ctx(|ctx| system.try_initial(ctx))
-        .expect("one initial state is admitted"))
-        .expect("one initial state");
+    let [state] = <[_; 1]>::try_from(
+        crate::simulation::test_route::with_ctx(|ctx| system.try_initial(ctx))
+            .expect("one initial state is admitted"),
+    )
+    .expect("one initial state");
     state
 }
 

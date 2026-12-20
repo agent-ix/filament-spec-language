@@ -274,16 +274,6 @@ mod tests {
             let bounds = crate::simulation::test_route::bounds();
             let ctx = crate::simulation::test_route::root(&bounds);
             let ctx = &ctx;
-            let held_value = |value: &filament_exact::Value| {
-                Some(
-                    filament_exact::StorageBox::admitted(
-                        crate::test_support::copy(value),
-                        ctx.bounds(),
-                        ctx.builder(),
-                    )
-                    .expect("the test route holds one field value"),
-                )
-            };
             let layout = |indices: &_, writes: Option<&Arc<_>>| {
                 retained::origin_custody(indices, writes, ctx.bounds(), ctx.builder())
                     .expect("ample bounds")
@@ -319,11 +309,11 @@ mod tests {
                 let (field, value) = object
                     .fields
                     .iter()
-                    .find(|(_, value)| matches!(value, filament_exact::Value::Reference(_)))
+                    .find(|(_, value)| matches!(&***value, filament_exact::Value::Reference(_)))
                     .expect("actual admitted reference field");
                 let mut changed = original.clone();
                 changed
-                    .write_field(population, "c1", field, held_value(value))
+                    .write_field(population, "c1", field, Some(value.clone()))
                     .expect("actual SAME-value write");
                 assert_eq!(
                     system
@@ -353,7 +343,7 @@ mod tests {
                 };
                 assert!(same_custody(Some(&held_written), &changed));
                 changed
-                    .write_field(population, "c1", field, held_value(value))
+                    .write_field(population, "c1", field, Some(value.clone()))
                     .expect("later native write after cache keeps original mask");
                 assert!(
                     !same_custody(Some(&held_written), &changed),
