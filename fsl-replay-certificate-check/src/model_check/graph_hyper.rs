@@ -968,47 +968,46 @@ fn replay_product_trap(
         .state_key(initial, identity, ctx)
         .map_err(|error| product_key_refusal(ctx, error))?
         .1;
-    // The product holds the route's context for its own evaluations; the
-    // replay's state keys and the product's trait calls use the probe.
-    let mut probe = crate::model_check::replay::product_probe(ctx);
     let evaluator_clause = clause;
-    let built = HyperProduct::new(HyperInputs {
-        systems: vec![system],
-        instance: bindings,
-        body: evaluator_clause.formula(),
-        profile: evaluator_clause.profile(),
-        sense: BodySense::Itself,
-        letters,
-        matcher: None,
-        max_automaton_states,
+    let built = HyperProduct::new(
+        HyperInputs {
+            systems: vec![system],
+            instance: bindings,
+            body: evaluator_clause.formula(),
+            profile: evaluator_clause.profile(),
+            sense: BodySense::Itself,
+            letters,
+            matcher: None,
+            max_automaton_states,
+            copy_swap: None,
+            key_generators: Vec::new(),
+            constraint: None,
+        },
         ctx,
-        copy_swap: None,
-        key_generators: Vec::new(),
-        constraint: None,
-    });
+    );
     let mut product = match built {
         Ok(product) => product,
         Err(fsl_eval::automaton::AutomatonError::StateLimit { limit }) => {
             return Ok(stopped_result(ModelCheckLimit::MaxAutomatonStates, limit));
         }
         Err(fsl_eval::automaton::AutomatonError::Cancelled(_)) => {
-            return Err(probe.poll().map_or_else(ReplayRefusal::Stopped, |()| {
+            return Err(ctx.poll().map_or_else(ReplayRefusal::Stopped, |()| {
                 fault("a-cancelled-HP-5-product-has-a-stop")
             }));
         }
         Err(_) => return Err(fault("the-HP-5-body-translates")),
     };
-    if product.start().is_err() {
-        return product_halt_result(&product, max_candidates, &probe);
+    if product.start(ctx).is_err() {
+        return product_halt_result(&product, max_candidates, ctx);
     }
     let mut roots: Vec<HyperState> = Vec::new();
-    for state in product.initial(&mut probe) {
+    for state in product.initial(ctx) {
         let Some(component) = state.components.first() else {
             continue;
         };
         let (_, state_key) = system
-            .state_key(component, identity, &probe)
-            .map_err(|error| product_key_refusal(&probe, error))?;
+            .state_key(component, identity, ctx)
+            .map_err(|error| product_key_refusal(ctx, error))?;
         if state_key == wanted {
             roots.try_reserve(1).map_err(|_| {
                 ReplayRefusal::ReplayMaterializationHostAllocationFailed {
@@ -1039,7 +1038,7 @@ fn replay_product_trap(
     let mut by_key = IdentityMap::<(StateKey, Option<usize>), usize>::default();
     let mut queue = VecDeque::<usize>::new();
     for root in roots {
-        let key = product_key(system, &root, &probe)?;
+        let key = product_key(system, &root, ctx)?;
         if by_key.contains_key(&key) {
             continue;
         }
@@ -1060,7 +1059,7 @@ fn replay_product_trap(
     }
     let mut transitions = 0usize;
     while let Some(id) = queue.pop_front() {
-        probe.poll().map_err(ReplayRefusal::Stopped)?;
+        ctx.poll().map_err(ReplayRefusal::Stopped)?;
         let state = nodes
             .get(id)
             .map(|node| node.state.clone())
@@ -1084,9 +1083,9 @@ fn replay_product_trap(
             }
             continue;
         }
-        let expansion = match product.successors(&state, &mut probe) {
+        let expansion = match product.successors(&state, ctx) {
             Ok(expansion) => expansion,
-            Err(_) => return product_halt_result(&product, max_candidates, &probe),
+            Err(_) => return product_halt_result(&product, max_candidates, ctx),
         };
         if state_has_open_finding(&expansion.findings) {
             return Ok(result(
@@ -1118,7 +1117,7 @@ fn replay_product_trap(
                     max_transitions as u64,
                 ));
             }
-            let key = product_key(system, &next, &probe)?;
+            let key = product_key(system, &next, ctx)?;
             let target = if let Some(target) = by_key.get(&key) {
                 *target
             } else {
@@ -1219,7 +1218,7 @@ type FairnessGraph = (ProductGraph<usize>, Vec<Constraint>, Vec<Vertex>);
 fn fairness_graph(
     system: &ModelSystem<'_>,
     clause: &CheckedHyperClause,
-    product: &HyperProduct<'_, '_, '_>,
+    product: &HyperProduct<'_, '_>,
     nodes: &[ProductNode],
 ) -> Result<FairnessGraph, ReplayRefusal> {
     let transitions: BTreeSet<ModelTransition> = nodes
@@ -1356,7 +1355,7 @@ fn fairness_constraints(
 #[implements("FR-090-AC-27")]
 #[implements("FR-255-AC-1")]
 fn product_halt_result(
-    product: &HyperProduct<'_, '_, '_>,
+    product: &HyperProduct<'_, '_>,
     max_candidates: u64,
     ctx: &EvalContext<'_>,
 ) -> Result<GraphReplayResult, ReplayRefusal> {
