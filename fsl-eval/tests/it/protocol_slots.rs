@@ -558,9 +558,9 @@ fn fr400_ac8_locations(package: &CheckedPackage) -> String {
     let mut facts = String::new();
     use std::fmt::Write as _;
 
-    for (node, origin, location) in
-        graph.occurrences(&route::bounds(), &route::builder(route::STORAGE_BYTES))
-            .expect("the route admits the occurrences")
+    for (node, origin, location) in graph
+        .occurrences(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .expect("the route admits the occurrences")
     {
         let region = graph.region(location);
         writeln!(
@@ -1408,20 +1408,15 @@ fn protocol_slot_calls_share_a_context_and_stop_when_cancelled() {
         },)
     ));
     let cancelled = route::cancelled(filament_exact::CancelCause::Deadline);
-    let stopped = package
-        .evaluate_protocol_slot(&slot, &supply, &mut route::root(&cancelled))
-        .expect("a cancelled evaluator returns its typed outcome");
+    // A handle cancelled before the call is observed at Begin, before any
+    // dispatch: the call returns the typed cancellation and no value.
+    let stopped = package.evaluate_protocol_slot(&slot, &supply, &mut route::root(&cancelled));
     assert!(
         matches!(
             stopped,
-            ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
-                outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Stopped(
-                    filament_exact::Stop::Cancelled {
-                        cause: filament_exact::CancelCause::Deadline
-                    }
-                )),
-                ..
-            })
+            Err(filament_eval::CallFailure::Cancelled(
+                filament_exact::CancelCause::Deadline
+            ))
         ),
         "{stopped:?}"
     );

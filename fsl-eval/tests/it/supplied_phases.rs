@@ -101,8 +101,6 @@ fn booleans(package: &CheckedPackage, function: &str, index: usize, count: usize
     let ValueType::Collection(declared) = &callable.parameters()[index].1 else {
         panic!("a collection parameter");
     };
-    let meter_bounds = route::bounds();
-    let mut meter = route::root(&meter_bounds);
     match form(
         declared,
         (0..count).map(|_| Value::Boolean(true)).collect(),
@@ -141,14 +139,28 @@ fn call(
     limits: SuppliedLimits,
     cancel: Cancel,
 ) -> (Result<filament_eval::Evaluation, CallFailure>, SuppliedRun) {
-    let meter_bounds = route::bounds();
-    let mut meter = route::root(&meter_bounds);
-    let mut run = SuppliedRun::new(
+    call_in(
+        package,
+        function,
+        arguments,
         limits,
         filament_exact::Bounds::new(route::LIMITS, cancel),
-        route::builder(route::STORAGE_BYTES),
     )
-    .expect("the run");
+}
+
+/// [`call`] whose supplied run holds `run_bounds`: the kernel value limits
+/// that bound the run's own comparisons.
+fn call_in(
+    package: &CheckedPackage,
+    function: &str,
+    arguments: Vec<Value>,
+    limits: SuppliedLimits,
+    run_bounds: filament_exact::Bounds,
+) -> (Result<filament_eval::Evaluation, CallFailure>, SuppliedRun) {
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
+    let mut run = SuppliedRun::new(limits, run_bounds, route::builder(route::STORAGE_BYTES))
+        .expect("the run");
     let result = package.call_supplied(
         &name(function),
         arguments,
@@ -455,7 +467,7 @@ fn a_decimal_argument_is_admitted_through_the_bounded_caller() {
             route::builder(route::STORAGE_BYTES),
         )
         .expect("the run");
-        let result = package.call_supplied(
+        package.call_supplied(
             &name("money"),
             vec![Value::Decimal(crate::support::kernel::decimal(
                 Integer::from(coefficient),
@@ -464,8 +476,7 @@ fn a_decimal_argument_is_admitted_through_the_bounded_caller() {
             &ObjectEnvironment::default(),
             &mut meter,
             &mut run,
-        );
-        result
+        )
     };
     let admitted = call(SuppliedLimits::default(), 150);
     assert!(matches!(
@@ -511,11 +522,11 @@ fn a_numeric_collection_is_admitted_under_a_and_bounded_by_b() {
     let ValueType::Collection(declared) = &callable.parameters()[0].1 else {
         panic!("a collection parameter");
     };
-    let meter_bounds = route::bounds();
-    let mut meter = route::root(&meter_bounds);
     let Outcome::Completed(argument) = form(
         declared,
-        (0..8).map(|_| Value::Integer(Integer::from(3_i64))).collect(),
+        (0..8)
+            .map(|_| Value::Integer(Integer::from(3_i64)))
+            .collect(),
         &route::bounds(),
         &route::builder(route::STORAGE_BYTES),
     ) else {
@@ -551,8 +562,9 @@ fn a_numeric_collection_is_admitted_under_a_and_bounded_by_b() {
     assert_eq!(limit.limit_kind, SuppliedLimitKind::AdmissionWorkUnits);
     assert_eq!(stop.context.consumed, least - 1);
 
-    // The endpoint 9 has 4 bits: the element type chain's charged
-    // type-comparison stops first, on the expected upper endpoint.
+    // The endpoint 9 has 4 bits. The element type chain is compared under
+    // the run's kernel bounds; B bounds each element's value-in-domain
+    // comparison, which stops on the declared upper endpoint.
     let Err(CallFailure::Supplied(stop)) =
         call(SuppliedLimits::default().with_numeric_magnitude_bits(3))
     else {
@@ -562,26 +574,30 @@ fn a_numeric_collection_is_admitted_under_a_and_bounded_by_b() {
     assert_eq!(limit.limit_kind, SuppliedLimitKind::NumericMagnitudeBits);
     assert_eq!(limit.limit, 3);
     assert_eq!(limit.next_charge, 4);
-    assert_eq!(
-        limit.operand.map(|operand| operand.as_str()),
-        Some("type-link-expected-upper")
-    );
-    assert_eq!(stop.context.event, Some(SuppliedEvent::TypeComparison));
-    assert_eq!(stop.context.consumed, 0);
+    assert_eq!(limit.operand.map(|operand| operand.as_str()), Some("upper"));
     assert!(
         call(SuppliedLimits::default().with_numeric_magnitude_bits(4)).is_ok(),
         "B = 4 admits every operand"
     );
 }
 
-/// FR-277-AC-4 (TC-906), IR-798: a Decimal retained type link is bounded by B
-/// on each of its four coefficient endpoints. The stop is the typed `limit`
-/// cause naming the endpoint, the measured bits and B, charged on the
-/// type-comparison event with zero evaluation consumption; B equal to the
-/// measured bits admits.
+/// FR-277-AC-4 (TC-906), IR-798: a Decimal retained type link is bounded on
+/// each of its four coefficient endpoints by the run's kernel magnitude
+/// bound. The stop is the typed magnitude `limit` cause with the measured
+/// bits and the bound, on the type-comparison event with zero evaluation
+/// consumption; a bound equal to the measured bits admits.
 #[trace("TC-906", "FR-277-AC-4")]
 #[test]
-fn a_decimal_type_link_over_b_names_the_endpoint_operand() {
+fn a_decimal_type_link_over_the_run_bound_stops_on_the_type_comparison() {
+    let run_bounds = |bits: u64| {
+        filament_exact::Bounds::new(
+            filament_exact::ValueLimits {
+                integer_bits: bits,
+                ..route::LIMITS
+            },
+            Cancel::new(),
+        )
+    };
     let package = package();
     let empty = |function: &str| {
         let callable = package
@@ -592,8 +608,6 @@ fn a_decimal_type_link_over_b_names_the_endpoint_operand() {
         let ValueType::Collection(declared) = &callable.parameters()[0].1 else {
             panic!("a collection parameter");
         };
-        let meter_bounds = route::bounds();
-        let mut meter = route::root(&meter_bounds);
         match form(
             declared,
             Vec::new(),
@@ -604,72 +618,42 @@ fn a_decimal_type_link_over_b_names_the_endpoint_operand() {
             other => panic!("the sequence forms: {other:?}"),
         }
     };
-    // (function called, function whose type the value carries, B, operand,
-    // measured bits). 100 has 7 bits; 100000 has 17.
+    // (function called, function whose type the value carries, endpoint,
+    // bound, measured bits). 100 has 7 bits; 100000 has 17.
     let cases = [
-        (
-            "moneys",
-            "moneys",
-            6_u64,
-            "type-link-expected-upper-coefficient",
-            7_u64,
-        ),
-        (
-            "wide_lower",
-            "wide_lower",
-            16,
-            "type-link-expected-lower-coefficient",
-            17,
-        ),
-        (
-            "moneys",
-            "wide_lower",
-            16,
-            "type-link-actual-lower-coefficient",
-            17,
-        ),
-        (
-            "moneys",
-            "wide_upper",
-            16,
-            "type-link-actual-upper-coefficient",
-            17,
-        ),
+        ("moneys", "moneys", "expected upper", 6_u64, 7_u64),
+        ("wide_lower", "wide_lower", "expected lower", 16, 17),
+        ("moneys", "wide_lower", "actual lower", 16, 17),
+        ("moneys", "wide_upper", "actual upper", 16, 17),
     ];
-    for (function, carried, bits, operand, measured) in cases {
-        let (result, _) = call(
+    for (function, carried, endpoint, bits, measured) in cases {
+        let (result, _) = call_in(
             &package,
             function,
             vec![empty(carried)],
-            SuppliedLimits::default().with_numeric_magnitude_bits(bits),
-            Cancel::new(),
+            SuppliedLimits::default(),
+            run_bounds(bits),
         );
         let Err(CallFailure::Supplied(stop)) = result else {
-            panic!("{operand}: B = {bits} denies");
+            panic!("{endpoint}: a bound of {bits} bits denies: {result:?}");
         };
         let limit = stop.limit().expect("a limit");
         assert_eq!(limit.limit_kind, SuppliedLimitKind::NumericMagnitudeBits);
-        assert_eq!(limit.limit, bits, "{operand}");
-        assert_eq!(limit.next_charge, measured, "{operand}");
-        assert_eq!(limit.counter, AttemptedCount::Count(measured), "{operand}");
-        assert_eq!(
-            limit.operand.map(|found| found.as_str()),
-            Some(operand),
-            "{operand}"
-        );
+        assert_eq!(limit.limit, bits, "{endpoint}");
+        assert_eq!(limit.next_charge, measured, "{endpoint}");
         assert_eq!(stop.context.event, Some(SuppliedEvent::TypeComparison));
-        assert_eq!(stop.context.consumed, 0, "{operand}");
+        assert_eq!(stop.context.consumed, 0, "{endpoint}");
     }
-    // B at the measured bits admits every endpoint.
+    // A bound at the measured bits admits every endpoint.
     for (function, carried) in [("moneys", "moneys"), ("wide_lower", "wide_lower")] {
-        let (result, _) = call(
+        let (result, _) = call_in(
             &package,
             function,
             vec![empty(carried)],
-            SuppliedLimits::default().with_numeric_magnitude_bits(17),
-            Cancel::new(),
+            SuppliedLimits::default(),
+            run_bounds(17),
         );
-        assert!(result.is_ok(), "{function}: B = 17 admits");
+        assert!(result.is_ok(), "{function}: a bound of 17 bits admits");
     }
 }
 
@@ -710,10 +694,7 @@ fn a_denied_reservation_is_a_typed_allocation_stop_and_the_retry_admits() {
         panic!("a typed Allocation stop, got {:?}", stop.cause);
     };
     assert!(storage.requested > 0);
-    assert!(matches!(
-        storage.unit,
-        SuppliedStorageUnit::Bytes
-    ));
+    assert!(matches!(storage.unit, SuppliedStorageUnit::Bytes));
     assert_eq!(stop.context.phase, SuppliedPhase::Admission);
     assert_eq!(stop.context.parameter, Some(0));
     assert!(stop.limit().is_none());

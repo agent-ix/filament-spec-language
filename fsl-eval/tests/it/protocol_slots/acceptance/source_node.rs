@@ -135,10 +135,7 @@ fn the_source_route_evaluates_the_slots_of_a_protocol_over_a_source_node() {
     };
     let (control, source) = (rows(&control), rows(&source));
     assert_eq!(
-        control
-            .iter()
-            .map(String::as_str)
-            .collect::<Vec<_>>(),
+        control.iter().map(String::as_str).collect::<Vec<_>>(),
         [
             "Boolean(true)",
             "Boolean(true)",

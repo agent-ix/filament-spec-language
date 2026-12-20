@@ -5,7 +5,6 @@
 use super::tc1070::model;
 use super::*;
 use crate::support::route;
-use crate::RouteCopy as _;
 use filament_eval::{CallAdmissionLocus, CallFailure};
 use fsl_eval::bare::BarePackage;
 use fsl_package::EmitLimits;
@@ -434,7 +433,7 @@ fn records_with_option_and_collection_members_project_on_the_bytes_route() {
     let types = |sources: &[fsl_package::BareSource]| {
         sources
             .iter()
-            .map(|source| source.value_type().clone())
+            .map(|source| source.value_type().route_copy())
             .collect::<Vec<_>>()
     };
     assert_eq!(
@@ -442,7 +441,7 @@ fn records_with_option_and_collection_members_project_on_the_bytes_route() {
         source_selected
             .sources()
             .iter()
-            .map(|source| source.value_type().clone())
+            .map(|source| source.value_type().route_copy())
             .collect::<Vec<_>>()
     );
     let world = bare

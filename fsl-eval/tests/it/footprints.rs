@@ -11,7 +11,7 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::observation::Observation;
 use filament_checked::model::operation::OperationLookup;
 use filament_checked::model::temporal::FormulaNode;
-use filament_exact::{ObjectId, ObjectReference, StorageBox, Value, ValueType};
+use filament_exact::{ObjectReference, StorageBox, Value, ValueType};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
@@ -344,7 +344,10 @@ impl Subject {
     fn model(&self) -> fsl_semantics::model::state::StateModel {
         fsl_semantics::model::state::StateModel::new(
             self.package.checked().model_selections(),
-            self.package.checked().scope().types()
+            self.package
+                .checked()
+                .scope()
+                .types()
                 .checked_copy(&route::bounds(), &route::builder(route::STORAGE_BYTES))
                 .expect("the route admits the type environment copy"),
             &self.packages,
@@ -988,12 +991,16 @@ fn enforced_steps_pass_the_frame_decision_and_footprints_are_functions_of_the_pa
             &frame_objects(before),
             &frame_objects(post),
             |_, left, right| {
-                Ok(match (left.map(|value| &**value), right.map(|value| &**value)) {
-                    (Some(Value::Integer(left)), Some(Value::Integer(right))) => left == right,
-                    (Some(Value::Reference(left)), Some(Value::Reference(right))) => left == right,
-                    (None, None) => true,
-                    _ => false,
-                })
+                Ok(
+                    match (left.map(|value| &**value), right.map(|value| &**value)) {
+                        (Some(Value::Integer(left)), Some(Value::Integer(right))) => left == right,
+                        (Some(Value::Reference(left)), Some(Value::Reference(right))) => {
+                            left == right
+                        }
+                        (None, None) => true,
+                        _ => false,
+                    },
+                )
             },
             &mut |_: FrameCharge| Ok::<(), std::convert::Infallible>(()),
         )

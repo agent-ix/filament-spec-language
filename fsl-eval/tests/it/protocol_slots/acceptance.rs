@@ -3,10 +3,9 @@
 
 use super::*;
 use crate::support::route;
-use crate::RouteCopy as _;
 use filament_exact::{
-    CardinalityBound, CollectionKind, CollectionType, FieldValue, LimitKind, NodeKey, ObjectId,
-    ObjectReference, ValueType,
+    CardinalityBound, CollectionKind, CollectionType, FieldValue, NodeKey, ObjectReference,
+    ValueType,
 };
 use filament_semantic_value::admission::ObservationAdmission;
 use filament_semantic_value::checking::CheckMode;
@@ -395,17 +394,18 @@ fn ep_observation_state_through_view<'a>(
         relationship_target,
         extra_other_nodes,
     );
-    evaluation_view.admit_protocol_observation(
-        &package.checked().model_selections()[0],
-        &packages,
-        fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        &snapshots,
-        &selected,
-        ObservationLimits::default(),
-        &route::bounds(),
-        &route::builder(route::STORAGE_BYTES),
-    )
-    .expect("the route admits the observation")
+    evaluation_view
+        .admit_protocol_observation(
+            &package.checked().model_selections()[0],
+            &packages,
+            fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            &snapshots,
+            &selected,
+            ObservationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("the route admits the observation")
 }
 
 /// The domain package input, selected document and snapshot of an E-P
@@ -1208,17 +1208,18 @@ fn observation_with_document<'a>(
     let snapshots = [(selected.clone(), serde_json::to_vec(&snapshot).unwrap())]
         .into_iter()
         .collect();
-    let admission = evaluation_view.admit_protocol_observation(
-        &package.checked().model_selections()[0],
-        &packages,
-        fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        &snapshots,
-        &selected,
-        ObservationLimits::default(),
-        &route::bounds(),
-        &route::builder(route::STORAGE_BYTES),
-    )
-    .expect("the route admits the observation");
+    let admission = evaluation_view
+        .admit_protocol_observation(
+            &package.checked().model_selections()[0],
+            &packages,
+            fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            &snapshots,
+            &selected,
+            ObservationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("the route admits the observation");
     (admission, reference)
 }
 
@@ -4721,7 +4722,7 @@ fn the_bare_selection_equals_the_source_selection_for_every_tc1070_slot() {
                     s.level(),
                     s.binder().clone(),
                     s.name().to_owned(),
-                    s.value_type().clone(),
+                    s.value_type().route_copy(),
                 )
             })
             .collect();
@@ -4734,7 +4735,7 @@ fn the_bare_selection_equals_the_source_selection_for_every_tc1070_slot() {
                     s.level(),
                     s.binder().clone(),
                     s.name().to_owned(),
-                    s.value_type().clone(),
+                    s.value_type().route_copy(),
                 )
             })
             .collect();

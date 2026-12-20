@@ -6,7 +6,6 @@
 
 use super::*;
 use crate::support::route;
-use crate::RouteCopy as _;
 
 use ix_trace_rs::implements;
 

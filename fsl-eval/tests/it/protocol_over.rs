@@ -308,6 +308,7 @@ fn a_protocol_over_binding_names_the_admitted_member_type() {
             &route::bounds(),
             &route::builder(route::STORAGE_BYTES),
         )
+        .expect("the route admits the reference")
         .expect("the original admitted subtype reference writes");
     let reference = over_reference(request, "Flow", &over, &mut route::root(&route::bounds()))
         .expect("the route admits the model")
