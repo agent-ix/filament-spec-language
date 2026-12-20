@@ -2407,7 +2407,15 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
                 ctx.builder().clone(),
             )
             .map_err(CallFailure::Supplied)?;
-            super::admit_arguments(&parameters, &arguments, objects, world.types(), &mut run)?;
+            super::admit_arguments(
+                &parameters,
+                &arguments,
+                objects,
+                world.types(),
+                &mut run,
+                ctx.bounds(),
+                ctx.builder(),
+            )?;
             if options.function_case_limit == 0 {
                 function_case_limit_reached = true;
                 return Ok(Evaluation {
