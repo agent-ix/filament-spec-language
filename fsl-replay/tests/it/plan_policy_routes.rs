@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use filament_eval::StorageLimits;
 use filament_exact::Cancel;
 use fsl_eval::simulation::model::{ModelSimState, ModelSimulationRequest, ModelSystem};
 use fsl_foundation::budget::Budget;
@@ -10,6 +11,8 @@ use fsl_replay::{
     check_plan_certificate, checked_subject, PlanCertificateCheckRequest, PlanCertificateOutcome,
     PlanCertificateRule, PlanCertificateSelection, SourcePlanSelection,
 };
+use fsl_replay_base::test_support::fixture_storage;
+use fsl_replay_spine::route::{route_bounds, route_ctx, test_limits};
 use ix_trace_rs::trace;
 
 use super::plan_counter_subject::{two_entry_transport, with_counter_subject};
@@ -146,7 +149,7 @@ fn check_event_window_routes(
     use filament_exact::{Origin, Role};
     use filament_semantic_value::identity_limits::IdentityLimits;
     use filament_semantic_value::provenance::OccurrenceKey;
-    use fsl_eval::simulation::model::{plan_ledger::PlanLedger, PackageModelInput};
+    use fsl_eval::simulation::model::PackageModelInput;
     use fsl_foundation::intake_limits::IntakeLimits;
     use fsl_package::{emit, temporal_clock_selection, EmitRequest};
     use fsl_package_base::{EmitLimits, V2ReadLimits};
@@ -223,13 +226,14 @@ fn check_event_window_routes(
         .expect("the package admits its emitted witnesses");
 
     let cancel = Cancel::new();
-    let scalar = request.limits.meter;
+    let bounds = route_bounds(test_limits(), &cancel);
+    let storage = fixture_storage();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
     let package_owner = PackageModelInput::of_with_native_budget(
         &bare,
         request.packages,
         request.limits.normalization,
-        &cancel,
-        Some(&mut join),
+        &mut join,
     )
     .expect("the source-free package model input admits")
     .with_reference_budget(Arc::new(Mutex::new(join)), IdentityLimits::default());
@@ -258,7 +262,7 @@ fn check_event_window_routes(
     let last = &certificate.entries[1].state;
     assert_eq!(
         system
-            .actions_with_cancel(last, &cancel)
+            .actions(last, &mut ctx)
             .unwrap()
             .unwrap()
             .is_empty(),
@@ -268,7 +272,6 @@ fn check_event_window_routes(
     let mut prefix = Vec::new();
     let mut traces = Vec::new();
     let mut trace_ids = Vec::new();
-    let mut meter = filament_exact::Meter::new(scalar).with_cancel(cancel.clone());
     for entry in &mut certificate.entries {
         prefix.push(entry.state.clone());
         let monitor = fsl_eval::automaton::retain_policy_trace(
@@ -278,7 +281,7 @@ fn check_event_window_routes(
             Vec::new(),
             &mut traces,
             &mut trace_ids,
-            &mut meter,
+            &ctx,
         )
         .expect("retain the native prefix state keys used by the monitor transport");
         entry.monitors = vec![monitor.clone()];
@@ -303,7 +306,7 @@ fn check_event_window_routes(
             .find(|row| row.name.as_ref() == name)
             .expect("the emitted policy row");
         let key = package_owner
-            .prepare_node_key(&bare, &row.declaration)
+            .prepare_node_key(&bare, &row.declaration, &bounds, storage)
             .expect("the exact emitted policy declaration");
         let occurrence = OccurrenceKey::new(key, Origin::new(Role::new("claim"), row.occurrence));
         let package_policies = [(&row.declaration, occurrence)];
@@ -316,17 +319,16 @@ fn check_event_window_routes(
             ("source", &source_subject, &source_selection),
             ("package", &package_subject, &package_selection),
         ] {
-            let checked = check_plan_certificate(PlanCertificateCheckRequest {
-                subject,
-                selection,
-                ledger: PlanLedger::from_original_meter(
-                    filament_exact::Meter::new(scalar).with_cancel(cancel.clone()),
-                ),
-                transport: certificate.clone(),
-                budget: Budget::from_settings(&IntakeLimits::default(), scalar, &cancel),
-                cancel: &cancel,
-                plan_value: None,
-            })
+            let checked = check_plan_certificate(
+                PlanCertificateCheckRequest {
+                    subject,
+                    selection,
+                    transport: certificate.clone(),
+                    budget: Budget::from_settings(&IntakeLimits::default(), &cancel),
+                    plan_value: None,
+                },
+                &mut ctx,
+            )
             .unwrap_or_else(|stop| panic!("{route} {name}, terminal={terminal}: {stop:?}"));
             assert_eq!(&checked, expected, "{route} {name}, terminal={terminal}");
         }

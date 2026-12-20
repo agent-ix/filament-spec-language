@@ -4,29 +4,22 @@
 //! settles a refused one (an index that is no member's) through the
 //! `fsl_replay` root alone. The parameter node of the call is not reachable
 //! from the root, so the built request is not replayed here (FR-060's T12-A
-//! rule is unmet, see QSL-1006). This file names
-//! no `fsl_replay::spine`, `fsl_semantics`, `fsl_foundation` or `filament_exact`
-//! item, so it stops compiling if the facade needs one. The ten
+//! rule is unmet, see QSL-1006). The call's execution context is built from
+//! the route constructors (`fsl_replay_spine::route`), which the crate root
+//! does not re-export, so this file no longer names the root alone (context
+//! gap, QSL-4944). The ten
 //! non-constructible cases are `compile_fail` doctests on `CallReplayContext`.
-
-fn fixture_node(fill: u8) -> NodeKey {
-    NodeKey::new(
-        "fixture",
-        vec![filament_exact::PathSegment::Text(fill.to_string())],
-        0,
-    )
-    .expect("fixture node")
-}
 
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_replay::CanonicalAssignment;
-use fsl_replay::ScalarLimits;
 use fsl_replay::{
-    run_with_replay_context, BackendId, Call, CallArgument, CallerLimits, Cancel, DependencyInput,
-    DomainKey, DomainKind, FiniteBound, Integer, InvocationDocumentRef, NodeKey, ObjectEnvironment,
+    run_with_replay_context, BackendId, Call, CallArgument, CallerLimits, DependencyInput,
+    DomainKey, DomainKind, FiniteBound, Integer, InvocationDocumentRef, ObjectEnvironment,
     PluginReplayRefusal, ProofBound, ReplayRequestWire, RequestIndex, SourceIdentity,
     TerminalValue, Value, WitnessValue,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_node, fixture_storage, scalar_limits};
+use fsl_replay_spine::route::{route_exec, test_bounds};
 
 const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
      profile v = \"filament.value.complete/v1\";\n\
@@ -44,19 +37,8 @@ fn a_consumer_runs_builds_and_settles_through_the_crate_root() {
             parameter: "x".to_owned(),
             value: Value::Integer(Integer::from(3_i64)),
         }],
-        accounting: ScalarLimits {
-            integer_bits: u64::MAX,
-            decimal_digits: u64::MAX,
-            scale_expansion: u64::MAX,
-            text_input_bytes: u64::MAX,
-            text_scalars: u64::MAX,
-            normalized_scalars: u64::MAX,
-            unit_edges: u64::MAX,
-            value_occurrences: u64::MAX,
-            work_units: 1_000_000,
-            result_units: u64::MAX,
-            projection_bytes: u64::MAX,
-        },
+        accounting: scalar_limits(),
+        storage: filament_eval::StorageLimits::default(),
         supplied: SuppliedLimits::default(),
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -69,6 +51,8 @@ fn a_consumer_runs_builds_and_settles_through_the_crate_root() {
     };
     let source_documents =
         fsl_replay_base::test_support::function_source_documents(&source_invocation, &observation);
+    let route = test_bounds();
+    let exec = route_exec(&route);
     let result = run_with_replay_context(fsl_replay::ReplayContextRun {
         unit: fsl_replay::CompileUnit {
             source: SourceIdentity::new("a", "u"),
@@ -85,7 +69,7 @@ fn a_consumer_runs_builds_and_settles_through_the_crate_root() {
         source_documents,
         call: &call,
         objects: &ObjectEnvironment::default(),
-        cancel: &Cancel::new(),
+        exec: &exec,
     })
     .expect("the call runs");
     let package_name = result.package_name().clone();
@@ -101,13 +85,21 @@ fn a_consumer_runs_builds_and_settles_through_the_crate_root() {
             path: vec![],
         },
         Some(DomainKind::Integer),
-        FiniteBound::integer_range(Integer::from(0_i64), Integer::from(9_i64)).unwrap(),
+        FiniteBound::integer_range(
+            Integer::from(0_i64),
+            Integer::from(9_i64),
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .unwrap(),
     )
     .unwrap()];
-    let assignments = vec![CanonicalAssignment {
-        parameter: node,
-        value: WitnessValue::Integer(9),
-    }];
+    let assignments = |node: &fsl_replay::NodeKey| {
+        vec![CanonicalAssignment {
+            parameter: node.clone(),
+            value: WitnessValue::Integer(9),
+        }]
+    };
     let member = &requirements.members()[0];
     let request: ReplayRequestWire = context
         .request(
@@ -115,7 +107,8 @@ fn a_consumer_runs_builds_and_settles_through_the_crate_root() {
             member.request_index(),
             &bounds,
             &plugin,
-            assignments.clone(),
+            assignments(&node),
+            &exec,
         )
         .expect("a member is an application item");
     assert_eq!(
@@ -129,7 +122,14 @@ fn a_consumer_runs_builds_and_settles_through_the_crate_root() {
 
     let index = RequestIndex::new(99);
     let built: Result<ReplayRequestWire, PluginReplayRefusal> =
-        context.request(context.run_token(), index, &bounds, &plugin, assignments);
+        context.request(
+            context.run_token(),
+            index,
+            &bounds,
+            &plugin,
+            assignments(&node),
+            &exec,
+        );
     let refusal = built.err().expect("no such item");
     assert_eq!(
         refusal,

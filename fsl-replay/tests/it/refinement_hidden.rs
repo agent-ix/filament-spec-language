@@ -3,6 +3,7 @@
 //! hidden abstract field (ADR-020 AX-2), over `Coin`, whose abstract `toss`
 //! fixes a `side` that the concrete `reveal` shows later.
 
+use filament_eval::StorageLimits;
 use filament_exact::Value;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{operation_identity_text, ModelSimState};
@@ -11,11 +12,10 @@ use fsl_replay::{
     ConcreteStep, RefinementFailure, RefinementPosition, StepRejection, StepVerdict, Taken,
     UndefinedLocus, Undetermined,
 };
+use fsl_replay_spine::route::{route_ctx, test_bounds};
 use ix_trace_rs::trace;
 
-use crate::refinement_aux::{
-    coin_refines, coin_refines_extended, flag, int, Unit, World, UNLIMITED,
-};
+use crate::refinement_aux::{coin_refines, coin_refines_extended, flag, int, Unit, World};
 
 const KERNEL_REMAINDER: &str = "function remainder using v(x: Integer): Integer pure { 1 mod x }\n";
 
@@ -47,18 +47,20 @@ fn step(
     operation: &str,
     post: &fsl_semantics::model::state::ModelState,
 ) -> (ModelTransition, ModelSimState) {
-    let system = world.concrete_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let system = world.concrete_system(&mut ctx);
     let text =
         operation_identity_text(&unit.concrete_key(&format!("Coin/{operation}"))).expect("a text");
-    let wanted = system.state_key_of(post).expect("a key").0;
+    let wanted = system.state_key_of(post, &ctx).expect("a key").0;
     system
-        .expand_state(pre)
+        .expand_state(pre, &mut ctx)
         .expect("the state expands")
         .successors
         .into_iter()
         .find(|(transition, reached)| {
             transition.operation() == text
-                && system.state_key_of(reached.state()).expect("a key").0 == wanted
+                && system.state_key_of(reached.state(), &ctx).expect("a key").0 == wanted
         })
         .unwrap_or_else(|| panic!("{operation} does not take the state to the other"))
 }
@@ -79,16 +81,21 @@ fn decide(
     position: u64,
 ) -> fsl_replay::StepResult {
     let (transition, reached) = step(world, unit, &pre.concrete, operation, post);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete_system = world.concrete_system(&mut ctx);
+    let abstract_system = world.abstract_system(&mut ctx);
     check_step(
         &world.refinement(),
-        &world.concrete_system(UNLIMITED),
-        &world.abstract_system(UNLIMITED),
+        &concrete_system,
+        &abstract_system,
         pre,
         &ConcreteStep {
             position,
             transition: Some(&fsl_replay::ConcreteTransition::Model(transition.clone())),
             post: &reached,
         },
+        &mut ctx,
     )
 }
 
@@ -109,16 +116,20 @@ fn sides(world: &World<'_>, position: &RefinementPosition) -> Vec<String> {
 }
 
 fn initial(world: &World<'_>) -> RefinementPosition {
-    let system = world.concrete_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let system = world.concrete_system(&mut ctx);
+    let abstract_system = world.abstract_system(&mut ctx);
+    let initial_states = system
+        .initial_states(&ctx)
+        .expect("the fixture native initial domain constructs");
     let (position, taken) = passes(check_initial(
         &world.refinement(),
         &system,
-        &world.abstract_system(UNLIMITED),
+        &abstract_system,
         0,
-        system
-            .initial_states()
-            .expect("the fixture native initial domain constructs")[0]
-            .state(),
+        initial_states[0].state(),
+        &mut ctx,
     ));
     assert_eq!(taken, Taken::Stutter);
     position
@@ -215,18 +226,15 @@ fn a_mapped_side_that_changes_at_show_fails_the_frame() {
 fn three_initial_states_and_a_toss_judge_the_hidden_side_both_ways() {
     let unit = Unit::coin(3);
     let world = unit.world(&coin_refines(""));
-    let system = world.concrete_system(UNLIMITED);
-    let abstracted = world.abstract_system(UNLIMITED);
-    assert_eq!(
-        system
-            .initial_states()
-            .expect("the fixture native initial domain constructs")
-            .len(),
-        3
-    );
-    let verdicts: Vec<StepVerdict> = system
-        .initial_states()
-        .expect("the fixture native initial domain constructs")
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let system = world.concrete_system(&mut ctx);
+    let abstracted = world.abstract_system(&mut ctx);
+    let initial_states = system
+        .initial_states(&ctx)
+        .expect("the fixture native initial domain constructs");
+    assert_eq!(initial_states.len(), 3);
+    let verdicts: Vec<StepVerdict> = initial_states
         .iter()
         .enumerate()
         .map(|(index, state)| {
@@ -236,6 +244,7 @@ fn three_initial_states_and_a_toss_judge_the_hidden_side_both_ways() {
                 &abstracted,
                 index,
                 state.state(),
+                &mut ctx,
             )
         })
         .collect();

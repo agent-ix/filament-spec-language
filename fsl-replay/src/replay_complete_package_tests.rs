@@ -386,7 +386,7 @@ fn graph_preflight_refuses_a_second_genuine_compilation_before_reading_the_claim
     wire.observation = None;
     wire.source_invocation = None;
     let key = fsl_replay_base::target::test_key();
-    wire.source = crate::ReplaySource::ModelGraph(Box::new(GraphEvidenceEnvelope::new(
+    wire.source = std::sync::Arc::new(crate::ReplaySource::ModelGraph(Box::new(GraphEvidenceEnvelope::new(
         wire.obligation_identity.clone(),
         fsl_route::deadlock::ItemObligation {
             subject: SubjectIdentity::default(),
@@ -396,21 +396,24 @@ fn graph_preflight_refuses_a_second_genuine_compilation_before_reading_the_claim
         key.clone(),
         key.node().clone(),
         wire.profile_selections.clone(),
-        wire.accounting_limits,
+        wire.value_limits,
         wire.declared_domains.clone(),
         fsl_foundation::BackendId::new(wire.backend.clone()),
         Vec::new(),
-    )));
+    ))));
     let original_request = decoder::decode(wire.clone(), limits).expect("original typed request");
     let identity = request_limits(
         original_request.stage_limits(),
-        original_request.accounting_limits(),
+        original_request.value_limits(),
         limits,
     )
     .expect("the original wire selects its native limits")
     .engines
     .model_check
     .identity;
+    let bounds =
+        fsl_replay_spine::route::route_bounds(fsl_replay_spine::route::test_limits(), &cancel);
+    let mut ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let admitted = preflight_graph(
         crate::ReplayRequestInput {
             wire: wire.clone(),
@@ -424,12 +427,12 @@ fn graph_preflight_refuses_a_second_genuine_compilation_before_reading_the_claim
             reference_budget: None,
             identity,
             replay_limits: limits,
-            cancel: &cancel,
+            ctx: &mut ctx,
         },
     )
     .expect("graph envelope passes preflight");
     let second = decoder::decode(small(4), limits).expect("second genuine request");
-    let caller = request_limits(second.stage_limits(), second.accounting_limits(), limits)
+    let caller = request_limits(second.stage_limits(), second.value_limits(), limits)
         .expect("second limits");
     let mut compiled = recompile::<fsl_package::UseEmissionBudget>(&second, &packages, &caller)
         .expect("second source recompiles");
@@ -457,7 +460,7 @@ fn graph_preflight_refuses_a_second_genuine_compilation_before_reading_the_claim
             reference_budget: None,
             identity,
             replay_limits: limits,
-            cancel: &cancel,
+            ctx: &mut ctx,
         },
     )
     .expect("original graph");
@@ -488,7 +491,7 @@ fn trace_envelope<T: fsl_eval::simulation::SubjectTransition>(
                 "small",
             ])),
             profile_selections: Some(wire.profile_selections.clone()),
-            run_limits: Some(wire.accounting_limits),
+            run_limits: Some(wire.value_limits),
             declared_domains: Some(wire.declared_domains.clone()),
             backend: Some(wire.backend.clone()),
             trace_position: Some(None),
@@ -524,10 +527,11 @@ fn trace_preflights_refuse_a_second_genuine_compilation_before_reading_the_claim
     use fsl_replay_certificate_check::request::{decoder, ReplayRequestRefusal};
 
     let limits = ReplayLimits::default();
-    let cancel = filament_exact::Cancel::new();
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let mut ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let packages = fsl_semantics::model::intake::ModelPackageInput::new();
     let second = decoder::decode(small(4), limits).expect("second genuine request");
-    let caller = request_limits(second.stage_limits(), second.accounting_limits(), limits)
+    let caller = request_limits(second.stage_limits(), second.value_limits(), limits)
         .expect("second limits");
     let compiled = recompile::<fsl_package::UseEmissionBudget>(&second, &packages, &caller)
         .expect("second source recompiles");
@@ -550,7 +554,7 @@ fn trace_preflights_refuse_a_second_genuine_compilation_before_reading_the_claim
         },
         None,
         limits,
-        &cancel,
+        &mut ctx,
     )
     .expect("model preflight");
     assert!(matches!(
@@ -589,7 +593,7 @@ fn trace_preflights_refuse_a_second_genuine_compilation_before_reading_the_claim
         crate::ReplayControls {
             reference_budget: None,
             replay_limits: limits,
-            cancel: &cancel,
+            ctx: &mut ctx,
         },
     )
     .expect("protocol preflight");

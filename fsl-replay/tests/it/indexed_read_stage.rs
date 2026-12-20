@@ -7,6 +7,7 @@ use filament_exact::Cancel;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{self, DependencyInput, ParseRequest, SpineLimits};
 use fsl_replay::OutcomeDocument;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -41,11 +42,13 @@ fn check_document(text: &str) -> OutcomeDocument {
     )
     .expect("the source parses")
     .into_value();
+    let (bounds, storage) = (fixture_bounds(), fixture_storage());
     let models = spine::select(
         &parsed,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits.model,
-        &Cancel::new(),
+        bounds,
+        storage,
     )
     .expect("no model is selected")
     .into_value();
@@ -56,7 +59,8 @@ fn check_document(text: &str) -> OutcomeDocument {
             &models,
             &DependencyInput::default(),
             limits,
-            &Cancel::new(),
+            bounds,
+            storage,
         ),
     );
     OutcomeDocument::from_check(&checked)

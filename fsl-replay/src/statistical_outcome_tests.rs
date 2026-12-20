@@ -8,20 +8,19 @@ use fsl_replay_base::statistical::vocabulary::{
     StatisticalOutcome, StatisticalRefusal, StatisticalStop, StatisticalUnsupported,
 };
 use fsl_replay_settle::statistical::settle::{
-    settle_statistical, settle_statistical_refusal, statistical_terminal_record, StatisticalRecord,
+    settle_statistical, statistical_terminal_record, StatisticalRecord,
     SubjectLimits,
 };
 
 // The unchanged failure code supplied to these original negative fixtures.
 const BROKEN: CatalogCode = CatalogCode::new("runtime_invariant", "established-invariant-broken");
 
-use filament_exact::{CancelCause, Integer, Rational, ScalarLimits};
+use filament_exact::{CancelCause, Integer, Rational, ValueLimits};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::simulation::model::ExpansionLimits;
-use fsl_foundation::AccountingSetting;
 use fsl_replay_base::model_check::bound::verdict::Decision;
 use fsl_replay_base::statistical::settle::vocabulary::UnsettledRefusal;
 use ix_trace_rs::trace;
@@ -32,8 +31,8 @@ use crate::statistical::{
     ClaimForm, Coverage, StatisticalBasis, StatisticalConfidence, StatisticalLimit,
     StatisticalMethod, StatisticalProvenance, StatisticalVerdict, TestResult, UndecidedCause,
 };
-fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("ratio")
+fn ratio(numerator: u64, denominator: u64) -> Rational {
+    crate::test_support::fixture_rational(numerator, denominator)
 }
 
 fn basis() -> StatisticalBasis {
@@ -60,10 +59,10 @@ fn basis() -> StatisticalBasis {
 fn not_markov() -> fsl_eval::simulation::model::NotMarkov {
     let transition = fsl_eval::simulation::model::ScheduledIdentity {
         operation: r#""tick""#.to_owned(),
-        receiver: filament_exact::ObjectReference::new(
+        receiver: crate::test_support::fixture_object_reference(
             crate::fixture_universe(1),
             crate::fixture_effective(2),
-            filament_exact::ObjectId::new("n").expect("a key"),
+            "n",
         ),
         arguments: Vec::new(),
     };
@@ -155,8 +154,8 @@ fn stopped(stop: StatisticalStop) -> StatisticalOutcome {
     }
 }
 
-fn meter() -> ScalarLimits {
-    ScalarLimits {
+fn meter() -> ValueLimits {
+    ValueLimits {
         integer_bits: 64,
         decimal_digits: 64,
         scale_expansion: 64,
@@ -165,19 +164,18 @@ fn meter() -> ScalarLimits {
         normalized_scalars: 64,
         unit_edges: 64,
         value_occurrences: 7,
-        work_units: 4_096,
-        result_units: 64,
-        projection_bytes: 64,
     }
 }
 
 fn settle(outcome: StatisticalOutcome) -> StatisticalRecord {
+    let bounds = fsl_replay_spine::route::test_bounds();
     settle_statistical(
         outcome,
         SubjectLimits {
             expansion: ExpansionLimits { max_candidates: 2 },
             meter: &meter(),
         },
+        &fsl_replay_spine::route::route_exec(&bounds),
     )
     .expect("the fixture native construction succeeds")
 }
@@ -314,54 +312,55 @@ fn each_outcome_row_settles_as_the_map_states() {
             allocation_requested: None,
             cause,
             limit,
+            kernel: None,
         })))
     };
     let exhausted = CatalogCode::new("resource_exhausted", "insufficient-next-charge");
-    let metered = expansion(
-        Some(ExpansionLimit::EvaluationMeter(
-            filament_exact::LimitKind::WorkUnits,
-        )),
-        exhausted,
-    );
-    assert_limit(
-        metered.value(),
-        ModelCheckLimit::EvaluationMeter {
-            counter: filament_exact::LimitKind::WorkUnits,
-        },
-        4_096,
-    );
-    let json = wire(metered);
-    assert_eq!(json["result"], "incomplete");
-    assert_eq!(json["cause"]["kind"], "limit-reached");
-    assert_eq!(json["cause"]["limit"], "work_units");
-    assert_eq!(json["cause"]["value"], 4_096);
-    assert_eq!(json["cause"]["setting"], "accounting.work_units");
-    let integer_bits = wire(expansion(
-        Some(ExpansionLimit::EvaluationMeter(
-            filament_exact::LimitKind::IntegerBits,
-        )),
-        exhausted,
-    ));
-    assert_eq!(integer_bits["cause"]["limit"], "integer_bits");
-    assert_eq!(integer_bits["cause"]["value"], 64);
-    assert_eq!(integer_bits["cause"]["setting"], "accounting.integer_bits");
-    let occurrences = expansion(
-        Some(ExpansionLimit::EvaluationMeter(
+    // An expansion stopped by a kernel value limit keeps that stop, naming the
+    // value setting and the configured bound.
+    let kernel_stopped = |limit, bound| {
+        settle(stopped(StatisticalStop::Expansion(ExpansionStop::from(
+            filament_exact::Stop::ValueLimit {
+                limit,
+                bound,
+                needed: filament_exact::Needed::Exact(bound + 1),
+            },
+        ))))
+    };
+    for (limit, bound, setting) in [
+        (filament_exact::LimitKind::IntegerBits, 64, "value.integer_bits"),
+        (
             filament_exact::LimitKind::ValueOccurrences,
-        )),
-        exhausted,
-    );
-    assert_limit(
-        occurrences.value(),
-        ModelCheckLimit::EvaluationMeter {
-            counter: filament_exact::LimitKind::ValueOccurrences,
-        },
-        7,
-    );
-    let json = wire(occurrences);
-    assert_eq!(json["cause"]["limit"], "value_occurrences");
-    assert_eq!(json["cause"]["value"], 7);
-    assert_eq!(json["cause"]["setting"], "accounting.value_occurrences");
+            7,
+            "value.value_occurrences",
+        ),
+    ] {
+        let record = kernel_stopped(limit, bound);
+        let TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) =
+            record.value().native_value()
+        else {
+            panic!("a kernel value limit stays a stop, got {:?}", record.value());
+        };
+        assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::ValueLimit);
+        assert_eq!(stop.setting, Some(setting));
+        assert_eq!(stop.bound, Some(bound));
+        assert_eq!(record.category(), Category::Incomplete);
+        assert_eq!(record.measured(), None);
+        let json = wire(record);
+        assert_eq!(json["result"], "incomplete");
+    }
+    // A value limit with no kernel stop beside it names no configured budget.
+    assert!(matches!(
+        expansion(
+            Some(ExpansionLimit::ValueLimit(
+                filament_exact::LimitKind::IntegerBits
+            )),
+            exhausted,
+        )
+        .value()
+        .native_value(),
+        TerminalValue::Incomplete(IncompleteCause::ResourceExhausted)
+    ));
     assert_limit(
         expansion(Some(ExpansionLimit::MaxCandidates), exhausted).value(),
         ModelCheckLimit::MaxCandidates,
@@ -379,7 +378,8 @@ fn each_outcome_row_settles_as_the_map_states() {
     assert!(!ExpansionStop {
         allocation_requested: None,
         cause: refused,
-        limit: None
+        limit: None,
+        kernel: None,
     }
     .is_internal_failure());
     let own = expansion(None, refused);
@@ -724,6 +724,7 @@ fn allocation_accessor_borrows_owned_native_metadata_and_refuses_other_stops() {
             allocation_requested: None,
             cause: BROKEN,
             limit: None,
+            kernel: None,
         }),
         UnsettledRefusal::PredicateRefused(ClauseOutcome::NotBoolean),
         UnsettledRefusal::PredicateShared(std::sync::Arc::new(ClauseOutcome::NotBoolean)),
@@ -751,24 +752,46 @@ fn shared_predicate_scalar_outcomes_use_the_owned_classification() {
         assert!(matches!(shared.value(), TerminalValue::Failed));
         assert_eq!(shared.diagnostic(), owned.diagnostic());
     }
-    let record = settle_statistical_refusal(StatisticalRefusal::PredicateShared(
-        std::sync::Arc::new(ClauseOutcome::Incomplete(filament_exact::Incomplete {
-            limit_kind: filament_exact::LimitKind::WorkUnits,
-            limit: 9,
-            consumed: 9,
-            next_charge: Integer::from(1_i64),
-            charge_point: filament_exact::ChargePoint::TextInputBytes,
-        })),
-    ))
-    .unwrap();
-    assert_limit(
-        record.value(),
-        ModelCheckLimit::EvaluationMeter {
-            counter: filament_exact::LimitKind::WorkUnits,
-        },
-        9,
-    );
+    let record = refusal_record(StatisticalRefusal::PredicateShared(std::sync::Arc::new(
+        ClauseOutcome::KernelStopped(text_bytes_stop()),
+    )));
+    assert_stopped(record.value(), "value.text_input_bytes", 9);
     assert_eq!(record.diagnostic(), None);
+}
+
+/// A predicate's kernel stop at the text-input-bytes bound 9.
+fn text_bytes_stop() -> filament_exact::Stop {
+    filament_exact::Stop::ValueLimit {
+        limit: filament_exact::LimitKind::TextInputBytes,
+        bound: 9,
+        needed: filament_exact::Needed::Exact(10),
+    }
+}
+
+/// Settle a statistical refusal under a never-cancelled route context.
+fn settle_statistical_refusal(
+    refusal: StatisticalRefusal,
+) -> Result<StatisticalRecord, UnsettledRefusal> {
+    let bounds = fsl_replay_spine::route::test_bounds();
+    fsl_replay_settle::statistical::settle::settle_statistical_refusal(
+        refusal,
+        &fsl_replay_spine::route::route_exec(&bounds),
+    )
+}
+
+fn refusal_record(refusal: StatisticalRefusal) -> StatisticalRecord {
+    settle_statistical_refusal(refusal).unwrap()
+}
+
+/// `actual` is a stop record at the value bound `bound` that `setting` raises.
+fn assert_stopped(actual: &TerminalValue, setting: &str, bound: u64) {
+    let TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) = actual.native_value()
+    else {
+        panic!("expected a stopped terminal, got {actual:?}");
+    };
+    assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::ValueLimit);
+    assert_eq!(stop.setting, Some(setting));
+    assert_eq!(stop.bound, Some(bound));
 }
 
 /// FR-192-AC-7 (TC-1166): a refused predicate read settles as EN-5
@@ -779,7 +802,7 @@ fn shared_predicate_scalar_outcomes_use_the_owned_classification() {
 #[trace("TC-1166", "FR-192-AC-7")]
 #[test]
 fn a_refused_predicate_read_settles_as_en5_does() {
-    use filament_exact::{Incomplete, IntegerInterval, LimitKind, Refusal};
+    use filament_exact::{IntegerInterval, LimitKind, Refusal};
 
     let refused = predicate(ClauseOutcome::KernelRefused(Refusal::IntegerOutOfDomain {
         target: Box::new(IntegerInterval::spanning(
@@ -799,39 +822,19 @@ fn a_refused_predicate_read_settles_as_en5_does() {
         Some(family)
     );
 
-    let exhausted = |limit_kind| {
-        predicate(ClauseOutcome::Incomplete(Incomplete {
-            limit_kind,
-            limit: 9,
-            consumed: 9,
-            next_charge: Integer::from(1_i64),
-            charge_point: filament_exact::ChargePoint::TextInputBytes,
+    let exhausted = |limit| {
+        predicate(ClauseOutcome::KernelStopped(filament_exact::Stop::ValueLimit {
+            limit,
+            bound: 9,
+            needed: filament_exact::Needed::Exact(10),
         }))
     };
     let exhausted_text = exhausted(LimitKind::TextInputBytes);
-    assert_limit(
-        exhausted_text.value(),
-        ModelCheckLimit::EvaluationMeter {
-            counter: LimitKind::TextInputBytes,
-        },
-        9,
-    );
-    assert_eq!(
-        wire(exhausted_text)["cause"]["setting"],
-        AccountingSetting::TextInputBytes.name()
-    );
-    let exhausted_work = exhausted(LimitKind::WorkUnits);
-    assert_limit(
-        exhausted_work.value(),
-        ModelCheckLimit::EvaluationMeter {
-            counter: LimitKind::WorkUnits,
-        },
-        9,
-    );
-    assert_eq!(
-        wire(exhausted_work)["cause"]["setting"],
-        AccountingSetting::WorkUnits.name()
-    );
+    assert_stopped(exhausted_text.value(), "value.text_input_bytes", 9);
+    assert_eq!(exhausted_text.diagnostic(), None);
+    assert_eq!(wire(exhausted_text)["result"], "incomplete");
+    let exhausted_bits = exhausted(LimitKind::IntegerBits);
+    assert_stopped(exhausted_bits.value(), "value.integer_bits", 9);
 
     for broken in [
         ClauseOutcome::NotBoolean,

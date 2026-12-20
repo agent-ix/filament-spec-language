@@ -4,23 +4,25 @@
 
 use std::sync::Arc;
 
-use filament_exact::{FieldValue, Integer, Value, ValueType};
+use filament_eval::StorageLimits;
+use filament_exact::{Cancel, CancelCause, FieldValue, Integer, Stop, Value, ValueType};
 use filament_semantic_value::catalog::UndefinedReason;
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{operation_identity_text, ModelSimState, ModelSystem};
-use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_replay::refinement::{check_step, map_state};
 use fsl_replay::{
-    ConcreteStep, EvalFailure, HistoryValues, MappingFailure, MappingRowRef, RefinementFailure,
-    RefinementPosition, StepArgument, StepRejection, StepVerdict, Taken, Undetermined,
+    ConcreteStep, HistoryValues, MappingFailure, MappingRowRef, RefinementFailure,
+    RefinementPosition, StepArgument, StepRejection, StepVerdict, Taken,
 };
+use fsl_replay_spine::route::{route_bounds, route_ctx, test_bounds, test_limits};
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::trace;
 
 use crate::ring_world::{
     boxed_refinement, holder_refinement, key, pair_refinement, parcel_refinement, ring_is_queue,
-    ring_state, RingWorld, Variant, QUEUE, RING, UNLIMITED, ZERO,
+    ring_state, RingWorld, Variant, QUEUE, RING,
 };
 
 fn integer(value: i64) -> Value {
@@ -66,15 +68,19 @@ fn queue_state(system: &ModelSystem<'_>, items: &[i64]) -> ModelState {
 #[test]
 fn the_slots_map_to_the_items_of_one_queue() {
     let world = RingWorld::new();
-    let concrete = world.concrete_system(UNLIMITED);
-    let abstracted = world.abstract_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete = world.concrete_system(&mut ctx);
+    let abstracted = world.abstract_system(&mut ctx);
     let mapped = map_state(
         &world.refinement(),
         &concrete,
         &abstracted,
         &ring_state(&concrete, 1, 2, [0, 1]),
         &HistoryValues::default(),
+        &mut ctx,
     )
+    .expect("the route is not stopped")
     .expect("the state maps");
     assert!(mapped.hidden.is_empty());
     assert_eq!(mapped.visible.populations.len(), 1);
@@ -87,9 +93,12 @@ fn the_slots_map_to_the_items_of_one_queue() {
     );
     assert!(mapped.visible.extents.is_empty());
     assert_eq!(
-        abstracted.state_key_of(&mapped.visible).expect("a key").0,
         abstracted
-            .state_key_of(&queue_state(&abstracted, &[1, 0]))
+            .state_key_of(&mapped.visible, &ctx)
+            .expect("a key")
+            .0,
+        abstracted
+            .state_key_of(&queue_state(&abstracted, &[1, 0]), &ctx)
             .expect("a key")
             .0
     );
@@ -106,20 +115,24 @@ fn a_reference_inside_a_record_is_lifted_by_field_name() {
         ..Variant::default()
     };
     let world = RingWorld::with(variant, &boxed_refinement());
-    let concrete = world.concrete_system(UNLIMITED);
-    let abstracted = world.abstract_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete = world.concrete_system(&mut ctx);
+    let abstracted = world.abstract_system(&mut ctx);
+    let initial = concrete
+        .initial_states(&ctx)
+        .expect("the concrete initial states are admitted")
+        .first()
+        .expect("the concrete initial state exists");
     let mapped = map_state(
         &world.refinement(),
         &concrete,
         &abstracted,
-        concrete
-            .initial_iter()
-            .next()
-            .expect("the concrete initial state exists")
-            .expect("the concrete initial state is admitted")
-            .state(),
+        initial.state(),
         &HistoryValues::default(),
+        &mut ctx,
     )
+    .expect("the route is not stopped")
     .expect("the state maps");
     let mapped_box =
         &mapped.visible.populations[&key(QUEUE, "queues")]["a"].fields[&key(QUEUE, "Queue/box")];
@@ -130,7 +143,7 @@ fn a_reference_inside_a_record_is_lifted_by_field_name() {
         panic!("Box.target is the mapped reference");
     };
     let expected = abstracted
-        .object_reference(&key(QUEUE, "Queue"), "b")
+        .object_reference(&key(QUEUE, "Queue"), "b", &ctx)
         .expect("the abstract target b exists");
     assert_eq!(target, &expected);
 }
@@ -145,15 +158,19 @@ fn a_reference_inside_a_tuple_is_lifted_by_position() {
         ..Variant::default()
     };
     let world = RingWorld::with(variant, &pair_refinement());
-    let concrete = world.concrete_system(UNLIMITED);
-    let abstracted = world.abstract_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete = world.concrete_system(&mut ctx);
+    let abstracted = world.abstract_system(&mut ctx);
     let mapped = map_state(
         &world.refinement(),
         &concrete,
         &abstracted,
         &ring_state(&concrete, 0, 0, [0, 0]),
         &HistoryValues::default(),
+        &mut ctx,
     )
+    .expect("the route is not stopped")
     .expect("the state maps");
     let Value::Composite(pair) =
         &mapped.visible.populations[&key(QUEUE, "queues")]["r"].fields[&key(QUEUE, "Queue/pair")]
@@ -166,7 +183,7 @@ fn a_reference_inside_a_tuple_is_lifted_by_position() {
         panic!("Pair keeps its Boolean and lifts only position 0");
     };
     let expected = abstracted
-        .object_reference(&key(QUEUE, "Queue"), "r")
+        .object_reference(&key(QUEUE, "Queue"), "r", &ctx)
         .expect("the abstract target exists");
     assert_eq!(target, &expected);
 }
@@ -181,15 +198,19 @@ fn an_active_union_payload_reference_is_lifted_under_its_tag() {
         ..Variant::default()
     };
     let world = RingWorld::with(variant, &holder_refinement());
-    let concrete = world.concrete_system(UNLIMITED);
-    let abstracted = world.abstract_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete = world.concrete_system(&mut ctx);
+    let abstracted = world.abstract_system(&mut ctx);
     let mapped = map_state(
         &world.refinement(),
         &concrete,
         &abstracted,
         &ring_state(&concrete, 0, 0, [0, 0]),
         &HistoryValues::default(),
+        &mut ctx,
     )
+    .expect("the route is not stopped")
     .expect("the state maps");
     let Value::Union(holder) =
         &mapped.visible.populations[&key(QUEUE, "queues")]["r"].fields[&key(QUEUE, "Queue/holder")]
@@ -201,7 +222,7 @@ fn an_active_union_payload_reference_is_lifted_under_its_tag() {
         panic!("Has keeps its lifted reference payload");
     };
     let expected = abstracted
-        .object_reference(&key(QUEUE, "Queue"), "r")
+        .object_reference(&key(QUEUE, "Queue"), "r", &ctx)
         .expect("the abstract target exists");
     assert_eq!(target, &expected);
 
@@ -230,7 +251,9 @@ fn an_active_union_payload_reference_is_lifted_under_its_tag() {
         &abstracted,
         &concrete_state,
         &HistoryValues::default(),
+        &mut ctx,
     )
+    .expect("the route is not stopped")
     .expect("the Empty state maps");
     let Value::Union(empty) = &mapped_empty.visible.populations[&key(QUEUE, "queues")]["r"].fields
         [&key(QUEUE, "Queue/holder")]
@@ -252,20 +275,24 @@ fn nested_sequence_options_and_references_are_preserved_by_map_state() {
         ..Variant::default()
     };
     let world = RingWorld::with(variant, &parcel_refinement());
-    let concrete = world.concrete_system(UNLIMITED);
-    let abstracted = world.abstract_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete = world.concrete_system(&mut ctx);
+    let abstracted = world.abstract_system(&mut ctx);
+    let initial = concrete
+        .initial_states(&ctx)
+        .expect("the concrete initial states are admitted")
+        .first()
+        .expect("the concrete initial state exists");
     let mapped = map_state(
         &world.refinement(),
         &concrete,
         &abstracted,
-        concrete
-            .initial_iter()
-            .next()
-            .expect("the concrete initial state exists")
-            .expect("the concrete initial state is admitted")
-            .state(),
+        initial.state(),
         &HistoryValues::default(),
+        &mut ctx,
     )
+    .expect("the route is not stopped")
     .expect("the state maps");
     let Value::Composite(parcel) =
         &mapped.visible.populations[&key(QUEUE, "queues")]["a"].fields[&key(QUEUE, "Queue/parcel")]
@@ -283,7 +310,7 @@ fn nested_sequence_options_and_references_are_preserved_by_map_state() {
     };
     assert!(none.payload().is_none(), "the second option stays None");
     let expected = abstracted
-        .object_reference(&key(QUEUE, "Queue"), "b")
+        .object_reference(&key(QUEUE, "Queue"), "b", &ctx)
         .expect("the abstract target b exists");
     assert_eq!(target, &expected);
 }
@@ -299,15 +326,18 @@ fn an_only_that_finds_two_objects_is_undefined() {
         only_ring: true,
         ..Variant::default()
     });
-    let concrete = world.concrete_system(UNLIMITED);
-    let abstracted = world.abstract_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete = world.concrete_system(&mut ctx);
+    let abstracted = world.abstract_system(&mut ctx);
     for (head, size) in [(0, 1), (1, 2), (0, 2), (1, 1)] {
-        let Err(MappingFailure::Undefined { row, object, cause }) = map_state(
+        let Ok(Err(MappingFailure::Undefined { row, object, cause })) = map_state(
             &world.refinement(),
             &concrete,
             &abstracted,
             &ring_state(&concrete, head, size, [0, 1]),
             &HistoryValues::default(),
+            &mut ctx,
         ) else {
             panic!("the mapping is undefined at {head}, {size}");
         };
@@ -330,41 +360,53 @@ fn an_only_that_finds_two_objects_is_undefined() {
         &abstracted,
         &ring_state(&concrete, 1, 0, [0, 1]),
         &HistoryValues::default(),
+        &mut ctx,
     )
+    .expect("the route is not stopped")
     .is_ok());
 }
 
-/// FR-140-AC-5 (TC-555 step 1): with a per-evaluation meter budget of zero
-/// the `items` row is incomplete, so the mapping is undetermined at the row
-/// and object `r`.
+/// The stop a run cancelled before it began reports: a kernel `Cancelled`
+/// stop with the cause the handle was given.
+fn assert_cancelled(stop: &fsl_eval::simulation::ExpansionStop) {
+    assert!(
+        matches!(
+            stop.kernel_stop(),
+            Some(Stop::Cancelled {
+                cause: CancelCause::Requested
+            })
+        ),
+        "{stop:?}"
+    );
+}
+
+/// FR-140-AC-5 (TC-555 step 1): a cancelled run stops the `items` row. The
+/// stop reaches the caller beside the mapping outcome, never as a mapping
+/// failure. The per-evaluation work-unit budget of zero that starved the row
+/// is gone, so the run's cancellation is the stop that reaches it.
 #[trace("TC-555", "FR-140-AC-5")]
 #[test]
-fn an_incomplete_items_row_leaves_the_mapping_undetermined() {
+fn a_stopped_items_row_is_a_stop_of_the_route_not_a_mapping_failure() {
     let world = RingWorld::new();
-    let concrete = world.concrete_system(ZERO);
-    let abstracted = world.abstract_system(UNLIMITED);
-    let Err(MappingFailure::Undetermined(undetermined)) = map_state(
+    let live = test_bounds();
+    let mut live_ctx = route_ctx(&live, StorageLimits::default());
+    let concrete = world.concrete_system(&mut live_ctx);
+    let abstracted = world.abstract_system(&mut live_ctx);
+    let state = ring_state(&concrete, 1, 2, [0, 1]);
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    let cancelled = route_bounds(test_limits(), &cancel);
+    let mut ctx = route_ctx(&cancelled, StorageLimits::default());
+    let stop = map_state(
         &world.refinement(),
         &concrete,
         &abstracted,
-        &ring_state(&concrete, 1, 2, [0, 1]),
+        &state,
         &HistoryValues::default(),
-    ) else {
-        panic!("the mapping is undetermined");
-    };
-    assert_eq!(
-        undetermined.row,
-        MappingRowRef::Field {
-            object_type: key(QUEUE, "Queue"),
-            field: key(QUEUE, "Queue/items"),
-        }
-    );
-    assert_eq!(undetermined.object.expect("an object").key, "r");
-    assert!(
-        matches!(undetermined.cause, EvalFailure::Evaluation(_)),
-        "{:?}",
-        undetermined.cause
-    );
+        &mut ctx,
+    )
+    .expect_err("the cancelled run stops at the row");
+    assert_cancelled(&stop);
 }
 
 /// The concrete transition `operation` takes `pre` to `post`, with the state
@@ -375,29 +417,37 @@ fn step(
     operation: &str,
     post: &ModelState,
 ) -> (ModelTransition, ModelSimState) {
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
     let text = operation_identity_text(&key(RING, &format!("Slot/{operation}")))
         .expect("an identity text");
-    let wanted = system.state_key_of(post).expect("a key").0;
+    let wanted = system.state_key_of(post, &ctx).expect("a key").0;
     system
-        .expand_state(pre)
+        .expand_state(pre, &mut ctx)
         .expect("the state expands")
         .successors
         .into_iter()
         .find(|(transition, reached)| {
             transition.operation() == text
-                && system.state_key_of(reached.state()).expect("a key").0 == wanted
+                && system.state_key_of(reached.state(), &ctx).expect("a key").0 == wanted
         })
         .unwrap_or_else(|| panic!("{operation} does not take the state to the other"))
 }
 
 fn position(world: &RingWorld, concrete: &ModelState) -> RefinementPosition {
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete_system = world.concrete_system(&mut ctx);
+    let abstract_system = world.abstract_system(&mut ctx);
     let mapped = map_state(
         &world.refinement(),
-        &world.concrete_system(UNLIMITED),
-        &world.abstract_system(UNLIMITED),
+        &concrete_system,
+        &abstract_system,
         concrete,
         &HistoryValues::default(),
+        &mut ctx,
     )
+    .expect("the route is not stopped")
     .expect("the state maps");
     RefinementPosition {
         concrete_protocol: None,
@@ -410,16 +460,16 @@ fn position(world: &RingWorld, concrete: &ModelState) -> RefinementPosition {
 }
 
 /// `check_step` on `operation` from `pre` to `post` at position 1, with the
-/// concrete system `concrete`.
+/// concrete system `concrete`, under the context `ctx`.
 fn verdict_with(
     world: &RingWorld,
-    concrete: &ModelSystem<'_>,
-    abstracted: &ModelSystem<'_>,
+    (concrete, abstracted): (&ModelSystem<'_>, &ModelSystem<'_>),
     pre: &ModelState,
     operation: &str,
     post: &ModelState,
+    ctx: &mut EvalContext<'_>,
 ) -> StepVerdict {
-    let (transition, reached) = step(&world.concrete_system(UNLIMITED), pre, operation, post);
+    let (transition, reached) = step(concrete, pre, operation, post);
     check_step(
         &world.refinement(),
         concrete,
@@ -430,18 +480,23 @@ fn verdict_with(
             transition: Some(&fsl_replay::ConcreteTransition::Model(transition.clone())),
             post: &reached,
         },
+        ctx,
     )
     .verdict
 }
 
 fn verdict(world: &RingWorld, pre: &ModelState, operation: &str, post: &ModelState) -> StepVerdict {
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete = world.concrete_system(&mut ctx);
+    let abstracted = world.abstract_system(&mut ctx);
     verdict_with(
         world,
-        &world.concrete_system(UNLIMITED),
-        &world.abstract_system(UNLIMITED),
+        (&concrete, &abstracted),
         pre,
         operation,
         post,
+        &mut ctx,
     )
 }
 
@@ -495,13 +550,15 @@ fn composite_reference_lifting_survives_evaluated_steps() {
             .replace("Q::Queue::enq(self.ring, x)", "stutter")
             .replace("Q::Queue::deq(self.ring)", "stutter");
         let world = RingWorld::with(variant, &refinement);
-        let concrete = world.concrete_system(UNLIMITED);
-        let abstracted = world.abstract_system(UNLIMITED);
+        let bounds = test_bounds();
+        let mut ctx = route_ctx(&bounds, StorageLimits::default());
+        let concrete = world.concrete_system(&mut ctx);
+        let abstracted = world.abstract_system(&mut ctx);
         let pre = ring_state(&concrete, 0, 0, [0, 0]);
         let operation =
             operation_identity_text(&key(RING, "Slot/put")).expect("the put operation identity");
         let (transition, reached) = concrete
-            .expand_state(&pre)
+            .expand_state(&pre, &mut ctx)
             .expect("the pair-bearing Ring state expands")
             .successors
             .into_iter()
@@ -517,6 +574,7 @@ fn composite_reference_lifting_survives_evaluated_steps() {
                 transition: Some(&fsl_replay::ConcreteTransition::Model(transition.clone())),
                 post: &reached,
             },
+            &mut ctx,
         );
         assert!(
             matches!(result.verdict, StepVerdict::Passes { .. }),
@@ -534,20 +592,22 @@ fn abstract_transition(
     operation: &str,
     post: &[i64],
 ) -> ModelTransition {
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
     let wanted = system
-        .state_key_of(&queue_state(system, post))
+        .state_key_of(&queue_state(system, post), &ctx)
         .expect("a key")
         .0;
     let text = operation_identity_text(&key(QUEUE, &format!("Queue/{operation}")))
         .expect("an identity text");
     system
-        .expand_state(&queue_state(system, pre))
+        .expand_state(&queue_state(system, pre), &mut ctx)
         .expect("the state expands")
         .successors
         .into_iter()
         .find(|(transition, reached)| {
             transition.operation() == text
-                && system.state_key_of(reached.state()).expect("a key").0 == wanted
+                && system.state_key_of(reached.state(), &ctx).expect("a key").0 == wanted
         })
         .map(|(transition, _)| transition)
         .expect("the abstract transition exists")
@@ -560,8 +620,10 @@ fn abstract_transition(
 #[test]
 fn a_take_that_returns_the_first_item_passes_as_a_dequeue() {
     let world = RingWorld::new();
-    let concrete = world.concrete_system(UNLIMITED);
-    let abstracted = world.abstract_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete = world.concrete_system(&mut ctx);
+    let abstracted = world.abstract_system(&mut ctx);
     let StepVerdict::Passes { taken, .. } = verdict(
         &world,
         &ring_state(&concrete, 1, 2, [0, 1]),
@@ -586,8 +648,10 @@ fn a_take_that_returns_the_second_item_fails_the_dequeue_postcondition() {
         broken_take: true,
         ..Variant::default()
     });
-    let concrete = world.concrete_system(UNLIMITED);
-    let abstracted = world.abstract_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete = world.concrete_system(&mut ctx);
+    let abstracted = world.abstract_system(&mut ctx);
     let StepVerdict::Fails(failure) = verdict(
         &world,
         &ring_state(&concrete, 1, 2, [0, 1]),
@@ -617,8 +681,10 @@ fn an_any_argument_ranges_over_its_domain_and_only_the_value_put_passes() {
     )
     .replace("enq(self.ring, x)", "enq(self.ring, _)");
     let world = RingWorld::with(Variant::default(), &refinement);
-    let concrete = world.concrete_system(UNLIMITED);
-    let abstracted = world.abstract_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete = world.concrete_system(&mut ctx);
+    let abstracted = world.abstract_system(&mut ctx);
     let StepVerdict::Passes { taken, .. } = verdict(
         &world,
         &ring_state(&concrete, 0, 0, [0, 0]),
@@ -650,7 +716,9 @@ fn an_undefined_step_row_argument_is_undefined() {
         Variant::default(),
         &refinement,
     );
-    let concrete = world.concrete_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete = world.concrete_system(&mut ctx);
     let StepVerdict::Undefined(undefined) = verdict(
         &world,
         &ring_state(&concrete, 0, 0, [0, 0]),
@@ -691,7 +759,9 @@ fn a_defined_step_row_argument_is_judged_against_the_post_state() {
         Variant::default(),
         &refinement,
     );
-    let concrete = world.concrete_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete = world.concrete_system(&mut ctx);
     let StepVerdict::Fails(failure) = verdict(
         &world,
         &ring_state(&concrete, 1, 0, [0, 0]),
@@ -706,58 +776,60 @@ fn a_defined_step_row_argument_is_judged_against_the_post_state() {
     assert_eq!(cause, StepRejection::Postcondition);
 }
 
-/// FR-141-AC-7 (TC-555 step 2): with the original rows and an evaluation
-/// budget that admits no charge, the step-row argument `self.ring` is
-/// incomplete, so the step is undetermined at the argument.
-#[trace("TC-555", "FR-141-AC-7")]
-#[test]
-fn an_incomplete_step_row_argument_is_undetermined() {
-    let world = RingWorld::new();
-    let concrete = world.concrete_system(UNLIMITED);
-    let starved = world.concrete_system(ZERO);
-    let StepVerdict::Undetermined(Undetermined::Mapping(undetermined)) = verdict_with(
-        &world,
-        &starved,
-        &world.abstract_system(UNLIMITED),
-        &ring_state(&concrete, 0, 0, [0, 0]),
-        "put",
-        &ring_state(&concrete, 0, 1, [1, 0]),
-    ) else {
-        panic!("the step is undetermined");
-    };
-    assert_eq!(
-        undetermined.row,
-        MappingRowRef::Argument {
-            operation: key(RING, "Slot/put"),
-            argument: StepArgument::Receiver,
-        }
-    );
+/// `check_step` on `operation` from `pre` to `post` under a context whose
+/// handle was cancelled before the run began, with systems built live.
+fn cancelled_verdict(
+    world: &RingWorld,
+    (pre_head, pre_size, pre_values): (i64, i64, [i64; 2]),
+    operation: &str,
+    (post_head, post_size, post_values): (i64, i64, [i64; 2]),
+) -> StepVerdict {
+    let live = test_bounds();
+    let mut live_ctx = route_ctx(&live, StorageLimits::default());
+    let concrete = world.concrete_system(&mut live_ctx);
+    let abstracted = world.abstract_system(&mut live_ctx);
+    let pre = ring_state(&concrete, pre_head, pre_size, pre_values);
+    let post = ring_state(&concrete, post_head, post_size, post_values);
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    let cancelled = route_bounds(test_limits(), &cancel);
+    let mut ctx = route_ctx(&cancelled, StorageLimits::default());
+    verdict_with(
+        world,
+        (&concrete, &abstracted),
+        &pre,
+        operation,
+        &post,
+        &mut ctx,
+    )
 }
 
-/// FR-142 (TC-547): an abstract system with zero `work_units` and every other
-/// accounting limit at its default stops the step check with `Stopped`, not a
-/// fault: `take` from `head = 1`, `size = 2` exhausts `deq`'s precondition.
-#[trace("TC-547")]
+/// FR-141-AC-7 (TC-555 step 2): a cancelled run stops the step check at the
+/// step-row argument `self.ring`: the verdict is the kernel stop carried as it
+/// is, never `Undetermined` at the argument. The evaluation budget that admitted
+/// no charge is gone, so the run's cancellation is the stop that reaches it.
+#[trace("TC-555", "FR-141-AC-7")]
 #[test]
-fn an_exhausted_abstract_meter_stops_the_step_check() {
+fn a_stopped_step_row_argument_is_a_stop_not_an_undetermined_argument() {
     let world = RingWorld::new();
-    let concrete = world.concrete_system(UNLIMITED);
-    let starved = world.abstract_system(fsl_replay::spine::default_accounting(0));
-    let verdict = verdict_with(
-        &world,
-        &concrete,
-        &starved,
-        &ring_state(&concrete, 1, 2, [0, 1]),
-        "take",
-        &ring_state(&concrete, 0, 1, [0, 1]),
-    );
-    let StepVerdict::Stopped(reached) = verdict else {
+    let verdict = cancelled_verdict(&world, (0, 0, [0, 0]), "put", (0, 1, [1, 0]));
+    let StepVerdict::NativeConstruction(stop) = verdict else {
         panic!("the check stops: {verdict:?}");
     };
-    assert_eq!(
-        reached.limit,
-        fsl_replay::ModelCheckLimit::EvaluationMeter {
-            counter: filament_exact::LimitKind::WorkUnits
-        }
-    );
+    assert_cancelled(&stop);
+}
+
+/// FR-142 (TC-547): a cancelled run stops the step check, not a fault and no
+/// verdict: `take` from `head = 1`, `size = 2` is stopped at `deq`'s
+/// precondition read. The abstract system's own zero work-unit budget is gone,
+/// so the run's cancellation is the stop that reaches it.
+#[trace("TC-547")]
+#[test]
+fn a_cancelled_run_stops_the_step_check() {
+    let world = RingWorld::new();
+    let verdict = cancelled_verdict(&world, (1, 2, [0, 1]), "take", (0, 1, [0, 1]));
+    let StepVerdict::NativeConstruction(stop) = verdict else {
+        panic!("the check stops: {verdict:?}");
+    };
+    assert_cancelled(&stop);
 }

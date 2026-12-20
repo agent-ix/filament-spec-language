@@ -35,6 +35,7 @@ fn r42_a_refutation_template_built_onto_a_false_bounded_query_is_rejected() {
         SmtItem::Clause(clause),
         SmtQueryKind::Unrolling { depth: 3 },
         &request.smt_encoding,
+        &mut super::super::ctx(),
     )
     .expect("depth 3 reaches the TP-2 horizon");
     let certificate = SmtProofCertificate::BoundedComplete {
@@ -49,7 +50,7 @@ fn r42_a_refutation_template_built_onto_a_false_bounded_query_is_rejected() {
         &SmtProofBasis::BoundedComplete { depth: 3 },
         &certificate,
         &CertificateCheckLimits::default(),
-        &Cancel::new(),
+        &mut super::super::ctx(),
     );
     let rejection = checked.expect_err("the forged refutation is rejected");
     assert_eq!(
@@ -83,7 +84,7 @@ fn r42_a_refutation_template_built_onto_a_false_bounded_query_is_rejected() {
         },
         &CertificateCheckLimits::default(),
         &mut output_owner,
-        &Cancel::new(),
+        &mut super::super::ctx(),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(

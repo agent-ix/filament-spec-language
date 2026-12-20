@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-201's public replay-wire certificate facade.
 
-use filament_exact::{Cancel, ScalarLimits};
+use filament_exact::{Cancel, ValueLimits};
+use fsl_replay_base::test_support::fixture_storage;
+use fsl_replay_spine::route::{route_bounds, test_limits};
 use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
 use fsl_foundation::SourceIdentity;
 use fsl_model_intake::package_input;
@@ -30,7 +32,7 @@ const MODEL: &[u8] =
     include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/coin.semantic-ir.json");
 const EMPTY_COIN_SNAPSHOT: &[u8] = br#"{"anchor":{"kind":"initialization","name":"start"},"format":"filament.state.snapshot/v1","identity":{"authority":"test","identity":"empty"},"model":{"identity":"test/coin-atom"},"observation":"current","populations":[{"complete":true,"objects":[],"population":"ix://test/coin-atom/coins"}]}"#;
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
+const UNLIMITED: ValueLimits = ValueLimits {
     integer_bits: u64::MAX,
     decimal_digits: u64::MAX,
     scale_expansion: u64::MAX,
@@ -39,9 +41,6 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     normalized_scalars: u64::MAX,
     unit_edges: u64::MAX,
     value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
 };
 
 fn subject(
@@ -82,7 +81,8 @@ fn wire_and_item(
     .into_value();
     let models = fsl_model_intake::package_input(std::iter::once(MODEL))
         .expect("the checked domain model is admitted");
-    let selected = spine::select(&parsed, &models, limits.model, cancel)
+    let bounds = route_bounds(test_limits(), cancel);
+    let selected = spine::select(&parsed, &models, limits.model, &bounds, fixture_storage())
         .expect("the model is selected")
         .into_value();
     let checked = spine::check(
@@ -92,7 +92,8 @@ fn wire_and_item(
             &selected,
             &DependencyInput::default(),
             limits,
-            cancel,
+            &bounds,
+            fixture_storage(),
         ),
     )
     .expect("the probabilistic claim checks")
@@ -132,7 +133,7 @@ fn wire_and_item(
             target,
             fsl_replay::OccurrenceKey::declaration(target_node),
         ),
-        source: ReplaySource::Input(Vec::new()),
+        source: std::sync::Arc::new(ReplaySource::Input(Vec::new())),
         invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
             identity: "ix://test/invocation".to_owned(),
@@ -152,7 +153,7 @@ fn wire_and_item(
         obligation_identity: item.clone(),
         backend: "wire-test".to_owned(),
         state_environment: StateEnvironment::default(),
-        accounting_limits: UNLIMITED,
+        value_limits: UNLIMITED,
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -183,7 +184,7 @@ fn limits() -> fsl_replay::ProbabilitySourceLimits {
             states: 128,
             edges: 1024,
             scalar_bits: 256,
-            accounting: UNLIMITED,
+            state_edge_visits: u64::MAX,
         },
     }
 }
@@ -251,9 +252,16 @@ fn conflicting_identity_wire(
     .into_value();
     let models = fsl_model_intake::package_input(std::iter::once(model.as_slice()))
         .expect("the overlapping type model admits");
-    let selected = spine::select(&parsed, &models, spine_limits.model, cancel)
-        .expect("the model is selected")
-        .into_value();
+    let bounds = route_bounds(test_limits(), cancel);
+    let selected = spine::select(
+        &parsed,
+        &models,
+        spine_limits.model,
+        &bounds,
+        fixture_storage(),
+    )
+    .expect("the model is selected")
+    .into_value();
     let checked = spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -261,7 +269,8 @@ fn conflicting_identity_wire(
             &selected,
             &DependencyInput::default(),
             spine_limits,
-            cancel,
+            &bounds,
+            fixture_storage(),
         ),
     )
     .expect("the claim checks")
@@ -317,7 +326,7 @@ fn conflicting_identity_wire(
             target,
             fsl_replay::OccurrenceKey::declaration(target_node),
         ),
-        source: ReplaySource::Input(Vec::new()),
+        source: std::sync::Arc::new(ReplaySource::Input(Vec::new())),
         invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
             identity: "ix://test/invocation".to_owned(),
@@ -337,7 +346,7 @@ fn conflicting_identity_wire(
         obligation_identity: item.clone(),
         backend: "wire-test".to_owned(),
         state_environment: StateEnvironment::default(),
-        accounting_limits: UNLIMITED,
+        value_limits: UNLIMITED,
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,

@@ -3,6 +3,7 @@
 //! reached through a reference or an object, the first failure in reading
 //! order, and a population reference mapped element by element.
 
+use filament_eval::StorageLimits;
 use filament_exact::Value;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::UndefinedReason;
@@ -14,6 +15,7 @@ use fsl_replay::{
     ConcreteStep, EvalFailure, HistoryValues, MappingFailure, MappingRowRef, RefinementPosition,
     StepArgument, StepVerdict, Taken, Undetermined,
 };
+use fsl_replay_spine::route::{route_ctx, route_exec, test_bounds};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::state::ModelState;
@@ -21,7 +23,7 @@ use ix_trace_rs::trace;
 
 use crate::ring_world::{
     custom_state, key, ring_is_queue, ring_state, twin_refinement, MapWorld, RingSpec, RingWorld,
-    Variant, QUEUE, RING, UNLIMITED,
+    Variant, QUEUE, RING,
 };
 
 const ITEMS_ROW: &str = "items = seq(i in 0 .. self.size - 1: only(s in R::slots where s.ring = self and s.index + 0 = (self.head + i) mod 2: s.value));";
@@ -57,8 +59,10 @@ fn next_world() -> RingWorld {
 #[test]
 fn a_reference_to_an_unmapped_type_is_undetermined_at_the_referencing_row() {
     let world = next_world();
-    let concrete = world.concrete_system(UNLIMITED);
-    let abstracted = world.abstract_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete = world.concrete_system(&mut ctx);
+    let abstracted = world.abstract_system(&mut ctx);
     let sub = key(RING, "SubRing");
 
     let state = custom_state(
@@ -69,12 +73,13 @@ fn a_reference_to_an_unmapped_type_is_undetermined_at_the_referencing_row() {
         ],
         &[],
     );
-    let Err(MappingFailure::Undetermined(undetermined)) = map_state(
+    let Ok(Err(MappingFailure::Undetermined(undetermined))) = map_state(
         &world.refinement(),
         &concrete,
         &abstracted,
         &state,
         &HistoryValues::default(),
+        &mut ctx,
     ) else {
         panic!("the mapping is undetermined");
     };
@@ -108,7 +113,9 @@ fn a_reference_to_an_unmapped_type_is_undetermined_at_the_referencing_row() {
         &abstracted,
         &state,
         &HistoryValues::default(),
+        &mut ctx,
     )
+    .expect("the route is not stopped")
     .expect("the state maps");
     let queue = &mapped.visible.populations[&key(QUEUE, "queues")]["a"];
     let Some(Value::Reference(next)) = queue.fields.get(&key(QUEUE, "Queue/next")) else {
@@ -117,7 +124,7 @@ fn a_reference_to_an_unmapped_type_is_undetermined_at_the_referencing_row() {
     assert_eq!(
         *next,
         abstracted
-            .object_reference(&key(QUEUE, "Queue"), "q")
+            .object_reference(&key(QUEUE, "Queue"), "q", &ctx)
             .expect("a reference")
     );
 }
@@ -146,8 +153,10 @@ fn chain_world() -> RingWorld {
 #[test]
 fn a_step_argument_nesting_references_reaches_the_abstract_operation_lifted() {
     let world = chain_world();
-    let concrete = world.concrete_system(UNLIMITED);
-    let abstracted = world.abstract_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete = world.concrete_system(&mut ctx);
+    let abstracted = world.abstract_system(&mut ctx);
     let chain: &[(&str, &str)] = &[("b", "Ring"), ("a", "Ring")];
     let state = |size: i64, value: i64| {
         custom_state(
@@ -165,40 +174,53 @@ fn a_step_argument_nesting_references_reaches_the_abstract_operation_lifted() {
     };
     let (pre, post) = (state(0, 0), state(1, 1));
     let put = operation_identity_text(&key(RING, "Slot/put")).expect("an identity text");
-    let wanted = concrete.state_key_of(&post).expect("a key").0;
+    let wanted = concrete.state_key_of(&post, &ctx).expect("a key").0;
     let (transition, reached) = concrete
-        .expand_state(&pre)
+        .expand_state(&pre, &mut ctx)
         .expect("the state expands")
         .successors
         .into_iter()
         .find(|(transition, reached)| {
             transition.operation() == put
-                && concrete.state_key_of(reached.state()).expect("a key").0 == wanted
+                && concrete
+                    .state_key_of(reached.state(), &ctx)
+                    .expect("a key")
+                    .0
+                    == wanted
         })
         .expect("put takes the ring from empty to one item");
 
-    let mapped = |state| {
+    let mut mapped = |state| {
         map_state(
             &world.refinement(),
             &concrete,
             &abstracted,
             state,
             &HistoryValues::default(),
+            &mut ctx,
         )
+        .expect("the route is not stopped")
         .expect("the state maps")
         .visible
     };
     let (abstract_pre, abstract_post) = (mapped(&pre), mapped(&post));
     let enq = operation_identity_text(&key(QUEUE, "Queue/enq")).expect("an identity text");
-    let post_key = abstracted.state_key_of(&abstract_post).expect("a key").0;
+    let post_key = abstracted
+        .state_key_of(&abstract_post, &ctx)
+        .expect("a key")
+        .0;
     let expected: Vec<_> = abstracted
-        .expand_state(&abstract_pre)
+        .expand_state(&abstract_pre, &mut ctx)
         .expect("the abstract state expands")
         .successors
         .into_iter()
         .filter(|(transition, reached)| {
             transition.operation() == enq
-                && abstracted.state_key_of(reached.state()).expect("a key").0 == post_key
+                && abstracted
+                    .state_key_of(reached.state(), &ctx)
+                    .expect("a key")
+                    .0
+                    == post_key
         })
         .map(|(transition, _)| transition)
         .collect();
@@ -224,6 +246,7 @@ fn a_step_argument_nesting_references_reaches_the_abstract_operation_lifted() {
             transition: Some(&fsl_replay::ConcreteTransition::Model(transition.clone())),
             post: &reached,
         },
+        &mut ctx,
     )
     .verdict;
     let StepVerdict::Passes { taken, .. } = verdict else {
@@ -281,15 +304,19 @@ fn twin_world(cell_first: bool) -> RingWorld {
 fn a_reference_field_lifts_to_the_declared_type_among_two_rows() {
     for cell_first in [false, true] {
         let world = twin_world(cell_first);
-        let concrete = world.concrete_system(UNLIMITED);
-        let abstracted = world.abstract_system(UNLIMITED);
+        let bounds = test_bounds();
+        let mut ctx = route_ctx(&bounds, StorageLimits::default());
+        let concrete = world.concrete_system(&mut ctx);
+        let abstracted = world.abstract_system(&mut ctx);
         let mapped = map_state(
             &world.refinement(),
             &concrete,
             &abstracted,
             &ring_state(&concrete, 0, 0, [0, 0]),
             &HistoryValues::default(),
+            &mut ctx,
         )
+        .expect("the route is not stopped")
         .expect("the state maps");
         let queue = &mapped.visible.populations[&key(QUEUE, "queues")]["r"];
         let Some(Value::Reference(twin)) = queue.fields.get(&key(QUEUE, "Queue/twin")) else {
@@ -298,7 +325,7 @@ fn a_reference_field_lifts_to_the_declared_type_among_two_rows() {
         assert_eq!(
             *twin,
             abstracted
-                .object_reference(&key(QUEUE, "Cell"), "r")
+                .object_reference(&key(QUEUE, "Cell"), "r", &ctx)
                 .expect("a reference"),
             "cell_first {cell_first}"
         );
@@ -318,35 +345,41 @@ fn a_reference_field_lifts_to_the_declared_type_among_two_rows() {
 #[test]
 fn the_receiver_lifts_against_the_type_that_declares_the_operation() {
     let world = twin_world(true);
-    let concrete = world.concrete_system(UNLIMITED);
-    let abstracted = world.abstract_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete = world.concrete_system(&mut ctx);
+    let abstracted = world.abstract_system(&mut ctx);
     let (pre, post) = (
         ring_state(&concrete, 0, 0, [0, 0]),
         ring_state(&concrete, 0, 1, [1, 0]),
     );
     let put = operation_identity_text(&key(RING, "Slot/put")).expect("an identity text");
-    let wanted = concrete.state_key_of(&post).expect("a key").0;
+    let wanted = concrete.state_key_of(&post, &ctx).expect("a key").0;
     let (transition, reached) = concrete
-        .expand_state(&pre)
+        .expand_state(&pre, &mut ctx)
         .expect("the state expands")
         .successors
         .into_iter()
         .find(|(transition, reached)| {
             transition.operation() == put
-                && concrete.state_key_of(reached.state()).expect("a key").0 == wanted
+                && concrete
+                    .state_key_of(reached.state(), &ctx)
+                    .expect("a key")
+                    .0
+                    == wanted
         })
         .expect("put takes the ring from empty to one item");
-    let mapped = |state| {
-        map_state(
-            &world.refinement(),
-            &concrete,
-            &abstracted,
-            state,
-            &HistoryValues::default(),
-        )
-        .expect("the state maps")
-        .visible
-    };
+    let abstract_pre = map_state(
+        &world.refinement(),
+        &concrete,
+        &abstracted,
+        &pre,
+        &HistoryValues::default(),
+        &mut ctx,
+    )
+    .expect("the route is not stopped")
+    .expect("the state maps")
+    .visible;
     let verdict = check_step(
         &world.refinement(),
         &concrete,
@@ -355,7 +388,7 @@ fn the_receiver_lifts_against_the_type_that_declares_the_operation() {
             concrete_protocol: None,
             concrete: pre.clone(),
             history: HistoryValues::default(),
-            abstract_states: vec![mapped(&pre)],
+            abstract_states: vec![abstract_pre],
             candidate_clock_blocks: vec![0],
             abstract_protocol_states: Vec::new(),
         },
@@ -364,6 +397,7 @@ fn the_receiver_lifts_against_the_type_that_declares_the_operation() {
             transition: Some(&fsl_replay::ConcreteTransition::Model(transition.clone())),
             post: &reached,
         },
+        &mut ctx,
     )
     .verdict;
     let StepVerdict::Passes { taken, .. } = verdict else {
@@ -392,8 +426,10 @@ fn the_receiver_lifts_against_the_type_that_declares_the_operation() {
 #[test]
 fn a_step_argument_naming_an_unmapped_type_is_undetermined_at_the_argument() {
     let world = chain_world();
-    let concrete = world.concrete_system(UNLIMITED);
-    let abstracted = world.abstract_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete = world.concrete_system(&mut ctx);
+    let abstracted = world.abstract_system(&mut ctx);
     let state = |size: i64, value: i64, with_sub: bool| {
         let chain: &[(&str, &str)] = if with_sub {
             &[("c", "SubRing")]
@@ -419,15 +455,19 @@ fn a_step_argument_naming_an_unmapped_type_is_undetermined_at_the_argument() {
     };
     let (pre, post) = (state(0, 0, true), state(1, 1, true));
     let put = operation_identity_text(&key(RING, "Slot/put")).expect("an identity text");
-    let wanted = concrete.state_key_of(&post).expect("a key").0;
+    let wanted = concrete.state_key_of(&post, &ctx).expect("a key").0;
     let (transition, reached) = concrete
-        .expand_state(&pre)
+        .expand_state(&pre, &mut ctx)
         .expect("the state expands")
         .successors
         .into_iter()
         .find(|(transition, reached)| {
             transition.operation() == put
-                && concrete.state_key_of(reached.state()).expect("a key").0 == wanted
+                && concrete
+                    .state_key_of(reached.state(), &ctx)
+                    .expect("a key")
+                    .0
+                    == wanted
         })
         .expect("put takes the ring from empty to one item");
     // The position's abstract state is the image of the same ring without
@@ -438,7 +478,9 @@ fn a_step_argument_naming_an_unmapped_type_is_undetermined_at_the_argument() {
         &abstracted,
         &state(0, 0, false),
         &HistoryValues::default(),
+        &mut ctx,
     )
+    .expect("the route is not stopped")
     .expect("the clean state maps")
     .visible;
     let verdict = check_step(
@@ -458,6 +500,7 @@ fn a_step_argument_naming_an_unmapped_type_is_undetermined_at_the_argument() {
             transition: Some(&fsl_replay::ConcreteTransition::Model(transition.clone())),
             post: &reached,
         },
+        &mut ctx,
     )
     .verdict;
     let StepVerdict::Undetermined(Undetermined::Mapping(undetermined)) = verdict else {
@@ -488,8 +531,10 @@ fn a_step_argument_naming_an_unmapped_type_is_undetermined_at_the_argument() {
 #[test]
 fn a_sequence_of_references_maps_element_by_element_in_order() {
     let world = chain_world();
-    let concrete = world.concrete_system(UNLIMITED);
-    let abstracted = world.abstract_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete = world.concrete_system(&mut ctx);
+    let abstracted = world.abstract_system(&mut ctx);
     let state = custom_state(
         &concrete,
         &[
@@ -507,7 +552,9 @@ fn a_sequence_of_references_maps_element_by_element_in_order() {
         &abstracted,
         &state,
         &HistoryValues::default(),
+        &mut ctx,
     )
+    .expect("the route is not stopped")
     .expect("the state maps");
     let queue = &mapped.visible.populations[&key(QUEUE, "queues")]["a"];
     let Some(Value::Collection(chain)) = queue.fields.get(&key(QUEUE, "Queue/chain")) else {
@@ -520,7 +567,7 @@ fn a_sequence_of_references_maps_element_by_element_in_order() {
                 "{:?}",
                 Value::Reference(
                     abstracted
-                        .object_reference(&key(QUEUE, "Queue"), ring)
+                        .object_reference(&key(QUEUE, "Queue"), ring, &ctx)
                         .expect("a reference")
                 )
             )
@@ -540,12 +587,13 @@ fn a_sequence_of_references_maps_element_by_element_in_order() {
         ],
         &[],
     );
-    let Err(MappingFailure::Undetermined(undetermined)) = map_state(
+    let Ok(Err(MappingFailure::Undetermined(undetermined))) = map_state(
         &world.refinement(),
         &concrete,
         &abstracted,
         &state,
         &HistoryValues::default(),
+        &mut ctx,
     ) else {
         panic!("the unmapped reference is undetermined");
     };
@@ -588,15 +636,18 @@ fn an_undefined_row_outranks_an_unmapped_type_that_sorts_first() {
         ..Variant::default()
     };
 
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
     let world = RingWorld::with(sub_ring, &ring_is_queue(ONLY_ROW));
-    let concrete = world.concrete_system(UNLIMITED);
-    let abstracted = world.abstract_system(UNLIMITED);
-    let Err(MappingFailure::Undefined { row, object, cause }) = map_state(
+    let concrete = world.concrete_system(&mut ctx);
+    let abstracted = world.abstract_system(&mut ctx);
+    let Ok(Err(MappingFailure::Undefined { row, object, cause })) = map_state(
         &world.refinement(),
         &concrete,
         &abstracted,
         &state(&concrete),
         &HistoryValues::default(),
+        &mut ctx,
     ) else {
         panic!("the undefined row outranks the unmapped type");
     };
@@ -614,14 +665,15 @@ fn an_undefined_row_outranks_an_unmapped_type_that_sorts_first() {
     assert_eq!(record.reason, UndefinedReason::OnlyNotOne);
 
     let world = RingWorld::with(sub_ring, &ring_is_queue(ITEMS_ROW));
-    let concrete = world.concrete_system(UNLIMITED);
-    let abstracted = world.abstract_system(UNLIMITED);
-    let Err(MappingFailure::Undetermined(undetermined)) = map_state(
+    let concrete = world.concrete_system(&mut ctx);
+    let abstracted = world.abstract_system(&mut ctx);
+    let Ok(Err(MappingFailure::Undetermined(undetermined))) = map_state(
         &world.refinement(),
         &concrete,
         &abstracted,
         &state(&concrete),
         &HistoryValues::default(),
+        &mut ctx,
     ) else {
         panic!("the unmapped type is the failure");
     };
@@ -643,8 +695,10 @@ fn an_undefined_row_outranks_an_unmapped_type_that_sorts_first() {
 #[test]
 fn a_population_reference_row_maps_element_by_element() {
     let world = MapWorld::new(&format!("{ITEMS_ROW}\ncells = R::slots;"));
-    let concrete = world.concrete_system();
-    let abstracted = world.abstract_system();
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete = world.concrete_system(&mut ctx);
+    let abstracted = world.abstract_system(&mut ctx);
     let state = crate::ring_world::ring_state(&concrete, 1, 2, [0, 1]);
     let mapped = map_state(
         &world.refinement(),
@@ -652,7 +706,9 @@ fn a_population_reference_row_maps_element_by_element() {
         &abstracted,
         &state,
         &HistoryValues::default(),
+        &mut ctx,
     )
+    .expect("the route is not stopped")
     .expect("the state maps");
     let queue = &mapped.visible.populations[&key(QUEUE, "queues")]["r"];
     let Some(Value::Collection(cells)) = queue.fields.get(&key(QUEUE, "Queue/cells")) else {
@@ -663,7 +719,7 @@ fn a_population_reference_row_maps_element_by_element() {
         .map(|slot| {
             Value::Reference(
                 abstracted
-                    .object_reference(&key(QUEUE, "Cell"), slot)
+                    .object_reference(&key(QUEUE, "Cell"), slot, &ctx)
                     .expect("a reference"),
             )
         })
@@ -685,10 +741,12 @@ fn optional_abstract_field_rows_preserve_absence_and_unwrap_present_values() {
     };
     let rows = format!("{ITEMS_ROW} head = if self.size >= 1 then Some(self.head) else none;");
     let world = RingWorld::with(variant, &ring_is_queue(&rows));
-    let concrete = world.concrete_system(UNLIMITED);
-    let abstracted = world.abstract_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete = world.concrete_system(&mut ctx);
+    let abstracted = world.abstract_system(&mut ctx);
     let expected_empty = abstracted
-        .initial_states()
+        .initial_states(&ctx)
         .expect("the fixture native initial domain constructs")[0]
         .state();
 
@@ -699,18 +757,20 @@ fn optional_abstract_field_rows_preserve_absence_and_unwrap_present_values() {
         &abstracted,
         &empty,
         &HistoryValues::default(),
+        &mut ctx,
     )
+    .expect("the route is not stopped")
     .expect("the empty ring maps");
     let queue = &mapped_empty.visible.populations[&key(QUEUE, "queues")]["r"];
     assert!(!queue.fields.contains_key(&key(QUEUE, "Queue/head")));
     assert!(mapped_empty.hidden.is_empty());
     assert_eq!(
         abstracted
-            .state_key_of(&mapped_empty.visible)
+            .state_key_of(&mapped_empty.visible, &ctx)
             .expect("a key")
             .0,
         abstracted
-            .state_key_of(expected_empty)
+            .state_key_of(expected_empty, &ctx)
             .expect("the initial key")
             .0,
     );
@@ -722,7 +782,9 @@ fn optional_abstract_field_rows_preserve_absence_and_unwrap_present_values() {
         &abstracted,
         &full,
         &HistoryValues::default(),
+        &mut ctx,
     )
+    .expect("the route is not stopped")
     .expect("the populated ring maps");
     let queue = &mapped_full.visible.populations[&key(QUEUE, "queues")]["r"];
     let Some(Value::Integer(head)) = queue.fields.get(&key(QUEUE, "Queue/head")) else {
@@ -743,10 +805,12 @@ fn explicit_option_abstract_field_rows_preserve_none_and_some_values() {
     };
     let rows = format!("{ITEMS_ROW} head = if self.size >= 1 then Some(self.head) else none;");
     let world = RingWorld::with(variant, &ring_is_queue(&rows));
-    let concrete = world.concrete_system(UNLIMITED);
-    let abstracted = world.abstract_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete = world.concrete_system(&mut ctx);
+    let abstracted = world.abstract_system(&mut ctx);
     let expected_empty = abstracted
-        .initial_states()
+        .initial_states(&ctx)
         .expect("the fixture native initial domain constructs")[0]
         .state();
 
@@ -757,7 +821,9 @@ fn explicit_option_abstract_field_rows_preserve_none_and_some_values() {
         &abstracted,
         &empty,
         &HistoryValues::default(),
+        &mut ctx,
     )
+    .expect("the route is not stopped")
     .expect("the empty ring maps");
     let queue = &mapped_empty.visible.populations[&key(QUEUE, "queues")]["r"];
     let Some(Value::Option(head)) = queue.fields.get(&key(QUEUE, "Queue/head")) else {
@@ -767,11 +833,11 @@ fn explicit_option_abstract_field_rows_preserve_none_and_some_values() {
     assert!(mapped_empty.hidden.is_empty());
     assert_eq!(
         abstracted
-            .state_key_of(&mapped_empty.visible)
+            .state_key_of(&mapped_empty.visible, &ctx)
             .expect("a key")
             .0,
         abstracted
-            .state_key_of(expected_empty)
+            .state_key_of(expected_empty, &ctx)
             .expect("the initial key")
             .0,
     );
@@ -783,7 +849,9 @@ fn explicit_option_abstract_field_rows_preserve_none_and_some_values() {
         &abstracted,
         &full,
         &HistoryValues::default(),
+        &mut ctx,
     )
+    .expect("the route is not stopped")
     .expect("the populated ring maps");
     let queue = &mapped_full.visible.populations[&key(QUEUE, "queues")]["r"];
     let Some(Value::Option(head)) = queue.fields.get(&key(QUEUE, "Queue/head")) else {
@@ -806,9 +874,11 @@ fn required_option_fields_admit_present_snapshot_values() {
         ..Variant::default()
     };
     let world = RingWorld::with(variant, &ring_is_queue(ITEMS_ROW));
-    let abstracted = world.abstract_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let abstracted = world.abstract_system(&mut ctx);
     let initial = abstracted
-        .initial_states()
+        .initial_states(&ctx)
         .expect("the fixture native initial domain constructs")[0]
         .state();
     let queue = &initial.populations[&key(QUEUE, "queues")]["r"];
@@ -843,8 +913,10 @@ fn the_reported_failure_does_not_depend_on_the_source_order_of_the_rows() {
                 xy,
                 &format!("{g}\n{}", ring_is_queue(&rows)),
             );
-            let concrete = world.concrete_system(UNLIMITED);
-            let abstracted = world.abstract_system(UNLIMITED);
+            let bounds = test_bounds();
+            let mut ctx = route_ctx(&bounds, StorageLimits::default());
+            let concrete = world.concrete_system(&mut ctx);
+            let abstracted = world.abstract_system(&mut ctx);
             let mut ring_a = ring("a", "Ring", None);
             ring_a.size = 1;
             let mut ring_b = ring("b", "Ring", None);
@@ -859,12 +931,13 @@ fn the_reported_failure_does_not_depend_on_the_source_order_of_the_rows() {
                     ("b1", "b", 1, 1),
                 ],
             );
-            let Err(MappingFailure::Undefined { row, object, .. }) = map_state(
+            let Ok(Err(MappingFailure::Undefined { row, object, .. })) = map_state(
                 &world.refinement(),
                 &concrete,
                 &abstracted,
                 &state,
                 &HistoryValues::default(),
+                &mut ctx,
             ) else {
                 panic!("the mapping is undefined");
             };
@@ -883,13 +956,19 @@ fn the_reported_failure_does_not_depend_on_the_source_order_of_the_rows() {
 
 /// The failure of mapping `state` in `world`.
 fn map_failure(world: &MapWorld, state: &ModelState) -> MappingFailure {
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete = world.concrete_system(&mut ctx);
+    let abstracted = world.abstract_system(&mut ctx);
     map_state(
         &world.refinement(),
-        &world.concrete_system(),
-        &world.abstract_system(),
+        &concrete,
+        &abstracted,
         state,
         &HistoryValues::default(),
+        &mut ctx,
     )
+    .expect("the route is not stopped")
     .expect_err("the state does not map")
 }
 
@@ -912,7 +991,9 @@ fn a_state_with_one_undefined_population_returns_that_populations_row() {
     let cell_value =
         "value = only(t in R::slots where t.index = self.index and t.value = 1: t.value);";
     let world = MapWorld::with_cell_rows(ONLY_ROW, cell_value);
-    let concrete = world.concrete_system();
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete = world.concrete_system(&mut ctx);
     let items = MappingRowRef::Field {
         object_type: key(QUEUE, "Queue"),
         field: key(QUEUE, "Queue/items"),
@@ -955,7 +1036,9 @@ fn an_internal_fault_replaces_the_row_outcome_a_state_would_give() {
     let fault = CatalogCode::new("runtime_invariant", "established-invariant-broken");
 
     let world = MapWorld::new(ONLY_ROW);
-    let concrete = world.concrete_system();
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete = world.concrete_system(&mut ctx);
     let mut state = ring_state(&concrete, 1, 1, [0, 0]);
     let MappingFailure::Undefined { row, object, .. } = map_failure(&world, &state) else {
         panic!("the items row is undefined");
@@ -970,7 +1053,7 @@ fn an_internal_fault_replaces_the_row_outcome_a_state_would_give() {
     assert_eq!(object.expect("an object").key, "r");
     let ghost = Value::Reference(
         concrete
-            .object_reference(&key(RING, "Ring"), "ghost")
+            .object_reference(&key(RING, "Ring"), "ghost", &ctx)
             .expect("a reference"),
     );
     state
@@ -1026,8 +1109,10 @@ fn the_most_specific_admitted_row_maps_the_object_whatever_the_row_order() {
             [&first, &second],
             ["Q::Queue", "Q::Queue"],
         ));
-        let concrete = world.concrete_system(UNLIMITED);
-        let abstracted = world.abstract_system(UNLIMITED);
+        let bounds = test_bounds();
+        let mut ctx = route_ctx(&bounds, StorageLimits::default());
+        let concrete = world.concrete_system(&mut ctx);
+        let abstracted = world.abstract_system(&mut ctx);
         let state = ring_state(&concrete, 0, 0, [0, 0]);
         let mapped = map_state(
             &world.refinement(),
@@ -1035,12 +1120,14 @@ fn the_most_specific_admitted_row_maps_the_object_whatever_the_row_order() {
             &abstracted,
             &state,
             &HistoryValues::default(),
+            &mut ctx,
         )
+        .expect("the route is not stopped")
         .expect("the state maps")
         .visible;
         let queues = &mapped.populations[&key(QUEUE, "queues")];
         assert_eq!(queues["r"].type_identity, key(QUEUE, "FastQueue"));
-        keys.push(abstracted.state_key_of(&mapped).expect("a key").0);
+        keys.push(abstracted.state_key_of(&mapped, &ctx).expect("a key").0);
     }
     assert_eq!(keys[0], keys[1]);
 }
@@ -1145,9 +1232,13 @@ fn an_inherited_operation_row_lifts_its_receiver_against_its_target_subtype() {
                 &mut budget,
             )
             .expect("the emitted package identities join");
-        let input =
-            PackageModelInput::of(&bare, world.packages(), ModelNormalizationLimits::default())
-                .expect("the admitted package model input");
+        let input = PackageModelInput::of(
+            &bare,
+            world.packages(),
+            ModelNormalizationLimits::default(),
+            &mut budget,
+        )
+        .expect("the admitted package model input");
         let refinement_node = admitted
             .resolved_graph()
             .nodes
@@ -1158,37 +1249,44 @@ fn an_inherited_operation_row_lifts_its_receiver_against_its_target_subtype() {
             .clone();
         let view = fsl_package::AnalysisView::refinement(&bare, &refinement_node)
             .expect("the admitted refinement view");
+        let bounds = test_bounds();
+        let mut ctx = route_ctx(&bounds, StorageLimits::default());
+        let exec = route_exec(&bounds);
         let refinement = fsl_replay::read_package_refinement(
             view,
             &bare,
             &input,
             fsl_replay::OpenArgumentRows::Refuse,
+            &exec,
         )
         .expect("the package refinement reads its target_type rows");
 
-        let concrete = world.concrete_system(UNLIMITED);
-        let abstracted = world.abstract_system(UNLIMITED);
+        let concrete = world.concrete_system(&mut ctx);
+        let abstracted = world.abstract_system(&mut ctx);
         let pre = concrete
-            .initial_states()
+            .initial_states(&ctx)
             .expect("the fixture native initial domain constructs")[0]
             .state()
             .clone();
-        let mapped = |state: &ModelState| {
+        let mut mapped = |state: &ModelState| {
             map_state(
                 &refinement,
                 &concrete,
                 &abstracted,
                 state,
                 &HistoryValues::default(),
+                &mut ctx,
             )
+            .expect("the route is not stopped")
             .expect("the state maps through package readback")
             .visible
         };
+        let abstract_pre = mapped(&pre);
         for (operation, subtype) in [("Slot/put", "FastQueue"), ("Slot/put2", "SlowQueue")] {
             let identity =
                 operation_identity_text(&key(RING, operation)).expect("an identity text");
             let (transition, reached) = concrete
-                .expand_state(&pre)
+                .expand_state(&pre, &mut ctx)
                 .expect("the state expands")
                 .successors
                 .into_iter()
@@ -1202,7 +1300,7 @@ fn an_inherited_operation_row_lifts_its_receiver_against_its_target_subtype() {
                     concrete_protocol: None,
                     concrete: pre.clone(),
                     history: HistoryValues::default(),
-                    abstract_states: vec![mapped(&pre)],
+                    abstract_states: vec![abstract_pre.clone()],
                     candidate_clock_blocks: vec![0],
                     abstract_protocol_states: Vec::new(),
                 },
@@ -1211,6 +1309,7 @@ fn an_inherited_operation_row_lifts_its_receiver_against_its_target_subtype() {
                     transition: Some(&fsl_replay::ConcreteTransition::Model(transition.clone())),
                     post: &reached,
                 },
+                &mut ctx,
             )
             .verdict;
             let StepVerdict::Passes { taken, .. } = verdict else {

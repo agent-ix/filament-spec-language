@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The shared stream subcodec; request-context acceptance is checked separately.
 
-use filament_exact::{ChargePoint, Incomplete, Integer, LimitKind, ScalarLimits};
+use filament_exact::{LimitKind, Needed, PathSegment, Stop, ValueLimits};
 use fsl_foundation::budget::{
-    DiagnosticCause, DiagnosticGrant, DiagnosticStop, DiagnosticUsage, DiagnosticWarningStream,
+    BudgetStop, DiagnosticCause, DiagnosticGrant, DiagnosticStop, DiagnosticUsage,
+    DiagnosticWarningStream,
 };
 use fsl_replay::{RecordedDiagnosticCause, RecordedDiagnosticStream};
+use fsl_replay_base::test_support::{fixture_key, fixture_origin};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 fn grant() -> DiagnosticGrant {
     DiagnosticGrant {
         retained_bytes: u64::MAX,
-        scalar_limits: ScalarLimits {
+        scalar_limits: ValueLimits {
             integer_bits: u64::MAX,
             decimal_digits: u64::MAX,
             scale_expansion: u64::MAX,
@@ -21,16 +23,13 @@ fn grant() -> DiagnosticGrant {
             normalized_scalars: u64::MAX,
             unit_edges: u64::MAX,
             value_occurrences: u64::MAX,
-            work_units: u64::MAX,
-            result_units: u64::MAX,
-            projection_bytes: u64::MAX,
         },
         max_candidates: u64::MAX,
     }
 }
 
 fn empty_stream(cause: Option<Value>) -> Value {
-    let mut stream = json!({"owner":"memory.load-buffering-shape", "status":"complete", "warnings":[], "usage":{"work_units":"0", "retained_bytes":"0"}});
+    let mut stream = json!({"owner":"memory.load-buffering-shape", "status":"complete", "warnings":[], "usage":{"retained_bytes":"0"}});
     if let Some(cause) = cause {
         stream["status"] = json!("incomplete");
         stream["cause"] = cause;
@@ -75,7 +74,8 @@ fn standalone_stream_subcodec_refuses_incomplete_status_cause_and_usage_skew() {
             "warnings",
             json!([{"code":"cross-check-absent","tool":"z3"}]),
         ),
-        ("usage", json!({"work_units":0,"retained_bytes":"0"})),
+        ("usage", json!({"retained_bytes":0})),
+        ("usage", json!({"work_units":"0","retained_bytes":"0"})),
         ("cause", json!({"type":"cancelled","source":"unknown"})),
         ("extra", json!(true)),
     ] {
@@ -92,48 +92,34 @@ fn standalone_stream_subcodec_refuses_incomplete_status_cause_and_usage_skew() {
             "accepted {malformed}"
         );
     }
-    let duplicate = r#"{"owner":"memory.load-buffering-shape","status":"complete","status":"incomplete","warnings":[],"usage":{"work_units":"0","retained_bytes":"0"}}"#;
+    let duplicate = r#"{"owner":"memory.load-buffering-shape","status":"complete","status":"incomplete","warnings":[],"usage":{"retained_bytes":"0"}}"#;
     assert!(serde_json::from_str::<RecordedDiagnosticStream>(duplicate).is_err());
 }
 
 #[trace("FSpec-FR-331-AC-80", "FR-226-AC-13")]
 #[test]
-fn accounting_projection_preserves_original_denial_and_actual_configured_cap() {
-    let original = Incomplete {
-        limit_kind: LimitKind::WorkUnits,
-        limit: 7,
-        consumed: 7,
-        next_charge: "184467440737095516160".parse::<Integer>().unwrap(),
-        charge_point: ChargePoint::CollectionVisit,
+fn value_limit_projection_preserves_the_original_stop_and_its_bound() {
+    let original = Stop::ValueLimit {
+        limit: LimitKind::IntegerBits,
+        bound: 7,
+        needed: Needed::AtLeast(u64::MAX),
     };
     let cause: RecordedDiagnosticCause = DiagnosticCause::from_native(
-        DiagnosticStop::KernelAccounting {
-            record: Box::new(original.clone()),
-            configured_limit: u64::MAX,
-        },
+        DiagnosticStop::Budget(BudgetStop::Kernel(original.clone())),
         None,
         &grant(),
     )
     .unwrap();
     assert!(
-        matches!(cause.native_stop(), Some(DiagnosticStop::KernelAccounting { record, configured_limit }) if record.as_ref() == &original && *configured_limit == u64::MAX)
+        matches!(cause.native_stop(), Some(DiagnosticStop::Budget(BudgetStop::Kernel(stop))) if stop == &original)
     );
     let written = serde_json::to_value(&cause).unwrap();
     assert_eq!(
         written,
-        json!({"type":"accounting","limit":"work_units","value":u64::MAX.to_string(),"setting":"accounting.work_units","consumed":"7","next_charge":"184467440737095516160","charge_point":"collection.visit"})
+        json!({"type":"stopped","cause":"value-limit","setting":"value.integer_bits","bound":"7","needed":{"kind":"at-least","amount":"18446744073709551615","unit":"bits"},"location":null,"call_stack":null,"position":null})
     );
     let read: RecordedDiagnosticCause = serde_json::from_value(written.clone()).unwrap();
     assert_eq!(serde_json::to_value(read).unwrap(), written);
-    let Some(DiagnosticStop::KernelAccounting {
-        record,
-        configured_limit,
-    }) = cause.native_stop()
-    else {
-        panic!("the original accounting stop remains native");
-    };
-    assert_eq!(record.as_ref(), &original);
-    assert_eq!(*configured_limit, u64::MAX);
 }
 
 #[trace("FSpec-FR-331-AC-80", "FR-226-AC-16")]
@@ -236,28 +222,27 @@ fn native_admission_path_and_fault_payloads_survive_the_same_cause_reader() {
 #[trace("FSpec-FR-331-AC-80", "FR-226-AC-13")]
 #[test]
 fn live_occurrence_stop_uses_the_native_session_policy_without_a_new_grant_counter() {
-    let original = Incomplete {
-        limit_kind: LimitKind::LiveOccurrences,
-        limit: 13,
-        consumed: 13,
-        next_charge: Integer::one(),
-        charge_point: ChargePoint::FunctionCall,
+    let original = Stop::ValueLimit {
+        limit: LimitKind::LiveOccurrences,
+        bound: 13,
+        needed: Needed::Exact(14),
     };
     let cause: RecordedDiagnosticCause = DiagnosticCause::from_native(
-        DiagnosticStop::KernelAccounting {
-            record: Box::new(original),
-            configured_limit: 13,
-        },
+        DiagnosticStop::Budget(BudgetStop::Kernel(original)),
         None,
         &grant(),
     )
     .unwrap();
     let written = serde_json::to_value(cause).unwrap();
-    assert_eq!(written["value"], "13");
+    assert_eq!(written["cause"], "live-frames");
+    assert_eq!(written["bound"], "13");
     assert_eq!(written["setting"], "evaluation.live_occurrences");
-    let mut wrong_setting = written;
-    wrong_setting["setting"] = json!("accounting.live_occurrences");
-    assert!(serde_json::from_value::<RecordedDiagnosticCause>(wrong_setting).is_err());
+    assert_eq!(
+        written["needed"],
+        json!({"kind":"exact","amount":"14","unit":"frames"})
+    );
+    let read: RecordedDiagnosticCause = serde_json::from_value(written.clone()).unwrap();
+    assert_eq!(serde_json::to_value(read).unwrap(), written);
 }
 
 #[trace("FR-226-AC-13", "FSpec-FR-331-AC-81")]
@@ -274,10 +259,7 @@ fn zero_retention_fixed_stop_moves_inline_and_borrows_without_a_shared_envelope(
     let stream = RecordedDiagnosticStream::from_inline(DiagnosticWarningStream::Incomplete {
         warnings: vec![],
         cause,
-        usage: DiagnosticUsage {
-            work_units: 0,
-            retained_bytes: 0,
-        },
+        usage: DiagnosticUsage { retained_bytes: 0 },
     })
     .unwrap();
     assert_eq!(
@@ -331,13 +313,8 @@ fn undefined_projection_round_trips_a_supplied_point_and_original_family_fields(
     ));
     let owner = grant.budget(&filament_exact::Cancel::new());
     let occurrence = OccurrenceKey::new(
-        filament_exact::NodeKey::new(
-            "test",
-            vec![filament_exact::PathSegment::Text("expr".into())],
-            0,
-        )
-        .unwrap(),
-        filament_exact::Origin::new(filament_exact::Role::new("expression"), 3),
+        fixture_key("test", vec![PathSegment::Text("expr".into())], 0),
+        fixture_origin("expression", 3),
     );
     let point = fsl_replay::DiagnosticWhere::from_occurrence(&occurrence, &owner).unwrap();
     let cause: RecordedDiagnosticCause =
@@ -451,13 +428,8 @@ fn diagnostic_occurrence_uses_the_pinned_roles_and_native_unsigned_ordinal_domai
 #[test]
 fn native_point_adapter_refuses_unknown_role_without_rewriting_or_charging_it() {
     let supplied = filament_semantic_value::provenance::OccurrenceKey::new(
-        filament_exact::NodeKey::new(
-            "test",
-            vec![filament_exact::PathSegment::Text("expr".into())],
-            0,
-        )
-        .unwrap(),
-        filament_exact::Origin::new(filament_exact::Role::new("operand"), 3),
+        fixture_key("test", vec![PathSegment::Text("expr".into())], 0),
+        fixture_origin("operand", 3),
     );
     let owner = grant().budget(&filament_exact::Cancel::new());
     let before = owner.usage();

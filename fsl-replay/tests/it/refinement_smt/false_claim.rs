@@ -3,12 +3,13 @@
 //! query of a false refinement, using the inference the true mapping would
 //! allow, is rejected at that inference.
 
-use filament_exact::Cancel;
+use filament_eval::StorageLimits;
 use fsl_eval::smt::RefinementQueryKind;
 use fsl_replay::{
     certify_step_records, BackendCertificate, CertificateCheckLimits, CertificateLocus,
     CertificateRule, ProofFormat, RefinementSmtCertificate, SmtProofCheck,
 };
+use fsl_replay_spine::route::{route_ctx, test_bounds};
 use ix_trace_rs::trace;
 
 use super::{check, step_part};
@@ -116,9 +117,10 @@ fn r43_a_stutter_refutation_written_for_a_false_refinement_is_rejected_at_its_ex
             },
         );
         let selected = smt_request(request);
-        let cancel = Cancel::new();
+        let bounds = test_bounds();
+        let mut ctx = route_ctx(&bounds, StorageLimits::default());
         let checked =
-            certify_step_records(&selected, Some(&forged), &limits, &cancel, output_owner)
+            certify_step_records(&selected, Some(&forged), &limits, &mut ctx, output_owner)
                 .expect("the fixture native construction succeeds");
         let BackendCertificate::Rejected { rule, at: retained } =
             checked.certificate(usize::try_from(commit).expect("small row") + 1)

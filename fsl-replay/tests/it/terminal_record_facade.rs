@@ -44,14 +44,10 @@ fn facade_caps_byte_read_proof_without_copying_its_source() {
 }
 
 fn violating_replay() -> ReplayResult {
-    ReplayResult::Witness(WitnessArmResult::settle_range_violation(
-        None,
-        Vec::new(),
-        fsl_replay::spine::default_accounting(0),
-    ))
+    ReplayResult::Witness(WitnessArmResult::settle_range_violation(None, Vec::new()))
 }
 
-fn assert_range_violation_replay(actual: Option<&ReplayResult>, charges: fsl_replay::ScalarLimits) {
+fn assert_range_violation_replay(actual: Option<&ReplayResult>) {
     let Some(ReplayResult::Witness(actual)) = actual else {
         panic!("the original range-violation witness must be retained");
     };
@@ -64,8 +60,7 @@ fn assert_range_violation_replay(actual: Option<&ReplayResult>, charges: fsl_rep
     assert!(actual.record().is_none());
     assert!(actual.disagreement().is_none());
     assert!(actual.resolved_regions().is_empty());
-    assert_eq!(actual.charges(), charges);
-    assert!(actual.limit().is_none());
+    assert!(actual.stop().is_none());
     assert!(actual.pre_call_limit().is_none());
     assert!(actual.function_parameter_paths().is_empty());
 }
@@ -96,7 +91,7 @@ fn native_refuted_record_requires_the_original_request_and_backend_evidence() {
     let Some(ReplayResult::Input(original)) = record.replay_result() else {
         panic!("the independently reproduced input must be retained");
     };
-    let charges = original.charges();
+    assert!(original.stop().is_none());
     let source = BackendProviderSource {
         backend_identity: "replay-backend".to_owned(),
         items: vec![record],
@@ -119,9 +114,8 @@ fn native_refuted_record_requires_the_original_request_and_backend_evidence() {
         );
         assert_eq!(actual.category(), Category::Violation);
         assert_eq!(actual.value(), Some(EvaluatedValue::Boolean(false)));
-        assert_eq!(actual.charges(), charges);
         assert!(actual.disagreement().is_none());
-        assert!(actual.limit().is_none());
+        assert!(actual.stop().is_none());
         assert!(actual.pre_call_limit().is_none());
     }
 }
@@ -135,7 +129,6 @@ fn supplied_witness_observations_retain_their_readback_evidence() {
         BackendProviderSource, ProofResultEnvelope, TerminalRecord,
     };
     let replay = violating_replay();
-    let charges = replay.charges();
     let record = TerminalRecord::new(
         RequestIndex::new(7),
         BackendId::new("replay-backend"),
@@ -154,14 +147,14 @@ fn supplied_witness_observations_retain_their_readback_evidence() {
         first[0].record().backend().unwrap().as_str(),
         "replay-backend"
     );
-    assert_range_violation_replay(first[0].record().replay_result(), charges);
+    assert_range_violation_replay(first[0].record().replay_result());
 
     let serialized = ProofResultEnvelope::to_source(&first).unwrap();
     let second =
         read_backend_provider_envelope(serialized, fsl_replay::ReplayLimits::default()).unwrap();
     assert!(matches!(second[0].record().value(), TerminalValue::Refuted));
     assert_eq!(second[0].backend().as_str(), "replay-backend");
-    assert_range_violation_replay(second[0].record().replay_result(), charges);
+    assert_range_violation_replay(second[0].record().replay_result());
 }
 
 /// The observational constructor rejects a non-violation witness result.
@@ -176,7 +169,6 @@ fn non_violating_replay_is_refused() {
         Some(EvaluatedValue::Boolean(true)),
         fsl_replay::WitnessCheck::Agrees(None),
         Vec::new(),
-        fsl_replay::spine::default_accounting(0),
     ));
 
     assert_eq!(
@@ -208,7 +200,6 @@ fn inconclusive_witness_replay_cannot_refute() {
             value,
             WitnessCheck::Agrees(None),
             Vec::new(),
-            fsl_replay::spine::default_accounting(0),
         ));
         assert_eq!(
             TerminalRecord::new(RequestIndex::new(0), BackendId::new("backend"), replay)
@@ -231,7 +222,6 @@ fn violating_input_arm_cannot_refute() {
         Some(EvaluatedValue::Boolean(false)),
         WitnessCheck::Agrees(None),
         Vec::new(),
-        fsl_replay::spine::default_accounting(0),
     ));
     assert_eq!(
         TerminalRecord::new(RequestIndex::new(0), BackendId::new("backend"), replay).unwrap_err(),
@@ -638,9 +628,11 @@ fn refused_plugin_results_carry_pl7_diagnostics() {
 #[test]
 fn every_plugin_basis_is_trusted() {
     use fsl_replay::ProofBasis;
-    let horizon = fsl_replay::SolverHorizon::new(filament_exact::Rational::from_integer(
-        fsl_replay::Integer::from(5_i64),
-    ))
+    let horizon = fsl_replay::SolverHorizon::new(
+        fsl_replay_base::test_support::fixture_rational(5, 1),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
     .unwrap();
     // A `bounded-solver` basis needs a hybrid claim's coverage (FR-250).
     assert!(TerminalRecord::from_plugin_proof(

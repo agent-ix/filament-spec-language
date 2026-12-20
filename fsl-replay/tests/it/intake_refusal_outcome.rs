@@ -54,7 +54,12 @@ fn check(text: &str, packages: &ModelPackageInput) -> spine::FrontEndFailure {
             ));
         }
     }
-    let models = match spine::select(&parsed, packages, limits.model, &cancel) {
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_spine::route::test_limits(),
+        &cancel,
+    );
+    let storage = fsl_replay_base::test_support::fixture_storage();
+    let models = match spine::select(&parsed, packages, limits.model, &bounds, storage) {
         Ok(models) => models.into_value(),
         Err(failure) => return failure,
     };
@@ -65,7 +70,8 @@ fn check(text: &str, packages: &ModelPackageInput) -> spine::FrontEndFailure {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            &bounds,
+            storage,
         ),
     )
     .expect_err("the unit refuses")

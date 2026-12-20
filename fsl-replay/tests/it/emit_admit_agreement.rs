@@ -35,6 +35,7 @@ use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
     self, DependencyInput, EmittedUnit, FrontEndFailure, PackageEmissionLimits, ParseRequest, SpineLimits,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
 use proptest::prelude::*;
 
@@ -68,7 +69,14 @@ fn emit_with_model_documents(
         &cancel,
     )?
     .into_value();
-    let models = spine::select(&parsed, &packages, limits.model, &cancel)?.into_value();
+    let models = spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture_bounds(),
+        fixture_storage(),
+    )?
+    .into_value();
     let checked = spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -76,7 +84,8 @@ fn emit_with_model_documents(
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture_bounds(),
+            fixture_storage(),
         ),
     )?
     .into_value();
@@ -123,10 +132,7 @@ fn admit_with_catalog(
         &BTreeMap::new(),
     )
     .expect("empty evidence admits");
-    let mut budget = limits
-        .native_join_limits()
-        .budget()
-        .with_read_storage_limit(u64::MAX);
+    let mut budget = limits.native_join_budget();
     fsl_package::admit_checked_package_with_catalog(bytes, &evidence, catalog, limits, &mut budget)
 }
 
@@ -364,7 +370,8 @@ fn floor_division_law_pair_mutations_follow_reader_admission_rules() {
         &parsed,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits.model,
-        &cancel,
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("select models")
     .into_value();
@@ -382,7 +389,8 @@ fn floor_division_law_pair_mutations_follow_reader_admission_rules() {
                 &models,
                 &DependencyInput::default(),
                 limits,
-                &cancel,
+                fixture_bounds(),
+                fixture_storage(),
             )
         },
     )

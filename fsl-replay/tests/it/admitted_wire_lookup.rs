@@ -10,6 +10,7 @@ use fsl_replay::{
     compile_admitted, AdmittedContext, AdmittedLookupRefusal, DependencyInput, EmittedUnit,
     Identifier, NodeKey, ReplayLimits, SourceIdentity, StageLimits, SuppliedLibrary, WireIdError,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_identifier, fixture_key, fixture_storage};
 use ix_trace_rs::trace;
 
 const HEADER: &str =
@@ -24,7 +25,7 @@ fn limits() -> StageLimits {
 }
 
 fn id(text: &str) -> Identifier {
-    Identifier::new(text).expect("an identifier")
+    fixture_identifier(text)
 }
 
 /// The wire id of the declared node `key`, as the emitted package spells
@@ -35,7 +36,10 @@ fn wire(key: &NodeKey) -> CheckedNodeId {
 
 /// The key `id` names in `context`'s package, resolved through its wire graph.
 fn resolve(context: &AdmittedContext, id: &CheckedNodeId) -> NodeKey {
-    context.wire_graph().key(id).expect("a well-formed wire id")
+    context
+        .wire_graph()
+        .key(id, fixture_bounds(), fixture_storage())
+        .expect("a well-formed wire id")
 }
 
 fn library() -> SuppliedLibrary {
@@ -47,19 +51,26 @@ fn library() -> SuppliedLibrary {
     }
 }
 
+fn native() -> filament_contract_model::NativeJoinBudget {
+    filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000)
+}
+
 fn admit(text: &str, dependencies: &DependencyInput) -> EmittedUnit<AdmittedContext> {
-    compile_admitted(fsl_replay::CompileRequest::new(
-        fsl_replay::CompileUnit {
-            source: SourceIdentity::new("a", "u"),
-            package_name: "fixture".to_owned(),
-            path: "unit.native",
-            bytes: text.as_bytes(),
-        },
-        &Default::default(),
-        dependencies,
-        limits(),
-        ReplayLimits::default(),
-    ))
+    compile_admitted(
+        fsl_replay::CompileRequest::new(
+            fsl_replay::CompileUnit {
+                source: SourceIdentity::new("a", "u"),
+                package_name: "fixture".to_owned(),
+                path: "unit.native",
+                bytes: text.as_bytes(),
+            },
+            &Default::default(),
+            dependencies,
+            limits(),
+            ReplayLimits::default(),
+        ),
+        &native(),
+    )
     .expect("the unit compiles")
 }
 
@@ -70,18 +81,21 @@ fn own() -> EmittedUnit<AdmittedContext> {
 /// A unit importing the library, and the library's own context.
 fn importing() -> (EmittedUnit<AdmittedContext>, EmittedUnit<AdmittedContext>) {
     let lib = library();
-    let alone = compile_admitted(fsl_replay::CompileRequest::new(
-        fsl_replay::CompileUnit {
-            source: lib.source.clone(),
-            package_name: lib.identity.clone(),
-            path: &lib.path,
-            bytes: &lib.bytes,
-        },
-        &Default::default(),
-        &DependencyInput::default(),
-        limits(),
-        ReplayLimits::default(),
-    ))
+    let alone = compile_admitted(
+        fsl_replay::CompileRequest::new(
+            fsl_replay::CompileUnit {
+                source: lib.source.clone(),
+                package_name: lib.identity.clone(),
+                path: &lib.path,
+                bytes: &lib.bytes,
+            },
+            &Default::default(),
+            &DependencyInput::default(),
+            limits(),
+            ReplayLimits::default(),
+        ),
+        &native(),
+    )
     .expect("the library compiles");
     let text = format!("{HEADER}import \"test/lib\" as d;\n{UNIT}");
     let unit = admit(
@@ -92,7 +106,7 @@ fn importing() -> (EmittedUnit<AdmittedContext>, EmittedUnit<AdmittedContext>) {
 }
 
 fn nobody() -> NodeKey {
-    NodeKey::new("fixture", vec![PathSegment::Text("7".to_owned())], 0).expect("fixture node")
+    fixture_key("fixture", vec![PathSegment::Text("7".to_owned())], 0)
 }
 
 #[trace("TC-1090", "FR-396-AC-10")]
@@ -243,15 +257,14 @@ fn index_segment_and_malformed_wire_ids() {
         ],
         ordinal: 1,
     };
-    let nested_key = NodeKey::new(
+    let nested_key = fixture_key(
         "fixture",
         vec![
             PathSegment::Text("derived".to_owned()),
             PathSegment::Node(color),
         ],
         1,
-    )
-    .expect("a nested node");
+    );
     assert_eq!(
         context.composite_declaration(&resolve(context, &derived(at))),
         Err(AdmittedLookupRefusal::Unknown {
@@ -261,7 +274,7 @@ fn index_segment_and_malformed_wire_ids() {
     );
     let len = graph.keys().len();
     assert_eq!(
-        graph.key(&derived(len as u64)),
+        graph.key(&derived(len as u64), fixture_bounds(), fixture_storage()),
         Err(WireIdError::IndexOutOfRange {
             index: len as u64,
             len
@@ -274,7 +287,7 @@ fn index_segment_and_malformed_wire_ids() {
         ordinal: 0,
     };
     assert_eq!(
-        graph.key(&empty),
+        graph.key(&empty, fixture_bounds(), fixture_storage()),
         Err(WireIdError::Key(InvalidNodeKey::EmptyPath))
     );
 }

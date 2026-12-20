@@ -7,6 +7,7 @@
 
 mod false_claim;
 
+use filament_eval::StorageLimits;
 use filament_exact::Cancel;
 use fsl_eval::smt::{
     RefinementCertificateRequest, RefinementQueryKind, Refusal, SmtEncodingRefusal,
@@ -17,6 +18,7 @@ use fsl_replay::{
     CertificateLocus, CertificateRejection, CertificateRule, IncompleteCause, ModelCheckLimit,
     ProofFormat, QueryPart, RefinementSmtCertificate, SmtProofCheck,
 };
+use fsl_replay_spine::route::{route_bounds, route_ctx, test_bounds, test_limits};
 use ix_trace_rs::trace;
 
 use crate::refinement_fixture::{
@@ -30,11 +32,13 @@ fn check(
     request: &RefinementCertificateRequest<'_>,
     certificate: &RefinementSmtCertificate,
 ) -> Result<SmtProofCheck, CertificateRejection> {
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
     check_refinement_smt_proof(
         &smt_request(request),
         certificate,
         &CertificateCheckLimits::default(),
-        &Cancel::new(),
+        &mut ctx,
     )
 }
 
@@ -307,14 +311,11 @@ fn a_refinement_check_stops_at_its_byte_budget() {
             max_certificate_bytes: 1,
             ..CertificateCheckLimits::default()
         };
+        let live = test_bounds();
+        let mut ctx = route_ctx(&live, StorageLimits::default());
         for _ in 0..2 {
             assert!(matches!(
-                check_refinement_smt_proof(
-                    &smt_request(request),
-                    &certificate,
-                    &limits,
-                    &Cancel::new()
-                ),
+                check_refinement_smt_proof(&smt_request(request), &certificate, &limits, &mut ctx),
                 Ok(SmtProofCheck::Stopped(IncompleteCause::LimitReached {
                     limit: ModelCheckLimit::CertificateMaxBytes,
                     value: 1,
@@ -324,17 +325,22 @@ fn a_refinement_check_stops_at_its_byte_budget() {
         }
         let cancel = Cancel::new();
         cancel.cancel(filament_exact::CancelCause::Requested);
-        assert!(matches!(
-            check_refinement_smt_proof(
-                &smt_request(request),
-                &certificate,
-                &CertificateCheckLimits::default(),
-                &cancel
+        let cancelled = route_bounds(test_limits(), &cancel);
+        let mut cancelled_ctx = route_ctx(&cancelled, StorageLimits::default());
+        let checked = check_refinement_smt_proof(
+            &smt_request(request),
+            &certificate,
+            &CertificateCheckLimits::default(),
+            &mut cancelled_ctx,
+        );
+        assert!(
+            matches!(
+                &checked,
+                Ok(SmtProofCheck::Stopped(IncompleteCause::Stopped { stop }))
+                    if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
             ),
-            Ok(SmtProofCheck::Stopped(IncompleteCause::Cancelled {
-                source: filament_exact::CancelCause::Requested
-            }))
-        ));
+            "{checked:?}"
+        );
     });
 }
 
@@ -353,12 +359,14 @@ fn polynomial_normalization_stops_at_the_certificate_edge_budget() {
         .into_bytes();
 
         let mut full_budget = CertificateCheckLimits::default().max_certificate_edges;
+        let bounds = test_bounds();
         let verified = |max_certificate_edges| {
             let limits = CertificateCheckLimits {
                 max_certificate_edges,
                 ..CertificateCheckLimits::default()
             };
-            check_refinement_smt_proof(&smt_request(request), &certificate, &limits, &Cancel::new())
+            let mut ctx = route_ctx(&bounds, StorageLimits::default());
+            check_refinement_smt_proof(&smt_request(request), &certificate, &limits, &mut ctx)
         };
         assert!(matches!(verified(full_budget), Ok(SmtProofCheck::Verified)));
 
@@ -388,12 +396,12 @@ fn polynomial_normalization_stops_at_the_certificate_edge_budget() {
             max_certificate_edges: one_short,
             ..CertificateCheckLimits::default()
         };
-        let cancel = Cancel::new();
+        let mut ctx = route_ctx(&bounds, StorageLimits::default());
         let checked = certify_step_records(
             &selected,
             Some(&certificate),
             &limits,
-            &cancel,
+            &mut ctx,
             OutputAdmission::new(OutputAdmissionLimits {
                 work_units: 100_000,
                 output_bytes: 1_000_000,

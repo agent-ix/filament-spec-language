@@ -1,23 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-255 accounting-boundary details across calls, temporal rules and state rules.
+//! FR-255 value-bound stop details across calls, temporal rules and state rules.
 
 use crate::clause_request_fixture::{
     config_version_current_selection, config_version_request, config_version_snapshot,
 };
 use crate::temporal_fixture::config_version_document_ref;
-use filament_exact::{ChargePoint, Incomplete, Integer, LimitKind};
+use filament_exact::{LimitKind, Needed, Stop, ValueLimits};
+use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_clause::spine::clause::{run_clause, ClauseDisposition};
-use fsl_replay_spine::spine::default_accounting;
 use fsl_replay_spine::spine::ClauseRunSelection;
 use fsl_replay_spine::spine::{CallIncomplete, TemporalVerdict};
 use ix_trace_rs::trace;
 
-fn state_rule_report(work_units: u64) -> crate::spine::clause::ClauseRunReport {
+/// The value limits of a run that stops on the integer the state rule reads.
+fn starved() -> ValueLimits {
+    ValueLimits {
+        integer_bits: 1,
+        ..crate::limits::default_value_limits()
+    }
+}
+
+fn state_rule_report(accounting: ValueLimits) -> crate::spine::clause::ClauseRunReport {
     let label = config_version_document_ref("accounting-boundary-snapshot");
     let snapshot = config_version_snapshot(&label, 1, Some(2));
     let selection = config_version_current_selection("ParentOrder", label, "child");
     let mut request = config_version_request(ClauseRunSelection::Clause(selection));
-    request.accounting = default_accounting(work_units);
+    request.accounting = accounting;
     request.snapshots.insert(
         fsl_semantics::model::observation::document_reference(&snapshot)
             .expect("snapshot has its own identity"),
@@ -36,22 +44,24 @@ fn item(report: &crate::spine::clause::ClauseRunReport) -> serde_json::Value {
     serde_json::to_value(item).expect("outcome item serializes")
 }
 
-fn reached() -> Incomplete {
-    Incomplete {
-        limit_kind: LimitKind::WorkUnits,
-        limit: 0,
-        consumed: 0,
-        next_charge: Integer::from(1_u64),
-        charge_point: ChargePoint::FunctionCall,
-    }
+/// The record of the integer-bits stop `starved` reaches.
+fn reached() -> Box<StopRecord> {
+    let bounds = fsl_replay_spine::route::test_bounds();
+    fsl_replay_spine::route::route_exec(&bounds)
+        .stop_record(Stop::ValueLimit {
+            limit: LimitKind::IntegerBits,
+            bound: 1,
+            needed: Needed::Exact(2),
+        })
+        .expect("a value limit is a stop")
 }
 
-/// FR-255: a stopped state-rule item names the same counter, bound and
-/// setting as execute and temporal results, while preserving its catalog cause.
+/// FR-255: a stopped state-rule item names the same bound and setting as
+/// execute and temporal results, while preserving its catalog cause.
 #[trace("FR-255-AC-1", "FR-255-AC-2")]
 #[test]
 fn state_rule_accounting_cause_names_counter_bound_and_setting_like_call_and_temporal() {
-    let state = state_rule_report(0);
+    let state = state_rule_report(starved());
     assert_eq!(
         state.disposition.category(),
         filament_semantic_value::catalog::Category::Incomplete
@@ -60,9 +70,8 @@ fn state_rule_accounting_cause_names_counter_bound_and_setting_like_call_and_tem
     assert_eq!(state["cause"]["code"], "resource_exhausted");
     assert_eq!(state["cause"]["kind"], "resource_exhausted");
 
-    let record = reached();
     let mut call_outcome = fsl_replay_spine::spine::CallOutcome::Incomplete(CallIncomplete {
-        record: record.clone(),
+        stop: *reached(),
         location: None,
     });
     let call = crate::OutcomeDocument::from_call(&mut call_outcome, None)
@@ -70,14 +79,14 @@ fn state_rule_accounting_cause_names_counter_bound_and_setting_like_call_and_tem
     let call: serde_json::Value =
         serde_json::to_value(call.result_data()).expect("typed call result serializes");
 
-    let mut temporal = state_rule_report(1_000_000);
-    temporal.disposition = ClauseDisposition::Temporal(TemporalVerdict::Incomplete(record));
+    let mut temporal = state_rule_report(crate::limits::default_value_limits());
+    temporal.disposition = ClauseDisposition::Temporal(TemporalVerdict::Incomplete(reached()));
     let temporal = item(&temporal);
 
     let call_limit = &call["limit"];
     let temporal_cause = &temporal["cause"];
     let state_cause = &state["cause"];
-    for member in ["counter", "bound", "setting"] {
+    for member in ["bound", "setting"] {
         assert_eq!(
             state_cause[member], call_limit[member],
             "state vs call: {member}"
@@ -87,17 +96,15 @@ fn state_rule_accounting_cause_names_counter_bound_and_setting_like_call_and_tem
             "state vs temporal: {member}"
         );
     }
-    assert_eq!(state_cause["counter"], "1");
-    assert_eq!(state_cause["bound"], "0");
-    assert_eq!(state_cause["setting"], "accounting.work_units");
-    assert_eq!(state_cause["field"], "work_units");
+    assert_eq!(state_cause["bound"], "1");
+    assert_eq!(state_cause["setting"], "value.integer_bits");
 }
 
 /// FR-255: a run that remains below its bound has no limit details.
 #[trace("FR-255-AC-3")]
 #[test]
 fn state_rule_under_its_accounting_bound_has_no_limit_member() {
-    let report = state_rule_report(1_000_000);
+    let report = state_rule_report(crate::limits::default_value_limits());
     assert_eq!(
         report.disposition.category(),
         filament_semantic_value::catalog::Category::Success

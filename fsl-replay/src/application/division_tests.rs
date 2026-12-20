@@ -12,7 +12,7 @@ use filament_contract_model::{
     CheckedTerm,
 };
 use filament_eval::FamilyOutcome;
-use filament_exact::{Integer, Outcome, ScalarLimits};
+use filament_exact::{Bounds, Cancel, Integer, Outcome, ValueLimits};
 use ix_trace_rs::trace;
 
 const HEADER: &str =
@@ -42,20 +42,20 @@ fn compile(source: &str, law: &AdmittedIntegerDivision) -> EmittedUnit {
     })
     .expect("public selected source compilation")
 }
-fn meter() -> Meter {
-    Meter::new(ScalarLimits {
-        integer_bits: 10000,
-        decimal_digits: 10000,
-        scale_expansion: 10000,
-        text_input_bytes: 10000,
-        text_scalars: 10000,
-        normalized_scalars: 10000,
-        unit_edges: 10000,
-        value_occurrences: 10000,
-        work_units: 100000,
-        result_units: 10000,
-        projection_bytes: 10000,
-    })
+fn division_bounds() -> Bounds {
+    fsl_replay_spine::route::route_bounds(
+        ValueLimits {
+            integer_bits: 10000,
+            decimal_digits: 10000,
+            scale_expansion: 10000,
+            text_input_bytes: 10000,
+            text_scalars: 10000,
+            normalized_scalars: 10000,
+            unit_edges: 10000,
+            value_occurrences: 10000,
+        },
+        &Cancel::new(),
+    )
 }
 
 #[trace("TC-1284", "FR-495-AC-8")]
@@ -144,7 +144,11 @@ fn division_owner_selection_reaches_public_compile_source_execution_and_strict_r
                     .lookup_callable(acquired.handle().package_name(), &key)
                     .expect("owner callable");
                 let environment = ApplicationEnvironment::new(ObjectClosure::default());
-                let mut meter = meter();
+                let bounds = division_bounds();
+                let mut ctx = fsl_replay_spine::route::route_ctx(
+                    &bounds,
+                    filament_eval::StorageLimits::default(),
+                );
                 let result = acquired
                     .handle()
                     .registry()
@@ -155,7 +159,7 @@ fn division_owner_selection_reaches_public_compile_source_execution_and_strict_r
                             Value::Integer(Integer::from(b)),
                         ],
                         &environment,
-                        &mut meter,
+                        ctx.exec_mut(),
                     )
                     .expect("public source-backed call")
                     .run()

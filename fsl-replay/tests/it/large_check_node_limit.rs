@@ -9,7 +9,14 @@ use fsl_foundation::diagnostic::{LimitKind, StageFailure};
 use fsl_foundation::Setting;
 use fsl_replay::spine::{self, PackageEmissionLimits, ParseRequest, SpineLimits};
 use fsl_replay::{DependencyInput, SourceIdentity};
+use fsl_replay_base::limits::default_value_limits;
+use fsl_replay_spine::route::{route_bounds, DEFAULT_BUILDER_BYTES};
 use ix_trace_rs::trace;
+
+/// The builder storage a route gives its checker, at the route's default bound.
+fn builder_storage() -> filament_exact::StorageBudget {
+    filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, DEFAULT_BUILDER_BYTES)
+}
 
 const TERMS: usize = 100_000;
 const NODE_COUNT: u64 = 200_001;
@@ -49,6 +56,8 @@ fn a_100000_term_sum_checks_at_its_node_count_on_the_default_stack() {
         parse_limits.source.nodes = 1 << 28;
         parse_limits.source.work_units = 1 << 40;
         let cancel = Cancel::new();
+        let bounds = route_bounds(default_value_limits(), &cancel);
+        let storage = builder_storage();
         let parsed = spine::parse(
             &ParseRequest {
                 source: &identity,
@@ -60,15 +69,19 @@ fn a_100000_term_sum_checks_at_its_node_count_on_the_default_stack() {
         )
         .expect("the 100,000-term source parses")
         .into_value();
-        let models = spine::select(&parsed, &Default::default(), parse_limits.model, &cancel)
-            .expect("the empty model set selects")
-            .into_value();
+        let models = spine::select(
+            &parsed,
+            &Default::default(),
+            parse_limits.model,
+            &bounds,
+            &storage,
+        )
+        .expect("the empty model set selects")
+        .into_value();
 
         let check_at = |s3_nodes| {
             let limits = SpineLimits {
-                checking: CheckingLimits::new(s3_nodes)
-                    .with_input_bytes(1 << 40)
-                    .with_work_budget(1 << 40),
+                checking: CheckingLimits::new(s3_nodes).with_input_bytes(1 << 40),
                 ..SpineLimits::default()
             };
             spine::check(
@@ -78,7 +91,8 @@ fn a_100000_term_sum_checks_at_its_node_count_on_the_default_stack() {
                     &models,
                     &DependencyInput::default(),
                     limits,
-                    &Cancel::new(),
+                    &bounds,
+                    &storage,
                 ),
             )
         };
@@ -133,11 +147,12 @@ fn a_100000_term_package_and_node_keys_match_on_512kib_and_8mib_stacks() {
                 limits.source.tokens = 1 << 28;
                 limits.source.nodes = 1 << 28;
                 limits.source.work_units = 1 << 40;
-                limits.checking = CheckingLimits::new(NODE_COUNT)
-                    .with_input_bytes(1 << 40)
-                    .with_work_budget(1 << 42);
+                limits.checking = CheckingLimits::new(NODE_COUNT).with_input_bytes(1 << 40);
                 limits.package = PackageEmissionLimits::default().with_output_bytes(1 << 30);
 
+                let cancel = Cancel::new();
+                let bounds = route_bounds(default_value_limits(), &cancel);
+                let storage = builder_storage();
                 let parsed = spine::parse(
                     &ParseRequest {
                         source: &identity,
@@ -145,14 +160,19 @@ fn a_100000_term_package_and_node_keys_match_on_512kib_and_8mib_stacks() {
                         bytes: source.as_bytes(),
                     },
                     limits.source,
-                    &Cancel::new(),
+                    &cancel,
                 )
                 .expect("the 100,000-term source parses")
                 .into_value();
-                let models =
-                    spine::select(&parsed, &Default::default(), limits.model, &Cancel::new())
-                        .expect("the empty model set selects")
-                        .into_value();
+                let models = spine::select(
+                    &parsed,
+                    &Default::default(),
+                    limits.model,
+                    &bounds,
+                    &storage,
+                )
+                .expect("the empty model set selects")
+                .into_value();
                 let checked = spine::check(
                     &parsed,
                     fsl_replay::spine::UnitCheckOptions::new(
@@ -160,7 +180,8 @@ fn a_100000_term_package_and_node_keys_match_on_512kib_and_8mib_stacks() {
                         &models,
                         &DependencyInput::default(),
                         limits,
-                        &Cancel::new(),
+                        &bounds,
+                        &storage,
                     ),
                 )
                 .expect("the 100,000-term source checks")

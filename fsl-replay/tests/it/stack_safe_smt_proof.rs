@@ -8,8 +8,9 @@
 //! `DEPTH` levels deep, equal to the integer it adds up to. The proof reader,
 //! the sort check and the polynomial normalization walk that term.
 
-use filament_exact::Cancel;
+use filament_eval::StorageLimits;
 use fsl_replay::{check_refinement_smt_proof, CertificateCheckLimits, SmtProofCheck};
+use fsl_replay_spine::route::{route_ctx, test_bounds};
 use ix_trace_rs::trace;
 
 use crate::refinement_fixture::{cas_refines_counter, World};
@@ -43,11 +44,13 @@ fn stack_safe_smt_proof_deep() {
                     depth + 1
                 )
                 .into_bytes();
+                let bounds = test_bounds();
+                let mut ctx = route_ctx(&bounds, StorageLimits::default());
                 let result = check_refinement_smt_proof(
                     &smt_request(request),
                     &certificate,
                     &CertificateCheckLimits::default(),
-                    &Cancel::new(),
+                    &mut ctx,
                 );
                 format!("{result:?}")
             })

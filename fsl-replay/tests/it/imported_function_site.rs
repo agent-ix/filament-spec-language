@@ -7,7 +7,9 @@
 //! and answers the declaring library, its v2 bytes and the function's
 //! `FunctionSite` from the unit's own compile of its dependency input.
 
-use filament_exact::ScalarLimits;
+use fsl_replay_base::limits::default_value_limits;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_identifier, fixture_storage};
+use fsl_replay_spine::route::{route_exec, test_bounds};
 use fsl_replay::{
     call_site, CallSite, CallSiteRefusal, Code, DeclineCode, DependencyInput, FunctionSite,
     Identifier, ImportedFunctionName, InputSettlement, LibraryName, ProofRefusalCause,
@@ -28,22 +30,8 @@ const UNIT_BODY: &str = "function q using v(x: Int[0, 9]): Boolean pure { u::big
 const INLINE_UNIT_BODY: &str = "function q using v(): Boolean pure { u::big(6) }\n";
 const OBSERVATION_IDENTITY: &str = "selected-observation";
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
-
 fn id(name: &str) -> Identifier {
-    Identifier::new(name).expect("an identifier")
+    fixture_identifier(name)
 }
 
 fn lib(name: &str) -> LibraryName {
@@ -83,20 +71,27 @@ fn selected<S: fsl_replay::CallSiteSelection>(
     libraries: Vec<SuppliedLibrary>,
     selection: &S,
 ) -> Result<CallSite<S::Site>, Box<CallSiteRefusal>> {
+    let bounds = test_bounds();
+    let exec = route_exec(&bounds);
     call_site(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), "unit.native", unit.as_bytes()),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &DependencyInput::new(libraries).expect("a dependency input"),
-        &fsl_replay::RequestClocks::default(),
+        fsl_replay::CallSiteInputs {
+            packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+            dependencies: &DependencyInput::new(libraries).expect("a dependency input"),
+            clocks: &fsl_replay::RequestClocks::default(),
+        },
         selection,
+        &exec,
     )
 }
 
 /// `test/units`' own source compiled alone, selecting `name` as a unit
 /// function: the site FR-121-AC-32 requires the imported selection to equal.
 fn standalone(body: &str, name: &str) -> CallSite<FunctionSite> {
+    let bounds = test_bounds();
+    let exec = route_exec(&bounds);
     call_site(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "units"),
@@ -105,10 +100,13 @@ fn standalone(body: &str, name: &str) -> CallSite<FunctionSite> {
             "units.native",
             units_source(body).as_bytes(),
         ),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &DependencyInput::default(),
-        &fsl_replay::RequestClocks::default(),
+        fsl_replay::CallSiteInputs {
+            packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+            dependencies: &DependencyInput::default(),
+            clocks: &fsl_replay::RequestClocks::default(),
+        },
         &function(name),
+        &exec,
     )
     .expect("the library compiles alone")
 }
@@ -306,14 +304,14 @@ fn library_replay(
             function(name),
             site.function.declaration.clone(),
         ),
-        source: ReplaySource::Input(assignments),
+        source: std::sync::Arc::new(ReplaySource::Input(assignments)),
         invocation: Some(invocation.clone()),
         observation: Some(observation),
         source_invocation: Some(invocation),
         obligation_identity: site.function.obligation_identity().clone(),
         backend: "kani-backend-1".to_owned(),
         state_environment: StateEnvironment::new(vec![]),
-        accounting_limits: UNLIMITED,
+        value_limits: default_value_limits(),
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -572,9 +570,15 @@ fn a_package_name_that_is_no_library_name_is_a_fault() {
     .into_value();
     let packages =
         fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("no packages");
-    let models = spine::select(&parsed, &packages, limits.model, &cancel)
-        .expect("the models select")
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the models select")
+    .into_value();
     let dependencies = DependencyInput::new(vec![units()]).expect("a dependency input");
     let checked = spine::check(
         &parsed,
@@ -583,16 +587,28 @@ fn a_package_name_that_is_no_library_name_is_a_fault() {
             &models,
             &dependencies,
             limits,
-            &cancel,
+            fixture_bounds(),
+            fixture_storage(),
         ),
     )
     .expect("the unit checks")
     .into_value();
 
-    let located =
-        fsl_replay::locate_in_checked(&checked, "fixture", &imported("test/units", "big"));
+    let route = test_bounds();
+    let exec = route_exec(&route);
+    let located = fsl_replay::locate_in_checked(
+        &checked,
+        "fixture",
+        &imported("test/units", "big"),
+        &exec,
+    );
     assert!(located.is_ok(), "{:?}", located.err());
-    let fault = fsl_replay::locate_in_checked(&checked, "", &imported("test/units", "big"))
-        .expect_err("an empty package name is no library name");
+    let fault = fsl_replay::locate_in_checked(
+        &checked,
+        "",
+        &imported("test/units", "big"),
+        &exec,
+    )
+    .expect_err("an empty package name is no library name");
     assert!(matches!(*fault, CallSiteRefusal::Fault(_)), "{fault:?}");
 }

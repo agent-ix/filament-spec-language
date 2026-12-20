@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-127 (FR-046-AC-5): the checked query-proof boundary classifies a
-//! collection representation as unsupported without producing a value or
-//! evaluation charge.
+//! collection representation as unsupported without producing a value.
 
 use filament_checked::node::{NodeKind, Visit};
 use filament_exact::{Cancel, ValueType};
@@ -10,6 +9,8 @@ use fsl_replay::spine::{
     SpineLimits,
 };
 use fsl_replay::SourceIdentity;
+use fsl_replay_base::test_support::fixture_storage;
+use fsl_replay_spine::route::{route_bounds, test_bounds, test_limits};
 use ix_trace_rs::trace;
 
 const PACKAGE: &str = "example/config-version";
@@ -41,9 +42,11 @@ fn checked_collection_query() -> CheckedUnit {
     )
     .expect("query candidate parses")
     .into_value();
-    let packages =
-        fsl_model_intake::package_input([MODEL]).expect("the checked model fixture is valid");
-    let models = spine::select(&parsed, &packages, limits.model, &cancel)
+    let bounds = route_bounds(test_limits(), &cancel);
+    let storage = fixture_storage();
+    let packages = fsl_model_intake::package_input([MODEL], &bounds, storage)
+        .expect("the checked model fixture is valid");
+    let models = spine::select(&parsed, &packages, limits.model, &bounds, storage)
         .expect("model package is admitted")
         .into_value();
     spine::check(
@@ -53,7 +56,8 @@ fn checked_collection_query() -> CheckedUnit {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            &bounds,
+            storage,
         ),
     )
     .expect("query clause is checked")
@@ -64,6 +68,8 @@ fn checked_collection_query() -> CheckedUnit {
 #[test]
 fn checked_map_collection_is_explicitly_unsupported_at_proof_transfer() {
     let checked = checked_collection_query();
+    let bounds = test_bounds();
+    let storage = fixture_storage();
     let clause = checked
         .package()
         .checked()
@@ -93,8 +99,9 @@ fn checked_map_collection_is_explicitly_unsupported_at_proof_transfer() {
         ("QueryCandidate", Visit::Map),
         ("FilterCandidate", Visit::Filter),
     ] {
-        let result = spine::query_proof::select_query_proof(checked.package(), name)
-            .expect("the clause is selected from the checked package");
+        let result =
+            spine::query_proof::select_query_proof(checked.package(), name, &bounds, storage)
+                .expect("the clause is selected from the checked package");
         let QueryProofDisposition::Unsupported(unsupported) = result else {
             panic!("checked collection has no proof transfer: {result:?}");
         };
@@ -118,6 +125,6 @@ fn checked_map_collection_is_explicitly_unsupported_at_proof_transfer() {
             ValueType::Collection(_)
         ));
         // The disposition is only a typed unsupported cause plus the checked
-        // query identity. It has no value, outcome, or partial meter to leak.
+        // query identity. It has no value or outcome to leak.
     }
 }

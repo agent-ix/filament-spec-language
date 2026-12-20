@@ -9,12 +9,15 @@
 //! constructor.
 
 use filament_exact::Outcome;
-use filament_exact::{Integer, Meter, Quantity, Rational, ScalarLimits, Value, ValueType};
-use filament_semantic_value::declaration::TypeEnvironment;
+use filament_exact::{Quantity, Rational, Value, ValueType};
+use filament_semantic_value::declaration::{TypeEnvironment, TypeEnvironmentLimits};
 use filament_semantic_value::quantity::{convert_quantity, ConvertedValue, QuantityTarget};
 use fsl_replay::{
-    compile_admitted, AdmittedContext, AdmittedUnit, DependencyInput, Identifier, ReplayLimits,
+    compile_admitted, AdmittedContext, AdmittedUnit, DependencyInput, ReplayLimits,
     SourceIdentity, StageLimits,
+};
+use fsl_replay_base::test_support::{
+    fixture_bounds, fixture_identifier, fixture_rational, fixture_storage,
 };
 use ix_trace_rs::trace;
 
@@ -26,18 +29,22 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
      function f using v(a: Quantity<m>, b: Quantity<km>): Boolean pure { true }\n";
 
 fn context() -> AdmittedContext {
-    compile_admitted(fsl_replay::CompileRequest::new(
-        fsl_replay::CompileUnit {
-            source: SourceIdentity::new("a", "u"),
-            package_name: "fixture".to_owned(),
-            path: "unit.native",
-            bytes: SOURCE.as_bytes(),
-        },
-        &Default::default(),
-        &DependencyInput::default(),
-        StageLimits::default(),
-        ReplayLimits::default(),
-    ))
+    let native = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
+    compile_admitted(
+        fsl_replay::CompileRequest::new(
+            fsl_replay::CompileUnit {
+                source: SourceIdentity::new("a", "u"),
+                package_name: "fixture".to_owned(),
+                path: "unit.native",
+                bytes: SOURCE.as_bytes(),
+            },
+            &Default::default(),
+            &DependencyInput::default(),
+            StageLimits::default(),
+            ReplayLimits::default(),
+        ),
+        &native,
+    )
     .expect("the unit compiles")
     .into_parts()
     .1
@@ -46,7 +53,7 @@ fn context() -> AdmittedContext {
 /// The admitted unit named `name`, found by the wire node id a consumer reads
 /// from the emitted package or a Contract IR document.
 fn unit<'a>(context: &'a AdmittedContext, name: &str) -> &'a AdmittedUnit {
-    let name = Identifier::new(name).expect("an identifier");
+    let name = fixture_identifier(name);
     let found = context
         .units()
         .find(|unit| unit.qualified_name().last() == Some(&name))
@@ -56,24 +63,8 @@ fn unit<'a>(context: &'a AdmittedContext, name: &str) -> &'a AdmittedUnit {
         .expect("the lookup finds it")
 }
 
-fn meter() -> Meter {
-    Meter::new(ScalarLimits {
-        integer_bits: u64::MAX,
-        decimal_digits: u64::MAX,
-        scale_expansion: u64::MAX,
-        text_input_bytes: u64::MAX,
-        text_scalars: u64::MAX,
-        normalized_scalars: u64::MAX,
-        unit_edges: u64::MAX,
-        value_occurrences: u64::MAX,
-        work_units: u64::MAX,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
-    })
-}
-
-fn rational(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+fn rational(numerator: u64, denominator: u64) -> Rational {
+    fixture_rational(numerator, denominator)
 }
 
 #[trace("TC-1092", "FR-398-AC-1")]
@@ -84,20 +75,30 @@ fn a_consumer_builds_a_quantity_conversion_from_admitted_units() {
     assert_ne!(m.id(), km.id());
     assert!(m.converts_to(km));
 
-    let types = TypeEnvironment::new([], [])
-        .expect("an empty environment")
-        .with_units(context.unit_table().clone());
+    let types = TypeEnvironment::bounded(
+        Vec::new(),
+        [],
+        TypeEnvironmentLimits::default(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("an empty environment")
+    .with_units(context.unit_table().clone());
     let metres = Quantity::new(rational(5, 1), m.id());
     assert!(types
         .admits(
             &ValueType::Quantity(m.id()),
-            &Value::Quantity(metres.clone())
+            &Value::Quantity(Quantity::new(rational(5, 1), m.id())),
+            fixture_bounds(),
+            fixture_storage()
         )
         .expect("admission runs"));
     assert!(!types
         .admits(
             &ValueType::Quantity(km.id()),
-            &Value::Quantity(metres.clone())
+            &Value::Quantity(Quantity::new(rational(5, 1), m.id())),
+            fixture_bounds(),
+            fixture_storage()
         )
         .expect("admission runs"));
 
@@ -111,7 +112,8 @@ fn a_consumer_builds_a_quantity_conversion_from_admitted_units() {
         source,
         km.quantity_unit(),
         &QuantityTarget::Exact,
-        &mut meter(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the units share a dimension");
     let Outcome::Completed(conversion) = outcome else {

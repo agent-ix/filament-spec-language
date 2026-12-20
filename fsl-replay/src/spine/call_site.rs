@@ -4,7 +4,8 @@ pub(crate) use fsl_replay_spine::spine::call_site::*;
 
 #[cfg(test)]
 mod tests {
-    use filament_exact::{Identifier, ScalarLimits};
+    use crate::test_support::fixture_identifier;
+    use filament_exact::ValueLimits;
     use fsl_foundation::SourceIdentity;
     use ix_trace_rs::trace;
 
@@ -31,7 +32,7 @@ mod tests {
         function p using v(x: Int[0, 9]): Boolean pure { x < 5 }\n";
 
     fn name(segment: &str) -> QualifiedName {
-        QualifiedName::new(vec![Identifier::new(segment).unwrap()]).unwrap()
+        QualifiedName::new(vec![fixture_identifier(segment)]).unwrap()
     }
 
     /// `call_site` over `bytes`, a standalone unit with no domain package
@@ -84,8 +85,8 @@ mod tests {
         assert_eq!(repeated.site, defaulted.site);
     }
 
-    fn scalar_limits(seed: u64) -> ScalarLimits {
-        ScalarLimits {
+    fn value_limits(seed: u64) -> ValueLimits {
+        ValueLimits {
             integer_bits: seed,
             decimal_digits: seed,
             scale_expansion: seed,
@@ -94,9 +95,6 @@ mod tests {
             normalized_scalars: seed,
             unit_edges: seed,
             value_occurrences: seed,
-            work_units: seed,
-            result_units: seed,
-            projection_bytes: seed,
         }
     }
 
@@ -139,14 +137,14 @@ mod tests {
             profile_selections: vec![],
             dependencies: Vec::new(),
             replay_target: crate::RequestTargetWire::function(function, declaration),
-            source: ReplaySource::Input(assignments),
+            source: std::sync::Arc::new(ReplaySource::Input(assignments)),
             invocation: Some(invocation.clone()),
             observation: Some(observation),
             source_invocation: Some(invocation),
             obligation_identity: crate::ObligationIdentity::new(crate::fixture_node(0), None, 0),
             backend: "kani-backend-1".to_owned(),
             state_environment: StateEnvironment::new(vec![]),
-            accounting_limits: scalar_limits(u64::MAX),
+            value_limits: value_limits(u64::MAX),
             stage_limits: std::collections::BTreeMap::new(),
             supplied_limits: None,
             object_environment: None,
@@ -198,8 +196,8 @@ mod tests {
     fn call_site_refuses_an_unknown_function_name() {
         function_site(UNIT.as_bytes(), "f").expect("f names a real function of the compiled unit");
         let qualified = QualifiedName::new(vec![
-            Identifier::new("module").unwrap(),
-            Identifier::new("f").unwrap(),
+            fixture_identifier("module"),
+            fixture_identifier("f"),
         ])
         .unwrap();
         for selection in [name("nope"), name("F"), qualified] {

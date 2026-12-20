@@ -7,6 +7,7 @@
 use filament_exact::Cancel;
 use fsl_replay::spine::{self, CompileRefusal, ParseRequest, SpineLimits};
 use fsl_replay::{Code, DependencyInput, SourceIdentity};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -38,7 +39,8 @@ fn check(units: &[&str]) -> Result<spine::CheckedUnit, Box<CompileRefusal>> {
         &parsed,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits.model,
-        &cancel,
+        fixture_bounds(),
+        fixture_storage(),
     )
     .map_err(refusal)?
     .into_value();
@@ -49,7 +51,8 @@ fn check(units: &[&str]) -> Result<spine::CheckedUnit, Box<CompileRefusal>> {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture_bounds(),
+            fixture_storage(),
         ),
     )
     .map_err(refusal)?
@@ -251,7 +254,8 @@ fn alias_only_unit_resolves_in_another_unit_and_refuses_alone() {
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             limits.model,
             limits.source,
-            &Cancel::new(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("no model is selected")
         .into_value();
@@ -262,7 +266,8 @@ fn alias_only_unit_resolves_in_another_unit_and_refuses_alone() {
                 &models,
                 &dependencies,
                 limits,
-                &Cancel::new(),
+                fixture_bounds(),
+                fixture_storage(),
             ),
         )
         .expect("the alias resolves in the other unit, in either order");

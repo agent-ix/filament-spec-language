@@ -21,7 +21,7 @@ use fsl_replay_spine::spine::call_site::value_identity::callable_parameter_keys;
 
 use crate::spine::call_fixtures::{lookup_driver_context, lookup_driver_fixture};
 use crate::spine::{
-    bind_scalar_operands, check, default_accounting, package as emit, parse, run, select as select_models, CallArgument,
+    bind_scalar_operands, check, package as emit, parse, run, select as select_models, CallArgument,
     CallOutcome, DependencyInput, ParseRequest, SpineLimits,
 };
 
@@ -55,6 +55,8 @@ fn compile_with(
     dependencies: DependencyInput,
 ) -> Unit {
     let cancel = Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(fsl_replay_spine::route::test_limits(), &cancel);
+    let storage = fsl_replay_base::test_support::fixture_storage();
     let identity = identity();
     let limits = SpineLimits::default();
     let parsed = parse(
@@ -68,7 +70,7 @@ fn compile_with(
     )
     .expect("the unit parses")
     .into_value();
-    let models = select_models(&parsed, &packages, limits.model, &cancel)
+    let models = select_models(&parsed, &packages, limits.model, &bounds, storage)
         .expect("the models select")
         .into_value();
     let checked = check(
@@ -78,7 +80,8 @@ fn compile_with(
             &models,
             &dependencies,
             limits,
-            &cancel,
+            &bounds,
+            storage,
         ),
     )
     .expect("the unit checks")
@@ -160,7 +163,8 @@ fn call(function: &str, arguments: Vec<CallArgument>) -> Call {
         snapshot: None,
         function: function.to_owned(),
         arguments,
-        accounting: default_accounting(1_000_000),
+        accounting: crate::limits::default_value_limits(),
+        storage: filament_eval::StorageLimits::default(),
         supplied: Default::default(),
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -173,6 +177,7 @@ fn bind_with(
     occurrence: &ScalarOccurrence,
     objects: &ObjectEnvironment,
 ) -> Result<BindOutcome, Box<RunRefusal>> {
+    let bounds = fsl_replay_spine::route::test_bounds();
     bind_scalar_operands(
         &admit(unit),
         &unit.models,
@@ -180,7 +185,7 @@ fn bind_with(
         call,
         occurrence,
         objects,
-        &Cancel::new(),
+        &fsl_replay_spine::route::route_exec(&bounds),
     )
 }
 
@@ -850,11 +855,12 @@ fn tc_1053_step_7_binding_does_not_evaluate() {
         bound(&unit, &request, &occurrence)
     );
 
-    // The call needs more work units than it is given: `run` is incomplete
-    // at `work_units`, and the binding evaluates nothing.
+    // The call's root frame needs more live occurrences than it is given:
+    // `run` stops at `evaluation.live_occurrences`, and the binding
+    // evaluates nothing.
     let occurrence = the_application(&unit, "plus", ScalarOperator::Add);
     let mut starved = call("plus", vec![arg("a", 4)]);
-    starved.accounting = default_accounting(0);
+    starved.live_occurrences = 1;
     let evaluated = run(crate::RunRequest::new(
         crate::CompileUnit {
             source: identity(),
@@ -871,9 +877,16 @@ fn tc_1053_step_7_binding_does_not_evaluate() {
     ))
     .unwrap();
     let CallOutcome::Incomplete(incomplete) = evaluated.outcome else {
-        panic!("run is incomplete at work_units, got {evaluated:?}");
+        panic!("run stops at evaluation.live_occurrences, got {evaluated:?}");
     };
-    assert_eq!(incomplete.limits_field(), "work_units");
+    assert_eq!(
+        incomplete.stop.cause,
+        fsl_foundation::stop_record::StopCause::LiveFrames
+    );
+    assert_eq!(
+        incomplete.setting_name(),
+        Some(fsl_foundation::stop_record::LIVE_FRAMES_SETTING)
+    );
     assert_eq!(bound(&unit, &starved, &occurrence).values(), [4, 1]);
 }
 
@@ -1133,6 +1146,7 @@ fn tc_1053_step_9_binds_from_the_callers_admission_without_the_bytes() {
     } = unit;
     drop(emitted);
 
+    let bounds = fsl_replay_spine::route::test_bounds();
     let outcome = bind_scalar_operands(
         &admitted,
         &models,
@@ -1140,7 +1154,7 @@ fn tc_1053_step_9_binds_from_the_callers_admission_without_the_bytes() {
         &call("sub", vec![arg("b", 2), arg("a", 7)]),
         &occurrence,
         &ObjectEnvironment::default(),
-        &Cancel::new(),
+        &fsl_replay_spine::route::route_exec(&bounds),
     );
     let Ok(BindOutcome::Bound(bound)) = outcome else {
         panic!("the admitted package binds, got {outcome:?}");

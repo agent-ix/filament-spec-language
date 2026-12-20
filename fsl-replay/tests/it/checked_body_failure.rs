@@ -2,17 +2,17 @@
 //! FR-485-AC-15: owner-authored FSV failures cross the public application boundary.
 
 use filament_eval::{
-    Admission, Body, BodyFactory, BodyFailure, CallFailure, Evaluation, FamilyOutcome, Resume,
-    Transition,
+    settle, settle_environment, Admission, Body, BodyFactory, BodyFailure, CallFailure, Evaluation,
+    FamilyOutcome, Resume, Transition,
 };
 use filament_exact::{
-    Cancel, CancelCause, ChargePoint, Integer, LimitKind, Meter, Outcome, ScalarLimits,
-    UnionMember, Value, ValueType,
+    Bounds, Cancel, CancelCause, Integer, Needed, Outcome, PhysicalStop, Stop, UnionMember, Value,
+    ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{
-    CompositeDeclaration, CompositeShape, EnvironmentFailure, ReservationDecision, StorageRequest,
-    TypeEnvironment, TypeEnvironmentLimits, UnionMemberDeclaration,
+    CompositeDeclaration, CompositeShape, EnvironmentFailure, TypeEnvironment,
+    TypeEnvironmentLimits, UnionMemberDeclaration,
 };
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_replay::spine::{self, ParseRequest, SpineLimits};
@@ -21,6 +21,8 @@ use fsl_replay::{
     CheckedClosureHandle, DependencyInput, NodeKey, NominalDeclaration, NominalDeclarationForm,
     NominalDeclarationMember, ReplayLimits, SourceIdentity, StageLimits,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_identifier, fixture_storage};
+use fsl_replay_spine::route::{route_ctx, test_bounds};
 use ix_trace_rs::trace;
 use std::sync::{Arc, Mutex};
 
@@ -34,12 +36,10 @@ const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
 #[derive(Default)]
 struct Capture {
     failure: Option<EnvironmentFailure>,
-    request: Option<StorageRequest>,
 }
 
 type CaptureRef = Arc<Mutex<Capture>>;
 
-#[derive(Clone)]
 enum Action {
     MembershipFalse {
         types: Box<TypeEnvironment>,
@@ -51,121 +51,120 @@ enum Action {
         handle: NodeKey,
         final_key: NodeKey,
         bindings: Vec<UnionMember>,
-        cancel: Cancel,
         capture: CaptureRef,
     },
-    Reservation {
-        declarations: Vec<CompositeDeclaration>,
-        decision: ReservationDecision,
-        cancel: Cancel,
-        capture: CaptureRef,
+    /// An allocator denial or an unrepresentable size, settled by `settle`.
+    Physical {
+        stop: Stop,
     },
-    WorkLimit {
+    /// The environment admission stops on a cancelled handle.
+    Cancelled {
         declarations: Vec<CompositeDeclaration>,
         cancel: Cancel,
-        trip_cancel: bool,
-        capture: CaptureRef,
     },
     Fault,
 }
 
-struct ActionFactory(Action);
+struct ActionFactory(Arc<Action>);
 
 impl BodyFactory for ActionFactory {
     fn begin(&self) -> Box<dyn Body> {
-        Box::new(ActionBody(self.0.clone()))
+        Box::new(ActionBody(Arc::clone(&self.0)))
     }
 }
 
-struct ActionBody(Action);
+struct ActionBody(Arc<Action>);
 
 impl Body for ActionBody {
     fn resume(
         &mut self,
         input: Resume,
         _context: &mut filament_eval::LiveContext,
-        _meter: &mut Meter,
+        exec: &mut filament_eval::Exec<'_>,
     ) -> Result<Transition, BodyFailure> {
         assert!(matches!(input, Resume::Start(_)));
-        match &self.0 {
+        match &*self.0 {
             Action::MembershipFalse {
                 types,
                 expected,
                 value,
-            } => match types.admits(expected, value) {
+            } => match types.admits(expected, value, exec.bounds(), exec.builder()) {
                 Ok(false) => Ok(Transition::Done(Evaluation {
                     outcome: FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(
                         Integer::from(7_u64),
                     ))),
                     location: None,
                     losses: vec![],
-                    frame_depth: 0,
+                    stop: None,
                     peak_live_occurrences: 0,
                 })),
                 Ok(true) => panic!("the mismatched value was admitted"),
-                Err(failure) => Err(BodyFailure::fsv_environment(failure, None)),
+                Err(error) => Err(settle_environment(error)
+                    .expect_err("an environment failure is not a stop")),
             },
             Action::SealRefused {
                 types,
                 handle,
                 final_key,
                 bindings,
-                cancel,
                 capture,
-            } => match types.clone().seal_union_verified(
-                handle.clone(),
-                final_key.clone(),
-                bindings.clone(),
-            ) {
-                Err(failure) => {
-                    capture.lock().expect("capture mutex").failure = Some(failure.clone());
-                    Err(BodyFailure::fsv_environment(failure, Some(cancel)))
+            } => match types
+                .checked_copy(exec.bounds(), exec.builder())
+                .expect("the environment copies")
+                .seal_union_verified(
+                    handle.clone(),
+                    final_key.clone(),
+                    bindings.clone(),
+                    exec.bounds(),
+                    exec.builder(),
+                ) {
+                Err(error) => {
+                    if let filament_semantic_value::declaration::EnvironmentError::Failure(
+                        failure,
+                    ) = &error
+                    {
+                        capture.lock().expect("capture mutex").failure = Some(failure.clone());
+                    }
+                    Err(settle_environment(error)
+                        .expect_err("a refusal is not a stop"))
                 }
                 Ok(()) => panic!("mismatched checked union bindings unexpectedly sealed"),
             },
-            Action::Reservation {
-                declarations,
-                decision,
-                cancel,
-                capture,
-            } => {
-                let admission =
-                    TypeEnvironment::new_with_reservation(declarations.clone(), [], &|request| {
-                        capture.lock().expect("capture mutex").request = Some(request);
-                        *decision
-                    });
-                match admission {
-                    Err(failure) => {
-                        capture.lock().expect("capture mutex").failure = Some(failure.clone());
-                        Err(BodyFailure::fsv_environment(failure, Some(cancel)))
-                    }
-                    Ok(_) => panic!("reservation control did not produce a failure"),
-                }
-            }
-            Action::WorkLimit {
+            Action::Physical { stop } => Err(settle(stop.clone())
+                .expect_err("a physical stop is a body failure, not an outcome")),
+            Action::Cancelled {
                 declarations,
                 cancel,
-                trip_cancel,
-                capture,
             } => {
-                if *trip_cancel {
-                    cancel.cancel(CancelCause::Requested);
-                }
-                let limits = if *trip_cancel {
-                    TypeEnvironmentLimits::default()
-                } else {
-                    TypeEnvironmentLimits {
-                        ancestor_steps: u64::MAX,
-                        work_units: 0,
+                cancel.cancel(CancelCause::Requested);
+                let bounds = Bounds::new(*exec.bounds().limits(), cancel.clone());
+                let storage = exec.builder().clone();
+                match TypeEnvironment::bounded(
+                    declarations
+                        .iter()
+                        .map(|declaration| {
+                            declaration
+                                .checked_copy(&bounds, &storage)
+                                .expect("the declaration copies")
+                        })
+                        .collect::<Vec<_>>(),
+                    [],
+                    TypeEnvironmentLimits::default(),
+                    &bounds,
+                    &storage,
+                ) {
+                    Err(error) => {
+                        let stop = settle_environment(error)
+                            .expect("a cancellation is a stop, not a body failure");
+                        Ok(Transition::Done(Evaluation {
+                            outcome: FamilyOutcome::Evaluated(Outcome::Stopped(stop)),
+                            location: None,
+                            losses: vec![],
+                            stop: None,
+                            peak_live_occurrences: 0,
+                        }))
                     }
-                };
-                match TypeEnvironment::bounded_with_cancel(declarations.clone(), [], limits, cancel)
-                {
-                    Err(failure) => {
-                        capture.lock().expect("capture mutex").failure = Some(failure.clone());
-                        Err(BodyFailure::fsv_environment(failure, Some(cancel)))
-                    }
-                    Ok(_) => panic!("work limit did not stop type-environment admission"),
+                    Ok(_) => panic!("a cancelled handle did not stop type-environment admission"),
                 }
             }
             Action::Fault => Err(BodyFailure::Fault(InternalFault::new(
@@ -202,9 +201,15 @@ fn fixture() -> Fixture {
     )
     .expect("fixture parses")
     .into_value();
-    let models = spine::select(&parsed, &Default::default(), limits.model, &cancel)
-        .expect("fixture selects")
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        &Default::default(),
+        limits.model,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("fixture selects")
+    .into_value();
     let checked = spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -212,7 +217,8 @@ fn fixture() -> Fixture {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture_bounds(),
+            fixture_storage(),
         ),
     )
     .expect("fixture checks")
@@ -242,6 +248,7 @@ fn fixture() -> Fixture {
     let other_node = composite_node("Other");
     drop(checked);
 
+    let native = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
     let acquired = acquire_checked_closure(
         fsl_replay::CompileUnit {
             source,
@@ -253,24 +260,45 @@ fn fixture() -> Fixture {
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
+        &native,
     )
     .expect("closure acquired");
     let handle = acquired.handle().clone();
     let selection = handle
-        .lookup_callable(handle.package_name(), &f_node)
+        .lookup_callable(
+            handle.package_name(),
+            &f_node,
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("f selected");
     let other_selection = handle
-        .lookup_callable(handle.package_name(), &g_node)
+        .lookup_callable(
+            handle.package_name(),
+            &g_node,
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("g selected");
     let payload_view = handle
-        .nominal_declaration(&selection, &payload_node)
+        .nominal_declaration(
+            &selection,
+            &payload_node,
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("Payload declaration is reachable from f");
     let other_view = handle
-        .nominal_declaration(&other_selection, &other_node)
+        .nominal_declaration(
+            &other_selection,
+            &other_node,
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("Other declaration is reachable from g");
     let payload = composite(&payload_view);
-    let payload_environment = environment(&payload_view, payload.clone());
-    let refusal_environment = TypeEnvironment::new([payload.clone()], [])
+    let payload_environment = environment(&payload_view, composite(&payload_view));
+    let refusal_environment = admit(vec![composite(&payload_view)])
         .expect("owner-authored Payload declaration admits before binding");
     let union_variant = |view: &NominalDeclaration| {
         let [NominalDeclarationMember::UnionMember { variant, .. }] = view.members() else {
@@ -283,6 +311,8 @@ fn fixture() -> Fixture {
             payload.key(),
             union_variant(&payload_view),
             vec![Value::Integer(Integer::from(1_u64))],
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("Payload value admits");
     Fixture {
@@ -306,8 +336,15 @@ fn composite(view: &NominalDeclaration) -> CompositeDeclaration {
             NominalDeclarationMember::UnionMember {
                 member, payload, ..
             } => UnionMemberDeclaration::resolved(
-                filament_exact::Identifier::new(member.identifier()).expect("a valid identifier"),
-                payload.clone(),
+                fixture_identifier(member.identifier()),
+                payload
+                    .iter()
+                    .map(|value_type| {
+                        value_type
+                            .checked_copy(fixture_bounds(), fixture_storage())
+                            .expect("a payload type copies")
+                    })
+                    .collect(),
             ),
             other => panic!("unexpected member in union declaration: {other:?}"),
         })
@@ -331,59 +368,72 @@ fn verified_union_members(view: &NominalDeclaration) -> Vec<UnionMember> {
         .collect()
 }
 
+fn admit(declarations: Vec<CompositeDeclaration>) -> Result<TypeEnvironment, EnvironmentFailure> {
+    TypeEnvironment::bounded(
+        declarations,
+        [],
+        TypeEnvironmentLimits::default(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .map_err(|error| match error {
+        filament_semantic_value::declaration::EnvironmentError::Failure(failure) => failure,
+        stopped => panic!("the fixture admission stopped: {stopped:?}"),
+    })
+}
+
 fn environment(view: &NominalDeclaration, declaration: CompositeDeclaration) -> TypeEnvironment {
     let mut environment =
-        TypeEnvironment::new([declaration], []).expect("owner-authored union declaration admits");
+        admit(vec![declaration]).expect("owner-authored union declaration admits");
     environment
         .seal_union_verified(
             view.key().clone(),
             view.node().clone(),
             verified_union_members(view),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("checked union member bindings seal the declaration");
     environment
 }
 
-fn run(fixture: &Fixture, action: Action) -> (Result<Evaluation, CallFailure>, Meter) {
+fn copy_environment(environment: &TypeEnvironment) -> TypeEnvironment {
+    environment
+        .checked_copy(fixture_bounds(), fixture_storage())
+        .expect("the environment copies")
+}
+
+fn copy_declaration(declaration: &CompositeDeclaration) -> CompositeDeclaration {
+    declaration
+        .checked_copy(fixture_bounds(), fixture_storage())
+        .expect("the declaration copies")
+}
+
+fn run(fixture: &Fixture, action: Action) -> Result<Evaluation, CallFailure> {
     let mut registry = fixture.handle.registry();
     let admission = registry
         .register(
             &fixture.selection,
             fixture.selection.signature(),
-            ActionFactory(action),
+            ActionFactory(Arc::new(action)),
         )
         .expect("selection belongs to registry acquisition");
     assert!(matches!(admission, Admission::Accepted));
     let environment = ApplicationEnvironment::new(ObjectClosure::default());
-    let mut meter = Meter::new(ScalarLimits {
-        integer_bits: u64::MAX,
-        decimal_digits: u64::MAX,
-        scale_expansion: u64::MAX,
-        text_input_bytes: u64::MAX,
-        text_scalars: u64::MAX,
-        normalized_scalars: u64::MAX,
-        unit_edges: u64::MAX,
-        value_occurrences: u64::MAX,
-        work_units: 1_000,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
-    });
-    let result = registry
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, filament_eval::StorageLimits::default());
+    registry
         .begin_call_default(
             &fixture.selection,
-            vec![fixture.argument.clone()],
+            vec![fixture
+                .argument
+                .checked_copy(fixture_bounds(), fixture_storage())
+                .expect("the argument copies")],
             &environment,
-            &mut meter,
+            ctx.exec_mut(),
         )
         .expect("valid root argument begins")
-        .run();
-    (result, meter)
-}
-
-fn assert_one_root_charge(meter: &Meter) {
-    assert_eq!(meter.admitted_charges().len(), 1);
-    assert_eq!(meter.admitted_charges()[0].point, ChargePoint::FunctionCall);
-    assert!(meter.consumed(LimitKind::WorkUnits) > 0);
+        .run()
 }
 
 fn expected_failure(capture: &CaptureRef) -> EnvironmentFailure {
@@ -395,37 +445,34 @@ fn expected_failure(capture: &CaptureRef) -> EnvironmentFailure {
         .expect("the public FSV operation returned a failure")
 }
 
-fn assert_fsv_failure(
-    result: Result<Evaluation, CallFailure>,
-    expected: EnvironmentFailure,
-    cancellation: Option<CancelCause>,
-) {
+fn assert_fsv_failure(result: Result<Evaluation, CallFailure>, expected: EnvironmentFailure) {
     let Err(CallFailure::Body(body_failure)) = result else {
         panic!("body-side FSV failure did not remain typed: {result:?}");
     };
-    let BodyFailure::FsvEnvironment {
-        failure,
-        cancellation: observed_cancel,
-    } = body_failure.as_ref()
-    else {
+    let BodyFailure::FsvEnvironment { failure } = body_failure.as_ref() else {
         panic!("body-side FSV failure did not retain its environment variant");
     };
     assert_eq!(failure, &expected);
-    assert_eq!(*observed_cancel, cancellation);
+}
+
+fn assert_body_failure(result: Result<Evaluation, CallFailure>, expected: BodyFailure) {
+    let Err(CallFailure::Body(body_failure)) = result else {
+        panic!("body-side failure did not remain typed: {result:?}");
+    };
+    assert_eq!(body_failure.as_ref(), &expected);
 }
 
 /// Exercise the real FSV operations from a public FSL body and preserve their typed results.
 #[trace("FR-485-AC-15", "FR-401-AC-12", "FR-401-AC-13")]
 #[test]
-fn fsv_body_failures_cross_checked_application_without_losing_charge_or_shape() {
+fn fsv_body_failures_cross_checked_application_without_losing_shape() {
     let fixture = fixture();
     let payload_type = ValueType::Composite(fixture.payload.key());
-    let payload_environment = fixture.payload_environment.clone();
 
-    let (result, meter) = run(
+    let result = run(
         &fixture,
         Action::MembershipFalse {
-            types: Box::new(payload_environment.clone()),
+            types: Box::new(copy_environment(&fixture.payload_environment)),
             expected: payload_type,
             value: Box::new(Value::Integer(Integer::from(99_u64))),
         },
@@ -435,89 +482,65 @@ fn fsv_body_failures_cross_checked_application_without_losing_charge_or_shape() 
         evaluation.outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value))) if value == Integer::from(7_u64)
     ));
-    assert_one_root_charge(&meter);
 
-    let limit_capture = Arc::new(Mutex::new(Capture::default()));
-    let (result, meter) = run(
+    // A cancelled handle is a stop, never a body failure or a verdict.
+    let result = run(
         &fixture,
-        Action::WorkLimit {
-            declarations: vec![fixture.payload.clone()],
+        Action::Cancelled {
+            declarations: vec![copy_declaration(&fixture.payload)],
             cancel: Cancel::new(),
-            trip_cancel: false,
-            capture: Arc::clone(&limit_capture),
         },
     );
-    let limit = expected_failure(&limit_capture);
-    assert!(matches!(limit, EnvironmentFailure::Limit(_)));
-    assert_fsv_failure(result, limit, None);
-    assert_one_root_charge(&meter);
+    let evaluation = result.expect("a cancellation ends the application as a stop");
+    assert!(matches!(
+        evaluation.outcome,
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled {
+            cause: CancelCause::Requested
+        }))
+    ));
 
-    let cancelled_capture = Arc::new(Mutex::new(Capture::default()));
-    let (result, meter) = run(
+    // The allocator denial and the unrepresentable size are body failures.
+    let result = run(
         &fixture,
-        Action::WorkLimit {
-            declarations: vec![fixture.payload.clone()],
-            cancel: Cancel::new(),
-            trip_cancel: true,
-            capture: Arc::clone(&cancelled_capture),
+        Action::Physical {
+            stop: Stop::Physical(PhysicalStop::Allocation { requested_bytes: 64 }),
         },
     );
-    let cancelled_limit = expected_failure(&cancelled_capture);
-    assert!(matches!(cancelled_limit, EnvironmentFailure::Limit(_)));
-    assert_fsv_failure(result, cancelled_limit, Some(CancelCause::Requested));
-    assert_one_root_charge(&meter);
-
-    for (decision, expected_variant) in [
-        (ReservationDecision::AllocationDenied, "allocation"),
-        (ReservationDecision::CapacityExceeded, "capacity"),
-    ] {
-        let capture = Arc::new(Mutex::new(Capture::default()));
-        let (result, meter) = run(
-            &fixture,
-            Action::Reservation {
-                declarations: vec![fixture.payload.clone()],
-                decision,
-                cancel: Cancel::new(),
-                capture: Arc::clone(&capture),
-            },
-        );
-        let observed = expected_failure(&capture);
-        let request = capture
-            .lock()
-            .expect("capture mutex")
-            .request
-            .expect("the actual reservation boundary ran");
-        assert!(request.amount() > 0);
-        match (&observed, expected_variant) {
-            (EnvironmentFailure::Allocation(actual), "allocation")
-            | (EnvironmentFailure::Capacity(actual), "capacity") => assert_eq!(*actual, request),
-            _ => panic!("wrong FSV failure for {decision:?}: {observed:?}"),
-        }
-        assert_fsv_failure(result, observed, None);
-        assert_one_root_charge(&meter);
-    }
+    assert_body_failure(result, BodyFailure::Allocation { requested_bytes: 64 });
+    let result = run(
+        &fixture,
+        Action::Physical {
+            stop: Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::Unrepresentable,
+            }),
+        },
+    );
+    assert_body_failure(
+        result,
+        BodyFailure::Capacity {
+            requested: Needed::Unrepresentable,
+        },
+    );
 
     let refused_capture = Arc::new(Mutex::new(Capture::default()));
-    let (result, meter) = run(
+    let result = run(
         &fixture,
         Action::SealRefused {
-            types: Box::new(fixture.refusal_environment.clone()),
+            types: Box::new(copy_environment(&fixture.refusal_environment)),
             handle: fixture.payload.key(),
             final_key: fixture
                 .payload_environment
                 .union_key(fixture.payload.key())
                 .unwrap(),
             bindings: fixture.other_bindings.clone(),
-            cancel: Cancel::new(),
             capture: Arc::clone(&refused_capture),
         },
     );
     let refused = expected_failure(&refused_capture);
     assert!(matches!(refused, EnvironmentFailure::Refused(_)));
-    assert_fsv_failure(result, refused, None);
-    assert_one_root_charge(&meter);
+    assert_fsv_failure(result, refused);
 
-    let (result, meter) = run(&fixture, Action::Fault);
+    let result = run(&fixture, Action::Fault);
     let Err(CallFailure::Body(body_failure)) = result else {
         panic!("body fault did not remain a typed call failure: {result:?}");
     };
@@ -526,5 +549,4 @@ fn fsv_body_failures_cross_checked_application_without_losing_charge_or_shape() 
     };
     assert_eq!(fault.stage(), "generated-body");
     assert_eq!(fault.invariant(), "broken-invariant");
-    assert_one_root_charge(&meter);
 }

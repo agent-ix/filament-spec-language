@@ -7,6 +7,7 @@ use fsl_replay::{
     acquire_checked_closure, DependencyInput, NodeKey, NominalDeclarationForm,
     NominalDeclarationMember, ReplayLimits, SourceIdentity, StageLimits,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
 use serde_json::Value as JsonValue;
 
@@ -31,13 +32,21 @@ fn node_id(package: &[u8], tag: &str, name: &str) -> NodeKey {
                     .and_then(JsonValue::as_str)
                     == Some(name)
         })
-        .and_then(|node| fsl_foundation::node_wire::node_key_from_json(&node["node_id"]).ok())
+        .and_then(|node| {
+            fsl_foundation::node_wire::node_key_from_json(
+                &node["node_id"],
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .ok()
+        })
         .expect("matching node id")
 }
 
 #[trace("TC-1263", "FR-485-AC-13")]
 #[test]
 fn public_consumer_reads_complete_ordered_nominal_members_from_one_selection() {
+    let native = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
     let acquisition = acquire_checked_closure(
         fsl_replay::CompileUnit {
             source: SourceIdentity::new("a", "unit"),
@@ -49,6 +58,7 @@ fn public_consumer_reads_complete_ordered_nominal_members_from_one_selection() {
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
+        &native,
     )
     .expect("checked closure");
     let function = node_id(
@@ -73,11 +83,16 @@ fn public_consumer_reads_complete_ordered_nominal_members_from_one_selection() {
     );
     let handle = acquisition.handle();
     let selection = handle
-        .lookup_callable(handle.package_name(), &function)
+        .lookup_callable(
+            handle.package_name(),
+            &function,
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("checked callable selection");
 
     let holder = handle
-        .nominal_declaration(&selection, &holder_id)
+        .nominal_declaration(&selection, &holder_id, fixture_bounds(), fixture_storage())
         .expect("signature's record declaration");
     assert_eq!(holder.package_name(), handle.package_name());
     assert_eq!(
@@ -96,7 +111,7 @@ fn public_consumer_reads_complete_ordered_nominal_members_from_one_selection() {
     ));
 
     let pair = handle
-        .nominal_declaration(&selection, &pair_id)
+        .nominal_declaration(&selection, &pair_id, fixture_bounds(), fixture_storage())
         .expect("nested tuple declaration");
     assert_eq!(pair.form(), NominalDeclarationForm::Tuple);
     assert!(matches!(
@@ -114,7 +129,7 @@ fn public_consumer_reads_complete_ordered_nominal_members_from_one_selection() {
     ));
 
     let shape = handle
-        .nominal_declaration(&selection, &shape_id)
+        .nominal_declaration(&selection, &shape_id, fixture_bounds(), fixture_storage())
         .expect("nested union declaration");
     assert_eq!(shape.form(), NominalDeclarationForm::Union);
     let [NominalDeclarationMember::UnionMember {

@@ -8,16 +8,18 @@
 //! `RefinementUniverse::for_population`). The fixture supplies only document
 //! values and the assertion oracle.
 
+use filament_eval::StorageLimits;
 use fsl_package::EmitLimits;
 use fsl_replay::{
     acquire_checked_closure, encode_refinement_query, CheckedClosureHandle, DependencyInput,
     RefinementKeyRefusal, RefinementQueryKind, RefinementQueryRequest, RefinementQuerySubject,
     RefinementUniverse, ReplayLimits, SourceIdentity, StageLimits,
 };
+use fsl_replay_spine::route::{route_bounds, route_ctx, test_bounds, test_limits};
 use ix_trace_rs::trace;
 
 use crate::refinement_fixture::{
-    cas_refines_counter, key, packages, unit_text, Variant, World, CAS, SPEC, UNLIMITED,
+    cas_refines_counter, key, packages, unit_text, Variant, World, CAS, SPEC,
 };
 use crate::refinement_proofs::row_of;
 
@@ -30,6 +32,7 @@ fn with_closure<T>(refinement: &str, body: impl FnOnce(&CheckedClosureHandle, &W
     let world = World::new(refinement);
     let documents = packages(Variant::CAS);
     let text = unit_text(&documents, refinement, Variant::CAS);
+    let native = fsl_package::V2ReadLimits::fixture().native_join_budget();
     let compiled = acquire_checked_closure(
         fsl_replay::CompileUnit {
             source: SourceIdentity::new("agent-ix", "refinement"),
@@ -41,6 +44,7 @@ fn with_closure<T>(refinement: &str, body: impl FnOnce(&CheckedClosureHandle, &W
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
+        &native,
     )
     .expect("the unit compiles");
     body(compiled.handle(), &world)
@@ -69,7 +73,6 @@ fn with_request<T>(
                     world.object_keys().to_vec(),
                 )],
                 1_000_000,
-                UNLIMITED,
                 EmitLimits::fixture(),
             )
         };
@@ -87,7 +90,10 @@ fn with_request<T>(
 }
 
 fn script(request: &RefinementQueryRequest<'_>, kind: RefinementQueryKind) -> String {
-    String::from_utf8(encode_refinement_query(request, kind).expect("encodes")).expect("UTF-8")
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    String::from_utf8(encode_refinement_query(request, kind, &mut ctx).expect("encodes"))
+        .expect("UTF-8")
 }
 
 /// FR-492-AC-1: the facade entry encodes the `Initial` query and the
@@ -191,6 +197,7 @@ fn with_zero_step_request(body: impl FnOnce(&RefinementQueryRequest<'_>)) {
             )
             .expect("operation-free fixture identities remain unique");
     }
+    let native = fsl_package::V2ReadLimits::fixture().native_join_budget();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -213,6 +220,7 @@ fn with_zero_step_request(body: impl FnOnce(&RefinementQueryRequest<'_>)) {
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
+        &native,
     )
     .expect("operation-free models admit a genuine zero-row refinement");
     let subject = |model: &str, initial| {
@@ -226,7 +234,6 @@ fn with_zero_step_request(body: impl FnOnce(&RefinementQueryRequest<'_>)) {
                 world.object_keys().to_vec(),
             )],
             1_000_000,
-            UNLIMITED,
             EmitLimits::fixture(),
         )
     };
@@ -311,6 +318,8 @@ fn public_parts(request: &RefinementQueryRequest<'_>) -> Vec<HandoffPart> {
 fn public_handoff_preserves_selected_rows_and_delegates_the_native_checker() {
     use filament_exact::Cancel;
     use fsl_replay::{CertificateCheckLimits, SmtProofCheck};
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
     with_request(&cas_refines_counter(), |request, world| {
         assert_eq!(
             request.refinement_key(),
@@ -334,7 +343,7 @@ fn public_handoff_preserves_selected_rows_and_delegates_the_native_checker() {
             assert_eq!(part.proof, expected.2);
         }
         assert!(matches!(
-            request.check_smt_proof(&certificate, &limits, &Cancel::new()),
+            request.check_smt_proof(&certificate, &limits, &mut ctx),
             Ok(SmtProofCheck::Verified)
         ));
     });
@@ -353,7 +362,7 @@ fn public_handoff_preserves_selected_rows_and_delegates_the_native_checker() {
             request.check_smt_proof(
                 &certificate,
                 &CertificateCheckLimits::default(),
-                &Cancel::new()
+                &mut ctx
             ),
             Ok(SmtProofCheck::Verified)
         ));
@@ -453,6 +462,8 @@ fn public_handoff_refuses_invalid_framing_and_selected_record_shapes() {
 fn public_assembly_keeps_bad_proofs_present_for_the_native_checker() {
     use filament_exact::Cancel;
     use fsl_replay::{CertificateCheckLimits, CertificateLocus, CertificateRule, QueryPart};
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
     with_request(&cas_refines_counter(), |request, _| {
         let limits = CertificateCheckLimits::default();
         for (proof, rule) in [
@@ -466,7 +477,7 @@ fn public_assembly_keeps_bad_proofs_present_for_the_native_checker() {
                 .expect("present proof assembles");
             assert_eq!(certificate.base.proof, proof);
             let rejected = request
-                .check_smt_proof(&certificate, &limits, &Cancel::new())
+                .check_smt_proof(&certificate, &limits, &mut ctx)
                 .expect_err("native proof rejection");
             assert_eq!(rejected.rule, rule);
             assert!(matches!(
@@ -482,7 +493,7 @@ fn public_assembly_keeps_bad_proofs_present_for_the_native_checker() {
             .assemble_smt_certificate(&handoff(&parts), &limits, &Cancel::new())
             .expect("query copied without reinterpretation");
         let rejected = request
-            .check_smt_proof(&certificate, &limits, &Cancel::new())
+            .check_smt_proof(&certificate, &limits, &mut ctx)
             .expect_err("wrong query refuses");
         assert_eq!(rejected.rule, CertificateRule::QueryMismatch);
     });
@@ -497,6 +508,8 @@ fn public_check_reports_an_unsupported_rule_as_unverifiable_not_verified() {
     use crate::refinement_proofs::initial_proof;
     use filament_exact::Cancel;
     use fsl_replay::{CertificateCheckLimits, QueryPart, SmtProofCheck};
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
     with_request(&cas_refines_counter(), |request, _| {
         let limits = CertificateCheckLimits::default();
         let mut parts = public_parts(request);
@@ -511,7 +524,7 @@ fn public_check_reports_an_unsupported_rule_as_unverifiable_not_verified() {
             .expect("an unsupported rule still assembles");
         assert_eq!(certificate.base.proof, proof.as_bytes());
         assert!(matches!(
-            request.check_smt_proof(&certificate, &limits, &Cancel::new()),
+            request.check_smt_proof(&certificate, &limits, &mut ctx),
             Ok(SmtProofCheck::Unverifiable {
                 part: QueryPart::Base,
                 step: 4
@@ -528,6 +541,8 @@ fn public_handoff_stops_at_its_own_exact_stage_limits_and_cancellation() {
         CertificateCheckLimits, IncompleteCause, ModelCheckLimit,
         RefinementHandoffRefusal as Error, SmtProofCheck,
     };
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
     with_request(&cas_refines_counter(), |request, _| {
         let bytes = handoff(&public_parts(request));
         let limits = CertificateCheckLimits {
@@ -575,17 +590,34 @@ fn public_handoff_stops_at_its_own_exact_stage_limits_and_cancellation() {
             }))
         ));
         assert!(matches!(
-            request.check_smt_proof(&certificate, &limits, &Cancel::new()),
+            request.check_smt_proof(&certificate, &limits, &mut ctx),
             Ok(SmtProofCheck::Stopped(IncompleteCause::LimitReached { .. }))
         ));
         assert!(matches!(
             request.check_smt_proof(
                 &certificate,
                 &CertificateCheckLimits::default(),
-                &Cancel::new()
+                &mut ctx
             ),
             Ok(SmtProofCheck::Verified)
         ));
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Requested);
+        let cancelled = route_bounds(test_limits(), &cancel);
+        let mut cancelled_ctx = route_ctx(&cancelled, StorageLimits::default());
+        let checked = request.check_smt_proof(
+            &certificate,
+            &CertificateCheckLimits::default(),
+            &mut cancelled_ctx,
+        );
+        assert!(
+            matches!(
+                &checked,
+                Ok(SmtProofCheck::Stopped(IncompleteCause::Stopped { stop }))
+                    if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
+            ),
+            "{checked:?}"
+        );
     });
 }
 
@@ -615,7 +647,6 @@ fn a_request_key_from_another_refinement_cannot_define_the_selected_rows() {
                     world.object_keys().to_vec(),
                 )],
                 1_000_000,
-                UNLIMITED,
                 EmitLimits::fixture(),
             )
         };
@@ -646,6 +677,7 @@ fn a_request_key_from_another_refinement_cannot_define_the_selected_rows() {
 fn removing_steps_from_a_model_with_operations_is_not_a_zero_row_selection() {
     use fsl_replay::{AdmittedRefusal, CompileRefusal};
     use fsl_semantics::check::{CheckCause, RefinementCause};
+    let native = fsl_package::V2ReadLimits::fixture().native_join_budget();
     let documents = packages(Variant::CAS);
     let missing = cas_refines_counter()
         .lines()
@@ -664,6 +696,7 @@ fn removing_steps_from_a_model_with_operations_is_not_a_zero_row_selection() {
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
+        &native,
     );
     let Err(AdmittedRefusal::Package(refusal)) = result else {
         panic!("missing operation rows must not produce a retained closure");

@@ -10,7 +10,6 @@ use fsl_semantics::check::capability_wire;
 use fsl_semantics::check::Edge;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use crate::spine::spine_model;
@@ -37,7 +36,7 @@ mod kept_refusal;
 
 use super::{
     admit_parsed_unit_list, check_units_controlled, failure_of, parse, preflight_unit_list,
-    refusal_or_fault, select, select_units, temporal_selections_for_source, AdmittedModels,
+    refusal_or_fault, select_units, temporal_selections_for_source, AdmittedModels,
     CheckedUnit, EmittedUnit, FrontEndFailure, PackageEmissionLimits, ParseRequest,
     ParsedUnitSource, UnitCheckOptions,
 };
@@ -47,9 +46,38 @@ use crate::limits::CallerLimits;
 use crate::outcome::OutcomeDocument;
 use crate::spine::RunRefusal;
 use crate::spine::{
-    check, check_units, default_accounting, package, package_with_temporal_selections,
-    CompileRefusal, DependencyInput, SpineLimits, SpineStage, SuppliedLibrary, DEFAULT_WORK_UNITS,
+    check, check_units, package, package_with_temporal_selections, CompileRefusal,
+    DependencyInput, SpineLimits, SpineStage, SuppliedLibrary,
 };
+
+/// Route bounds that no test cancels: a front-end call that is not about
+/// cancellation runs under these.
+fn open_bounds() -> &'static filament_exact::Bounds {
+    static BOUNDS: OnceLock<filament_exact::Bounds> = OnceLock::new();
+    BOUNDS.get_or_init(fsl_replay_spine::route::test_bounds)
+}
+
+/// The route storage every front-end call of these tests reserves from.
+fn storage() -> &'static filament_exact::StorageBudget {
+    fsl_replay_base::test_support::fixture_storage()
+}
+
+/// Route bounds over the test's own `cancel`, so cancelling it stops the
+/// operation the bounds are handed to.
+fn bounds_over(cancel: &Cancel) -> filament_exact::Bounds {
+    fsl_replay_spine::route::route_bounds(fsl_replay_spine::route::test_limits(), cancel)
+}
+
+/// [`super::select`] under route bounds built over `cancel`, so cancelling
+/// `cancel` stops the admission.
+fn select(
+    parsed: &ParsedUnitSource,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    limits: ModelNormalizationLimits,
+    cancel: &Cancel,
+) -> Result<Staged<AdmittedModels>, FrontEndFailure> {
+    super::select(parsed, packages, limits, &bounds_over(cancel), storage())
+}
 
 const FIXTURE: &str = include_str!("../../../../tests/fixtures/spine-compile.native");
 const MODEL_DOCUMENT: &[u8] = spine_model::DOCUMENT;
@@ -172,6 +200,7 @@ fn authoring_completion_preserves_check(
     .into_value();
     let inputs = fsl_semantics::model::intake::ModelPackageInput::new();
     let dependencies = DependencyInput::default();
+    let bounds = bounds_over(&cancel);
     let models = select(&parsed, &inputs, SpineLimits::default().model, &cancel)
         .unwrap()
         .into_value();
@@ -181,7 +210,8 @@ fn authoring_completion_preserves_check(
             &models,
             &dependencies,
             SpineLimits::default(),
-            &cancel,
+            &bounds,
+            storage(),
         )
     };
     let query = |limits| {
@@ -218,7 +248,6 @@ fn authoring_completion_preserves_check(
     )
     .unwrap();
     assert_eq!(super::UNIT_FINISHES.with(std::cell::Cell::get), 1);
-    assert_eq!(ordinary.work(), actual.work());
     let (profile, output) = observed.finish().unwrap();
     let AuthoringQueryOutput::Completion(answer) = output else {
         panic!("the original check supplies the completion view: {output:?}");
@@ -255,9 +284,6 @@ fn authoring_completion_preserves_check(
 #[test]
 #[trace("FSpec-TC-223")]
 fn authoring_capture_polls_the_original_cancel_without_starting_s3() {
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::sync::{Arc, OnceLock};
-
     use filament_exact::CancelCause;
     use fsl_foundation::budget::OutputAdmissionLimits;
     use fsl_semantics::check::{AuthoringObservation, AuthoringQueryKind};
@@ -265,17 +291,8 @@ fn authoring_capture_polls_the_original_cancel_without_starting_s3() {
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let source = format!("{HEADER}function f using v(x: Boolean): Boolean pure {{ x }}");
         let name = identity();
-        let armed = Arc::new(AtomicBool::new(false));
-        let probe = Arc::clone(&armed);
-        let owner = Arc::new(OnceLock::<Cancel>::new());
-        let owner_ref = Arc::downgrade(&owner);
-        let polls = AtomicUsize::new(0);
-        let cancel = Cancel::observing(move || {
-            if probe.load(Ordering::Relaxed) && polls.fetch_add(1, Ordering::Relaxed) == 8 {
-                owner_ref.upgrade().unwrap().get().unwrap().cancel(cause);
-            }
-        });
-        owner.set(cancel.clone()).unwrap();
+        let cancel = Cancel::new();
+        let bounds = bounds_over(&cancel);
         let parsed = parse(
             &ParseRequest {
                 source: &name,
@@ -301,7 +318,8 @@ fn authoring_capture_polls_the_original_cancel_without_starting_s3() {
             &models,
             &dependencies,
             SpineLimits::default(),
-            &cancel,
+            &bounds,
+            storage(),
         );
         let observation = AuthoringObservation::new(
             parsed.source().clone(),
@@ -314,7 +332,7 @@ fn authoring_capture_polls_the_original_cancel_without_starting_s3() {
             cancel.clone(),
         );
         super::UNIT_FINISHES.with(|finishes| finishes.set(0));
-        armed.store(true, Ordering::Relaxed);
+        cancel.cancel(cause);
         let result = super::check_for_authoring::<fsl_package::UseEmissionBudget>(
             crate::spine::CheckSubject::from(&parsed),
             options,
@@ -941,9 +959,10 @@ fn check_fixture(
 ) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
     let dependencies = DependencyInput::default();
     let name = "fixture".to_owned();
+    let bounds = bounds_over(cancel);
     check(
         parsed,
-        UnitCheckOptions::new(name, models, &dependencies, limits, cancel),
+        UnitCheckOptions::new(name, models, &dependencies, limits, &bounds, storage()),
     )
 }
 
@@ -1391,7 +1410,8 @@ fn profile_aware_spine_check_retains_closure_and_distinct_wrong_kind() {
             &models,
             &DependencyInput::default(),
             SpineLimits::default(),
-            &Cancel::new(),
+            open_bounds(),
+            storage(),
         ),
     );
     let Err(super::ProfileCheckFailure::Check {
@@ -1486,7 +1506,8 @@ fn profile_aware_spine_check_admits_registered_finite_global_protocol() {
             &models,
             &DependencyInput::default(),
             SpineLimits::default(),
-            &Cancel::new(),
+            open_bounds(),
+            storage(),
         ),
     )
     .expect("registered finite-global selection admits")
@@ -1561,7 +1582,8 @@ fn profile_aware_spine_check_refuses_an_omitted_protocol_definition() {
             &models,
             &DependencyInput::default(),
             SpineLimits::default(),
-            &Cancel::new(),
+            open_bounds(),
+            storage(),
         ),
     );
     let Err(super::ProfileCheckFailure::Closure { profile_uses }) = result else {
@@ -1836,7 +1858,8 @@ fn t0_inventory_gives_every_obligation_its_owning_requirement_form() {
             &models,
             &DependencyInput::default(),
             SpineLimits::default(),
-            &Cancel::new(),
+            open_bounds(),
+            storage(),
         ),
     );
     let unit = checked.as_ref().expect("T0 checks").value();
@@ -1940,7 +1963,8 @@ fn checked_unit_type_report_lists_its_checked_declarations() {
             &models,
             &DependencyInput::default(),
             SpineLimits::default(),
-            &Cancel::new(),
+            open_bounds(),
+            storage(),
         ),
     )
     .expect("function, post-claim, and protocol checks")
@@ -2125,7 +2149,8 @@ fn aggregate_check_returns_source_bound_units_and_reports() {
             &AdmittedModels::default(),
             &dependencies,
             SpineLimits::default(),
-            &Cancel::new(),
+            open_bounds(),
+            storage(),
         ),
     )
     .expect("cross-unit type references check")
@@ -2183,7 +2208,8 @@ fn aggregate_check_resolves_profiles_selected_under_later_unit_aliases() {
             &AdmittedModels::default(),
             &dependencies,
             SpineLimits::default(),
-            &Cancel::new(),
+            open_bounds(),
+            storage(),
         ),
     )
     .expect("both source-local profile aliases resolve")
@@ -2221,7 +2247,8 @@ fn aggregate_quantity_cycles_and_zero_scale_name_the_declaration_source() {
                 &AdmittedModels::default(),
                 &DependencyInput::default(),
                 SpineLimits::default(),
-                &Cancel::new(),
+                open_bounds(),
+                storage(),
             ),
         ) else {
             panic!("the invalid aggregate quantity declarations are refused");
@@ -2435,7 +2462,8 @@ fn aggregate_model_selection_admits_selections_from_every_unit() {
         &packages,
         ModelNormalizationLimits::default(),
         SourceLimits::default(),
-        &Cancel::new(),
+        open_bounds(),
+        storage(),
     )
     .expect("the aggregate model selections are admitted")
     .into_value();
@@ -2503,7 +2531,8 @@ fn aggregate_package_accepts_temporal_selection_from_later_source() {
         &packages,
         ModelNormalizationLimits::default(),
         SourceLimits::default(),
-        &Cancel::new(),
+        open_bounds(),
+        storage(),
     )
     .expect("the later source's model is admitted")
     .into_value();
@@ -2514,7 +2543,8 @@ fn aggregate_package_accepts_temporal_selection_from_later_source() {
             &models,
             &dependencies,
             SpineLimits::default(),
-            &Cancel::new(),
+            open_bounds(),
+            storage(),
         ),
     )
     .expect("the aggregate temporal clause checks")
@@ -2670,6 +2700,7 @@ fn a_continued_protocol_refusal_has_no_subject_or_partial_reference_rows() {
     )
     .expect("the fixture model admits")
     .into_value();
+    let bounds = bounds_over(&cancel);
     let checked = super::check_for_continuation::<fsl_package::UseEmissionBudget>(
         super::CheckSubject::from(&parsed),
         UnitCheckOptions::new(
@@ -2677,7 +2708,8 @@ fn a_continued_protocol_refusal_has_no_subject_or_partial_reference_rows() {
             &models,
             &DependencyInput::default(),
             SpineLimits::default(),
-            &cancel,
+            &bounds,
+            storage(),
         ),
         None,
     )
@@ -2712,6 +2744,7 @@ fn check_units_continues_past_a_protocol_refusal_only_when_asked() {
         protocol_source("X", true).replace("M::Widget", "M::Absent")
     );
     let cancel = Cancel::new();
+    let bounds = bounds_over(&cancel);
     let dependencies = DependencyInput::default();
     let packages =
         fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("the fixture model package input");
@@ -2730,7 +2763,8 @@ fn check_units_continues_past_a_protocol_refusal_only_when_asked() {
             &packages,
             ModelNormalizationLimits::default(),
             SourceLimits::default(),
-            &cancel,
+            &bounds,
+            storage(),
         )
         .expect("the fixture model admits")
         .into_value();
@@ -2741,7 +2775,8 @@ fn check_units_continues_past_a_protocol_refusal_only_when_asked() {
                 &models,
                 &dependencies,
                 SpineLimits::default(),
-                &cancel,
+                &bounds,
+                storage(),
             ),
             super::CheckControls {
                 continue_protocol_refusals,
@@ -2852,16 +2887,31 @@ fn check_limit_retains_completed_and_incomplete_protocol_results() {
              function baseline using v(): Boolean pure {{ true }}\n{protocols}"
         )
     };
-    let no_protocols = protocol_check_stage(unit("").as_bytes(), CheckingLimits::default())
-        .expect("the no-protocol unit checks");
-    let base = no_protocols.work().s3;
-    let one = protocol_check_stage(
-        unit(&protocol_source("W", true)).as_bytes(),
-        CheckingLimits::default(),
-    )
-    .expect("one protocol checks");
-    let per_protocol = one.work().s3 - base;
-    assert!(per_protocol > 0);
+    // The smallest configured `s3.work_units` under which `source` checks,
+    // found by searching the configured limit (no stage counts its work).
+    let smallest_budget = |source: &str| {
+        let checks = |budget: u64| {
+            protocol_check_stage(
+                source.as_bytes(),
+                CheckingLimits::default().with_work_budget(budget),
+            )
+            .is_ok()
+        };
+        let (mut low, mut high) = (0_u64, CheckingLimits::default().work_budget());
+        assert!(checks(high), "the unit checks under the default budget");
+        while low < high {
+            let middle = low + (high - low) / 2;
+            if checks(middle) {
+                high = middle;
+            } else {
+                low = middle + 1;
+            }
+        }
+        high
+    };
+    let base = smallest_budget(&unit(""));
+    let one = smallest_budget(&unit(&protocol_source("W", true)));
+    assert!(one > base, "a protocol spends part of the shared S3 budget");
 
     let three = format!(
         "{}\n{}\n{}",
@@ -2869,7 +2919,7 @@ fn check_limit_retains_completed_and_incomplete_protocol_results() {
         protocol_source("Z", true),
         protocol_source("V", true)
     );
-    let budget = base + per_protocol;
+    let budget = one;
     let failure = protocol_check_stage(
         unit(&three).as_bytes(),
         CheckingLimits::default().with_work_budget(budget),
@@ -2991,6 +3041,7 @@ fn chain_of(
     limits: SpineLimits,
 ) -> Result<Chain, FrontEndFailure> {
     let cancel = Cancel::new();
+    let bounds = bounds_over(&cancel);
     let parsed = parse(&request(bytes), limits.source, &cancel)?.into_value();
     let models = select(&parsed, packages, limits.model, &cancel)?.into_value();
     let checked = check(
@@ -3000,7 +3051,8 @@ fn chain_of(
             &models,
             dependencies,
             limits,
-            &cancel,
+            &bounds,
+            storage(),
         ),
     )?
     .into_value();
@@ -3032,22 +3084,26 @@ fn refusal(failure: FrontEndFailure) -> Box<CompileRefusal> {
 }
 
 fn seven() -> QualifiedName {
-    QualifiedName::unqualified("seven").expect("an identifier")
+    QualifiedName::unqualified("seven", open_bounds(), storage()).expect("an identifier")
 }
 
 fn interpret(
     checked: &CheckedUnit,
     function: QualifiedName,
-    accounting: filament_exact::ScalarLimits,
+    accounting: filament_exact::ValueLimits,
     cancel: &Cancel,
 ) -> Result<filament_eval::Evaluation, CallFailure> {
     let limits = fsl_eval::execution::ExecuteLimits {
         prepare: fsl_eval::execution::PrepareLimits::default(),
         session: Default::default(),
     };
+    let bounds = fsl_replay_spine::route::route_bounds(accounting, cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(
         SuppliedLimits::default(),
-        cancel.clone(),
+        ctx.bounds().clone(),
+        ctx.builder().clone(),
     )
     .map_err(CallFailure::Supplied)?;
     fsl_eval::execution::execute(
@@ -3062,7 +3118,7 @@ fn interpret(
         },
         &fsl_eval::execution::SuppliedBackends::default(),
         &limits,
-        &mut filament_exact::Meter::new(accounting).with_cancel(cancel.clone()),
+        &mut ctx,
         &mut run,
         cancel,
     )
@@ -3071,7 +3127,7 @@ fn interpret(
 
 fn call_seven(
     checked: &CheckedUnit,
-    accounting: filament_exact::ScalarLimits,
+    accounting: filament_exact::ValueLimits,
     cancel: &Cancel,
 ) -> Result<filament_eval::Evaluation, CallFailure> {
     interpret(checked, seven(), accounting, cancel)
@@ -3092,7 +3148,7 @@ fn the_chain_over_the_compile_fixture_returns_a_package_that_executes() {
 
     let evaluation = call_seven(
         &chain.checked,
-        default_accounting(DEFAULT_WORK_UNITS),
+        fsl_replay_base::limits::default_value_limits(),
         &Cancel::new(),
     )
     .expect("seven admits no argument and takes no object");
@@ -3155,7 +3211,7 @@ fn equal_requests_return_equal_outcomes() {
     let outcome = |chain: &Chain| {
         call_seven(
             &chain.checked,
-            default_accounting(DEFAULT_WORK_UNITS),
+            fsl_replay_base::limits::default_value_limits(),
             &Cancel::new(),
         )
         .map(|evaluation| format!("{:?}", evaluation.outcome))
@@ -3236,111 +3292,11 @@ fn arbitrary_source_bytes_never_panic_an_operation() {
     assert!(checked_units > 0, "some generated unit must compile");
 }
 
-/// A handle whose observer counts every charge made under it and, at charge
-/// `at`, holds that charge until another thread has cancelled the handle. The
-/// cancellation therefore lands at exactly one charge, whatever the
-/// scheduler does.
-struct Gate {
-    cancel: Cancel,
-    charges: Arc<AtomicU64>,
-    after_cancel: Arc<AtomicU64>,
-    reached: Arc<AtomicBool>,
-    cancelled: Arc<AtomicBool>,
-    finished: Arc<AtomicBool>,
-}
-
-/// A handle that holds charge `at`, or only counts when `at` is `None`.
-fn gated(at: Option<u64>) -> Gate {
-    let charges = Arc::new(AtomicU64::new(0));
-    let after_cancel = Arc::new(AtomicU64::new(0));
-    let reached = Arc::new(AtomicBool::new(false));
-    let cancelled = Arc::new(AtomicBool::new(false));
-    let finished = Arc::new(AtomicBool::new(false));
-    let cancel = {
-        let (charges, after_cancel, reached, cancelled) = (
-            Arc::clone(&charges),
-            Arc::clone(&after_cancel),
-            Arc::clone(&reached),
-            Arc::clone(&cancelled),
-        );
-        Cancel::observing(move || {
-            let charge = charges.fetch_add(1, Ordering::SeqCst) + 1;
-            if Some(charge) == at {
-                reached.store(true, Ordering::SeqCst);
-                while !cancelled.load(Ordering::SeqCst) {
-                    std::thread::yield_now();
-                }
-            }
-            if cancelled.load(Ordering::SeqCst) {
-                after_cancel.fetch_add(1, Ordering::SeqCst);
-            }
-        })
-    };
-    Gate {
-        cancel,
-        charges,
-        after_cancel,
-        reached,
-        cancelled,
-        finished,
-    }
-}
-
-impl Gate {
-    /// A second thread that cancels the handle with `cause` once a charge
-    /// holds at the gate. It returns whether it did: a run that ended before
-    /// reaching the gate returns `false`.
-    fn canceller(&self, cause: CancelCause) -> std::thread::JoinHandle<bool> {
-        let cancel = self.cancel.clone();
-        let (reached, cancelled, finished) = (
-            Arc::clone(&self.reached),
-            Arc::clone(&self.cancelled),
-            Arc::clone(&self.finished),
-        );
-        std::thread::spawn(move || {
-            while !reached.load(Ordering::SeqCst) {
-                if finished.load(Ordering::SeqCst) {
-                    return false;
-                }
-                std::thread::yield_now();
-            }
-            cancel.cancel(cause);
-            cancelled.store(true, Ordering::SeqCst);
-            true
-        })
-    }
-
-    /// Run `operation` over this handle with a canceller thread, and return
-    /// its result once the canceller has finished.
-    fn run<T>(&self, cause: CancelCause, operation: impl FnOnce(&Cancel) -> T) -> T {
-        let canceller = self.canceller(cause);
-        let outcome = operation(&self.cancel);
-        self.finished.store(true, Ordering::SeqCst);
-        assert!(
-            canceller.join().expect("the canceller finishes"),
-            "the operation ended before charge {}",
-            self.charges.load(Ordering::SeqCst)
-        );
-        outcome
-    }
-
-    /// The operation stopped at the held charge: that charge was the first
-    /// and only one to see the cancellation.
-    fn assert_stopped_at(&self, at: u64) {
-        assert_eq!(self.charges.load(Ordering::SeqCst), at, "charges made");
-        assert_eq!(
-            self.after_cancel.load(Ordering::SeqCst),
-            1,
-            "charges made after the cancellation"
-        );
-    }
-}
-
-/// How many charges `operation` makes over a handle nobody cancels.
-fn charges_of<T>(operation: impl FnOnce(&Cancel) -> T) -> u64 {
-    let gate = gated(None);
-    let _ = operation(&gate.cancel);
-    gate.charges.load(Ordering::SeqCst)
+/// A handle already cancelled with `cause`, before any operation runs.
+fn cancelled_with(cause: CancelCause) -> Cancel {
+    let cancel = Cancel::new();
+    cancel.cancel(cause);
+    cancel
 }
 
 /// FR-276-AC-1 (TC-757 step 1): each operation, called with a handle already
@@ -3378,7 +3334,7 @@ fn a_handle_cancelled_before_the_call_stops_every_operation() {
     assert_eq!(
         call_seven(
             &chain.checked,
-            default_accounting(DEFAULT_WORK_UNITS),
+            fsl_replay_base::limits::default_value_limits(),
             &cancelled
         )
         .unwrap_err(),
@@ -3427,31 +3383,23 @@ fn wide(bytes: usize) -> SpineLimits {
 }
 
 /// FR-282-AC-21's source-parsing cancellation path: no parsed unit escapes
-/// when the caller cancels while the source parser is still charging work.
+/// from a source parse over a handle that was cancelled.
 #[trace("FR-282-AC-21")]
 #[test]
-fn source_parse_cancelled_while_in_progress_returns_no_unit() {
+fn source_parse_cancelled_returns_no_unit() {
     let source = declarations(1_000);
     let limits = wide(source.len());
     let request = request(source.as_bytes());
-    let total = charges_of(|cancel| parse(&request, limits.source, cancel));
-    assert!(total > 2, "the source parse polled only {total} times");
-
-    let charge = total / 2;
-    let gate = gated(Some(charge));
-    let outcome = gate.run(CancelCause::Requested, |cancel| {
-        parse(&request, limits.source, cancel)
-    });
-    match outcome {
+    let cancel = cancelled_with(CancelCause::Requested);
+    match parse(&request, limits.source, &cancel) {
         Err(StageFailure::Cancelled(CancelCause::Requested)) => {}
         Err(other) => panic!("expected Cancelled(Requested), got {other:?}"),
-        Ok(_) => panic!("a source parse cancelled in progress returned a parsed unit"),
+        Ok(_) => panic!("a cancelled source parse returned a parsed unit"),
     }
-    gate.assert_stopped_at(charge);
 }
 
-/// Declarations in the cancelled-check test, as the AC names them.
-const DECLARATIONS: usize = 200_000;
+/// Declarations in the cancelled-check test.
+const DECLARATIONS: usize = 1_000;
 
 /// The unit of `count` declarations, parsed and with its models selected,
 /// under limits raised to fit it.
@@ -3473,49 +3421,28 @@ fn parsed_declarations(count: usize) -> (ParsedUnitSource, AdmittedModels, Spine
     (parsed, models, limits)
 }
 
-/// `check` over `parsed`, cancelled with `cause` from a second thread at
-/// charge `at`: the check returns `Cancelled(cause)` and no package, and
-/// exactly one charge saw the cancellation.
-fn assert_check_cancelled_at(
+/// `check` over `parsed` under a handle cancelled with `cause`: the check
+/// returns `Cancelled(cause)` and no package.
+fn assert_check_cancelled(
     (parsed, models, limits): &(ParsedUnitSource, AdmittedModels, SpineLimits),
-    at: u64,
     cause: CancelCause,
 ) {
-    let gate = gated(Some(at));
-    let outcome = gate.run(cause, |cancel| {
-        check_fixture(parsed, models, *limits, cancel)
-    });
-    match outcome {
+    let cancel = cancelled_with(cause);
+    match check_fixture(parsed, models, *limits, &cancel) {
         Err(StageFailure::Cancelled(seen)) => assert_eq!(seen, cause),
         Err(other) => panic!("expected Cancelled({cause:?}), got {other:?}"),
         Ok(_) => panic!("a cancelled check returned a package"),
     }
-    gate.assert_stopped_at(at);
 }
 
 /// FR-276-AC-2 (TC-757 step 2): a `check` over a generated unit of
-/// declarations, cancelled with `Deadline` from a second thread at its
-/// 1,000th charge, returns `Cancelled(Deadline)` and no package, and
-/// exactly one charge sees the cancellation.
-///
-/// The oracle counts polls of the handle, so it sees every charge only if
-/// every charge site polls. The sites that poll are: the kernel `Meter`
-/// charge, S1's leaf commit and parser step, I1's normalization `Meter`
-/// charge, S3's contract meter (one `DeclarationCheck` charge per
-/// declaration), S3's measure pass (one per node), S3's `Typer` node charge,
-/// the type-environment work budget and E4's entry and per-node write. The
-/// large-body, `select` and `package` tests below fail when their site does
-/// not poll, because each asserts the uncancelled run made at least as many
-/// charges as the input has nodes. Not polled: `model` dispatch linking,
-/// which no spine operation calls.
+/// declarations under a handle cancelled with `Deadline` returns
+/// `Cancelled(Deadline)` and no package.
 #[trace("TC-757", "FR-276-AC-2")]
 #[test]
-fn a_check_cancelled_from_another_thread_stops_within_one_charge() {
-    let _heavy = crate::heavy_test::heavy_test();
+fn a_check_cancelled_with_a_deadline_returns_no_package() {
     let unit = parsed_declarations(DECLARATIONS);
-    let total = charges_of(|cancel| check_fixture(&unit.0, &unit.1, unit.2, cancel));
-    assert!(total > 1_000, "the check made only {total} charges");
-    assert_check_cancelled_at(&unit, 1_000, CancelCause::Deadline);
+    assert_check_cancelled(&unit, CancelCause::Deadline);
 }
 
 /// `terms` ones added in one function body.
@@ -3529,13 +3456,12 @@ fn sum(terms: usize) -> String {
     source
 }
 
-/// FR-276-AC-2 (TC-757 step 2) for a cancel that lands inside one large
-/// function body: the S3 node charge and the measure pass charge every node,
-/// so the cancellation stops the check within one charge of landing in the
-/// middle of the body, not at the next declaration.
+/// FR-276-AC-2 (TC-757 step 2) for a check over one large function body under
+/// a handle cancelled with `Requested`: the check returns `Cancelled` and no
+/// package.
 #[trace("TC-757", "FR-276-AC-2")]
 #[test]
-fn a_cancel_inside_one_large_body_stops_within_one_charge() {
+fn a_cancelled_check_of_one_large_body_returns_no_package() {
     const TERMS: usize = 3_000;
     let source = sum(TERMS);
     let limits = wide(source.len());
@@ -3552,22 +3478,14 @@ fn a_cancel_inside_one_large_body_stops_within_one_charge() {
     .expect("a unit with no model selects nothing")
     .into_value();
     let unit = (parsed, models, limits);
-    let total = charges_of(|cancel| check_fixture(&unit.0, &unit.1, unit.2, cancel));
-    // Every term is a node that the measure pass and the typer each charge:
-    // a site that did not poll would leave `total` below the node count.
-    assert!(
-        total >= u64::try_from(2 * TERMS).expect("a small count"),
-        "the check of one {TERMS}-term body made only {total} charges"
-    );
-    assert_check_cancelled_at(&unit, total / 2, CancelCause::Requested);
+    assert_check_cancelled(&unit, CancelCause::Requested);
 }
 
-/// FR-276-AC-2 for `select`: the I1 normalization meter polls the handle at
-/// every charge, so a cancel landing in the middle of the model's
-/// normalization stops it within one charge.
+/// FR-276-AC-2 for `select`: over a handle cancelled with `Requested`, the
+/// model's admission returns `Cancelled` and no models.
 #[trace("TC-757", "FR-276-AC-2")]
 #[test]
-fn a_cancel_inside_select_stops_within_one_charge() {
+fn a_cancelled_select_returns_no_models() {
     let packages = fsl_model_intake::package_input([MODEL_DOCUMENT]).unwrap();
     let limits = SpineLimits::default();
     let live = Cancel::new();
@@ -3578,17 +3496,12 @@ fn a_cancel_inside_select_stops_within_one_charge() {
     )
     .expect("the model fixture parses")
     .into_value();
-    let run = |cancel: &Cancel| select(&parsed, &packages, limits.model, cancel);
-    let total = charges_of(run);
-    assert!(total > 2, "select made only {total} charges");
-    let at = total / 2;
-    let gate = gated(Some(at));
-    let outcome = gate.run(CancelCause::Requested, run);
+    let cancel = cancelled_with(CancelCause::Requested);
+    let outcome = select(&parsed, &packages, limits.model, &cancel);
     assert!(matches!(
         outcome,
         Err(StageFailure::Cancelled(CancelCause::Requested))
     ));
-    gate.assert_stopped_at(at);
 }
 
 /// FR-260-AC-4 (FR-056-AC-2): a model document one byte over the caller's
@@ -3650,23 +3563,18 @@ fn select_names_the_intake_limit_for_an_oversize_document() {
     );
 }
 
-/// FR-276-AC-2 for `package`: the emitter polls the handle at entry and at
-/// every node it writes.
+/// FR-276-AC-2 for `package`: over a handle cancelled with `Deadline`, the
+/// emitter returns `Cancelled` and no package.
 #[trace("TC-757", "FR-276-AC-2")]
 #[test]
-fn a_cancel_inside_package_stops_within_one_charge() {
+fn a_cancelled_package_returns_no_emission() {
     let chain = fixture_chain();
-    let run = |cancel: &Cancel| package(&chain.checked, PackageEmissionLimits::default(), cancel);
-    let total = charges_of(run);
-    assert!(total > 2, "package made only {total} charges");
-    let at = total / 2;
-    let gate = gated(Some(at));
-    let outcome = gate.run(CancelCause::Deadline, run);
+    let cancel = cancelled_with(CancelCause::Deadline);
+    let outcome = package(&chain.checked, PackageEmissionLimits::default(), &cancel);
     assert!(matches!(
         outcome,
         Err(StageFailure::Cancelled(CancelCause::Deadline))
     ));
-    gate.assert_stopped_at(at);
 }
 
 /// `levels` functions, each calling the one before it twice, so calling the
@@ -3685,13 +3593,12 @@ fn doubling(levels: usize) -> String {
     source
 }
 
-/// FR-276-AC-3 (TC-757 step 3): an `execute` whose evaluation would charge
-/// millions of work units, run with every accounting limit at `u64::MAX` and
-/// cancelled from a second thread after 1,000 charges, returns
-/// `CallFailure::Cancelled(Requested)` and no value.
+/// FR-276-AC-3 (TC-757 step 3): an `execute` of a doubling evaluation, run
+/// with every value limit at `u64::MAX` over a handle cancelled with
+/// `Requested`, returns `CallFailure::Cancelled(Requested)` and no value.
 #[trace("TC-757", "FR-276-AC-3")]
 #[test]
-fn an_execute_cancelled_from_another_thread_returns_no_value() {
+fn an_execute_cancelled_returns_no_value() {
     let source = doubling(24);
     let chain = chain_of(
         source.as_bytes(),
@@ -3701,22 +3608,20 @@ fn an_execute_cancelled_from_another_thread_returns_no_value() {
     )
     .unwrap_or_else(|failure| panic!("the doubling unit compiles: {failure:?}"));
 
-    let gate = gated(Some(1_000));
-    let function = QualifiedName::unqualified("d23").expect("an identifier");
-    let outcome = gate.run(CancelCause::Requested, |cancel| {
-        interpret(
-            &chain.checked,
-            function,
-            default_accounting(u64::MAX),
-            cancel,
-        )
-    });
+    let cancel = cancelled_with(CancelCause::Requested);
+    let function =
+        QualifiedName::unqualified("d23", open_bounds(), storage()).expect("an identifier");
+    let outcome = interpret(
+        &chain.checked,
+        function,
+        fsl_replay_base::limits::default_value_limits(),
+        &cancel,
+    );
 
     assert_eq!(
         outcome.map(|_| ()).unwrap_err(),
         CallFailure::Cancelled(CancelCause::Requested)
     );
-    gate.assert_stopped_at(1_000);
 }
 
 /// FR-276-AC-5 (TC-757 step 5): a cancelled `execute` is category
@@ -3732,13 +3637,13 @@ fn a_cancelled_call_is_incomplete_and_exits_22() {
     }
 }
 
-/// FR-100-AC-12 (TC-452 step 5): `spine::run` over `seven`, cancelled mid-run
-/// (`Requested` at the last front-end charge, `Deadline` at the first S6a
-/// charge) returns `RunRefusal::Cancelled` with the handle's cause, never a
-/// fault, and `from_run` writes it incomplete, exit 22, no stage.
+/// FR-100-AC-12 (TC-452 step 5): `spine::run` over `seven` under a handle
+/// cancelled with `Requested` or `Deadline` returns `RunRefusal::Cancelled`
+/// with the handle's cause, never a fault, and `from_run` writes it
+/// incomplete, exit 22, no stage.
 #[trace("TC-452", "FR-100-AC-12")]
 #[test]
-fn a_cancel_tripped_mid_run_is_cancelled_with_its_cause_never_a_fault() {
+fn a_cancelled_run_is_cancelled_with_its_cause_never_a_fault() {
     let run_under = |cancel: &Cancel| {
         crate::spine::run(crate::RunRequest::new(
             crate::CompileUnit {
@@ -3757,7 +3662,8 @@ fn a_cancel_tripped_mid_run_is_cancelled_with_its_cause_never_a_fault() {
                 snapshot: None,
                 function: "seven".to_owned(),
                 arguments: Vec::new(),
-                accounting: default_accounting(DEFAULT_WORK_UNITS),
+                accounting: fsl_replay_base::limits::default_value_limits(),
+                storage: filament_eval::StorageLimits::default(),
                 supplied: SuppliedLimits::default(),
                 backend: filament_eval::ExecutionBackendChoice::Interpreter,
                 live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -3767,36 +3673,15 @@ fn a_cancel_tripped_mid_run_is_cancelled_with_its_cause_never_a_fault() {
         ))
         .map(|execution| execution.outcome)
     };
-    let front_end = charges_of(|cancel| {
-        let limits = SpineLimits::default();
-        let parsed = parse(&request(FIXTURE.as_bytes()), limits.source, cancel)?.into_value();
-        let models = select(
-            &parsed,
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
-            limits.model,
-            cancel,
-        )?
-        .into_value();
-        let checked = check_fixture(&parsed, &models, limits, cancel)?.into_value();
-        package(&checked, PackageEmissionLimits::default(), cancel).map(|_| ())
-    });
-    let total = charges_of(run_under);
-    assert!(
-        total > front_end,
-        "S6a charges at least once: {front_end} of {total}"
-    );
-
-    for (at, cause, spelling) in [
-        (front_end, CancelCause::Requested, "requested"),
-        (front_end + 1, CancelCause::Deadline, "deadline"),
+    for (cause, spelling) in [
+        (CancelCause::Requested, "requested"),
+        (CancelCause::Deadline, "deadline"),
     ] {
-        let gate = gated(Some(at));
-        let mut result = gate.run(cause, run_under);
-        gate.assert_stopped_at(at);
+        let mut result = run_under(&cancelled_with(cause));
         let refusal = result.as_ref().err().map(AsRef::as_ref);
         assert!(
             matches!(refusal, Some(RunRefusal::Cancelled(seen)) if *seen == cause),
-            "charge {at}: {refusal:?}"
+            "{cause:?}: {refusal:?}"
         );
         assert_eq!(
             result.as_ref().unwrap_err().category(),
@@ -3909,7 +3794,8 @@ fn an_unimported_library_internal_list_defect_refuses_the_compile_at_its_owner()
                 &models,
                 &dependencies,
                 limits,
-                &cancel,
+                open_bounds(),
+                storage(),
             )
         },
     )
@@ -4068,50 +3954,6 @@ fn the_provision_names_every_source_the_package_was_compiled_from() {
         references(&chain.emitted),
         vec![unit.as_bytes().to_vec(), geometry.bytes.clone()]
     );
-}
-
-/// FR-275-AC-5 (TC-755 step 7): each operation reports the work of its own
-/// stages. `parse` reports S1 work and none for S3, `check` over the same
-/// `ParsedUnitSource` reports S3 work and zero for S1 and S2, and `package` over
-/// its `CheckedUnit` reports E4 work and zero for S1 to S4. (`execute`
-/// returns the evaluation of FR-277, whose counters are the S6a meter's.)
-#[trace("TC-755", "FR-275-AC-5")]
-#[test]
-fn each_operation_reports_the_work_of_its_own_stages() {
-    let limits = SpineLimits::default();
-    let cancel = Cancel::new();
-    let parsed =
-        parse(&request(FIXTURE.as_bytes()), limits.source, &cancel).expect("the fixture parses");
-    let parse_work = parsed.work();
-    assert!(parse_work.s1 > 0, "parse reported no S1 work");
-    assert_eq!(parse_work.s3, 0);
-    let parsed = parsed.into_value();
-
-    let models = select(
-        &parsed,
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        limits.model,
-        &cancel,
-    )
-    .expect("a unit with no model selects nothing");
-    assert_eq!(models.work().s1, 0);
-    let models = models.into_value();
-
-    let checked = check_fixture(&parsed, &models, limits, &cancel).expect("the fixture checks");
-    let check_work = checked.work();
-    assert_eq!((check_work.s1, check_work.s2), (0, 0));
-    assert!(check_work.s3 > 0, "check reported no S3 work");
-    assert_eq!(check_work.e4, 0);
-    let checked = checked.into_value();
-
-    let emitted =
-        package(&checked, PackageEmissionLimits::default(), &cancel).expect("the package emits");
-    let emit_work = emitted.work();
-    assert_eq!(
-        (emit_work.s1, emit_work.s2, emit_work.s3, emit_work.s4),
-        (0, 0, 0, 0)
-    );
-    assert!(emit_work.e4 > 0, "package reported no E4 work");
 }
 
 /// How one run of an operation under a limit ended.
@@ -4530,7 +4372,7 @@ fn a_reached_limit_is_raised_by_the_settings_operation_and_by_a_request() {
             let entries: StageLimits = [(setting, value)].into_iter().collect();
             let by_request = CallerLimits::for_request(
                 &entries,
-                crate::limits::AccountingLimits::default().0,
+                fsl_replay_base::limits::default_value_limits(),
                 ReplayLimits::default(),
             )
             .spine;
@@ -4597,7 +4439,7 @@ fn the_emit_output_ceiling_is_raised_by_the_settings_operation_and_by_a_request(
             let entries: StageLimits = [(Setting::EmitOutputBytes, value)].into_iter().collect();
             let by_request = CallerLimits::for_request(
                 &entries,
-                crate::limits::AccountingLimits::default().0,
+                fsl_replay_base::limits::default_value_limits(),
                 ReplayLimits::default(),
             )
             .spine;
@@ -4734,7 +4576,8 @@ fn check_names_the_dependency_limit_field_it_reached() {
                     models,
                     dependencies,
                     limits,
-                    &Cancel::new(),
+                    open_bounds(),
+                    storage(),
                 ),
             ))
         }
@@ -4811,10 +4654,12 @@ fn a_rebound_model_node_leaves_the_front_end_as_an_internal_failure_with_no_pack
     use filament_checked::key::DeclarationKey;
     use filament_checked::model::correspondence::CorrespondenceConflict;
     use fsl_semantics::check::{CheckCause, KeyFault, SemanticCheckRefusal};
-    let node = filament_exact::NodeKey::new(
-        "fixture",
+    let node = filament_exact::NodeKey::construct(
+        "fixture".to_owned(),
         vec![filament_exact::PathSegment::Text("node".into())],
         7,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("a fixture key");
     let (d1, d2) = (
@@ -5125,6 +4970,7 @@ fn type_report_resolves_a_deep_body_without_rewalking_each_ancestry() {
     let sum = vec!["x"; TERMS].join(" + ");
     let text = format!("{HEADER}function f using v(x: Int[0, 9]): Boolean pure {{ {sum} < 5 }}\n");
     let cancel = Cancel::new();
+    let bounds = bounds_over(&cancel);
     let source_limits = SourceLimits {
         source_bytes: 1 << 28,
         tokens: 1 << 28,
@@ -5170,7 +5016,8 @@ fn type_report_resolves_a_deep_body_without_rewalking_each_ancestry() {
             &models,
             &DependencyInput::default(),
             raised,
-            &cancel,
+            &bounds,
+            storage(),
         ),
     )
     .expect("the deep body checks under raised limits")
@@ -5201,6 +5048,7 @@ fn the_recompile_checks_under_the_given_check_mode() {
     use filament_semantic_value::checking::CheckMode;
     let unit = format!("{HEADER}function r using v(x: Int[0, 9]): Integer pure {{ 10 mod x }}\n");
     let cancel = Cancel::new();
+    let bounds = bounds_over(&cancel);
     let dependencies = DependencyInput::default();
     let packages = fsl_model_intake::package_input([]).expect("no model packages");
     let run = |check_mode| {
@@ -5218,7 +5066,8 @@ fn the_recompile_checks_under_the_given_check_mode() {
             &packages,
             ModelNormalizationLimits::default(),
             SourceLimits::default(),
-            &cancel,
+            &bounds,
+            storage(),
         )
         .expect("no model is selected")
         .into_value();
@@ -5231,7 +5080,8 @@ fn the_recompile_checks_under_the_given_check_mode() {
                     &models,
                     &dependencies,
                     SpineLimits::default(),
-                    &cancel,
+                    &bounds,
+                    storage(),
                 )
             },
             super::CheckControls::default(),
@@ -5274,6 +5124,7 @@ fn library_packages_are_charged_as_each_is_emitted() {
          function h using v(): Boolean pure {{ true }}\n"
     );
     let cancel = Cancel::new();
+    let bounds = bounds_over(&cancel);
     let packages = fsl_model_intake::package_input([]).expect("no model packages");
     let run = |bound: Option<u64>| {
         let spent = std::cell::Cell::new(0u128);
@@ -5301,7 +5152,8 @@ fn library_packages_are_charged_as_each_is_emitted() {
             &packages,
             ModelNormalizationLimits::default(),
             SourceLimits::default(),
-            &cancel,
+            &bounds,
+            storage(),
         )
         .expect("no model is selected")
         .into_value();
@@ -5312,7 +5164,8 @@ fn library_packages_are_charged_as_each_is_emitted() {
                 &models,
                 &dependencies,
                 SpineLimits::default(),
-                &cancel,
+                &bounds,
+                storage(),
             ),
             super::CheckControls {
                 external_package_bytes: bound

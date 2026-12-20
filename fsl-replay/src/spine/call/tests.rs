@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use crate::spine::{default_accounting, run, Call, CallArgument, CallOutcome, CallSnapshot, CallValue, DependencyInput, RunRefusal, SpineLimits, WireArgument};
+use crate::spine::{run,Call, CallArgument, CallOutcome, CallSnapshot, CallValue, DependencyInput, RunRefusal, SpineLimits, WireArgument};
 use crate::Operation;
 use crate::spine::call_fixtures::{fixture_unit, lookup_driver_context, lookup_driver_fixture};
 use filament_exact::{Cancel, Value};
@@ -74,7 +74,8 @@ fn snapshot_population_admission_keeps_typed_incomplete_distinct_from_empty_and_
                 }),
                 function: "accepted".to_owned(),
                 arguments: Vec::new(),
-                accounting: default_accounting(1_000_000),
+                accounting: crate::limits::default_value_limits(),
+                storage: filament_eval::StorageLimits::default(),
                 supplied: Default::default(),
                 backend: filament_eval::ExecutionBackendChoice::Interpreter,
                 live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -175,7 +176,7 @@ fn tc_792_reference_completions_serialize_the_returned_reference() {
             &Call::new(
                 function.to_owned(),
                 arguments,
-                default_accounting(1_000_000),
+                crate::limits::default_value_limits(),
                 Default::default(),
             ),
             &objects,
@@ -238,7 +239,7 @@ fn an_unsupplied_backend_refusal_reaches_the_outcome_document() {
     let mut call = Call::new(
         "seven".to_owned(),
         vec![],
-        default_accounting(1_000_000),
+        crate::limits::default_value_limits(),
         Default::default(),
     );
     call.backend = ExecutionBackendChoice::Jit;

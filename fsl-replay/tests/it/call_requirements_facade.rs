@@ -10,12 +10,14 @@
 
 use filament_exact::Cancel;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
-use fsl_replay::spine::{self, default_accounting, ParseRequest};
+use fsl_replay::spine::{self, ParseRequest};
 use fsl_replay::{
     run_with_requirements, Call, CallArgument, CallOutcome, DependencyInput, Integer,
     ObjectEnvironment, OccurrenceKey, RunRefusal, RunWithRequirements, SourceIdentity, SpineLimits,
     Value,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, scalar_limits};
+use fsl_replay_spine::route::{route_bounds, route_exec};
 use ix_trace_rs::trace;
 
 /// Fixture K (FR-395): four records, in package order: `sq`'s `integer.mul`
@@ -49,7 +51,19 @@ fn argument(parameter: &str, value: Value) -> CallArgument {
     }
 }
 
-fn call(function: &str, arguments: Vec<CallArgument>, work_units: u64) -> Call {
+fn call(function: &str, arguments: Vec<CallArgument>) -> Call {
+    call_with_live_occurrences(
+        function,
+        arguments,
+        fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
+    )
+}
+
+fn call_with_live_occurrences(
+    function: &str,
+    arguments: Vec<CallArgument>,
+    live_occurrences: u64,
+) -> Call {
     Call {
         clocks: Default::default(),
         wire_arguments: Vec::new(),
@@ -57,10 +71,11 @@ fn call(function: &str, arguments: Vec<CallArgument>, work_units: u64) -> Call {
         snapshot: None,
         function: function.to_owned(),
         arguments,
-        accounting: default_accounting(work_units),
+        accounting: scalar_limits(),
+        storage: filament_eval::StorageLimits::default(),
         supplied: SuppliedLimits::default(),
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
-        live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
+        live_occurrences,
     }
 }
 
@@ -86,7 +101,9 @@ fn with_requirements(
         &objects,
         cancel,
     );
-    run_with_requirements(request, |_, _| ()).map(|(run, ())| run)
+    let bounds = route_bounds(scalar_limits(), cancel);
+    let exec = route_exec(&bounds);
+    run_with_requirements(request, &exec, |_, _| ()).map(|(run, ())| run)
 }
 
 fn members(source: &str, call: &Call) -> Vec<(OccurrenceKey, usize)> {
@@ -119,7 +136,8 @@ fn record_keys(source: &str) -> Vec<OccurrenceKey> {
         &parsed,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits.model,
-        &cancel,
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("selects")
     .into_value();
@@ -130,7 +148,8 @@ fn record_keys(source: &str) -> Vec<OccurrenceKey> {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture_bounds(),
+            fixture_storage(),
         ),
     )
     .expect("checks")
@@ -157,14 +176,8 @@ fn the_selected_function_owns_its_records_in_key_order() {
     let source = k();
     let keys = record_keys(&source);
     assert_eq!(keys.len(), 4);
-    let inc = members(
-        &source,
-        &call("inc", vec![argument("x", integer(3))], 1_000_000),
-    );
-    let sq = members(
-        &source,
-        &call("sq", vec![argument("x", integer(3))], 1_000_000),
-    );
+    let inc = members(&source, &call("inc", vec![argument("x", integer(3))]));
+    let sq = members(&source, &call("sq", vec![argument("x", integer(3))]));
     assert_eq!(inc.iter().map(|m| m.1).collect::<Vec<_>>(), [1]);
     assert_eq!(sq.iter().map(|m| m.1).collect::<Vec<_>>(), [0, 2, 3]);
     for (key, index) in inc.iter().chain(&sq) {
@@ -182,8 +195,8 @@ fn the_selected_function_owns_its_records_in_key_order() {
 fn a_function_with_no_application_has_no_member_and_a_caller_does_not_own_its_callee() {
     let source = k();
     for call in [
-        call("id", vec![argument("x", integer(3))], 1_000_000),
-        call("two", vec![], 1_000_000),
+        call("id", vec![argument("x", integer(3))]),
+        call("two", vec![]),
     ] {
         let result = with_requirements(&source, &call, &Cancel::new()).expect("the call runs");
         assert!(result.requirements().members().is_empty());
@@ -198,13 +211,10 @@ fn a_function_with_no_application_has_no_member_and_a_caller_does_not_own_its_ca
 fn arguments_do_not_select_items() {
     let source = k();
     let at = |x| {
-        members(
-            &source,
-            &call("sq", vec![argument("x", integer(x))], 1_000_000),
-        )
+        members(&source, &call("sq", vec![argument("x", integer(x))]))
     };
     assert_eq!(at(0), at(9));
-    let wrong = call("sq", vec![argument("x", Value::Boolean(true))], 1_000_000);
+    let wrong = call("sq", vec![argument("x", Value::Boolean(true))]);
     assert!(matches!(
         refusal(&source, &wrong, &Cancel::new()),
         RunRefusal::WrongValueKind { position: 0 }
@@ -216,13 +226,16 @@ fn arguments_do_not_select_items() {
 #[test]
 fn an_incomplete_call_returns_the_same_members() {
     let source = k();
-    let full = call("sq", vec![argument("x", integer(3))], 1_000_000);
-    let starved = call("sq", vec![argument("x", integer(3))], 0);
+    let full = call("sq", vec![argument("x", integer(3))]);
+    let starved = call_with_live_occurrences("sq", vec![argument("x", integer(3))], 0);
     let result = with_requirements(&source, &starved, &Cancel::new()).expect("the call runs");
     let CallOutcome::Incomplete(incomplete) = result.outcome() else {
         panic!("incomplete, not {:?}", result.outcome());
     };
-    assert_eq!(incomplete.limits_field(), "work_units");
+    assert_eq!(
+        incomplete.setting_name(),
+        Some("evaluation.live_occurrences")
+    );
     assert_eq!(
         result
             .requirements()
@@ -240,11 +253,11 @@ fn an_incomplete_call_returns_the_same_members() {
 fn package_name_and_outcome_equal_run() {
     let source = k();
     for call in [
-        call("inc", vec![argument("x", integer(3))], 1_000_000),
-        call("sq", vec![argument("x", integer(3))], 1_000_000),
-        call("id", vec![argument("x", integer(3))], 1_000_000),
-        call("two", vec![], 1_000_000),
-        call("sq", vec![argument("x", integer(3))], 0),
+        call("inc", vec![argument("x", integer(3))]),
+        call("sq", vec![argument("x", integer(3))]),
+        call("id", vec![argument("x", integer(3))]),
+        call("two", vec![]),
+        call_with_live_occurrences("sq", vec![argument("x", integer(3))], 0),
     ] {
         let direct = spine::run(fsl_replay::RunRequest::new(
             fsl_replay::CompileUnit {
@@ -275,7 +288,7 @@ fn package_name_and_outcome_equal_run() {
 fn unselectable_names_and_unparsable_sources_refuse() {
     let source = k();
     for name in ["nope", "", "inc.x", "1inc"] {
-        let refused = refusal(&source, &call(name, vec![], 1_000_000), &Cancel::new());
+        let refused = refusal(&source, &call(name, vec![]), &Cancel::new());
         assert!(
             matches!(&refused, RunRefusal::MissingDeclaration { .. }),
             "{name}: {refused:?}"
@@ -284,7 +297,7 @@ fn unselectable_names_and_unparsable_sources_refuse() {
     }
     let broken = refusal(
         "this is not a program",
-        &call("inc", vec![], 1_000_000),
+        &call("inc", vec![]),
         &Cancel::new(),
     );
     assert!(matches!(broken, RunRefusal::Compile(_)), "{broken:?}");
@@ -296,11 +309,7 @@ fn unselectable_names_and_unparsable_sources_refuse() {
 fn a_cancelled_handle_refuses() {
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
-    let refused = refusal(
-        &k(),
-        &call("sq", vec![argument("x", integer(3))], 1_000_000),
-        &cancel,
-    );
+    let refused = refusal(&k(), &call("sq", vec![argument("x", integer(3))]), &cancel);
     assert!(matches!(refused, RunRefusal::Cancelled(_)), "{refused:?}");
 }
 
@@ -313,23 +322,28 @@ fn argument_order_does_not_change_the_call() {
     let forward = call(
         "add",
         vec![argument("x", integer(2)), argument("y", integer(5))],
-        1_000_000,
     );
     let reversed = call(
         "add",
         vec![argument("y", integer(5)), argument("x", integer(2))],
-        1_000_000,
     );
     let first = with_requirements(&source, &forward, &Cancel::new()).expect("runs");
     let second = with_requirements(&source, &reversed, &Cancel::new()).expect("runs");
-    assert!(first.requirements().same_call(second.requirements()));
+    let bounds = route_bounds(scalar_limits(), &Cancel::new());
+    let exec = route_exec(&bounds);
+    assert!(first
+        .requirements()
+        .same_call(second.requirements(), &exec)
+        .expect("the comparison is not stopped"));
     assert_eq!(members(&source, &forward), members(&source, &reversed));
     assert_eq!(first.requirements().members().len(), 1);
     let other = call(
         "add",
         vec![argument("x", integer(5)), argument("y", integer(2))],
-        1_000_000,
     );
     let third = with_requirements(&source, &other, &Cancel::new()).expect("runs");
-    assert!(!first.requirements().same_call(third.requirements()));
+    assert!(!first
+        .requirements()
+        .same_call(third.requirements(), &exec)
+        .expect("the comparison is not stopped"));
 }

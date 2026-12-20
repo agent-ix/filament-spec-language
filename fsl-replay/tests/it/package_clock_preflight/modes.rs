@@ -3,7 +3,7 @@
 
 use super::{
     validate_settlement_clocks, CheckItem, CheckedSubject, OccurrenceKey, ReplayRefusal,
-    SettlementClockSelection, SubjectBinding, SubjectPackage, World, UNLIMITED,
+    SettlementClockSelection, SubjectBinding, SubjectPackage, World,
 };
 use filament_contract_model::{
     CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus,
@@ -11,6 +11,8 @@ use filament_contract_model::{
 };
 use filament_exact::{Cancel, CancelCause, Origin, Role};
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
+use fsl_replay_spine::route::{route_bounds, route_ctx, test_limits};
 use fsl_eval::simulation::model::{PackageModelInput, PendingPackageForm};
 use fsl_foundation::Code;
 use fsl_package::{emit, EmitRequest};
@@ -24,12 +26,14 @@ use std::sync::{Arc, Mutex};
 #[test]
 #[trace("FR-1051-AC-43")]
 fn an_infinite_native_reading_accepts_its_absent_optional_binding_table() {
-    with_clockless_subject(false, |subject, claim, _, _| {
+    with_clockless_subject(false, |subject, claim, _, cancel| {
+        let bounds = route_bounds(test_limits(), cancel);
+        let ctx = route_ctx(&bounds, filament_eval::StorageLimits::default());
         for selected in [
             SettlementClockSelection::RetainedNative,
             SettlementClockSelection::Configured(Vec::new()),
         ] {
-            validate_settlement_clocks(subject, CheckItem::Clause { claim }, &[], &selected)
+            validate_settlement_clocks(subject, CheckItem::Clause { claim }, &[], &selected, &ctx)
                 .expect("an infinite clause requires no clock row in either explicit mode");
             assert_eq!(wire_graph_build_count(), 0);
         }
@@ -53,7 +57,7 @@ fn package_clock_gate_retains_the_original_first_unpaid_charge() {
                 .unwrap();
             (original.work_limit(), original.consumed())
         };
-        let original = gate_stop(subject, claim, Code::StageLimitExceeded);
+        let original = gate_stop(subject, claim, Code::StageLimitExceeded, cancel);
         let CheckedTraversalBudgetError::Exhausted {
             denied,
             bound: stop_bound,
@@ -78,7 +82,7 @@ fn package_clock_gate_retains_the_original_first_unpaid_charge() {
         }
         cancel.cancel(CancelCause::Deadline);
         assert_eq!(
-            gate_stop(subject, claim, Code::StageLimitExceeded),
+            gate_stop(subject, claim, Code::StageLimitExceeded, cancel),
             original
         );
     });
@@ -90,7 +94,7 @@ fn package_clock_gate_observes_the_original_cancellation() {
     with_clockless_subject(true, |subject, claim, budget, cancel| {
         let previous = budget.lock().unwrap().consumed();
         cancel.cancel(CancelCause::Deadline);
-        let original = gate_stop(subject, claim, Code::Cancelled);
+        let original = gate_stop(subject, claim, Code::Cancelled, cancel);
         let CheckedTraversalBudgetError::Cancelled { cause, paid, locus } = original else {
             panic!("expected native cancellation, got {original:?}");
         };
@@ -108,12 +112,18 @@ fn gate_stop(
     subject: &CheckedSubject<'_>,
     claim: &OccurrenceKey,
     expected: Code,
+    cancel: &Cancel,
 ) -> CheckedTraversalBudgetError {
+    // A fresh context over the shared handle, so a cancel raised since the
+    // previous gate is observed by this one.
+    let bounds = route_bounds(test_limits(), cancel);
+    let ctx = route_ctx(&bounds, filament_eval::StorageLimits::default());
     let refusal = validate_settlement_clocks(
         subject,
         CheckItem::Clause { claim },
         &[],
         &SettlementClockSelection::RetainedNative,
+        &ctx,
     )
     .expect_err("the selected package clock gate must observe its original stop");
     assert_eq!(wire_graph_build_count(), 0);
@@ -162,13 +172,21 @@ fn with_clockless_subject(
         )
         .unwrap();
     let cancel = Cancel::new();
-    let input = PackageModelInput::of_with_native_budget(
-        &bare,
-        world.package_provision(),
-        Default::default(),
-        &cancel,
-        native.then_some(&mut budget),
-    )
+    let input = if native {
+        PackageModelInput::of_with_native_budget(
+            &bare,
+            world.package_provision(),
+            Default::default(),
+            &mut budget,
+        )
+    } else {
+        PackageModelInput::of(
+            &bare,
+            world.package_provision(),
+            Default::default(),
+            &mut budget,
+        )
+    }
     .unwrap();
     let budget = Arc::new(Mutex::new(budget));
     let identity = IdentityLimits {
@@ -187,9 +205,15 @@ fn with_clockless_subject(
         .unwrap();
     let claim = OccurrenceKey::new(
         bare.node_key(&named.declaration).unwrap(),
-        Origin::new(Role::new("claim"), named.occurrence),
+        Origin::construct(
+            Role::construct("claim".to_owned(), fixture_bounds(), fixture_storage()).unwrap(),
+            named.occurrence,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .unwrap(),
     );
-    let simulation = world.concrete_request(UNLIMITED);
+    let simulation = world.concrete_request();
     let subject = CheckedSubject {
         package: SubjectPackage::Package(&input),
         binding: SubjectBinding {

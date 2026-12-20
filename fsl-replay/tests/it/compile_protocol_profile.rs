@@ -8,6 +8,7 @@ use fsl_replay::{
     compile_package, Code, DependencyInput, ReplayLimits, ReplayRefusal, SourceIdentity,
     StageLimits,
 };
+use fsl_replay_spine::route::{route_exec, test_bounds};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -37,18 +38,23 @@ fn unit(profile: Option<&str>, declarations: &str) -> String {
 /// `text` through the public compile path: its package wire, or the refusal.
 fn compile(text: &str) -> Result<Value, ReplayRefusal> {
     let stages: StageLimits = [(Setting::S1InputBytes, 1 << 20)].into_iter().collect();
-    let compiled = compile_package(fsl_replay::CompileRequest::new(
-        fsl_replay::CompileUnit {
-            source: SourceIdentity::new("a", "u"),
-            package_name: "fixture".to_owned(),
-            path: "unit.native",
-            bytes: text.as_bytes(),
-        },
-        &fsl_model_intake::package_input([MODEL]).expect("fixture model packages admit"),
-        &DependencyInput::default(),
-        stages,
-        ReplayLimits::default(),
-    ))?;
+    let route = test_bounds();
+    let exec = route_exec(&route);
+    let compiled = compile_package(
+        fsl_replay::CompileRequest::new(
+            fsl_replay::CompileUnit {
+                source: SourceIdentity::new("a", "u"),
+                package_name: "fixture".to_owned(),
+                path: "unit.native",
+                bytes: text.as_bytes(),
+            },
+            &fsl_model_intake::package_input([MODEL]).expect("fixture model packages admit"),
+            &DependencyInput::default(),
+            stages,
+            ReplayLimits::default(),
+        ),
+        &exec,
+    )?;
     Ok(serde_json::from_slice(compiled.package().bytes()).expect("the package bytes are JSON"))
 }
 

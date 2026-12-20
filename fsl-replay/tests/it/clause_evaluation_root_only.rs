@@ -7,9 +7,10 @@
 use std::collections::BTreeMap;
 
 use fsl_replay::{
-    evaluate_clause, AnchorKind, ClauseEvaluation, ClauseEvaluationRequest, ClauseIncomplete,
-    ClauseObservation, ClauseRefusal, ClauseRunStage, DependencyInput, ModelPackageInput,
-    ObservationLimits, ScalarLimits, SelectedAnchor, SourceIdentity, SpineLimits,
+    evaluate_clause, AnchorKind, Cancel, ClauseEvaluation, ClauseEvaluationRequest,
+    ClauseIncomplete, ClauseObservation, ClauseRefusal, ClauseRunStage, DependencyInput,
+    ModelPackageInput, ObservationLimits, SelectedAnchor, SourceIdentity, SpineLimits,
+    ValueLimits,
 };
 use ix_trace_rs::trace;
 
@@ -29,7 +30,7 @@ fn request(bytes: &[u8]) -> ClauseEvaluationRequest {
         },
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
-        accounting: ScalarLimits {
+        accounting: ValueLimits {
             integer_bits: u64::MAX,
             decimal_digits: u64::MAX,
             scale_expansion: u64::MAX,
@@ -38,10 +39,8 @@ fn request(bytes: &[u8]) -> ClauseEvaluationRequest {
             normalized_scalars: u64::MAX,
             unit_edges: u64::MAX,
             value_occurrences: u64::MAX,
-            work_units: 1,
-            result_units: u64::MAX,
-            projection_bytes: u64::MAX,
         },
+        cancel: Cancel::new(),
     }
 }
 

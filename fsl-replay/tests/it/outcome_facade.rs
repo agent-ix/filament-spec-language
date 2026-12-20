@@ -88,9 +88,10 @@ mod determinism {
     use fsl_bench::prop;
     use fsl_foundation::SourceIdentity;
     use fsl_replay::spine::{
-        self, default_accounting, Call, CallOutcome, CallValue, DependencyInput,
-        ProgramBatchItemResult, ProgramBatchSelection, ProgramCompilationRequest, SpineLimits,
+        self, Call, CallOutcome, CallValue, DependencyInput, ProgramBatchItemResult,
+        ProgramBatchSelection, ProgramCompilationRequest, SpineLimits,
     };
+    use fsl_replay_base::limits::default_value_limits;
     use fsl_replay::OutcomeDocument;
     use ix_trace_rs::trace;
     use proptest::prelude::*;
@@ -186,7 +187,7 @@ mod determinism {
         let call = Call::new(
             "f".to_owned(),
             Vec::new(),
-            default_accounting(spine::DEFAULT_WORK_UNITS),
+            default_value_limits(),
             Default::default(),
         );
         let mut result = spine::run(fsl_replay::RunRequest::new(
@@ -215,6 +216,7 @@ mod determinism {
         let compilation = ProgramCompilationRequest {
             source: SourceIdentity::new("agent-ix", "test:determinism-batch"),
             path: "program.native".to_owned(),
+            value_limits: default_value_limits(),
             bytes: source.as_bytes().to_vec(),
             package_name: "fixture".to_owned(),
             packages: fsl_model_intake::package_input(std::iter::empty())
@@ -229,13 +231,13 @@ mod determinism {
                 call: Box::new(Call::new(
                     (*function).to_owned(),
                     Vec::new(),
-                    default_accounting(spine::DEFAULT_WORK_UNITS),
+                    default_value_limits(),
                     Default::default(),
                 )),
                 include_requirements: false,
             })
             .collect();
-        let batch = spine::run_program_batch(compilation, selections)
+        let batch = spine::run_program_batch_with_cancel(compilation, selections, &Cancel::new())
             .expect("all functions share the same checked program");
         batch
             .items
@@ -291,7 +293,7 @@ mod determinism {
         let call = Call::new(
             "f".to_owned(),
             Vec::new(),
-            default_accounting(spine::DEFAULT_WORK_UNITS),
+            default_value_limits(),
             Default::default(),
         );
         match spine::run(fsl_replay::RunRequest::new(

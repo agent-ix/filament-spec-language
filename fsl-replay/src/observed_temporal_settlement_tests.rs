@@ -58,8 +58,11 @@ fn observed_temporal_replay_retains_short_incomplete_and_mismatched_values() {
         Some(expected_locus),
         replayed.undefined_locus().map(|locus| locus.index())
     );
-    let charges = replayed.charges();
-    let row = replay_result_function_json(&replay, None)
+    let wire_limits = fsl_foundation::identity_text::WireLimits::new(
+        crate::test_support::fixture_bounds(),
+        crate::test_support::fixture_storage(),
+    );
+    let row = replay_result_function_json(&replay, None, &wire_limits)
         .expect("the undefined-evaluation parity row serializes");
     let row: serde_json::Value = serde_json::from_str(&row).expect("the result row is JSON");
     assert_eq!(
@@ -79,19 +82,6 @@ fn observed_temporal_replay_retains_short_incomplete_and_mismatched_values() {
                 },
                 "expected_position": "2",
                 "actual_locus": replayed.undefined_locus().map(|locus| locus.index()),
-            },
-            "charges": {
-                "integer_bits": charges.integer_bits.to_string(),
-                "decimal_digits": charges.decimal_digits.to_string(),
-                "scale_expansion": charges.scale_expansion.to_string(),
-                "text_input_bytes": charges.text_input_bytes.to_string(),
-                "text_scalars": charges.text_scalars.to_string(),
-                "normalized_scalars": charges.normalized_scalars.to_string(),
-                "unit_edges": charges.unit_edges.to_string(),
-                "value_occurrences": charges.value_occurrences.to_string(),
-                "work_units": charges.work_units.to_string(),
-                "result_units": charges.result_units.to_string(),
-                "projection_bytes": charges.projection_bytes.to_string(),
             },
         }),
         "undefined-evaluation parity row"
@@ -116,7 +106,6 @@ fn observed_temporal_replay_retains_short_incomplete_and_mismatched_values() {
         fsl_eval::temporal::TemporalPosition::new(0),
         insufficient,
         None,
-        replayed.charges(),
     );
     assert_eq!(
         settled.settlement(),
@@ -163,7 +152,8 @@ fn observed_temporal_replay_retains_short_incomplete_and_mismatched_values() {
         0,
         ObservedReplayExpectation::Formula,
     );
-    limited.accounting_limits.work_units = 0;
+    // The trace's value 2 needs two integer bits; the replay allows one.
+    limited.value_limits.integer_bits = 1;
     let replayed = replay_observed(limited, crate::ReplayLimits::default())
         .expect("the limited temporal packet is admissible");
     let crate::ReplayResult::ObservedTemporal(replayed) = replayed else {
@@ -178,5 +168,7 @@ fn observed_temporal_replay_retains_short_incomplete_and_mismatched_values() {
         fsl_eval::temporal::TemporalOutcome::Incomplete(_)
     ));
     assert_eq!(replayed.category(), Category::Incomplete);
-    assert!(replayed.limit().is_some());
+    let stop = replayed.stop().expect("the stop is retained");
+    assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::ValueLimit);
+    assert_eq!(stop.setting, Some("value.integer_bits"));
 }
