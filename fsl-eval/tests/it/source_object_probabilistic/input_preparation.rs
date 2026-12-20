@@ -33,7 +33,10 @@ fn native_context(bounds: &Bounds, owner: &StorageBudget) -> NativeJoinBudget {
 }
 
 fn fixture_bounds() -> Bounds {
-    V2ReadLimits::fixture().native_join_budget().bounds().clone()
+    V2ReadLimits::fixture()
+        .native_join_budget()
+        .bounds()
+        .clone()
 }
 
 fn workspace(bytes: u64) -> StorageBudget {
@@ -133,7 +136,10 @@ fn successful_large_source_unit_holds_its_bytes_on_the_callers_owner() {
                     least = middle + 1;
                 }
             }
-            assert!(least > 0, "the construction holds bytes on the caller's owner");
+            assert!(
+                least > 0,
+                "the construction holds bytes on the caller's owner"
+            );
             constructs_within(bare, least).expect("the held bytes admit the construction");
             let stop = constructs_within(bare, least - 1)
                 .expect_err("one byte below the held bytes stops the construction");

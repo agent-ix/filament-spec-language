@@ -243,7 +243,8 @@ fn a_generous_temporal_preparation_cannot_authorize_an_insufficient_position_bou
     let low = request(&world, &initial, 0);
     let cold = with_input(&world, |input, _| {
         let limit = classification_limit(
-            prepare(&input, &low).expect_err("zero positions cannot classify the actual subject root"),
+            prepare(&input, &low)
+                .expect_err("zero positions cannot classify the actual subject root"),
         );
         assert_unprepared(&input, &low);
         limit
@@ -251,7 +252,8 @@ fn a_generous_temporal_preparation_cannot_authorize_an_insufficient_position_bou
     with_input(&world, |input, _| {
         prepare(&input, &high).expect("the high bound prepares the actual claim");
         let warm = classification_limit(
-            prepare(&input, &low).expect_err("the high success cannot replace low-bound classification"),
+            prepare(&input, &low)
+                .expect_err("the high success cannot replace low-bound classification"),
         );
         assert_eq!(
             warm, cold,

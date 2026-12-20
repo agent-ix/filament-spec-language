@@ -11,6 +11,7 @@ mod parameter_read;
 use crate::support::kernel::built;
 use filament_exact::{Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_package::AnalysisView;
 use fsl_package_read::input_preparation::InputPreparation;
 
 #[derive(Clone, Copy, Debug)]
@@ -51,11 +52,15 @@ fn callable(input: &PackageModelInput<'_>) -> (fsl_package::ValueFunction, Occur
             &route::builder(route::STORAGE_BYTES),
         )
         .expect("the original invocation holds the actual declaration key");
-    (function, occurrence(key, &function))
+    let declaration = occurrence(key, &function);
+    (function, declaration)
 }
 
 /// The occurrence of `function`'s declaration at `key`.
-fn occurrence(key: filament_exact::NodeKey, function: &fsl_package::ValueFunction) -> OccurrenceKey {
+fn occurrence(
+    key: filament_exact::NodeKey,
+    function: &fsl_package::ValueFunction,
+) -> OccurrenceKey {
     let bounds = route::bounds();
     let storage = route::builder(route::STORAGE_BYTES);
     let role = built(Role::construct(
@@ -322,7 +327,10 @@ fn identical_declaring_binding_keeps_each_native_hit_cancellable() {
                     )
                     .expect_err("a warmed declaring fact cannot bypass the caller's cancellation"),
             );
-            assert_eq!(stop, DEADLINE, "{boundary:?} keeps the cancellation's cause");
+            assert_eq!(
+                stop, DEADLINE,
+                "{boundary:?} keeps the cancellation's cause"
+            );
         }
     });
 }
