@@ -2353,16 +2353,19 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             }
         }
         let origins = std::mem::take(&mut self.root_reference_origins);
+        // Under a session the scheduler already opened this application's
+        // frame, so the mirrored root frame records none of its own.
+        let record = self.live_context.is_none().then_some(FrameRecord {
+            callee: None,
+            site: None,
+        });
         self.push_frame_owned(
             frame,
             provenance,
             origins,
             occurrences,
             enforce_limit,
-            FrameRecord {
-                callee: None,
-                site: None,
-            },
+            record,
         )
     }
 
@@ -2421,7 +2424,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
 
     /// Push a call frame, admitting `next_charge` live occurrences against
     /// the bound when `enforce_limit`. `record` names the callee and the call
-    /// site a stop inside the frame reports.
+    /// site a stop inside the frame reports; `None` opens no context frame.
     fn push_frame_owned(
         &mut self,
         frame: Vec<Option<Value>>,
@@ -2429,7 +2432,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         mut reference_origins: Vec<ReferenceOrigins>,
         next_charge: Integer,
         enforce_limit: bool,
-        record: FrameRecord,
+        record: Option<FrameRecord>,
     ) -> Result<(), Halt> {
         let (occurrences, total) = if let Some(context) = self.live_context.as_mut() {
             if enforce_limit {
@@ -2462,7 +2465,9 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         }
         provenance.resize(frame.len(), false);
         reference_origins.resize_with(frame.len(), ReferenceOrigins::default);
-        self.ctx.push_frame(record);
+        if let Some(record) = record {
+            self.ctx.push_frame(record);
+        }
         self.frames.push(frame);
         self.frame_reference_origins.push(reference_origins);
         self.frame_guard_provenance.push(provenance);
@@ -3268,10 +3273,10 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         }
     }
 
-    /// Evaluate a decimal operation into `target`.
+    /// Evaluate a decimal operation into `target`, recording its loss.
     fn decimal(
         &mut self,
-        _node: N,
+        node: N,
         operation: DecimalOperation<'_>,
         target: &DecimalType,
     ) -> Result<Value, Halt> {
@@ -3281,16 +3286,11 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             self.ctx.bounds(),
             self.ctx.builder(),
         ))?;
-        // The kernel's rounding record has no bounded copy, so a rounded
-        // result cannot yet be logged as a loss.
-        if result.loss().is_some() {
-            return Err(invariant("decimal-rounding-loss-record-unavailable"));
+        let (value, loss) = result.into_parts();
+        if let Some(loss) = loss {
+            self.record(node, || ValueLoss::Decimal(loss))?;
         }
-        result
-            .value()
-            .checked_copy(self.ctx.bounds(), self.ctx.builder())
-            .map(Value::Decimal)
-            .map_err(Halt::Stop)
+        Ok(Value::Decimal(value))
     }
 
     /// Bind `value` to `slot` in the current frame.
@@ -3658,7 +3658,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     reference_origins,
                     next_charge,
                     true,
-                    record,
+                    Some(record),
                 )?;
                 self.push_task(Task::ObserveApplication(node))?;
                 self.push_task(Task::Return)?;
@@ -5622,7 +5622,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             reference_origins,
             next_charge,
             true,
-            record,
+            Some(record),
         )?;
         // shared-grammar.md: "self, result and pre(...) are ... unavailable
         // ... inside a reusable predicate" -- the callee's own body is never
@@ -5682,7 +5682,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             reference_origins,
             next_charge,
             true,
-            record,
+            Some(record),
         )?;
         let observed_site = self.observation_site(node);
         let previous = self.enter(PackageContext {
@@ -5760,10 +5760,9 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 convert_quantity(source, unit, &target, self.ctx.bounds(), self.ctx.builder())
                     .map_err(|_| invariant("carried-quantity-conversion-rejected"))?;
             let conversion = into_stop(conversion)?;
-            // The kernel's rounding record has no bounded copy, so a rounded
-            // conversion cannot yet be logged as a loss.
-            if conversion.value().loss().is_some() {
-                return Err(invariant("decimal-rounding-loss-record-unavailable"));
+            if let Some(loss) = conversion.value().loss() {
+                let loss = loss.checked_copy(self.ctx.bounds(), self.ctx.builder())?;
+                self.record(node, || ValueLoss::Decimal(loss))?;
             }
             let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
             let magnitude = match conversion.value() {
@@ -5982,7 +5981,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                             full_origins.clone(),
                             next_charge,
                             true,
-                            record,
+                            Some(record),
                         )?;
                         self.push_task(Task::DispatchGuard(Box::new(DispatchGuard {
                             body_function: body,
@@ -6016,7 +6015,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                             full_origins,
                             next_charge,
                             true,
-                            record,
+                            Some(record),
                         )?;
                         self.push_task(Task::ObserveApplication(node))?;
                         self.push_task(Task::Return)?;
