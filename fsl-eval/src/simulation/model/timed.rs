@@ -86,7 +86,7 @@ use fsl_semantics::model::object_environment::{
 };
 use fsl_semantics::model::state::ModelState;
 
-use super::encode::declaration_text;
+use super::encode::declaration_text_with_budget;
 use super::state_predicate::PredicateReading;
 use super::walk::stop;
 use super::BROKEN;
@@ -863,6 +863,19 @@ impl From<Stop> for TimedSubjectRefusal {
     }
 }
 
+/// The refusal of a declaration text read under the caller's bounds: a
+/// kernel stop travels as itself, a buffer that cannot be allocated as an
+/// allocation stop, and a checked key with no text is a broken invariant.
+fn subject_key_stop(error: super::ModelKeyError) -> TimedSubjectRefusal {
+    match error {
+        super::ModelKeyError::Stopped(stopped) => TimedSubjectRefusal::from(stopped),
+        super::ModelKeyError::Encoding(
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+        ) => TimedSubjectRefusal::Construction(ExpansionStop::allocation(requested)),
+        _ => TimedSubjectRefusal::Construction(stop(BROKEN)),
+    }
+}
+
 /// The held slots of `constraint`; `None` when one is a family's template
 /// slot, which only [`TimedSystem::placed_at`] reads.
 fn held_slots(constraint: &CheckedClockConstraint) -> Option<Vec<u64>> {
@@ -1221,22 +1234,19 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 instances_of(context.clone(), name)?;
             }
         }
-        let urgent_operations = timed
-            .urgency()
-            .iter()
-            .filter_map(|urgency| match urgency {
-                CheckedUrgency::Operation { operation, .. } => {
-                    declaration_text(operation, filament_canonical::Limits::new(u64::MAX)).ok()
-                }
-                CheckedUrgency::When { .. } => None,
-            })
-            .collect();
+        let text = |key: &DeclarationKey| {
+            declaration_text_with_budget(key, system.identity_limits(), ctx)
+                .map_err(subject_key_stop)
+        };
+        let mut urgent_operations = Vec::new();
+        for urgency in timed.urgency() {
+            if let CheckedUrgency::Operation { operation, .. } = urgency {
+                urgent_operations.push(text(operation)?);
+            }
+        }
         let tick = match (source.source(), source.tick_operation_key()) {
             (TimeSourceKind::Tick { period, .. }, Some(key)) => {
-                match declaration_text(key, filament_canonical::Limits::new(u64::MAX)) {
-                    Ok(text) => Some((text, period.checked_copy(ctx.bounds(), ctx.builder())?)),
-                    Err(_) => None,
-                }
+                Some((text(key)?, period.checked_copy(ctx.bounds(), ctx.builder())?))
             }
             _ => None,
         };
@@ -1476,7 +1486,6 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                         // A collection of bare clocks: one live clock per
                         // element its count member holds.
                         filament_exact::Value::Integer(count) => {
-                            if let Some(policy) = policy {}
                             live = live.saturating_add(count.to_u64().unwrap_or(u64::MAX));
                         }
                         _ => {}
@@ -2139,7 +2148,6 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                             None => stop(BROKEN),
                         })?;
                         let slot = Integer::from(slot);
-                        if let Some(policy) = policy {}
                         return Ok(slot < *count);
                     }
                     _ => None,
@@ -2300,7 +2308,6 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                         policy.poll()?;
                     }
                     let count = Integer::from(min.saturating_add(*extra));
-                    if let Some(policy) = policy {}
                     super::key_budget::admit_object_mut(&next, population, key, field, policy)?;
                     if let Some(policy) = policy {
                         let bytes = field.package.len().saturating_add(field.node.len());
@@ -3375,7 +3382,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let transition = self
             .instance_transition(transition, instance, before)
             .ok_or_else(|| stop(BROKEN))?;
-        let task_releases = self.task_releases_for(transition.operation())?;
+        let task_releases = self.task_releases_for(transition.operation(), ctx)?;
         let mut parts = vec![Vec::new()];
         let mut guards = Vec::new();
         for guard in self.model.into_iter().flat_map(|model| model.guards()) {
@@ -3625,14 +3632,19 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         })
     }
 
-    fn task_releases_for(&self, operation: &str) -> Result<Vec<TaskReleaseBinding>, TimedStop> {
+    fn task_releases_for(
+        &self,
+        operation: &str,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<TaskReleaseBinding>, TimedStop> {
         let mut releases = Vec::new();
         for release in &self.task_releases {
-            let identity = declaration_text(
-                &release.operation,
-                filament_canonical::Limits::new(u64::MAX),
-            )
-            .map_err(|_| TimedStop::Expansion(stop(BROKEN)))?;
+            let identity =
+                declaration_text_with_budget(&release.operation, self.system.identity_limits(), ctx)
+                    .map_err(|error| match subject_key_stop(error) {
+                        TimedSubjectRefusal::Construction(stop) => TimedStop::Expansion(stop),
+                        _ => TimedStop::Expansion(stop(BROKEN)),
+                    })?;
             if identity == operation {
                 releases.push(release.clone());
             }
