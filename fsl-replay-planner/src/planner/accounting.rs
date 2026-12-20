@@ -48,7 +48,7 @@ impl AccountingContext {
     ) -> Result<(filament_exact::Bounds, fsl_foundation::exec::StorageOwner), RequestRefusal> {
         let native = self.original.0.lock().map_err(|_| RequestRefusal::BudgetPoisoned)?;
         Ok((
-            filament_exact::Bounds::new(native.bounds().limits(), self.cancel.clone()),
+            filament_exact::Bounds::new(*native.bounds().limits(), self.cancel.clone()),
             fsl_foundation::exec::StorageOwner::new(native.storage().clone(), "storage.builder_bytes"),
         ))
     }
