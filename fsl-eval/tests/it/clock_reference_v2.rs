@@ -3,6 +3,7 @@
 //! Executed controls assert the supported foundation and typed RAW refusals.
 
 use crate::support::route;
+use crate::RouteCopy as _;
 use std::collections::BTreeMap;
 
 use filament_eval::{Evaluation, FamilyOutcome, FamilyResult};
@@ -1008,7 +1009,7 @@ fn external_clock_reference_supply_without_declared_membership_is_typed_dangling
             binders: vec![(
                 binder.to_owned(),
                 ProtocolSuppliedValue {
-                    value: SuppliedValue::Value(Value::ClockReference(forged.clone())),
+                    value: SuppliedValue::Value(Value::ClockReference(forged.route_copy())),
                     references: Vec::new(),
                 },
             )],
@@ -1149,11 +1150,11 @@ fn actual_clock_references_roundtrip_as_data_through_source_and_bare() {
                     "stored" => assert_value(
                         &bare_value,
                         &Value::ClockReference(
-                            places[if !present && index == 0 { 1 } else { index }].clone(),
+                            places[if !present && index == 0 { 1 } else { index }].route_copy(),
                         ),
                     ),
                     "maybe_stored" => {
-                        assert_value(&bare_value, &Value::ClockReference(places[1].clone()))
+                        assert_value(&bare_value, &Value::ClockReference(places[1].route_copy()))
                     }
                     "has_maybe" => assert_value(&bare_value, &Value::Boolean(present)),
                     "stored_refs" => {
@@ -1163,11 +1164,11 @@ fn actual_clock_references_roundtrip_as_data_through_source_and_bare() {
                         assert_eq!(refs.elements().len(), 2);
                         assert_value(
                             &refs.elements()[0],
-                            &Value::ClockReference(places[1].clone()),
+                            &Value::ClockReference(places[1].route_copy()),
                         );
                         assert_value(
                             &refs.elements()[1],
-                            &Value::ClockReference(places[0].clone()),
+                            &Value::ClockReference(places[0].route_copy()),
                         );
                     }
                     _ => unreachable!("fixture function"),
@@ -1615,7 +1616,7 @@ fn clock_reference_scope_disagreement_is_invalid_input_on_source_and_bare() {
             binders: vec![(
                 (**binder).clone(),
                 ProtocolSuppliedValue {
-                    value: SuppliedValue::Value(Value::ClockReference(hostile.clone())),
+                    value: SuppliedValue::Value(Value::ClockReference(hostile.route_copy())),
                     references: vec![ProtocolReferenceOccurrence {
                         path: Vec::new(),
                         population,
@@ -1761,7 +1762,7 @@ fn declared_table_collision_refuses_both_origins_and_aliases_admit_on_both_route
                 .expect("otherwise valid snapshot admits with the single alias view");
             let stored =
                 &state.populations[&key(CLOCKS, "calls")]["c1"].fields[&key(CLOCKS, "Call/r")];
-            assert_value(stored, &Value::ClockReference(actual.clone()));
+            assert_value(stored, &Value::ClockReference(actual.route_copy()));
             model
                 .observation(&state, identity(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
                 .expect("no partial or counterfeit observation");
@@ -2232,7 +2233,7 @@ fn source_compares_clock_reference_map_keys_by_place_text() {
         filament_exact::MapType::new(ValueType::ClockReference, ValueType::Boolean, None)
             .expect("Reference<Clock> is an admitted map key");
     let map = |key| {
-        filament_exact::from_admitted_map(map_type.clone(), vec![(key, Value::Boolean(true))], &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        filament_exact::from_admitted_map(map_type.route_copy(), vec![(key, Value::Boolean(true))], &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect("one admitted clock key")
     };
     let function = QualifiedName::unqualified("same_map", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("function name");

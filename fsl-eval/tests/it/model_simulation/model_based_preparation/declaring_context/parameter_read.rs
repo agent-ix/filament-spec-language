@@ -84,10 +84,10 @@ fn native_zero_parameter_read_skips_large_unrelated_projection_owner() {
             .expect("the original caller funds the callable key");
         let declaration = OccurrenceKey::new(
             key,
-            Origin::new(
-                Role::new(function.declaration.role.as_wire()),
+            Origin::construct(
+                Role::construct(function.declaration.role.as_wire(), &route::bounds(), &route::builder(route::STORAGE_BYTES)),
                 function.declaration.ordinal,
-            ),
+             &route::bounds(), &route::builder(route::STORAGE_BYTES)),
         );
         let owner = input
             .value_world_for(package, &route::bounds(), &route::builder(route::STORAGE_BYTES))

@@ -212,7 +212,7 @@ fn passing_run_reports_native_operation_coverage() {
     assert_eq!(result.provenance[0].max_value_bits, None);
     assert_eq!(result.partitions, repeated.partitions);
     assert_eq!(result.operations, repeated.operations);
-    let counter_domain = IntegerInterval::new(0_i64.into(), 5_i64.into())
+    let counter_domain = IntegerInterval::construct(0_i64.into(), 5_i64.into(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("the fixture's counter domain is finite");
     let counter_partitions: Vec<_> = result
         .partitions
@@ -694,7 +694,7 @@ fn an_unbounded_integer_parameter_uses_and_records_max_value_bits() {
         .provenance
         .iter()
         .all(|case| case.max_value_bits == Some(3)));
-    let bounded_domain = IntegerInterval::new((-7_i64).into(), 7_i64.into())
+    let bounded_domain = IntegerInterval::construct((-7_i64).into(), 7_i64.into(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("three size bits bound the parameter to [-7, 7]");
     let partitions: Vec<_> = result
         .partitions
@@ -1845,11 +1845,11 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
         universes: Vec::new(),
     });
     request.clause = Some(
-        filament_exact::NodeKey::new(
+        filament_exact::NodeKey::construct(
             PACKAGE,
             vec![filament_exact::PathSegment::Text("unknown".to_owned())],
             0,
-        )
+         &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("well-formed unknown node identity"),
     );
     assert_eq!(
@@ -2420,7 +2420,7 @@ fn counter_temporal_run(
         vec![initial],
         universe(&["c1"]),
         max_candidates,
-    ))
+    ), &mut route::root(&route::bounds()))
     .expect("the system admits");
     let identity = world.package.checked().temporal_clauses()[0].identity();
     run_model_based_test(
@@ -3193,7 +3193,7 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
         Vec::new(),
         universe(&["c1", "c2"]),
         1_000_000,
-    ))
+    ), &mut route::root(&route::bounds()))
     .unwrap();
     let states: Vec<_> = system
         .generated_initial()
@@ -3232,7 +3232,7 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
             Vec::new(),
             universe(&["c1", "c2"]),
             1_000_000,
-        ))
+        ), &mut route::root(&route::bounds()))
         .unwrap();
         let mut roots = fsl_eval::simulation::SubjectSystem::initial_for_check(&limited, budget);
         for _ in 0..budget {
@@ -3254,7 +3254,7 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
         Vec::new(),
         universe(&["c1", "c2"]),
         1_000_000,
-    ))
+    ), &mut route::root(&route::bounds()))
     .unwrap();
     let group = fsl_eval::simulation::SymmetryGroup {
         classes: vec![fsl_eval::simulation::SymmetryClass {
@@ -3405,7 +3405,7 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
         Vec::new(),
         universe(&borrowed_keys),
         1_000_000,
-    ))
+    ), &mut route::root(&route::bounds()))
     .unwrap();
     let prefix: Vec<_> = wide
         .generated_initial()
@@ -3555,7 +3555,7 @@ fn no_initial_operation_coverage_admits_roots_before_materialization() {
             Vec::new(),
             universe(&["c1", "c2"]),
             1_000_000,
-        ))
+        ), &mut route::root(&route::bounds()))
         .unwrap();
         let result = run_model_based_state_invariant(
             &system,
@@ -3600,7 +3600,7 @@ fn no_initial_operation_coverage_admits_roots_before_materialization() {
         Vec::new(),
         universe(&["c1", "c2"]),
         1_000_000,
-    ))
+    ), &mut route::root(&route::bounds()))
     .unwrap();
     let result = run_model_based_state_invariant(
         &system,
@@ -3754,7 +3754,7 @@ fn no_initial_native_invariant_guard_runs_after_the_refusal_prefix() {
         Vec::new(),
         universe(&["c1", "c2"]),
         1_000_000,
-    ))
+    ), &mut route::root(&route::bounds()))
     .unwrap();
     let disabled = failing
         .package
@@ -3837,7 +3837,7 @@ fn no_initial_native_invariant_undefined_retains_its_undetermined_outcome() {
         Vec::new(),
         universe(&["c1", "c2"]),
         1_000_000,
-    ))
+    ), &mut route::root(&route::bounds()))
     .unwrap();
     let refusal = run_model_based_state_invariant(
         &system,

@@ -10,6 +10,7 @@
 //! and evaluating a dispatched call through it.
 
 use crate::support::route;
+use crate::RouteCopy as _;
 use crate::cause_assertions;
 
 use std::collections::BTreeMap;
@@ -414,7 +415,7 @@ fn d07_own_shape_a_dispatch_call_inside_an_ordinary_function_body_is_refused() {
 fn dispatch_argument_never_admits_integer_to_int_coercion() {
     let receiver_type = object_type("ix://test/orders/dispatch-calls.Receiver");
     let narrow =
-        ValueType::Int(IntegerInterval::new(Integer::from(0_i64), Integer::from(10_i64)).unwrap());
+        ValueType::Int(IntegerInterval::construct(Integer::from(0_i64), Integer::from(10_i64), &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap());
     let mut package = one_candidate_package(receiver_type.clone(), None, ValueType::Integer);
     package.functions[0].parameters.push((
         "n".to_owned(),
@@ -678,7 +679,7 @@ fn a_dispatched_call_with_a_child_argument_runs_through_guard_and_body() {
     ] {
         let precondition = guard.map(Expression::boolean);
         let (declarations, [_, taxed, _]) = record_dispatch_package_guarded(precondition);
-        let types = declarations.types.clone();
+        let types = declarations.types.route_copy();
         let checked_package = declarations
             .check(
                 CheckMode::Linked,
@@ -2198,7 +2199,7 @@ fn bridge_links_a_real_family_and_evaluates_through_the_built_table() {
     .unwrap_or_else(|refusal| {
         panic!("expected a linked, checked dispatch family, got {refusal:?}")
     });
-    let types = declarations.types.clone();
+    let types = declarations.types.route_copy();
     let package = declarations
         .check(
             CheckMode::Linked,
@@ -2494,7 +2495,7 @@ fn d01_runtime_dispatches_d_and_c_receivers_and_stops_when_cancelled() {
         &route::builder(route::STORAGE_BYTES),
     )
     .unwrap_or_else(|refusal| panic!("expected D01's linked dispatch family, got {refusal:?}"));
-    let types = declarations_a.types.clone();
+    let types = declarations_a.types.route_copy();
     assert!(types.conforms(d_type.clone(), a_type.clone()));
     assert!(types.conforms(c_type.clone(), a_type.clone()));
 
@@ -2554,7 +2555,7 @@ invariant I using v on A at current { true }
         identity_span: Span { start: 0, end: 0 },
     };
     let add_invariant = |name: &str, body: Expression| {
-        let mut clause = invariant_template.clone();
+        let mut clause = invariant_template.route_copy();
         clause.name = name.to_owned();
         clause.spans = expression_spans(&body);
         clause.body = body;

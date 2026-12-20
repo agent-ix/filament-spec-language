@@ -722,7 +722,7 @@ fn frame_check(unit: &Unit, invocation: &DocumentRef) -> (String, Option<String>
     use fsl_eval::value::FrameEvaluation;
     use fsl_semantics::model::observation::{admit_frame_invocation, FrameFacts};
 
-    let name = |text: &str| Identifier::new(text).expect("an identifier");
+    let name = |text: &str| Identifier::construct(text, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("an identifier");
     let graph = unit.graph();
     let selection = match unit.twin {
         Twin::Source | Twin::Mixed => graph.resolve_source_operation(&name("Order"), &name("bump")),

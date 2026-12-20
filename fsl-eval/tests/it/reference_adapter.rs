@@ -6,6 +6,7 @@
 //! `CheckedPackage::call` gives.
 
 use crate::support::route;
+use crate::RouteCopy as _;
 use filament_checked::model::expression::ExpressionRecord;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -44,7 +45,7 @@ fn int(n: i64) -> Value {
 }
 
 fn range(lower: i64, upper: i64) -> ValueType {
-    ValueType::Int(IntegerInterval::new(Integer::from(lower), Integer::from(upper)).unwrap())
+    ValueType::Int(IntegerInterval::construct(Integer::from(lower), Integer::from(upper), &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap())
 }
 
 fn declarations(functions: Vec<FunctionDeclaration>) -> PackageDeclarations {
@@ -145,7 +146,7 @@ impl BodyFactory for Request {
     fn begin(&self) -> Box<dyn Body> {
         Box::new(RequestBody {
             callee: self.callee.clone(),
-            arguments: self.arguments.clone(),
+            arguments: self.arguments.route_copy(),
             transitions: Arc::clone(&self.starts),
         })
     }
@@ -168,7 +169,7 @@ impl Body for RequestBody {
         match input {
             Resume::Start(_) | Resume::Again => Ok(Transition::Call(filament_eval::ChildRequest {
                 callee: self.callee.clone(),
-                arguments: self.arguments.clone(),
+                arguments: self.arguments.route_copy(),
                 site: call_site(),
             })),
             Resume::Child(child) => Ok(Transition::Done(*child)),

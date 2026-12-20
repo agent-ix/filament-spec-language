@@ -18,6 +18,7 @@
 //! does (ADR-013 §8 OQ-C ruling).
 
 use crate::support::route;
+use crate::RouteCopy as _;
 use filament_checked::model::expression::ExpressionRecord;
 use std::sync::Arc;
 
@@ -842,7 +843,7 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
         let request = ExecuteRequest {
             selection: ExecuteSelection::Expression {
                 expression: Arc::clone(&checked),
-                arguments: vec![argument.clone()],
+                arguments: vec![argument.route_copy()],
                 environment: environment.clone(),
             },
             backend: ExecutionBackendChoice::Interpreter,
@@ -866,7 +867,7 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
         let through_package = package
             .evaluate_with_session_limits(
                 &checked,
-                vec![argument.clone()],
+                vec![argument.route_copy()],
                 &environment,
                 limits.session,
                 &mut meter,
@@ -893,7 +894,7 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
     let request = ExecuteRequest {
         selection: ExecuteSelection::Expression {
             expression: Arc::new(checked),
-            arguments: vec![argument.clone()],
+            arguments: vec![argument.route_copy()],
             environment: environment.clone(),
         },
         backend: ExecutionBackendChoice::Interpreter,
@@ -1527,7 +1528,7 @@ fn l15_lookup_expression_empty_mode() {
         ("p", ValueType::Population(Some(3))),
         ("r", ValueType::Reference(scenario.b.clone())),
     ];
-    let expression = lookup(target.clone(), AbsenceMode::Empty);
+    let expression = lookup(target.route_copy(), AbsenceMode::Empty);
 
     let present_reference = object_reference(&scenario.universe, &scenario.b, "b1");
     let present = run(
@@ -1560,7 +1561,7 @@ fn l15_lookup_expression_empty_mode() {
     let absent = run(
         &package,
         &parameters_absent,
-        &lookup(target.clone(), AbsenceMode::Empty),
+        &lookup(target.route_copy(), AbsenceMode::Empty),
         vec![
             population_argument(&scenario),
             Value::Reference(absent_reference),
@@ -1781,7 +1782,7 @@ fn a_surviving_object_compares_equal_across_pre_and_post() {
     let package = package(&scenario);
     let target = ValueType::Reference(scenario.a.clone());
     let expression = equal(
-        pre(lookup(target.clone(), AbsenceMode::Refused)),
+        pre(lookup(target.route_copy(), AbsenceMode::Refused)),
         lookup(target, AbsenceMode::Refused),
     );
     let reference = object_reference(&scenario.universe, &scenario.a, "a1");
@@ -2182,7 +2183,7 @@ fn lookup_expression_admits_a_conforming_reference_type_at_check_time() {
     let checked = check(
         &package,
         &parameters,
-        &lookup(target.clone(), AbsenceMode::Undefined),
+        &lookup(target.route_copy(), AbsenceMode::Undefined),
     );
     assert_eq!(*checked.term().body().root().value_type(), target);
 }
@@ -2602,7 +2603,7 @@ fn lookup_expression_absent_identity_in_a_foreign_universe_is_refused_not_absent
         let outcome = run_family(
             &package,
             &parameters,
-            &lookup(target.clone(), absence),
+            &lookup(target.route_copy(), absence),
             vec![
                 population_argument(&scenario),
                 Value::Reference(foreign_reference.clone()),
@@ -2641,7 +2642,7 @@ fn lookup_expression_inside_a_set_literal_keeps_the_most_specific_element_type()
     ];
     let expression = Expression::collection(
         CollectionKind::Set,
-        vec![lookup(target.clone(), AbsenceMode::Refused)],
+        vec![lookup(target.route_copy(), AbsenceMode::Refused)],
     );
     let expected = ValueType::collection(CollectionType::new(
         CollectionKind::Set,
@@ -2714,7 +2715,7 @@ fn l07_pre_all_instances_reads_the_invocation_pre_population() {
     let post_outcome = run(
         &package,
         &parameters,
-        &all_instances(target.clone()),
+        &all_instances(target.route_copy()),
         vec![population_argument(&scenario)],
         &route::bounds(),
         &population_environment(&scenario),
@@ -2773,7 +2774,7 @@ fn l07_pre_lookup_reads_the_invocation_pre_population_and_a2_keeps_its_pre_type(
     let post_outcome = run(
         &package,
         &parameters,
-        &lookup(target.clone(), AbsenceMode::Empty),
+        &lookup(target.route_copy(), AbsenceMode::Empty),
         vec![population_argument(&scenario), Value::Reference(r2.clone())],
         &route::bounds(),
         &object_world,
@@ -2786,7 +2787,7 @@ fn l07_pre_lookup_reads_the_invocation_pre_population_and_a2_keeps_its_pre_type(
     let pre_outcome = run_postcondition(
         &package,
         &parameters,
-        &pre(lookup(target.clone(), AbsenceMode::Empty)),
+        &pre(lookup(target.route_copy(), AbsenceMode::Empty)),
         vec![population_argument(&scenario), Value::Reference(r2.clone())],
         &route::bounds(),
         &object_world,
@@ -2829,7 +2830,7 @@ fn pre_anchor_does_not_leak_into_a_sibling_post_anchored_query() {
     //   size(allInstances(p)) != pre_count
     let expression = Expression::let_in(
         "pre_count".to_owned(),
-        Expression::size(pre(all_instances(target.clone())), None),
+        Expression::size(pre(all_instances(target.route_copy())), None),
         Expression::binary(
             BinaryOperator::NotEqual,
             Expression::size(all_instances(target), None),
@@ -3222,7 +3223,7 @@ fn pre_of_a_captured_post_reference_retains_its_post_observation() {
     // let v = size(allInstances(p)) in pre(size(allInstances(p)) != v)
     let expression = Expression::let_in(
         "v".to_owned(),
-        Expression::size(all_instances(target.clone()), None),
+        Expression::size(all_instances(target.route_copy()), None),
         pre(Expression::binary(
             BinaryOperator::NotEqual,
             Expression::size(all_instances(target), None),
@@ -3347,7 +3348,7 @@ fn nested_pre_is_idempotent() {
     let single = run_postcondition(
         &package,
         &parameters,
-        &pre(all_instances(target.clone())),
+        &pre(all_instances(target.route_copy())),
         vec![population_argument(&scenario)],
         &route::bounds(),
         &population_environment(&scenario),

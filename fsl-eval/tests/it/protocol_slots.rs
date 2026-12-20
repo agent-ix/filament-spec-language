@@ -1616,7 +1616,7 @@ fn evaluate_gate(precondition: bool) -> ProtocolSlotEvaluation {
                         value: SuppliedValue::Value(Value::Reference(present)),
                         references: vec![fsl_eval::value::ProtocolReferenceOccurrence {
                             path: Vec::new(),
-                            population: filament_exact::NodeKey::new(
+                            population: filament_exact::NodeKey::construct(
                                 "test/orders",
                                 vec![
                                     filament_exact::PathSegment::Text("relation".to_owned()),
@@ -1626,7 +1626,7 @@ fn evaluate_gate(precondition: bool) -> ProtocolSlotEvaluation {
                                     ),
                                 ],
                                 0,
-                            )
+                             &route::bounds(), &route::builder(route::STORAGE_BYTES))
                             .unwrap(),
                         }],
                     },

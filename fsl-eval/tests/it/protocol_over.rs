@@ -297,10 +297,10 @@ fn a_protocol_over_binding_names_the_admitted_member_type() {
 
     assert_eq!(
         reference.object_type(),
-        &EffectiveId::new(
+        &EffectiveId::construct(
             None,
-            OriginalDeclarationKey::new(tc1070::model::PACKAGE, tc1070::model::id("Node")),
-        )
+            OriginalDeclarationKey::construct(tc1070::model::PACKAGE, tc1070::model::id("Node"), &route::bounds(), &route::builder(route::STORAGE_BYTES)),
+         &route::bounds(), &route::builder(route::STORAGE_BYTES))
     );
 }
 
@@ -364,10 +364,10 @@ fn a_replicated_role_object_is_the_over_binding() {
             fsl_eval::simulation::ExplorationLimits::default().max_states,
         )
         .expect("finite exploration completes");
-    let admitted = EffectiveId::new(
+    let admitted = EffectiveId::construct(
         None,
-        OriginalDeclarationKey::new(tc1070::model::PACKAGE, tc1070::model::id("Node")),
-    );
+        OriginalDeclarationKey::construct(tc1070::model::PACKAGE, tc1070::model::id("Node"), &route::bounds(), &route::builder(route::STORAGE_BYTES)),
+     &route::bounds(), &route::builder(route::STORAGE_BYTES));
     let (state, retire) = reachable
         .states
         .iter()

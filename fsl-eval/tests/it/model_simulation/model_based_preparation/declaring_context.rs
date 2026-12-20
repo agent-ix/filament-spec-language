@@ -48,10 +48,10 @@ fn callable(input: &PackageModelInput<'_>) -> (fsl_package::ValueFunction, Occur
         .expect("the original invocation funds the actual declaration key");
     let declaration = OccurrenceKey::new(
         key,
-        Origin::new(
-            Role::new(function.declaration.role.as_wire()),
+        Origin::construct(
+            Role::construct(function.declaration.role.as_wire(), &route::bounds(), &route::builder(route::STORAGE_BYTES)),
             function.declaration.ordinal,
-        ),
+         &route::bounds(), &route::builder(route::STORAGE_BYTES)),
     );
     (function, declaration)
 }

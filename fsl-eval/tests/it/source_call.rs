@@ -52,7 +52,7 @@ fn a_function_compiled_from_source_is_called_by_name() {
     )
     .expect("the assembler builds the package declarations");
     let digit =
-        ValueType::Int(filament_exact::IntegerInterval::new(0_i64.into(), 9_i64.into()).unwrap());
+        ValueType::Int(filament_exact::IntegerInterval::construct(0_i64.into(), 9_i64.into(), &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap());
     assert_eq!(declarations.aliases, [("Digit".to_owned(), digit)]);
     let names: Vec<&str> = declarations
         .functions
@@ -660,10 +660,10 @@ fn complete_value_slash_promotes_integers_only_with_a_rational_context() {
     assert!(matches!(
         &evaluation.outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Rational(value)))
-            if value == &filament_exact::Rational::new(
+            if value == &filament_exact::Rational::construct(
                 Integer::from(7_i64),
                 Integer::from(3_i64)
-            ).unwrap()
+            , &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap()
     ));
 
     let refusals = operator_declarations("7 / 3 = 7 / 3", "", "Boolean")
@@ -736,12 +736,12 @@ fn state_only_and_complete_clause_slash_keep_the_rational_context_explicit() {
                 assert_eq!(graph.checked().state_clauses().len(), 1, "{kind}");
                 let children = graph.checked().state_clauses()[0].body().root().children();
                 assert_eq!(children.len(), 2, "{kind}: equality operands");
-                let expected_domain = filament_exact::RationalDomain::new(
-                    filament_exact::IntegerInterval::new(7_i64.into(), 7_i64.into())
+                let expected_domain = filament_exact::RationalDomain::construct(
+                    filament_exact::IntegerInterval::construct(7_i64.into(), 7_i64.into(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
                         .expect("exact numerator"),
-                    filament_exact::IntegerInterval::new(3_i64.into(), 3_i64.into())
+                    filament_exact::IntegerInterval::construct(3_i64.into(), 3_i64.into(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
                         .expect("exact denominator"),
-                )
+                 &route::bounds(), &route::builder(route::STORAGE_BYTES))
                 .expect("exact 7/3 domain");
                 assert_eq!(
                     children[0].value_type(),

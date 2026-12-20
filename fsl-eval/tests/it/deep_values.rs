@@ -7,6 +7,7 @@
 //! walk anywhere in the path overflows the test instead of passing quietly.
 
 use crate::support::route;
+use crate::RouteCopy as _;
 use filament_eval::{
     CallFailure, Evaluation, ExecutionBackendChoice, FamilyOutcome, SessionLimits,
 };
@@ -220,7 +221,7 @@ pub(super) fn a_100_000_long_list_evaluates_compares_clones_and_drops() {
             panic!("step 1: the list evaluates");
         };
         assert_eq!(chain_length(&value), DEPTH);
-        let cloned = value.clone();
+        let cloned = value.route_copy();
         assert!(matches!(
             filament_exact::planned_equality(&value, &cloned, &bounds, &storage),
             Outcome::Completed(true)
@@ -253,7 +254,7 @@ pub(super) fn a_100_000_deep_value_type_clones_compares_hashes_formats_and_drops
             value_type
         };
         let value_type = nest(ValueType::Boolean);
-        let cloned = value_type.clone();
+        let cloned = value_type.route_copy();
         assert_eq!(value_type, cloned);
         assert_ne!(
             value_type,

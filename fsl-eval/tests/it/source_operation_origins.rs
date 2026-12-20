@@ -2,6 +2,7 @@
 //! Original invocation origins reach imported operation-contract Clock reads.
 
 use crate::support::route;
+use crate::RouteCopy as _;
 use std::collections::BTreeMap;
 
 use filament_eval::{FamilyOutcome, FamilyResult};
@@ -125,7 +126,7 @@ fn actual_invocation_origins_align_self_parameter_and_result_clock_contracts() {
     let checked = checked();
     let package = CheckedPackage::link(checked.graph);
     let graph = package.checked();
-    let named = |name: &str| Identifier::new(name).expect("fixture identifier");
+    let named = |name: &str| Identifier::construct(name, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("fixture identifier");
     let selection = package
         .checker_record()
         .resolve_operation(&named("C"), &named("Call"), &named("keep"))
@@ -279,8 +280,8 @@ fn actual_invocation_origins_align_self_parameter_and_result_clock_contracts() {
             post: &observations.post,
             self_reference: observations.self_reference.clone(),
             self_population: observations.self_population.clone(),
-            parameters: observations.parameters.clone(),
-            result: observations.result.clone(),
+            parameters: observations.parameters.route_copy(),
+            result: observations.result.route_copy(),
             value_origins: observations.value_origins.clone(),
         };
         assert!(std::ptr::eq(borrowed.pre, &observations.pre));

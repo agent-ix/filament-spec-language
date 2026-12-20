@@ -9,6 +9,7 @@
 //! harness.
 
 use crate::support::route;
+use crate::RouteCopy as _;
 use super::*;
 use filament_eval::{CheckedClosure, ExecutionBackendChoice, LiveContext, RequestRefusal};
 use filament_exact::IeeeFlag;
@@ -884,7 +885,7 @@ impl Body for YieldingBody {
             }
             Resume::Again => Ok(Transition::Call(filament_eval::ChildRequest {
                 callee: self.target.clone(),
-                arguments: self.arguments.clone(),
+                arguments: self.arguments.route_copy(),
                 site: call_site(),
             })),
             Resume::Child(child) => Ok(Transition::Done(*child)),
@@ -1003,7 +1004,7 @@ fn a_denied_root_call_is_located_at_the_declaring_graphs_body_root() {
         let session = registry
             .begin_call(
                 callable.clone(),
-                arguments.clone(),
+                arguments.route_copy(),
                 SessionLimits::default(),
                 &objects,
                 meter.exec_mut(),

@@ -2,6 +2,7 @@
 //! FR-300/301: source-compiled model forms and enclosing-family outcomes.
 
 use crate::support::route;
+use crate::RouteCopy as _;
 use filament_checked::node::NodeKind;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
@@ -508,7 +509,7 @@ fn source_lookup_function_carries_model_refusal_and_present_control_completes() 
     let evaluation = package
         .call(
             &name,
-            vec![population.clone(), Value::Reference(absent)],
+            vec![population.route_copy(), Value::Reference(absent)],
             &objects,
             &mut route::root(&route::bounds()),
         )

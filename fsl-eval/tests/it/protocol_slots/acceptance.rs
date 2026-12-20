@@ -254,7 +254,7 @@ fn supply<'a>(
 }
 
 fn population_node(name: &str) -> NodeKey {
-    NodeKey::new(
+    NodeKey::construct(
         model::PACKAGE,
         vec![
             filament_exact::PathSegment::Text("relation".to_owned()),
@@ -262,7 +262,7 @@ fn population_node(name: &str) -> NodeKey {
             filament_exact::PathSegment::Text(model::id(name)),
         ],
         0,
-    )
+     &route::bounds(), &route::builder(route::STORAGE_BYTES))
     .unwrap()
 }
 
@@ -713,7 +713,7 @@ fn nested_reference_provenance_drives_the_named_population_admission() {
             "wrong-value-kind",
         ),
         (
-            NodeKey::new(
+            NodeKey::construct(
                 "other/model",
                 vec![
                     filament_exact::PathSegment::Text("relation".into()),
@@ -721,7 +721,7 @@ fn nested_reference_provenance_drives_the_named_population_admission() {
                     filament_exact::PathSegment::Text("ix://other/model/externalOthers".into()),
                 ],
                 0,
-            )
+             &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .unwrap(),
             "invalid_model_binding",
             "wrong-model-selection",
@@ -3091,7 +3091,7 @@ fn reader_parity_matches_every_tc1070_slot_result_and_stop() {
                 .find(|(name, _)| *name == earlier)
                 .expect("retry supplies the earlier Attempt");
             *value = attempt(&package, 3);
-            let short_checked_supply = supply(&package, spec.protocol, short_values.clone(), None);
+            let short_checked_supply = supply(&package, spec.protocol, short_values.route_copy(), None);
             let short_reader_supply = supply(&package, spec.protocol, short_values, None);
             let short_checked_meter_bounds = route::bounds();
             let mut short_checked_meter = route::root(&short_checked_meter_bounds);
@@ -4059,7 +4059,7 @@ fn incomplete_sole_population_is_returned_with_its_population_locus() {
     assert_eq!(
         record.locus,
         CallAdmissionLocus::Population(
-            NodeKey::new(
+            NodeKey::construct(
                 model::PACKAGE,
                 vec![
                     filament_exact::PathSegment::Text("relation".to_owned()),
@@ -4067,7 +4067,7 @@ fn incomplete_sole_population_is_returned_with_its_population_locus() {
                     filament_exact::PathSegment::Text(model::id("nodes")),
                 ],
                 0,
-            )
+             &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .unwrap()
         )
     );

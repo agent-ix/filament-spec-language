@@ -9,6 +9,7 @@
 //! child at a parent-typed slot is a Boolean (item 4).
 
 use crate::support::route;
+use crate::RouteCopy as _;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
@@ -274,7 +275,7 @@ fn linked_ledger_clause(
     let [Ok(CheckedHyper::Behaviours(clause))] = checked.as_slice() else {
         panic!("one checked behaviours clause: {checked:?}");
     };
-    (package, clause.as_ref().0.clone())
+    (package, clause.as_ref().0.route_copy())
 }
 
 /// The declaration key of the model record `name`.
@@ -471,7 +472,7 @@ fn a_field_read_at_a_parent_typed_parameter_reads_the_childs_field_by_identity()
     ];
     for (value, (occurred_at, order_id)) in cases {
         assert_eq!(
-            integer(&package, "occurredAt", vec![value.clone()]),
+            integer(&package, "occurredAt", vec![value.route_copy()]),
             occurred_at
         );
         assert_eq!(integer(&package, "orderId", vec![value]), order_id);
@@ -512,21 +513,21 @@ fn a_child_is_read_through_a_record_field_an_option_and_a_sequence_element() {
             filament_exact::ValueType::Composite(declaration(&package, "OrderPlaced")),
             Some(filament_exact::CardinalityBound::new(0, 8).unwrap()),
         ),
-        vec![rush.clone(), express.clone(), plain],
+        vec![rush.clone(), express.route_copy(), plain],
     );
     let holder = record(
         &package,
         "Holder",
         vec![
-            ("placed", rush.clone()),
-            ("maybe", express.clone()),
+            ("placed", rush.route_copy()),
+            ("maybe", express.route_copy()),
             ("many", many),
         ],
     );
-    assert_eq!(integer(&package, "throughField", vec![holder.clone()]), 28);
-    assert_eq!(integer(&package, "throughOption", vec![holder.clone()]), 17);
+    assert_eq!(integer(&package, "throughField", vec![holder.route_copy()]), 28);
+    assert_eq!(integer(&package, "throughOption", vec![holder.route_copy()]), 17);
     assert_eq!(
-        integer(&package, "throughSequence", vec![holder.clone()]),
+        integer(&package, "throughSequence", vec![holder.route_copy()]),
         28 + 18 + 8
     );
     let unwrapped = completed(&package, "unwrapped", vec![holder]);
@@ -565,14 +566,14 @@ fn a_redefining_child_is_read_through_its_redefining_slot() {
         18,
         vec![("promised_by", 19)],
     );
-    let express_stamp = record(&package, "ExpressStamp", vec![("at", express.clone())]);
+    let express_stamp = record(&package, "ExpressStamp", vec![("at", express.route_copy())]);
     assert_eq!(
-        integer(&package, "stamped", vec![express_stamp.clone()]),
+        integer(&package, "stamped", vec![express_stamp.route_copy()]),
         18
     );
     assert_eq!(integer(&package, "stampedId", vec![express_stamp]), 17);
     let renamed = record(&package, "RenamedStamp", vec![("when", express)]);
-    assert_eq!(integer(&package, "stamped", vec![renamed.clone()]), 18);
+    assert_eq!(integer(&package, "stamped", vec![renamed.route_copy()]), 18);
     assert_eq!(integer(&package, "stampedId", vec![renamed]), 17);
     let parent = record(
         &package,
@@ -607,7 +608,7 @@ fn lines(package: &CheckedPackage, members: Vec<Value>) -> Value {
     let form = |kind| {
         filament_exact::form(
             &collection(kind, (0, 8)),
-            members.clone(),
+            members.route_copy(),
             &route::bounds(),
             &route::builder(route::STORAGE_BYTES),
         )
@@ -658,22 +659,22 @@ fn equality_over_a_child_at_a_parent_typed_slot_is_a_boolean() {
     assert!(!boolean(
         &package,
         "same",
-        vec![gifted.clone(), money.clone()]
+        vec![gifted.clone(), money.route_copy()]
     ));
     assert!(!boolean(
         &package,
         "same",
-        vec![gifted.clone(), taxed_money.clone()]
+        vec![gifted.clone(), taxed_money.route_copy()]
     ));
     assert!(boolean(
         &package,
         "same",
-        vec![gifted.clone(), gift(&package, 100, 20, 3)]
+        vec![gifted.route_copy(), gift(&package, 100, 20, 3)]
     ));
     assert!(!boolean(
         &package,
         "same",
-        vec![gifted.clone(), gift(&package, 100, 20, 4)]
+        vec![gifted.route_copy(), gift(&package, 100, 20, 4)]
     ));
     // Equal effective fields are equal; only `tax_minor` differing is not.
     assert!(boolean(
@@ -823,23 +824,23 @@ function asMoney using v(m: M::GiftTaxedMoney): M::Money pure { m }\n";
 fn an_optional_field_holding_a_child_reads_back_the_same_child() {
     let package = package(HOLDING);
     let child = taxed(&package, 100, 20);
-    let invoice = completed(&package, "build", vec![child.clone()]);
+    let invoice = completed(&package, "build", vec![child.route_copy()]);
     assert_eq!(declaration_of(&invoice), declaration(&package, "Invoice"));
-    let read = completed(&package, "read", vec![invoice.clone()]);
+    let read = completed(&package, "read", vec![invoice.route_copy()]);
     let Value::Option(option) = &read else {
         panic!("an option, not {read:?}");
     };
     let payload = option.payload().expect("present");
     assert_eq!(declaration_of(payload), declaration(&package, "TaxedMoney"));
     assert!(same_value(payload, &child));
-    assert!(boolean(&package, "has", vec![invoice.clone()]));
+    assert!(boolean(&package, "has", vec![invoice.route_copy()]));
     let unwrapped = completed(&package, "unwrap", vec![invoice, plain(&package, 0)]);
     assert!(same_value(&unwrapped, &child));
     // A function argument and result keep the child's own type as well.
-    let passed = completed(&package, "pass", vec![child.clone()]);
+    let passed = completed(&package, "pass", vec![child.route_copy()]);
     assert!(same_value(&passed, &child));
     let grand = gift(&package, 1, 2, 3);
-    let upcast = completed(&package, "asMoney", vec![grand.clone()]);
+    let upcast = completed(&package, "asMoney", vec![grand.route_copy()]);
     assert_eq!(
         declaration_of(&upcast),
         declaration(&package, "GiftTaxedMoney")
@@ -872,8 +873,8 @@ fn collections_of_the_parent_hold_children_and_order_by_declaration_key() {
         [child_key.clone(), money_key]
     };
     for (first, second) in [
-        (money.clone(), child.clone()),
-        (child.clone(), money.clone()),
+        (money.clone(), child.route_copy()),
+        (child.clone(), money.route_copy()),
     ] {
         let built = completed(&package, "sequenceOf", vec![first.clone(), second.clone()]);
         let keys = |name: &str| -> Vec<NodeKey> {
@@ -895,11 +896,11 @@ fn collections_of_the_parent_hold_children_and_order_by_declaration_key() {
             supplied,
             "an OrderedSet keeps first-occurrence order"
         );
-        assert_eq!(integer(&package, "tally", vec![built.clone()]), 2);
+        assert_eq!(integer(&package, "tally", vec![built.route_copy()]), 2);
         assert!(boolean(
             &package,
             "found",
-            vec![built.clone(), child.clone()]
+            vec![built.clone(), child.route_copy()]
         ));
         // The child inside keeps its own fields.
         let held = elements(&field_of(&package, &built, "tags"))
@@ -970,8 +971,8 @@ fn two_aliases_of_one_model_agree_on_keys_order_and_equality() {
                 &route::builder(route::STORAGE_BYTES),
             )
             .unwrap();
-        let money_copy = money.clone();
-        let built = completed(&package, "made", vec![taxed.clone(), money]);
+        let money_copy = money.route_copy();
+        let built = completed(&package, "made", vec![taxed.route_copy(), money]);
         let tags: Vec<NodeKey> = {
             let Value::Composite(lines) = &built else {
                 panic!("a record");

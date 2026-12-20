@@ -439,10 +439,10 @@ fn an_undefined_missing_lookup_in_a_protocol_capture_keeps_absent_key() {
     };
     let reference = model
         .bound_reference(
-            EffectiveId::new(
+            EffectiveId::construct(
                 None,
-                OriginalDeclarationKey::new(tc1070::model::PACKAGE, tc1070::model::id("Node")),
-            ),
+                OriginalDeclarationKey::construct(tc1070::model::PACKAGE, tc1070::model::id("Node"), &route::bounds(), &route::builder(route::STORAGE_BYTES)),
+             &route::bounds(), &route::builder(route::STORAGE_BYTES)),
             &over,
             &route::bounds(),
             &route::builder(route::STORAGE_BYTES),

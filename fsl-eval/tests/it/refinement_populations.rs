@@ -4,6 +4,7 @@
 //! ADR-020 §8's ring buffer (`tests/support/ring_queue.rs`).
 
 use crate::support::route;
+use crate::RouteCopy as _;
 use std::sync::Arc;
 
 use std::collections::BTreeMap;
@@ -445,16 +446,16 @@ fn a_sum_with_a_positive_summand_includes_zero_in_its_bound() {
         panic!("the sum row records its summand interval");
     };
     for (size, upper) in [(0_u64, 0_i64), (1, 2), (2, 4), (3, 6)] {
-        let expected = IntegerInterval::new(0_i64.into(), upper.into()).expect("an interval");
+        let expected = IntegerInterval::construct(0_i64.into(), upper.into(), &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("an interval");
         assert_eq!(
             fsl_semantics::source::admitted_population_type(used, size, &route::bounds(), &route::builder(route::STORAGE_BYTES)),
             Some(ValueType::Int(expected))
         );
     }
-    let bound = IntegerInterval::new(0_i64.into(), 4_i64.into()).expect("an interval");
+    let bound = IntegerInterval::construct(0_i64.into(), 4_i64.into(), &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("an interval");
     assert_eq!(
         fsl_semantics::source::admitted_population_type(used, 2, &route::bounds(), &route::builder(route::STORAGE_BYTES)),
-        Some(ValueType::Int(bound.clone()))
+        Some(ValueType::Int(bound.route_copy()))
     );
     let universe = BTreeMap::from([(key(RING, "slots"), 2)]);
     assert!(wide.admit_universes(&universe).is_ok());
@@ -472,7 +473,7 @@ fn a_sum_with_a_positive_summand_includes_zero_in_its_bound() {
     };
     assert_eq!(
         narrow_use.required(),
-        &ValueType::Int(IntegerInterval::new(2_i64.into(), 4_i64.into()).expect("the target"))
+        &ValueType::Int(IntegerInterval::construct(2_i64.into(), 4_i64.into(), &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("the target"))
     );
     assert_eq!(
         fsl_semantics::source::admitted_population_type(narrow_use, 2, &route::bounds(), &route::builder(route::STORAGE_BYTES)),

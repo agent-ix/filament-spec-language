@@ -441,7 +441,7 @@ fn records_with_option_and_collection_members_project_on_the_bytes_route() {
     // member shapes).
     let bag_in = |types: &filament_semantic_value::declaration::TypeEnvironment| {
         let tally = ValueType::Int(
-            filament_exact::IntegerInterval::new(0_i64.into(), 3_i64.into()).expect("interval"),
+            filament_exact::IntegerInterval::construct(0_i64.into(), 3_i64.into(), &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("interval"),
         );
         let items = crate::admitted(
             CollectionType::new(
@@ -1571,7 +1571,7 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
         &route::bounds(),
         &route::builder(route::STORAGE_BYTES),
     );
-    let other_model = NodeKey::new(
+    let other_model = NodeKey::construct(
         "other/model",
         vec![
             filament_exact::PathSegment::Text("relation".into()),
@@ -1579,7 +1579,7 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
             filament_exact::PathSegment::Text("ix://other/model/externalOthers".into()),
         ],
         0,
-    )
+     &route::bounds(), &route::builder(route::STORAGE_BYTES))
     .unwrap();
     for (population, cause) in [
         (population_node("elsewhereNodes"), "wrong-value-kind"),

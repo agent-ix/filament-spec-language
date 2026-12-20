@@ -437,7 +437,7 @@ fn a_decimal_argument_is_admitted_through_the_bounded_caller() {
         let mut run = SuppliedRun::new(limits, route::bounds(), route::builder(route::STORAGE_BYTES)).expect("the run");
         let result = package.call_supplied(
             &name("money"),
-            vec![Value::Decimal(Decimal::new(Integer::from(coefficient), 2))],
+            vec![Value::Decimal(Decimal::construct(Integer::from(coefficient), 2, &route::bounds(), &route::builder(route::STORAGE_BYTES)))],
             &ObjectEnvironment::default(),
             &mut meter,
             &mut run,

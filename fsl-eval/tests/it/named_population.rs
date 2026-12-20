@@ -6,6 +6,7 @@
 //! `named_population`.
 
 use crate::support::route;
+use crate::RouteCopy as _;
 use std::collections::BTreeMap;
 
 use filament_checked::model::operation::OperationLookup;
@@ -1049,7 +1050,7 @@ fn invalid_holds_handles_fault_without_spending_the_meter() {
         let mut meter = route::root(&meter_bounds);
         let result = unit
             .package
-            .evaluate_holds(&atom, over.clone(), &[], &objects, &mut meter);
+            .evaluate_holds(&atom, over.route_copy(), &[], &objects, &mut meter);
         let filament_eval::CallFailure::Fault(fault) =
             result.expect_err("invalid atom must not yield an Evaluation")
         else {
@@ -1065,7 +1066,7 @@ fn invalid_holds_handles_fault_without_spending_the_meter() {
         .package
         .evaluate_holds(
             &fsl_eval::value::HoldsAtom::of_source(clause, valid).expect("a formula use"),
-            over.clone(),
+            over.route_copy(),
             &[],
             &objects,
             &mut meter,

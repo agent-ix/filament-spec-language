@@ -11,6 +11,7 @@
 //! in `model_reference_queries.rs`, where `lookup` produces it.
 
 use crate::support::route;
+use crate::RouteCopy as _;
 use filament_checked::model::expression::ExpressionRecord;
 use filament_eval::CallFailure;
 use filament_eval::Evaluation;
@@ -185,7 +186,7 @@ fn an_attribute_read_of_an_object_absent_from_the_current_state_is_a_fault() {
         ObjectClosure::new(
             &types,
             [
-                (root.clone(), root_attributes.clone()),
+                (root.clone(), root_attributes.route_copy()),
                 (
                     removed.clone(),
                     vec![

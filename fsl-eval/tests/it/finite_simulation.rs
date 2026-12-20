@@ -285,8 +285,7 @@ impl TransitionSystem for RecordingSystem {
     fn initial_iter(
         &self,
     ) -> impl fsl_eval::simulation::explore::InitialStream<Self::State, Self::InitialError> + '_ {
-        fsl_eval::simulation::explore::Plain(self.calls.set(self.calls.get() + 1);
-        std::iter::once(Ok(())))
+        fsl_eval::simulation::explore::Plain(self.calls.set(self.calls.get() + 1))
     }
 
     fn key(&self, _state: &()) {
@@ -1144,7 +1143,7 @@ fn requires_bound_refuses_before_any_transition_system_call() {
     }
 
     let bounded = ValueType::Int(
-        IntegerInterval::new(Integer::from(0_i64), Integer::from(9_i64))
+        IntegerInterval::construct(Integer::from(0_i64), Integer::from(9_i64), &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect("0..=9 is a valid interval"),
     );
     let bounded_domains = [(node, &bounded)];
@@ -1205,7 +1204,7 @@ fn exhaustive_small_graph_reports_exact_state_and_transition_counts() {
 fn bounded_domain_request_explores() {
     let node = crate::support::ids::node_key([9]);
     let bounded = ValueType::Int(
-        IntegerInterval::new(Integer::from(0_i64), Integer::from(9_i64))
+        IntegerInterval::construct(Integer::from(0_i64), Integer::from(9_i64), &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect("0..=9 is a valid interval"),
     );
     let domains = [(node, &bounded)];
