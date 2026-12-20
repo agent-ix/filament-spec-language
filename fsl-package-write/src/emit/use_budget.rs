@@ -88,6 +88,11 @@ impl UseEmissionBudget {
         self.bounds.cancel().clone()
     }
 
+    /// Run `f` over the native join ledger this handle owns.
+    pub(crate) fn with_ledger<R>(&self, f: impl FnOnce(&NativeJoinBudget) -> R) -> R {
+        self.with_state(|state| f(&state.ledger))
+    }
+
     pub(crate) fn matches_context(&self, limits: EmitLimits, cancel: &Cancel) -> bool {
         let (_, visits, storage) = fsl_package_base::internal::emit_limit_values(&limits);
         self.bounds.cancel() == cancel
