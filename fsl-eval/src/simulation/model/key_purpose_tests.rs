@@ -183,6 +183,7 @@ pub(super) fn fixture_with_source(
     bare_request.input = input.input();
     let bare_system = ModelSystem::new(bare_request).expect("strict Bare original model");
     run(source, bare_system);
+}
 
 /// The first generated initial state, built under the test route.
 fn first(system: &ModelSystem<'_>) -> ModelSimState {
@@ -206,10 +207,9 @@ fn source_and_strict_bare_share_original_key_bytes_and_restore() {
                 system.state_key_bytes_with_budget(&state, IdentityLimits::default(), ctx)
             })
             .expect("native key");
-            let restored = with_context(|ctx| {
-                system.restore_state_key(&key, IdentityLimits::default(), ctx)
-            })
-            .expect("same-caller original typed restoration");
+            let restored =
+                with_context(|ctx| system.restore_state_key(&key, IdentityLimits::default(), ctx))
+                    .expect("same-caller original typed restoration");
             let restored_key = with_context(|ctx| {
                 system.state_key_bytes_with_budget(&restored, IdentityLimits::default(), ctx)
             })

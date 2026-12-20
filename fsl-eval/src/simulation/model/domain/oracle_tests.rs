@@ -52,9 +52,7 @@ fn space_of_recursive(
                 shape
                     .variants()
                     .enumerate()
-                    .map(|(rank, variant)| {
-                        values.enum_value(variant, u32::try_from(rank).ok()?)
-                    })
+                    .map(|(rank, variant)| values.enum_value(variant, u32::try_from(rank).ok()?))
                     .collect::<Option<Vec<Value>>>()?,
             ))
         }
@@ -62,53 +60,52 @@ fn space_of_recursive(
             if visiting.contains(declaration) {
                 return None;
             }
-            let members: Vec<(bool, &ValueType)> =
-                match composite(types, declaration).map(CompositeDeclaration::shape)? {
-                    CompositeShape::Record(fields) => fields
-                        .iter()
-                        .map(|field| {
-                            (field.presence() == Presence::Optional, field.value_type())
+            let members: Vec<(bool, &ValueType)> = match composite(types, declaration)
+                .map(CompositeDeclaration::shape)?
+            {
+                CompositeShape::Record(fields) => fields
+                    .iter()
+                    .map(|field| (field.presence() == Presence::Optional, field.value_type()))
+                    .collect(),
+                CompositeShape::Tuple(positions) => {
+                    positions.iter().map(|position| (false, position)).collect()
+                }
+                CompositeShape::Union(declared) => {
+                    visiting.push(declaration.clone());
+                    // FR-120: cases in ascending UTF-8 bytes of their
+                    // names.
+                    let mut declared: Vec<_> = declared.iter().collect();
+                    declared.sort_by(|left, right| {
+                        left.identifier()
+                            .as_bytes()
+                            .cmp(right.identifier().as_bytes())
+                    });
+                    let spaces = declared
+                        .into_iter()
+                        .map(|member| {
+                            let verified = Values::new(ctx).union_member_copy(member.member()?)?;
+                            let positions = member
+                                .positions()
+                                .iter()
+                                .map(|position| {
+                                    space_of_recursive(
+                                        position,
+                                        objects,
+                                        clock_references,
+                                        types,
+                                        orders,
+                                        visiting,
+                                        ctx,
+                                    )
+                                })
+                                .collect::<Option<Vec<_>>>()?;
+                            Some((verified, positions))
                         })
-                        .collect(),
-                    CompositeShape::Tuple(positions) => {
-                        positions.iter().map(|position| (false, position)).collect()
-                    }
-                    CompositeShape::Union(declared) => {
-                        visiting.push(declaration.clone());
-                        // FR-120: cases in ascending UTF-8 bytes of their
-                        // names.
-                        let mut declared: Vec<_> = declared.iter().collect();
-                        declared.sort_by(|left, right| {
-                            left.identifier()
-                                .as_bytes()
-                                .cmp(right.identifier().as_bytes())
-                        });
-                        let spaces = declared
-                            .into_iter()
-                            .map(|member| {
-                                let verified = Values::new(ctx).union_member_copy(member.member()?)?;
-                                let positions = member
-                                    .positions()
-                                    .iter()
-                                    .map(|position| {
-                                        space_of_recursive(
-                                            position,
-                                            objects,
-                                            clock_references,
-                                            types,
-                                            orders,
-                                            visiting,
-                                            ctx,
-                                        )
-                                    })
-                                    .collect::<Option<Vec<_>>>()?;
-                                Some((verified, positions))
-                            })
-                            .collect::<Option<Vec<_>>>();
-                        visiting.pop();
-                        return spaces.map(Space::Union);
-                    }
-                };
+                        .collect::<Option<Vec<_>>>();
+                    visiting.pop();
+                    return spaces.map(Space::Union);
+                }
+            };
             visiting.push(declaration.clone());
             let fields = members
                 .into_iter()
@@ -164,9 +161,7 @@ fn space_len_recursive(space: &Space, ctx: &EvalContext<'_>) -> u128 {
 /// The value at `index`; `None` past the end.
 fn space_nth_recursive(space: &Space, index: u128, ctx: &EvalContext<'_>) -> Option<Value> {
     match space {
-        Space::Plain(domain) => {
-            domain_nth_recursive(domain, index, &mut TextCache::default(), ctx)
-        }
+        Space::Plain(domain) => domain_nth_recursive(domain, index, &mut TextCache::default(), ctx),
         Space::Enum(values) => {
             Values::new(ctx).copied_value(values.get(usize::try_from(index).ok()?)?)
         }
@@ -182,7 +177,9 @@ fn space_nth_recursive(space: &Space, index: u128, ctx: &EvalContext<'_>) -> Opt
                 }
                 let digits = product_digits(
                     remaining,
-                    positions.iter().map(|space| space_len_recursive(space, ctx)),
+                    positions
+                        .iter()
+                        .map(|space| space_len_recursive(space, ctx)),
                 )?;
                 let payload = positions
                     .iter()
@@ -578,7 +575,11 @@ fn option(payload: ValueType) -> ValueType {
     run(|ctx| ValueType::option(payload, ctx.bounds(), ctx.builder()).expect("roomy bounds"))
 }
 
-fn collection(kind: CollectionKind, element: ValueType, bound: Option<CardinalityBound>) -> ValueType {
+fn collection(
+    kind: CollectionKind,
+    element: ValueType,
+    bound: Option<CardinalityBound>,
+) -> ValueType {
     run(|ctx| {
         ValueType::collection(
             CollectionType::new(kind, element, bound),
@@ -710,7 +711,9 @@ fn domain_walks_match_the_recursive_bodies() {
             };
             built += 1;
             let mut cache = TextCache::default();
-            let len = walked.len_with_cache(&mut cache, ctx).expect("roomy bounds");
+            let len = walked
+                .len_with_cache(&mut cache, ctx)
+                .expect("roomy bounds");
             assert_eq!(
                 len,
                 domain_len_recursive(&expected, &mut cache, ctx),
