@@ -1171,7 +1171,7 @@ mod walk_tests {
     fn seed_traversal_matches_the_recursive_body() {
         let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
         let mut refused = 0;
-        for _ in 0..2000 {
+        for _ in 0..4000 {
             let depth = 1 + rng.below(8);
             let value = shapes::value(&mut rng, depth, &mut leaf);
             let limit = u64::try_from(rng.below(12)).expect("small");

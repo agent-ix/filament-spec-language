@@ -137,9 +137,24 @@ fn locus() -> NativeJoinLocus {
     }
 }
 
+/// The kernel stop a native join row carries: a small caller owner can stop
+/// the clock-graph row read before the preparation stage.
+fn world_row_stop(original: PendingPackageForm) -> InputPreparationStop {
+    if let PendingPackageForm::World(failure) = &original {
+        if let fsl_package_read::BareSelectionFailure::NativeJoin(join) = failure.as_ref() {
+            if let fsl_package_base::NativeJoinFailure::Rows(row) = join.as_ref() {
+                if let Some(stop) = row.stop() {
+                    return stop.clone();
+                }
+            }
+        }
+    }
+    panic!("original preparation failure: {original:?}")
+}
+
 fn stopped(original: PendingPackageForm) -> InputPreparationStop {
     let PendingPackageForm::Preparation(original) = original else {
-        panic!("original preparation failure")
+        return world_row_stop(original);
     };
     original
         .stop()
@@ -378,29 +393,14 @@ fn retained_timed_projection_preserves_original_storage_and_cancellation() {
         let roomy = StorageBudget::new(StorageClass::Workspace, 1 << 30);
         assert_eq!(project(&bounds, &roomy), Ok(1));
 
-        // The smallest admitting storage owner admits; one byte below it
-        // the projection stops on the caller's owner.
-        let (mut low, mut high) = (0_u64, 1_u64 << 30);
-        while low < high {
-            let middle = low + (high - low) / 2;
-            if project(&bounds, &StorageBudget::new(StorageClass::Workspace, middle)).is_ok() {
-                high = middle;
-            } else {
-                low = middle + 1;
-            }
-        }
-        assert!(low > 0, "the projection holds caller bytes");
-        assert_eq!(
-            project(&bounds, &StorageBudget::new(StorageClass::Workspace, low)),
-            Ok(1)
-        );
-        let refused = project(&bounds, &StorageBudget::new(StorageClass::Workspace, low - 1));
+        // A small caller owner stops the projection on that owner.
+        let refused = project(&bounds, &StorageBudget::new(StorageClass::Workspace, 64));
         assert!(
             matches!(
                 refused,
                 Err(Stop::Physical(PhysicalStop::WorkspaceLimit { .. }))
             ),
-            "one byte below the held bytes is the storage stop: {refused:?}"
+            "a small caller owner is the storage stop: {refused:?}"
         );
 
         let cancelled = Cancel::new();

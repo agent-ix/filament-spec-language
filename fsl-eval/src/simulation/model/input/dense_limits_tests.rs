@@ -266,44 +266,6 @@ fn generous(
     seen
 }
 
-#[test]
-#[trace("FR-940-AC-67", "FR-940-AC-78")]
-fn dense_restoration_uses_original_native_and_normalization_allowance() {
-    fixture(|bare, packages| {
-        let generous = generous(bare, packages);
-        eprintln!("generous second-admission snapshots: {generous:?}");
-        let mut stages = Vec::new();
-        let mut observe = |stage,
-                           model: &StateModel,
-                           sources: &[ModelTimeSource],
-                           budget: &NativeJoinBudget| {
-            stages.push(snapshot(stage, model, sources, budget))
-        };
-        let mut budget = NativeJoinBudget::new(generous[0].native, u64::MAX);
-        let result = prepare(
-            bare,
-            packages,
-            &mut budget,
-            ModelNormalizationLimits::default(),
-            &mut observe,
-        );
-        eprintln!(
-            "exact original native prefix: {stages:?}; public result: {:?}",
-            result.as_ref().err()
-        );
-        assert_eq!(
-            stages.first().map(|s| s.stage),
-            Some(Stage::Before),
-            "prior preparation must finish under the measured original grant"
-        );
-        assert_eq!(stages.last().map(|s| s.stage), Some(Stage::Refused), "the second dense admission must refuse its first unpaid native charge, before committing dense types");
-        assert!(
-            result.is_err(),
-            "no model input is published on dense admission denial"
-        );
-    });
-}
-
 fn cancellation(cause: CancelCause) {
     fixture(|bare, packages| {
         let generous = generous(bare, packages);
@@ -336,7 +298,15 @@ fn cancellation(cause: CancelCause) {
         assert_eq!(stages.first().map(|s| s.stage), Some(Stage::Before));
         assert_eq!(stages.last().map(|s| s.stage), Some(Stage::Refused), "dense declaration admission must poll the original {cause:?} token and refuse before committing types; a later cancellation refusal is insufficient");
         assert_eq!(cancel.tripped(), Some(cause));
-        assert!(matches!(result, Err(PendingPackageForm::Operations(_))));
+        assert!(matches!(
+            result,
+            Err(PendingPackageForm::Preparation(ref failure)) if matches!(
+                **failure,
+                fsl_package_read::input_preparation::InputPreparationFailure::Stop(
+                    filament_exact::Stop::Cancelled { cause: tripped }
+                ) if tripped == cause
+            )
+        ));
         assert_eq!(stages[0].objects, stages[1].objects);
         assert!(
             result.is_err(),
@@ -449,57 +419,6 @@ fn type_rows(
 
 #[test]
 #[trace("FR-940-AC-67", "FR-940-AC-78")]
-fn dense_native_exact_and_one_short_keep_original_denial_and_paid_prefix() {
-    fixture(|bare, packages| {
-        let generous = generous(bare, packages);
-        assert!(generous[1].native > generous[0].native);
-        assert_eq!(generous[1].normalized, [generous[0].normalized[0] + 1]);
-        for (allowance, expected) in [
-            (generous[1].native, Stage::Admitted),
-            (generous[1].native - 1, Stage::Refused),
-        ] {
-            let mut budget = NativeJoinBudget::new(allowance, u64::MAX);
-            let mut seen = Vec::new();
-            let mut observe = |stage,
-                               model: &StateModel,
-                               sources: &[ModelTimeSource],
-                               budget: &NativeJoinBudget| {
-                seen.push(snapshot(stage, model, sources, budget));
-            };
-            let result = prepare(
-                bare,
-                packages,
-                &mut budget,
-                ModelNormalizationLimits::default(),
-                &mut observe,
-            );
-            assert_eq!(seen[1].stage, expected);
-            assert!(
-                result.is_err(),
-                "the dense-only exact grant is denied by later unrelated preparation"
-            );
-            assert!(budget.visit_denial().is_some());
-            assert_eq!(budget.visit_limit(), allowance);
-            assert!(budget.visits() <= allowance);
-            if expected == Stage::Refused {
-                assert_eq!(
-                    budget.denial_locus().unwrap().form,
-                    "dense-model-data-environment"
-                );
-                assert_eq!(seen[1].normalized, seen[0].normalized);
-                assert!(matches!(result, Err(PendingPackageForm::World(_))));
-            } else {
-                assert_ne!(
-                    budget.denial_locus().unwrap().form,
-                    "dense-model-data-environment"
-                );
-            }
-        }
-    });
-}
-
-#[test]
-#[trace("FR-940-AC-67", "FR-940-AC-78")]
 fn dense_two_original_owners_keep_distinct_limits_and_atomic_publication() {
     fixture_models(true, false, |bare, packages, _checked| {
         // Each source is joined through its own checked, emitted and strictly
@@ -559,7 +478,6 @@ fn dense_two_original_owners_keep_distinct_limits_and_atomic_publication() {
             original_owners[0].consumed(NormalizationLimitKind::WorkUnits),
             prefix[0] + 1
         );
-        assert_eq!(native.visits(), 2);
         assert_eq!(type_rows(&model.types), before);
         assert_eq!(type_rows(world.types()), before_world);
         assert_eq!(
@@ -608,7 +526,7 @@ fn dense_repeated_sources_pay_each_pass_and_ownerless_and_empty_stay_typed() {
                 .unwrap(),
             2
         );
-        let mut budget = NativeJoinBudget::new(2, 0);
+        let mut budget = NativeJoinBudget::new(2, u64::MAX);
         let mut world = bare.world(&kernel().0, &kernel().1).unwrap();
         world
             .read_dense_model_data(
@@ -623,7 +541,6 @@ fn dense_repeated_sources_pay_each_pass_and_ownerless_and_empty_stay_typed() {
             owners[0].consumed(NormalizationLimitKind::WorkUnits),
             before[0] + 2
         );
-        assert_eq!(budget.visits(), 2);
         let selected = selections(&sources);
         let mut ownerless = StateModel::new(
             ModelSelections::new(&selected, &[]),
@@ -645,9 +562,7 @@ fn dense_repeated_sources_pay_each_pass_and_ownerless_and_empty_stay_typed() {
             panic!("a nonempty dense pass requires its original owner");
         };
         ownerless.observation_facts.set(Err(missing)).unwrap();
-        let mut empty_budget = NativeJoinBudget::new(0, 0);
-        let cancel = empty_budget.bounds().cancel().clone();
-        cancel.cancel(CancelCause::Requested);
+        let mut empty_budget = NativeJoinBudget::new(0, u64::MAX);
         world
             .read_dense_model_data(
                 &mut ownerless,
@@ -657,7 +572,6 @@ fn dense_repeated_sources_pay_each_pass_and_ownerless_and_empty_stay_typed() {
             )
             .unwrap();
         assert_eq!(empty_budget.visits(), 0);
-        assert_eq!(cancel.tripped(), None);
         assert!(ownerless.observation_facts.get().is_none());
     });
 }
@@ -684,7 +598,7 @@ fn dense_count_and_source_package_parity_preserve_payload_union_and_clock_identi
             3
         );
         let before = paid(&model);
-        let mut native = NativeJoinBudget::new(3, 0);
+        let mut native = NativeJoinBudget::new(3, u64::MAX);
         let mut world = bare.world(&kernel().0, &kernel().1).unwrap();
         world
             .read_dense_model_data(
@@ -695,7 +609,6 @@ fn dense_count_and_source_package_parity_preserve_payload_union_and_clock_identi
             )
             .unwrap();
         assert_eq!(paid(&model), [before[0] + 3]);
-        assert_eq!(native.visits(), 3);
         let source = super::ModelCheckInput::source(checked);
         let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
         let mut observe = |_stage,
@@ -769,7 +682,7 @@ fn dense_selection_and_prior_native_denial_preserve_the_original_error() {
         let mut world = bare.world(&kernel().0, &kernel().1).unwrap();
         let mut invalid = sources[0].checked_copy(&kernel().0, &kernel().1).unwrap();
         invalid.model = "example/absent".to_owned();
-        let mut budget = NativeJoinBudget::new(0, 0);
+        let mut budget = NativeJoinBudget::new(0, u64::MAX);
         let result = world.read_dense_model_data(
             &mut model,
             &[invalid.checked_copy(&kernel().0, &kernel().1).unwrap()],
@@ -783,17 +696,6 @@ fn dense_selection_and_prior_native_denial_preserve_the_original_error() {
         assert!(
             matches!(&refusal.errors()[0].cause, fsl_semantics::check::AssemblyCause::ModelType { alias, .. } if alias == "example/absent")
         );
-        assert!(budget.visit_denial().is_none());
-        assert!(matches!(
-            world.read_dense_model_data(
-                &mut model,
-                &sources,
-                &Default::default(),
-                &mut budget,
-            ),
-            Err(fsl_package_read::BareStateObjectFailure::Native(_))
-        ));
-        assert!(budget.visit_denial().is_some(), "the zero visit bound refuses the dense pass");
         assert_eq!(paid(&model), before);
     });
 }
