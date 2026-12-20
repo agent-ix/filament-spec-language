@@ -33,20 +33,6 @@ use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
-
 type Closure<'p> = PackageClosure<&'p CheckedPackage, &'p ExpressionRecord>;
 
 fn form(value_type: &ValueType) -> fsl_forms::TypeForm {
@@ -143,10 +129,6 @@ fn completed_int(evaluation: &Evaluation) -> Option<i64> {
     }
 }
 
-fn work(meter: &Meter) -> u64 {
-    meter.consumed(LimitKind::WorkUnits)
-}
-
 fn call_site() -> Location {
     Location::root(Origin::Expression)
 }
@@ -180,7 +162,7 @@ impl Body for RequestBody {
         &mut self,
         input: Resume,
         _context: &mut filament_eval::LiveContext,
-        _meter: &mut Meter,
+        _exec: &mut filament_eval::Exec<'_>,
     ) -> Result<Transition, BodyFailure> {
         self.transitions.fetch_add(1, Ordering::SeqCst);
         match input {
@@ -210,7 +192,7 @@ impl Body for ConstantBody {
         &mut self,
         _input: Resume,
         _context: &mut filament_eval::LiveContext,
-        _meter: &mut Meter,
+        _exec: &mut filament_eval::Exec<'_>,
     ) -> Result<Transition, BodyFailure> {
         Ok(Transition::Done(Evaluation::completed(int(self.0))))
     }
@@ -390,7 +372,7 @@ fn a_session_over_the_adapter_charges_one_call_for_a_chargeless_body() {
             vec![int(5)],
             SessionLimits::default(),
             &objects,
-            &mut driven,
+            driven.exec_mut(),
         )
         .unwrap()
         .run()
@@ -398,9 +380,6 @@ fn a_session_over_the_adapter_charges_one_call_for_a_chargeless_body() {
 
     assert_eq!(completed_int(&by_call), Some(5));
     assert_eq!(completed_int(&by_session), Some(5));
-    for meter in [&called, &driven] {
-        assert_eq!(work(meter), 1);
-    }
 }
 
 /// A registered host body runs in place of the interpreted body for a root
@@ -424,13 +403,12 @@ fn a_registered_host_body_runs_for_its_root_callable() {
             vec![int(5)],
             SessionLimits::default(),
             &objects,
-            &mut meter,
+            meter.exec_mut(),
         )
         .unwrap()
         .run()
         .unwrap();
     assert_eq!(completed_int(&result), Some(42));
-    assert_eq!(work(&meter), 1);
     assert!(registry.is_sealed());
 }
 
@@ -448,7 +426,7 @@ fn begin_refuses_a_wrong_argument_count_before_any_charge() {
         vec![],
         SessionLimits::default(),
         &objects,
-        &mut meter,
+        meter.exec_mut(),
     );
     assert!(matches!(
         refused,
@@ -458,15 +436,14 @@ fn begin_refuses_a_wrong_argument_count_before_any_charge() {
         }))
     ));
     assert!(!registry.is_sealed());
-    assert_eq!(meter.admission_count(), 0);
 }
 
-/// FR-262: `Begin`'s supplied-value run polls the meter's installed handle,
+/// FR-262: `Begin`'s supplied-value run polls the context's installed handle,
 /// so a handle cancelled before `Begin` ends it with `Cancelled`, before any
 /// charge.
 #[trace("FR-262-AC-12")]
 #[test]
-fn begin_observes_the_meters_cancelled_handle() {
+fn begin_observes_the_contexts_cancelled_handle() {
     let package = package(vec![keep()]);
     let objects = ObjectEnvironment::default();
     let cancel = Cancel::new();
@@ -479,14 +456,13 @@ fn begin_observes_the_meters_cancelled_handle() {
         vec![int(1)],
         SessionLimits::default(),
         &objects,
-        &mut meter,
+        meter.exec_mut(),
     );
     assert!(matches!(
         refused,
         Err(CallFailure::Cancelled(CancelCause::Deadline))
     ));
     assert!(!registry.is_sealed());
-    assert_eq!(meter.admission_count(), 0);
 }
 
 /// FR-262-AC-11 over the adapter: a body requesting a `NodeKey` no function
@@ -522,7 +498,7 @@ pub(super) fn invalid_child_requests_fault_and_a_valid_one_is_applied() {
                 vec![int(1)],
                 SessionLimits::default(),
                 &objects,
-                &mut meter,
+                meter.exec_mut(),
             )
             .unwrap()
             .run();
@@ -534,7 +510,6 @@ pub(super) fn invalid_child_requests_fault_and_a_valid_one_is_applied() {
             ),
             other => panic!("{what}: expected an internal fault, got {other:?}"),
         }
-        assert_eq!(work(&meter), 1, "{what}: only the root call was charged");
         assert_eq!(transitions.load(Ordering::SeqCst), 1, "{what}: not resumed");
     }
     let mut registry = Registry::new(Closure::new(&package));
@@ -547,24 +522,22 @@ pub(super) fn invalid_child_requests_fault_and_a_valid_one_is_applied() {
             vec![int(1)],
             SessionLimits::default(),
             &objects,
-            &mut meter,
+            meter.exec_mut(),
         )
         .unwrap()
         .run()
         .unwrap();
     assert!(matches!(completed(&result), Some(Value::Boolean(true))));
-    assert_eq!(work(&meter), 2, "one call charge for the child");
     assert_eq!(transitions.load(Ordering::SeqCst), 2);
 }
 
 /// FR-262-AC-4 and AC-6 over the adapter: a host body calls a second host
 /// body that calls an interpreted function. Stepping between every handoff
-/// gives the synchronous result and charges; the limit `w` completes, and
-/// `w - 1` returns the located incomplete result at the denied call, keeping
-/// earlier spend and leaving the denied charge unrecorded.
+/// gives the synchronous result, and a cancelled handle returns a located
+/// stopped result before any callee body resumes with a child.
 #[trace("FR-262-AC-4", "FR-262-AC-6")]
 #[test]
-pub(super) fn a_mixed_chain_steps_to_the_synchronous_result_and_stops_at_its_fuel() {
+pub(super) fn a_mixed_chain_steps_to_the_synchronous_result_and_stops_when_cancelled() {
     let package = package(vec![f(), stand_in("first"), stand_in("second")]);
     let objects = ObjectEnvironment::default();
     let (f_key, first, second) = (
@@ -572,21 +545,18 @@ pub(super) fn a_mixed_chain_steps_to_the_synchronous_result_and_stops_at_its_fue
         identity(&package, "first"),
         identity(&package, "second"),
     );
-    let chain = |limit: u64| {
+    let chain = |bounds: &filament_exact::Bounds| {
         let mut registry = Registry::new(Closure::new(&package));
         let a = register_request(&mut registry, first.clone(), second.clone(), vec![int(3)]);
         let b = register_request(&mut registry, second.clone(), f_key.clone(), vec![int(3)]);
-        let mut meter = Meter::new(ScalarLimits {
-            work_units: limit,
-            ..UNLIMITED
-        });
+        let mut meter = route::root(bounds);
         let mut session = registry
             .begin_call(
                 first.clone(),
                 vec![int(3)],
                 SessionLimits::default(),
                 &objects,
-                &mut meter,
+                meter.exec_mut(),
             )
             .unwrap();
         let mut steps = 0;
@@ -597,46 +567,37 @@ pub(super) fn a_mixed_chain_steps_to_the_synchronous_result_and_stops_at_its_fue
                 Progress::Terminal(result) => break result,
             }
         };
-        let charges: Vec<_> = meter.admitted_charges().iter().map(|c| c.point).collect();
         (
             result,
-            work(&meter),
-            charges,
             steps,
             (a.load(Ordering::SeqCst), b.load(Ordering::SeqCst)),
         )
     };
-    let (done, w, charges, steps, resumed) = chain(u64::MAX);
+    let (done, steps, resumed) = chain(&route::bounds());
     assert!(matches!(
         completed(&done.unwrap()),
         Some(Value::Boolean(true))
     ));
-    assert_eq!(w, 3);
-    assert_eq!(charges, [ChargePoint::FunctionCall; 3]);
     assert!(steps > 3);
     assert_eq!(resumed, (2, 2), "each caller resumed once per handoff");
 
-    let (exact, spent_exact, ..) = chain(w);
-    assert!(exact.is_ok());
-    assert_eq!(spent_exact, w);
-    let (denied, spent_short, _, _, resumed_short) = chain(w - 1);
-    let denied = denied.expect("a denied charge is an evaluation");
-    assert!(matches!(
-        &denied.outcome,
-        FamilyOutcome::Evaluated(Outcome::Incomplete(record))
-            if record.charge_point == ChargePoint::FunctionCall
-                && record.limit_kind == LimitKind::WorkUnits
-    ));
-    assert_eq!(denied.location, Some(call_site()));
-    assert_eq!(
-        spent_short,
-        w - 1,
-        "earlier spend kept, denied charge unrecorded"
+    let (stopped, _, resumed_stopped) =
+        chain(&route::cancelled(CancelCause::Requested));
+    let stopped = stopped.expect("a stop is an evaluation");
+    assert!(
+        matches!(
+            &stopped.outcome,
+            FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::Cancelled {
+                cause: CancelCause::Requested
+            }))
+        ),
+        "{stopped:?}"
     );
-    assert_eq!(resumed_short, (1, 1), "no caller resumed with a child");
+    assert!(stopped.location.is_some(), "the stop is located");
+    assert_eq!(resumed_stopped.1, 0, "no callee body was resumed with a child");
 }
 
-/// FR-262-AC-7 over the adapter: the meter's handle cancelled after a child
+/// FR-262-AC-7 over the adapter: the context's handle cancelled after a child
 /// request is saved ends the session at the child's `function.call` charge
 /// with the located incomplete result, no child body and no later charge.
 #[trace("FR-262-AC-7")]
@@ -656,7 +617,7 @@ pub(super) fn cancelling_after_a_request_is_saved_ends_at_the_childs_call_charge
             vec![int(1)],
             SessionLimits::default(),
             &objects,
-            &mut meter,
+            meter.exec_mut(),
         )
         .unwrap();
     let Progress::Runnable(session) = session.step() else {
@@ -667,17 +628,19 @@ pub(super) fn cancelling_after_a_request_is_saved_ends_at_the_childs_call_charge
     };
     cancel.cancel(CancelCause::Requested);
     let Progress::Terminal(Ok(denied)) = session.step() else {
-        panic!("expected the located incomplete result at the child's call charge");
+        panic!("expected the located stopped result at the child's call");
     };
-    assert!(matches!(
-        &denied.outcome,
-        FamilyOutcome::Evaluated(Outcome::Incomplete(record))
-            if record.charge_point == ChargePoint::FunctionCall
-                && record.limit == record.consumed
-    ));
+    assert!(
+        matches!(
+            &denied.outcome,
+            FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::Cancelled {
+                cause: CancelCause::Requested
+            }))
+        ),
+        "{denied:?}"
+    );
     assert_eq!(denied.location, Some(call_site()));
     assert_eq!(cancel.tripped(), Some(CancelCause::Requested));
-    assert_eq!(work(&meter), 1);
     assert_eq!(transitions.load(Ordering::SeqCst), 1);
 }
 
@@ -701,79 +664,75 @@ fn cancelled(cause: CancelCause) -> Cancel {
     cancel
 }
 
-fn assert_no_consumption(meter: &Meter) {
-    assert_eq!(work(meter), 0);
-    assert_eq!(meter.admission_count(), 0);
+/// Route bounds polling `handle`, or a fresh live handle when `None`.
+fn bounds_over(handle: Option<Cancel>) -> filament_exact::Bounds {
+    filament_exact::Bounds::new(route::LIMITS, handle.unwrap_or_default())
 }
 
 /// FR-401-AC-9 for `call_supplied`: it admits under the caller's run, which
-/// polls the caller's handle (a cancelled one is `Cancelled`, with zero
-/// consumption), and begins the session already admitted, so the meter's
-/// cancelled handle is observed at the first charge as the located incomplete
-/// result and never as `CallFailure::Cancelled`.
+/// polls the caller's handle (a cancelled one is `Cancelled`), and begins the
+/// session already admitted, so the context's cancelled handle is observed as
+/// the located stopped result and never as `CallFailure::Cancelled`.
 #[trace("FR-401-AC-9", "FR-401-AC-10", "TC-1191")]
 #[test]
-fn call_supplied_polls_the_callers_handle_and_the_meters_at_the_first_charge() {
+fn call_supplied_polls_the_callers_handle_and_the_contexts_at_the_first_call() {
     use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
     use fsl_eval::value::CheckedPackageEvaluation as _;
 
     let package = package(vec![two_arguments()]);
     let objects = ObjectEnvironment::default();
     let name = QualifiedName::unqualified("g").unwrap();
-    let run_over = |handle: Cancel, meter_handle: Option<Cancel>| {
+    let run_over = |handle: Cancel, context_handle: Option<Cancel>| {
         let mut run = SuppliedRun::new(SuppliedLimits::default(), handle).unwrap();
-        let meter_bounds = route::bounds();
-        let mut meter = route::root(&meter_bounds);
-        if let Some(handle) = meter_handle {
-            meter = meter.with_cancel(handle);
-        }
-        let result =
-            package.call_supplied(&name, vec![int(3), int(4)], &objects, &mut meter, &mut run);
-        (result, meter)
+        let bounds = bounds_over(context_handle);
+        let mut ctx = route::root(&bounds);
+        package.call_supplied(&name, vec![int(3), int(4)], &objects, &mut ctx, &mut run)
     };
 
-    for meter_handle in [Some(Cancel::new()), None] {
-        let (result, meter) = run_over(cancelled(CancelCause::Requested), meter_handle);
+    for context_handle in [Some(Cancel::new()), None] {
+        let result = run_over(cancelled(CancelCause::Requested), context_handle);
         assert!(matches!(
             result,
             Err(CallFailure::Cancelled(CancelCause::Requested))
         ));
-        assert_no_consumption(&meter);
     }
 
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let handle = cancelled(cause);
         let caller = Cancel::new();
-        let (result, meter) = run_over(caller.clone(), Some(handle.clone()));
+        let result = run_over(caller.clone(), Some(handle.clone()));
         assert_eq!(caller.tripped(), None, "the caller's handle is not tripped");
         let evaluation = result.expect("an evaluation, not Cancelled");
-        assert!(matches!(
-            &evaluation.outcome,
-            FamilyOutcome::Evaluated(Outcome::Incomplete(record))
-                if record.charge_point == ChargePoint::FunctionCall
-        ));
-        assert_no_consumption(&meter);
+        assert!(
+            matches!(
+                &evaluation.outcome,
+                FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::Cancelled {
+                    cause: stopped
+                })) if *stopped == cause
+            ),
+            "{evaluation:?}"
+        );
+        assert!(evaluation.location.is_some(), "the stop is located");
         assert_eq!(handle.tripped(), Some(cause));
     }
 
-    for meter_handle in [Some(Cancel::new()), None] {
-        let (result, meter) = run_over(Cancel::new(), meter_handle);
+    for context_handle in [Some(Cancel::new()), None] {
+        let result = run_over(Cancel::new(), context_handle);
         assert!(matches!(
             result.map(|e| e.outcome),
             Ok(FamilyOutcome::Evaluated(Outcome::Completed(
                 Value::Boolean(true)
             )))
         ));
-        assert_eq!(work(&meter), 1);
     }
 }
 
 /// FR-262-AC-12 for `Begin` of a call and of a checked expression through the
-/// adapter: the meter's cancelled handle ends it with the handle's cause and
-/// no consumption; an uncancelled handle, or none, gives a session.
+/// adapter: the context's cancelled handle ends it with the handle's cause; an
+/// uncancelled handle gives a session.
 #[trace("FR-262-AC-12")]
 #[test]
-fn begin_of_a_call_and_of_an_expression_observes_the_meters_handle() {
+fn begin_of_a_call_and_of_an_expression_observes_the_contexts_handle() {
     use filament_semantic_value::checking::CheckMode;
 
     let package = package(vec![two_arguments()]);
@@ -789,56 +748,49 @@ fn begin_of_a_call_and_of_an_expression_observes_the_meters_handle() {
             CheckingLimits::default(),
         )
         .unwrap();
-    let meter_with = |handle: Option<Cancel>| {
-        let meter = Meter::new(UNLIMITED);
-        match handle {
-            Some(handle) => meter.with_cancel(handle),
-            None => meter,
-        }
-    };
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let mut registry = Registry::new(Closure::new(&package));
-        let mut meter = meter_with(Some(cancelled(cause)));
+        let bounds = bounds_over(Some(cancelled(cause)));
+        let mut ctx = route::root(&bounds);
         let refused = registry.begin_call(
             key.clone(),
             vec![int(3), int(4)],
             SessionLimits::default(),
             &objects,
-            &mut meter,
+            ctx.exec_mut(),
         );
         assert!(matches!(refused, Err(CallFailure::Cancelled(c)) if c == cause));
-        assert_no_consumption(&meter);
-        let mut meter = meter_with(Some(cancelled(cause)));
+        let mut ctx = route::root(&bounds);
         let refused = registry.begin_expression(
             &expression,
             vec![int(3), int(4)],
             SessionLimits::default(),
             &objects,
-            &mut meter,
+            ctx.exec_mut(),
         );
         assert!(matches!(refused, Err(CallFailure::Cancelled(c)) if c == cause));
-        assert_no_consumption(&meter);
     }
     for handle in [Some(Cancel::new()), None] {
         let mut registry = Registry::new(Closure::new(&package));
-        let mut meter = meter_with(handle.clone());
+        let bounds = bounds_over(handle);
+        let mut ctx = route::root(&bounds);
         assert!(registry
             .begin_call(
                 key.clone(),
                 vec![int(3), int(4)],
                 SessionLimits::default(),
                 &objects,
-                &mut meter
+                ctx.exec_mut()
             )
             .is_ok());
-        let mut meter = meter_with(handle);
+        let mut ctx = route::root(&bounds);
         assert!(registry
             .begin_expression(
                 &expression,
                 vec![int(3), int(4)],
                 SessionLimits::default(),
                 &objects,
-                &mut meter
+                ctx.exec_mut()
             )
             .is_ok());
     }
@@ -905,18 +857,13 @@ fn a_registered_body_for_f_runs_for_the_root_and_the_requesting_body() {
             vec![int(3)],
             SessionLimits::default(),
             &objects,
-            &mut meter,
+            meter.exec_mut(),
         )
         .unwrap()
         .run()
         .unwrap();
     assert_eq!(completed_int(&result), Some(7));
     assert_eq!(begun.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        meter.admitted_charges().len(),
-        1,
-        "one function.call, no body charge"
-    );
 
     let (mut registry, begun) = fresh();
     register_request(&mut registry, requester.clone(), f_key, vec![int(3)]);
@@ -928,7 +875,7 @@ fn a_registered_body_for_f_runs_for_the_root_and_the_requesting_body() {
             vec![int(1)],
             SessionLimits::default(),
             &objects,
-            &mut meter,
+            meter.exec_mut(),
         )
         .unwrap()
         .run()
@@ -939,89 +886,6 @@ fn a_registered_body_for_f_runs_for_the_root_and_the_requesting_body() {
         "the requester resumed with 7"
     );
     assert_eq!(begun.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        meter.admitted_charges().len(),
-        2,
-        "one function.call per application"
-    );
-}
-
-/// FR-262-AC-12 run 2: the meter's handle trips with `Deadline` at an
-/// admission poll point inside the supplied-value run (here the tenth, within
-/// the second argument), so `Begin` of the call and of the checked expression
-/// each return `Cancelled(Deadline)` with no session and zero consumption.
-#[trace("FR-262-AC-12", "TC-1191")]
-#[test]
-fn begin_observes_a_handle_that_trips_during_admission() {
-    use std::sync::Mutex;
-
-    use filament_semantic_value::checking::CheckMode;
-
-    const TRIP_AT: usize = 10;
-    let package = package(vec![two_arguments()]);
-    let objects = ObjectEnvironment::default();
-    let key = identity(&package, "g");
-    let expression = package
-        .checker_record()
-        .check_expression(
-            vec![("x".to_owned(), range(0, 9)), ("y".to_owned(), range(0, 9))],
-            &Expression::boolean(true),
-            None,
-            CheckMode::Kernel,
-            CheckingLimits::default(),
-        )
-        .unwrap();
-    let tripping = || {
-        let polls = Arc::new(AtomicUsize::new(0));
-        let token: Arc<Mutex<Option<Cancel>>> = Arc::new(Mutex::new(None));
-        let (observed, held) = (Arc::clone(&polls), Arc::clone(&token));
-        let cancel = Cancel::observing(move || {
-            if observed.fetch_add(1, Ordering::SeqCst) + 1 == TRIP_AT {
-                held.lock()
-                    .unwrap()
-                    .as_ref()
-                    .unwrap()
-                    .cancel(CancelCause::Deadline);
-            }
-        });
-        *token.lock().unwrap() = Some(cancel.clone());
-        (cancel, polls)
-    };
-
-    let mut registry = Registry::new(Closure::new(&package));
-    let (cancel, polls) = tripping();
-    let meter_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
-        let mut meter = route::root(&meter_bounds);
-    let refused = registry.begin_call(
-        key,
-        vec![int(3), int(4)],
-        SessionLimits::default(),
-        &objects,
-        &mut meter,
-    );
-    assert!(matches!(
-        refused,
-        Err(CallFailure::Cancelled(CancelCause::Deadline))
-    ));
-    assert!(polls.load(Ordering::SeqCst) >= TRIP_AT);
-    assert_no_consumption(&meter);
-
-    let (cancel, polls) = tripping();
-    let meter_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
-        let mut meter = route::root(&meter_bounds);
-    let refused = registry.begin_expression(
-        &expression,
-        vec![int(3), int(4)],
-        SessionLimits::default(),
-        &objects,
-        &mut meter,
-    );
-    assert!(matches!(
-        refused,
-        Err(CallFailure::Cancelled(CancelCause::Deadline))
-    ));
-    assert!(polls.load(Ordering::SeqCst) >= TRIP_AT);
-    assert_no_consumption(&meter);
 }
 
 pub(super) mod lifecycle;
