@@ -2020,13 +2020,9 @@ pub(super) fn next_cell(from: &[Sign], to: &[Sign]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, OnceLock};
-
     use filament_exact::{Cancel, CancelCause};
     use fsl_eval::automaton::position_automaton;
     use fsl_eval::simulation::model::TimedSystem;
-    use fsl_foundation::exec::Exec;
     use ix_trace_rs::trace;
 
     use super::super::search::{Judged, Searched};
@@ -2048,10 +2044,12 @@ mod tests {
             ),
         );
         let system = world.system();
-        let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+        let setup = crate::zone_check::test_exec::bounds(Cancel::new());
+        let setup_ctx = crate::zone_check::test_exec::context(&setup);
+        let timed = TimedSystem::new(&system, "M", &setup_ctx).expect("a timed subject");
         let clause = world.package.checked().temporal_clauses()[0].clause();
         let instances = system
-            .claim_instances(&clause.over().1)
+            .claim_instances(&clause.over().1, &setup, setup_ctx.builder())
             .expect("claim instances");
         let instance = instances.first();
         for cause in [
@@ -2059,41 +2057,28 @@ mod tests {
             Some(CancelCause::Deadline),
             None,
         ] {
-            let slot = Arc::new(OnceLock::<Cancel>::new());
-            let weak = Arc::downgrade(&slot);
-            let remaining = Arc::new(AtomicUsize::new(0));
-            let countdown = Arc::clone(&remaining);
-            let cancel = Cancel::observing(move || {
-                let previous = countdown
-                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1));
-                if let (Ok(1), Some(cause)) = (previous, cause) {
-                    weak.upgrade()
-                        .expect("test slot")
-                        .get()
-                        .expect("cancel handle")
-                        .cancel(cause);
-                }
-            });
-            slot.set(cancel.clone()).expect("initialize cancel");
             let limits = ZoneCheckLimits {
                 max_check_work: Some(if cause.is_some() { 4 } else { 2 }),
                 ..ZoneCheckLimits::default()
             };
-            let bounds = crate::zone_check::test_exec::bounds(cancel.clone());
-            let exec = Exec::route_root(&bounds, crate::zone_check::test_exec::owner());
-            let mut automaton = position_automaton(clause, limits.max_automaton_states, &exec)
-                .expect("clocked automaton");
-            let q = automaton.initial().expect("initial claim state");
-            let mut run = Run::new(&timed, Judged::StateGraph, None, &[], limits, &exec);
+            let bounds = crate::zone_check::test_exec::bounds(Cancel::new());
+            let mut ctx = crate::zone_check::test_exec::context(&bounds);
+            let builder = ctx.builder().clone();
+            let mut automaton =
+                position_automaton(clause, limits.max_automaton_states, &bounds, &builder)
+                    .expect("clocked automaton");
+            let q = automaton.initial(&bounds, &builder).expect("initial claim state");
+            let mut run = Run::new(&timed, Judged::StateGraph, None, &[], limits, &mut ctx)
+                .unwrap_or_else(|_| panic!("a run"));
             let Ok(Some(state)) =
                 run.visit_starts(|_, _, state| Ok(Some(state.discrete().clone())))
             else {
                 panic!("one initial state")
             };
             let dim = timed.places().len() + automaton.clock_count() + 2;
-            let bounds = vec![Some(BigInt::from(200)); dim - 1];
+            let widths = vec![Some(BigInt::from(200)); dim - 1];
             let mut live =
-                subject_view(instance, &mut automaton, q, &BTreeSet::new(), dim, &bounds);
+                subject_view(instance, &mut automaton, q, &BTreeSet::new(), dim, &widths);
             let vertex = LiveVertex {
                 state,
                 q,
@@ -2109,7 +2094,9 @@ mod tests {
                 run.add_vertex(&mut live, vertex.clone(), None, None),
                 Ok(Some(0))
             ));
-            remaining.store(2, Ordering::Relaxed);
+            if let Some(cause) = cause {
+                bounds.cancel().cancel(cause);
+            }
             let result = run.add_vertex(&mut live, vertex, None, None);
             let Err(Halt::Outcome(outcome)) = result else {
                 panic!("coverage must stop")
@@ -2124,7 +2111,7 @@ mod tests {
                     |_| ZoneStop::Cancelled,
                 )
             );
-            assert_eq!(cancel.tripped(), cause);
+            assert_eq!(bounds.cancel().tripped(), cause);
             assert_eq!(live.product.vertices.len(), 1);
             assert!(live.product.edges.is_empty());
         }

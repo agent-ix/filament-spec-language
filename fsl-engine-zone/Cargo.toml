@@ -35,6 +35,7 @@ test-support = ["fsl-engine-kernel/test-support"]
 [dev-dependencies]
 base64 = "0.22"
 filament-canonical = { workspace = true }
+filament-eval = { workspace = true }
 fsl-certificate-mutation = { path = "../fsl-certificate-mutation" }
 fsl-cst = { path = "../fsl-cst" }
 fsl-definitional-reference = { path = "../fsl-definitional-reference" }

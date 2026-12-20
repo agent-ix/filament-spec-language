@@ -2,6 +2,7 @@
 //! Ownership and exact boundaries of task-region intersections.
 
 use super::*;
+use fsl_eval::context::EvalContext;
 use ix_trace_rs::trace;
 
 fn cut(i: usize, j: usize, value: i64, strict: bool) -> Cut {
@@ -124,7 +125,7 @@ fn empty_and_invalid_cut_controls_keep_the_existing_order() {
 
 /// The recursive region walk [`RegionWalk::regions`] replaces, kept as the
 /// oracle it is compared with.
-impl RegionWalk<'_> {
+impl RegionWalk<'_, '_, '_> {
     fn regions_recursive(&self, zone: &Dbm) -> Done<Vec<Dbm>> {
         let mut out = Vec::new();
         if zone.is_empty() {
@@ -280,10 +281,10 @@ impl RegionWalk<'_> {
     }
 }
 
-/// A ledger over `exec` whose `zone_check.max_check_work` is `work`.
-fn ledger<'e>(exec: &'e Exec<'e>, work: u64) -> Ledger<'e> {
+/// A ledger over `ctx` whose `zone_check.max_check_work` is `work`.
+fn ledger<'e, 'b>(ctx: &'e mut EvalContext<'b>, work: u64) -> Ledger<'e, 'b> {
     Ledger::new(
-        exec,
+        ctx,
         ZoneCheckLimits {
             max_check_work: Some(work),
             ..ZoneCheckLimits::default()
@@ -376,10 +377,12 @@ fn the_region_walk_matches_the_recursive_walk() {
             u64::MAX
         };
         let bounds = crate::zone_check::test_exec::bounds(filament_exact::Cancel::new());
-        let expected_exec = Exec::route_root(&bounds, crate::zone_check::test_exec::owner());
-        let actual_exec = Exec::route_root(&bounds, crate::zone_check::test_exec::owner());
-        let (expected_ledger, actual_ledger) =
-            (ledger(&expected_exec, work), ledger(&actual_exec, work));
+        let mut expected_ctx = crate::zone_check::test_exec::context(&bounds);
+        let mut actual_ctx = crate::zone_check::test_exec::context(&bounds);
+        let (expected_ledger, actual_ledger) = (
+            ledger(&mut expected_ctx, work),
+            ledger(&mut actual_ctx, work),
+        );
         let expected = outcome(
             RegionWalk {
                 ledger: &expected_ledger,
@@ -443,8 +446,8 @@ fn a_hundred_thousand_diagonals_refine_on_a_small_stack() {
         let zone = Dbm::universe(3);
         let walk = |diagonals: &[Diagonal], work| {
             let bounds = crate::zone_check::test_exec::bounds(filament_exact::Cancel::new());
-            let exec = Exec::route_root(&bounds, crate::zone_check::test_exec::owner());
-            let ledger = ledger(&exec, work);
+            let mut ctx = crate::zone_check::test_exec::context(&bounds);
+            let ledger = ledger(&mut ctx, work);
             let found = RegionWalk {
                 ledger: &ledger,
                 dim: 3,

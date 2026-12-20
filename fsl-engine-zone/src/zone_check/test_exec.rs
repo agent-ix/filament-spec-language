@@ -28,3 +28,27 @@ pub(crate) fn owner() -> StorageOwner {
         "analysis.retained_bytes",
     )
 }
+
+/// Exact arithmetic under the test bounds and a storage no test model fills.
+pub(crate) fn numbers() -> crate::numbers::Numbers<'static> {
+    static CONTEXT: std::sync::OnceLock<(Bounds, StorageBudget)> = std::sync::OnceLock::new();
+    let (bounds, storage) = CONTEXT.get_or_init(|| {
+        (
+            bounds(Cancel::new()),
+            StorageBudget::new(StorageClass::Retained, 1 << 30),
+        )
+    });
+    crate::numbers::Numbers::under(bounds, storage)
+}
+
+/// A route-root evaluation context over `bounds`.
+pub(crate) fn context(bounds: &Bounds) -> fsl_eval::context::EvalContext<'_> {
+    fsl_eval::context::EvalContext::route_root(
+        bounds,
+        filament_eval::StorageLimits::default(),
+        fsl_eval::context::StorageSettings {
+            builder: "storage.builder_bytes",
+            pending: "storage.pending_bytes",
+        },
+    )
+}

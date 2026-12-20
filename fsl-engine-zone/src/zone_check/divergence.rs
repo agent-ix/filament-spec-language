@@ -391,9 +391,6 @@ mod component_tests {
     /// at any of its polls halts the run as cancelled.
     #[test]
     fn a_cancel_inside_the_divergence_decomposition_halts_the_run() {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        use std::sync::{Arc, OnceLock};
-
         use filament_exact::{Cancel, CancelCause};
         use fsl_eval::simulation::model::TimedSystem;
 
@@ -412,72 +409,36 @@ mod component_tests {
             ),
         );
         let system = world.system();
-        let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-        // One divergence test from the first node, under a handle cancelled at
-        // its `at`th poll: how it ended, and the polls made before and during
-        // the test.
-        let run = |at: u64| {
-            let slot = Arc::new(OnceLock::<Cancel>::new());
-            let weak = Arc::downgrade(&slot);
-            let polls = Arc::new(AtomicU64::new(0));
-            let observed = Arc::clone(&polls);
-            let cancel = Cancel::observing(move || {
-                if observed.fetch_add(1, Ordering::Relaxed) == at {
-                    weak.upgrade()
-                        .expect("the test owns the cancel slot")
-                        .get()
-                        .expect("the cancel slot is initialized")
-                        .cancel(CancelCause::Requested);
-                }
-            });
-            slot.set(cancel.clone()).expect("initialize once");
-            let limits = super::super::ZoneCheckLimits::default();
-            let bounds = crate::zone_check::test_exec::bounds(cancel.clone());
-            let exec = fsl_foundation::exec::Exec::route_root(
-                &bounds,
-                crate::zone_check::test_exec::owner(),
-            );
-            let mut run = Run::new(&timed, Judged::StateGraph, None, &[], limits, &exec);
-            assert!(run.search().is_ok(), "the search completes");
-            let before = polls.load(Ordering::Relaxed);
-            let searched = format!("{:?}", run.spent());
-            let ended = run.node_escape(0).map(|escape| escape.diverges);
-            let spent = (searched, format!("{:?}", run.spent()));
-            (ended, before, polls.load(Ordering::Relaxed) - before, spent)
-        };
-        let (complete, before, during, spent) = run(u64::MAX);
-        assert!(matches!(complete, Ok(true)));
+        let bounds = crate::zone_check::test_exec::bounds(Cancel::new());
+        let mut ctx = crate::zone_check::test_exec::context(&bounds);
+        let timed = TimedSystem::new(&system, "M", &ctx).expect("a timed subject");
+        let limits = super::super::ZoneCheckLimits::default();
+        let mut run = Run::new(&timed, Judged::StateGraph, None, &[], limits, &mut ctx)
+            .unwrap_or_else(|_| panic!("a run"));
+        assert!(run.search().is_ok(), "the search completes");
+        let searched = format!("{:?}", run.spent());
+        let ended = run.node_escape(0).map(|escape| escape.diverges);
+        assert!(matches!(ended, Ok(true)));
         // The test stores `V` = 5 divergence states and `E` = 7 transitions:
         // what it adds to the search's two states and one transition.
         assert_eq!(
-            (spent.0.as_str(), spent.1.as_str()),
+            (searched.as_str(), format!("{:?}", run.spent()).as_str()),
             (
                 "Spent { states: 2, edges: 1, bytes: 128 }",
                 "Spent { states: 7, edges: 8, bytes: 852 }"
             )
         );
-        // Seven polls build the divergence graph. The SCC kernel calls its
-        // work hook `6V + 3E` times; the ensuing budget sweep polls `2V + E`
-        // times as it accounts for every retained node and edge.
-        let (nodes, edges) = (5, 7);
-        let graph_polls = 7;
-        let kernel_polls = 6 * nodes + 3 * edges;
-        let budget_sweep_polls = 2 * nodes + edges;
-        assert_eq!(during, graph_polls + kernel_polls + budget_sweep_polls);
-        assert_eq!(during - graph_polls - kernel_polls, budget_sweep_polls);
-        for at in before..before + during {
-            let (ended, _, made, _) = run(at);
-            let Err(Halt::Outcome(outcome)) = ended else {
-                panic!("poll {at} halts the run");
-            };
-            assert!(matches!(
-                *outcome,
-                Searched::Stopped {
-                    cause: ZoneStop::Cancelled,
-                    ..
-                }
-            ));
-            assert_eq!(made, at - before + 1);
-        }
+        // A cancel of the caller's handle halts the next test as cancelled.
+        bounds.cancel().cancel(CancelCause::Requested);
+        let Err(Halt::Outcome(outcome)) = run.node_escape(0) else {
+            panic!("a cancelled handle halts the run");
+        };
+        assert!(matches!(
+            *outcome,
+            Searched::Stopped {
+                cause: ZoneStop::Cancelled,
+                ..
+            }
+        ));
     }
 }

@@ -174,7 +174,10 @@ mod tests {
         };
         assert_eq!(busy_period, n(988));
         assert!(!qpa_sequence.is_empty(), "exercise the demand test");
-        assert!(qpa_sequence.iter().all(|point| point <= &n(988)));
+        let num = crate::zone_check::test_exec::numbers();
+        assert!(qpa_sequence
+            .iter()
+            .all(|point| num.order(point, &n(988)).expect("order") != std::cmp::Ordering::Greater));
     }
 
     // Buttazzo (2005), Section 5.1/Figure 8, p. 15: published U=1.25=5/4.

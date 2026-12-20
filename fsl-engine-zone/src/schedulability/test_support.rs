@@ -6,6 +6,7 @@ use crate::task_admission::schedule as admission;
 use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet};
 use filament_exact::Identifier;
 use filament_exact::{Cancel, Integer, Rational};
+use fsl_foundation::exec::Exec;
 use fsl_foundation::QualifiedName;
 use fsl_replay_base::certificate::closed_form::task_set::vocabulary::{
     ClosedFormScheduleClaim, ClosedFormTask, ScheduleSubject,
@@ -15,7 +16,8 @@ use fsl_replay_base::proof_result::closed_form_outcome::{ClosedFormOutcome, Task
 use super::{analyze, ScheduleLimits};
 
 pub(super) fn rational(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator))
+    let num = crate::zone_check::test_exec::numbers();
+    num.ratio(&Integer::from(numerator), &Integer::from(denominator))
         .expect("nonzero denominator")
 }
 
@@ -24,7 +26,9 @@ pub(super) fn n(value: i64) -> Rational {
 }
 
 pub(super) fn id(name: &str) -> Identifier {
-    Identifier::new(name).expect("literal task identifier")
+    let num = crate::zone_check::test_exec::numbers();
+    Identifier::construct(name.to_owned(), num.bounds(), num.storage())
+        .expect("literal task identifier")
 }
 
 pub(super) fn task(name: &str, c: i64, t: i64, d: i64, priority: u64) -> ClosedFormTask {
@@ -46,13 +50,17 @@ pub(super) fn subject(
     policy: SchedulingPolicy,
 ) -> ScheduleSubject {
     let name = QualifiedName::new(vec![id(name)]).expect("one name segment");
-    let set = admission::task_set(name, tasks).expect("valid published task set");
-    admission::subject(set, ClosedFormScheduleClaim::Schedulable(policy))
+    let bounds = crate::zone_check::test_exec::bounds(Cancel::new());
+    let exec = Exec::route_root(&bounds, crate::zone_check::test_exec::owner());
+    let set = admission::task_set(name, tasks, &exec).expect("valid published task set");
+    admission::subject(set, ClosedFormScheduleClaim::Schedulable(policy), &exec)
         .expect("valid scheduling claim")
 }
 
 pub(super) fn run(subject: &ScheduleSubject) -> ClosedFormOutcome {
-    analyze(subject, &ScheduleLimits::default(), &Cancel::new())
+    let bounds = crate::zone_check::test_exec::bounds(Cancel::new());
+    let exec = Exec::route_root(&bounds, crate::zone_check::test_exec::owner());
+    analyze(subject, &ScheduleLimits::default(), &exec)
 }
 
 pub(super) fn assert_responses(points: &[TaskFixpoint], expected: &[(&str, i64)]) {

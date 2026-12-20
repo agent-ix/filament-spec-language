@@ -129,8 +129,9 @@ mod tests {
                 })
                 .collect(),
         };
-        let cancel = Cancel::new();
-        let mut pace = Pace::new(&cancel, super::super::DEFAULT_MAX_DEMAND_POINTS);
+        let bounds = crate::zone_check::test_exec::bounds(Cancel::new());
+        let exec = fsl_foundation::exec::Exec::route_root(&bounds, crate::zone_check::test_exec::owner());
+        let mut pace = Pace::new(&exec, super::super::DEFAULT_MAX_DEMAND_POINTS);
         let Ok(Jobs::Met(windows)) = jobs(own, &level, &n(1500), &mut pace) else {
             panic!("published busy window must close below the measurement bound");
         };

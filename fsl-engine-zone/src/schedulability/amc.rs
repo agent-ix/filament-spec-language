@@ -185,7 +185,9 @@ mod tests {
             .into_iter()
             .map(|task| ClosedFormTask {
                 arrival: Arrival::Sporadic {
-                    min_interarrival: admission::interval(&task.arrival).clone(),
+                    min_interarrival: crate::zone_check::test_exec::numbers()
+                        .copy(admission::interval(&task.arrival))
+                        .expect("copy"),
                 },
                 ..task
             })
