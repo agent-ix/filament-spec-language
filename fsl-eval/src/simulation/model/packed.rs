@@ -5,7 +5,10 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{EffectiveId, EnumMember, Integer, ObjectReference, Value, ValueType};
+use filament_exact::{
+    evaluate_integer_arithmetic, Bounds, EffectiveId, EnumMember, Integer, IntegerArithmetic,
+    ObjectReference, OptionValue, Outcome, Stop, StorageBox, StorageBudget, Value, ValueType,
+};
 use fsl_semantics::model::state::{ModelState, StateField, StateObject, StatePopulation};
 use ix_trace_rs::implements;
 
@@ -58,19 +61,30 @@ impl CanonicalModelSnapshot {
 }
 
 impl PackedModelSnapshot {
-    pub(crate) fn pack(layout: Arc<PackedLayout>, state: &ModelSimState) -> Option<Self> {
-        Some(Self {
-            state: layout.pack(state.state())?,
-            layout,
-            provenance: state.provenance().clone(),
-        })
+    pub(crate) fn pack(
+        layout: Arc<PackedLayout>,
+        state: &ModelSimState,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Self>, Stop> {
+        Ok(layout
+            .pack(state.state(), bounds, storage)?
+            .map(|packed| Self {
+                state: packed,
+                layout,
+                provenance: state.provenance().clone(),
+            }))
     }
 
-    pub(crate) fn unpack(&self) -> Option<ModelSimState> {
-        Some(ModelSimState::from_packed_parts(
-            self.layout.unpack(&self.state)?,
-            self.provenance.clone(),
-        ))
+    pub(crate) fn unpack(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<ModelSimState>, Stop> {
+        Ok(self
+            .layout
+            .unpack(&self.state, bounds, storage)?
+            .map(|state| ModelSimState::from_packed_parts(state, self.provenance.clone())))
     }
 }
 
@@ -114,8 +128,8 @@ impl PackedField {
 enum PackedValueType {
     Boolean,
     Integer {
-        lower: Integer,
-        upper: Integer,
+        lower: StorageBox<Integer>,
+        upper: StorageBox<Integer>,
         bits: u8,
     },
     Enum {
@@ -128,56 +142,86 @@ enum PackedValueType {
     },
     Option {
         payload: Box<PackedValueType>,
-        payload_type: ValueType,
+        payload_type: StorageBox<ValueType>,
     },
 }
 
 impl PackedLayout {
-    /// Derive the fixed layout from checked population and field declarations.
+    /// Derive the fixed layout from checked population and field declarations;
+    /// `None` when they have no finite packed form.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of copying a declared bound or payload type.
     #[implements("FR-101-AC-21")]
     pub(crate) fn new(
         populations: &[StatePopulation],
         universes: &BTreeMap<DeclarationKey, Vec<String>>,
         fields: &BTreeMap<DeclarationKey, std::sync::Arc<Vec<StateField>>>,
         references: &BTreeMap<EffectiveId, Vec<ObjectReference>>,
-    ) -> Option<Self> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Self>, Stop> {
         let mut packed_populations = Vec::with_capacity(populations.len());
         let mut bit_len = 0usize;
         for population in populations {
-            let object_keys = universes.get(&population.key)?;
+            let Some(object_keys) = universes.get(&population.key) else {
+                return Ok(None);
+            };
             let mut objects = Vec::with_capacity(object_keys.len());
             for object_key in object_keys {
                 let mut variants = Vec::with_capacity(population.member_types.len());
                 for type_identity in &population.member_types {
-                    let declared = fields.get(type_identity)?;
-                    let packed_fields = declared
-                        .iter()
-                        .map(|field| {
-                            Some(PackedField {
-                                key: field.key.clone(),
-                                optional: field.optional,
-                                value: PackedValueType::new(&field.value_type, references, 0)?,
-                            })
-                        })
-                        .collect::<Option<Vec<_>>>()?;
-                    let variant_bits = packed_fields
-                        .iter()
-                        .try_fold(0usize, |bits, field| bits.checked_add(field.bit_len()?))?;
+                    let Some(declared) = fields.get(type_identity) else {
+                        return Ok(None);
+                    };
+                    let mut packed_fields = Vec::with_capacity(declared.len());
+                    let mut variant_bits = 0usize;
+                    for field in declared.iter() {
+                        let Some(value) = PackedValueType::new(
+                            &field.value_type,
+                            references,
+                            0,
+                            bounds,
+                            storage,
+                        )?
+                        else {
+                            return Ok(None);
+                        };
+                        let packed = PackedField {
+                            key: field.key.clone(),
+                            optional: field.optional,
+                            value,
+                        };
+                        let Some(bits) = packed
+                            .bit_len()
+                            .and_then(|bits| variant_bits.checked_add(bits))
+                        else {
+                            return Ok(None);
+                        };
+                        variant_bits = bits;
+                        packed_fields.push(packed);
+                    }
                     variants.push(PackedObjectType {
                         identity: type_identity.clone(),
                         fields: packed_fields,
                         bit_len: variant_bits,
                     });
                 }
-                if variants.is_empty() {
-                    return None;
-                }
-                let type_bits = bits_for_count(variants.len())?;
-                let payload_bits = variants.iter().map(|variant| variant.bit_len).max()?;
-                let object_bits = 1usize
-                    .checked_add(usize::from(type_bits))?
-                    .checked_add(payload_bits)?;
-                bit_len = bit_len.checked_add(object_bits)?;
+                let (Some(type_bits), Some(payload_bits)) = (
+                    bits_for_count(variants.len()),
+                    variants.iter().map(|variant| variant.bit_len).max(),
+                ) else {
+                    return Ok(None);
+                };
+                let Some(next) = 1usize
+                    .checked_add(usize::from(type_bits))
+                    .and_then(|bits| bits.checked_add(payload_bits))
+                    .and_then(|bits| bit_len.checked_add(bits))
+                else {
+                    return Ok(None);
+                };
+                bit_len = next;
                 objects.push(PackedObject {
                     key: object_key.clone(),
                     variants,
@@ -190,21 +234,33 @@ impl PackedLayout {
                 objects,
             });
         }
-        Some(Self {
+        Ok(Some(Self {
             populations: packed_populations,
             bit_len,
-        })
+        }))
     }
 
     /// Pack a state in this layout, or return `None` when it lies outside it.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the integer offset arithmetic.
     #[implements("FR-101-AC-21")]
-    pub fn pack(&self, state: &ModelState) -> Option<PackedModelState> {
+    pub fn pack(
+        &self,
+        state: &ModelState,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<PackedModelState>, Stop> {
         if !state.extents.is_empty() || state.populations.len() != self.populations.len() {
-            return None;
+            return Ok(None);
         }
         let mut writer = BitWriter::default();
         for population in &self.populations {
-            let members = state.populations.get(&population.key)?;
+            bounds.poll()?;
+            let Some(members) = state.populations.get(&population.key) else {
+                return Ok(None);
+            };
             for object in &population.objects {
                 let Some(value) = members.get(object.key.as_str()) else {
                     writer.write_bit(false);
@@ -212,21 +268,24 @@ impl PackedLayout {
                     continue;
                 };
                 writer.write_bit(true);
-                let variant = object
+                let Some((index, variant)) = object
                     .variants
                     .iter()
-                    .position(|variant| variant.identity == value.type_identity)?;
-                writer.write(variant as u64, object.type_bits);
-                let variant = &object.variants[variant];
+                    .enumerate()
+                    .find(|(_, variant)| variant.identity == value.type_identity)
+                else {
+                    return Ok(None);
+                };
+                writer.write(index as u64, object.type_bits);
                 if value.fields.len() > variant.fields.len() {
-                    return None;
+                    return Ok(None);
                 }
                 if value
                     .fields
                     .keys()
                     .any(|key| !variant.fields.iter().any(|field| field.key == *key))
                 {
-                    return None;
+                    return Ok(None);
                 }
                 let start = writer.bit_len;
                 for field in &variant.fields {
@@ -235,13 +294,22 @@ impl PackedLayout {
                             if field.optional {
                                 writer.write_bit(true);
                             }
-                            field.value.pack(value, &mut writer)?;
+                            if field
+                                .value
+                                .pack(value, &mut writer, bounds, storage)?
+                                .is_none()
+                            {
+                                return Ok(None);
+                            }
                         }
                         None if field.optional => writer.write_bit(false),
-                        None => return None,
+                        None => return Ok(None),
                     }
                 }
-                writer.write_zeroes(object.payload_bits.checked_sub(writer.bit_len - start)?);
+                let Some(padding) = object.payload_bits.checked_sub(writer.bit_len - start) else {
+                    return Ok(None);
+                };
+                writer.write_zeroes(padding);
             }
             if members.keys().any(|key| {
                 !population
@@ -249,7 +317,7 @@ impl PackedLayout {
                     .iter()
                     .any(|object| object.key.as_str() == key.as_ref())
             }) {
-                return None;
+                return Ok(None);
             }
         }
         if state.populations.keys().any(|key| {
@@ -259,34 +327,78 @@ impl PackedLayout {
                 .any(|population| population.key == *key)
         }) || writer.bit_len != self.bit_len
         {
-            return None;
+            return Ok(None);
         }
-        Some(PackedModelState(writer.bytes))
+        Ok(Some(PackedModelState(writer.bytes)))
     }
 
-    /// Reconstruct the typed state represented by `packed`.
+    /// Reconstruct the typed state represented by `packed`; `None` when the
+    /// bytes are not a state of this layout.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of rebuilding a field value.
     #[implements("FR-101-AC-21")]
-    pub fn unpack(&self, packed: &PackedModelState) -> Option<ModelState> {
+    pub fn unpack(
+        &self,
+        packed: &PackedModelState,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<ModelState>, Stop> {
         let mut reader = BitReader::new(&packed.0, self.bit_len);
         let mut populations = BTreeMap::new();
         for population in &self.populations {
+            bounds.poll()?;
             let mut members = BTreeMap::new();
             for object in &population.objects {
-                if !reader.read_bit()? {
-                    reader.skip(usize::from(object.type_bits) + object.payload_bits)?;
+                let Some(present) = reader.read_bit() else {
+                    return Ok(None);
+                };
+                if !present {
+                    if reader
+                        .skip(usize::from(object.type_bits) + object.payload_bits)
+                        .is_none()
+                    {
+                        return Ok(None);
+                    }
                     continue;
                 }
-                let type_index = usize::try_from(reader.read(object.type_bits)?).ok()?;
-                let variant = object.variants.get(type_index)?;
+                let Some(variant) = reader
+                    .read(object.type_bits)
+                    .and_then(|index| usize::try_from(index).ok())
+                    .and_then(|index| object.variants.get(index))
+                else {
+                    return Ok(None);
+                };
                 let start = reader.bit_index;
                 let mut fields = BTreeMap::new();
                 for field in &variant.fields {
-                    let present = !field.optional || reader.read_bit()?;
+                    let present = if field.optional {
+                        match reader.read_bit() {
+                            Some(present) => present,
+                            None => return Ok(None),
+                        }
+                    } else {
+                        true
+                    };
                     if present {
-                        fields.insert(field.key.clone(), field.value.unpack(&mut reader)?);
+                        let Some(value) = field.value.unpack(&mut reader, bounds, storage)? else {
+                            return Ok(None);
+                        };
+                        fields.insert(
+                            field.key.clone(),
+                            StorageBox::admitted(value, bounds, storage)?,
+                        );
                     }
                 }
-                reader.skip(object.payload_bits.checked_sub(reader.bit_index - start)?)?;
+                if object
+                    .payload_bits
+                    .checked_sub(reader.bit_index - start)
+                    .and_then(|padding| reader.skip(padding))
+                    .is_none()
+                {
+                    return Ok(None);
+                }
                 members.insert(
                     Arc::<str>::from(object.key.as_str()),
                     Arc::new(StateObject {
@@ -297,10 +409,18 @@ impl PackedLayout {
             }
             populations.insert(population.key.clone(), Arc::new(members));
         }
-        (reader.bit_index == self.bit_len).then_some(ModelState {
+        Ok((reader.bit_index == self.bit_len).then_some(ModelState {
             populations,
             extents: Vec::new(),
-        })
+        }))
+    }
+}
+
+/// The result of one kernel operation, with its stop as the error.
+fn completed<T>(outcome: Outcome<T>) -> Result<T, Stop> {
+    match outcome {
+        Outcome::Completed(value) => Ok(value),
+        Outcome::Stopped(stop) => Err(stop),
     }
 }
 
@@ -309,41 +429,68 @@ impl PackedValueType {
         value_type: &ValueType,
         references: &BTreeMap<EffectiveId, Vec<ObjectReference>>,
         depth: usize,
-    ) -> Option<Self> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Self>, Stop> {
         if depth > 16 {
-            return None;
+            return Ok(None);
         }
-        match value_type {
+        Ok(match value_type {
             ValueType::Boolean => Some(Self::Boolean),
             ValueType::Int(interval) => {
-                let distance = interval.upper().sub(interval.lower()).to_u64()?;
-                let cardinality = distance.checked_add(1)?;
+                let distance = completed(evaluate_integer_arithmetic(
+                    IntegerArithmetic::Subtract(interval.upper(), interval.lower()),
+                    None,
+                    bounds,
+                    storage,
+                ))?;
+                let Some(bits) = distance
+                    .to_u64()
+                    .and_then(|distance| distance.checked_add(1))
+                    .and_then(bits_for_u64)
+                else {
+                    return Ok(None);
+                };
                 Some(Self::Integer {
-                    lower: interval.lower().clone(),
-                    upper: interval.upper().clone(),
-                    bits: bits_for_u64(cardinality)?,
+                    lower: StorageBox::admitted(
+                        interval.lower().checked_copy(bounds, storage)?,
+                        bounds,
+                        storage,
+                    )?,
+                    upper: StorageBox::admitted(
+                        interval.upper().checked_copy(bounds, storage)?,
+                        bounds,
+                        storage,
+                    )?,
+                    bits,
                 })
             }
             ValueType::Enum(shape) => {
                 let variants: Vec<_> = shape.variants().cloned().collect();
-                Some(Self::Enum {
-                    bits: bits_for_count(variants.len())?,
-                    variants,
-                })
+                bits_for_count(variants.len()).map(|bits| Self::Enum { bits, variants })
             }
-            ValueType::Reference(target) => {
-                let references = references.get(target)?.clone();
-                Some(Self::Reference {
-                    bits: bits_for_count(references.len())?,
-                    references,
+            ValueType::Reference(target) => references.get(target).and_then(|references| {
+                bits_for_count(references.len()).map(|bits| Self::Reference {
+                    bits,
+                    references: references.clone(),
                 })
-            }
-            ValueType::Option(payload) => Some(Self::Option {
-                payload: Box::new(Self::new(payload, references, depth + 1)?),
-                payload_type: payload.as_ref().clone(),
             }),
+            ValueType::Option(payload) => {
+                let Some(inner) = Self::new(payload, references, depth + 1, bounds, storage)?
+                else {
+                    return Ok(None);
+                };
+                Some(Self::Option {
+                    payload: Box::new(inner),
+                    payload_type: StorageBox::admitted(
+                        payload.checked_copy(bounds, storage)?,
+                        bounds,
+                        storage,
+                    )?,
+                })
+            }
             _ => None,
-        }
+        })
     }
 
     fn bit_len(&self) -> Option<usize> {
@@ -356,69 +503,123 @@ impl PackedValueType {
         })
     }
 
-    fn pack(&self, value: &Value, writer: &mut BitWriter) -> Option<()> {
+    /// Write `value`; `None` when it lies outside this type.
+    fn pack(
+        &self,
+        value: &Value,
+        writer: &mut BitWriter,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<()>, Stop> {
         match (self, value) {
             (Self::Boolean, Value::Boolean(value)) => writer.write_bit(*value),
             (Self::Integer { lower, upper, bits }, Value::Integer(value)) => {
-                if value < lower || value > upper {
-                    return None;
+                if value < &**lower || value > &**upper {
+                    return Ok(None);
                 }
-                let offset = value.sub(lower).to_u64()?;
+                let offset = completed(evaluate_integer_arithmetic(
+                    IntegerArithmetic::Subtract(value, lower),
+                    None,
+                    bounds,
+                    storage,
+                ))?;
+                let Some(offset) = offset.to_u64() else {
+                    return Ok(None);
+                };
                 writer.write(offset, *bits);
             }
-            (Self::Enum { variants, bits, .. }, Value::Enum(value)) => {
-                let rank = variants
+            (Self::Enum { variants, bits }, Value::Enum(value)) => {
+                let Some(rank) = variants
                     .iter()
-                    .position(|variant| *variant == *value.variant())?;
-                if u32::try_from(rank).ok()? != value.rank() {
-                    return None;
-                }
+                    .position(|variant| *variant == *value.variant())
+                    .filter(|rank| u32::try_from(*rank).ok() == Some(value.rank()))
+                else {
+                    return Ok(None);
+                };
                 writer.write(rank as u64, *bits);
             }
             (Self::Reference { references, bits }, Value::Reference(value)) => {
-                let rank = references.iter().position(|reference| reference == value)?;
+                let Some(rank) = references.iter().position(|reference| reference == value) else {
+                    return Ok(None);
+                };
                 writer.write(rank as u64, *bits);
             }
             (Self::Option { payload, .. }, Value::Option(value)) => match value.payload() {
                 Some(value) => {
                     writer.write_bit(true);
-                    payload.pack(value, writer)?;
+                    return payload.pack(value, writer, bounds, storage);
                 }
                 None => writer.write_bit(false),
             },
-            _ => return None,
+            _ => return Ok(None),
         }
-        Some(())
+        Ok(Some(()))
     }
 
-    fn unpack(&self, reader: &mut BitReader<'_>) -> Option<Value> {
-        Some(match self {
-            Self::Boolean => Value::Boolean(reader.read_bit()?),
+    /// Read one value; `None` when the bits are not a value of this type.
+    fn unpack(
+        &self,
+        reader: &mut BitReader<'_>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Value>, Stop> {
+        Ok(match self {
+            Self::Boolean => reader.read_bit().map(Value::Boolean),
             Self::Integer { lower, bits, .. } => {
-                let offset = Integer::from(reader.read(*bits)?);
-                Value::Integer(lower.add(&offset))
+                let Some(offset) = reader.read(*bits) else {
+                    return Ok(None);
+                };
+                Some(Value::Integer(completed(evaluate_integer_arithmetic(
+                    IntegerArithmetic::Add(lower, &Integer::from(offset)),
+                    None,
+                    bounds,
+                    storage,
+                ))?))
             }
-            Self::Enum { variants, bits, .. } => {
-                let rank = usize::try_from(reader.read(*bits)?).ok()?;
-                let variant = variants.get(rank)?.clone();
-                Value::Enum(EnumMember::new(variant, u32::try_from(rank).ok()?))
+            Self::Enum { variants, bits } => {
+                let Some(rank) = reader.read(*bits).and_then(|rank| u32::try_from(rank).ok())
+                else {
+                    return Ok(None);
+                };
+                let Some(variant) = usize::try_from(rank)
+                    .ok()
+                    .and_then(|rank| variants.get(rank))
+                else {
+                    return Ok(None);
+                };
+                Some(Value::Enum(EnumMember::construct(
+                    variant.clone(),
+                    rank,
+                    bounds,
+                    storage,
+                )?))
             }
-            Self::Reference { references, bits } => {
-                let rank = usize::try_from(reader.read(*bits)?).ok()?;
-                Value::Reference(references.get(rank)?.clone())
-            }
+            Self::Reference { references, bits } => reader
+                .read(*bits)
+                .and_then(|rank| usize::try_from(rank).ok())
+                .and_then(|rank| references.get(rank))
+                .map(|reference| Value::Reference(reference.clone())),
             Self::Option {
                 payload,
                 payload_type,
             } => {
-                if reader.read_bit()? {
-                    filament_exact::OptionValue::from_admitted(
-                        payload_type.clone(),
-                        Some(payload.unpack(reader)?),
-                    )
+                let Some(present) = reader.read_bit() else {
+                    return Ok(None);
+                };
+                let payload = if present {
+                    let Some(value) = payload.unpack(reader, bounds, storage)? else {
+                        return Ok(None);
+                    };
+                    Some(value)
                 } else {
-                    filament_exact::OptionValue::from_admitted(payload_type.clone(), None)
-                }
+                    None
+                };
+                Some(completed(OptionValue::construct(
+                    payload_type.checked_copy(bounds, storage)?,
+                    payload,
+                    bounds,
+                    storage,
+                ))?)
             }
         })
     }
@@ -521,6 +722,63 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
 
+    /// Runs `run` under the fixture bounds and storage.
+    fn roomy<R>(run: impl FnOnce(&Bounds, &StorageBudget) -> R) -> R {
+        let (bounds, storage) = crate::test_support::context();
+        run(&bounds, &storage)
+    }
+
+    fn integer_type(lower: i64, upper: i64) -> ValueType {
+        roomy(|bounds, storage| {
+            ValueType::Int(
+                filament_exact::IntegerInterval::construct(
+                    Integer::from(lower),
+                    Integer::from(upper),
+                    bounds,
+                    storage,
+                )
+                .expect("nonempty integer range"),
+            )
+        })
+    }
+
+    fn option_value(payload_type: &ValueType, payload: Option<Value>) -> Value {
+        roomy(|bounds, storage| {
+            completed(OptionValue::construct(
+                payload_type
+                    .checked_copy(bounds, storage)
+                    .expect("roomy bounds"),
+                payload,
+                bounds,
+                storage,
+            ))
+            .expect("roomy bounds")
+        })
+    }
+
+    fn enum_value(variant: filament_exact::VariantId, rank: u32) -> Value {
+        roomy(|bounds, storage| {
+            Value::Enum(
+                EnumMember::construct(variant, rank, bounds, storage).expect("roomy bounds"),
+            )
+        })
+    }
+    fn pack(layout: &PackedLayout, state: &ModelState) -> Option<PackedModelState> {
+        roomy(|bounds, storage| layout.pack(state, bounds, storage).expect("roomy bounds"))
+    }
+
+    fn unpack(layout: &PackedLayout, packed: &PackedModelState) -> Option<ModelState> {
+        roomy(|bounds, storage| {
+            layout
+                .unpack(packed, bounds, storage)
+                .expect("roomy bounds")
+        })
+    }
+
+    fn admitted<T>(value: T) -> StorageBox<T> {
+        roomy(|bounds, storage| StorageBox::admitted(value, bounds, storage).expect("roomy bounds"))
+    }
+
     fn declaration(name: &str) -> DeclarationKey {
         DeclarationKey {
             package: "packed-test".to_owned(),
@@ -536,7 +794,7 @@ mod tests {
                     Arc::<str>::from("member"),
                     Arc::new(StateObject {
                         type_identity: declaration("object-type"),
-                        fields: BTreeMap::from([(declaration("field"), value)]),
+                        fields: BTreeMap::from([(declaration("field"), admitted(value))]),
                     }),
                 )])),
             )]),
@@ -570,34 +828,36 @@ mod tests {
             std::sync::Arc::new(vec![StateField {
                 key: declaration("field"),
                 name: "value".to_owned(),
-                value_type,
+                value_type: admitted(value_type),
                 optional: false,
             }]),
         )]);
-        PackedLayout::new(
-            &[population],
-            &BTreeMap::from([(declaration("population"), vec!["member".to_owned()])]),
-            &fields,
-            references,
-        )
+        roomy(|bounds, storage| {
+            PackedLayout::new(
+                &[population],
+                &BTreeMap::from([(declaration("population"), vec!["member".to_owned()])]),
+                &fields,
+                references,
+                bounds,
+                storage,
+            )
+            .expect("roomy bounds")
+        })
         .expect("bounded scalar types have a packed layout")
     }
 
     #[trace("TC-1417", "FR-101-AC-21")]
     #[test]
     fn bounded_integer_layout_round_trips_and_is_injective() {
-        let layout = layout(ValueType::Int(
-            filament_exact::IntegerInterval::new(Integer::from(-100_i64), Integer::from(100_i64))
-                .expect("nonempty integer range"),
-        ));
+        let layout = layout(integer_type(-100, 100));
         let states: Vec<_> = (-100..=100).map(state).collect();
         let packed: Vec<_> = states
             .iter()
-            .map(|state| layout.pack(state).expect("inside declared range"))
+            .map(|state| pack(&layout, state).expect("inside declared range"))
             .collect();
         for (expected, packed_state) in states.iter().zip(&packed) {
-            let unpacked = layout.unpack(packed_state).expect("unpack");
-            assert_eq!(layout.pack(&unpacked), Some(packed_state.clone()));
+            let unpacked = unpack(&layout, packed_state).expect("unpack");
+            assert_eq!(pack(&layout, &unpacked), Some(packed_state.clone()));
             let Value::Integer(unpacked_value) = &unpacked.populations[&declaration("population")]
                 ["member"]
                 .fields[&declaration("field")]
@@ -617,13 +877,17 @@ mod tests {
                 assert_eq!(packed[left] == packed[right], left == right);
             }
         }
-        assert!(layout.pack(&state(101)).is_none());
+        assert!(pack(&layout, &state(101)).is_none());
     }
 
     #[trace("TC-1417", "FR-101-AC-21")]
     #[test]
     fn unbounded_integer_type_has_no_packed_layout() {
-        assert!(PackedValueType::new(&ValueType::Integer, &BTreeMap::new(), 0).is_none());
+        assert!(roomy(|bounds, storage| {
+            PackedValueType::new(&ValueType::Integer, &BTreeMap::new(), 0, bounds, storage)
+        })
+        .expect("roomy bounds")
+        .is_none());
     }
 
     #[trace("TC-1417", "FR-101-AC-21")]
@@ -631,8 +895,8 @@ mod tests {
     fn boolean_enum_option_and_bounded_reference_values_round_trip() {
         let boolean_layout = layout(ValueType::Boolean);
         let boolean_state = state_with_value(Value::Boolean(true));
-        let boolean = boolean_layout.pack(&boolean_state).expect("boolean packs");
-        let boolean_unpacked = boolean_layout.unpack(&boolean).expect("boolean unpacks");
+        let boolean = pack(&boolean_layout, &boolean_state).expect("boolean packs");
+        let boolean_unpacked = unpack(&boolean_layout, &boolean).expect("boolean unpacks");
         assert!(matches!(
             field_value(&boolean_unpacked),
             Value::Boolean(true)
@@ -640,15 +904,22 @@ mod tests {
 
         let red = crate::test_ids::variant_id("packed-red");
         let blue = crate::test_ids::variant_id("packed-blue");
-        let enum_type = ValueType::Enum(filament_exact::EnumShape::new(
-            true,
-            [red.clone(), blue.clone()],
-        ));
+        let enum_type = roomy(|bounds, storage| {
+            ValueType::Enum(
+                filament_exact::EnumShape::construct(
+                    true,
+                    vec![red.clone(), blue.clone()],
+                    bounds,
+                    storage,
+                )
+                .expect("roomy bounds"),
+            )
+        });
         let enum_layout = layout(enum_type);
         for (variant, rank) in [(red, 0), (blue, 1)] {
-            let enum_state = state_with_value(Value::Enum(EnumMember::new(variant, rank)));
-            let packed = enum_layout.pack(&enum_state).expect("enum packs");
-            let enum_unpacked = enum_layout.unpack(&packed).expect("enum unpacks");
+            let enum_state = state_with_value(enum_value(variant, rank));
+            let packed = pack(&enum_layout, &enum_state).expect("enum packs");
+            let enum_unpacked = unpack(&enum_layout, &packed).expect("enum unpacks");
             let Value::Enum(actual) = field_value(&enum_unpacked) else {
                 panic!("unpacked enum keeps its type");
             };
@@ -659,19 +930,15 @@ mod tests {
             assert_eq!(actual.rank(), expected.rank());
         }
 
-        let bounded_integer = ValueType::Int(
-            filament_exact::IntegerInterval::new(Integer::from(0_i64), Integer::from(3_i64))
-                .expect("nonempty range"),
-        );
-        let option_type = ValueType::Option(std::sync::Arc::new(bounded_integer.clone()));
-        let option_layout = layout(option_type.clone());
+        let bounded_integer = integer_type(0, 3);
+        let option_type = roomy(|bounds, storage| {
+            ValueType::option(integer_type(0, 3), bounds, storage).expect("roomy bounds")
+        });
+        let option_layout = layout(option_type);
         for payload in [None, Some(Value::Integer(Integer::from(2_i64)))] {
-            let option_state = state_with_value(filament_exact::OptionValue::from_admitted(
-                option_type.clone(),
-                payload,
-            ));
-            let packed = option_layout.pack(&option_state).expect("option packs");
-            let option_unpacked = option_layout.unpack(&packed).expect("option unpacks");
+            let option_state = state_with_value(option_value(&bounded_integer, payload));
+            let packed = pack(&option_layout, &option_state).expect("option packs");
+            let option_unpacked = unpack(&option_layout, &packed).expect("option unpacks");
             let Value::Option(actual) = field_value(&option_unpacked) else {
                 panic!("unpacked option keeps its type");
             };
@@ -688,21 +955,25 @@ mod tests {
         }
 
         let target = crate::test_ids::effective_id("packed-target");
-        let reference = ObjectReference::new(
-            crate::test_ids::universe_id("packed-universe"),
-            target.clone(),
-            filament_exact::ObjectId::new("member").expect("valid object id"),
-        );
+        let reference = roomy(|bounds, storage| {
+            ObjectReference::construct(
+                crate::test_ids::universe_id("packed-universe"),
+                target.clone(),
+                filament_exact::ObjectId::construct("member".to_owned(), bounds, storage)
+                    .expect("valid object id"),
+                bounds,
+                storage,
+            )
+            .expect("roomy bounds")
+        });
         let reference_type = ValueType::Reference(target.clone());
         let reference_layout = layout_with_references(
             reference_type,
             &BTreeMap::from([(target, vec![reference.clone()])]),
         );
         let reference_state = state_with_value(Value::Reference(reference.clone()));
-        let packed = reference_layout
-            .pack(&reference_state)
-            .expect("bounded reference packs");
-        let reference_unpacked = reference_layout.unpack(&packed).expect("reference unpacks");
+        let packed = pack(&reference_layout, &reference_state).expect("bounded reference packs");
+        let reference_unpacked = unpack(&reference_layout, &packed).expect("reference unpacks");
         let Value::Reference(actual) = field_value(&reference_unpacked) else {
             panic!("unpacked reference keeps its type");
         };

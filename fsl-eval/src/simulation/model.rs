@@ -3570,9 +3570,15 @@ impl<'a> ModelSystem<'a> {
                 }
             }
         }
-        let layout =
-            PackedLayout::new(&self.populations, &self.universes, &self.fields, &references)
-                .map(std::sync::Arc::new);
+        let layout = PackedLayout::new(
+            &self.populations,
+            &self.universes,
+            &self.fields,
+            &references,
+            ctx.bounds(),
+            ctx.builder(),
+        )?
+        .map(std::sync::Arc::new);
         Ok(self.packed_layout.get_or_init(|| layout).clone())
     }
 
@@ -3586,7 +3592,10 @@ impl<'a> ModelSystem<'a> {
         state: &ModelSimState,
         ctx: &EvalContext<'_>,
     ) -> Result<Option<PackedModelState>, Stop> {
-        Ok(self.packed_layout(ctx)?.and_then(|layout| layout.pack(state.state())))
+        match self.packed_layout(ctx)? {
+            Some(layout) => layout.pack(state.state(), ctx.bounds(), ctx.builder()),
+            None => Ok(None),
+        }
     }
 
     /// Reconstruct the canonical RFC 8785 state key from a packed state.
@@ -3603,7 +3612,7 @@ impl<'a> ModelSystem<'a> {
             return Ok(None);
         };
         Ok(layout
-            .unpack(packed)
+            .unpack(packed, ctx.bounds(), ctx.builder())?
             .and_then(|state| self.encode_state_key(&state, identity_limits()).ok()))
     }
 
@@ -6297,7 +6306,10 @@ impl TransitionSystem for ModelSystem<'_> {
         ctx: &EvalContext<'_>,
     ) -> Result<Option<crate::simulation::PackedPayload>, ExpansionStop> {
         if let Some(layout) = self.packed_layout(ctx).map_err(walk::stopped)? {
-            if let Some(snapshot) = PackedModelSnapshot::pack(layout, state) {
+            if let Some(snapshot) =
+                PackedModelSnapshot::pack(layout, state, ctx.bounds(), ctx.builder())
+                    .map_err(walk::stopped)?
+            {
                 return Ok(Some(crate::simulation::PackedPayload::new(snapshot)));
             }
         }
@@ -6317,7 +6329,12 @@ impl TransitionSystem for ModelSystem<'_> {
         ctx: &EvalContext<'_>,
     ) -> Option<Result<Self::State, ExpansionStop>> {
         if let Some(snapshot) = payload.downcast_ref::<PackedModelSnapshot>() {
-            return Some(snapshot.unpack().ok_or_else(|| walk::stop(BROKEN)));
+            return Some(
+                snapshot
+                    .unpack(ctx.bounds(), ctx.builder())
+                    .map_err(walk::stopped)
+                    .and_then(|state| state.ok_or_else(|| walk::stop(BROKEN))),
+            );
         }
         let snapshot = payload.downcast_ref::<CanonicalModelSnapshot>()?;
         Some(
