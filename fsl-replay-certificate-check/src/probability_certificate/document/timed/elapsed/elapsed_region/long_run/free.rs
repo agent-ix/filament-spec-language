@@ -295,6 +295,7 @@ fn qualify_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::probability_certificate::ProbabilityBounds;
     use ix_trace_rs::trace;
 
     #[trace("FR-196-AC-29", "FR-196-AC-30", "FR-921-AC-33", "FSpec-FR-725-AC-16")]

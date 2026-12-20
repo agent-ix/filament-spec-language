@@ -2165,6 +2165,10 @@ mod tests {
             (ProbabilityObjective::Maximum, part(3, 4)),
             (ProbabilityObjective::Minimum, part(1, 4)),
         ] {
+            let cancel = Cancel::new();
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let certificate = ExactProbabilityCertificate {
                 values: BTreeMap::from([
                     (root.clone(), value.clone()),
@@ -2175,10 +2179,6 @@ mod tests {
                 .map(|(state, value)| ExactProbabilityValue { state, value })
                 .collect(),
             };
-            let cancel = Cancel::new();
-            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
-            let own_check = ProbabilityCheck::start(&own_bounds);
-            let meter = &own_check;
             let checked = check_values(
                 &graph,
                 &certificate,

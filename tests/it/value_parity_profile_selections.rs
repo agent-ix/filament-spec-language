@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{Integer, ScalarLimits, Value};
+use filament_exact::{Integer, Value, ValueLimits};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::{
     call_site, replay_value_parity, CanonicalAssignment, DependencyInput, EnvelopeSource,
@@ -18,7 +18,7 @@ use fsl_replay::{ReplayTargetMembers, WitnessPacket};
 use ix_trace_rs::trace;
 use serde_json::json;
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
+const UNLIMITED: ValueLimits = ValueLimits {
     integer_bits: u64::MAX,
     decimal_digits: u64::MAX,
     scale_expansion: u64::MAX,
@@ -27,9 +27,6 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     normalized_scalars: u64::MAX,
     unit_edges: u64::MAX,
     value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
 };
 
 fn source_identity() -> SourceIdentity {
@@ -153,7 +150,7 @@ fn a_unit_whose_lock_selects_profiles_replays_with_an_empty_selection_list() {
         obligation_identity: envelope.obligation_identity(),
         backend: envelope.backend().as_str().to_owned(),
         state_environment: StateEnvironment::new(vec![]),
-        accounting_limits: envelope.run_limits(),
+        value_limits: envelope.run_limits(),
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,

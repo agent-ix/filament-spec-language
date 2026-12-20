@@ -1967,11 +1967,11 @@ mod tests {
     #[test]
     fn state_predicate_expansion_stops_remain_build_stops() {
         let stop = fsl_eval::simulation::ExpansionStop::allocation(17);
-        let error = ProbabilityWitnessError::from(stop);
+        let error = ProbabilityWitnessError::from(stop.clone());
         assert!(matches!(
             error,
             ProbabilityWitnessError::Build(issue)
-                if matches!(*issue, crate::ExactProbBuildIssue::Expansion(actual) if actual == stop)
+                if matches!(&*issue, crate::ExactProbBuildIssue::Expansion(actual) if actual == &stop)
         ));
     }
 

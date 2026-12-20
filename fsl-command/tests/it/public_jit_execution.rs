@@ -703,7 +703,7 @@ function narrow using v(n: Integer): Int[0, 3] pure { n }
 #[test]
 fn kernel_jit_preserves_undefined_and_refused_evaluations_and_bytes() {
     use filament_eval::FamilyOutcome;
-    use filament_exact::{Meter, Outcome, Refusal, Undefined, Value as Argument};
+    use filament_exact::{Outcome, Refusal, Undefined, Value as Argument};
     use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
     use fsl_eval::execution::{execute, ExecuteLimits, ExecuteRequest, ExecuteSelection};
     let unit = kernel_unit();
@@ -718,36 +718,35 @@ fn kernel_jit_preserves_undefined_and_refused_evaluations_and_bytes() {
     ] {
         let run = |backend| {
             let cancel = Cancel::new();
-            let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED)
-                .with_cancel(cancel.clone());
-            let execution = execute(
-                package,
-                &ExecuteRequest {
-                    backend,
-                    selection: ExecuteSelection::Function {
-                        name: fsl_foundation::QualifiedName::unqualified(function).unwrap(),
-                        arguments: arguments.clone(),
-                        environment: Default::default(),
+            let execution = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+                execute(
+                    package,
+                    &ExecuteRequest {
+                        backend,
+                        selection: ExecuteSelection::Function {
+                            name: fsl_foundation::QualifiedName::unqualified(function).unwrap(),
+                            arguments: arguments.clone(),
+                            environment: Default::default(),
+                        },
                     },
-                },
-                &backends,
-                &ExecuteLimits {
-                    prepare: Default::default(),
-                    session: Default::default(),
-                },
-                &mut meter,
-                &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).unwrap(),
-                &cancel,
-            )
+                    &backends,
+                    &ExecuteLimits {
+                        prepare: Default::default(),
+                        session: Default::default(),
+                    },
+                    ctx,
+                    &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).unwrap(),
+                    &cancel,
+                )
+            })
             .unwrap();
             assert_eq!(execution.backend, backend);
-            (execution.evaluation, meter.admitted_charges().to_vec())
+            execution.evaluation
         };
-        let (actual, charges) = run(Choice::Jit);
-        let (expected, reference) = run(Choice::Interpreter);
+        let actual = run(Choice::Jit);
+        let expected = run(Choice::Interpreter);
         assert_eq!(actual.location, expected.location);
         assert_eq!(actual.losses, expected.losses);
-        assert_eq!(charges, reference);
         match (&actual.outcome, &expected.outcome) {
             (
                 FamilyOutcome::Evaluated(Outcome::Undefined(Undefined::NoElement)),

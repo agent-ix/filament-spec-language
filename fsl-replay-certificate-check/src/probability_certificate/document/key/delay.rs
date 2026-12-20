@@ -139,7 +139,8 @@ mod tests {
     use crate::{
         digital_probability_product_key, DigitalClockKey, DigitalTail, ProbabilityDocumentError,
     };
-    use filament_exact::CancelCause;
+    use crate::probability_certificate::{ProbabilityBounds, ProbabilityCheck};
+    use filament_exact::{Cancel, CancelCause};
     use ix_trace_rs::trace;
     use serde_json::json;
 

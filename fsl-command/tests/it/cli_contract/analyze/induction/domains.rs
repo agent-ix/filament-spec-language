@@ -127,9 +127,16 @@ impl ExternalProvider for BaseWitness {
         };
         let witness = match (self.0, obligation.domain()) {
             (Domain::Sequence, ValueType::Collection(ty)) => {
-                let mut meter = filament_exact::Meter::new(fsl_replay::spine::default_accounting());
+                let bounds = filament_exact::Bounds::new(
+                    fsl_semantics::check::SCALAR_LIMITS_UNLIMITED,
+                    Cancel::new(),
+                );
+                let storage = filament_exact::StorageBudget::new(
+                    filament_exact::StorageClass::Builder,
+                    u64::MAX,
+                );
                 let filament_exact::Outcome::Completed(empty) =
-                    filament_exact::construct_collection(ty, vec![], &mut meter)
+                    filament_exact::construct_collection(ty, vec![], &bounds, &storage)
                 else {
                     panic!("the unbounded sequence admits an empty value");
                 };

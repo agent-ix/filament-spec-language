@@ -51,9 +51,9 @@ pub use process_request::{
 };
 pub use provider::{
     check_exact_hybrid_plan_certificate, CertificateRead, HybridAnswer, HybridEntryRefusal,
-    HybridPlanAnswer, PlanCertificateCheck,
-    HybridPlanCertificate, HybridPlanSchedule, HybridPlanSolveRequest, HybridPlanVerdict,
-    HybridProvider, HybridSolveRequest, HybridVerdict, OptionRefusal,
+    HybridPlanAnswer, HybridPlanCertificate, HybridPlanSchedule, HybridPlanSolveRequest,
+    HybridPlanVerdict, HybridProvider, HybridSolveRequest, HybridVerdict, OptionRefusal,
+    PlanCertificateCheck,
 };
 
 /// FSpec FR-193's table: whether the method, outcome and coverage form a sound
@@ -122,7 +122,10 @@ fn copy_horizon(
 }
 
 /// A copy of `trace` under the check's bounds and storage.
-fn copy_trace(trace: &HybridTrace, meter: &HybridCheck<'_>) -> Result<HybridTrace, HybridReplayRefusal> {
+fn copy_trace(
+    trace: &HybridTrace,
+    meter: &HybridCheck<'_>,
+) -> Result<HybridTrace, HybridReplayRefusal> {
     meter.kernel(|bounds, storage| trace.checked_copy(bounds, storage))
 }
 
@@ -366,7 +369,9 @@ impl SolverResult {
         {
             Ok(value) => value,
             Err(HybridReplayRefusal::Stopped { stop }) => {
-                return Ok(HybridSettlement::without_counterexample(stopped_value(stop)));
+                return Ok(HybridSettlement::without_counterexample(stopped_value(
+                    stop,
+                )));
             }
             Err(refusal) => return Err(refusal),
         };
@@ -761,7 +766,10 @@ impl HybridSettlement {
     /// Apply the existing registered-provider trust phase before retention.
     /// A shared uncertified proof returns the SAME result unchanged.
     #[implements("FR-290-AC-22")]
-    pub fn for_provider_party(mut self, party: fsl_route::ProviderParty) -> Result<Self, Box<Self>> {
+    pub fn for_provider_party(
+        mut self,
+        party: fsl_route::ProviderParty,
+    ) -> Result<Self, Box<Self>> {
         if party == fsl_route::ProviderParty::ThirdParty {
             if matches!(&self.value, TerminalValue::Shared(_))
                 && matches!(
@@ -1394,52 +1402,67 @@ mod tests {
 
     fn horizon(seconds: u64) -> SolverHorizon {
         let seconds = i64::try_from(seconds).expect("a test horizon fits");
-        SolverHorizon::new(crate::hybrid_replay::q(seconds)).expect("non-negative")
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
+        SolverHorizon::new(
+            crate::hybrid_replay::q(seconds),
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .expect("non-negative")
     }
 
     #[trace("TC-705", "FR-250-AC-7", "FR-250-AC-6")]
     #[test]
     fn bounded_coverage_requires_the_claims_dimension_and_full_extent() {
+        let bounds = HybridReplayBounds::unlimited();
+        let meter = HybridCheck::replay(&bounds);
         let time = SolverCoverage::Bounded {
             horizon: horizon(10),
             jumps: 1,
             exhaustive: BTreeSet::from([BoundDimension::Time]),
         };
-        assert!(covers(&time, &ClaimHorizon::ModelTime(Some(horizon(10)))));
-        assert!(!covers(&time, &ClaimHorizon::ModelTime(Some(horizon(11)))));
-        assert!(!covers(&time, &ClaimHorizon::ModelSteps(Some(1))));
-        assert!(!covers(&time, &ClaimHorizon::ModelTime(None)));
+        assert!(covers(&time, &ClaimHorizon::ModelTime(Some(horizon(10))), &meter).unwrap());
+        assert!(!covers(&time, &ClaimHorizon::ModelTime(Some(horizon(11))), &meter).unwrap());
+        assert!(!covers(&time, &ClaimHorizon::ModelSteps(Some(1)), &meter).unwrap());
+        assert!(!covers(&time, &ClaimHorizon::ModelTime(None), &meter).unwrap());
 
         let jumps = SolverCoverage::Bounded {
             horizon: horizon(20),
             jumps: 1,
             exhaustive: BTreeSet::from([BoundDimension::Jumps]),
         };
-        assert!(covers(&jumps, &ClaimHorizon::ModelSteps(Some(1))));
-        assert!(!covers(&jumps, &ClaimHorizon::ModelSteps(Some(2))));
-        assert!(!covers(&jumps, &ClaimHorizon::ModelTime(Some(horizon(1)))));
+        assert!(covers(&jumps, &ClaimHorizon::ModelSteps(Some(1)), &meter).unwrap());
+        assert!(!covers(&jumps, &ClaimHorizon::ModelSteps(Some(2)), &meter).unwrap());
+        assert!(!covers(&jumps, &ClaimHorizon::ModelTime(Some(horizon(1))), &meter).unwrap());
 
         let zero = SolverCoverage::Bounded {
             horizon: horizon(1),
             jumps: 0,
             exhaustive: BTreeSet::new(),
         };
-        assert!(covers(&zero, &ClaimHorizon::ModelSteps(Some(0))));
-        assert!(!covers(&zero, &ClaimHorizon::ModelSteps(Some(1))));
-        assert!(!covers(&zero, &ClaimHorizon::ModelSteps(None)));
+        assert!(covers(&zero, &ClaimHorizon::ModelSteps(Some(0)), &meter).unwrap());
+        assert!(!covers(&zero, &ClaimHorizon::ModelSteps(Some(1)), &meter).unwrap());
+        assert!(!covers(&zero, &ClaimHorizon::ModelSteps(None), &meter).unwrap());
         assert!(covers(
             &SolverCoverage::Inductive,
-            &ClaimHorizon::ModelTime(None)
-        ));
+            &ClaimHorizon::ModelTime(None),
+            &meter,
+        )
+        .unwrap());
         assert!(covers(
             &SolverCoverage::Inductive,
-            &ClaimHorizon::ModelSteps(None)
-        ));
+            &ClaimHorizon::ModelSteps(None),
+            &meter,
+        )
+        .unwrap());
     }
 
     #[trace("TC-705", "FR-250-AC-7", "FR-250-AC-6")]
     #[test]
     fn sound_bounded_result_that_misses_a_claim_is_inconclusive() {
+        let bounds = HybridReplayBounds::unlimited();
+        let meter = HybridCheck::replay(&bounds);
         let result = SolverResult {
             method: SolverMethod::DeltaComplete,
             outcome: SolverOutcome::Unsat,
@@ -1450,7 +1473,7 @@ mod tests {
             },
         };
         assert!(matches!(
-            result.terminal_value(&ClaimHorizon::ModelTime(Some(horizon(10)))),
+            result.terminal_value(&ClaimHorizon::ModelTime(Some(horizon(10))), &meter).unwrap(),
             TerminalValue::Inconclusive(InconclusiveCause::InsufficientHorizon {
                 horizon: actual,
                 jumps: 1,
@@ -1458,7 +1481,9 @@ mod tests {
             }) if actual == horizon(1) && exhaustive == BTreeSet::from([BoundDimension::Time])
         ));
         assert_eq!(
-            result.basis(&ClaimHorizon::ModelTime(Some(horizon(10)))),
+            result
+                .basis(&ClaimHorizon::ModelTime(Some(horizon(10))), &meter)
+                .unwrap(),
             SettlementBasis::Unsettled
         );
     }
@@ -1466,13 +1491,17 @@ mod tests {
     #[trace("TC-705", "FR-250-AC-7", "FR-250-AC-6")]
     #[test]
     fn inductive_enclosure_proves_unbounded_claims_only_with_inductive_coverage() {
+        let bounds = HybridReplayBounds::unlimited();
+        let meter = HybridCheck::replay(&bounds);
         let result = SolverResult {
             method: SolverMethod::InductiveEnclosure,
             outcome: SolverOutcome::EnclosureDisjoint,
             coverage: SolverCoverage::Inductive,
         };
         assert!(matches!(
-            result.terminal_value(&ClaimHorizon::ModelTime(None)),
+            result
+                .terminal_value(&ClaimHorizon::ModelTime(None), &meter)
+                .unwrap(),
             TerminalValue::Proved {
                 basis: ProofBasis::InductiveSolver {
                     method: SolverMethod::InductiveEnclosure,
@@ -1481,7 +1510,9 @@ mod tests {
             }
         ));
         assert_eq!(
-            result.basis(&ClaimHorizon::ModelTime(None)),
+            result
+                .basis(&ClaimHorizon::ModelTime(None), &meter)
+                .unwrap(),
             SettlementBasis::ClosedScope
         );
     }
@@ -1489,17 +1520,23 @@ mod tests {
     #[trace("TC-705", "FR-250-AC-6")]
     #[test]
     fn an_empty_initial_set_never_proves_a_claim() {
+        let bounds = HybridReplayBounds::unlimited();
+        let meter = HybridCheck::replay(&bounds);
         let result = SolverResult {
             method: SolverMethod::DeltaComplete,
             outcome: SolverOutcome::NoInitialState,
             coverage: SolverCoverage::Inductive,
         };
         assert!(matches!(
-            result.terminal_value(&ClaimHorizon::ModelTime(None)),
+            result
+                .terminal_value(&ClaimHorizon::ModelTime(None), &meter)
+                .unwrap(),
             TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
         ));
         assert_eq!(
-            result.basis(&ClaimHorizon::ModelTime(None)),
+            result
+                .basis(&ClaimHorizon::ModelTime(None), &meter)
+                .unwrap(),
             SettlementBasis::Unsettled
         );
     }
@@ -1522,26 +1559,26 @@ mod tests {
         ];
         let outcomes = [SolverOutcome::Unsat, SolverOutcome::EnclosureDisjoint];
         for method in methods {
-            for outcome in outcomes.clone() {
+            for outcome in &outcomes {
                 for coverage in [&bounded, &inductive] {
                     let expected = matches!(
-                        (method, outcome.clone(), coverage),
+                        (method, outcome, coverage),
                         (
                             SolverMethod::DeltaComplete,
-                            SolverOutcome::Unsat,
+                            &SolverOutcome::Unsat,
                             SolverCoverage::Bounded { .. }
                         ) | (
                             SolverMethod::FlowpipeOutwardRounded,
-                            SolverOutcome::EnclosureDisjoint,
+                            &SolverOutcome::EnclosureDisjoint,
                             SolverCoverage::Bounded { .. }
                         ) | (
                             SolverMethod::InductiveEnclosure,
-                            SolverOutcome::EnclosureDisjoint,
+                            &SolverOutcome::EnclosureDisjoint,
                             SolverCoverage::Inductive
                         )
                     );
                     assert_eq!(
-                        is_sound_for(method, &outcome, coverage),
+                        is_sound_for(method, outcome, coverage),
                         expected,
                         "{method:?} {outcome:?} {coverage:?}"
                     );

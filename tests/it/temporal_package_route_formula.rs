@@ -14,7 +14,6 @@ use serde_json::Value;
 
 use super::temporal_package_route::{
     cause, clause_ids, edited, event_clauses, recipe, request, run, same_named_clauses, twins,
-    unlimited,
 };
 
 const ONLY: &str = "temporal Only using t over (c: Config::ConfigVersion) clock \"model-steps\" \
@@ -72,7 +71,7 @@ fn a_package_formula_that_differs_from_the_checked_clause_is_unreadable() {
         let [clause] = clause_ids(&unaltered).try_into().expect("one clause");
         let asked = request(&unaltered, &clause, None, 3);
         assert!(
-            run(&unaltered, &clause, &asked).0.is_ok(),
+            run(&unaltered, &clause, &asked).is_ok(),
             "{what}: the unaltered clause"
         );
 
@@ -89,19 +88,12 @@ fn a_package_formula_that_differs_from_the_checked_clause_is_unreadable() {
         )
         .expect("rows");
         let [clause] = clause_ids(&emitted).try_into().expect("one clause");
-        let mut meter = unlimited();
-        let refused = emitted.evaluate_temporal_evidence(
-            &crate::support::observation_producer(),
-            &clause,
-            &asked,
-            &mut meter,
-        );
+        let refused = run(&emitted, &clause, &asked);
         assert_eq!(
             cause(&refused.expect_err("a differing formula")),
             "clause-unreadable",
             "{what}"
         );
-        assert!(meter.admitted_charges().is_empty(), "{what}");
 
         // The read-back package is paired with the same in-process source
         // graph, so the same bytes are refused the same way.
@@ -110,19 +102,12 @@ fn a_package_formula_that_differs_from_the_checked_clause_is_unreadable() {
             &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("the read-back package");
-        let mut meter = unlimited();
-        let refused = back.evaluate_temporal_evidence(
-            &crate::support::observation_producer(),
-            &clause,
-            &asked,
-            &mut meter,
-        );
+        let refused = run(&back, &clause, &asked);
         assert_eq!(
             cause(&refused.expect_err("a differing formula")),
             "clause-unreadable",
             "{what}: read back"
         );
-        assert!(meter.admitted_charges().is_empty(), "{what}: read back");
     }
 }
 
@@ -160,19 +145,12 @@ fn a_clause_the_package_does_not_hold_is_unresolved() {
     let mut absent = due.clone();
     absent.ordinal += 1;
     for (what, id) in [("absent", absent), ("protocol clause", protocol_clause)] {
-        let mut meter = unlimited();
-        let refused = package.evaluate_temporal_evidence(
-            &crate::support::observation_producer(),
-            &id,
-            &asked,
-            &mut meter,
-        );
+        let refused = run(&package, &id, &asked);
         assert_eq!(
             cause(&refused.expect_err(what)),
             "clause-root-unresolved",
             "{what}"
         );
-        assert!(meter.admitted_charges().is_empty(), "{what}");
     }
 }
 
@@ -406,15 +384,7 @@ fn a_clause_with_an_aggregate_atom_is_read_from_its_samples() {
                 .aggregate_samples
                 .insert(0, AggregateSample::Counted);
         }
-        let mut meter = unlimited();
-        package
-            .evaluate_temporal_evidence(
-                &crate::support::observation_producer(),
-                id,
-                &asked,
-                &mut meter,
-            )
-            .expect("an aggregate clause evaluates from its samples")
+        run(&package, id, &asked).expect("an aggregate clause evaluates from its samples")
     };
     assert_eq!(call(&named("Fed")).result().truth, Some(Truth::True));
     let starved = call(&named("Starved"));
@@ -558,14 +528,7 @@ fn supported_aggregate_samples_keep_exact_authored_use_labels() {
                 .aggregate_samples
                 .insert(0, AggregateSample::Counted);
         }
-        let mut meter = unlimited();
-        let evaluated = package
-            .evaluate_temporal_evidence(
-                &crate::support::observation_producer(),
-                &row.declaration,
-                &asked,
-                &mut meter,
-            )
+        let evaluated = run(&package, &row.declaration, &asked)
             .expect("the supported sample aggregate evaluates");
         assert_eq!(evaluated.result().truth, Some(Truth::True), "{atom}");
         assert!(evaluated.result().non_value.is_none(), "{atom}");

@@ -221,11 +221,7 @@ fn name_order(left: &str, right: &str) -> std::cmp::Ordering {
     left.encode_utf16().cmp(right.encode_utf16())
 }
 
-fn object<'a>(
-    value: &'a Value,
-    allowed: &[&str],
-    pointer: &str,
-) -> Wire<&'a Map<String, Value>> {
+fn object<'a>(value: &'a Value, allowed: &[&str], pointer: &str) -> Wire<&'a Map<String, Value>> {
     let Value::Object(members) = value else {
         return refuse(pointer, RefusalCode::WrongValueKind);
     };
@@ -240,11 +236,7 @@ fn object<'a>(
     Ok(members)
 }
 
-fn required<'a>(
-    members: &'a Map<String, Value>,
-    name: &str,
-    pointer: &str,
-) -> Wire<&'a Value> {
+fn required<'a>(members: &'a Map<String, Value>, name: &str, pointer: &str) -> Wire<&'a Value> {
     members.get(name).map_or_else(
         || refuse(&child(pointer, name), RefusalCode::MissingMember),
         Ok,
@@ -390,11 +382,7 @@ fn mode_of(model: &CheckedHybridModel, name: &str) -> Option<usize> {
 
 /// A step's own structural refusals (FSpec FR-652 "Structural refusals"):
 /// its mode, its `step` and its `time`.
-fn resolve_step(
-    model: &CheckedHybridModel,
-    raw: RawStep,
-    pointer: &str,
-) -> Wire<WireStep> {
+fn resolve_step(model: &CheckedHybridModel, raw: RawStep, pointer: &str) -> Wire<WireStep> {
     let Some(mode) = mode_of(model, &raw.mode) else {
         return refuse(&child(pointer, "mode"), RefusalCode::InvalidValue);
     };
@@ -420,10 +408,7 @@ fn resolve_step(
     })
 }
 
-fn flowpipe_structure(
-    model: &CheckedHybridModel,
-    raw: Vec<RawStep>,
-) -> Wire<Vec<WireStep>> {
+fn flowpipe_structure(model: &CheckedHybridModel, raw: Vec<RawStep>) -> Wire<Vec<WireStep>> {
     let base = child(ROOT, "steps");
     if raw.is_empty() {
         return refuse(&base, RefusalCode::InvalidValue);
@@ -605,7 +590,9 @@ fn read(model: &CheckedHybridModel, expect: Expect<'_>, value: &Value) -> Wire<H
     let body = match (parsed, expect) {
         (Parsed::Inductive(entries), _) => {
             let boxes_pointer = child(ROOT, "boxes");
-            let mut by_mode: Vec<Option<WireBox>> = std::iter::repeat_with(|| None).take(model.modes.len()).collect();
+            let mut by_mode: Vec<Option<WireBox>> = std::iter::repeat_with(|| None)
+                .take(model.modes.len())
+                .collect();
             for (name, bound) in entries {
                 let Some(mode) = mode_of(model, &name) else {
                     return refuse(&child(&boxes_pointer, &name), RefusalCode::InvalidValue);

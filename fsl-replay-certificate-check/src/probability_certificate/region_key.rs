@@ -1004,6 +1004,7 @@ fn place_events<S: Sink + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::probability_certificate::{ProbabilityBounds, ProbabilityCheck};
     use crate::probability_certificate::document::general_long_run::NativeGeneralLongRunControl;
     use crate::{
         activated_product_key, activated_product_key_with_budget, ActivationPhase,
@@ -1443,7 +1444,6 @@ mod tests {
     #[trace("FR-920-AC-2")]
     #[test]
     fn validate_refuses_a_class_gap_a_place_above_the_cap_and_a_bad_corner() {
-        let refused = ExactProbabilityGraphError::InvalidDigitalKey;
         assert_eq!(
             with_clock(
                 ClockPlace::Open {
@@ -1453,7 +1453,7 @@ mod tests {
                 3
             )
             .validate(),
-            Err(refused),
+            Err(ExactProbabilityGraphError::InvalidDigitalKey),
             "classes 1..=K with no gap"
         );
         assert_eq!(
@@ -1465,24 +1465,32 @@ mod tests {
                 3
             )
             .validate(),
-            Err(refused),
+            Err(ExactProbabilityGraphError::InvalidDigitalKey),
             "an open place has integer at most cap - 2"
         );
         assert_eq!(
             with_clock(ClockPlace::Integer(3), 3).validate(),
-            Err(refused)
+            Err(ExactProbabilityGraphError::InvalidDigitalKey)
         );
         let mut corner = with_clock(ClockPlace::Integer(1), 3);
         corner.corner = Some(Corner {
             coordinates: vec![1, 1],
             ticks_per_unit: 1,
         });
-        assert_eq!(corner.validate(), Err(refused), "wrong arity");
+        assert_eq!(
+            corner.validate(),
+            Err(ExactProbabilityGraphError::InvalidDigitalKey),
+            "wrong arity"
+        );
         corner.corner = Some(Corner {
             coordinates: vec![4],
             ticks_per_unit: 1,
         });
-        assert_eq!(corner.validate(), Err(refused), "above the cap");
+        assert_eq!(
+            corner.validate(),
+            Err(ExactProbabilityGraphError::InvalidDigitalKey),
+            "above the cap"
+        );
         corner.corner = Some(Corner {
             coordinates: vec![3],
             ticks_per_unit: 1,

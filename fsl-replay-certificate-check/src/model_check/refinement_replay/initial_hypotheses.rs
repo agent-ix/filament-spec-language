@@ -180,7 +180,7 @@ mod tests {
     #[trace("FR-1051-AC-44", "FR-158-AC-1")]
     #[test]
     fn a_keyed_hypothesis_retains_its_original_undefined_reading() {
-        use crate::refinement_cas::{cas_refines_counter, Variant, World, UNLIMITED};
+        use crate::refinement_cas::{cas_refines_counter, Variant, World};
         let world = World::with_mode(
             Variant::CAS,
             &format!(
@@ -196,7 +196,7 @@ mod tests {
             .iter()
             .find(|row| row.name() == "UndefinedH")
             .unwrap();
-        let system = world.concrete_system(UNLIMITED);
+        let system = world.concrete_system();
         let states = system.initial_states().unwrap();
         let state = states.first().unwrap();
         let reading = system

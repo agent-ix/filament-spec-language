@@ -182,9 +182,9 @@ fn generated_replay_valuation_checks_live_counts_before_an_atom_charge() {
         assert!(
             matches!(
                 funded_expansion.end,
-                fsl_replay::BehaviourValuationEnd::Meter(_)
+                fsl_replay::BehaviourValuationEnd::Halted(_)
             ),
-            "one charge funds graph expansion but not the first atom"
+            "the bounded execution stops graph expansion before the first atom"
         );
         let error = run(denied.clone(), one_charge, strict)
             .expect_err("the bound refuses before any atom work");

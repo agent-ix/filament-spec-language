@@ -998,8 +998,10 @@ pub(super) fn clause_report(
     mut report: fsl_replay_clause::spine::clause::ClauseRunReport,
     selection: &fsl_replay_spine::spine::ClauseRunSelection,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    limits: filament_exact::ValueLimits,
+    cancel: &filament_exact::Cancel,
 ) -> super::Result<RunResult> {
-    project_clause_incomplete(&mut report, output_owner)?;
+    project_clause_incomplete(&mut report, output_owner, limits, cancel)?;
     settle_correction(&mut report, selection, output_owner)?;
     let bytes = fsl_replay::spine::write_clause_run_result_for_with_admission(
         &report,
@@ -1014,6 +1016,8 @@ pub(super) fn clause_report(
 fn project_clause_incomplete(
     report: &mut fsl_replay_clause::spine::clause::ClauseRunReport,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    limits: filament_exact::ValueLimits,
+    cancel: &filament_exact::Cancel,
 ) -> super::Result<()> {
     let cause = match &mut report.disposition {
         fsl_replay::spine::ClauseDisposition::Evaluate(
@@ -1025,11 +1029,19 @@ fn project_clause_incomplete(
         _ => None,
     };
     if let Some(cause) = cause {
+        let bounds = super::package_run::route_bounds(limits, cancel);
+        let ctx = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits::default(),
+        );
         cause
-            .project_fields(&mut |request| output_owner.admit_value_funding(request))
+            .project_fields(ctx.bounds(), ctx.builder(), &mut |bytes| {
+                output_owner
+                    .admit_output_materialization(bytes)
+                    .map_err(fsl_replay::CauseCodecError::IncompleteProjectionAdmission)
+            })
             .map_err(|failure| {
                 use fsl_foundation::semantic_incomplete::IncompleteProjectionFailure;
-                use filament_exact::ValueFundingError;
                 let error = match failure {
                     IncompleteProjectionFailure::Pending => {
                         NativeRunResultError::IncompleteProjection(
@@ -1041,28 +1053,17 @@ fn project_clause_incomplete(
                             fsl_foundation::semantic_incomplete::IncompleteProjectionState::Unavailable,
                         )
                     }
-                    IncompleteProjectionFailure::Funding(ValueFundingError::Policy(failure)) => {
-                        NativeRunResultError::Witness(
-                            fsl_replay::CauseCodecError::IncompleteProjectionAdmission(failure),
-                        )
-                    }
-                    IncompleteProjectionFailure::Funding(ValueFundingError::Allocation {
-                        requested,
-                    }) => NativeRunResultError::Witness(
-                        fsl_replay::CauseCodecError::IncompleteProjectionNative(
-                            fsl_replay::IncompleteProjectionNativeFailure::Allocation {
-                                requested,
-                            },
+                    IncompleteProjectionFailure::Projection(
+                        filament_semantic_value::catalog::projection::ProjectionError::Caller(
+                            failure,
                         ),
-                    ),
-                    IncompleteProjectionFailure::Funding(ValueFundingError::Capacity {
-                        requested,
-                    }) => NativeRunResultError::Witness(
-                        fsl_replay::CauseCodecError::IncompleteProjectionNative(
-                            fsl_replay::IncompleteProjectionNativeFailure::Capacity {
-                                requested,
-                            },
+                    ) => NativeRunResultError::Witness(failure),
+                    IncompleteProjectionFailure::Projection(
+                        filament_semantic_value::catalog::projection::ProjectionError::Stopped(
+                            stop,
                         ),
+                    ) => NativeRunResultError::Witness(
+                        fsl_replay::CauseCodecError::Stopped(stop),
                     ),
                 };
                 RunCause::clause_output(error)
@@ -1079,8 +1080,10 @@ pub(super) fn clause_report_with_extraction(
     mut extraction: fsl_replay::spine::ExtractionRecord,
     map: &fsl_foundation::source_map::SourceMap,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    limits: filament_exact::ValueLimits,
+    cancel: &filament_exact::Cancel,
 ) -> super::Result<RunResult> {
-    project_clause_incomplete(&mut report, output_owner)?;
+    project_clause_incomplete(&mut report, output_owner, limits, cancel)?;
     settle_correction(&mut report, selection, output_owner)?;
     if let Some(regions) =
         extraction_original_regions(&report, selection, &extraction, map, output_owner)?

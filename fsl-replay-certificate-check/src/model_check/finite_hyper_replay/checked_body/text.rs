@@ -7,8 +7,8 @@ use filament_eval::Exec;
 use filament_exact::{
     evaluate_decimal, evaluate_integer_arithmetic, evaluate_rational_arithmetic, exact_to_ieee,
     Decimal, DecimalOperation, DecimalType, FloatType, IeeeFlags, IeeeValue, IeeeWidth, Integer,
-    IntegerArithmetic, LimitKind, Needed, Quantity, Rational, RationalArithmetic, Refusal, Stop,
-    Undefined, Value, ValueType,
+    IntegerArithmetic, IeeeFlag, LimitKind, Needed, Quantity, Rational, RationalArithmetic,
+    Refusal, RoundingMode, SemanticStop, Stop, Undefined, Value, ValueType,
 };
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::loss::ValueLoss;
@@ -554,6 +554,27 @@ mod tests {
         )
     }
 
+    fn integer(text: &str) -> Option<Integer> {
+        let root = Root::new();
+        let exec = root.exec();
+        let canonical = match text.as_bytes() {
+            [] => false,
+            [b'0'] => true,
+            [first, rest @ ..] => {
+                (b'1'..=b'9').contains(first) && rest.iter().all(u8::is_ascii_digit)
+            }
+        };
+        canonical
+            .then(|| Integer::parse_canonical(text, exec.bounds(), exec.storage().budget()))
+            .and_then(Result::ok)
+    }
+
+    fn rational(text: &str) -> Option<Rational> {
+        let root = Root::new();
+        let exec = root.exec();
+        parse_rational(text, &exec).ok().flatten()
+    }
+
     #[trace("FSpec-FR-478-AC-1", "FSpec-FR-478-AC-2", "FSpec-FR-478-AC-7")]
     #[test]
     fn grammar_keeps_exact_large_integers_and_reduces_rationals() {
@@ -580,9 +601,9 @@ mod tests {
     #[trace("FSpec-FR-478-AC-8", "FSpec-FR-478-AC-9")]
     #[test]
     fn ieee_vectors_cover_width_direction_signed_zero_and_extremes() {
-        use IeeeFlag::{Inexact, Overflow, Underflow};
+        use filament_exact::IeeeFlag::{Inexact, Overflow, Underflow};
         use IeeeWidth::{Binary32, Binary64};
-        use RoundingMode::{NearestEven, TowardPositive, TowardZero};
+        use filament_exact::RoundingMode::{NearestEven, TowardPositive, TowardZero};
         let cases: &[(&str, IeeeWidth, RoundingMode, u64, &[IeeeFlag])] = &[
             (
                 "0.1",

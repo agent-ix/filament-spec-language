@@ -47,7 +47,10 @@ impl From<HybridReplayRefusal> for ReadStop {
 type Read<T> = Result<T, ReadStop>;
 
 /// The box of one-point intervals at `point`.
-fn point_box(point: &[Rational], meter: &HybridCheck<'_>) -> Result<HybridBox, HybridReplayRefusal> {
+fn point_box(
+    point: &[Rational],
+    meter: &HybridCheck<'_>,
+) -> Result<HybridBox, HybridReplayRefusal> {
     let mut bx = Vec::new();
     meter.growth(&mut bx, point.len())?;
     for value in point {

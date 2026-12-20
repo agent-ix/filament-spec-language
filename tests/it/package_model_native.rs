@@ -10,11 +10,11 @@ use fsl_eval::simulation::{StateKey, TransitionSystem};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
     read_native_run_result, run_clause, write_clause_run_result, write_clause_run_result_for,
-    ClauseDisposition, ClauseRunRequest, NativeRunResult, OverObject,
-    TemporalRecord, TemporalUndefinedCause, TemporalVerdict,
+    ClauseDisposition, ClauseRunRequest, NativeRunResult, OverObject, TemporalRecord,
+    TemporalUndefinedCause, TemporalVerdict,
 };
-use fsl_replay_spine::spine::{ClauseRunSelection, TraceInput};
 use fsl_replay::{ClauseRunCounterexample, CounterexampleKind, ModelStep, UndefinedLocus};
+use fsl_replay_spine::spine::{ClauseRunSelection, TraceInput};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -837,10 +837,9 @@ fn temporal_model_reference_literals_work_in_guards_and_captures() {
         let letters = system
             .package_clause_letters(node.clause(), &key)
             .expect("the checked-package letters admit temporal references");
-        let mut meter = filament_exact::Meter::new(fixture.request.accounting);
-        let activation = fsl_eval::model_subject::ModelLetters::activation(
-            &letters, &instance, &state, &mut meter,
-        )
+        let activation = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            fsl_eval::model_subject::ModelLetters::activation(&letters, &instance, &state, ctx)
+        })
         .expect("the checked-package guard evaluates");
         match expected {
             "holds" => assert!(matches!(activation, fsl_eval::temporal::AtomReading::True)),
@@ -871,8 +870,8 @@ fn package_result(fixture: &Fixture) -> Value {
     else {
         panic!("a temporal selection")
     };
-    let report =
-        fsl_replay::spine::run_package_temporal(&fsl_replay_clause::spine::clause::PackageTemporalRequest {
+    let report = fsl_replay::spine::run_package_temporal(
+        &fsl_replay_clause::spine::clause::PackageTemporalRequest {
             bounds: Default::default(),
             package: checked.package(),
             packages: &request.packages,
@@ -887,7 +886,8 @@ fn package_result(fixture: &Fixture) -> Value {
             sources: &[],
             authentication: None,
             cancel: &filament_exact::Cancel::new(),
-        });
+        },
+    );
     let bytes = write_clause_run_result_for(&report, Some(&request.selection))
         .expect("the package route's model report writes");
     serde_json::from_slice(&bytes).unwrap()

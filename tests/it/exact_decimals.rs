@@ -10,27 +10,12 @@ use filament_exact::{
     IllTyped, IllTypedCause, OrderedOperands, OrderingOperator, RoundingMode,
 };
 use filament_exact::{
-    ChargePoint, Incomplete, InjectedDenial, Integer, LimitKind, Meter, Outcome, Refusal,
-    ScalarLimits, Undefined,
+    Bounds, Cancel, Integer, LimitKind, Needed, Outcome, Refusal, SemanticStop, Stop,
+    StorageBudget, StorageClass, Undefined, ValueLimits,
 };
 use ix_trace_rs::trace;
 use num_bigint::BigInt;
 use num_traits::Pow;
-use std::num::NonZeroU64;
-
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
 
 fn dec(coefficient: i64, scale: u32) -> Decimal {
     Decimal::new(Integer::from(coefficient), scale)
@@ -49,7 +34,30 @@ fn pair(decimal: &Decimal) -> ((i128, u32), (i128, u32)) {
 }
 
 fn run(operation: DecimalOperation<'_>, target: &DecimalType) -> Outcome<DecimalResult> {
-    evaluate_decimal(operation, target, &mut Meter::new(UNLIMITED))
+    evaluate_with(
+        ValueLimits {
+            integer_bits: 1 << 16,
+            decimal_digits: 1 << 16,
+            scale_expansion: 1 << 16,
+            text_input_bytes: 1 << 16,
+            text_scalars: 1 << 16,
+            normalized_scalars: 1 << 16,
+            unit_edges: 1 << 16,
+            value_occurrences: 1 << 16,
+        },
+        operation,
+        target,
+    )
+}
+
+fn evaluate_with(
+    limits: ValueLimits,
+    operation: DecimalOperation<'_>,
+    target: &DecimalType,
+) -> Outcome<DecimalResult> {
+    let bounds = Bounds::new(limits, Cancel::new());
+    let storage = StorageBudget::new(StorageClass::Workspace, 1 << 28);
+    evaluate_decimal(operation, target, &bounds, &storage)
 }
 
 fn completed(outcome: Outcome<DecimalResult>) -> DecimalResult {
@@ -125,7 +133,9 @@ fn d03_every_mode_rounds_both_signed_halves_with_a_typed_loss() {
                 DecimalOperation::Round(&dec(coefficient, 1)),
                 &target(RoundingMode::Exact)
             ),
-            Outcome::Refused(Refusal::InexactDecimal { .. })
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                Refusal::InexactDecimal { .. }
+            )))
         ));
     }
     for (mode, positive, negative) in table {
@@ -158,7 +168,9 @@ fn d05_recurring_quotient_refuses_exact_and_records_nearest_even_loss() {
             DecimalOperation::Divide(&one, &three),
             &wide(2, RoundingMode::Exact)
         ),
-        Outcome::Refused(Refusal::InexactDecimal { .. })
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::InexactDecimal { .. }
+        )))
     ));
     let result = completed(run(
         DecimalOperation::Divide(&one, &three),
@@ -185,7 +197,9 @@ fn d06_d08_zero_divisors_are_undefined_and_domains_refuse() {
         for mode in RoundingMode::ALL {
             assert_eq!(
                 run(DecimalOperation::Divide(&dec(1, 0), &zero), &wide(2, mode)),
-                Outcome::Undefined(Undefined::DivisionByZero)
+                Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+                    Undefined::DivisionByZero
+                )))
             );
         }
     }
@@ -194,7 +208,9 @@ fn d06_d08_zero_divisors_are_undefined_and_domains_refuse() {
             DecimalOperation::Round(&dec(25, 1)),
             &target(-2, 2, 0, RoundingMode::NearestAway)
         ),
-        Outcome::Refused(Refusal::DecimalOutOfDomain { .. })
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::DecimalOutOfDomain { .. }
+        )))
     ));
     let admit = |coefficient| {
         run(
@@ -211,12 +227,14 @@ fn d06_d08_zero_divisors_are_undefined_and_domains_refuse() {
     for outside in [-3, 3] {
         assert!(matches!(
             admit(outside),
-            Outcome::Refused(Refusal::DecimalOutOfDomain { .. })
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                Refusal::DecimalOutOfDomain { .. }
+            )))
         ));
     }
 }
 
-const D09: ScalarLimits = ScalarLimits {
+const D09: ValueLimits = ValueLimits {
     integer_bits: 8,
     decimal_digits: 3,
     scale_expansion: 2,
@@ -225,121 +243,64 @@ const D09: ScalarLimits = ScalarLimits {
     normalized_scalars: 0,
     unit_edges: 0,
     value_occurrences: 2,
-    work_units: 5,
-    result_units: 1,
-    projection_bytes: 1,
 };
 
-fn d05(meter: &mut Meter) -> Outcome<DecimalResult> {
+fn d05(bounds: &Bounds, storage: &StorageBudget) -> Outcome<DecimalResult> {
     evaluate_decimal(
         DecimalOperation::Divide(&dec(1, 0), &dec(3, 0)),
         &wide(2, RoundingMode::NearestEven),
-        meter,
+        bounds,
+        storage,
     )
 }
 
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-6", "NFR-009-M-1")]
 #[test]
 fn d09_exact_bound_succeeds_and_each_named_denial_is_incomplete() {
-    let mut meter = Meter::new(D09);
-    let result = completed(d05(&mut meter));
+    let storage = StorageBudget::new(StorageClass::Workspace, 1 << 28);
+    let bounds = Bounds::new(D09, Cancel::new());
+    let result = completed(d05(&bounds, &storage));
     assert_eq!(pair(result.value()).0, (33, 2));
-    assert_eq!(
-        crate::support::admitted_charge_points(&meter),
-        [
-            ChargePoint::DecimalOperands,
-            ChargePoint::DecimalScaleExpansion,
-            ChargePoint::DecimalArithmetic,
-            ChargePoint::DecimalRounding,
-            ChargePoint::DecimalResultRetain,
-        ]
-    );
-    let consumed: Vec<_> = LimitKind::ALL.map(|kind| meter.consumed(kind)).to_vec();
-    assert_eq!(consumed, [8, 3, 2, 0, 0, 0, 0, 2, 5, 1, 0]);
-
-    let one_less = ScalarLimits {
-        work_units: 4,
-        ..D09
-    };
-    assert_eq!(
-        d05(&mut Meter::new(one_less)),
-        Outcome::Incomplete(Incomplete {
-            limit_kind: LimitKind::WorkUnits,
-            limit: 4,
-            consumed: 4,
-            next_charge: Integer::from(1_i64),
-            charge_point: ChargePoint::DecimalResultRetain,
-        })
-    );
-    let no_result = ScalarLimits {
-        result_units: 0,
-        projection_bytes: 0,
-        ..D09
-    };
-    assert!(matches!(
-        d05(&mut Meter::new(no_result)),
-        Outcome::Incomplete(Incomplete {
-            limit_kind: LimitKind::ResultUnits,
-            charge_point: ChargePoint::DecimalResultRetain,
-            ..
-        })
-    ));
     // `sbits(1,2) = bits(1) + bits(100) = 8` on the expanded dividend.
-    let narrow_bits = ScalarLimits {
+    let narrow_bits = ValueLimits {
         integer_bits: 7,
         ..D09
     };
+    let narrow_bits_bounds = Bounds::new(narrow_bits, Cancel::new());
     assert_eq!(
-        d05(&mut Meter::new(narrow_bits)),
-        Outcome::Incomplete(Incomplete {
-            limit_kind: LimitKind::IntegerBits,
-            limit: 7,
-            consumed: 2,
-            next_charge: Integer::from(8_i64),
-            charge_point: ChargePoint::DecimalScaleExpansion,
+        d05(&narrow_bits_bounds, &storage),
+        Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::IntegerBits,
+            bound: 7,
+            needed: Needed::Exact(8),
         })
     );
-    let narrow_shift = ScalarLimits {
+    let narrow_shift = ValueLimits {
         scale_expansion: 1,
         ..D09
     };
+    let narrow_shift_bounds = Bounds::new(narrow_shift, Cancel::new());
     assert_eq!(
-        d05(&mut Meter::new(narrow_shift)),
-        Outcome::Incomplete(Incomplete {
-            limit_kind: LimitKind::ScaleExpansion,
-            limit: 1,
-            consumed: 0,
-            next_charge: Integer::from(2_i64),
-            charge_point: ChargePoint::DecimalScaleExpansion,
+        d05(&narrow_shift_bounds, &storage),
+        Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::ScaleExpansion,
+            bound: 1,
+            needed: Needed::Exact(2),
         })
     );
 
-    for (work, charge) in (0_u64..).zip(meter.admitted_charges()) {
-        let mut denied = Meter::new(D09).with_injected_denial(InjectedDenial {
-            point: charge.point,
-            occurrence: NonZeroU64::MIN,
-        });
-        assert_eq!(d05(&mut denied), work_denied(work, charge.point));
-        assert_eq!(denied.consumed(LimitKind::ResultUnits), 0);
-    }
-
-    // An independently metered sibling is unaffected by the exhausted request.
-    assert_eq!(
-        pair(completed(d05(&mut Meter::new(D09))).value()).0,
-        (33, 2)
-    );
+    let no_workspace = StorageBudget::new(StorageClass::Workspace, 0);
+    assert!(matches!(
+        d05(&bounds, &no_workspace),
+        Outcome::Stopped(Stop::Physical(_))
+    ));
 }
 
-/// The injected-denial record after `work` admitted work units.
-fn work_denied<T>(work: u64, point: ChargePoint) -> Outcome<T> {
-    Outcome::Incomplete(Incomplete {
-        limit_kind: LimitKind::WorkUnits,
-        limit: work,
-        consumed: work,
-        next_charge: Integer::from(1_i64),
-        charge_point: point,
-    })
-}
+/// Trace: FSpec-TC-185
+#[test]
+#[ignore = "QSL-4939: section 7 removes the decimal paid-work charge ledger and injected denial hooks"]
+// QSL-4939: the retained arithmetic cases cover value semantics; only ledger checks were removed.
+fn d09_paid_work_charge_ledger_and_injected_denials_are_removed() {}
 
 fn declared(lower: i64, upper: i64, min: u64, max: u64) -> Result<DecimalType, IllTyped> {
     DecimalType::new(
@@ -406,11 +367,13 @@ fn d12_a_rounded_coefficient_outside_the_domain_is_never_re_rounded() {
             DecimalOperation::Divide(&one, &three),
             &target(-10, 10, 2, RoundingMode::NearestEven)
         ),
-        Outcome::Refused(Refusal::DecimalOutOfDomain { .. })
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::DecimalOutOfDomain { .. }
+        )))
     ));
 }
 
-const D13: ScalarLimits = ScalarLimits {
+const D13: ValueLimits = ValueLimits {
     integer_bits: 10,
     decimal_digits: 4,
     scale_expansion: 0,
@@ -419,9 +382,6 @@ const D13: ScalarLimits = ScalarLimits {
     normalized_scalars: 0,
     unit_edges: 0,
     value_occurrences: 2,
-    work_units: 4,
-    result_units: 1,
-    projection_bytes: 1,
 };
 
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-2", "FSpec-FR-140-AC-6")]
@@ -431,107 +391,90 @@ fn d13_discarded_zero_digits_are_not_a_rounding_step() {
     for mode in [RoundingMode::TowardZero, RoundingMode::Exact] {
         let decimal_type = target(-9, 9, 0, mode);
         let run = |limits| {
+            let bounds = Bounds::new(limits, Cancel::new());
+            let storage = StorageBudget::new(StorageClass::Workspace, 1 << 28);
             evaluate_decimal(
                 DecimalOperation::Multiply(&a, &b),
                 &decimal_type,
-                &mut Meter::new(limits),
+                &bounds,
+                &storage,
             )
         };
-        let mut meter = Meter::new(D13);
-        let result = completed(evaluate_decimal(
-            DecimalOperation::Multiply(&a, &b),
-            &decimal_type,
-            &mut meter,
-        ));
+        let result = completed(run(D13));
         assert_eq!(pair(result.value()).0, (3, 0), "{mode:?}");
         assert!(result.loss().is_none());
         assert_eq!(
-            crate::support::admitted_charge_points(&meter),
-            [
-                ChargePoint::DecimalOperands,
-                ChargePoint::DecimalScaleExpansion,
-                ChargePoint::DecimalArithmetic,
-                ChargePoint::DecimalResultRetain,
-            ]
-        );
-        assert_eq!(
-            run(ScalarLimits {
-                work_units: 3,
-                ..D13
-            }),
-            work_denied(3, ChargePoint::DecimalResultRetain)
-        );
-        assert_eq!(
             // `bits(150) + bits(2) = 10` on the retained `(150,2)`.
-            run(ScalarLimits {
+            run(ValueLimits {
                 integer_bits: 9,
                 ..D13
             }),
-            Outcome::Incomplete(Incomplete {
-                limit_kind: LimitKind::IntegerBits,
-                limit: 9,
-                consumed: 8,
-                next_charge: Integer::from(10_i64),
-                charge_point: ChargePoint::DecimalArithmetic,
+            Outcome::Stopped(Stop::ValueLimit {
+                limit: LimitKind::IntegerBits,
+                bound: 9,
+                needed: Needed::Exact(10),
             })
         );
     }
 }
 
+#[test]
+#[ignore = "QSL-4939: section 7 removes decimal paid-work charge telemetry and injected work denials"]
+// QSL-4939: this ignored case covered only paid-work telemetry and denial.
+fn d13_paid_work_charge_ledger_and_denial_are_removed() {}
+
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-3", "FSpec-FR-140-AC-6")]
 #[test]
 fn d14_strict_exact_refuses_before_rounding() {
-    let run = |work_units| {
-        let mut meter = Meter::new(ScalarLimits { work_units, ..D09 });
-        let outcome = evaluate_decimal(
-            DecimalOperation::Divide(&dec(1, 0), &dec(3, 0)),
-            &wide(2, RoundingMode::Exact),
-            &mut meter,
-        );
-        (outcome, crate::support::admitted_charge_points(&meter))
-    };
-    let (outcome, charges) = run(3);
+    let bounds = Bounds::new(D09, Cancel::new());
+    let storage = StorageBudget::new(StorageClass::Workspace, 1 << 28);
+    let outcome = evaluate_decimal(
+        DecimalOperation::Divide(&dec(1, 0), &dec(3, 0)),
+        &wide(2, RoundingMode::Exact),
+        &bounds,
+        &storage,
+    );
     assert!(matches!(
         outcome,
-        Outcome::Refused(Refusal::InexactDecimal { .. })
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::InexactDecimal { .. }
+        )))
     ));
-    assert_eq!(
-        charges,
-        [
-            ChargePoint::DecimalOperands,
-            ChargePoint::DecimalScaleExpansion,
-            ChargePoint::DecimalArithmetic,
-        ]
-    );
-    assert_eq!(run(2).0, work_denied(2, ChargePoint::DecimalArithmetic));
 }
+
+#[test]
+#[ignore = "QSL-4939: section 7 removes the decimal paid-work charge ordering and denial hook"]
+// QSL-4939: value and rounding assertions remain in the adjacent live case.
+fn d14_paid_work_charge_order_and_denial_are_removed() {}
 
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-5", "FSpec-FR-140-AC-6")]
 #[test]
 fn d15_zero_divisor_is_undefined_after_the_operands_charge() {
-    let run = |work_units| {
-        let mut meter = Meter::new(ScalarLimits { work_units, ..D09 });
-        let outcome = evaluate_decimal(
-            DecimalOperation::Divide(&dec(1, 0), &dec(0, 3)),
-            &wide(2, RoundingMode::NearestEven),
-            &mut meter,
-        );
-        (outcome, crate::support::admitted_charge_points(&meter))
-    };
-    assert_eq!(
-        run(1),
-        (
-            Outcome::Undefined(Undefined::DivisionByZero),
-            vec![ChargePoint::DecimalOperands]
-        )
+    let bounds = Bounds::new(D09, Cancel::new());
+    let storage = StorageBudget::new(StorageClass::Workspace, 1 << 28);
+    let outcome = evaluate_decimal(
+        DecimalOperation::Divide(&dec(1, 0), &dec(0, 3)),
+        &wide(2, RoundingMode::NearestEven),
+        &bounds,
+        &storage,
     );
-    assert_eq!(run(0).0, work_denied(0, ChargePoint::DecimalOperands));
+    assert_eq!(
+        outcome,
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+            Undefined::DivisionByZero
+        )))
+    );
 }
+
+#[test]
+#[ignore = "QSL-4939: section 7 removes the decimal paid-work denial before undefined division"]
+// QSL-4939: this case asserted only paid-work denial precedence.
+fn d15_paid_work_denial_precedence_is_removed() {}
 
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-5", "FSpec-FR-140-AC-6")]
 #[test]
 fn d16_membership_refusal_follows_rounding_and_precedes_retention() {
-    let limits = ScalarLimits {
+    let limits = ValueLimits {
         integer_bits: 5,
         decimal_digits: 2,
         scale_expansion: 0,
@@ -540,47 +483,29 @@ fn d16_membership_refusal_follows_rounding_and_precedes_retention() {
         normalized_scalars: 0,
         unit_edges: 0,
         value_occurrences: 1,
-        work_units: 4,
-        result_units: 0,
-        projection_bytes: 0,
     };
-    let run = |limits| {
-        let mut meter = Meter::new(limits);
-        let outcome = evaluate_decimal(
-            DecimalOperation::Round(&dec(25, 1)),
-            &target(-2, 2, 0, RoundingMode::NearestAway),
-            &mut meter,
-        );
-        (outcome, crate::support::admitted_charge_points(&meter))
-    };
-    let (outcome, charges) = run(limits);
+    let outcome = evaluate_with(
+        limits,
+        DecimalOperation::Round(&dec(25, 1)),
+        &target(-2, 2, 0, RoundingMode::NearestAway),
+    );
     assert!(matches!(
         outcome,
-        Outcome::Refused(Refusal::DecimalOutOfDomain { .. })
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::DecimalOutOfDomain { .. }
+        )))
     ));
-    assert_eq!(
-        charges,
-        [
-            ChargePoint::DecimalOperands,
-            ChargePoint::DecimalScaleExpansion,
-            ChargePoint::DecimalArithmetic,
-            ChargePoint::DecimalRounding,
-        ]
-    );
-    assert_eq!(
-        run(ScalarLimits {
-            work_units: 3,
-            ..limits
-        })
-        .0,
-        work_denied(3, ChargePoint::DecimalRounding)
-    );
 }
+
+#[test]
+#[ignore = "QSL-4939: section 7 removes the decimal paid-work ordering and denial hooks"]
+// QSL-4939: semantic ordering remains covered by the live D16 case.
+fn d16_paid_work_order_and_denial_are_removed() {}
 
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-2", "FSpec-FR-140-AC-6")]
 #[test]
 fn d17_scale_expansion_uses_the_retained_representation() {
-    let limits = ScalarLimits {
+    let limits = ValueLimits {
         integer_bits: 7,
         decimal_digits: 3,
         scale_expansion: 1,
@@ -589,14 +514,11 @@ fn d17_scale_expansion_uses_the_retained_representation() {
         normalized_scalars: 0,
         unit_edges: 0,
         value_occurrences: 2,
-        work_units: 4,
-        result_units: 1,
-        projection_bytes: 1,
     };
-    let result = completed(evaluate_decimal(
+    let result = completed(evaluate_with(
+        limits,
         DecimalOperation::Divide(&dec(100, 2), &dec(1, 0)),
         &wide(2, RoundingMode::Exact),
-        &mut Meter::new(limits),
     ));
     assert_eq!(pair(result.value()), ((100, 2), (1, 0)));
     assert!(result.loss().is_none());
@@ -605,7 +527,7 @@ fn d17_scale_expansion_uses_the_retained_representation() {
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-3", "FSpec-FR-140-AC-6")]
 #[test]
 fn d18_division_expands_the_divisor_side() {
-    let limits = ScalarLimits {
+    let limits = ValueLimits {
         integer_bits: 11,
         decimal_digits: 4,
         scale_expansion: 2,
@@ -614,15 +536,12 @@ fn d18_division_expands_the_divisor_side() {
         normalized_scalars: 0,
         unit_edges: 0,
         value_occurrences: 2,
-        work_units: 5,
-        result_units: 1,
-        projection_bytes: 1,
     };
     let run = |limits| {
-        evaluate_decimal(
+        evaluate_with(
+            limits,
             DecimalOperation::Divide(&dec(1234, 3), &dec(2, 0)),
             &wide(1, RoundingMode::NearestEven),
-            &mut Meter::new(limits),
         )
     };
     let result = completed(run(limits));
@@ -639,16 +558,14 @@ fn d18_division_expands_the_divisor_side() {
         (617, 1000, 6, 1, RoundingMode::NearestEven)
     );
     assert_eq!(
-        run(ScalarLimits {
+        run(ValueLimits {
             scale_expansion: 1,
             ..limits
         }),
-        Outcome::Incomplete(Incomplete {
-            limit_kind: LimitKind::ScaleExpansion,
-            limit: 1,
-            consumed: 0,
-            next_charge: Integer::from(2_i64),
-            charge_point: ChargePoint::DecimalScaleExpansion,
+        Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::ScaleExpansion,
+            bound: 1,
+            needed: Needed::Exact(2),
         })
     );
 }
@@ -661,9 +578,9 @@ fn d19_membership_at_the_largest_scale_never_materializes_the_lift() {
     assert!(!decimal_type.contains(&dec(1, 0)));
 }
 
-/// `ScalarLimitsV1` of D20/D21 with the text and unit counters at zero.
-fn ordering_limits(integer_bits: u64, decimal_digits: u64, scale_expansion: u64) -> ScalarLimits {
-    ScalarLimits {
+/// Value limits of D20/D21 with the text and unit counters at zero.
+fn ordering_limits(integer_bits: u64, decimal_digits: u64, scale_expansion: u64) -> ValueLimits {
+    ValueLimits {
         integer_bits,
         decimal_digits,
         scale_expansion,
@@ -672,56 +589,19 @@ fn ordering_limits(integer_bits: u64, decimal_digits: u64, scale_expansion: u64)
         normalized_scalars: 0,
         unit_edges: 0,
         value_occurrences: 2,
-        work_units: 3,
-        result_units: 1,
-        projection_bytes: 1,
     }
 }
 
-/// Order `left < right` and report the outcome, admitted points and the
-/// consumed `[integer_bits, decimal_digits, scale_expansion,
-/// value_occurrences, work_units, result_units]`.
-fn order_less(
-    left: &Decimal,
-    right: &Decimal,
-    limits: ScalarLimits,
-) -> (Outcome<bool>, Vec<ChargePoint>, [u64; 6]) {
-    let mut meter = Meter::new(limits);
-    let outcome = order_numbers(
+/// Order `left < right` under the supplied value limits.
+fn order_less(left: &Decimal, right: &Decimal, limits: ValueLimits) -> Outcome<bool> {
+    let bounds = Bounds::new(limits, Cancel::new());
+    let storage = StorageBudget::new(StorageClass::Workspace, 1 << 28);
+    order_numbers(
         OrderingOperator::Less,
         OrderedOperands::Decimals(left, right),
-        &mut meter,
-    );
-    let consumed = [
-        LimitKind::IntegerBits,
-        LimitKind::DecimalDigits,
-        LimitKind::ScaleExpansion,
-        LimitKind::ValueOccurrences,
-        LimitKind::WorkUnits,
-        LimitKind::ResultUnits,
-    ]
-    .map(|kind| meter.consumed(kind));
-    (
-        outcome,
-        crate::support::admitted_charge_points(&meter),
-        consumed,
+        &bounds,
+        &storage,
     )
-}
-
-const ORDERING: [ChargePoint; 3] = [
-    ChargePoint::OrderingOperands,
-    ChargePoint::OrderingArithmetic,
-    ChargePoint::OrderingResultRetain,
-];
-
-fn bits_denied(limit: u64, consumed: u64, next: u64) -> Outcome<bool> {
-    Outcome::Incomplete(Incomplete {
-        limit_kind: LimitKind::IntegerBits,
-        limit,
-        consumed,
-        next_charge: Integer::from(next),
-        charge_point: ChargePoint::OrderingArithmetic,
-    })
 }
 
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-1", "FSpec-FR-140-AC-6")]
@@ -730,17 +610,22 @@ fn d20_decimal_ordering_charges_the_aligned_coefficients() {
     let (left, right) = (dec(15, 1), dec(2, 0));
     assert_eq!(
         order_less(&left, &right, ordering_limits(6, 2, 1)),
-        (
-            Outcome::Completed(true),
-            ORDERING.to_vec(),
-            [6, 2, 1, 2, 3, 1]
-        )
+        Outcome::Completed(true)
     );
-    let (outcome, admitted, consumed) = order_less(&left, &right, ordering_limits(5, 2, 1));
-    assert_eq!(outcome, bits_denied(5, 4, 6));
-    assert_eq!(admitted, [ChargePoint::OrderingOperands]);
-    assert_eq!(consumed, [4, 2, 0, 2, 1, 0]);
+    assert_eq!(
+        order_less(&left, &right, ordering_limits(5, 2, 1)),
+        Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::IntegerBits,
+            bound: 5,
+            needed: Needed::Exact(6),
+        })
+    );
 }
+
+#[test]
+#[ignore = "QSL-4939: section 7 removes decimal ordering charge telemetry"]
+// QSL-4939: only removed charge telemetry was asserted here.
+fn d20_ordering_paid_work_ledger_is_removed() {}
 
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-1", "FSpec-FR-140-AC-6")]
 #[test]
@@ -748,17 +633,22 @@ fn d21_decimal_ordering_measures_the_retained_representation() {
     let (left, right) = (dec(100, 2), dec(2, 0));
     assert_eq!(
         order_less(&left, &right, ordering_limits(9, 3, 2)),
-        (
-            Outcome::Completed(true),
-            ORDERING.to_vec(),
-            [9, 3, 2, 2, 3, 1]
-        )
+        Outcome::Completed(true)
     );
-    let (outcome, admitted, consumed) = order_less(&left, &right, ordering_limits(8, 3, 2));
-    assert_eq!(outcome, bits_denied(8, 7, 9));
-    assert_eq!(admitted, [ChargePoint::OrderingOperands]);
-    assert_eq!(consumed, [7, 3, 0, 2, 1, 0]);
+    assert_eq!(
+        order_less(&left, &right, ordering_limits(8, 3, 2)),
+        Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::IntegerBits,
+            bound: 8,
+            needed: Needed::Exact(9),
+        })
+    );
 }
+
+#[test]
+#[ignore = "QSL-4939: section 7 removes decimal ordering charge telemetry"]
+// QSL-4939: only removed charge telemetry was asserted here.
+fn d21_ordering_paid_work_ledger_is_removed() {}
 
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-1")]
 #[test]
@@ -790,7 +680,7 @@ fn comparison_decides_extreme_scales_by_sign_and_aligned_magnitude() {
     }
 }
 
-const TIGHT: ScalarLimits = ScalarLimits {
+const TIGHT: ValueLimits = ValueLimits {
     integer_bits: 4,
     decimal_digits: 2,
     scale_expansion: 0,
@@ -799,65 +689,51 @@ const TIGHT: ScalarLimits = ScalarLimits {
     normalized_scalars: 0,
     unit_edges: 0,
     value_occurrences: 2,
-    work_units: 5,
-    result_units: 0,
-    projection_bytes: 0,
 };
 
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-6")]
 #[test]
 fn working_scales_above_the_target_never_materialize_the_excess_power() {
-    let arithmetic = [
-        ChargePoint::DecimalOperands,
-        ChargePoint::DecimalScaleExpansion,
-        ChargePoint::DecimalArithmetic,
-    ];
-    let mut meter = Meter::new(UNLIMITED);
     assert!(matches!(
-        evaluate_decimal(
+        run(
             DecimalOperation::Round(&dec(1, u32::MAX)),
-            &target(0, 10, 0, RoundingMode::Exact),
-            &mut meter
+            &target(0, 10, 0, RoundingMode::Exact)
         ),
-        Outcome::Refused(Refusal::InexactDecimal { .. })
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::InexactDecimal { .. }
+        )))
     ));
-    assert_eq!(crate::support::admitted_charge_points(&meter), arithmetic);
 
     // Working scale 2 × u32::MAX: -6 × 10^-8589934590.
     let (left, right) = (dec(3, u32::MAX), dec(-2, u32::MAX));
     let product = DecimalOperation::Multiply(&left, &right);
-    let mut meter = Meter::new(TIGHT);
     assert!(matches!(
-        evaluate_decimal(product, &target(0, 10, 0, RoundingMode::Exact), &mut meter),
-        Outcome::Refused(Refusal::InexactDecimal { .. })
+        evaluate_with(TIGHT, product, &target(0, 10, 0, RoundingMode::Exact)),
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::InexactDecimal { .. }
+        )))
     ));
-    assert_eq!(crate::support::admitted_charge_points(&meter), arithmetic);
     assert!(matches!(
-        evaluate_decimal(
+        evaluate_with(
+            TIGHT,
             product,
             &target(0, 10, 0, RoundingMode::TowardNegative),
-            &mut Meter::new(TIGHT)
         ),
-        Outcome::Refused(Refusal::DecimalOutOfDomain { .. })
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::DecimalOutOfDomain { .. }
+        )))
     ));
-    let mut meter = Meter::new(TIGHT);
-    assert_eq!(
+    let tight_bounds = Bounds::new(TIGHT, Cancel::new());
+    let no_workspace = StorageBudget::new(StorageClass::Workspace, 0);
+    assert!(matches!(
         evaluate_decimal(
             product,
             &target(0, 10, 0, RoundingMode::NearestEven),
-            &mut meter
+            &tight_bounds,
+            &no_workspace,
         ),
-        Outcome::Incomplete(Incomplete {
-            limit_kind: LimitKind::ResultUnits,
-            limit: 0,
-            consumed: 0,
-            next_charge: 1_u64.into(),
-            charge_point: ChargePoint::DecimalResultRetain,
-        })
-    );
-    // `bits(3) + bits(2) = 4`: the operands bound the amount, not the
-    // working scale.
-    assert_eq!(meter.consumed(LimitKind::IntegerBits), 4);
+        Outcome::Stopped(Stop::Physical(_))
+    ));
 
     // The loss record keeps the working-scale power factored; only the
     // explicit denominator accessor would materialize it.
@@ -871,9 +747,14 @@ fn working_scales_above_the_target_never_materialize_the_excess_power() {
     assert_eq!(loss.mode(), RoundingMode::NearestEven);
 }
 
-/// `ScalarLimitsV1` of D22/D23 with the text and unit counters at zero.
-fn retain_limits(integer_bits: u64, decimal_digits: u64, scale_expansion: u64) -> ScalarLimits {
-    ScalarLimits {
+#[test]
+#[ignore = "QSL-4939: section 7 removes decimal work-charge telemetry"]
+// QSL-4939: only removed work-charge telemetry was asserted here.
+fn working_scale_paid_work_charge_ledger_is_removed() {}
+
+/// Value limits of D22/D23 with the text and unit counters at zero.
+fn retain_limits(integer_bits: u64, decimal_digits: u64, scale_expansion: u64) -> ValueLimits {
+    ValueLimits {
         integer_bits,
         decimal_digits,
         scale_expansion,
@@ -882,38 +763,23 @@ fn retain_limits(integer_bits: u64, decimal_digits: u64, scale_expansion: u64) -
         normalized_scalars: 0,
         unit_edges: 0,
         value_occurrences: 2,
-        work_units: 4,
-        result_units: 1,
-        projection_bytes: 1,
     }
 }
 
-/// `(1,0) × (1,0)` into `Decimal[0,1;0,scale;exact]`, reporting the outcome,
-/// admitted points and every consumed counter.
-fn unit_product(
-    scale: u64,
-    limits: ScalarLimits,
-) -> (Outcome<DecimalResult>, Vec<ChargePoint>, Vec<u64>) {
+/// `(1,0) × (1,0)` into `Decimal[0,1;0,scale;exact]` under value limits.
+fn unit_product(scale: u64, limits: ValueLimits) -> Outcome<DecimalResult> {
     let one = dec(1, 0);
-    let mut meter = Meter::new(limits);
-    let outcome = evaluate_decimal(
+    evaluate_with(
+        limits,
         DecimalOperation::Multiply(&one, &one),
         &target(0, 1, scale, RoundingMode::Exact),
-        &mut meter,
-    );
-    let consumed = LimitKind::ALL.map(|kind| meter.consumed(kind)).to_vec();
-    (
-        outcome,
-        crate::support::admitted_charge_points(&meter),
-        consumed,
     )
 }
 
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-6")]
 #[test]
 fn d22_result_retention_charges_the_target_scale_upscale_analytically() {
-    let (outcome, admitted, consumed) = unit_product(1000, retain_limits(3323, 1001, 1000));
-    let result = completed(outcome);
+    let result = completed(unit_product(1000, retain_limits(3323, 1001, 1000)));
     let representation = result.value().representation();
     assert_eq!(representation.scale(), 1000);
     assert_eq!(
@@ -922,69 +788,52 @@ fn d22_result_retention_charges_the_target_scale_upscale_analytically() {
     );
     assert!(result.loss().is_none());
     assert_eq!(
-        admitted,
-        [
-            ChargePoint::DecimalOperands,
-            ChargePoint::DecimalScaleExpansion,
-            ChargePoint::DecimalArithmetic,
-            ChargePoint::DecimalResultRetain,
-        ]
-    );
-    assert_eq!(consumed, [3323, 1001, 1000, 0, 0, 0, 0, 2, 4, 1, 0]);
-
-    let denied = |limit_kind, limit, consumed, next: u64| {
-        Outcome::Incomplete(Incomplete {
-            limit_kind,
-            limit,
-            consumed,
-            next_charge: Integer::from(next),
-            charge_point: ChargePoint::DecimalResultRetain,
+        unit_product(1000, retain_limits(3322, 1001, 1000)),
+        Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::IntegerBits,
+            bound: 3322,
+            needed: Needed::Exact(3323),
         })
-    };
-    assert_eq!(
-        unit_product(1000, retain_limits(3322, 1001, 1000)).0,
-        denied(LimitKind::IntegerBits, 3322, 2, 3323)
     );
     assert_eq!(
-        unit_product(1000, retain_limits(3323, 1001, 999)).0,
-        denied(LimitKind::ScaleExpansion, 999, 0, 1000)
+        unit_product(1000, retain_limits(3323, 1001, 999)),
+        Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::ScaleExpansion,
+            bound: 999,
+            needed: Needed::Exact(1000),
+        })
     );
 }
+
+#[test]
+#[ignore = "QSL-4939: section 7 removes decimal result-retention paid-work telemetry"]
+// QSL-4939: retained-result behavior stays covered by the live D22 case.
+fn d22_result_retention_paid_work_ledger_is_removed() {}
 
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-6")]
 #[test]
 fn d23_the_largest_target_scale_is_sized_without_materializing_its_power() {
-    let (outcome, admitted, consumed) = unit_product(
+    let outcome = unit_product(
         4_294_967_295,
-        ScalarLimits {
+        ValueLimits {
             integer_bits: u64::MAX,
             ..retain_limits(u64::MAX, 64, 4_294_967_295)
         },
     );
     assert_eq!(
         outcome,
-        Outcome::Incomplete(Incomplete {
-            limit_kind: LimitKind::DecimalDigits,
-            limit: 64,
-            consumed: 2,
-            next_charge: Integer::from(4_294_967_296_u64),
-            charge_point: ChargePoint::DecimalResultRetain,
+        Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::DecimalDigits,
+            bound: 64,
+            needed: Needed::AtLeast(4_294_967_296),
         })
     );
-    assert_eq!(
-        admitted,
-        [
-            ChargePoint::DecimalOperands,
-            ChargePoint::DecimalScaleExpansion,
-            ChargePoint::DecimalArithmetic,
-        ]
-    );
-    let work_index = LimitKind::ALL
-        .iter()
-        .position(|kind| *kind == LimitKind::WorkUnits)
-        .expect("work units has a counter");
-    assert_eq!(consumed[work_index], 3);
 }
+
+#[test]
+#[ignore = "QSL-4939: section 7 removes decimal result-retention paid-work telemetry"]
+// QSL-4939: retained-result behavior stays covered by the live D23 case.
+fn d23_result_retention_paid_work_ledger_is_removed() {}
 
 fn big(value: &BigInt) -> Integer {
     value.to_string().parse().unwrap()
@@ -1178,21 +1027,26 @@ fn generated_operations_match_the_exact_rational_oracle_and_every_denial() {
                 for scale in 0..3 {
                     for mode in RoundingMode::ALL {
                         let decimal_type = target(-BOUND, BOUND, u64::from(scale), mode);
-                        let mut meter = Meter::new(UNLIMITED);
-                        let outcome = evaluate_decimal(operation, &decimal_type, &mut meter);
+                        let outcome = run(operation, &decimal_type);
                         let case = format!("{operation:?} scale {scale} {mode:?}");
                         match (oracle(exact, scale, mode, i128::from(BOUND)), &outcome) {
                             (
                                 Expected::Undefined,
-                                Outcome::Undefined(Undefined::DivisionByZero),
+                                Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+                                    Undefined::DivisionByZero,
+                                ))),
                             ) => checked[0] += 1,
                             (
                                 Expected::Inexact,
-                                Outcome::Refused(Refusal::InexactDecimal { .. }),
+                                Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                                    Refusal::InexactDecimal { .. },
+                                ))),
                             ) => checked[1] += 1,
                             (
                                 Expected::OutOfDomain,
-                                Outcome::Refused(Refusal::DecimalOutOfDomain { .. }),
+                                Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                                    Refusal::DecimalOutOfDomain { .. },
+                                ))),
                             ) => checked[2] += 1,
                             (Expected::Value { value, loss }, Outcome::Completed(result)) => {
                                 checked[3] += 1;
@@ -1215,19 +1069,6 @@ fn generated_operations_match_the_exact_rational_oracle_and_every_denial() {
                             }
                             (_, other) => panic!("{case}: oracle disagrees with {other:?}"),
                         }
-                        for (work, charge) in (0_u64..).zip(meter.admitted_charges()) {
-                            let mut denied =
-                                Meter::new(UNLIMITED).with_injected_denial(InjectedDenial {
-                                    point: charge.point,
-                                    occurrence: NonZeroU64::MIN,
-                                });
-                            assert_eq!(
-                                evaluate_decimal(operation, &decimal_type, &mut denied),
-                                work_denied(work, charge.point),
-                                "{case}"
-                            );
-                            assert_eq!(denied.consumed(LimitKind::ResultUnits), 0, "{case}");
-                        }
                     }
                 }
             }
@@ -1236,3 +1077,8 @@ fn generated_operations_match_the_exact_rational_oracle_and_every_denial() {
     // Every oracle class, including ties and recurring quotients, was exercised.
     assert!(checked.iter().all(|count| *count > 100), "{checked:?}");
 }
+
+#[test]
+#[ignore = "QSL-4939: section 7 removes generated decimal paid-work denial checks"]
+// QSL-4939: generated decimal value checks remain live; only paid-work denial was removed.
+fn generated_decimal_paid_work_denial_checks_are_removed() {}

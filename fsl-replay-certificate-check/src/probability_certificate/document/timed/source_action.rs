@@ -254,6 +254,7 @@ fn compare_rows(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::probability_certificate::{ProbabilityBounds, ProbabilityCheck};
     use crate::{ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityKeyAdmission};
     use filament_exact::{CancelCause, ObjectId};
     use ix_trace_rs::trace;

@@ -3362,7 +3362,7 @@ mod tests {
     use fsl_eval::simulation::protocol::StepKind;
     use ix_trace_rs::trace;
 
-    use super::cas_fixture::{failing_compensation, key, CAS, SPEC, UNLIMITED};
+    use super::cas_fixture::{failing_compensation, key, CAS, SPEC};
     use super::*;
     use crate::refinement::open_protocol_systems;
     use crate::{ProtocolPathNode, ProtocolPathRef, ProtocolTrace};
@@ -3373,10 +3373,11 @@ mod tests {
     #[trace("TC-657", "FR-212-AC-5")]
     #[test]
     fn the_replay_candidate_graph_applies_no_failed_compensation_attempt() {
+        fsl_eval::simulation::test_route::with_ctx(|ctx| {
         let world = failing_compensation();
         let systems = open_protocol_systems(
             &world.refinement(),
-            &world.concrete_request(UNLIMITED),
+            &world.concrete_request(),
             world.package(),
             vec![world.abstract_initial()],
             ModelInstance {
@@ -3494,6 +3495,7 @@ mod tests {
             .5
             .iter()
             .any(|hop| { crate::refinement::abstract_class_is_enabled_in(inc, &hop.0) })));
+        });
     }
 
     /// An `any` closure can carry its first internal edge only in the shared
@@ -3501,10 +3503,11 @@ mod tests {
     #[trace("TC-2536", "FR-899-AC-1")]
     #[test]
     fn replay_keeps_the_first_internal_transition_of_an_empty_any_seed() {
+        fsl_eval::simulation::test_route::with_ctx(|ctx| {
         let world = failing_compensation();
         let systems = open_protocol_systems(
             &world.refinement(),
-            &world.concrete_request(UNLIMITED),
+            &world.concrete_request(),
             world.package(),
             vec![world.abstract_initial()],
             ModelInstance {
@@ -3638,5 +3641,6 @@ mod tests {
             }),
             "replay counts the expected add application in the first-taken slot"
         );
+        });
     }
 }

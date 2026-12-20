@@ -21,7 +21,7 @@ use fsl_replay::spine::{
     PreparedPositionInputs, SpineLimits, SuppliedLibrary, UnitCheckOptions,
 };
 use fsl_replay::{CallerLimits, CompileRequest, CompileUnit, ReplayLimits, StageLimits};
-use fsl_replay_base::limits::{AccountingLimits, CallerLimitsExt};
+use fsl_replay_base::limits::{default_value_limits, CallerLimitsExt};
 use fsl_semantics::check::{builtin_boolean_type_key, builtin_integer_type_key};
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::trace;
@@ -454,11 +454,8 @@ fn position_inputs_with_models<'a>(
     dependencies: &DependencyInput,
     model_packages: &ModelPackageInput,
 ) -> Positions<'a> {
-    let limits = CallerLimits::for_request(
-        &limits,
-        AccountingLimits::default().0,
-        ReplayLimits::default(),
-    );
+    let limits =
+        CallerLimits::for_request(&limits, default_value_limits(), ReplayLimits::default());
     let source = fsl_cst::diagnostic::read_source(
         identity(),
         "host.native",
@@ -1227,13 +1224,8 @@ fn hyper_behaviour_same_spelling_roles(
            {{ always holds(chosen.versionNumber @ chosen = chosen.versionNumber @ chosen) }}"
     ));
     let owner = open(&behaviour);
-    let query = position_inputs_with_models(
-        &owner,
-        StageLimits::default(),
-        cancel,
-        dependencies,
-        models,
-    );
+    let query =
+        position_inputs_with_models(&owner, StageLimits::default(), cancel, dependencies, models);
     let limits = SpineLimits::default();
     let parsed = spine::parse(
         &ParseRequest {

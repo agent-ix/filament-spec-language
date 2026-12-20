@@ -76,7 +76,7 @@ fn request(function: &str, supplied: &[(&str, WitnessValue)]) -> ReplayRequestWi
         obligation_identity: located.site.obligation_identity().clone(),
         backend: "boundary-producer".to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),
-        accounting_limits: fsl_replay::spine::default_accounting(),
+        value_limits: fsl_replay_base::limits::default_value_limits(),
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,

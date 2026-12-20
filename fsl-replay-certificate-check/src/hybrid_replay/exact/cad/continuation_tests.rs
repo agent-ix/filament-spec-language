@@ -14,7 +14,7 @@ struct Recursive<'p, 'm> {
 impl Recursive<'_, '_> {
     fn sign_over(&mut self, p: &Polynomial, depth: usize) -> Result<Ordering> {
         let mut depth = depth;
-        let mut p = std::borrow::Cow::Borrowed(p);
+        let mut p = p.copy(self.meter)?;
         loop {
             self.meter.poll()?;
             if p.0.is_empty() {
@@ -28,10 +28,10 @@ impl Recursive<'_, '_> {
                 depth -= 1;
                 continue;
             }
-            match self.prefix[depth - 1].clone() {
+            match &self.prefix[depth - 1] {
                 Coordinate::Rational(q) => {
-                    let next = p.at(depth, &q, self.meter)?;
-                    p = std::borrow::Cow::Owned(next);
+                    let next = p.at(depth, q, self.meter)?;
+                    p = next;
                     depth -= 1;
                 }
                 Coordinate::Root(root) => {
@@ -39,8 +39,8 @@ impl Recursive<'_, '_> {
                         &root.polynomial,
                         &p,
                         depth,
-                        &Bound::At(root.low),
-                        &Bound::At(root.high),
+                        &Bound::At(&root.low),
+                        &Bound::At(&root.high),
                     )?;
                     return Ok(value.cmp(&0));
                 }
@@ -52,11 +52,13 @@ impl Recursive<'_, '_> {
     /// nullify an entire fiber. Drop those coefficients before all degree,
     /// parity, leading-sign and infinity decisions.
     fn trimmed(&mut self, p: &Polynomial, coordinate: usize) -> Result<Polynomial> {
-        let mut p = p.clone();
+        let mut p = p.copy(self.meter)?;
         while let Some(degree) = p.degree(coordinate) {
             self.meter.poll()?;
-            if self.sign_over(&p.coefficient(coordinate, degree), coordinate - 1)?
-                != Ordering::Equal
+            if self.sign_over(
+                &p.coefficient(coordinate, degree, self.meter)?,
+                coordinate - 1,
+            )? != Ordering::Equal
             {
                 break;
             }
@@ -75,7 +77,10 @@ impl Recursive<'_, '_> {
                 let Some(degree) = p.degree(coordinate) else {
                     return Ok(Ordering::Equal);
                 };
-                let lead = self.sign_over(&p.coefficient(coordinate, degree), coordinate - 1)?;
+                let lead = self.sign_over(
+                    &p.coefficient(coordinate, degree, self.meter)?,
+                    coordinate - 1,
+                )?;
                 Ok(if matches!(bound, Bound::Below) && degree % 2 == 1 {
                     lead.reverse()
                 } else {
@@ -96,12 +101,12 @@ impl Recursive<'_, '_> {
     ) -> Result<Polynomial> {
         let mut remainder = self.trimmed(a, coordinate)?;
         let degree = b.degree(coordinate).expect("a PRS divisor is nonzero");
-        let lead = b.coefficient(coordinate, degree);
+        let lead = b.coefficient(coordinate, degree, self.meter)?;
         let negative = self.sign_over(&lead, coordinate - 1)? == Ordering::Less;
         let mut odd = false;
         while let Some(top) = remainder.degree(coordinate).filter(|top| *top >= degree) {
             self.meter.poll()?;
-            let factor = remainder.coefficient(coordinate, top);
+            let factor = remainder.coefficient(coordinate, top, self.meter)?;
             let subtrahend = b
                 .shifted(coordinate, top - degree, self.meter)?
                 .mul(&factor, self.meter)?;
@@ -231,8 +236,12 @@ fn actual(
     match operation {
         Operation::Sign => kernel.sign_over(q, depth).map(Answer::Sign),
         Operation::Trim => kernel.trimmed(q, depth).map(Answer::Polynomial),
-        Operation::AtLow => kernel.sign_at(q, depth, &Bound::At(n(1))).map(Answer::Sign),
-        Operation::AtHigh => kernel.sign_at(q, depth, &Bound::At(n(2))).map(Answer::Sign),
+        Operation::AtLow => kernel
+            .sign_at(q, depth, &Bound::At(&n(1)))
+            .map(Answer::Sign),
+        Operation::AtHigh => kernel
+            .sign_at(q, depth, &Bound::At(&n(2)))
+            .map(Answer::Sign),
         Operation::Below => kernel.sign_at(q, depth, &Bound::Below).map(Answer::Sign),
         Operation::Above => kernel.sign_at(q, depth, &Bound::Above).map(Answer::Sign),
         Operation::Remainder => kernel

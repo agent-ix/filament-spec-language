@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use filament_exact::{
-    admit_text, Cancel, FieldValue, Integer, Meter, NodeKey, ObjectId, ObjectReference, Outcome,
+    admit_text, Cancel, FieldValue, Integer, NodeKey, ObjectId, ObjectReference, Outcome,
     PathSegment, TextPayload, TextProfile, TextType, UniverseId, Value,
 };
 use filament_semantic_value::object_closure::ObjectClosure;
@@ -86,12 +86,14 @@ fn checked() -> CheckedUnit {
 
 /// A `Text[0, 128; nfc]` value holding `payload`.
 fn text(payload: &str) -> Value {
-    let admitted = admit_text(
-        &TextPayload::from_utf8(payload.as_bytes()).expect("valid UTF-8"),
-        &TextType::new(0, 128, TextProfile::Nfc).expect("a text type"),
-        &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
-    )
-    .completed()
+    let admitted = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        admit_text(
+            &TextPayload::from_utf8(payload.as_bytes()).expect("valid UTF-8"),
+            &TextType::new(0, 128, TextProfile::Nfc).expect("a text type"),
+            ctx.bounds(),
+            ctx.builder(),
+        )
+    })
     .expect("the text admits");
     Value::Text(admitted)
 }
@@ -100,14 +102,15 @@ fn text(payload: &str) -> Value {
 /// total is `total` U: the Boolean the checked invariant evaluates to.
 fn healthy(unit: &CheckedUnit, total: i64) -> bool {
     let package = unit.package();
-    let called = package
-        .call(
+    let called = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        package.call(
             &QualifiedName::unqualified("twoAndThree").expect("an identifier"),
             Vec::new(),
             &ObjectEnvironment::default(),
-            &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+            ctx,
         )
-        .expect("the receipts are formed");
+    })
+    .expect("the receipts are formed");
     let filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(receipts)) = called.outcome
     else {
         panic!("a completed receipts value, not {:?}", called.outcome);
@@ -185,13 +188,14 @@ fn healthy(unit: &CheckedUnit, total: i64) -> bool {
         created: Vec::new(),
         deleted: Vec::new(),
     };
-    let evaluation = package
-        .evaluate_clause(
+    let evaluation = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        package.evaluate_clause(
             &QualifiedName::unqualified("Healthy").expect("an identifier"),
             &observations,
-            &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+            ctx,
         )
-        .expect("the clause evaluates");
+    })
+    .expect("the clause evaluates");
     match evaluation.evaluation.outcome {
         filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(truth))) => truth,
         other => panic!("a completed Boolean, not {other:?}"),
@@ -223,15 +227,15 @@ fn unit_queries_over_duplicate_items_evaluate_on_the_checked_route() {
             .into_iter()
             .enumerate()
     {
-        let called = unit
-            .package()
-            .call(
+        let called = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            unit.package().call(
                 &QualifiedName::unqualified(format!("query{index}")).expect("an identifier"),
                 Vec::new(),
                 &ObjectEnvironment::default(),
-                &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+                ctx,
             )
-            .unwrap_or_else(|error| panic!("{label}: the call runs: {error:?}"));
+        })
+        .unwrap_or_else(|error| panic!("{label}: the call runs: {error:?}"));
         let filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(held))) =
             called.outcome
         else {

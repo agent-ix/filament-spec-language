@@ -265,6 +265,7 @@ pub(super) fn observation_at_point(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::probability_certificate::{ProbabilityBounds, ProbabilityCheck};
     use filament_exact::{Integer, Rational};
     use ix_trace_rs::trace;
 

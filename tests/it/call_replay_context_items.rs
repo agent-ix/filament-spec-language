@@ -10,7 +10,6 @@ use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_foundation::{BackendId, SourceIdentity};
-use fsl_replay::spine::default_accounting;
 use fsl_replay::{
     run_with_replay_context, Call, CallArgument, CallerLimits, CanonicalAssignment,
     DependencyInput, InconclusiveCause, Integer, InvocationDocumentRef, ObjectEnvironment,
@@ -51,7 +50,7 @@ fn a_members_item_bounds_build_a_request_that_replays() {
             parameter: "x".to_owned(),
             value: Value::Integer(Integer::from(3_i64)),
         }],
-        accounting: default_accounting(),
+        accounting: fsl_replay_base::limits::default_value_limits(),
         supplied: SuppliedLimits::default(),
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,

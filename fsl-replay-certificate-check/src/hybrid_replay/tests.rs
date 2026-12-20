@@ -9,6 +9,7 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::SourceIdentity;
 use fsl_replay_base::hybrid_replay::real::ExactRealExt as _;
+use crate::certificate::exact_ops::Route;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckedHybridClaim, HybridTerm, ModeIndex, PackageDeclarations};
 use ix_trace_rs::trace;
@@ -26,6 +27,18 @@ mod wire_read_tests;
 
 fn limited(steps: u64) -> HybridReplayBounds {
     HybridReplayBounds::new(steps, filament_exact::Cancel::new())
+}
+
+fn read_graph(bytes: &[u8]) -> fsl_package_base::wire_id::WireGraph {
+    let value: serde_json::Value = serde_json::from_slice(bytes).expect("the emitted graph document");
+    fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        fsl_package_base::wire_id::WireGraph::of_package_value(
+            &value,
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .expect("the emitted graph")
+    })
 }
 
 fn is_step_stop<T>(result: &Result<T, HybridReplayRefusal>) -> bool {
@@ -121,20 +134,24 @@ fn check(declarations: &str) -> Unit {
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{text}: {:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let graph = PackageDeclarations::assemble(
-        parsed.source().reference().clone(),
-        "fixture".to_owned(),
-        unit,
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap_or_else(|refusal| panic!("{text}: the unit assembles: {refusal:?}"))
-    .check(
-        CheckMode::Linked,
-        CheckingLimits::default(),
-        &fsl_eval::value::S6aRewardEvaluator,
-    )
-    .unwrap_or_else(|refusals| panic!("{text}: the unit checks: {refusals:?}"));
+    let graph = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        PackageDeclarations::assemble(
+            parsed.source().reference().clone(),
+            "fixture".to_owned(),
+            unit,
+            Vec::new(),
+            Vec::new(),
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .unwrap_or_else(|refusal| panic!("{text}: the unit assembles: {refusal:?}"))
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
+        .unwrap_or_else(|refusals| panic!("{text}: the unit checks: {refusals:?}"))
+    });
     let claims = text
         .lines()
         .filter_map(|line| line.trim_start().strip_prefix("temporal "))
@@ -192,11 +209,24 @@ fn n(value: i64) -> Rational {
 }
 
 fn point(value: Rational) -> ExactInterval {
-    ExactInterval::point(value)
+    with_meter(|meter| {
+        ExactInterval::point(value, meter.bounds(), meter.storage()).expect("point fits")
+    })
 }
 
 fn points(values: &[Rational]) -> Vec<ExactInterval> {
-    values.iter().cloned().map(point).collect()
+    with_meter(|meter| {
+        values
+            .iter()
+            .map(|value| {
+                let value = value
+                    .checked_copy(meter.bounds(), meter.storage())
+                    .expect("fixture value fits");
+                ExactInterval::point(value, meter.bounds(), meter.storage())
+                    .expect("point fits")
+            })
+            .collect()
+    })
 }
 
 fn state(mode: usize, time: Rational, values: &[Rational]) -> TraceState {
@@ -235,10 +265,100 @@ fn braking_trace(before_time: i64, before_v: i64) -> HybridTrace {
     }
 }
 
+fn copy_interval(value: &ExactInterval, meter: &HybridCheck<'_>) -> ExactInterval {
+    ExactInterval::new(
+        value
+            .lower
+            .checked_copy(meter.bounds(), meter.storage())
+            .expect("interval lower fits"),
+        value
+            .upper
+            .checked_copy(meter.bounds(), meter.storage())
+            .expect("interval upper fits"),
+    )
+}
+
+fn copy_state(value: &TraceState, meter: &HybridCheck<'_>) -> TraceState {
+    TraceState {
+        mode: value.mode,
+        time: copy_interval(&value.time, meter),
+        enclosure: value
+            .enclosure
+            .iter()
+            .map(|interval| copy_interval(interval, meter))
+            .collect(),
+    }
+}
+
+fn copy_before(value: &TraceBefore, meter: &HybridCheck<'_>) -> TraceBefore {
+    TraceBefore {
+        time: copy_interval(&value.time, meter),
+        enclosure: value
+            .enclosure
+            .iter()
+            .map(|interval| copy_interval(interval, meter))
+            .collect(),
+    }
+}
+
+fn copy_trace(value: &HybridTrace, meter: &HybridCheck<'_>) -> HybridTrace {
+    HybridTrace {
+        start: copy_state(&value.start, meter),
+        jumps: value
+            .jumps
+            .iter()
+            .map(|jump| TraceJump {
+                transition: jump.transition,
+                before: jump.before.as_ref().map(|before| copy_before(before, meter)),
+                state: copy_state(&jump.state, meter),
+            })
+            .collect(),
+        delta: value.delta.as_ref().map(|delta| {
+            delta
+                .checked_copy(meter.bounds(), meter.storage())
+                .expect("trace delta fits")
+        }),
+        loop_to: value.loop_to,
+        end: value.end.as_ref().map(|end| copy_before(end, meter)),
+    }
+}
+
+fn copy_undefined_instant(value: &UndefinedInstant, meter: &HybridCheck<'_>) -> UndefinedInstant {
+    UndefinedInstant {
+        state: value.state,
+        time: value.time.copy(meter).expect("instant time fits"),
+        time_interval: value
+            .time_interval
+            .as_ref()
+            .map(|interval| copy_interval(interval, meter)),
+        locus: value.locus.clone(),
+    }
+}
+
+fn copy_counterexample(
+    value: &HybridCounterexample,
+    meter: &HybridCheck<'_>,
+) -> HybridCounterexample {
+    let kind = match &value.kind {
+        HybridCounterexampleKind::Formula => HybridCounterexampleKind::Formula,
+        HybridCounterexampleKind::UndefinedEvaluation { at, cause } => {
+            HybridCounterexampleKind::UndefinedEvaluation {
+                at: Box::new(copy_undefined_instant(at, meter)),
+                cause: *cause,
+            }
+        }
+    };
+    HybridCounterexample {
+        kind,
+        trace: copy_trace(&value.trace, meter),
+    }
+}
+
 fn reproduced_formula(trace: &HybridTrace) -> ExactReplay {
+    let trace = with_meter(|meter| copy_trace(trace, meter));
     ExactReplay::Reproduced(Box::new(HybridCounterexample {
         kind: HybridCounterexampleKind::Formula,
-        trace: trace.clone(),
+        trace,
     }))
 }
 
@@ -328,7 +448,7 @@ fn the_point_trace_reproduces_a_violated_claim_and_not_a_held_one() {
     let trace = braking_trace(10, 0);
     assert_eq!(
         exact_replay(&graph, claim(&graph, "Positive"), &trace),
-        Ok(reproduced_formula(&trace))
+        Ok(reproduced_formula(&braking_trace(10, 0)))
     );
     assert_eq!(
         exact_replay(&graph, claim(&graph, "SlowEnough"), &trace),
@@ -440,7 +560,7 @@ fn the_decisive_instant_decides_formula_or_undefined_evaluation() {
             }),
             cause: UndefinedCause::DivisionByZero,
         },
-        trace: trace.clone(),
+        trace: braking_trace(10, 0),
     })));
     assert_eq!(
         exact_replay(&graph, claim(&graph, "Defined"), &trace),
@@ -448,11 +568,11 @@ fn the_decisive_instant_decides_formula_or_undefined_evaluation() {
     );
     assert_eq!(
         exact_replay(&graph, claim(&graph, "Bounded"), &trace),
-        Ok(reproduced_formula(&trace))
+        Ok(reproduced_formula(&braking_trace(10, 0)))
     );
     assert_eq!(
         exact_replay(&graph, claim(&graph, "BoundedTo"), &trace),
-        Ok(reproduced_formula(&trace))
+        Ok(reproduced_formula(&braking_trace(10, 0)))
     );
     assert_eq!(
         exact_replay(&graph, claim(&graph, "BoundedBefore"), &trace),
@@ -475,14 +595,17 @@ fn the_decisive_instant_decides_formula_or_undefined_evaluation() {
         static_replay(&guarded, claim(&guarded, "SlowEnough"), &near),
         Ok(StaticReplay::Consistent)
     );
-    let HybridTerm::Compare(_, call, _) = &guarded.hybrid_models()[0].modes[0].transitions[0].guard
+    let HybridTerm::Compare(_, call_term, _) = &guarded.hybrid_models()[0].modes[0].transitions[0].guard
     else {
         panic!("the guard is a comparison");
     };
     let mut expander = Expander::new(&guarded);
     let call = expander
-        .term(call, &HybridCheck::replay(&HybridReplayBounds::unlimited()))
+        .term(call_term, &HybridCheck::replay(&HybridReplayBounds::unlimited()))
         .expect("expands");
+    let second_call = expander
+        .term(call_term, &HybridCheck::replay(&HybridReplayBounds::unlimited()))
+        .expect("expands again");
     let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
     let meter = HybridCheck::replay(&meter_bounds);
     let mut evaluator = IntervalEvaluator::new(&mut expander, n(0), &meter);
@@ -492,20 +615,22 @@ fn the_decisive_instant_decides_formula_or_undefined_evaluation() {
                 lower: Some(lower),
                 upper: Some(upper),
             },
-            Interval::point(n(2)),
-            Interval::point(n(10)),
+            Interval::point(n(2), &meter).expect("point fits"),
+            Interval::point(n(10), &meter).expect("point fits"),
         ]
     };
     assert_eq!(
-        evaluator.evaluate(call.clone(), &over(n(0), q(1, 100))),
-        Ok(IValue::Number(Interval {
+        evaluator.evaluate(call, &over(n(0), q(1, 100))),
+        Ok(IValue::Number(Box::new(Interval {
             lower: Some(n(-100)),
             upper: Some(n(100)),
-        }))
+        })))
     );
     assert_eq!(
-        evaluator.evaluate(call, &over(q(1, 2), q(1, 2))),
-        Ok(IValue::Number(Interval::point(q(1, 2))))
+        evaluator.evaluate(second_call, &over(q(1, 2), q(1, 2))),
+        Ok(IValue::Number(Box::new(
+            Interval::point(q(1, 2), &meter).expect("point fits"),
+        )))
     );
 }
 
@@ -536,7 +661,7 @@ fn an_end_cuts_the_last_dwell_and_replays_the_bad_prefix() {
     );
     assert_eq!(
         exact_replay(&unit, claim(&unit, "TooSlow"), &trace),
-        Ok(reproduced_formula(&trace))
+        Ok(reproduced_formula(&trace_with_end(4)))
     );
 
     assert_eq!(
@@ -555,10 +680,15 @@ fn an_end_cuts_the_last_dwell_and_replays_the_bad_prefix() {
     );
     let mut both = trace;
     both.loop_to = Some(0);
-    assert_eq!(
-        admit(&unit.hybrid_models()[0], &both).map_err(|error| error.pointer.to_string()),
-        Err("/end".to_owned())
-    );
+    let refusal = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        admit(
+            &unit.hybrid_models()[0],
+            &both,
+            &fsl_foundation::identity_text::WireLimits::new(ctx.bounds(), ctx.builder()),
+        )
+    })
+    .expect("the route does not stop");
+    assert_eq!(refusal.map_err(|error| error.pointer.to_string()), Err("/end".to_owned()));
 }
 
 /// FR-450-AC-5: a definite recursive measure still yields a bounded
@@ -576,30 +706,35 @@ fn static_replay_bounds_a_deep_definite_recursive_call() {
         braking(FLOW, "deep(v) = 0")
     );
     let graph = check(&source);
-    let HybridTerm::Compare(_, call, _) = &graph.hybrid_models()[0].modes[0].transitions[0].guard
+    let HybridTerm::Compare(_, call_term, _) = &graph.hybrid_models()[0].modes[0].transitions[0].guard
     else {
         panic!("the guard is a comparison");
     };
-    let mut expander = Expander::new(&graph);
-    let call = expander
-        .term(call, &HybridCheck::replay(&HybridReplayBounds::unlimited()))
-        .expect("expands");
-    let variables = [
-        Interval::point(n(1)),
-        Interval::point(n(2)),
-        Interval::point(n(0)),
-    ];
     let limited_bounds = limited(100);
     let limited_meter = HybridCheck::replay(&limited_bounds);
-    assert!(is_step_stop(
-        &IntervalEvaluator::new(&mut expander, n(0), &limited_meter)
-            .evaluate(call.clone(), &variables)
-    ));
     let full_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
     let full = HybridCheck::replay(&full_bounds);
+    let mut expander = Expander::new(&graph);
+    let limited_call = expander
+        .term(call_term, &limited_meter)
+        .expect("expands under the bounded replay");
+    let full_call = expander
+        .term(call_term, &full)
+        .expect("expands under the full replay");
+    let variables = [
+        Interval::point(n(1), &full).expect("point fits"),
+        Interval::point(n(2), &full).expect("point fits"),
+        Interval::point(n(0), &full).expect("point fits"),
+    ];
+    assert!(is_step_stop(
+        &IntervalEvaluator::new(&mut expander, n(0), &limited_meter)
+            .evaluate(limited_call, &variables)
+    ));
     assert_eq!(
-        IntervalEvaluator::new(&mut expander, n(0), &full).evaluate(call, &variables),
-        Ok(IValue::Number(Interval::point(n(1))))
+        IntervalEvaluator::new(&mut expander, n(0), &full).evaluate(full_call, &variables),
+        Ok(IValue::Number(Box::new(
+            Interval::point(n(1), &full).expect("point fits"),
+        )))
     );
 }
 
@@ -683,7 +818,7 @@ fn a_lasso_reproduces_as_a_periodic_behaviour() {
     for name in ["Settles", "FairlySettles"] {
         assert_eq!(
             exact_replay(&graph, claim(&graph, name), &lasso),
-            Ok(reproduced_formula(&lasso)),
+            Ok(reproduced_formula(&bounce_trace(n(0), 0))),
             "{name}"
         );
     }
@@ -729,7 +864,7 @@ fn a_large_future_window_exhausts_the_replay_step_bound() {
     let lasso = bounce_trace(n(0), 0);
     assert_eq!(
         super::exact_replay(&graph, claim(&graph, "Settles"), &lasso, &limited(100)),
-        Ok(reproduced_formula(&lasso))
+        Ok(reproduced_formula(&bounce_trace(n(0), 0)))
     );
     assert!(is_step_stop(&super::exact_replay(
         &graph,
@@ -853,6 +988,7 @@ fn a_coefficient_at_the_cap_fits_and_one_bit_over_stops() {
 
     let wire = |bits_value: u64| {
         super::check::wire_ratio(&Integer::from(bits_value), &Integer::one())
+            .expect("the route does not stop")
             .expect("a nonzero denominator")
     };
     assert_eq!(meter.admit_coefficient(&wire(1 << 62)), Ok(()));
@@ -938,7 +1074,8 @@ mod settlement {
         SolverOutcome, SolverResult,
     };
     use crate::proof_result::plugin_read::{
-        read_first_party_solver_basis, read_plugin_hybrid_counterexample,
+        read_first_party_solver_basis,
+        read_plugin_hybrid_counterexample as read_plugin_hybrid_counterexample_raw,
         read_plugin_inconclusive_cause_over,
     };
     use crate::proof_result::{
@@ -954,12 +1091,22 @@ mod settlement {
     use serde_json::{json, Value};
     use std::collections::BTreeSet;
 
+    fn read_plugin_hybrid_counterexample(
+        value: &Value,
+        model: Option<&fsl_semantics::check::CheckedHybridModel>,
+    ) -> Result<HybridCounterexample, PluginResultRefusal> {
+        read_plugin_hybrid_counterexample_raw(value, model).expect("the route does not stop")
+    }
+
     fn result(outcome: SolverOutcome) -> SolverResult {
+        let horizon = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            SolverHorizon::new(n(10), ctx.bounds(), ctx.builder()).expect("non-negative")
+        });
         SolverResult {
             method: SolverMethod::FlowpipeOutwardRounded,
             outcome,
             coverage: SolverCoverage::Bounded {
-                horizon: SolverHorizon::new(n(10)).expect("non-negative"),
+                horizon,
                 jumps: 3,
                 exhaustive: BTreeSet::from([BoundDimension::Time]),
             },
@@ -1001,7 +1148,7 @@ mod settlement {
         let unit = braking_unit(FLOW, "v = 0");
         let trace = braking_trace(10, 0);
         let meets = result(SolverOutcome::EnclosureMeetsUnsafe(Some(Box::new(
-            trace.clone(),
+            with_meter(|meter| copy_trace(&trace, meter)),
         ))));
 
         let kept = settle(&unit, "SlowEnough", &meets, u64::MAX).expect("settles");
@@ -1169,7 +1316,10 @@ mod settlement {
     fn the_plugin_reader_resolves_a_wire_trace_against_the_claims_model() {
         let unit = braking_unit(FLOW, "v = 0");
         let model = &unit.graph.hybrid_models()[0];
-        let read = |cause: &Value| read_plugin_inconclusive_cause_over(cause, Some(model));
+        let read = |cause: &Value| {
+            read_plugin_inconclusive_cause_over(cause, Some(model))
+                .expect("the route does not stop")
+        };
         let malformed = |pointer: &str| PluginResultRefusal::Malformed {
             pointer: pointer.to_owned(),
             cause: ValueFault::InvalidValue,
@@ -1188,7 +1338,8 @@ mod settlement {
             read_plugin_inconclusive_cause_over(
                 &json!({"type": "solver-inconclusive"}),
                 Some(model)
-            ),
+            )
+            .expect("the route does not stop"),
             Ok(InconclusiveCause::SolverInconclusive {
                 trace: None,
                 replay: None,
@@ -1196,6 +1347,7 @@ mod settlement {
         ));
         assert_eq!(
             read_plugin_inconclusive_cause_over(&cause_json(trace_json()), None)
+                .expect("the route does not stop")
                 .expect_err("a model is required"),
             malformed("/cause/trace")
         );
@@ -1251,7 +1403,14 @@ mod settlement {
             kind: HybridCounterexampleKind::Formula,
             trace: braking_trace(10, 0),
         };
-        let wire = input.to_wire(model, &|_| serde_json::Value::Null);
+        let wire = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            input.to_wire(
+                model,
+                &|_| serde_json::Value::Null,
+                &fsl_foundation::identity_text::WireLimits::new(ctx.bounds(), ctx.builder()),
+            )
+        })
+        .expect("the route does not stop");
         assert_eq!(
             read_plugin_hybrid_counterexample(&json!({"counterexample": wire}), Some(model)),
             Ok(input)
@@ -1276,7 +1435,10 @@ mod settlement {
         };
         assert_eq!(
             read_plugin_hybrid_counterexample(&entry, Some(model)),
-            Ok(input.clone())
+            Ok(HybridCounterexample {
+                kind: HybridCounterexampleKind::Formula,
+                trace: braking_trace(10, 0),
+            })
         );
         assert_eq!(
             read_plugin_hybrid_counterexample(&entry, None),
@@ -1298,7 +1460,10 @@ mod settlement {
         let refuted = crate::hybrid::HybridSettlement::from_provider_counterexample(
             &unit.graph,
             claim(&unit, "Positive"),
-            input.clone(),
+            HybridCounterexample {
+                kind: HybridCounterexampleKind::Formula,
+                trace: braking_trace(10, 0),
+            },
             super::check::OwnedBounds::unlimited().bounds(),
         )
         .expect("the provider's formula counterexample reproduces");
@@ -1306,7 +1471,13 @@ mod settlement {
             refuted.value.native_value(),
             TerminalValue::Refuted
         ));
-        assert_eq!(refuted.counterexample, Some(input.clone()));
+        assert_eq!(
+            refuted.counterexample,
+            Some(HybridCounterexample {
+                kind: HybridCounterexampleKind::Formula,
+                trace: braking_trace(10, 0),
+            })
+        );
 
         let not_reproduced_input = HybridCounterexample {
             kind: HybridCounterexampleKind::Formula,
@@ -1315,7 +1486,10 @@ mod settlement {
         let not_reproduced = crate::hybrid::HybridSettlement::from_provider_counterexample(
             &unit.graph,
             claim(&unit, "Positive"),
-            not_reproduced_input.clone(),
+            HybridCounterexample {
+                kind: HybridCounterexampleKind::Formula,
+                trace: braking_trace(10, 1),
+            },
             super::check::OwnedBounds::unlimited().bounds(),
         )
         .expect("a non-reproducing provider trace settles inconclusive");
@@ -1334,7 +1508,10 @@ mod settlement {
         let not_exact = crate::hybrid::HybridSettlement::from_provider_counterexample(
             &changed_model.graph,
             claim(&changed_model, "Positive"),
-            input.clone(),
+            HybridCounterexample {
+                kind: HybridCounterexampleKind::Formula,
+                trace: braking_trace(10, 1),
+            },
             super::check::OwnedBounds::unlimited().bounds(),
         )
         .expect("a non-exact provider trace settles inconclusive");
@@ -1349,15 +1526,16 @@ mod settlement {
     }
 
     fn proof(method: SolverMethod, seconds: i64) -> SolverResult {
-        SolverResult {
+        fsl_eval::simulation::test_route::with_ctx(|ctx| SolverResult {
             method,
             outcome: SolverOutcome::Unsat,
             coverage: SolverCoverage::Bounded {
-                horizon: SolverHorizon::new(n(seconds)).expect("non-negative"),
+                horizon: SolverHorizon::new(n(seconds), ctx.bounds(), ctx.builder())
+                    .expect("non-negative"),
                 jumps: 3,
                 exhaustive: BTreeSet::from([BoundDimension::Time]),
             },
-        }
+        })
     }
 
     /// FR-250-AC-7: coverage is decided from the checked claim's own clock
@@ -1369,6 +1547,7 @@ mod settlement {
     #[test]
     fn coverage_is_decided_from_the_checked_claims_own_horizon() {
         let unit = braking_unit(FLOW, "v = 0");
+        let bounds = HybridReplayBounds::unlimited();
         let proved = settle(
             &unit,
             "SlowEnough",
@@ -1389,20 +1568,31 @@ mod settlement {
             TerminalValue::Inconclusive(InconclusiveCause::InsufficientHorizon { .. })
         ));
         assert_eq!(
-            proof(SolverMethod::DeltaComplete, 10).settlement_basis(claim(&unit, "Positive")),
-            crate::proof_result::SettlementBasis::Unsettled
+            proof(SolverMethod::DeltaComplete, 10)
+                .settlement_basis(claim(&unit, "Positive"), &bounds),
+            Ok(crate::proof_result::SettlementBasis::Unsettled)
         );
 
         let basis = |seconds: i64| ProofBasis::BoundedSolver {
             method: SolverMethod::Unclassified,
-            horizon: SolverHorizon::new(n(seconds)).expect("non-negative"),
+            horizon: fsl_eval::simulation::test_route::with_ctx(|ctx| {
+                SolverHorizon::new(n(seconds), ctx.bounds(), ctx.builder())
+                    .expect("non-negative")
+            }),
             jumps: 1,
             exhaustive: BTreeSet::from([BoundDimension::Time]),
         };
         let plugin = || BackendId::new("acme");
         let record = |name: &str, basis| {
-            hybrid_plugin_proof_record(RequestIndex::new(0), plugin(), basis, claim(&unit, name))
-                .expect("admitted")
+            hybrid_plugin_proof_record(
+                RequestIndex::new(0),
+                plugin(),
+                basis,
+                claim(&unit, name),
+                &bounds,
+            )
+            .expect("route continues")
+            .expect("admitted")
         };
         assert!(matches!(
             record("SlowEnough", basis(1)).value(),
@@ -1454,14 +1644,22 @@ mod settlement {
                    "jumps": 3, "method": method})
         };
         let five_halves = json!({"denominator": "2", "numerator": "5"});
-        let horizon = |value: Rational| SolverHorizon::new(value).expect("non-negative");
+        let horizon = |value: Rational| {
+            fsl_eval::simulation::test_route::with_ctx(|ctx| {
+                SolverHorizon::new(value, ctx.bounds(), ctx.builder()).expect("non-negative")
+            })
+        };
         let bounded = |method, value: Rational| ProofBasis::BoundedSolver {
             method,
             horizon: horizon(value),
             jumps: 3,
             exhaustive: BTreeSet::from([BoundDimension::Time]),
         };
-        let read = |value: Value| read_plugin_basis(&value).expect("reads");
+        let read = |value: Value| {
+            read_plugin_basis(&value)
+                .expect("route continues")
+                .expect("reads")
+        };
 
         assert_eq!(read(json!({"type": "exhaustive"})), ProofBasis::Exhaustive);
         assert_eq!(
@@ -1475,7 +1673,7 @@ mod settlement {
         let delta = read(solver("delta-complete", five_halves.clone()));
         assert_eq!(delta, bounded(SolverMethod::DeltaComplete, q(5, 2)));
         assert_eq!(
-            read(solver("flowpipe-unrounded", five_halves)),
+            read(solver("flowpipe-unrounded", five_halves.clone())),
             bounded(SolverMethod::FlowpipeUnrounded, q(5, 2))
         );
         let reduced = read(json!({"type": "reduced", "reductions": [
@@ -1502,50 +1700,77 @@ mod settlement {
             ProofBasis::Inductive { depth: 0 },
             reduced,
         ] {
+            let expected = match &basis {
+                ProofBasis::Exhaustive => ProofBasis::Exhaustive,
+                ProofBasis::BoundedComplete { depth } => {
+                    ProofBasis::BoundedComplete { depth: *depth }
+                }
+                ProofBasis::Inductive { depth } => ProofBasis::Inductive { depth: *depth },
+                ProofBasis::Reduced { reductions } => ProofBasis::Reduced {
+                    reductions: reductions.clone(),
+                },
+                _ => panic!("the fixture basis is a non-hybrid plugin basis"),
+            };
             let record =
-                TerminalRecord::from_plugin_proof(RequestIndex::new(2), plugin(), basis.clone())
+                TerminalRecord::from_plugin_proof(RequestIndex::new(2), plugin(), basis)
                     .expect("admitted");
             assert!(matches!(
                 record.value(),
                 TerminalValue::Proved {
                     basis: actual,
                     certification: Certification::Trusted,
-                } if actual == &basis
+                } if actual == &expected
             ));
             assert_eq!(record.backend(), Some(&plugin()));
         }
 
         assert_eq!(
-            TerminalRecord::from_plugin_proof(RequestIndex::new(2), plugin(), delta.clone()).err(),
+            TerminalRecord::from_plugin_proof(
+                RequestIndex::new(2),
+                plugin(),
+                bounded(SolverMethod::DeltaComplete, q(5, 2)),
+            )
+            .err(),
             Some(invalid_basis_type())
         );
 
         let unit = braking_unit(FLOW, "v = 0");
+        let bounds = HybridReplayBounds::unlimited();
         let hybrid = |name: &str, basis| {
-            hybrid_plugin_proof_record(RequestIndex::new(2), plugin(), basis, claim(&unit, name))
-                .expect("admitted")
+            hybrid_plugin_proof_record(
+                RequestIndex::new(2),
+                plugin(),
+                basis,
+                claim(&unit, name),
+                &bounds,
+            )
+            .expect("route continues")
+            .expect("admitted")
         };
         let covering = read(solver(
             "delta-complete",
             json!({"denominator": "1", "numerator": "10"}),
         ));
-        let proved = hybrid("SlowEnough", covering.clone());
+        let proved = hybrid("SlowEnough", covering);
         assert!(matches!(
             proved.value(),
             TerminalValue::Proved {
                 basis,
                 certification: Certification::Trusted,
-            } if basis == &covering
+            } if basis == &read(solver(
+                "delta-complete",
+                json!({"denominator": "1", "numerator": "10"}),
+            ))
         ));
         assert_eq!(proved.backend(), Some(&plugin()));
-        let short = hybrid("SlowEnough", delta);
+        let short = hybrid("SlowEnough", read(solver("delta-complete", five_halves)));
         assert!(matches!(
             short.value(),
             TerminalValue::Inconclusive(InconclusiveCause::InsufficientHorizon {
                 horizon: actual,
                 jumps: 3,
                 exhaustive,
-            }) if actual == &horizon(q(5, 2)) && exhaustive == &BTreeSet::from([BoundDimension::Time])
+            }) if *actual == horizon(q(5, 2)) && *exhaustive == BTreeSet::from([BoundDimension::Time])
         ));
     }
 
@@ -1571,28 +1796,28 @@ mod settlement {
         for method in ["flowpipe-unrounded", "unclassified"] {
             assert_eq!(
                 read_first_party_solver_basis(&bounded(method)),
-                Err(PluginResultRefusal::Malformed {
+                Ok(Err(PluginResultRefusal::Malformed {
                     pointer: "/basis/method".to_owned(),
                     cause: ValueFault::InvalidValue,
-                })
+                }))
             );
         }
         assert!(matches!(
             read_first_party_solver_basis(&bounded("delta-complete")),
-            Ok(ProofBasis::BoundedSolver {
+            Ok(Ok(ProofBasis::BoundedSolver {
                 method: SolverMethod::DeltaComplete,
                 ..
-            })
+            }))
         ));
         assert!(matches!(
             read_first_party_solver_basis(
                 &json!({"type": "inductive-solver", "method": "inductive-enclosure"})
             ),
-            Ok(ProofBasis::InductiveSolver { .. })
+            Ok(Ok(ProofBasis::InductiveSolver { .. }))
         ));
         assert!(matches!(
             read_first_party_solver_basis(&json!({"type": "exhaustive"})),
-            Err(PluginResultRefusal::Unsupported { .. })
+            Ok(Err(PluginResultRefusal::Unsupported { .. }))
         ));
     }
 
@@ -1601,7 +1826,9 @@ mod settlement {
             crate::hybrid::HybridVerdict::Solved(SolverResult {
                 coverage: SolverCoverage::Bounded { horizon, .. },
                 ..
-            }) => Some(horizon.clone()),
+            }) => fsl_eval::simulation::test_route::with_ctx(|ctx| {
+                horizon.checked_copy(ctx.bounds(), ctx.builder()).ok()
+            }),
             _ => None,
         }
     }
@@ -1632,7 +1859,9 @@ mod settlement {
         let answer = read(&proved(rational_json(10))).expect("the object form is read");
         assert_eq!(
             solved_horizon(&answer),
-            Some(SolverHorizon::new(n(10)).expect("non-negative"))
+            Some(fsl_eval::simulation::test_route::with_ctx(|ctx| {
+                SolverHorizon::new(n(10), ctx.bounds(), ctx.builder()).expect("non-negative")
+            }))
         );
         for plain in [json!("10"), json!(10)] {
             assert_eq!(
@@ -1753,9 +1982,7 @@ mod settlement {
             crate::ReplayLimits::default(),
         ))
         .expect("the unit compiles");
-        let wire =
-            fsl_package_base::wire_id::WireGraph::read_package_bytes(package.package().bytes())
-                .expect("the emitted graph");
+        let wire = read_graph(package.package().bytes());
         let defined = unit
             .claims
             .iter()
@@ -1772,7 +1999,18 @@ mod settlement {
         let locus = hybrid_locus_wire(&unit, &wire, defined, &at.locus)
             .expect("the division is a term node of the package");
         assert_eq!(locus["occurrence"]["role"], "expression", "{locus}");
-        let written = found.to_wire(&unit.hybrid_models()[0], &|_| locus.clone());
+        let written = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            found
+                .to_wire(
+                    &unit.hybrid_models()[0],
+                    &|_| locus.clone(),
+                    &fsl_foundation::identity_text::WireLimits::new(
+                        ctx.bounds(),
+                        ctx.builder(),
+                    ),
+                )
+                .expect("the counterexample fits")
+        });
         let kind = &written["kind"];
         assert_eq!(kind["type"], "undefined-evaluation", "{written}");
         assert_eq!(kind["cause"], "division-by-zero", "{written}");
@@ -1786,7 +2024,18 @@ mod settlement {
         assert_eq!(kind["where"]["locus"], locus, "{written}");
         assert_eq!(
             written["trace"],
-            found.trace.to_wire(&unit.hybrid_models()[0])
+            fsl_eval::simulation::test_route::with_ctx(|ctx| {
+                found
+                    .trace
+                    .to_wire(
+                        &unit.hybrid_models()[0],
+                        &fsl_foundation::identity_text::WireLimits::new(
+                            ctx.bounds(),
+                            ctx.builder(),
+                        ),
+                    )
+                    .expect("the trace fits")
+            })
         );
 
         // The flow `v' = -a` of `Moving` is a term node too; a mode the model
@@ -1836,8 +2085,7 @@ mod settlement {
             crate::ReplayLimits::default(),
         ))
         .expect("the unit compiles");
-        let wire =
-            WireGraph::read_package_bytes(package.package().bytes()).expect("the emitted graph");
+        let wire = read_graph(package.package().bytes());
         let claim_index = unit
             .claims
             .iter()
@@ -1854,13 +2102,25 @@ mod settlement {
         };
         let locus = hybrid_locus_wire(&unit, &wire, claim_index, &at.locus)
             .expect("the division is a term node of the package");
-        let value = found.to_wire(&unit.hybrid_models()[0], &|_| locus.clone());
+        let value = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            found
+                .to_wire(
+                    &unit.hybrid_models()[0],
+                    &|_| locus.clone(),
+                    &fsl_foundation::identity_text::WireLimits::new(
+                        ctx.bounds(),
+                        ctx.builder(),
+                    ),
+                )
+                .expect("counterexample fits")
+        });
         let read = read_plugin_hybrid_counterexample_over(
             &json!({"counterexample": value}),
             &unit,
             checked_claim,
             &wire,
         )
+        .expect("the route continues")
         .expect("the undefined counterexample reads back against the checked graph");
         let HybridCounterexampleKind::UndefinedEvaluation { at: read_at, cause } = read.kind else {
             panic!("read-back preserves the undefined-evaluation kind");
@@ -1868,7 +2128,7 @@ mod settlement {
         assert_eq!(cause, UndefinedCause::DivisionByZero);
         assert_eq!(read_at.state, at.state);
         assert_eq!(read_at.locus, at.locus);
-        assert_eq!(read_at.time_interval, Some(ExactInterval::point(q(15, 2))));
+        assert_eq!(read_at.time_interval, Some(point(q(15, 2))));
 
         let mut malformed = value;
         malformed["kind"]["cause"] = json!("undefined");
@@ -1879,7 +2139,7 @@ mod settlement {
                 checked_claim,
                 &wire,
             ),
-            Err(PluginResultRefusal::Malformed { pointer, cause: ValueFault::InvalidValue })
+            Ok(Err(PluginResultRefusal::Malformed { pointer, cause: ValueFault::InvalidValue }))
                 if pointer == "/kind/cause"
         ));
 
@@ -1892,23 +2152,49 @@ mod settlement {
         let ExactReal::Root(root) = irrational else {
             panic!("sqrt(2) is irrational");
         };
-        let mut irrational = (*found).clone();
+        let root = ExactReal::Root(root);
+        let mut irrational = with_meter(|meter| copy_counterexample(&found, meter));
         let HybridCounterexampleKind::UndefinedEvaluation { at, .. } = &mut irrational.kind else {
             panic!("the kind is undefined-evaluation");
         };
-        at.time = ExactReal::Root(root.clone());
+        at.time = with_meter(|meter| root.copy(meter).expect("the isolated root fits"));
         at.time_interval = None;
-        let irrational_wire = irrational.to_wire(&unit.hybrid_models()[0], &|_| locus.clone());
+        let irrational_wire = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            irrational
+                .to_wire(
+                    &unit.hybrid_models()[0],
+                    &|_| locus.clone(),
+                    &fsl_foundation::identity_text::WireLimits::new(
+                        ctx.bounds(),
+                        ctx.builder(),
+                    ),
+                )
+                .expect("the irrational counterexample fits")
+        });
         with_meter(|meter| {
             use std::cmp::Ordering::Less;
+            let ExactReal::Root(root_parts) = &root else {
+                panic!("sqrt(2) is irrational");
+            };
+            let lower = ExactReal::Rational(
+                root_parts
+                    .lower()
+                    .checked_copy(meter.bounds(), meter.storage())
+                    .expect("the lower endpoint fits"),
+            );
+            let upper = ExactReal::Rational(
+                root_parts
+                    .upper()
+                    .checked_copy(meter.bounds(), meter.storage())
+                    .expect("the upper endpoint fits"),
+            );
+            let root_copy = root.copy(meter).expect("the root fits");
             assert_eq!(
-                ExactReal::Rational(root.lower().clone())
-                    .compare(&ExactReal::Root(root.clone()), meter),
+                lower.compare(&root_copy, meter),
                 Ok(Less)
             );
             assert_eq!(
-                ExactReal::Root(root.clone())
-                    .compare(&ExactReal::Rational(root.upper().clone()), meter),
+                root_copy.compare(&upper, meter),
                 Ok(Less)
             );
         });
@@ -1918,16 +2204,28 @@ mod settlement {
             checked_claim,
             &wire,
         )
+        .expect("the route continues")
         .expect("the irrational instant's interval reads back");
         let HybridCounterexampleKind::UndefinedEvaluation { at, .. } = read.kind else {
             panic!("read-back preserves the undefined-evaluation kind");
         };
         assert_eq!(
             at.time_interval,
-            Some(ExactInterval {
-                lower: root.lower().clone(),
-                upper: root.upper().clone(),
-            })
+            Some(with_meter(|meter| {
+                let ExactReal::Root(root) = &root else {
+                    panic!("sqrt(2) is irrational");
+                };
+                ExactInterval {
+                    lower: root
+                        .lower()
+                        .checked_copy(meter.bounds(), meter.storage())
+                        .expect("the lower endpoint fits"),
+                    upper: root
+                        .upper()
+                        .checked_copy(meter.bounds(), meter.storage())
+                        .expect("the upper endpoint fits"),
+                }
+            }))
         );
     }
 
@@ -1976,8 +2274,7 @@ mod settlement {
             crate::ReplayLimits::default(),
         ))
         .expect("all four undefined expressions compile");
-        let wire =
-            WireGraph::read_package_bytes(package.package().bytes()).expect("the emitted graph");
+        let wire = read_graph(package.package().bytes());
         let cases = [
             (
                 "DivisionCase",
@@ -2087,13 +2384,25 @@ mod settlement {
                 },
                 trace: braking_trace(10, 0),
             };
-            let value = counterexample.to_wire(&unit.hybrid_models()[0], &|_| locus_wire.clone());
+            let value = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+                counterexample
+                    .to_wire(
+                        &unit.hybrid_models()[0],
+                        &|_| locus_wire.clone(),
+                        &fsl_foundation::identity_text::WireLimits::new(
+                            ctx.bounds(),
+                            ctx.builder(),
+                        ),
+                    )
+                    .expect("counterexample fits")
+            });
             let read = read_plugin_hybrid_counterexample_over(
                 &json!({"counterexample": value}),
                 &unit,
                 checked_claim,
                 &wire,
             )
+            .expect("the route continues")
             .expect("the catalogued cause and locus read back");
             let HybridCounterexampleKind::UndefinedEvaluation { at, cause } = read.kind else {
                 panic!("read-back retains the undefined-evaluation variant");
@@ -2119,8 +2428,7 @@ mod settlement {
             crate::ReplayLimits::default(),
         ))
         .expect("the unit compiles");
-        fsl_package_base::wire_id::WireGraph::read_package_bytes(package.package().bytes())
-            .expect("the emitted graph")
+        read_graph(package.package().bytes())
     }
 
     /// FR-750-AC-13: `read_entry` resolves an `unsupported`
@@ -2224,7 +2532,7 @@ mod settlement {
             HybridSettlement::from_provider_counterexample(
                 &unit,
                 defined,
-                claimed.clone(),
+                with_meter(|meter| copy_counterexample(claimed, meter)),
                 super::check::OwnedBounds::unlimited().bounds(),
             )
             .expect("the claim replays")
@@ -2241,7 +2549,7 @@ mod settlement {
                 at: Box::new(at),
                 cause,
             },
-            trace: found.trace.clone(),
+            trace: with_meter(|meter| copy_trace(&found.trace, meter)),
         };
         let disagrees = |claimed: HybridCounterexample| {
             assert!(
@@ -2257,19 +2565,19 @@ mod settlement {
             );
         };
         disagrees(claim_with(
-            (**at).clone(),
+            with_meter(|meter| copy_undefined_instant(at, meter)),
             UndefinedCause::OutsideCaptureRange { capture: 0 },
         ));
-        let mut later = (**at).clone();
+        let mut later = with_meter(|meter| copy_undefined_instant(at, meter));
         later.time = ExactReal::Rational(q(8, 1));
         disagrees(claim_with(later, *cause));
-        let mut elsewhere = (**at).clone();
+        let mut elsewhere = with_meter(|meter| copy_undefined_instant(at, meter));
         elsewhere.state = 1;
         disagrees(claim_with(elsewhere, *cause));
         // A claimed formula counterexample against an undefined one.
         disagrees(HybridCounterexample {
             kind: HybridCounterexampleKind::Formula,
-            trace: found.trace.clone(),
+            trace: with_meter(|meter| copy_trace(&found.trace, meter)),
         });
     }
 }

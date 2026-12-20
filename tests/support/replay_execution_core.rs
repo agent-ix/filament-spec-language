@@ -2,7 +2,7 @@
 // Private source-unit inputs shared by executor and facade integration tests.
 
 use crate::composition_fixture::{compose, ComposedUnit};
-use filament_exact::{Identifier, NodeKey, ScalarLimits};
+use filament_exact::{Identifier, NodeKey, ValueLimits};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{QualifiedName, SourceIdentity};
 use fsl_replay_base::request::StateEnvironment;
@@ -34,7 +34,7 @@ pub(crate) fn proved() -> String {
 pub(crate) const AUTHORITY: &str = "agent-ix";
 pub(crate) const IDENTITY: &str = "test:replay";
 
-pub(crate) const UNLIMITED: ScalarLimits = ScalarLimits {
+pub(crate) const UNLIMITED: ValueLimits = ValueLimits {
     integer_bits: u64::MAX,
     decimal_digits: u64::MAX,
     scale_expansion: u64::MAX,
@@ -43,9 +43,6 @@ pub(crate) const UNLIMITED: ScalarLimits = ScalarLimits {
     normalized_scalars: u64::MAX,
     unit_edges: u64::MAX,
     value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
 };
 
 pub(crate) fn spine(
@@ -164,7 +161,7 @@ pub(crate) fn request(
         ),
         backend: "kani-backend-1".to_owned(),
         state_environment: StateEnvironment::new(vec![]),
-        accounting_limits: UNLIMITED,
+        value_limits: UNLIMITED,
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,

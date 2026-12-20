@@ -1254,13 +1254,20 @@ mod tests {
     use super::*;
 
     fn field(optional: bool) -> StateField {
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
         StateField {
             key: DeclarationKey {
                 package: "p".to_owned(),
                 node: "head".to_owned(),
             },
             name: "head".to_owned(),
-            value_type: ValueType::Boolean,
+            value_type: filament_exact::StorageBox::admitted(
+                ValueType::Boolean,
+                exec.bounds(),
+                exec.storage().budget(),
+            )
+            .expect("the field type fits"),
             optional,
         }
     }
@@ -1273,20 +1280,41 @@ mod tests {
     #[trace("TC-1086")]
     #[test]
     fn an_optional_field_is_unset_for_none_and_takes_the_payload_of_some() {
-        let none = filament_exact::OptionValue::none(ValueType::Boolean);
-        let some = filament_exact::OptionValue::present(ValueType::Boolean, Value::Boolean(true))
-            .expect("a present option");
-        assert!(unwrap_optional(&field(true), none.clone()).is_none());
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
+        let none = || {
+            filament_exact::OptionValue::construct(
+                ValueType::Boolean,
+                None,
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .completed()
+            .expect("none is admitted")
+        };
+        let some = || {
+            filament_exact::OptionValue::construct(
+                ValueType::Boolean,
+                Some(Value::Boolean(true)),
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .completed()
+            .expect("some is admitted")
+        };
+        assert!(unwrap_optional(&field(true), none(), &ctx)
+            .unwrap()
+            .is_none());
         assert!(matches!(
-            unwrap_optional(&field(true), some.clone()),
+            unwrap_optional(&field(true), some(), &ctx).unwrap(),
             Some(Value::Boolean(true))
         ));
         assert!(matches!(
-            unwrap_optional(&field(false), none),
+            unwrap_optional(&field(false), none(), &ctx).unwrap(),
             Some(Value::Option(_))
         ));
         assert!(matches!(
-            unwrap_optional(&field(false), some),
+            unwrap_optional(&field(false), some(), &ctx).unwrap(),
             Some(Value::Option(_))
         ));
     }
@@ -1436,14 +1464,15 @@ mod tests {
     fn ring_to_queue(
         found: &ObjectReference,
         _declared: Option<&EffectiveId>,
-    ) -> Result<ObjectReference, Lifting> {
+    ) -> Result<ObjectReference, LiftError> {
         if *found.object_type() == effective("Ring") {
             Ok(reference_to("Queue", found.object().as_str()))
         } else {
             Err(Lifting::Unmapped(DeclarationKey {
                 package: "test".to_owned(),
                 node: "Sub".to_owned(),
-            }))
+            })
+            .into())
         }
     }
 
@@ -1460,10 +1489,58 @@ mod tests {
     }
 
     fn option_of(reference: &str, type_name: &str) -> Value {
-        filament_exact::OptionValue::from_admitted(
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
+        filament_exact::OptionValue::construct(
             ValueType::Reference(effective(type_name)),
             Some(Value::Reference(reference_to(type_name, reference))),
+            ctx.bounds(),
+            ctx.builder(),
         )
+        .completed()
+        .expect("the option is admitted")
+    }
+
+    fn none_of(type_name: &str) -> Value {
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
+        filament_exact::OptionValue::construct(
+            ValueType::Reference(effective(type_name)),
+            None,
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .completed()
+        .expect("none is admitted")
+    }
+
+    fn option_type(payload: ValueType) -> ValueType {
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
+        ValueType::option(payload, ctx.bounds(), ctx.builder()).expect("the option type is admitted")
+    }
+
+    fn collection_type(collection: filament_exact::CollectionType) -> ValueType {
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
+        ValueType::collection(collection, ctx.bounds(), ctx.builder())
+            .expect("the collection type is admitted")
+    }
+
+    fn sequence_value(element_type: ValueType, values: Vec<Value>) -> Value {
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
+        let collection = sequence_of(element_type);
+        let elements = values
+            .into_iter()
+            .map(|value| {
+                Box::new(move |_| filament_exact::Outcome::Completed(value))
+                    as filament_exact::Deferred<'_>
+            })
+            .collect();
+        filament_exact::construct_collection(&collection, elements, ctx.bounds(), ctx.builder())
+            .completed()
+            .expect("the sequence is admitted")
     }
 
     /// FR-140-AC-16 (TC-1086 step 10): a `some` payload is lifted, a `none`
@@ -1471,19 +1548,16 @@ mod tests {
     #[trace("TC-1086", "FR-140-AC-16")]
     #[test]
     fn an_option_payload_is_lifted_and_none_stays_none() {
-        let declared = ValueType::option(ValueType::Reference(effective("Queue")));
+        let declared = option_type(ValueType::Reference(effective("Queue")));
         let lifted = lift_nested(&mut ring_to_queue, &declared, option_of("a", "Ring"))
             .expect("the payload lifts");
         same(&lifted, &option_of("a", "Queue"));
 
-        let none = filament_exact::OptionValue::none(ValueType::Reference(effective("Ring")));
+        let none = none_of("Ring");
         let kept = lift_nested(&mut ring_to_queue, &declared, none).expect("none lifts");
         same(
             &kept,
-            &filament_exact::OptionValue::from_admitted(
-                ValueType::Reference(effective("Queue")),
-                None,
-            ),
+            &none_of("Queue"),
         );
 
         let unmapped = lift_nested(&mut ring_to_queue, &declared, option_of("a", "Sub"));
@@ -1550,18 +1624,16 @@ mod tests {
     #[test]
     fn a_reference_two_carriers_deep_is_lifted_in_order() {
         let sequence = |type_name: &str| {
-            filament_exact::from_admitted(
-                sequence_of(ValueType::option(ValueType::Reference(effective(
-                    type_name,
-                )))),
+            sequence_value(
+                option_type(ValueType::Reference(effective(type_name))),
                 vec![
                     option_of("b", type_name),
-                    filament_exact::OptionValue::none(ValueType::Reference(effective(type_name))),
+                    none_of(type_name),
                     option_of("a", type_name),
                 ],
             )
         };
-        let declared = ValueType::collection(sequence_of(ValueType::option(ValueType::Reference(
+        let declared = collection_type(sequence_of(option_type(ValueType::Reference(
             effective("Queue"),
         ))));
         let lifted = lift_nested(&mut ring_to_queue, &declared, sequence("Ring"))
@@ -1577,10 +1649,8 @@ mod tests {
     #[test]
     fn an_argument_without_a_declared_type_is_lifted_by_its_own_type() {
         let sequence = |type_name: &str| {
-            filament_exact::from_admitted(
-                sequence_of(ValueType::option(ValueType::Reference(effective(
-                    type_name,
-                )))),
+            sequence_value(
+                option_type(ValueType::Reference(effective(type_name))),
                 vec![option_of("b", type_name), option_of("a", type_name)],
             )
         };
@@ -1787,7 +1857,7 @@ mod deep_tests {
                 for _ in 0..100_000 {
                     value =
                         filament_exact::OptionValue::from_admitted(declared.clone(), Some(value));
-                    declared = ValueType::option(declared);
+                    declared = option_type(declared);
                 }
                 let mut lift = |id: &EffectiveId| Ok(id.clone());
                 let _lifted_type = lift_type(&mut lift, &declared).expect("the type lifts");

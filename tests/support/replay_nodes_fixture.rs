@@ -3,8 +3,7 @@
 //! Original private Nodes package and source-request inputs shared by owner tests.
 use crate::clause_request_fixture::{document_identity_json, source};
 use fsl_replay_spine::spine::{
-    default_accounting, ClauseRunRequest, ClauseRunSelection, ClauseRunSource, DependencyInput,
-    SpineLimits,
+    ClauseRunRequest, ClauseRunSelection, ClauseRunSource, DependencyInput, SpineLimits,
 };
 use fsl_semantics::model::observation::{
     ClauseSelection, ClauseSelectionInput, DocumentRef, ObservationLimits, SelectedAnchor,
@@ -225,7 +224,7 @@ pub(crate) fn request(selection: ClauseRunSelection) -> ClauseRunRequest {
         package_name: "fixture".to_owned(),
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
-        accounting: default_accounting(),
+        accounting: fsl_replay_base::limits::default_value_limits(),
     }
 }
 

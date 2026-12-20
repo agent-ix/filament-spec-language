@@ -9,6 +9,11 @@ use serde::{Deserialize, Serialize};
 
 use super::*;
 
+#[cfg(test)]
+pub(super) fn rational(value: i64) -> Rational {
+    Rational::new(Integer::from(value), Integer::one()).expect("a small integer rational")
+}
+
 #[cfg(feature = "test-support")]
 thread_local! {
     static PRODUCT_KEY_MEMBERSHIP_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };

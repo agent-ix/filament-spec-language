@@ -1106,15 +1106,20 @@ mod division_proofs {
 
 #[cfg(test)]
 mod arithmetic_tests {
-    use super::{int, ratio, ratio_or_zero};
+    use super::{ratio_of, ratio_or_zero_of};
+    use crate::certificate::exact_ops;
     use filament_exact::{Integer, Rational};
     use ix_trace_rs::trace;
 
     #[test]
     #[trace("FR-247-AC-1")]
     fn a_zero_period_has_no_ratio() {
-        let zero = Rational::from_integer(Integer::zero());
-        assert_eq!(ratio(&int(1), &zero), None);
-        assert_eq!(ratio_or_zero(&int(1), &zero), int(0));
+        fsl_eval::simulation::test_route::with_ctx(|exec| {
+            let zero = Rational::from_integer(Integer::zero());
+            let one = exact_ops::whole(&Integer::one(), exec).expect("one fits");
+            let no_ratio = exact_ops::whole(&Integer::zero(), exec).expect("zero fits");
+            assert_eq!(ratio_of(&one, &zero, exec), Ok(None));
+            assert_eq!(ratio_or_zero_of(&one, &zero, exec), Ok(no_ratio));
+        });
     }
 }

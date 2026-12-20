@@ -21,9 +21,7 @@ use crate::hybrid_replay::{
     read_certificate, CertificateRefusal, Expect, HybridCertificate, HybridCounterexample,
     HybridInput, RefusalCode,
 };
-use crate::hybrid_replay::{
-    wire_ratio, HybridCheck, HybridReplayRefusal, UnsupportedConstruct,
-};
+use crate::hybrid_replay::{wire_ratio, HybridCheck, HybridReplayRefusal, UnsupportedConstruct};
 use crate::proof_result::plugin_read::{
     read_hybrid_counterexample_for, read_plugin_basis, read_plugin_hybrid_counterexample_over,
     read_plugin_inconclusive_cause_over,
@@ -249,7 +247,10 @@ fn exact_hybrid_plan_initial_state(
     if entry >= reader.initial_entries() {
         return Err(refused());
     }
-    let initial = reader.initial_hull(entry).map_err(at)?.ok_or_else(refused)?;
+    let initial = reader
+        .initial_hull(entry)
+        .map_err(at)?
+        .ok_or_else(refused)?;
     if !initial.defined {
         return Err(refused());
     }
@@ -259,12 +260,13 @@ fn exact_hybrid_plan_initial_state(
         .map_err(|refusal| judged(refusal, pointer))?;
     for interval in &initial.hull {
         let value = point(interval).ok_or_else(refused)?;
-        point_values.push(meter.copy(value).map_err(|refusal| judged(refusal, pointer))?);
+        point_values.push(
+            meter
+                .copy(value)
+                .map_err(|refusal| judged(refusal, pointer))?,
+        );
     }
-    if reader
-        .satisfies_initial(entry, &point_values)
-        .map_err(at)?
-    {
+    if reader.satisfies_initial(entry, &point_values).map_err(at)? {
         Ok(point_values)
     } else {
         Err(refused())
@@ -571,8 +573,7 @@ fn plan_certificate(
     if certificate.initial_entry >= reader.initial_entries() {
         return Err(refuse("/certificate/initial_entry"));
     }
-    let initial =
-        exact_hybrid_plan_initial_state(graph, model, certificate.initial_entry, &meter)?;
+    let initial = exact_hybrid_plan_initial_state(graph, model, certificate.initial_entry, &meter)?;
     let mut state = Vec::new();
     meter
         .growth(&mut state, initial.len())

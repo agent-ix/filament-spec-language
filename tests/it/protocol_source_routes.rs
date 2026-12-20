@@ -181,62 +181,9 @@ fn parts_saga_observations_distinguish_tracked_untracked_and_third_rework() {
         ("jobs-third-rework", 10, "refuted"),
     ] {
         let request = authoritative_request(&saga().join(format!("requests/{name}.json")));
-        let accounting = fsl_foundation::AccountingSetting::ALL[..8]
-            .iter()
-            .copied()
-            .map(|setting| (setting, 1 << 30))
-            .collect::<std::collections::BTreeMap<_, _>>();
         let request_path = write(directory.path(), &request);
-        let mut run_request =
-            command::RunRequest::new(&request_path, &crate::negotiation::Fr290);
-        run_request.overrides.accounting = Some(&accounting);
-        let started = std::time::Instant::now();
-        let output = command::run(&run_request)
-            .unwrap_or_else(|error| panic!("{name}: {error}"));
-        let elapsed_ns = started.elapsed().as_nanos();
-        let consumed = output.value.as_value()["usage"]["evaluation_consumed"]
-            .as_array()
-            .expect("native result exposes route-root Meter usage");
-        let kinds = [
-            "integer_bits",
-            "decimal_digits",
-            "scale_expansion",
-            "text_input_bytes",
-            "text_scalars",
-            "normalized_scalars",
-            "unit_edges",
-            "value_occurrences",
-        ];
-        let mut peak = [None; 8];
-        for entry in consumed {
-            if let Some(index) = kinds.iter().position(|kind| entry["kind"] == *kind) {
-                assert!(peak[index].is_none(), "duplicate Meter kind: {entry:?}");
-                peak[index] = Some(
-                    entry["consumed"]
-                        .as_u64()
-                        .expect("Meter usage is an unsigned count"),
-                );
-            }
-        }
-        assert!(
-            peak.iter().all(Option::is_some),
-            "positive parts-saga route {name} did not expose all eight Meter counters: {consumed:?}"
-        );
-        if peak.iter().all(Option::is_some) {
-            let [integer_bits, decimal_digits, scale_expansion, text_input_bytes, text_scalars, normalized_scalars, unit_edges, value_occurrences] = peak;
-            println!(
-                "QSL4938 route=parts_saga_protocol_example input={name} classification={result} accounting_size_cap={} timing_scope=command_run integer_bits={} decimal_digits={} scale_expansion={} text_input_bytes={} text_scalars={} normalized_scalars={} unit_edges={} value_occurrences={} elapsed_ns={elapsed_ns}",
-                1 << 30,
-                integer_bits.unwrap(),
-                decimal_digits.unwrap(),
-                scale_expansion.unwrap(),
-                text_input_bytes.unwrap(),
-                text_scalars.unwrap(),
-                normalized_scalars.unwrap(),
-                unit_edges.unwrap(),
-                value_occurrences.unwrap(),
-            );
-        }
+        let run_request = command::RunRequest::new(&request_path, &crate::negotiation::Fr290);
+        let output = command::run(&run_request).unwrap_or_else(|error| panic!("{name}: {error}"));
         let native = output.value.as_value();
         fsl_replay::spine::read_native_run_result(&serde_json::to_vec(native).unwrap())
             .unwrap_or_else(|error| panic!("{name}: strict native result: {error}"));
@@ -595,10 +542,7 @@ fn source_projection_refutes_a_choice_hidden_from_the_target() {
     let directory = tempfile::tempdir().unwrap();
     let package = handoff(directory.path(), &corpus("original/hidden-choice.native"));
     let (_, target) = project(&package, "Target");
-    assert!(
-        matches!(target, AnalysisOutcome::Refuted(_)),
-        "{target:?}"
-    );
+    assert!(matches!(target, AnalysisOutcome::Refuted(_)), "{target:?}");
     let (_, owner) = project(&package, "Picker");
     let AnalysisOutcome::Proved(witness) = owner else {
         panic!("the deciding role knows its own choice: {owner:?}");

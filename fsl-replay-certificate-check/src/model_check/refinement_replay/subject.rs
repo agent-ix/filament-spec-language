@@ -305,7 +305,7 @@ mod cancellation_tests {
     use ix_trace_rs::trace;
 
     use super::*;
-    use crate::refinement_cas::{cas_refines_counter, World, UNLIMITED};
+    use crate::refinement_cas::{cas_refines_counter, World};
 
     fn request<'p, 'r>(
         world: &'p World,
@@ -315,7 +315,7 @@ mod cancellation_tests {
             ctx,
             subject: SimulationCertificateRequest {
                 concrete: crate::certificate::subject::checked_subject(
-                    &world.concrete_request(UNLIMITED),
+                    &world.concrete_request(),
                     Vec::new(),
                 )
                 .expect("the fixture retains its checked subject"),
