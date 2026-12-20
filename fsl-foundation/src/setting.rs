@@ -25,7 +25,7 @@ pub const DEFAULT_TASK_PRODUCT_MAX_WORK: u64 = 100_000;
 /// The published consuming-use emission work allowance (FR-255).
 pub const DEFAULT_EMIT_USE_LOCATION_WORK_UNITS: u64 = 16_777_216;
 /// The published consuming-use emission storage allowance (FR-255).
-pub const DEFAULT_EMIT_USE_LOCATION_STORAGE: u64 = 16_777_216;
+pub const DEFAULT_EMIT_USE_LOCATION_STORAGE: u64 = 68_719_476_736;
 /// The published strict I2 read heap-byte allowance (FR-255).
 pub const DEFAULT_I2_READ_STORAGE_BYTES: u64 = 16_777_216;
 
