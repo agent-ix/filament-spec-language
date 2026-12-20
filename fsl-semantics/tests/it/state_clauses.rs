@@ -2128,15 +2128,82 @@ fn tc464_step1_healthy_parent_admits_one_current_observation() {
         ["child=2", "root=1"],
         "root's and child's versionNumber are both admitted"
     );
-    let rendered = format!("{:?}", current.environment);
-    assert!(
-        rendered.contains("Absent"),
-        "root.parent is admitted absent: {rendered}"
+    assert_eq!(
+        parents(&current.environment),
+        ["child=root", "root=absent"],
+        "root.parent is admitted absent and child.parent names root"
     );
+}
+
+/// Each admitted object's `parent` as `object=target`, sorted.
+fn parents(
+    environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
+) -> Vec<String> {
+    let mut found: Vec<String> = environment
+        .objects()
+        .iter()
+        .filter_map(|(reference, attributes)| {
+            let target = match attributes.get("parent")? {
+                filament_exact::FieldValue::Absent => "absent".to_owned(),
+                filament_exact::FieldValue::Present(filament_exact::Value::Reference(parent)) => {
+                    parent.object().as_str().to_owned()
+                }
+                other => panic!("a parent is a reference or absent: {other:?}"),
+            };
+            Some(format!("{}={target}", reference.object().as_str()))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// Equal environments. A field value's `Debug` names only its kind, so the
+/// admitted values are compared as values beside the rest of the text.
+fn assert_same_environment(
+    left: &fsl_semantics::model::object_environment::ObjectEnvironment,
+    right: &fsl_semantics::model::object_environment::ObjectEnvironment,
+    what: &str,
+) {
+    assert_eq!(format!("{left:?}"), format!("{right:?}"), "{what}");
     assert!(
-        rendered.contains(r#"object: ObjectId("root")"#),
-        "child.parent names root: {rendered}"
+        crate::kernel::built(left.objects().same(
+            right.objects(),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
+        )),
+        "{what}: the admitted values differ"
     );
+}
+
+/// Equal admitted observations, values compared as values.
+fn assert_same_observations(
+    left: &fsl_semantics::model::observation::AdmittedObservations,
+    right: &fsl_semantics::model::observation::AdmittedObservations,
+    what: &str,
+) {
+    assert_eq!(format!("{left:?}"), format!("{right:?}"), "{what}");
+    for (left, right) in [
+        (&left.current, &right.current),
+        (&left.pre, &right.pre),
+        (&left.post, &right.post),
+    ] {
+        assert_eq!(left.is_some(), right.is_some(), "{what}");
+        if let (Some(left), Some(right)) = (left, right) {
+            assert_same_environment(&left.environment, &right.environment, what);
+        }
+    }
+    assert_eq!(left.parameters.len(), right.parameters.len(), "{what}");
+    for ((left_name, left), (right_name, right)) in left.parameters.iter().zip(&right.parameters) {
+        assert_eq!(left_name, right_name, "{what}");
+        assert!(
+            crate::kernel::same_value(left, right),
+            "{what}: {left_name}"
+        );
+    }
+    match (&left.result, &right.result) {
+        (Some(left), Some(right)) => assert!(crate::kernel::same_value(left, right), "{what}"),
+        (left, right) => assert_eq!(left.is_some(), right.is_some(), "{what}"),
+    }
 }
 
 /// Step 2 (FR-106-AC-1): the same snapshot, re-serialized with other
@@ -2209,10 +2276,10 @@ fn tc464_step2_a_reserialized_snapshot_gives_an_equal_value() {
             observations.usage = fsl_semantics::model::observation::AdmissionUsage::default();
             observations
         };
-    assert_eq!(
-        format!("{:?}", strip_usage(from_canonical)),
-        format!("{:?}", strip_usage(from_reserialized)),
-        "an equal admitted value, whatever whitespace or member order the bytes used"
+    assert_same_observations(
+        &strip_usage(from_canonical),
+        &strip_usage(from_reserialized),
+        "an equal admitted value, whatever whitespace or member order the bytes used",
     );
 }
 
@@ -2232,9 +2299,12 @@ fn tc464_step3_changed_version_invocation_admits_a_full_observation_set() {
     let post = observations
         .post
         .expect("a postcondition admits a post observation");
-    assert_ne!(
-        format!("{pre:?}"),
-        format!("{post:?}"),
+    assert!(
+        !crate::kernel::built(pre.environment.objects().same(
+            post.environment.objects(),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
+        )),
         "pre and post are distinct observations"
     );
     assert_eq!(observations.self_object.object().as_str(), "child");
@@ -2320,15 +2390,15 @@ fn tc464_step4_admission_reads_nothing_ambient() {
         std::panic::resume_unwind(payload);
     });
 
-    assert_eq!(
-        format!("{before_current:?}"),
-        format!("{after_current:?}"),
-        "an empty working directory admits the same current observation"
+    assert_same_observations(
+        &before_current,
+        &after_current,
+        "an empty working directory admits the same current observation",
     );
-    assert_eq!(
-        format!("{before_invocation:?}"),
-        format!("{after_invocation:?}"),
-        "an empty working directory admits the same invocation observation"
+    assert_same_observations(
+        &before_invocation,
+        &after_invocation,
+        "an empty working directory admits the same invocation observation",
     );
 }
 
@@ -4179,10 +4249,10 @@ fn one_snapshot_admitted_under_two_references_keeps_each_identity_and_the_full_t
         )),
         Some(&true)
     );
-    assert_eq!(
-        format!("{:?}", one.environment),
-        format!("{:?}", two.environment),
-        "the same content gives the same objects under either reference"
+    assert_same_environment(
+        &one.environment,
+        &two.environment,
+        "the same content gives the same objects under either reference",
     );
 
     let (a, b) = (&first.self_object, &second.self_object);
@@ -4243,14 +4313,8 @@ fn pre_and_post_snapshots_admitted_under_two_reference_pairs_keep_each_identity(
 
     assert_eq!(pre_one.populations, pre_two.populations);
     assert_eq!(post_one.populations, post_two.populations);
-    assert_eq!(
-        format!("{:?}", pre_one.environment),
-        format!("{:?}", pre_two.environment)
-    );
-    assert_eq!(
-        format!("{:?}", post_one.environment),
-        format!("{:?}", post_two.environment)
-    );
+    assert_same_environment(&pre_one.environment, &pre_two.environment, "pre");
+    assert_same_environment(&post_one.environment, &post_two.environment, "post");
     assert!(
         !pre_one
             .environment
@@ -5230,9 +5294,10 @@ fn collection_a_set_field_admits_in_either_array_order_as_one_value() {
     };
     let forward = both(["root", "child"]);
     let backward = both(["child", "root"]);
-    assert_eq!(
-        format!("{:?}", forward.current.expect("current").environment),
-        format!("{:?}", backward.current.expect("current").environment),
+    assert_same_environment(
+        &forward.current.expect("current").environment,
+        &backward.current.expect("current").environment,
+        "either array order",
     );
 }
 

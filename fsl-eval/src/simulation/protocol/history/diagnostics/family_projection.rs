@@ -4,6 +4,7 @@
 use fsl_foundation::expression_location_wire::ExpressionLocationWire;
 use fsl_foundation::identity_text::WireLimits;
 use fsl_foundation::runtime_value_path_wire::{PathProjectionError, RuntimeValuePathWire};
+use fsl_foundation::value_wire::ValueWireError;
 use ix_trace_rs::implements;
 
 use filament_semantic_value::catalog::projection::{
@@ -119,10 +120,10 @@ pub(super) fn project(
                 let fields = unwrap(incomplete_fields(&*cause, bounds, storage, &mut before))?;
                 let wire = WireLimits::new(bounds, storage);
                 let value_path = RuntimeValuePathWire::project(path, &wire, &mut before)
-                    .map_err(FamilyProjectionError::Path)?;
+                    .map_err(path_failure)?;
                 let semantic_location =
                     ExpressionLocationWire::project(semantic_location, &mut before)
-                        .map_err(FamilyProjectionError::Path)?;
+                        .map_err(path_failure)?;
                 Ok((fields, value_path, semantic_location))
             })();
             match projected {
@@ -151,6 +152,23 @@ pub(super) fn project(
         // IncompleteCoded is a distinct native contract. In particular its
         // original unavailable index/None fields use their own hook above.
         original => Ok(original),
+    }
+}
+
+/// A stop or denial met while projecting a path or location is the owner's;
+/// only a structural wire refusal is a path failure.
+#[allow(
+    clippy::result_large_err,
+    reason = "Keep the original owner records without post-stop boxing"
+)]
+#[implements("FR-226-AC-13")]
+fn path_failure(original: PathProjectionError<ProjectionStop>) -> FamilyProjectionError {
+    match original {
+        PathProjectionError::Admission(original) => FamilyProjectionError::Owner(original),
+        PathProjectionError::Wire(ValueWireError::Stopped(stop)) => {
+            FamilyProjectionError::Owner(ProjectionStop::Owned(BudgetStop::from(stop)))
+        }
+        original => FamilyProjectionError::Path(original),
     }
 }
 
@@ -246,14 +264,14 @@ mod tests {
         let request = Cancel::new();
         let owner = DiagnosticBudget::new(1_000_000, LIMITS, &request);
         assert!(project(incomplete(), &owner).is_ok());
-        let measured = owner.usage();
-        assert!(measured.retained_bytes > 0);
-        for storage in [
-            0,
-            measured.retained_bytes - 1,
-            measured.retained_bytes,
-            measured.retained_bytes + 1,
-        ] {
+        let least = super::super::super::test_kit::least_grant(|storage| {
+            let owner = DiagnosticBudget::new(storage, LIMITS, &request);
+            matches!(
+                project(incomplete(), &owner),
+                Ok(DiagnosticEvaluation::Stopped { .. })
+            )
+        });
+        for storage in [0, least - 1, least, least + 1] {
             let owner = DiagnosticBudget::new(storage, LIMITS, &request);
             let original = incomplete();
             let DiagnosticEvaluation::FamilyIncomplete {
@@ -270,7 +288,7 @@ mod tests {
             let location = location.clone();
             assert!(locus.is_none());
             match project(original, &owner) {
-                Ok(_) => assert!(storage >= measured.retained_bytes),
+                Ok(_) => assert!(storage >= least),
                 Err((
                     DiagnosticEvaluation::FamilyIncomplete {
                         cause,
@@ -279,8 +297,11 @@ mod tests {
                     },
                     error,
                 )) => {
-                    assert!(storage < measured.retained_bytes);
-                    assert!(matches!(error, FamilyProjectionError::Owner(_)));
+                    assert!(storage < least);
+                    assert!(
+                        matches!(error, FamilyProjectionError::Owner(_)),
+                        "{error:?}"
+                    );
                     assert_eq!(
                         (&*cause
                             as *const dyn filament_semantic_value::incomplete::IncompleteCoded)

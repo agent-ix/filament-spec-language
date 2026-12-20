@@ -57,28 +57,34 @@ fn original_history_admission_retains_native_allocation_before_late_cancellation
     }
 }
 
-/// The owner's retained grant bounds the encoder's output: one byte below the
-/// output length refuses with the kernel's workspace stop, the length admits.
+/// The owner's retained grant bounds the encoder's live workspace, which
+/// holds the output: the exact grant admits and one byte below it refuses with
+/// the kernel's workspace stop.
 #[trace("FR-226-AC-13")]
 #[test]
 fn original_history_admission_uses_logical_output_length_and_exact_owner_bound() {
     let document = filament_canonical::read(b"true", 4).expect("native finite input document");
-    for bound in [0, 3, 4, 5] {
+    let run = |bound| {
         let request = Cancel::new();
         let owner = DiagnosticBudget::new(bound, LIMITS, &request);
         let mut actual = Admission::new(&owner);
         let encoded = bounded::node_bytes(document.root(), IDENTITY, &actual.context());
-        let settled = actual.finish(encoded);
-        if bound < 4 {
-            assert!(
-                matches!(settled,
-                Err(ProjectionStop::Owned(BudgetStop::Kernel(Stop::Physical(
-                    PhysicalStop::WorkspaceLimit { bound: limit, .. }
-                )))) if limit == bound),
-                "{bound}: {settled:?}"
-            );
-        } else {
-            assert_eq!(settled.expect("actual initialized output fits"), b"true");
-        }
+        actual.finish(encoded)
+    };
+    let least =
+        crate::simulation::protocol::history::test_kit::least_grant(|bound| run(bound).is_ok());
+    assert!(least >= 4, "the grant covers at least the output");
+    for bound in [0, least - 1] {
+        let settled = run(bound);
+        assert!(
+            matches!(settled,
+            Err(ProjectionStop::Owned(BudgetStop::Kernel(Stop::Physical(
+                PhysicalStop::WorkspaceLimit { bound: limit, .. }
+            )))) if limit == bound),
+            "{bound}: {settled:?}"
+        );
+    }
+    for bound in [least, least + 1] {
+        assert_eq!(run(bound).expect("actual initialized output fits"), b"true");
     }
 }

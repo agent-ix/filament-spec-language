@@ -977,14 +977,15 @@ fn each_ordering_operand_is_evaluated_exactly_once() {
 }
 
 /// Compiles `function f using v(p: Float64[nearest-even], q: ..): <result>
-/// pure { <body> }` and evaluates it at `p` and `q` under the roomy fixture
-/// bounds, cancelled before dispatch `stop_at` when given, returning the outcome and the IEEE flags it recorded.
+/// pure { <body> }` and evaluates it at `p` and `q` under
+/// `call_bounds`, returning the outcome and the IEEE flags it recorded, or the
+/// call's failure.
 fn at_operands(
     result: &str,
     body: &str,
     (p, q): (u64, u64),
-    stop_at: Option<std::num::NonZeroU64>,
-) -> (Outcome<Value>, Vec<IeeeFlag>) {
+    call_bounds: &filament_exact::Bounds,
+) -> Result<(Outcome<Value>, Vec<IeeeFlag>), filament_eval::CallFailure> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -1020,24 +1021,15 @@ fn at_operands(
             )
             .unwrap_or_else(|refusal| panic!("{body}: {refusal:?}")),
     );
-    let call_bounds = route::bounds();
-    let evaluation = package
-        .call(
-            &QualifiedName::unqualified("f", &bounds(), &storage()).expect("f is an identifier"),
-            vec![
-                Value::Float(IeeeValue::binary64(p)),
-                Value::Float(IeeeValue::binary64(q)),
-            ],
-            &ObjectEnvironment::default(),
-            &mut match stop_at {
-                Some(step) => route::root(&call_bounds).stopping_at(filament_eval::StopAtStep {
-                    step,
-                    cause: filament_exact::CancelCause::Requested,
-                }),
-                None => route::root(&call_bounds),
-            },
-        )
-        .expect("the call runs");
+    let evaluation = package.call(
+        &QualifiedName::unqualified("f", &bounds(), &storage()).expect("f is an identifier"),
+        vec![
+            Value::Float(IeeeValue::binary64(p)),
+            Value::Float(IeeeValue::binary64(q)),
+        ],
+        &ObjectEnvironment::default(),
+        &mut route::root(call_bounds),
+    )?;
     let losses: Vec<ValueLoss> = evaluation
         .losses
         .into_iter()
@@ -1046,14 +1038,14 @@ fn at_operands(
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
         panic!("a kernel outcome, not {:?}", evaluation.outcome);
     };
-    (outcome, flags(&losses))
+    Ok((outcome, flags(&losses)))
 }
 
 /// FR-397-AC-26: each ordering over parameters and over computed square
 /// roots returns the IEEE ordering, and a NaN operand makes it false. A
 /// square root of a negative operand records one `invalid` flag per
 // evaluation, so the flags count how often each operand is computed. A
-/// caller cancellation before the first dispatch stops the ordering with it.
+/// caller's cancelled handle stops the ordering with it.
 #[trace("TC-1091", "FR-397-AC-26")]
 #[test]
 fn an_ordering_computes_each_operand_once_and_stops_when_cancelled() {
@@ -1062,7 +1054,9 @@ fn an_ordering_computes_each_operand_once_and_stops_when_cancelled() {
     const NEGATIVE_FOUR: u64 = 0xc010_0000_0000_0000;
     const QNAN: u64 = 0x7ff8_0000_0000_0000;
     let root = |operand: &str| format!("{IEEE}sqrt({operand})");
-    let at = |body: &str, p, q| at_operands("Boolean", body, (p, q), None);
+    let at = |body: &str, p, q| {
+        at_operands("Boolean", body, (p, q), &route::bounds()).expect("the call runs")
+    };
     for (operator, expected) in [("<", true), ("<=", true), (">", false), (">=", false)] {
         let parameters = format!("p {operator} q");
         let roots = format!("{} {operator} {}", root("p"), root("q"));
@@ -1084,20 +1078,22 @@ fn an_ordering_computes_each_operand_once_and_stops_when_cancelled() {
             );
             assert_eq!(invalid_flags, [IeeeFlag::Invalid], "{roots}: computed once");
         }
-        let (stopped, _) = at_operands(
+        let stopped = at_operands(
             "Boolean",
             &roots,
             (FOUR, NINE),
-            Some(std::num::NonZeroU64::MIN),
+            &route::cancelled(filament_exact::CancelCause::Requested),
         );
         assert!(
             matches!(
                 stopped,
-                Outcome::Stopped(filament_exact::Stop::Cancelled {
-                    cause: filament_exact::CancelCause::Requested
-                })
+                Err(filament_eval::CallFailure::Cancelled(
+                    filament_exact::CancelCause::Requested
+                ))
             ),
-            "{roots}: {stopped:?}"
+            "{roots}: the cancelled handle stops the ordering"
         );
+        let (rerun, _) = at(&roots, FOUR, NINE);
+        assert!(matches!(rerun, Outcome::Completed(Value::Boolean(value)) if value == expected));
     }
 }

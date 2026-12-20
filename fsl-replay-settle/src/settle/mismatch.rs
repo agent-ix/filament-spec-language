@@ -12,10 +12,7 @@
 
 use std::convert::Infallible;
 
-use filament_contract_model::{
-    NativeJoinBudget, NativeJoinChargeKind, NativeJoinDeniedCharge, NativeJoinLocus,
-    NativeJoinLocusSource,
-};
+use filament_contract_model::NativeJoinBudget;
 use filament_exact::{Identifier, NodeKey};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_semantics::check::{CheckedComposition, ClauseConstraint, ClauseRef, SlotRole};
@@ -77,8 +74,7 @@ pub(super) fn source_composition<'a>(
 ) -> Result<&'a CheckedComposition, MismatchSettlementRefusal> {
     // Composition queries use the original claim occurrence, independently of
     // the declaration occurrence used by package emission.
-    let expected = filament_exact::Origin::new(filament_exact::Role::new("claim"), 0);
-    if claim.origin() != &expected {
+    if !super::is_origin(claim.origin(), "claim", 0) {
         return Err(MismatchSettlementRefusal::Selection);
     }
     package
@@ -330,7 +326,7 @@ pub fn interface_mismatch(composition: &CheckedComposition) -> Option<InterfaceM
         clauses: &clauses,
         supplies: &supplies,
     };
-    let decision = match first_mismatch(facts, &mut Unmetered) {
+    let decision = match first_mismatch(facts, &mut Unpolled) {
         Ok(decision) => decision,
         Err(never) => match never {},
     };
@@ -398,18 +394,10 @@ pub struct MismatchFacts<'a> {
 /// A bounded interface decision stopped before an unpaid operation or copy.
 #[derive(Debug, thiserror::Error)]
 pub enum MismatchRefusal {
-    /// The original cumulative native ledger denial, without a diagnostic allocation.
-    #[error(
-        "native mismatch charge denied: {denied:?} (bound {configured_bound}, locus {locus:?})"
-    )]
-    Native {
-        /// Original first unpaid resource and attempted amount.
-        denied: NativeJoinDeniedCharge,
-        /// Original non-owning denial locus, including an earlier caller phase.
-        locus: Option<NativeJoinLocus>,
-        /// Original configured ceiling for the denied resource.
-        configured_bound: u64,
-    },
+    /// The caller's bounds, cancellation or storage stopped the
+    /// recomputation. The stop is carried as it arose; it is no verdict.
+    #[error("native mismatch recomputation stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
     /// The prepaid winning component string could not reserve storage.
     #[error(transparent)]
     Allocation(#[from] std::collections::TryReserveError),
@@ -439,23 +427,17 @@ pub fn interface_mismatch_over(
     facts: MismatchFacts<'_>,
     budget: &mut NativeJoinBudget,
 ) -> Result<Option<InterfaceMismatch>, MismatchRefusal> {
-    let mut provision = Metered { budget };
+    let mut provision = Polled { budget };
     let Some(decision) = first_mismatch(facts, &mut provision)? else {
         return Ok(None);
     };
-    provision.work(1, Some(decision.premise))?;
-    provision.work(
-        decision.peer.component.len() as u128,
-        Some(decision.premise),
-    )?;
-    provision.charge(NativeJoinChargeKind::Storage, 1, Some(decision.premise))?;
-    if !decision.peer.component.is_empty() {
-        provision.charge(
-            NativeJoinChargeKind::Storage,
-            1 + decision.peer.component.len() as u128,
-            Some(decision.premise),
-        )?;
-    }
+    provision.step()?;
+    // The winning component copy is admitted against the caller's storage
+    // before it grows; the record that keeps it is the caller's output.
+    let _lease = budget
+        .storage()
+        .reserve(u64::try_from(decision.peer.component.len()).unwrap_or(u64::MAX))
+        .map_err(MismatchRefusal::Stopped)?;
     let mut component = String::new();
     component.try_reserve_exact(decision.peer.component.len())?;
     component.push_str(&decision.peer.component);
@@ -473,73 +455,50 @@ struct Decision<'a> {
     reason: MismatchReason,
 }
 
+/// One step of the mismatch search: a poll of the caller's cancellation and
+/// deadline, or nothing for the unbounded source reading.
 trait Provision {
     type Error;
-    fn work(&mut self, amount: u128, premise: Option<usize>) -> Result<(), Self::Error>;
+    fn step(&mut self) -> Result<(), Self::Error>;
 }
 
-struct Unmetered;
+struct Unpolled;
 
-impl Provision for Unmetered {
+impl Provision for Unpolled {
     type Error = Infallible;
-    fn work(&mut self, _: u128, _: Option<usize>) -> Result<(), Self::Error> {
+    fn step(&mut self) -> Result<(), Self::Error> {
         Ok(())
     }
 }
 
-struct Metered<'a> {
-    budget: &'a mut NativeJoinBudget,
+struct Polled<'a> {
+    budget: &'a NativeJoinBudget,
 }
 
-impl Metered<'_> {
-    fn charge(
-        &mut self,
-        kind: NativeJoinChargeKind,
-        amount: u128,
-        premise: Option<usize>,
-    ) -> Result<(), MismatchRefusal> {
-        let locus = NativeJoinLocus {
-            source: premise.map_or(
-                NativeJoinLocusSource::Package,
-                NativeJoinLocusSource::AdapterRow,
-            ),
-            form: "composition_interface_mismatch",
-        };
-        self.budget
-            .accounted_charge(kind, amount, locus)
-            .map_err(|denied| MismatchRefusal::Native {
-                denied,
-                locus: self.budget.first_unpaid_locus(),
-                configured_bound: match denied.kind {
-                    NativeJoinChargeKind::Work => self.budget.work_limit(),
-                    NativeJoinChargeKind::Storage => self.budget.storage_limit(),
-                },
-            })
-    }
-}
-
-impl Provision for Metered<'_> {
+impl Provision for Polled<'_> {
     type Error = MismatchRefusal;
-    fn work(&mut self, amount: u128, premise: Option<usize>) -> Result<(), Self::Error> {
-        self.charge(NativeJoinChargeKind::Work, amount, premise)
+    fn step(&mut self) -> Result<(), Self::Error> {
+        self.budget
+            .bounds()
+            .poll()
+            .map_err(MismatchRefusal::Stopped)
     }
 }
 
 fn same_clause<P: Provision>(
     left: &ClauseRef,
     right: &ClauseRef,
-    premise: usize,
     provision: &mut P,
 ) -> Result<bool, P::Error> {
-    provision.work(1, Some(premise))?;
+    provision.step()?;
     if left.component != right.component {
         return Ok(false);
     }
-    provision.work(1, Some(premise))?;
+    provision.step()?;
     if left.name != right.name {
         return Ok(false);
     }
-    provision.work(1, Some(premise))?;
+    provision.step()?;
     Ok(left.node == right.node)
 }
 
@@ -548,13 +507,13 @@ fn first_mismatch<'a, P: Provision>(
     provision: &mut P,
 ) -> Result<Option<Decision<'a>>, P::Error> {
     // Even empty facts preserve an earlier caller denial before inspection.
-    provision.work(1, None)?;
+    provision.step()?;
     for need in facts.needs {
-        provision.work(1, Some(need.premise))?;
+        provision.step()?;
         let mut declared = false;
         for peer in facts.declared {
-            provision.work(1, Some(need.premise))?;
-            if same_clause(peer, need.peer, need.premise, provision)? {
+            provision.step()?;
+            if same_clause(peer, need.peer, provision)? {
                 declared = true;
                 break;
             }
@@ -568,11 +527,11 @@ fn first_mismatch<'a, P: Provision>(
         }
     }
     for need in facts.needs {
-        provision.work(1, Some(need.premise))?;
+        provision.step()?;
         let mut clause = None;
         for row in facts.clauses {
-            provision.work(1, Some(need.premise))?;
-            if same_clause(row.peer, need.peer, need.premise, provision)? {
+            provision.step()?;
+            if same_clause(row.peer, need.peer, provision)? {
                 clause = Some(row);
                 break;
             }
@@ -582,19 +541,19 @@ fn first_mismatch<'a, P: Provision>(
             continue;
         };
         for needed in clause.needed {
-            provision.work(1, Some(need.premise))?;
+            provision.step()?;
             let mut supplied = false;
             for candidate in facts.supplies {
-                provision.work(1, Some(need.premise))?;
-                provision.work(1, Some(need.premise))?;
+                provision.step()?;
+                provision.step()?;
                 if *candidate.context != needed.context {
                     continue;
                 }
-                provision.work(1, Some(need.premise))?;
+                provision.step()?;
                 if *candidate.operation != needed.operation {
                     continue;
                 }
-                provision.work(1, Some(need.premise))?;
+                provision.step()?;
                 if strength_implies(
                     (candidate.kind, candidate.granularity),
                     (needed.constraint.kind(), needed.constraint.granularity()),

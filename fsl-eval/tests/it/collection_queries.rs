@@ -37,7 +37,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::source::NodeWalk;
 use ix_trace_rs::trace;
 
-use crate::collection_algebra::same_value;
+use crate::support::kernel::{same_outcome, same_value};
 use crate::support::{kernel, route};
 
 /// A copy of `value` under the roomy fixture bounds.
@@ -440,14 +440,11 @@ fn assert_elements(run: &Run, expected: &[i64]) {
     assert_eq!(held, expected);
 }
 
-/// The cancellation stop of [`cancelled`], spelled.
-fn cancelled_stop() -> String {
-    format!(
-        "{:?}",
-        Outcome::<Value>::Stopped(Stop::Cancelled {
-            cause: CancelCause::Requested
-        })
-    )
+/// The cancellation stop of [`cancelled`].
+fn cancelled_stop() -> Outcome<Value> {
+    Outcome::Stopped(Stop::Cancelled {
+        cause: CancelCause::Requested,
+    })
 }
 
 #[trace("FSpec-TC-190", "FSpec-FR-145-AC-1")]
@@ -946,7 +943,7 @@ fn q07_map_charges_visits_then_membership_formation() {
     assert_elements(&result, &[0]);
 
     let limited = run(&package, &parameters, &body, arguments(), cancelled());
-    assert_eq!(format!("{:?}", limited.outcome), cancelled_stop());
+    assert!(same_outcome(&limited.outcome, &cancelled_stop()));
 }
 
 #[trace("FSpec-TC-190", "FSpec-FR-145-AC-8")]
@@ -971,7 +968,7 @@ fn q08_exists_stops_at_the_first_witness_and_filter_exposes_no_partial_result() 
         binary(BinaryOperator::Equal, name("x"), literal(1)),
     );
     let limited = run(&package, &parameters, &filter, arguments(), cancelled());
-    assert_eq!(format!("{:?}", limited.outcome), cancelled_stop());
+    assert!(same_outcome(&limited.outcome, &cancelled_stop()));
 }
 
 #[trace("FSpec-TC-190", "FSpec-FR-145-AC-8")]
@@ -1098,7 +1095,7 @@ fn q10_contains_stops_at_the_first_equal_member_and_size_only_retains() {
         cancelled(),
         &objects,
     );
-    assert_eq!(format!("{:?}", limited.outcome), cancelled_stop());
+    assert!(same_outcome(&limited.outcome, &cancelled_stop()));
 
     let size = run_in(
         &package,
@@ -1129,7 +1126,7 @@ fn q11_fold_charges_visit_step_and_one_accumulator_retain() {
     assert!(same_value(completed(&result), &int(3)));
 
     let limited = run(&package, &parameters, &fold, arguments(), cancelled());
-    assert_eq!(format!("{:?}", limited.outcome), cancelled_stop());
+    assert!(same_outcome(&limited.outcome, &cancelled_stop()));
 }
 
 fn sum(result_type: &str, source: &str, summand: Expression) -> Expression {
@@ -1195,7 +1192,7 @@ fn q12_sum_charges_visits_additions_and_one_scalar_retain() {
         vec![collection(&sequence, ints(&[1, 2]))],
         cancelled(),
     );
-    assert_eq!(format!("{:?}", limited.outcome), cancelled_stop());
+    assert!(same_outcome(&limited.outcome, &cancelled_stop()));
 }
 
 #[trace("FSpec-TC-190", "FSpec-FR-145-AC-6")]
@@ -1238,10 +1235,10 @@ fn q13_sum_proves_every_prefix_inside_its_domain_for_every_order() {
         route::bounds(),
     );
     // FR-096: a running total outside `N` is undefined, never refused.
-    assert_eq!(
-        format!("{:?}", over.outcome),
-        format!("{:?}", undefined(Undefined::SumOutOfDomain))
-    );
+    assert!(same_outcome(
+        &over.outcome,
+        &undefined(Undefined::SumOutOfDomain)
+    ));
     assert_eq!(
         ill_typed(&package, &[("q", sequence)], &sum("Flag", "q", name("x"))),
         IllTypedCause::TypeMismatch
@@ -1272,7 +1269,7 @@ fn q14_collection_literal_formation_stops_on_a_cancelled_handle() {
     assert_elements(&result, &[1, 2]);
 
     let limited = evaluate(cancelled());
-    assert_eq!(format!("{:?}", limited.outcome), cancelled_stop());
+    assert!(same_outcome(&limited.outcome, &cancelled_stop()));
 }
 
 /// A sequence-to-set conversion under a cancelled handle stops with the
@@ -1292,7 +1289,7 @@ fn q15_sequence_to_set_conversion_stops_on_a_cancelled_handle() {
         vec![collection(&sequence, ints(&[1, 2, 1]))],
         cancelled(),
     );
-    assert_eq!(format!("{:?}", limited.outcome), cancelled_stop());
+    assert!(same_outcome(&limited.outcome, &cancelled_stop()));
 }
 
 /// `flatten` under a cancelled handle stops with the cause and exposes no
@@ -1323,7 +1320,7 @@ fn q16_flatten_stops_on_a_cancelled_handle() {
     assert_elements(&result, &[1, 2, 2]);
 
     let limited = run(&package, &parameters, &flatten, arguments(), cancelled());
-    assert_eq!(format!("{:?}", limited.outcome), cancelled_stop());
+    assert!(same_outcome(&limited.outcome, &cancelled_stop()));
 }
 
 /// The unbounded `K<element>` (ADR-014 N-3).
@@ -1380,7 +1377,7 @@ fn forall_over_a_concrete_unbounded_set_visits_it() {
         vec![collection(&source_type, (0..100).map(int).collect())],
         cancelled(),
     );
-    assert_eq!(format!("{:?}", limited.outcome), cancelled_stop());
+    assert!(same_outcome(&limited.outcome, &cancelled_stop()));
 }
 
 #[trace("FSpec-FR-335-AC-6")]
@@ -1957,10 +1954,11 @@ fn fr041_decisive_forms_stop_and_the_rest_reach_every_occurrence() {
     let when = |condition: Expression, then: Expression, otherwise: Expression| {
         Expression::if_then_else(condition, then, otherwise)
     };
-    let no_element = format!("{:?}", undefined(Undefined::NoElement));
+    let no_element = undefined(Undefined::NoElement);
     let outcome = |expression: &Expression, values: &[i64]| run_amounts(expression, values).outcome;
-    let rendered =
-        |expression: &Expression, values: &[i64]| format!("{:?}", outcome(expression, values));
+    let no_element_at = |expression: &Expression, values: &[i64]| {
+        same_outcome(&outcome(expression, values), &no_element)
+    };
     // `exists` stops at its first witness: the poisoned 3s after a leading 2
     // are never read, while a leading 3 is.
     let exists = query(
@@ -1972,7 +1970,7 @@ fn fr041_decisive_forms_stop_and_the_rest_reach_every_occurrence() {
         outcome(&exists, &[2, 3, 3]),
         Outcome::Completed(Value::Boolean(true))
     ));
-    assert_eq!(rendered(&exists, &[3, 3, 2]), no_element);
+    assert!(no_element_at(&exists, &[3, 3, 2]));
     // `forall` stops at its first false occurrence.
     let forall = query(
         BinderQuery::Forall,
@@ -1983,7 +1981,7 @@ fn fr041_decisive_forms_stop_and_the_rest_reach_every_occurrence() {
         outcome(&forall, &[2, 3, 3]),
         Outcome::Completed(Value::Boolean(false))
     ));
-    assert_eq!(rendered(&forall, &[3, 3, 2]), no_element);
+    assert!(no_element_at(&forall, &[3, 3, 2]));
     // filter, map, count and sum retain every reached occurrence, duplicates
     // included, each read through its own binding of `x`.
     let values = [2, 2, 3];
@@ -2040,7 +2038,7 @@ fn fr041_decisive_forms_stop_and_the_rest_reach_every_occurrence() {
         ),
     ];
     for expression in &reaching {
-        assert_eq!(rendered(expression, &[2, 2, 3]), no_element);
+        assert!(no_element_at(expression, &[2, 2, 3]));
         assert!(matches!(
             run_amounts(expression, &[2, 2]).outcome,
             Outcome::Completed(_)
@@ -2104,7 +2102,7 @@ fn fr041_a_stopped_domain_is_never_read_as_empty_or_aggregated() {
         Expression::sum(declared("Hundred"), "x".to_owned(), domain(), name("x")),
     ];
     let arguments = |values: &[i64]| vec![collection(&source, ints(values))];
-    let no_element = format!("{:?}", undefined(Undefined::NoElement));
+    let no_element = undefined(Undefined::NoElement);
     for expression in &over_domain {
         // Without the poisoned occurrence the expression completes.
         let whole = run(
@@ -2123,7 +2121,7 @@ fn fr041_a_stopped_domain_is_never_read_as_empty_or_aggregated() {
             arguments(&[2, 2, 3]),
             route::bounds(),
         );
-        assert_eq!(format!("{:?}", stopped.outcome), no_element);
+        assert!(same_outcome(&stopped.outcome, &no_element));
         let cancelled_run = run(
             &package,
             &parameters,
@@ -2131,7 +2129,7 @@ fn fr041_a_stopped_domain_is_never_read_as_empty_or_aggregated() {
             arguments(&[2, 2]),
             cancelled(),
         );
-        assert_eq!(format!("{:?}", cancelled_run.outcome), cancelled_stop());
+        assert!(same_outcome(&cancelled_run.outcome, &cancelled_stop()));
     }
 }
 

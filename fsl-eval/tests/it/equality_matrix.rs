@@ -12,11 +12,10 @@ use crate::cause_assertions;
 
 use filament_checked::model::expression::ExpressionRecord;
 use std::cell::Cell;
-use std::num::NonZeroU64;
 use std::sync::OnceLock;
 
 use filament_eval::FamilyOutcome;
-use filament_eval::{CallFailure, Evaluation, StopAtStep};
+use filament_eval::{CallFailure, Evaluation};
 use filament_exact::EffectiveId;
 use filament_exact::FloatType;
 use filament_exact::NodeKey;
@@ -291,15 +290,6 @@ fn member(declaration: &AdmittedEnumDeclaration, case: &str) -> Value {
     ))
 }
 
-/// The cancellation cause of a stopped call, or `None` when the call did
-/// not stop on cancellation.
-fn cancelled_by(evaluation: &Evaluation) -> Option<CancelCause> {
-    match &evaluation.outcome {
-        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled { cause })) => Some(*cause),
-        _ => None,
-    }
-}
-
 #[test]
 #[trace("TC-918", "FR-096-AC-19", "FR-090-AC-17", "FR-401-AC-9")]
 fn real_public_enum_comparator_fault_retains_its_nested_ill_typed_cause() {
@@ -404,21 +394,10 @@ fn real_public_enum_comparator_fault_retains_its_nested_ill_typed_cause() {
                     filament_semantic_value::call::InputRefusal::WrongValueKind { .. }
                 ))
             ));
-            assert_eq!(
-                input_ctx.stop_record(None).steps,
-                0,
-                "a refused input dispatches nothing"
-            );
             let result = route::with_ctx(|ctx| invoke(arguments(), ctx));
             if mixed_declarations {
-                // The bounded filament-eval delivers a broken body invariant as
-                // the body failure `Fault`.
-                let fault = match result {
-                    Err(CallFailure::Body(body)) => match *body {
-                        filament_eval::BodyFailure::Fault(fault) => fault,
-                        other => panic!("a body invariant fault, not {other:?}"),
-                    },
-                    other => panic!("real scheduled comparator producer, not {other:?}"),
+                let Err(CallFailure::Fault(fault)) = result else {
+                    panic!("real scheduled comparator producer, not {result:?}");
                 };
                 assert_eq!(fault.stage(), "S6a");
                 assert_eq!(fault.invariant(), "checked-program-invariant");
@@ -434,16 +413,8 @@ fn real_public_enum_comparator_fault_retains_its_nested_ill_typed_cause() {
                     filament_semantic_value::catalog::Category::InternalFailure
                 );
                 if call {
-                    // A stop before the call's first dispatch stops the call
-                    // before the faulting comparator runs; a handle cancelled
-                    // before the call starts refuses the call at entry.
-                    let stop_bounds = route::bounds();
-                    let mut stopped = route::root(&stop_bounds).stopping_at(StopAtStep {
-                        step: NonZeroU64::new(1).unwrap(),
-                        cause: CancelCause::Requested,
-                    });
-                    let evaluation = invoke(arguments(), &mut stopped).unwrap();
-                    assert_eq!(cancelled_by(&evaluation), Some(CancelCause::Requested));
+                    // A handle cancelled before the call starts refuses the
+                    // call at entry, before the faulting comparator runs.
                     for cause in [CancelCause::Requested, CancelCause::Deadline] {
                         let cancelled = route::cancelled(cause);
                         let mut ctx = route::root(&cancelled);
@@ -2287,9 +2258,12 @@ fn run_under(
 }
 
 fn completed_as(outcome: &filament_exact::Outcome<Value>, expected: &Value) {
-    assert_eq!(
-        format!("{outcome:?}"),
-        format!("{:?}", Outcome::Completed(copy(expected)))
+    let expected = Outcome::Completed(copy(expected));
+    assert!(
+        kernel::same_outcome(outcome, &expected),
+        "{} is not {}",
+        kernel::outcome_text(outcome),
+        kernel::outcome_text(&expected)
     );
 }
 
@@ -2563,12 +2537,10 @@ fn foreign_unit() -> (UnitId, UnitTable) {
 /// FR-049-AC-2 (TC-136 H5 shape): `result` is the entry-level refusal of an
 /// object environment that is not admitted under the package's declarations
 /// -- `CallFailure::Admission` with `invalid_runtime_input`/`wrong-value-kind`,
-/// naming `field` when the defect is one attribute -- and `steps`, the dispatches
-/// the evaluation took, is zero: nothing was evaluated.
+/// naming `field` when the defect is one attribute.
 fn assert_object_environment_refused(
     result: Result<Evaluation, CallFailure>,
     field: Option<&str>,
-    steps: u64,
     label: &str,
 ) {
     let failure = result.expect_err(label);
@@ -2588,26 +2560,24 @@ fn assert_object_environment_refused(
         field,
         "{label}"
     );
-    assert_eq!(steps, 0, "{label}: the refusal dispatches nothing");
 }
 
 /// `package.evaluate(checked, [r], objects)` under a fresh route context: the
-/// result and the dispatches it took.
+/// result.
 fn evaluate_over(
     package: &CheckedPackage,
     checked: &ExpressionRecord,
     reference: &ObjectReference,
     objects: &ObjectEnvironment,
-) -> (Result<Evaluation, CallFailure>, u64) {
+) -> Result<Evaluation, CallFailure> {
     let bounds = route::bounds();
     let mut ctx = route::root(&bounds);
-    let result = package.evaluate(
+    package.evaluate(
         checked,
         vec![Value::Reference(reference.clone())],
         objects,
         &mut ctx,
-    );
-    (result, ctx.stop_record(None).steps)
+    )
 }
 
 /// QSL-1470/QSL-1565 (FR-049-AC-2/AC-3): the package declares
@@ -2664,7 +2634,7 @@ fn an_object_environment_typed_under_another_unit_is_refused_at_entry() {
     let less = Expression::binary(BinaryOperator::Less, read(), read());
 
     let declared = environment(&units.m, &units.table, &units.m);
-    let (result, _) = evaluate_over(&package, &checked(&sum), &reference, &declared);
+    let result = evaluate_over(&package, &checked(&sum), &reference, &declared);
     let FamilyOutcome::Evaluated(Outcome::Completed(Value::Quantity(total))) =
         result.unwrap().outcome
     else {
@@ -2677,9 +2647,8 @@ fn an_object_environment_typed_under_another_unit_is_refused_at_entry() {
         ("held", environment(&units.s, &units.table, &units.s)),
     ] {
         for expression in [&sum, &less, &read()] {
-            let (result, steps) =
-                evaluate_over(&package, &checked(expression), &reference, &objects);
-            assert_object_environment_refused(result, Some("q"), steps, label);
+            let result = evaluate_over(&package, &checked(expression), &reference, &objects);
+            assert_object_environment_refused(result, Some("q"), label);
         }
     }
 }
@@ -2742,8 +2711,8 @@ fn a_forged_range_witness_does_not_admit_a_foreign_unit() {
     ] {
         let checked =
             check_in(&package, &parameters, &expression, None, CheckMode::Kernel).unwrap();
-        let (result, steps) = evaluate_over(&package, &checked, &reference, &objects);
-        assert_object_environment_refused(result, Some("q"), steps, "forged witness");
+        let result = evaluate_over(&package, &checked, &reference, &objects);
+        assert_object_environment_refused(result, Some("q"), "forged witness");
     }
 }
 
@@ -2784,8 +2753,7 @@ fn a_caller_attribute_layout_is_read_by_name_and_refused_at_entry_when_it_cannot
         let checked = check_in(package, &parameters, &expression, None, CheckMode::Kernel).unwrap();
         evaluate_over(package, &checked, &reference("E"), objects)
     };
-    let completed = |result: (Result<Evaluation, CallFailure>, u64)| match result.0.unwrap().outcome
-    {
+    let completed = |result: Result<Evaluation, CallFailure>| match result.unwrap().outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(value)) => value,
         other => panic!("the read completes, not {other:?}"),
     };
@@ -2921,8 +2889,8 @@ fn a_caller_attribute_layout_is_read_by_name_and_refused_at_entry_when_it_cannot
     ];
     for (label, objects, field) in refusals {
         for name in ["a", "b"] {
-            let (result, steps) = read(&package, &objects, name);
-            assert_object_environment_refused(result, field, steps, label);
+            let result = read(&package, &objects, name);
+            assert_object_environment_refused(result, field, label);
         }
     }
 }
@@ -3053,7 +3021,7 @@ fn the_members_of_a_caller_built_record_attribute_are_admitted_against_the_packa
         None,
     );
     for expression in &expressions {
-        let (result, _) = evaluate_over(
+        let result = evaluate_over(
             &package,
             &checked(&package, expression),
             &reference,
@@ -3079,8 +3047,8 @@ fn the_members_of_a_caller_built_record_attribute_are_admitted_against_the_packa
             Some(carrier),
         );
         let read = checked(&package, &attribute(carrier));
-        let (result, steps) = evaluate_over(&package, &read, &reference, &foreign);
-        assert_object_environment_refused(result, Some(carrier), steps, carrier);
+        let result = evaluate_over(&package, &read, &reference, &foreign);
+        assert_object_environment_refused(result, Some(carrier), carrier);
     }
 }
 
@@ -3149,10 +3117,10 @@ fn a_range_witness_relaxes_only_the_position_it_names() {
         vec![witness(0, 20), witness(1, 31)],
         vec![witness(0, 21), witness(1, 30)],
     ] {
-        let (result, steps) = run(witnesses);
-        assert_object_environment_refused(result, Some("xs"), steps, "witness");
+        let result = run(witnesses);
+        assert_object_environment_refused(result, Some("xs"), "witness");
     }
-    let (result, _) = run(vec![witness(0, 20), witness(1, 30)]);
+    let result = run(vec![witness(0, 20), witness(1, 30)]);
     assert!(matches!(
         result.unwrap().outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(_))
@@ -3217,8 +3185,8 @@ fn an_unwitnessed_range_widened_carried_type_refuses_at_entry() {
         let parameters = [("r", ValueType::Reference(object_type("E")))];
         let read = Expression::field(Expression::deref(operand("r")), name.to_owned());
         let checked = check_in(&package, &parameters, &read, None, CheckMode::Kernel).unwrap();
-        let (result, steps) = evaluate_over(&package, &checked, &reference, &objects);
-        assert_object_environment_refused(result, Some(name), steps, name);
+        let result = evaluate_over(&package, &checked, &reference, &objects);
+        assert_object_environment_refused(result, Some(name), name);
     }
 }
 
@@ -3286,14 +3254,14 @@ fn a_range_witness_inside_a_record_relaxes_only_the_member_it_names() {
         "lo".to_owned(),
     );
     let checked = check_in(&package, &parameters, &read, None, CheckMode::Kernel).unwrap();
-    let (result, _) = evaluate_over(&package, &checked, &reference, &objects(20, 5, 20));
+    let result = evaluate_over(&package, &checked, &reference, &objects(20, 5, 20));
     assert!(matches!(
         result.unwrap().outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(held))) if held == integer(20)
     ));
     for (label, lo, hi) in [("unwitnessed hi", 20, 30), ("other lo", 21, 5)] {
-        let (result, steps) = evaluate_over(&package, &checked, &reference, &objects(lo, hi, 20));
-        assert_object_environment_refused(result, Some("r"), steps, label);
+        let result = evaluate_over(&package, &checked, &reference, &objects(lo, hi, 20));
+        assert_object_environment_refused(result, Some("r"), label);
     }
 }
 

@@ -4,9 +4,6 @@
 //! parameters, type aliases) changes no evaluation result, because a name
 //! that is not part of the semantics is never consulted by the evaluator.
 
-use core::num::NonZeroU64;
-
-use filament_eval::StopAtStep;
 use filament_exact::{CancelCause, Value};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
@@ -16,6 +13,7 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
+use crate::native_scalars::family_text;
 use crate::support::kernel::{self, bounds, storage};
 use crate::support::route;
 
@@ -33,10 +31,15 @@ fn unit(alias: &str, inner: &str, parameter: &str, outer: &str) -> String {
     )
 }
 
-/// Calls `entry` with `argument`, stopped before dispatch `stop_at` when one
-/// is given, returning what evaluation produced that does not embed source
-/// offsets: the outcome, the loss count and the number of the last dispatch.
-fn run(source: &str, entry: &str, argument: i64, stop_at: Option<u64>) -> (String, usize, u64) {
+/// Calls `entry` with `argument` under `handle`, returning what evaluation
+/// produced that does not embed source offsets: the outcome (or the call's
+/// failure) and the loss count.
+fn run(
+    source: &str,
+    entry: &str,
+    argument: i64,
+    handle: &filament_exact::Bounds,
+) -> (String, usize) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
@@ -66,32 +69,22 @@ fn run(source: &str, entry: &str, argument: i64, stop_at: Option<u64>) -> (Strin
             .expect("the package checks"),
     );
     let entry = QualifiedName::unqualified(entry, &bounds(), &storage()).expect("an identifier");
-    let bounds = route::bounds();
-    let mut ctx = route::root(&bounds);
-    if let Some(step) = stop_at {
-        ctx = ctx.stopping_at(StopAtStep {
-            step: NonZeroU64::new(step).expect("a dispatch is numbered from 1"),
-            cause: CancelCause::Requested,
-        });
+    let mut ctx = route::root(handle);
+    let call = package.call(
+        &entry,
+        vec![Value::Integer(argument.into())],
+        &ObjectEnvironment::default(),
+        &mut ctx,
+    );
+    match call {
+        Ok(evaluation) => (family_text(&evaluation.outcome), evaluation.losses.len()),
+        Err(failure) => (format!("{failure:?}"), 0),
     }
-    let evaluation = package
-        .call(
-            &entry,
-            vec![Value::Integer(argument.into())],
-            &ObjectEnvironment::default(),
-            &mut ctx,
-        )
-        .expect("the call runs");
-    (
-        format!("{:?}", evaluation.outcome),
-        evaluation.losses.len(),
-        ctx.stop_record(None).steps,
-    )
 }
 
 /// The same package under two complete sets of declared names evaluates to
-/// the same outcome, loss count and dispatch count, for a completed run and
-/// for a run stopped before its second dispatch. If `evaluate` consulted a name (a function's
+/// the same outcome and loss count, for a completed run and for a run whose
+/// caller cancelled first. If `evaluate` consulted a name (a function's
 /// display name, a slot name, an alias name) to decide anything, one of the
 /// renamed runs would diverge from its original.
 #[trace("TC-160", "FR-062-AC-6")]
@@ -101,18 +94,20 @@ fn renaming_declared_names_leaves_evaluation_unchanged() {
     let renamed = unit("Nibble", "bump", "operand", "double_step");
     assert_ne!(original, renamed);
 
-    for (argument, stop_at) in [(3_i64, None), (3, Some(2))] {
-        let before = run(&original, "twice", argument, stop_at);
-        let after = run(&renamed, "double_step", argument, stop_at);
+    let live = route::bounds();
+    let cancelled = route::cancelled(CancelCause::Requested);
+    for (argument, handle) in [(3_i64, &live), (3, &cancelled)] {
+        let before = run(&original, "twice", argument, handle);
+        let after = run(&renamed, "double_step", argument, handle);
         assert_eq!(
             before, after,
-            "argument {argument}, stop at {stop_at:?}: renaming changed evaluation"
+            "argument {argument}: renaming changed evaluation"
         );
     }
-    // The fixture is not vacuous: the unbounded run completes with a value
-    // and the bounded run does not.
-    let completed = run(&original, "twice", 3, None).0;
-    assert!(completed.contains("Completed"), "{completed}");
-    let stopped = run(&original, "twice", 3, Some(2)).0;
-    assert!(!stopped.contains("Completed"), "{stopped}");
+    // The fixture is not vacuous: the live run completes with its value and
+    // the cancelled run does not.
+    let completed = run(&original, "twice", 3, &live).0;
+    assert_eq!(completed, "Evaluated(Completed(Integer(5)))");
+    let stopped = run(&original, "twice", 3, &cancelled).0;
+    assert!(stopped.contains("Cancelled"), "{stopped}");
 }

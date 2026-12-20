@@ -1382,7 +1382,14 @@ mod tests {
         let mut construction_costs = Vec::new();
         let mut later_value_costs = Vec::new();
         for name in &names {
-            let owner = DiagnosticBudget::new(100_000, limits(), &filament_exact::Cancel::new());
+            // The long name's recipe needs more text than the denial limits.
+            let roomy = ValueLimits {
+                text_input_bytes: 4096,
+                text_scalars: 4096,
+                normalized_scalars: 4096,
+                ..limits()
+            };
+            let owner = DiagnosticBudget::new(100_000, roomy, &filament_exact::Cancel::new());
             let key = produced_population(&owner, name);
             let mut native = NativeValues::new(&owner);
             let mut ledger = LogicalOriginRetention::new(&owner);

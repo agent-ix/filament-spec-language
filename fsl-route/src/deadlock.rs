@@ -80,11 +80,12 @@ pub struct ModelStateGraphItem<'g, S> {
     pub package: &'g SourceCheckedGraph,
 }
 
-impl<S: Clone> ModelTemporalItem<'_, S> {
-    /// The item's obligation identity: its subject and its occurrence.
-    pub fn obligation(&self) -> ItemObligation<S> {
+impl<'g, S> ModelTemporalItem<'g, S> {
+    /// The item's obligation identity: its subject, borrowed, and its
+    /// occurrence.
+    pub fn obligation(&self) -> ItemObligation<&'g S> {
         ItemObligation {
-            subject: self.subject.clone(),
+            subject: self.subject,
             kind: ObligationKind::Authored(self.occurrence.clone()),
             reductions: ObligationReductions::default(),
         }
@@ -108,7 +109,7 @@ pub struct ModelRefinementItem<'g, S> {
     pub package: &'g SourceCheckedGraph,
 }
 
-impl<S: Clone> ModelRefinementItem<'_, S> {
+impl<'g, S> ModelRefinementItem<'g, S> {
     /// The occurrence keying the refinement's requirement record; `None`
     /// for a refinement the package wrote no record for.
     pub fn occurrence(&self) -> Option<&OccurrenceKey> {
@@ -118,11 +119,11 @@ impl<S: Clone> ModelRefinementItem<'_, S> {
     /// The item's obligation identity (FR-144, ADR-013 O-09): the concrete
     /// subject, the refinement's occurrence, which names its node, and the
     /// abstract subject's initial snapshots, so a verdict holds for exactly
-    /// that concrete subject against that abstract subject. `None` for a
-    /// refinement with no record.
-    pub fn obligation(&self) -> Option<ItemObligation<S>> {
+    /// that concrete subject against that abstract subject. The subject is
+    /// borrowed. `None` for a refinement with no record.
+    pub fn obligation(&self) -> Option<ItemObligation<&'g S>> {
         Some(ItemObligation {
-            subject: self.subject.clone(),
+            subject: self.subject,
             kind: ObligationKind::Refinement {
                 occurrence: self.occurrence()?.clone(),
                 abstract_initial: self.abstract_initial.iter().cloned().collect(),
@@ -498,7 +499,7 @@ pub enum NoAnchor {
 /// caller subject under other models, or one read as a model subject and
 /// one as a protocol subject, are other subjects.
 #[implements("FR-205-AC-1")]
-pub(crate) fn by_subject<S: Clone + Eq>(
+pub(crate) fn by_subject<S: Eq>(
     readings: impl IntoIterator<Item = (S, SubjectReading)>,
 ) -> Vec<(S, SubjectReading)> {
     let mut subjects: Vec<(S, SubjectReading)> = Vec::new();
@@ -516,7 +517,7 @@ pub(crate) fn by_subject<S: Clone + Eq>(
     subjects
 }
 
-impl<S: Clone> ModelRefinementItem<'_, S> {
+impl<S> ModelRefinementItem<'_, S> {
     /// The reading of the refinement's concrete subject: the concrete
     /// model's selection alone, so the abstract model brings no item and
     /// opts nothing out (ADR-020 RS-9).
@@ -556,14 +557,14 @@ impl<S> Clone for ProtocolTemporalItem<'_, S> {
 
 impl<S> Copy for ProtocolTemporalItem<'_, S> {}
 
-impl<S: Clone> ProtocolTemporalItem<'_, S> {
-    /// The item's obligation identity: its subject, its resolved models,
-    /// which are part of the protocol subject (FSpec FR-425), and its
-    /// occurrence.
+impl<'g, S> ProtocolTemporalItem<'g, S> {
+    /// The item's obligation identity: its subject, borrowed, its resolved
+    /// models, which are part of the protocol subject (FSpec FR-425), and
+    /// its occurrence.
     #[implements("FR-205-AC-1")]
-    pub fn obligation(&self) -> ItemObligation<S> {
+    pub fn obligation(&self) -> ItemObligation<&'g S> {
         ItemObligation {
-            subject: self.subject.clone(),
+            subject: self.subject,
             kind: ObligationKind::ProtocolAuthored {
                 occurrence: self.occurrence.clone(),
                 protocol: self.protocol.node().cloned(),

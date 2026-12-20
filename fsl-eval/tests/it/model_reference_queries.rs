@@ -944,10 +944,12 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
             through_package.outcome
         );
         assert_eq!(
-            format!("{:?}", through_execute),
-            format!("{:?}", through_package),
+            crate::support::family_text(&through_execute.outcome),
+            crate::support::family_text(&through_package.outcome),
             "the execute and checked-package routes agree"
         );
+        assert_eq!(through_execute.location, through_package.location);
+        assert_eq!(through_execute.losses, through_package.losses);
     }
 
     let checked = check(&package, &parameters, &expression);
@@ -988,10 +990,9 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
         ),
         "cancellation during expression evaluation is a call failure: {cancelled:?}"
     );
-    assert!(
-        cancel.tripped().is_some(),
-        "the handle records its cancellation"
-    );
+    // Observed before admission: no evaluation poll saw the handle.
+    assert_eq!(cancel.tripped(), None);
+    assert_eq!(cancel.cause(), Some(filament_exact::CancelCause::Deadline));
 
     let postcondition_only = pre(all_instances(ValueType::Reference(scenario.a.clone())));
     let checked = check_postcondition(&package, &parameters, &postcondition_only);
@@ -1470,22 +1471,23 @@ fn l13_all_instances_expression_stops_on_a_cancelled_handle() {
         other => panic!("expected a completed collection under no limit, got {other:?}"),
     }
 
-    let outcome = run(
-        &package,
-        &parameters,
-        &expression,
+    // Cancelled before admission: the call's cancellation, and no collection.
+    let checked = check(&package, &parameters, &expression);
+    let cancelled = route::cancelled(filament_exact::CancelCause::Deadline);
+    let result = package.evaluate(
+        &checked,
         vec![population_argument(&scenario)],
-        &route::cancelled(filament_exact::CancelCause::Deadline),
         &population_environment(&scenario),
+        &mut route::root(&cancelled),
     );
     assert!(
         matches!(
-            outcome,
-            Outcome::Stopped(filament_exact::Stop::Cancelled {
-                cause: filament_exact::CancelCause::Deadline
-            })
+            result,
+            Err(CallFailure::Cancelled(
+                filament_exact::CancelCause::Deadline
+            ))
         ),
-        "a cancelled handle stops the collection: {outcome:?}"
+        "a cancelled handle stops the collection: {result:?}"
     );
 }
 
@@ -4851,17 +4853,10 @@ fn empty_admitted_member_faults_through_public_call_and_evaluate_with_exact_pref
                         &objects,
                         &mut cancelled,
                     )
-                }
-                .expect("an earlier cancelled charge cannot reach the bridge fault");
+                };
                 assert!(
-                    matches!(
-                        result.outcome,
-                        FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::Cancelled {
-                            cause: stopped
-                        })) if stopped == cause
-                    ),
-                    "{:?}",
-                    result.outcome
+                    matches!(&result, Err(CallFailure::Cancelled(stopped)) if *stopped == cause),
+                    "an earlier cancellation cannot reach the bridge fault: {result:?}"
                 );
             }
             // A live handle reaches the real bridge for an empty member and
@@ -4885,10 +4880,8 @@ fn empty_admitted_member_faults_through_public_call_and_evaluate_with_exact_pref
                 package.evaluate(&expression, arguments, &objects, &mut meter)
             };
             if object.is_empty() {
-                let CallFailure::Fault(fault) =
-                    result.expect_err("empty member reaches the real bridge")
-                else {
-                    panic!("bridge failure is a Fault, never Input");
+                let Err(CallFailure::Fault(fault)) = result else {
+                    panic!("bridge failure is a Fault, never Input: {result:?}");
                 };
                 assert_eq!(fault.stage(), "S6a");
                 assert_eq!(fault.invariant(), "model-query-object-identity-empty");

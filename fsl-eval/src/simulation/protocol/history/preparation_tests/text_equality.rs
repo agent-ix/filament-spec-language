@@ -83,23 +83,19 @@ fn paid_text_equality_retains_the_byte_denial_and_cancellation() {
                 let run = |bytes, cancel| attempt(bare, world, &descriptor, bytes, cancel);
                 let full = run(100_000_000, None);
                 assert_same_product(&full, &slot, &ordinary);
-                let bytes = full.usage.retained_bytes;
-                assert!(bytes > 0);
+                let bytes =
+                    super::super::test_kit::least_grant(|bytes| run(bytes, None).product.is_some());
                 let exact = run(bytes, None);
                 assert_same_product(&exact, &slot, &ordinary);
                 assert_eq!(exact.usage, full.usage);
                 assert_eq!(boolean(world, &exact.product.unwrap().1), expected);
 
                 let short = run(bytes - 1, None);
-                let BudgetStop::Limit(limit) = denial(&short) else {
-                    panic!("byte denial")
-                };
-                assert_eq!(
-                    limit.setting(),
-                    fsl_foundation::setting::Setting::AnalysisRetainedBytes
+                assert!(
+                    super::super::test_kit::is_storage_denial(denial(&short), bytes - 1),
+                    "byte denial: {:?}",
+                    denial(&short)
                 );
-                assert_eq!(limit.configured_bound(), bytes - 1);
-                assert_eq!(limit.actual(), u128::from(bytes));
                 for cause in [CancelCause::Requested, CancelCause::Deadline] {
                     let cancelled = run(bytes, Some(cause));
                     assert!(

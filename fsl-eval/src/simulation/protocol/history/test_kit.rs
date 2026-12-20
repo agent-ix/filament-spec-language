@@ -173,3 +173,37 @@ pub(crate) fn boxed<T>(value: T) -> filament_exact::StorageBox<T> {
     filament_exact::StorageBox::admitted(value, &bounds, &storage)
         .expect("a fixture box fits the fixture bounds")
 }
+
+/// The smallest retained-byte grant at which `completes` holds, found by
+/// halving the byte range. One grant bounds both the owner's retention ledger
+/// and its live workspace, so this is a production's exact storage bound.
+pub(crate) fn least_grant(mut completes: impl FnMut(u64) -> bool) -> u64 {
+    let (mut refused, mut admitted) = (0, 1_u64 << 27);
+    assert!(completes(admitted), "a roomy grant completes");
+    assert!(!completes(refused), "an empty grant is refused");
+    while admitted - refused > 1 {
+        let middle = refused + (admitted - refused) / 2;
+        if completes(middle) {
+            admitted = middle;
+        } else {
+            refused = middle;
+        }
+    }
+    admitted
+}
+
+/// Whether `stop` is the storage denial of the grant `bound`, from the
+/// retention ledger or from the live workspace.
+pub(crate) fn is_storage_denial(stop: &fsl_foundation::budget::BudgetStop, bound: u64) -> bool {
+    use fsl_foundation::budget::BudgetStop;
+    match stop {
+        BudgetStop::Limit(limit) => {
+            limit.setting() == fsl_foundation::Setting::AnalysisRetainedBytes
+                && limit.configured_bound() == bound
+        }
+        BudgetStop::Kernel(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::WorkspaceLimit { bound: limit, .. },
+        )) => *limit == bound,
+        _ => false,
+    }
+}

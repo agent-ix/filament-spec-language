@@ -226,14 +226,6 @@ fn package_walk(
     Ok(rows(&evaluation))
 }
 
-/// A route-root context over `bounds` that stops before its dispatch `step`.
-fn stopping_at(bounds: &filament_exact::Bounds, step: u64) -> fsl_eval::context::EvalContext<'_> {
-    route::root(bounds).stopping_at(filament_eval::StopAtStep {
-        step: NonZeroU64::new(step).expect("a nonzero step"),
-        cause: CancelCause::Requested,
-    })
-}
-
 /// FR-366-AC-4 over the package: every reachable `Money` value has the result
 /// the checked-source walk gives, at the same path and in the same order.
 /// (The package world does not yet admit a subtype value at a `Money` slot,
@@ -267,32 +259,36 @@ fn the_package_walk_matches_the_source_walk() {
 #[trace("FR-366-AC-8", "FR-940-AC-65")]
 #[test]
 fn a_stop_ends_the_package_walk_where_it_ends_the_source_walk() {
+    let squared = package_fixture(|document| {
+        set_clauses(
+            document,
+            "Money",
+            vec![clause(
+                "Money",
+                "NonNegative",
+                "self.amount_minor * self.amount_minor >= 0",
+            )],
+        );
+    });
     let documents = with_snapshot(
-        &package_fixture(|_| {}),
+        &squared,
         &[
             plain_order("o1", 1, money_json(-5)),
-            plain_order("o2", 2, money_json(-6)),
+            plain_order("o2", 2, money_json(1 << 10)),
         ],
     );
     let mut owner = invariant_output_owner();
-    let bounds = route::bounds();
-    let (step, source) = (2..)
-        .map(|step| {
-            let walk = source_walk(&documents, &mut stopping_at(&bounds, step), &mut owner)
-                .expect("a stop ends the source walk as an outcome");
-            (step, walk)
-        })
-        .find(|(_, walk)| !walk.is_empty())
-        .expect("a later stop keeps a result");
+    // The second value is within the bound and its square is not.
+    let bounds = route::bounds_of(filament_exact::ValueLimits {
+        integer_bits: 16,
+        ..route::LIMITS
+    });
+    let source = source_walk(&documents, &mut route::root(&bounds), &mut owner)
+        .expect("a stop ends the source walk as an outcome");
     assert_eq!(source.len(), 1, "the second value was stopped: {source:?}");
     let package = with_bare(&documents, |bare| {
-        package_walk(
-            &documents,
-            bare,
-            &mut stopping_at(&bounds, step),
-            &mut owner,
-        )
-        .expect("a stop ends the package walk as an outcome")
+        package_walk(&documents, bare, &mut route::root(&bounds), &mut owner)
+            .expect("a stop ends the package walk as an outcome")
     });
     assert_rows_match(&package, &source, &mut owner);
 }

@@ -1028,7 +1028,10 @@ impl<'p> BarePackage<'p> {
         };
         let limits = Limits {
             work: budget.visit_limit().saturating_sub(budget.visits()),
-            entries: u64::MAX,
+            entries: budget
+                .storage()
+                .bound()
+                .saturating_sub(budget.storage().live()),
         };
         let catalog = match self.package.selected_model_population_catalog(
             limits,

@@ -47,7 +47,8 @@ impl<'s> Restore<'s, '_, '_> {
             .and_then(|max| CardinalityBound::new(shape.min(), max).ok());
         let map = MapType::new(key_type, ValueType::Boolean, bound).map_err(|_| bad())?;
         filament_exact::from_admitted_map(map, entries, self.ctx.bounds(), self.ctx.builder())
-            .map_err(stopped)
+            // A key spelled twice is the key text's own defect: malformed input.
+            .map_err(unreadable)
     }
 
     fn clock_declaration(

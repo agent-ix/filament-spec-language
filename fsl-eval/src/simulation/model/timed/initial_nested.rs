@@ -154,8 +154,9 @@ fn materialize(
     }
     visit(p)?;
     let numbers = Numbers::of(ctx);
-    let clocks = ClockValuation::from_fn(dimension, ctx.bounds(), ctx.builder(), |_| numbers.zero())
-        .map_err(super::super::walk::stopped)?;
+    let clocks =
+        ClockValuation::from_fn(dimension, ctx.bounds(), ctx.builder(), |_| numbers.zero())
+            .map_err(super::super::walk::stopped)?;
     Ok(TimedState::new(next, clocks))
 }
 

@@ -4,8 +4,10 @@
 use ix_trace_rs::implements;
 
 use filament_exact::{EffectiveId, NodeKey};
-use fsl_foundation::budget::DiagnosticBudget;
+use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
 use fsl_foundation::diagnostic::EncodingRefusal;
+use fsl_package_base::wire_id::WireGraphPreparationError;
+use fsl_package_read::BareProtocolPreparationError;
 
 use super::super::admission::ProjectionStop;
 use super::super::native;
@@ -86,7 +88,7 @@ pub(super) fn prepare_package<'package>(
         let selected = copy_selector(descriptor, owner).map_err(projection_stop)?;
         let (slot, projection) = package
             .prepare_protocol_slot_with(&selected, world, bounds, storage)
-            .map_err(SetupStop::Preparation)?;
+            .map_err(preparation_stop)?;
         let descriptor = copy_slot(descriptor, owner).map_err(projection_stop)?;
         let ready = PreparedSlot {
             descriptor,
@@ -113,7 +115,7 @@ pub(super) fn prepare_package<'package>(
                     bounds,
                     storage,
                 )
-                .map_err(SetupStop::Preparation)?;
+                .map_err(preparation_stop)?;
             let ready = ProjectedClause {
                 declaration,
                 clause,
@@ -135,7 +137,7 @@ pub(super) fn prepare_package<'package>(
             let projection = fsl_package_read::BarePackage::prepare_clause_function_with(
                 package, function, world, bounds, storage,
             )
-            .map_err(SetupStop::Preparation)?;
+            .map_err(preparation_stop)?;
             field_setup_slot(owner, &mut prepared.joins).map_err(projection_stop)?;
             prepared.joins.push(projection);
             Ok(())
@@ -464,6 +466,18 @@ fn retain(owner: &DiagnosticBudget, bytes: usize) -> Result<(), ProjectionStop> 
 #[implements("FR-226-AC-13")]
 fn projection_stop(original: ProjectionStop) -> SetupStop {
     SetupStop::native(native::Stop::Projection(original))
+}
+
+/// A kernel stop met inside the provider's preparation is the diagnostic
+/// owner's stop; every other refusal keeps its preparation record.
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+fn preparation_stop(original: BareProtocolPreparationError) -> SetupStop {
+    match original {
+        BareProtocolPreparationError::Identity(WireGraphPreparationError::Stopped(stop)) => {
+            projection_stop(ProjectionStop::Owned(BudgetStop::from(stop)))
+        }
+        original => SetupStop::Preparation(original),
+    }
 }
 
 /// Keep borrowed original producer products through the real H cache lifetime.

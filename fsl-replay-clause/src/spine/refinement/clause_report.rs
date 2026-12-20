@@ -63,6 +63,10 @@ fn classify_disposition(disposition: &ClauseDisposition) -> Classification {
                 Some(record.catalog.cause()),
             ),
             AdmissionFailure::Fault(_) => one(ToolFailure, Code::RuntimeInvariant, None),
+            AdmissionFailure::Stopped(filament_exact::Stop::Cancelled { .. }) => {
+                one(Incomplete, Code::Cancelled, None)
+            }
+            AdmissionFailure::Stopped(_) => one(Incomplete, Code::ResourceExhausted, None),
         },
         ClauseDisposition::SnapshotAdmission { failure, .. } => match failure {
             AdmissionFailure::Refused(record) => one(
@@ -76,6 +80,10 @@ fn classify_disposition(disposition: &ClauseDisposition) -> Classification {
                 Some(record.catalog.cause()),
             ),
             AdmissionFailure::Fault(_) => one(ToolFailure, Code::RuntimeInvariant, None),
+            AdmissionFailure::Stopped(filament_exact::Stop::Cancelled { .. }) => {
+                one(Incomplete, Code::Cancelled, None)
+            }
+            AdmissionFailure::Stopped(_) => one(Incomplete, Code::ResourceExhausted, None),
         },
         ClauseDisposition::ArgumentRefusal(refusal) if refusal.cancel_cause().is_some() => {
             one(Incomplete, Code::Cancelled, refusal.execution_cause())

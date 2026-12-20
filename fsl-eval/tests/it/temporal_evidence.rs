@@ -882,33 +882,30 @@ fn formula_nodes_counts_distinct_reachable_nodes() {
 }
 
 /// A scripted call under a cancelled context stops at its first visit naming
-/// the assessed instance; the counters are charged before the context is
-/// dispatched, so with `evaluation_steps` one below the usage the counter
-/// stops the call first even under a cancelled context.
-#[trace("TC-1318")]
+/// the assessed instance. The context admits a unit before any counter is
+/// raised (FR-523-AC-9), so with `evaluation_steps` one below the usage the
+/// cancelled context still stops the call, and only a live context reaches
+/// the ceiling.
+#[trace("TC-1318", "FR-523-AC-9")]
 #[test]
-fn a_cancelled_context_stops_the_call_and_the_counter_is_charged_first() {
+fn a_cancelled_context_stops_the_call_before_any_counter_is_charged() {
     let steps = measured().get(EvidenceCounter::EvaluationSteps);
     let cancelled = crate::support::route::cancelled(CancelCause::Deadline);
-    let (result, _) = run(
-        TemporalEvidenceLimits::default(),
-        &mut crate::support::route::root(&cancelled),
-    );
-    let Err(EvidenceStop::Stopped { instance, .. }) = result else {
-        panic!("the cancelled context must stop the call: {result:?}");
-    };
-    assert_eq!(instance.as_deref(), Some(b"t1".as_slice()));
-
     let below =
         TemporalEvidenceLimits::default().with_ceiling(EvidenceCounter::EvaluationSteps, steps - 1);
-    let (result, _) = run(below, &mut crate::support::route::root(&cancelled));
-    let (unbounded, _) = run(below, &mut crate::ctx());
-    for result in [result, unbounded] {
-        let Err(EvidenceStop::Limit(reached)) = result else {
-            panic!("the counter must stop first: {result:?}");
+    for limits in [TemporalEvidenceLimits::default(), below] {
+        let (result, _) = run(limits, &mut crate::support::route::root(&cancelled));
+        let Err(EvidenceStop::Stopped { instance, .. }) = result else {
+            panic!("the cancelled context must stop the call: {result:?}");
         };
-        assert_eq!(reached.counter, EvidenceCounter::EvaluationSteps);
+        assert_eq!(instance.as_deref(), Some(b"t1".as_slice()));
     }
+
+    let (unbounded, _) = run(below, &mut crate::ctx());
+    let Err(EvidenceStop::Limit(reached)) = unbounded else {
+        panic!("a live context reaches the ceiling: {unbounded:?}");
+    };
+    assert_eq!(reached.counter, EvidenceCounter::EvaluationSteps);
 }
 
 /// FR-523-AC-9: a unit the execution context refuses leaves every counter at

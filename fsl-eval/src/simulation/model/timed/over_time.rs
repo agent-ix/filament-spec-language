@@ -157,7 +157,9 @@ impl DelayInterval {
     /// The greatest delay and whether it is included; `None` when the
     /// interval is unbounded above.
     pub fn upper(&self) -> Option<(&Rational, bool)> {
-        self.upper.as_ref().map(|(value, closed)| (&**value, *closed))
+        self.upper
+            .as_ref()
+            .map(|(value, closed)| (&**value, *closed))
     }
 
     /// Whether the interval holds no delay.
@@ -451,7 +453,10 @@ impl TimedSystem<'_, '_> {
             let holding = match fixed {
                 Some(value) => {
                     let bound = constraint.bound();
-                    if constraint.op().holds(value, bound, ctx.bounds(), ctx.builder())? {
+                    if constraint
+                        .op()
+                        .holds(value, bound, ctx.bounds(), ctx.builder())?
+                    {
                         DelayInterval::all(ctx)?
                     } else {
                         DelayInterval::none(ctx)?
@@ -481,7 +486,9 @@ impl TimedSystem<'_, '_> {
         let target = self.within(&state.clocks, &invariants, &step.resets, ctx)?;
         let mut delays = Vec::new();
         for part in step.parts.iter() {
-            let interval = self.within(&state.clocks, part, &[], ctx)?.meet(&target, ctx)?;
+            let interval = self
+                .within(&state.clocks, part, &[], ctx)?
+                .meet(&target, ctx)?;
             if !interval.is_empty(ctx)? {
                 delays.push(interval);
             }
@@ -561,7 +568,10 @@ impl TimedSystem<'_, '_> {
     ) -> Result<bool, Stop> {
         let zero = Numbers::of(ctx).zero()?;
         let mut tightest = DelayInterval::all(ctx)?;
-        for constraint in constraints.iter().filter(|constraint| constraint.place() == place) {
+        for constraint in constraints
+            .iter()
+            .filter(|constraint| constraint.place() == place)
+        {
             let bound = DelayInterval::of(&zero, constraint.op(), constraint.bound(), ctx)?;
             tightest = tightest.meet(&bound, ctx)?;
         }

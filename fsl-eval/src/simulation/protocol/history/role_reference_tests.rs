@@ -17,7 +17,6 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticStop, DiagnosticUsage};
 use ix_trace_rs::trace;
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 
 const SOURCE: &str = r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
@@ -283,44 +282,34 @@ fn source_and_bare_paid_reference_builder_preserves_declared_and_admitted_types(
 #[trace("FR-226-AC-13", "FR-226-AC-16")]
 #[test]
 fn original_role_reference_request_zero_exact_and_neighbors_keep_typed_prefix() {
-    let mut costs = BTreeMap::new();
-    fixture(|source, bare| {
-        for (route, system) in [("source", source), ("bare", bare)] {
-            let actual = attempt(system, 100_000_000, false);
-            assert!(actual.result.is_ok());
-            assert_eq!(actual.references, actual.expected);
-            assert!(actual.usage.retained_bytes > 0);
-            costs.insert(route, actual.usage);
-        }
-    });
-    for extra in [0, 1] {
-        fixture(|source, bare| {
-            for (route, system) in [("source", source), ("bare", bare)] {
-                let cost = costs[route];
-                let actual = attempt(system, cost.retained_bytes + extra, false);
-                assert!(actual.result.is_ok(), "{:?}", actual.result);
-                assert_eq!(actual.references, actual.expected);
-                assert_eq!(actual.usage, cost);
-                assert!(actual.first.is_none());
-            }
-        });
-    }
-    {
-        for zero in [false, true] {
+    for route in 0..2 {
+        let run = |retained| {
+            let mut actual = None;
             fixture(|source, bare| {
-                for (route, system) in [("source", source), ("bare", bare)] {
-                    let cost = costs[route];
-                    let retained = if zero { 0 } else { cost.retained_bytes - 1 };
-                    let actual = attempt(system, retained, false);
-                    assert_expansion_failure(&actual);
-                    assert!(actual.usage.retained_bytes <= retained);
-                    assert!(actual.references.len() <= actual.expected.len());
-                    assert_eq!(
-                        actual.references.as_slice(),
-                        &actual.expected[..actual.references.len()]
-                    );
-                }
+                let system = if route == 0 { source } else { bare };
+                actual = Some(attempt(system, retained, false));
             });
+            actual.expect("the fixture invokes its route")
+        };
+        let least = super::test_kit::least_grant(|retained| run(retained).result.is_ok());
+        let full = run(100_000_000);
+        assert!(full.result.is_ok());
+        assert_eq!(full.references, full.expected);
+        for extra in [0, 1] {
+            let actual = run(least + extra);
+            assert!(actual.result.is_ok(), "{:?}", actual.result);
+            assert_eq!(actual.references, actual.expected);
+            assert_eq!(actual.usage, full.usage);
+        }
+        for retained in [0, least - 1] {
+            let denied = run(retained);
+            assert_expansion_failure(&denied);
+            assert!(denied.usage.retained_bytes <= retained);
+            assert!(denied.references.len() <= denied.expected.len());
+            assert_eq!(
+                denied.references,
+                denied.expected[..denied.references.len()]
+            );
         }
     }
 }

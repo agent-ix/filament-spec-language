@@ -194,14 +194,21 @@ fn bridge_lookup_key(static_type: DeclarationKey, reference: &ObjectReference) -
 fn resolve_target(
     binding: &PopulationBinding,
     target: EffectiveId,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<DeclarationKey, ModelQueryHalt> {
-    binding.type_key_of(&target).cloned().ok_or_else(|| {
-        ModelQueryHalt::Refused(Box::new(ModelRefusal {
-            code: Code::IllTyped,
-            cause: ModelRefusalCause::TypeMismatch,
-            detail: format!("{target:?} is not a declared type of this population's model"),
-        }))
-    })
+    if let Some(key) = binding.type_key_of(&target) {
+        return Ok(key.clone());
+    }
+    let spelled = target.to_debug_text(bounds, storage)?;
+    Err(ModelQueryHalt::Refused(Box::new(ModelRefusal {
+        code: Code::IllTyped,
+        cause: ModelRefusalCause::TypeMismatch,
+        detail: format!(
+            "{} is not a declared type of this population's model",
+            spelled.as_str()
+        ),
+    })))
 }
 
 /// `allInstances<T>(p)` (FR-153). `collection_type` is this call's own
@@ -217,7 +224,7 @@ pub fn evaluate_all_instances(
     let ValueType::Reference(target_key) = collection_type.element() else {
         return Err(invariant("model-query-reference-element-expected"));
     };
-    let target = resolve_target(binding, target_key.clone())?;
+    let target = resolve_target(binding, target_key.clone(), bounds, storage)?;
     match all_instances(binding, &target, bounds, storage) {
         AllInstancesOutcome::Completed(set) => {
             let mut elements = Vec::with_capacity(set.len());
@@ -260,8 +267,8 @@ pub fn evaluate_lookup(
     let Value::Reference(reference) = reference else {
         return Err(invariant("model-query-reference-value-expected"));
     };
-    let target = resolve_target(binding, target)?;
-    let static_type = resolve_target(binding, static_type)?;
+    let target = resolve_target(binding, target, bounds, storage)?;
+    let static_type = resolve_target(binding, static_type, bounds, storage)?;
 
     let lookup_key = bridge_lookup_key(static_type, &reference);
     match lookup(binding, &target, &lookup_key, absence, bounds, storage) {

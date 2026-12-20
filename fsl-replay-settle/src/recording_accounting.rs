@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The recording item's accounting owner and the outcome document's accounting view.
 
-use crate::TerminalRecord;
 use fsl_replay_base::outcome::accounting::ItemAccountingExt as _;
 use fsl_foundation::RequestIndex;
 use ix_trace_rs::implements;
@@ -9,16 +8,20 @@ use serde::Serialize;
 
 use fsl_replay_base::outcome::accounting::{AccountingError, AccountingMethod, AccountingSettlement, ItemAccounting};
 
+/// The original accounting value and the lease that holds its storage.
+type Recorded = (Result<ItemAccounting, AccountingError>, filament_exact::StorageLease);
+
 /// Storage reserved before native work for the original finished accounting value.
 #[derive(Debug)]
 pub struct RecordingAccountingStorage {
-    cell: std::sync::Arc<std::sync::OnceLock<Result<ItemAccounting, AccountingError>>>,
+    cell: std::sync::Arc<std::sync::OnceLock<Recorded>>,
+    lease: filament_exact::StorageLease,
 }
 
 /// Immutable original accounting, initialized by consuming its one storage owner.
 #[derive(Clone, Debug)]
 pub struct RecordedRecordingAccounting {
-    cell: std::sync::Arc<std::sync::OnceLock<Result<ItemAccounting, AccountingError>>>,
+    cell: std::sync::Arc<std::sync::OnceLock<Recorded>>,
 }
 
 impl RecordingAccountingStorage {
@@ -27,20 +30,20 @@ impl RecordingAccountingStorage {
     pub fn prepare<M: fsl_eval::simulation::protocol::MemoryModel>(
         system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
         original: &fsl_eval::simulation::model::ReferenceBudget,
-        cancel: &filament_exact::Cancel,
+        bounds: &filament_exact::Bounds,
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<Self, fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal> {
-        fsl_replay_engine::protocol_analysis::admit_native_protocol_charge(
+        let lease = fsl_replay_engine::protocol_analysis::reserve_native_protocol_storage(
             system,
             original,
-            cancel,
-            filament_contract_model::NativeJoinChargeKind::Storage,
-            (std::mem::size_of::<std::sync::OnceLock<Result<ItemAccounting, AccountingError>>>()
-                + 2 * std::mem::size_of::<usize>()) as u128,
+            bounds,
+            std::mem::size_of::<std::sync::OnceLock<Recorded>>()
+                .saturating_add(2 * std::mem::size_of::<usize>()),
             locus,
         )?;
         Ok(Self {
             cell: std::sync::Arc::new(std::sync::OnceLock::new()),
+            lease,
         })
     }
 
@@ -50,7 +53,7 @@ impl RecordingAccountingStorage {
         self,
         original: Result<ItemAccounting, AccountingError>,
     ) -> RecordedRecordingAccounting {
-        self.cell.get_or_init(|| original);
+        self.cell.get_or_init(|| (original, self.lease));
         RecordedRecordingAccounting { cell: self.cell }
     }
 }
@@ -60,9 +63,11 @@ impl RecordedRecordingAccounting {
     #[implements("FR-621-AC-42")]
     pub fn original(&self) -> &Result<ItemAccounting, AccountingError> {
         // Only record(), which initializes before constructing Self, constructs this type.
-        self.cell
+        &self
+            .cell
             .get()
             .expect("the original accounting storage was initialized")
+            .0
     }
 }
 

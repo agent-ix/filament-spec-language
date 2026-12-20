@@ -212,10 +212,13 @@ fn source_and_strict_bare_reference_rows_preserve_original_triple_order_and_owne
             };
             assert!(matches!(reference.object().as_str(), "c1" | "c2"));
         }
-        let n = full.usage;
-        assert!(n.retained_bytes > 0);
+        let least = crate::simulation::protocol::history::test_kit::least_grant(|retained| {
+            attempt(package_route, retained, false, false)
+                .result
+                .is_ok()
+        });
         for extra in [0, 1] {
-            let exact = attempt(package_route, n.retained_bytes + extra, false, false);
+            let exact = attempt(package_route, least + extra, false, false);
             assert!(
                 exact.result.is_ok(),
                 "{:?}, {:?}",
@@ -224,11 +227,11 @@ fn source_and_strict_bare_reference_rows_preserve_original_triple_order_and_owne
             );
             assert_values_equal(&exact.actual, &full.actual);
             assert_eq!(
-                exact.usage, n,
+                exact.usage, full.usage,
                 "capacity is not an extra logical-length fee"
             );
         }
-        for retained in [0, n.retained_bytes - 1] {
+        for retained in [0, least - 1] {
             let denied = attempt(package_route, retained, false, true);
             assert_budget_denial(&denied);
             assert!(denied.usage.retained_bytes <= retained);

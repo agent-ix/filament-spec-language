@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
+use fsl_eval::context::EvalContext;
 use fsl_forms::{ClauseTextRefusal, CLAUSE_TEXT_OFFSET};
 use fsl_foundation::diagnostic::Diagnostic;
 use fsl_foundation::diagnostic::{StageFailure, StageWork, Staged};
@@ -142,8 +142,9 @@ impl FilamentFenceCheckCause {
 pub fn check_fences<W: super::SourceWriter>(
     request: &FenceCheckRequest<'_>,
     limits: CheckLimits,
-    cancel: &Cancel,
+    ctx: &EvalContext<'_>,
 ) -> Result<Staged<FenceReport>, StageFailure<FilamentFenceCheckCause>> {
+    let cancel = ctx.bounds().cancel();
     if let Some(cause) = cancel.cause() {
         return Err(StageFailure::Cancelled(cause));
     }
@@ -314,7 +315,7 @@ pub fn check_fences<W: super::SourceWriter>(
                     &parsed,
                     request.package,
                     limits.spine.model,
-                    cancel,
+                    ctx,
                     &owner,
                     &fence.clause,
                     clause.body,
@@ -358,7 +359,8 @@ pub fn check_fences<W: super::SourceWriter>(
                         &models,
                         &DependencyInput::default(),
                         limits.spine,
-                        cancel,
+                        ctx.bounds(),
+                        ctx.builder(),
                     ),
                 );
                 if let Ok(checked) = &checked {

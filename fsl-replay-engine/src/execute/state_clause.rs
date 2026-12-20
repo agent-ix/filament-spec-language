@@ -178,8 +178,11 @@ fn copy_value_path(
     })
 }
 
-/// A copy of `record` under the caller's bounds.
-fn copy_witness(
+/// A copy of `record` under the caller's bounds and storage.
+///
+/// # Errors
+/// The kernel stop of a copied value or path.
+pub fn copy_witness(
     record: &SeparatingWitnessRecord,
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,

@@ -2714,7 +2714,11 @@ fn read_checked_package_with_model_document<'p>(
 fn without_location(result: &Result<ProtocolSlotEvaluation, CallFailure>) -> String {
     match result {
         Ok(ProtocolSlotEvaluation::Evaluated(evaluation)) => {
-            format!("{:?} {:?}", evaluation.outcome, evaluation.losses)
+            format!(
+                "{} {:?}",
+                crate::support::family_text(&evaluation.outcome),
+                evaluation.losses
+            )
         }
         Ok(ProtocolSlotEvaluation::Unavailable { binder, cause, .. }) => {
             format!("unavailable {binder:?} {cause:?}")
@@ -3065,6 +3069,19 @@ fn reader_parity_matches_every_tc1070_slot_result_and_stop() {
             "{}: full outcome and ordered charge-bearing result",
             spec.name
         );
+        // The `Debug` above names only the kind of a completed value.
+        if let (
+            ProtocolSlotEvaluation::Evaluated(checked),
+            ProtocolSlotEvaluation::Evaluated(reader),
+        ) = (&checked, &reader)
+        {
+            assert_eq!(
+                crate::support::family_text(&checked.outcome),
+                crate::support::family_text(&reader.outcome),
+                "{}",
+                spec.name
+            );
+        }
 
         // AC-9: a handle cancelled before the call stops both views alike,
         // with no value.

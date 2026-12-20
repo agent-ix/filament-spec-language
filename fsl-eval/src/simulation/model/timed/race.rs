@@ -14,6 +14,7 @@ use super::window_start::{AtOrigin, WindowStart};
 use super::{GuardedStep, TimedBehaviour, TimedState, TimedStop, TimedSystem};
 use crate::context::EvalContext;
 use crate::simulation::choice::{weighted_choice_counted, ChoicePoint, WeightsRefusal};
+use crate::simulation::model::ModelKeyError;
 use crate::simulation::model::TransitionId;
 use crate::simulation::sampled::{
     draw_timed_delay, take_enabled_step, TimedDelayDraw, TimedDelayRefusal,
@@ -21,7 +22,6 @@ use crate::simulation::sampled::{
 use crate::simulation::sampled::{
     Draw, DrawValue, SampleEnd, SampleStop, SampledBehaviour, SampledStep, StepAt,
 };
-use crate::simulation::model::ModelKeyError;
 use crate::simulation::StateKey;
 use crate::temporal::{Numbers, TemporalRefusal, TimedTrace};
 
@@ -827,9 +827,7 @@ pub fn sample_timed_race(
     let mut least: Option<&StorageBox<Rational>> = None;
     for candidate in &candidates {
         least = Some(match least {
-            Some(held)
-                if Numbers::of(ctx).order(held, &candidate.delay)? != Ordering::Greater =>
-            {
+            Some(held) if Numbers::of(ctx).order(held, &candidate.delay)? != Ordering::Greater => {
                 held
             }
             _ => &candidate.delay,

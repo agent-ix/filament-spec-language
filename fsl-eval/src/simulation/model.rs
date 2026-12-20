@@ -1718,6 +1718,9 @@ pub struct ModelSystem<'a> {
     footprints: footprints::FootprintCache,
     /// [`Self::universe_declaring`] per field, computed once.
     declaring: std::sync::Mutex<BTreeMap<DeclarationKey, Option<Vec<ObjectReference>>>>,
+    /// Whether this system serves a probability item or its worker, whose
+    /// expansions never read or fill the shared task-source memo.
+    probability_worker: bool,
     /// The attempts' applications already computed, by observed state and
     /// attempt: see [`application::AppliedMemo`].
     applied: application::AppliedMemo,
@@ -1837,6 +1840,7 @@ impl ModelSystem<'_> {
         expansion: ExpansionLimits,
     ) -> Self {
         self.limits = expansion;
+        self.probability_worker = false;
         // Optional key storage belongs to the old phase. Diagnostic key users
         // recompute instead of inheriting that allowance.
         self.transition_keys = std::sync::Mutex::new(TransitionKeys::default());
@@ -2629,8 +2633,9 @@ impl<'a> ModelSystem<'a> {
         initial_set: InitialSet,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Self, ProbabilityAdmissionFailure> {
-        let system =
+        let mut system =
             Self::over_without_replay(request, selections, other_models, initial_set, ctx)?;
+        system.probability_worker = true;
         system.check_rewards_stopping(ctx)?;
         Ok(system)
     }
@@ -2689,7 +2694,16 @@ impl<'a> ModelSystem<'a> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<Self, AdmissionFailure> {
         let selections = request.input.model_inputs();
-        Self::over_without_replay(request, selections, None, InitialSet::Snapshots, ctx)
+        let mut system =
+            Self::over_without_replay(request, selections, None, InitialSet::Snapshots, ctx)?;
+        system.probability_worker = true;
+        Ok(system)
+    }
+
+    /// Whether this system serves a probability item or its worker.
+    #[implements("FR-191-AC-8")]
+    pub(crate) fn is_probability_worker(&self) -> bool {
+        self.probability_worker
     }
 
     /// Validate the shared structural binding of an all-probability request.
@@ -3491,6 +3505,7 @@ impl<'a> ModelSystem<'a> {
             replay_denial: None,
             footprints: footprints::FootprintCache::default(),
             declaring: std::sync::Mutex::default(),
+            probability_worker: false,
             applied: application::AppliedMemo::default(),
             key_names: encode::KeyNames::default(),
             max_value_bits: std::sync::atomic::AtomicU8::new(0),
@@ -5457,10 +5472,15 @@ impl<'a> ModelSystem<'a> {
         identity: filament_semantic_value::identity_limits::IdentityLimits,
         construct: &DiagnosticValueConstructor<'_>,
     ) -> Result<Result<Vec<ModelInstance>, UniverseError>, ExpansionStop> {
+        use footprints::universe::UniverseError;
         walk::prepare_diagnostic_metadata(self, construct, &mut |values| {
-            Ok(footprints::universe::instances_with_values(
-                self, parameter, values, identity,
-            ))
+            match footprints::universe::instances_with_values(self, parameter, values, identity) {
+                // A construction stop is the request's, never a universe error.
+                Err(UniverseError::Build(footprints::FootprintBuildError::Key(original))) => {
+                    Err(original)
+                }
+                other => Ok(other),
+            }
         })
     }
 
@@ -7563,7 +7583,7 @@ pub fn sample_model_runs(
                 }
             },
             |state, _, ctx| expand(system, state, identity_limits(), ctx),
-            |observation| {
+            |observation, _| {
                 if let crate::simulation::sample::SampleExpansion::Stopped(stop) =
                     &observation.expansion
                 {
@@ -7834,7 +7854,8 @@ pub fn sample_model_walk_keyed(
 
 /// FR-166's incremental model walk with memoized canonical expansions. The
 /// observer sees every visited state after its expansion and before the next
-/// successor is selected.
+/// successor is selected, and reads it under the walk's `ctx`, passed to each
+/// call.
 pub fn sample_model_walk_observed_keyed(
     system: &ModelSystem<'_>,
     initial: &ModelSimState,
@@ -7842,6 +7863,7 @@ pub fn sample_model_walk_observed_keyed(
     memo: &WalkMemo,
     observer: impl FnMut(
         &SampleObservation<'_, ModelSimState, ModelTransition, ModelFinding>,
+        &mut EvalContext<'_>,
     ) -> ObserverDecision,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ObservedSample<ModelTransition, ModelFinding>, NotSimulated> {
