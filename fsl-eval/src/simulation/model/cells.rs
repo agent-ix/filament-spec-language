@@ -11,7 +11,7 @@ use crate::context::EvalContext;
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::footprint::Location;
 use filament_checked::key::DeclarationKey;
-use filament_exact::Value;
+use filament_exact::{StorageBox, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 
 use super::application::OperationRef;
@@ -42,13 +42,14 @@ impl ModelSimState {
             .get(cell.key.as_str())?
             .fields
             .get(&cell.field)
+            .map(|value| &**value)
     }
 
     /// This state with `cell` holding `value`; an absent object is left
     /// absent, and `None` leaves the field absent.
     #[implements("FR-101-AC-2")]
     #[implements("FR-226-AC-9")]
-    pub(crate) fn set_cell(&mut self, cell: &Cell, value: Option<Value>) {
+    pub(crate) fn set_cell(&mut self, cell: &Cell, value: Option<StorageBox<Value>>) {
         self.write_field(&cell.population, &cell.key, &cell.field, value);
     }
 }
@@ -70,7 +71,8 @@ impl ModelSystem<'_> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<ModelTransition>, ExpansionStop> {
         let mut walk = walk_of(self, state, None, ctx)?;
-        walk.rows.extend(absent_rows(self, state));
+        let absent = absent_rows(self, state, &walk.ctx())?;
+        walk.rows.extend(absent);
         let mut budget = CandidateCount::new(self.limits.max_candidates);
         let mut found = Vec::new();
         for row in &walk.rows {
@@ -101,7 +103,7 @@ impl ModelSystem<'_> {
             return Ok(None);
         };
         let mut rows: Vec<Row> = rows_of(self, state.state(), ctx)?;
-        rows.extend(absent_rows(self, state));
+        rows.extend(absent_rows(self, state, ctx)?);
         let Some(row) = rows.into_iter().find(|row| row.reference == *object) else {
             return Ok(None);
         };
