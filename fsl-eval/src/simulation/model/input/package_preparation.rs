@@ -10,26 +10,13 @@ impl PackageModelInput<'_> {
         &self,
         declaring: &BarePackage<'_>,
         declaration: &CheckedNodeId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<NodeKey, PendingPackageForm> {
         use fsl_package_read::input_preparation::{InputPreparation, InputPreparationFailure};
-        let unavailable = || {
-            PendingPackageForm::from(InputPreparationFailure::Codec(
-                fsl_package_base::wire_id::WireGraphPreparationError::Denied,
-            ))
-        };
-        let (original, _) = self.reference_budget.as_ref().ok_or_else(unavailable)?;
-        let mut budget = original.lock().map_err(|original| {
-            PendingPackageForm::World(Box::new(
-                fsl_package_read::SlotSelectionFailure::Fault(super::poisoned_input_lock(
-                    "reference-budget",
-                    original,
-                ))
-                .into(),
-            ))
-        })?;
         let mut preparation = InputPreparation::new(
-            Some(&mut budget),
-            &self.preparation_cancel,
+            bounds,
+            storage,
             filament_contract_model::NativeJoinLocus {
                 source: filament_contract_model::NativeJoinLocusSource::Package,
                 form: "plan-declaration-key",
@@ -98,12 +85,12 @@ impl PackageModelInput<'_> {
 #[implements("FR-940-AC-67", "FR-940-AC-39", "FR-940-AC-76")]
 pub(super) fn timed_keys(
     package: &BarePackage<'_>,
-    native_budget: Option<&mut filament_contract_model::NativeJoinBudget>,
-    cancel: &filament_exact::Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<fsl_package_base::wire_id::WireGraph, PendingPackageForm> {
     let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
-        native_budget,
-        cancel,
+        bounds,
+        storage,
         filament_contract_model::NativeJoinLocus {
             source: filament_contract_model::NativeJoinLocusSource::Package,
             form: "timed-model-input",
@@ -121,14 +108,14 @@ pub(super) fn probability_claim_forms(
     package: &BarePackage<'_>,
     timed_nodes: &[fsl_package_read::TimedModelNodes],
     timed_keys: &fsl_package_base::wire_id::WireGraph,
-    mut native_budget: Option<&mut filament_contract_model::NativeJoinBudget>,
-    cancel: &filament_exact::Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<fsl_semantics::source::PackageProbabilityClaimForm>, PendingPackageForm> {
     let mut claim_forms = Vec::new();
     for row in package.package().claim_names().unwrap_or_default() {
         let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
-            native_budget.as_deref_mut(),
-            cancel,
+            bounds,
+            storage,
             filament_contract_model::NativeJoinLocus {
                 source: filament_contract_model::NativeJoinLocusSource::Package,
                 form: "timed-model-input",

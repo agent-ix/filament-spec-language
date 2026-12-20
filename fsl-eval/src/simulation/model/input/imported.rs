@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Imported clauses retain the same admitted owner as the model input.
 
-use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
-use filament_exact::Cancel;
+use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
+use filament_exact::{Bounds, StorageBudget};
 use fsl_package_read::input_preparation::{InputPreparation, InputPreparationFailure};
 use fsl_package_read::{
     BareImportedOperationClause, BarePackage, BareWorld, ImportedClauseFailure,
@@ -22,12 +22,12 @@ pub(super) fn state_clauses(
     package: &BarePackage<'_>,
     model: &StateModel,
     keys: &fsl_package_base::wire_id::WireGraph,
-    budget: Option<&mut NativeJoinBudget>,
-    cancel: &Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<fsl_package_read::BareStateClauseDeclaration>, PendingPackageForm> {
     let mut preparation = InputPreparation::new(
-        budget,
-        cancel,
+        bounds,
+        storage,
         NativeJoinLocus {
             source: NativeJoinLocusSource::Package,
             form: "model-state-clause-declarations",
@@ -42,12 +42,12 @@ pub(super) fn prepare(
     model: &StateModel,
     world: &BareWorld,
     keys: &fsl_package_base::wire_id::WireGraph,
-    budget: Option<&mut NativeJoinBudget>,
-    cancel: &Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<BareImportedOperationClause>, PendingPackageForm> {
     let mut preparation = InputPreparation::new(
-        budget,
-        cancel,
+        bounds,
+        storage,
         NativeJoinLocus {
             source: NativeJoinLocusSource::Package,
             form: "imported-operation-clauses",
