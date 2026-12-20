@@ -461,7 +461,7 @@ impl From<&CallSiteRefusal> for TerminalValue {
             CallSiteRefusal::Fault(_) => Self::Failed,
             CallSiteRefusal::Stopped(record) => {
                 Self::Incomplete(crate::result::terminal_data::IncompleteCause::Stopped {
-                    stop: (**record).clone(),
+                    stop: record.clone(),
                 })
             }
             CallSiteRefusal::Compile { .. }

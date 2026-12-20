@@ -478,7 +478,8 @@ impl ValueIdentity {
     }
 
     /// Read the unvalidated claim exactly as supplied, including refused inputs.
-    pub fn sent(wire: &impl ValueClaimSource, claim: &ValueClaim) -> Self {
+    /// The claim moves into the identity: its generated outcome is never copied.
+    pub fn sent(wire: &impl ValueClaimSource, claim: ValueClaim) -> Self {
         wire.sent_identity(claim)
     }
 }
@@ -486,7 +487,7 @@ impl ValueIdentity {
 /// Projection of raw request fields, before replay makes a decision.
 pub trait ValueClaimSource {
     /// Read the original wire fields and generated observation.
-    fn sent_identity(&self, claim: &ValueClaim) -> ValueIdentity;
+    fn sent_identity(&self, claim: ValueClaim) -> ValueIdentity;
 }
 
 /// The identity of the claim a [`ScalarAgreement`] settles: the same value

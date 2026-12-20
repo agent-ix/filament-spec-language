@@ -27,7 +27,8 @@ pub(crate) fn ordinary(
     original: &ReferenceBudget,
     bytes: &[u8],
     output: &Value,
-) -> Result<Value, fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal> {
+) -> Result<Value, fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal>
+{
     fsl_replay_certificate_check::model_check::replay::native_wire::materialize_recording_read_json_with_ordinary_items(
         original,
         &Cancel::new(),

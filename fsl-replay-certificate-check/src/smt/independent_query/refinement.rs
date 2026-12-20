@@ -54,6 +54,8 @@ use super::relation::{
     applications, check_domains, read_bound, result_values, symbol_of, writes, Application,
 };
 use super::script::{Script, Term};
+use crate::certificate::exact_ops::{self, Route};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSystem, SymbolicSubject};
 use fsl_eval::smt::ExpressionLocus;
 use fsl_eval::smt::{Measure, Refusal, SmtEncodingRefusal};
@@ -135,6 +137,7 @@ fn step_spelling(
 pub(crate) fn encode_refinement_query(
     request: &RefinementCertificateRequest<'_>,
     kind: RefinementQueryKind,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<u8>, SmtEncodingRefusal> {
     let refinement = refinement_of(request)?;
     let row = match kind {
@@ -193,19 +196,21 @@ pub(crate) fn encode_refinement_query(
         }
     };
 
-    let concrete_system = ModelSystem::new(request.concrete.simulation.clone())
-        .map_err(|failure| Refusal::SubjectAdmission(Box::new(failure)))?;
-    let abstract_system = ModelSystem::new(request.abstract_.simulation.clone())
-        .map_err(|failure| Refusal::SubjectAdmission(Box::new(failure)))?;
-    let concrete = concrete_system.symbolic()?;
-    let abstract_ = abstract_system.symbolic()?;
-    let concrete_layout = StateLayout::of(&concrete)?;
-    let abstract_layout = StateLayout::of(&abstract_)?;
+    let concrete_system = ModelSystem::new(request.concrete.simulation.clone(), ctx)
+        .map_err(super::admission::admission_refusal)?;
+    let abstract_system = ModelSystem::new(request.abstract_.simulation.clone(), ctx)
+        .map_err(super::admission::admission_refusal)?;
+    let route: &EvalContext<'_> = ctx;
+    let concrete = concrete_system.symbolic(route)?;
+    let abstract_ = abstract_system.symbolic(route)?;
+    let concrete_layout = StateLayout::of(&concrete, route)?;
+    let abstract_layout = StateLayout::of(&abstract_, route)?;
     let sides = Sides {
         refinement,
         concrete: (&concrete, &concrete_layout),
         abstract_: (&abstract_, &abstract_layout),
         preimages: preimages(refinement, &concrete, &abstract_)?,
+        route,
     };
 
     let first = StateCopy::at(0);
@@ -220,20 +225,25 @@ pub(crate) fn encode_refinement_query(
     }
     for copy in &copies {
         for range in concrete_layout.ranges(copy) {
-            script.assert(&range.normal()?);
+            script.assert(&range.normal(route)?, route)?;
         }
     }
     if row.is_none() {
-        script.assert(&concrete_layout.initial(&first, &concrete)?.normal()?);
+        script.assert(
+            &concrete_layout
+                .initial(&first, &concrete, route)?
+                .normal(route)?,
+            route,
+        )?;
     }
     for hypothesis in sides.hypotheses(request.package, &first)? {
-        script.assert(&hypothesis.normal()?);
+        script.assert(&hypothesis.normal(route)?, route)?;
     }
     let negated = match (row, operation) {
         (Some((position, row)), Some(operation)) => {
             let spelling = step_spelling(refinement, position)?;
             check_domains(&concrete)?;
-            let built = applications(&concrete, u64::MAX)?;
+            let built = applications(&concrete, u64::MAX, route)?;
             let before = Views::of(StateRef::Copy(first.clone()));
             let across = Views {
                 pre: StateRef::Copy(first.clone()),
@@ -256,7 +266,7 @@ pub(crate) fn encode_refinement_query(
         }
         _ => sides.initial_negation(&first)?,
     };
-    script.assert(&negated.normal()?);
+    script.assert(&negated.normal(route)?, route)?;
     if script.closing_command_exceeded() {
         return Err(Refusal::TooLarge {
             measure: Measure::ScriptBytes,
@@ -276,6 +286,8 @@ struct Sides<'q, 'a> {
     abstract_: (&'q SymbolicSubject<'a>, &'q StateLayout),
     /// For each abstract object, the index of its concrete preimage.
     preimages: Vec<usize>,
+    /// The route the query is read and spelled under.
+    route: &'q dyn Route,
 }
 
 /// The concrete preimage of each abstract object: the object of the
@@ -398,7 +410,7 @@ impl Sides<'_, '_> {
         let (subject, layout) = self.concrete;
         let views = Views::of(StateRef::Copy(copy.clone()));
         Reader::new(
-            layout,
+            (layout, self.route),
             subject,
             site,
             Observation::Current,
@@ -486,14 +498,16 @@ impl Sides<'_, '_> {
         let mut hypotheses = Vec::new();
         for clause in clauses {
             for (index, object) in subject.objects.iter().enumerate() {
-                if !subject
-                    .types
-                    .conforms(object.type_id.clone(), clause.context().clone())
-                {
+                if !subject.types.conforms(
+                    &object.type_id,
+                    clause.context(),
+                    self.route.bounds(),
+                    self.route.storage(),
+                )? {
                     continue;
                 }
                 let (value, defined) = Reader::new(
-                    layout,
+                    (layout, self.route),
                     subject,
                     clause.name(),
                     clause.observation(),
@@ -526,7 +540,7 @@ impl Sides<'_, '_> {
                         (None, Some(present)) => conjuncts.push(present.clone().not()),
                         (None, None) => conjuncts.push(Term::literal(false)),
                         (Some(value), present) => {
-                            let term = value_term(value)
+                            let term = value_term(value, self.route)?
                                 .ok_or_else(|| fault("an initial value of no SMT sort"))?;
                             conjuncts.extend(present.clone());
                             conjuncts.push(terms.value.clone().equal(term));
@@ -573,12 +587,10 @@ impl Sides<'_, '_> {
             } => {
                 let (concrete, _) = self.concrete;
                 let mut bindings = vec![Some(Sym::Object(application.receiver()))];
-                bindings.extend(
-                    application
-                        .arguments()
-                        .iter()
-                        .map(|value| symbol_of(concrete, value)),
-                );
+                exact_ops::growth(&mut bindings, application.arguments().len(), self.route)?;
+                for value in application.arguments() {
+                    bindings.push(symbol_of(concrete, value, self.route)?);
+                }
                 let site = format!("step {spelling}");
                 let target = self.read_row(receiver, &site, from, bindings.clone())?;
                 let Sym::Object(receiver) = target.sym else {
@@ -633,7 +645,7 @@ impl Sides<'_, '_> {
         let mut conjuncts = Vec::new();
         for clause in &declared.preconditions {
             let (value, defined) = read_bound(
-                (subject, layout),
+                (subject, layout, self.route),
                 clause,
                 &pre,
                 (receiver, declared, arguments, None),
@@ -642,21 +654,20 @@ impl Sides<'_, '_> {
         }
         let mut alternatives = Vec::new();
         let results = result_values(declared);
-        for result in results.iter().cloned() {
-            let result =
-                match result {
-                    Some(value) => Some(symbol_of(subject, &value).ok_or_else(|| {
-                        Refusal::ParameterDomain {
-                            operation: declared.name.clone(),
-                            parameter: "result".to_owned(),
-                        }
-                    })?),
-                    None => None,
-                };
+        for result in results.iter().copied() {
+            let result = match result {
+                Some(value) => Some(symbol_of(subject, value, self.route)?.ok_or_else(|| {
+                    Refusal::ParameterDomain {
+                        operation: declared.name.clone(),
+                        parameter: "result".to_owned(),
+                    }
+                })?),
+                None => None,
+            };
             let mut clauses = Vec::new();
             for clause in &declared.postconditions {
                 let (value, defined) = read_bound(
-                    (subject, layout),
+                    (subject, layout, self.route),
                     clause,
                     &across,
                     (receiver, declared, arguments, result.clone()),

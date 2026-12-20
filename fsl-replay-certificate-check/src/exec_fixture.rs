@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Test-only route roots: finite value limits, a live byte owner and the
+//! caller's cancellation handle, the way a production route root builds them.
+
+use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
+use fsl_foundation::exec::{Exec, StorageOwner};
+
+/// Finite value limits generous enough for every fixture in this crate.
+pub(crate) const LIMITS: ValueLimits = ValueLimits {
+    integer_bits: 1 << 20,
+    decimal_digits: 1 << 16,
+    scale_expansion: 1 << 16,
+    text_input_bytes: 1 << 20,
+    text_scalars: 1 << 20,
+    normalized_scalars: 1 << 20,
+    unit_edges: 1 << 10,
+    value_occurrences: 1 << 20,
+};
+
+/// Retained bytes a fixture root allows unless a test names its own.
+pub(crate) const RETAINED_BYTES: u64 = 1 << 30;
+
+/// The setting a fixture root's storage stop names.
+pub(crate) const RETAINED_SETTING: &str = "storage.retained_bytes";
+
+/// The owner of one test route's bounds. [`Root::exec`] borrows it.
+pub(crate) struct Root {
+    bounds: Bounds,
+    retained_bytes: u64,
+}
+
+impl Root {
+    /// A root with the default fixture limits and its own handle.
+    pub(crate) fn new() -> Self {
+        Self::with_cancel(&Cancel::new())
+    }
+
+    /// A root that observes `cancel`.
+    pub(crate) fn with_cancel(cancel: &Cancel) -> Self {
+        Self::with_limits(LIMITS, cancel)
+    }
+
+    /// A root with explicit value limits that observes `cancel`.
+    pub(crate) fn with_limits(limits: ValueLimits, cancel: &Cancel) -> Self {
+        Self {
+            bounds: Bounds::new(limits, cancel.clone()),
+            retained_bytes: RETAINED_BYTES,
+        }
+    }
+
+    /// The same root with a smaller or larger retained-byte bound.
+    pub(crate) fn with_retained_bytes(mut self, bytes: u64) -> Self {
+        self.retained_bytes = bytes;
+        self
+    }
+
+    /// The route's execution context.
+    pub(crate) fn exec(&self) -> Exec<'_> {
+        let budget = StorageBudget::new(StorageClass::Retained, self.retained_bytes);
+        Exec::route_root(&self.bounds, StorageOwner::new(budget, RETAINED_SETTING))
+    }
+}

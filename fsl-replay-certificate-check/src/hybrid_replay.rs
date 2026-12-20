@@ -17,6 +17,7 @@
 //! call, by the indices the trace carries. Neither reads source.
 
 pub(crate) mod certificate;
+mod check;
 mod class;
 pub(crate) use fsl_replay_base::hybrid_replay::counterexample;
 #[cfg(test)]
@@ -46,7 +47,7 @@ use fsl_replay_base::hybrid_replay::vocabulary;
 mod tests;
 
 use filament_checked::model::function::CheckedFunctions;
-use filament_exact::{Cancel, CancelCause, LimitKind};
+
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel, HybridModelIndex};
 
@@ -56,6 +57,13 @@ pub use certificate::{
     CertificateRefusal, Decisive, Expect, Fired, HybridBox, HybridCertificate,
     HybridCertificateBody, HybridCertificateBox, HybridCertificateStep, InitialHull, ModelReader,
     ProbeOutcome, ProofCoverage, ReadStop, RefusalCode, Rejection, Rule as HybridCertificateRule,
+};
+pub(crate) use check::wire_ratio;
+#[cfg(test)]
+pub(crate) use check::{q, ratio_of};
+pub use check::{
+    HybridBounds, HybridCheck, HybridCheckBounds, HybridCheckLimits, HybridReplayBounds, MAX_BOXES,
+    MAX_COEFFICIENT_BITS, MAX_CONSTRAINTS, MAX_REPLAY_STEPS, MAX_WITNESSES,
 };
 pub use class::polynomial_class_gap;
 pub use counterexample::{
@@ -74,7 +82,7 @@ pub use trace::{
 pub use vocabulary::UnsupportedConstruct;
 
 /// The outcome of exact replay (FR-450 "Outputs").
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub enum ExactReplay {
     /// Not a point trace, a mode the trace dwells in without a polynomial
     /// flow, or an expression the replay evaluates that calls a recursive
@@ -106,9 +114,6 @@ pub enum ExactGap {
 /// Why a reader cannot replay a trace.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum HybridReplayRefusal {
-    /// The original caller stopped checking.
-    #[error("hybrid replay cancelled: {0:?}")]
-    Cancelled(CancelCause),
     /// The real request output owner refused retaining the original certificate rejection.
     #[error("hybrid certificate rejection retention refused: {failure:?}")]
     CertificateRetention {
@@ -130,82 +135,16 @@ pub enum HybridReplayRefusal {
     /// Exact replay does not decide this claim form.
     #[error(transparent)]
     Exact(#[from] ExactGap),
-    /// The caller's accounting work limit denied the next replay step.
-    #[error("hybrid replay exhausted the caller's accounting counter {counter:?}")]
-    ResourceExhausted {
-        /// The accounting counter whose bound was reached.
-        counter: LimitKind,
+    /// A bound, the deadline or a cancellation stopped replay. A stop
+    /// establishes no result: never a verdict, never a rejection.
+    #[error("hybrid replay stopped")]
+    Stopped {
+        /// The common stop record.
+        stop: Box<fsl_foundation::stop_record::StopRecord>,
     },
-}
-
-/// Caller-supplied work budget shared by static and exact hybrid replay.
-/// One admitted step consumes one `accounting.work_units` unit.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct HybridReplayMeter {
-    /// The caller's configured accounting bound.
-    pub work_units: u64,
-    /// Successfully charged work units.
-    pub consumed: u64,
-    cancel: Option<Cancel>,
-}
-
-impl HybridReplayMeter {
-    /// Create a replay meter from the caller's `accounting.work_units` bound.
-    pub const fn new(work_units: u64) -> Self {
-        Self {
-            work_units,
-            consumed: 0,
-            cancel: None,
-        }
-    }
-
-    /// Observe the original cancellation handle at every replay charge.
-    pub fn with_cancel(mut self, cancel: &Cancel) -> Self {
-        self.cancel = Some(cancel.clone());
-        self
-    }
-
-    fn check_cancel(&self) -> Result<(), HybridReplayRefusal> {
-        if let Some(cancel) = &self.cancel {
-            if cancel.poll() {
-                return Err(HybridReplayRefusal::Cancelled(
-                    cancel
-                        .cause()
-                        .expect("poll records the original cancellation"),
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    /// The words of operand a step works on that one work unit pays for.
-    const WORDS_PER_UNIT: u64 = 200;
-
-    /// The number of admitted work units.
-    pub const fn consumed(&self) -> u64 {
-        self.consumed
-    }
-
-    fn charge(&mut self) -> Result<(), HybridReplayRefusal> {
-        self.charge_by(1)
-    }
-
-    /// Charge one step that works on `weight` words of operand (the square
-    /// of the words of each coefficient, summed), before it is taken: a
-    /// unit per [`Self::WORDS_PER_UNIT`] words, at least one.
-    fn charge_by(&mut self, weight: u64) -> Result<(), HybridReplayRefusal> {
-        self.check_cancel()?;
-        let units = weight.div_ceil(Self::WORDS_PER_UNIT).max(1);
-        match self.consumed.checked_add(units) {
-            Some(next) if next <= self.work_units => {
-                self.consumed = next;
-                Ok(())
-            }
-            _ => Err(HybridReplayRefusal::ResourceExhausted {
-                counter: LimitKind::WorkUnits,
-            }),
-        }
-    }
+    /// Exact arithmetic is undefined or semantically refused (a zero divisor).
+    #[error("hybrid replay arithmetic refused")]
+    Arithmetic(filament_exact::Stop),
 }
 
 /// The checked hybrid claim and its owning model, with the original function
@@ -299,22 +238,23 @@ pub fn static_replay(
     graph: &SourceCheckedGraph,
     claim: &CheckedHybridClaim,
     trace: &HybridTrace,
-    meter: &mut HybridReplayMeter,
+    bounds: &HybridReplayBounds,
 ) -> Result<StaticReplay, HybridReplayRefusal> {
-    static_replay_for(HybridInput::source(graph, claim)?, trace, meter)
+    static_replay_for(HybridInput::source(graph, claim)?, trace, bounds)
 }
 
 /// Static interval replay over a selected hybrid input.
 pub fn static_replay_for(
     input: HybridInput<'_>,
     trace: &HybridTrace,
-    meter: &mut HybridReplayMeter,
+    bounds: &HybridReplayBounds,
 ) -> Result<StaticReplay, HybridReplayRefusal> {
-    meter.check_cancel()?;
+    let meter = HybridCheck::replay(bounds);
+    meter.poll()?;
     let model = input.model();
-    admit(model, trace)?;
+    admit(model, trace, &meter.wire()).map_err(|stop| meter.stop(stop))??;
     let mut expander = expand::Expander::with_functions(input.functions());
-    static_replay::replay(model, &mut expander, trace, meter)
+    static_replay::replay(model, &mut expander, trace, &meter)
 }
 
 /// FR-450 "Exact replay": `trace` against `claim` and its model in `graph`,
@@ -323,22 +263,23 @@ pub fn exact_replay(
     graph: &SourceCheckedGraph,
     claim: &CheckedHybridClaim,
     trace: &HybridTrace,
-    meter: &mut HybridReplayMeter,
+    bounds: &HybridReplayBounds,
 ) -> Result<ExactReplay, HybridReplayRefusal> {
-    exact_replay_for(HybridInput::source(graph, claim)?, trace, meter)
+    exact_replay_for(HybridInput::source(graph, claim)?, trace, bounds)
 }
 
 /// Exact replay over a selected hybrid input.
 pub fn exact_replay_for(
     input: HybridInput<'_>,
     trace: &HybridTrace,
-    meter: &mut HybridReplayMeter,
+    bounds: &HybridReplayBounds,
 ) -> Result<ExactReplay, HybridReplayRefusal> {
-    meter.check_cancel()?;
+    let meter = HybridCheck::replay(bounds);
+    meter.poll()?;
     let model = input.model();
-    admit(model, trace)?;
+    admit(model, trace, &meter.wire()).map_err(|stop| meter.stop(stop))??;
     let mut expander = expand::Expander::with_functions(input.functions());
-    match exact::replay(model, input.claim(), &mut expander, trace, meter) {
+    match exact::replay(model, input.claim(), &mut expander, trace, &meter) {
         // FR-750 "Replay refusals": a recursive call is not a refusal. Exact
         // replay returns `NotExact` for it, as for a trace that is not a
         // point trace or that dwells in a mode without a polynomial flow.

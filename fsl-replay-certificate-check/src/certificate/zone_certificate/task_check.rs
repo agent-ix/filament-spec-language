@@ -40,13 +40,16 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
 use filament_checked::model::task::CheckedScheduleClaim;
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Integer, IntegerArithmetic, Rational, StorageLease};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
-    ClockAtom, ClockRole, EdgeKind, LocationInfo, ModelKeyBudget, ModelKeyError, Successors,
+    ClockAtom, ClockRole, EdgeKind, LocationInfo, ModelKeyError, Successors,
     TaskAutomatonRefusal, TaskEdge, TaskLocation, TaskTemplate, TimedSystem,
 };
 use fsl_eval::simulation::StateKey;
+use fsl_eval::context::EvalContext;
+use crate::certificate::exact_ops::{self, LentRoute, Settle};
+use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 
 use super::super::task_product::{
@@ -54,7 +57,7 @@ use super::super::task_product::{
     TaskDiagonalConstraint, TaskDiagonalOperator, TaskProductCertificate, TaskSubtraction,
     TaskTransitionTemplate, TaskTransitionTemplateWire,
 };
-use super::super::zone::{Coverage, DiagonalPredicate, Exact, TargetShape, Zone, ZoneError};
+use super::super::zone::{Coverage, DiagonalPredicate, TargetShape, Zone, ZoneError};
 use super::{
     at_edge, at_node, fault, malformed, reject, scaled, CertEdge, CertificateCheckLimits,
     CertificateLocus, CertificateMember, CertificateRule, CheckerFault, DivergentTarget, Halt,
@@ -62,28 +65,59 @@ use super::{
     ZoneCertificateVerdict,
 };
 
-/// The work meter: one unit per elementary step, polling `cancel`.
+/// The caller's route as the check's work reads it: its bounds, storage and
+/// stop records, and one model evaluation at a time over its context.
+trait Lent: Settle {
+    /// Run `body` over the lent context.
+    fn with_context(&self, body: &mut dyn FnMut(&mut EvalContext<'_>));
+}
+
+impl Lent for LentRoute<'_, '_> {
+    fn with_context(&self, body: &mut dyn FnMut(&mut EvalContext<'_>)) {
+        self.eval(|ctx| body(ctx));
+    }
+}
+
+/// The check's own work count: one unit per elementary step, observing the
+/// route's cancellation and deadline through its context. Retained bytes are
+/// reserved against the route's storage owner and released when the check's
+/// work ends.
 struct Work<'c> {
     used: Cell<u64>,
     limit: u64,
-    cancel: &'c Cancel,
-    cancelled: Cell<bool>,
+    exec: &'c (dyn Lent + 'c),
+    stopped: RefCell<Option<Box<StopRecord>>>,
+    /// A refused reservation's stop when the route has no record of it.
+    refused: RefCell<Option<filament_exact::Stop>>,
+    retained: RefCell<Option<StorageLease>>,
 }
 
 impl<'c> Work<'c> {
-    fn new(limit: u64, cancel: &'c Cancel) -> Self {
+    fn new(limit: u64, exec: &'c (dyn Lent + 'c)) -> Self {
         Self {
             used: Cell::new(0),
             limit,
-            cancel,
-            cancelled: Cell::new(false),
+            exec,
+            stopped: RefCell::new(None),
+            refused: RefCell::new(None),
+            retained: RefCell::new(None),
         }
     }
 
-    /// Spends one unit; `false` when the limit or a cancel stopped the check.
-    fn charge(&self) -> bool {
-        if self.cancel.poll() {
-            self.cancelled.set(true);
+    /// Keep the first stop the context reports; `false` when there is one.
+    fn observe(&self) -> bool {
+        match self.exec.poll_route() {
+            Ok(()) => true,
+            Err(record) => {
+                self.stopped.borrow_mut().get_or_insert(record);
+                false
+            }
+        }
+    }
+
+    /// Counts one unit; `false` when the limit or a stop ended the check.
+    fn visit(&self) -> bool {
+        if !self.observe() {
             return false;
         }
         let used = self.used.get().saturating_add(1);
@@ -91,95 +125,103 @@ impl<'c> Work<'c> {
         used <= self.limit
     }
 
+    /// Reserve `bytes` against the storage owner; `false` when it refuses.
+    fn retain(&self, bytes: usize) -> bool {
+        if !self.observe() {
+            return false;
+        }
+        let Ok(bytes) = u64::try_from(bytes) else {
+            return false;
+        };
+        match self.exec.storage().reserve(bytes) {
+            Ok(lease) => {
+                let mut held = self.retained.borrow_mut();
+                match held.as_mut() {
+                    None => *held = Some(lease),
+                    // Every lease of this check comes from the one storage
+                    // owner, so the merge cannot be refused.
+                    Some(held) => drop(held.merge(lease)),
+                }
+                true
+            }
+            Err(stop) => {
+                match self.exec.record(stop) {
+                    Ok(record) => {
+                        self.stopped.borrow_mut().get_or_insert(record);
+                    }
+                    Err(fsl_foundation::stop_record::NotAStop(stop)) => {
+                        self.refused.borrow_mut().get_or_insert(stop);
+                    }
+                }
+                false
+            }
+        }
+    }
+
+    /// The check's end after a refused count or reservation: the observed
+    /// stop, the exhausted work bound, or a refused physical allocation.
     fn stop<O>(&self) -> Halt<O> {
-        if self.cancelled.get() {
-            return match self.cancel.cause() {
-                Some(source) => Halt::Verdict(ZoneCertificateVerdict::Stopped(
-                    IncompleteCause::Cancelled { source },
-                )),
-                None => fault(CheckerFault::CancellationWithoutCause),
-            };
+        if let Some(record) = self.stopped.borrow().as_ref() {
+            return Halt::Verdict(ZoneCertificateVerdict::Stopped(
+                crate::certificate::exact_ops::stopped_cause(record.clone()),
+            ));
+        }
+        if let Some(stop) = self.refused.borrow().as_ref() {
+            return Halt::Kernel(stop.clone());
+        }
+        if self.used.get() > self.limit {
+            return Halt::Verdict(ZoneCertificateVerdict::Stopped(
+                IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::ZoneMaxCheckWork,
+                    value: self.limit,
+                    required: None,
+                },
+            ));
         }
         Halt::Verdict(ZoneCertificateVerdict::Stopped(
-            IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::ZoneMaxCheckWork,
-                value: self.limit,
-                required: None,
-            },
+            IncompleteCause::ResourceExhausted,
         ))
     }
 }
 
 impl Funding for Work<'_> {
-    fn charge(&self) -> bool {
-        Work::charge(self)
+    fn visit(&self) -> bool {
+        Work::visit(self)
     }
 
-    fn retain(&self, _bytes: usize) -> bool {
-        // Certificate allocation counts remain in its existing structural work
-        // charges; it has no separate scalar result-unit policy.
-        true
+    fn retain(&self, bytes: usize) -> bool {
+        Work::retain(self, bytes)
     }
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
     fn poll(&self) -> bool {
-        if self.cancel.poll() {
-            self.cancelled.set(true);
-            return false;
-        }
-        self.used.get() <= self.limit
+        self.observe() && self.used.get() <= self.limit
+    }
+
+    fn route(&self) -> &dyn crate::certificate::exact_ops::Route {
+        self.exec
+    }
+
+    fn with_context(&self, body: &mut dyn FnMut(&mut EvalContext<'_>)) {
+        self.exec.with_context(body);
     }
 }
 
-/// Funds the permitted B6 source-metadata walk from the same checker meter.
-/// Source evaluation retains ModelCheckInput's original reference ledger.
-struct SourceFunding<'w, 'c>(&'w Work<'c>);
-
-impl filament_exact::Reservation for SourceFunding<'_, '_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
-        for _ in 0..bytes {
-            if !self.0.charge() {
-                return Err(filament_exact::ReservationDenied);
-            }
-        }
-        Ok(())
-    }
-}
-
-impl filament_exact::IntegerDecimalBudget for SourceFunding<'_, '_> {
-    fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
-        for _ in 0..units {
-            if !self.0.charge() {
-                return Err(filament_exact::ReservationDenied);
-            }
-        }
-        Ok(())
-    }
-}
-
-impl ModelKeyBudget for SourceFunding<'_, '_> {
-    fn integer(&mut self, _: &Integer) -> Result<(), filament_exact::ReservationDenied> {
-        if self.0.charge() {
-            Ok(())
-        } else {
-            Err(filament_exact::ReservationDenied)
-        }
-    }
-}
 
 #[implements("FR-249-AC-1")]
 fn source_halt<O>(error: ModelKeyError, work: &Work<'_>) -> Halt<O> {
     match error {
-        ModelKeyError::Denied | ModelKeyError::Cancelled(_) => {
-            if work.cancel.poll() {
-                work.cancelled.set(true);
-            }
-            work.stop()
-        }
+        ModelKeyError::Stopped(stop) => Halt::Kernel(stop),
         ModelKeyError::Encoding(_)
         | ModelKeyError::Unsupported(_)
-        | ModelKeyError::SizeOverflow => Halt::Verdict(ZoneCertificateVerdict::Stopped(
-            IncompleteCause::ResourceExhausted,
-        )),
+        | ModelKeyError::SizeOverflow => {
+            if work.observe() {
+                Halt::Verdict(ZoneCertificateVerdict::Stopped(
+                    IncompleteCause::ResourceExhausted,
+                ))
+            } else {
+                work.stop()
+            }
+        }
         error @ (ModelKeyError::Origins(_)
         | ModelKeyError::Transition(_)
         | ModelKeyError::TransitionIdentity(_)
@@ -190,7 +232,9 @@ fn source_halt<O>(error: ModelKeyError, work: &Work<'_>) -> Halt<O> {
 fn semantic_halt<O>(stop: SemanticStop, work: &Work<'_>) -> Halt<O> {
     match stop {
         SemanticStop::Work => work.stop(),
-        SemanticStop::Allocation | SemanticStop::IdentityCopy(_) => Halt::Verdict(
+        SemanticStop::Kernel(stop) => Halt::Kernel(stop),
+        SemanticStop::SourceKey(error) => source_halt(error, work),
+        SemanticStop::Allocation => Halt::Verdict(
             ZoneCertificateVerdict::Stopped(IncompleteCause::ResourceExhausted),
         ),
         SemanticStop::Plan(refusal) => {
@@ -219,11 +263,22 @@ pub enum QuotientStop {
     Refused(TaskAutomatonRefusal),
     /// The checker broke an invariant of its own.
     Fault(CheckerFault),
+    /// The route stopped the exploration.
+    Stopped(filament_exact::Stop),
 }
 
 impl From<ZoneError> for QuotientStop {
-    fn from(_: ZoneError) -> Self {
-        Self::Fault(CheckerFault::ZoneShape)
+    fn from(error: ZoneError) -> Self {
+        match error {
+            ZoneError::Stopped(stop) => Self::Stopped(stop),
+            _ => Self::Fault(CheckerFault::ZoneShape),
+        }
+    }
+}
+
+impl From<filament_exact::Stop> for QuotientStop {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stopped(stop)
     }
 }
 
@@ -240,7 +295,9 @@ impl From<SemanticStop> for QuotientStop {
     fn from(stop: SemanticStop) -> Self {
         match stop {
             SemanticStop::Work => Self::Work,
-            SemanticStop::Allocation | SemanticStop::IdentityCopy(_) => Self::Resource,
+            SemanticStop::Allocation => Self::Resource,
+            SemanticStop::Kernel(stop) => Self::Stopped(stop),
+            SemanticStop::SourceKey(_) => Self::Fault(CheckerFault::Automaton),
             SemanticStop::Automaton(refusal) => refusal.into(),
             SemanticStop::Plan(_) | SemanticStop::Key(_) => Self::Fault(CheckerFault::Automaton),
         }
@@ -289,7 +346,7 @@ impl QuotientIdentity {
 
 /// One vertex of the closed quotient: a task product key and a refined
 /// region.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct QuotientVertex {
     /// The task product state key octets.
     pub key: StateKey,
@@ -316,7 +373,7 @@ pub struct QuotientEdge {
 /// bounds its guard imposes, the clocks it resets to a constant and the
 /// clocks it assigns from another clock. A cycle advances time when a clock
 /// is guarded above the value its last reset in the cycle gave it.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct EdgeEffect {
     /// `(clock, bound, strict)`: the guard requires `clock > bound` when
     /// strict, else `clock >= bound`.
@@ -329,7 +386,7 @@ pub struct EdgeEffect {
 }
 
 /// One initial symbolic state and the regions it meets.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct QuotientInitial {
     /// The task product key.
     pub key: StateKey,
@@ -340,7 +397,7 @@ pub struct QuotientInitial {
 }
 
 /// The checker's own closed refined-region quotient of a task automaton.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct TaskProductQuotient {
     /// The vertices, in discovery order.
     pub vertices: Vec<QuotientVertex>,
@@ -416,7 +473,7 @@ fn region_parameters(
     let mut ceilings = Vec::new();
     for clock in automaton.clocks() {
         automaton.spend(clock.name.len().saturating_add(1))?;
-        ceilings.push(scaled(&clock.ceiling, scale).ok_or(QuotientStop::Scale)?);
+        ceilings.push(scaled(&clock.ceiling, scale, automaton.route())?.ok_or(QuotientStop::Scale)?);
     }
     let mut diagonals = Vec::new();
     for diagonal in automaton.diagonals()? {
@@ -424,7 +481,7 @@ fn region_parameters(
         diagonals.push(DiagonalPredicate {
             left: diagonal.left,
             right: diagonal.right,
-            value: scaled(&diagonal.constant, scale).ok_or(QuotientStop::Scale)?,
+            value: scaled(&diagonal.constant, scale, automaton.route())?.ok_or(QuotientStop::Scale)?,
             // `x - y > c` is the negation of `x - y <= c`, and `>=` of `<`.
             strict: !diagonal.strict,
         });
@@ -442,23 +499,24 @@ fn constrain_task_atom(
     zone: &mut Zone,
     atom: &ClockAtom,
     bound: &Integer,
+    exec: &(impl exact_ops::Route + ?Sized),
 ) -> Result<(), ZoneError> {
     if task_atom_is_diagonal(atom) {
-        zone.constrain_diagonal(atom.left, atom.right, bound, atom.strict)
+        zone.constrain_diagonal(atom.left, atom.right, bound, atom.strict, exec)
     } else {
-        zone.constrain(atom.left, atom.right, bound, atom.strict)
+        zone.constrain(atom.left, atom.right, bound, atom.strict, exec)
     }
 }
 
 impl Explorer<'_, '_, '_, '_> {
     fn sc(&self, value: &Rational) -> Explored<Integer> {
-        scaled(value, self.scale).ok_or(QuotientStop::Scale)
+        scaled(value, self.scale, self.work.exec)?.ok_or(QuotientStop::Scale)
     }
 
     fn atoms(&self, zone: &mut Zone, atoms: &[ClockAtom]) -> Explored<()> {
         for atom in atoms {
             let bound = self.sc(&atom.bound)?;
-            constrain_task_atom(zone, atom, &bound)?;
+            constrain_task_atom(zone, atom, &bound, self.work.exec)?;
         }
         Ok(())
     }
@@ -467,7 +525,7 @@ impl Explorer<'_, '_, '_, '_> {
         if zone.is_empty() {
             return Ok(Vec::new());
         }
-        zone.region_normalize_charged(&self.ceilings, &self.diagonals, &mut || self.work.charge())?
+        zone.region_normalize_stepped(&self.ceilings, &self.diagonals, &mut || self.work.visit(), self.work.exec)?
             .ok_or(QuotientStop::Work)
     }
 
@@ -488,10 +546,10 @@ impl Explorer<'_, '_, '_, '_> {
             return Ok(Rc::clone(data));
         }
         let (info, successors) = self.automaton.location_data(location)?;
-        let target_keys = semantic::funding::filled(
+        let target_keys = semantic::funding::filled_with(
             self.work,
             successors.as_ref().map_or(0, |next| next.edges.len()),
-            None,
+            || None,
         )?;
         let data = Rc::new(LocationData {
             info,
@@ -502,19 +560,25 @@ impl Explorer<'_, '_, '_, '_> {
         Ok(data)
     }
 
-    fn vertex(&mut self, location: &TaskLocation, key: &StateKey, zone: Zone) -> (usize, bool) {
-        if let Some(&found) = self.index.get(&(key.clone(), zone.clone())) {
-            return (found, false);
+    fn vertex(
+        &mut self,
+        location: &TaskLocation,
+        key: &StateKey,
+        zone: Zone,
+    ) -> Explored<(usize, bool)> {
+        let entry = (key.clone(), zone);
+        if let Some(&found) = self.index.get(&entry) {
+            return Ok((found, false));
         }
         let id = self.quotient.vertices.len();
         self.quotient.vertices.push(QuotientVertex {
             key: key.clone(),
-            zone: zone.clone(),
+            zone: entry.1.copy(self.work.exec)?,
             missed: location.control().missed,
         });
         self.locations.push(location.clone());
-        self.index.insert((key.clone(), zone), id);
-        (id, true)
+        self.index.insert(entry, id);
+        Ok((id, true))
     }
 
     fn identity(&mut self, identity: QuotientIdentity) -> usize {
@@ -536,7 +600,7 @@ impl Explorer<'_, '_, '_, '_> {
         let zero = Integer::zero();
         for (clock, live) in info.live[..self.dim].iter().enumerate().skip(1) {
             if !live {
-                zone.reset(clock, &zero)?;
+                zone.reset(clock, &zero, self.work.exec)?;
             }
         }
         Ok(())
@@ -545,15 +609,15 @@ impl Explorer<'_, '_, '_, '_> {
     fn initial(&mut self) -> Explored<VecDeque<usize>> {
         let mut queue = VecDeque::new();
         for (location, valuation) in self.automaton.initial()? {
-            if !self.work.charge() {
+            if !self.work.visit() {
                 return Err(QuotientStop::Work);
             }
             let (key, data) = self.data(&location)?;
-            let mut zone = Zone::zero(self.dim);
+            let mut zone = Zone::zero(self.dim, self.work.exec)?;
             for (clock, entry) in valuation.iter().enumerate().skip(1) {
                 let value = self.sc(entry)?;
-                if value != Integer::zero() {
-                    zone.reset(clock, &value)?;
+                if !value.is_zero() {
+                    zone.reset(clock, &value, self.work.exec)?;
                 }
             }
             self.atoms(&mut zone, &data.info.invariant)?;
@@ -562,7 +626,7 @@ impl Explorer<'_, '_, '_, '_> {
             }
             let mut vertices = Vec::new();
             for region in self.regions(&zone)? {
-                let (id, new) = self.vertex(&location, &key, region);
+                let (id, new) = self.vertex(&location, &key, region)?;
                 vertices.push(id);
                 if new {
                     queue.push_back(id);
@@ -578,11 +642,11 @@ impl Explorer<'_, '_, '_, '_> {
     }
 
     fn expand(&mut self, at: usize, queue: &mut VecDeque<usize>) -> Explored<()> {
-        if !self.work.charge() {
+        if !self.work.visit() {
             return Err(QuotientStop::Work);
         }
         let location = self.locations[at].clone();
-        let zone = self.quotient.vertices[at].zone.clone();
+        let zone = self.quotient.vertices[at].zone.copy(self.work.exec)?;
         let key = self.quotient.vertices[at].key.clone();
         let data = self.data_with_key(&location, &key)?;
         let Some(successors) = &data.successors else {
@@ -592,10 +656,10 @@ impl Explorer<'_, '_, '_, '_> {
         for (edge_position, edge) in successors.edges.iter().enumerate() {
             let identity = self.identity(identity_of(edge));
             for alternative in edge.guard.alternatives() {
-                if !self.work.charge() {
+                if !self.work.visit() {
                     return Err(QuotientStop::Work);
                 }
-                let mut post = zone.clone();
+                let mut post = zone.copy(self.work.exec)?;
                 self.atoms(&mut post, alternative)?;
                 for subtraction in &edge.subtractions {
                     if post.is_empty() {
@@ -607,10 +671,10 @@ impl Explorer<'_, '_, '_, '_> {
                     // guarded by `c <= x <= M_x`; a valuation outside that
                     // range has no completion successor, which the
                     // exploration would otherwise drop silently.
-                    if !within_range(&post, subtraction.clock, &amount, &ceiling)? {
+                    if !within_range(&post, subtraction.clock, &amount, &ceiling, self.work.exec)? {
                         return Err(QuotientStop::Uncertified);
                     }
-                    post.subtract_bounded(subtraction.clock, &amount, &ceiling)?;
+                    post.subtract_bounded(subtraction.clock, &amount, &ceiling, self.work.exec)?;
                 }
                 if post.is_empty() {
                     continue;
@@ -626,7 +690,7 @@ impl Explorer<'_, '_, '_, '_> {
                     resets.push((reset.clock, self.sc(&reset.value)?));
                 }
                 let effect = self.effect(alternative, &carries, &resets)?;
-                post.assign_clocks(&carries, &resets)?;
+                post.assign_clocks(&carries, &resets, self.work.exec)?;
                 let known_key = data.target_keys.borrow()[edge_position].clone();
                 let target_key = match known_key {
                     Some(key) => key,
@@ -640,12 +704,12 @@ impl Explorer<'_, '_, '_, '_> {
                 let zero = Integer::zero();
                 for (clock, live) in target.info.live[..self.dim].iter().enumerate().skip(1) {
                     if !live {
-                        post.reset(clock, &zero)?;
+                        post.reset(clock, &zero, self.work.exec)?;
                     }
                 }
                 self.atoms(&mut post, &target.info.invariant)?;
                 for region in self.regions(&post)? {
-                    let (to, new) = self.vertex(&edge.target, &target_key, region);
+                    let (to, new) = self.vertex(&edge.target, &target_key, region)?;
                     if new {
                         queue.push_back(to);
                     }
@@ -660,7 +724,7 @@ impl Explorer<'_, '_, '_, '_> {
         }
         for overflow in &successors.overflows {
             for alternative in overflow.guard.alternatives() {
-                let mut post = zone.clone();
+                let mut post = zone.copy(self.work.exec)?;
                 self.atoms(&mut post, alternative)?;
                 if !post.is_empty() {
                     return Err(QuotientStop::Uncertified);
@@ -681,12 +745,26 @@ impl Explorer<'_, '_, '_, '_> {
         for atom in alternative {
             // `x >= c` is `0 - x <= -c`.
             if atom.left == 0 && atom.right != 0 {
-                lowers.push((atom.right, self.sc(&atom.bound)?.negated(), atom.strict));
+                lowers.push((
+                    atom.right,
+                    crate::certificate::exact_ops::integer(
+                        IntegerArithmetic::Negate(&self.sc(&atom.bound)?),
+                        self.work.exec,
+                    )?,
+                    atom.strict,
+                ));
             }
         }
         let effect = EdgeEffect {
             lowers,
-            resets: resets.to_vec(),
+            resets: {
+                let mut copied = Vec::new();
+                exact_ops::growth(&mut copied, resets.len(), self.work.exec)?;
+                for (clock, value) in resets {
+                    copied.push((*clock, exact_ops::copy_integer(value, self.work.exec)?));
+                }
+                copied
+            },
             assigned: carries.iter().map(|(to, _)| *to).collect(),
         };
         if let Some(found) = self.quotient.effects.iter().position(|own| own == &effect) {
@@ -699,7 +777,7 @@ impl Explorer<'_, '_, '_, '_> {
     /// The bounded subtractions of an enabled edge, once each.
     fn rows(&mut self, edge: &TaskEdge) -> Explored<()> {
         for subtraction in &edge.subtractions {
-            if !self.work.charge() {
+            if !self.work.visit() {
                 return Err(QuotientStop::Work);
             }
             let row = TaskSubtraction {
@@ -733,19 +811,21 @@ impl Explorer<'_, '_, '_, '_> {
         if info.time_stopped {
             return Ok(());
         }
-        let mut free = vec![zone.clone()];
+        let mut free = Vec::new();
+        exact_ops::growth(&mut free, 1, self.work.exec)?;
+        free.push(zone.copy(self.work.exec)?);
         for alternative in info.urgent.alternatives() {
-            let mut urgent = Zone::universe(self.dim);
+            let mut urgent = Zone::universe(self.dim, self.work.exec)?;
             self.atoms(&mut urgent, alternative)?;
             if urgent.is_empty() {
                 continue;
             }
             let mut rest = Vec::new();
             for piece in &free {
-                if !self.work.charge() {
+                if !self.work.visit() {
                     return Err(QuotientStop::Work);
                 }
-                rest.extend(piece.minus(&urgent)?);
+                rest.extend(piece.minus(&urgent, self.work.exec)?);
             }
             free = rest;
         }
@@ -754,7 +834,7 @@ impl Explorer<'_, '_, '_, '_> {
             return Ok(());
         }
         for piece in &free {
-            let mut later = piece.clone();
+            let mut later = piece.copy(self.work.exec)?;
             later.up();
             self.pin_dead(&mut later, info)?;
             self.atoms(&mut later, &info.invariant)?;
@@ -762,7 +842,7 @@ impl Explorer<'_, '_, '_, '_> {
                 if &region == zone {
                     continue;
                 }
-                let (to, new) = self.vertex(location, key, region);
+                let (to, new) = self.vertex(location, key, region)?;
                 if new {
                     queue.push_back(to);
                 }
@@ -776,8 +856,8 @@ impl Explorer<'_, '_, '_, '_> {
             if !info.live[clock] {
                 continue;
             }
-            let mut within = zone.clone();
-            within.constrain(clock, 0, &self.ceilings[clock - 1], false)?;
+            let mut within = zone.copy(self.work.exec)?;
+            within.constrain(clock, 0, &self.ceilings[clock - 1], false, self.work.exec)?;
             if !within.is_empty() {
                 saturated = false;
                 break;
@@ -791,7 +871,7 @@ impl Explorer<'_, '_, '_, '_> {
 }
 
 /// Explores `automaton` into its closed refined-region quotient under the
-/// caller's existing work meter. Constants are read at `scale`.
+/// caller's existing work count. Constants are read at `scale`.
 ///
 /// # Errors
 ///
@@ -856,7 +936,7 @@ fn expected_clock_metadata(
         if matches!(clock.role, ClockRole::Task(_)) {
             ceilings.push(TaskClockCeiling {
                 clock: clock.name.clone(),
-                maximum: scaled(&clock.ceiling, scale).ok_or(QuotientStop::Scale)?,
+                maximum: scaled(&clock.ceiling, scale, automaton.route())?.ok_or(QuotientStop::Scale)?,
             });
         }
     }
@@ -872,7 +952,7 @@ fn expected_clock_metadata(
                 TaskDiagonalOperator::GreaterOrEqual
             },
             right: name(diagonal.right),
-            constant: scaled(&diagonal.constant, scale).ok_or(QuotientStop::Scale)?,
+            constant: scaled(&diagonal.constant, scale, automaton.route())?.ok_or(QuotientStop::Scale)?,
         });
     }
     Ok((ceilings, diagonals))
@@ -895,6 +975,7 @@ fn quotient_halt<O>(stop: QuotientStop, work: &Work<'_>) -> Halt<O> {
         )),
         QuotientStop::Refused(_) => super::fault(CheckerFault::Automaton),
         QuotientStop::Fault(kind) => super::fault(kind),
+        QuotientStop::Stopped(stop) => Halt::Kernel(stop),
     }
 }
 
@@ -906,16 +987,22 @@ fn within_range(
     clock: usize,
     amount: &Integer,
     ceiling: &Integer,
+    exec: &(impl exact_ops::Route + ?Sized),
 ) -> Result<bool, ZoneError> {
-    let mut range = zone.clone();
-    range.constrain(0, clock, &amount.negated(), false)?;
-    range.constrain(clock, 0, ceiling, false)?;
+    let mut range = zone.copy(exec)?;
+    let below = crate::certificate::exact_ops::integer(IntegerArithmetic::Negate(amount), exec)?;
+    range.constrain(0, clock, &below, false, exec)?;
+    range.constrain(clock, 0, ceiling, false, exec)?;
     range.includes(zone)
 }
 
 /// `max_certificate_edges` and `max_certificate_bytes`, as the ordinary reader
 /// applies them before it reads anything.
-fn budgets<O>(certificate: &ZoneCertificate<O>, limits: CertificateCheckLimits) -> Step<(), O> {
+fn budgets<O>(
+    certificate: &ZoneCertificate<O>,
+    limits: CertificateCheckLimits,
+    exec: &(impl exact_ops::Route + ?Sized),
+) -> Step<(), O> {
     let stop = |limit, value| {
         Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(
             IncompleteCause::LimitReached {
@@ -932,7 +1019,7 @@ fn budgets<O>(certificate: &ZoneCertificate<O>, limits: CertificateCheckLimits) 
             limits.max_certificate_edges,
         );
     }
-    if super::certificate_bytes(certificate) > limits.max_certificate_bytes {
+    if super::certificate_bytes(certificate, exec)? > limits.max_certificate_bytes {
         return stop(
             ModelCheckLimit::CertificateMaxBytes,
             limits.max_certificate_bytes,
@@ -1050,7 +1137,7 @@ fn compare_subtractions<O>(
     };
     let covered = |from: &[TaskSubtraction], other: &[TaskSubtraction]| -> Step<bool, O> {
         for row in from {
-            if !work.charge() {
+            if !work.visit() {
                 return Err(work.stop());
             }
             if !other.iter().any(|own| same(row, own)) {
@@ -1082,7 +1169,7 @@ fn check<O: Clone + Eq>(
     automaton
         .certification()
         .map_err(|stop| semantic_halt(stop, work))?;
-    budgets(certificate, limits)?;
+    budgets(certificate, limits, work.exec)?;
     let dim = automaton.clocks().len() + 1;
     shape(certificate, dim)?;
     compare_member(automaton, certificate, work)?;
@@ -1138,7 +1225,7 @@ struct Matcher<'q, 'c, O> {
 
 impl<O: Clone + Eq> Matcher<'_, '_, O> {
     fn spend(&self) -> Step<(), O> {
-        if self.work.charge() {
+        if self.work.visit() {
             Ok(())
         } else {
             Err(self.work.stop())
@@ -1158,8 +1245,7 @@ impl<O: Clone + Eq> Matcher<'_, '_, O> {
             &self.ceilings,
             &self.diagonals,
             TargetShape::Arbitrary,
-            &mut || self.work.charge(),
-        )?;
+            &mut || self.work.visit(), self.work.exec)?;
         match coverage {
             Coverage::Covered => {
                 self.shapes[node] = Some(TargetShape::UnionOfRegions);
@@ -1179,8 +1265,7 @@ impl<O: Clone + Eq> Matcher<'_, '_, O> {
             &self.ceilings,
             &self.diagonals,
             shape,
-            &mut || self.work.charge(),
-        )?;
+            &mut || self.work.visit(), self.work.exec)?;
         match coverage {
             Coverage::Covered => Ok(true),
             Coverage::NotCovered => Ok(false),
@@ -1491,7 +1576,7 @@ trait CycleSteps {
     /// The vertices reached from `current` by delay.
     fn close(&self, current: usize) -> Result<BTreeSet<usize>, Self::Halt>;
 
-    /// Charge one step of work.
+    /// Count one step of work.
     fn spend(&self) -> Result<(), Self::Halt>;
 
     /// The `(effect, target)` of each step from `vertex` that takes the
@@ -1613,7 +1698,7 @@ struct Divergence {
 #[implements("FR-249-AC-1")]
 fn quotient_graph<O>(quotient: &TaskProductQuotient, work: &Work<'_>) -> Step<Divergence, O> {
     let spend = || {
-        if work.charge() {
+        if work.visit() {
             Ok(())
         } else {
             Err(work.stop())
@@ -1690,17 +1775,17 @@ pub(super) fn schedulability<'s, 'a, O: Clone + Eq>(
     claim: &CheckedScheduleClaim,
     certificate: &ZoneCertificate<O>,
     limits: CertificateCheckLimits,
-    cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
     snapshot: &mut Option<TaskProductQuotient>,
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>> {
-    let work = Work::new(limits.max_check_work, cancel);
+    let lent = LentRoute::new(exec);
+    let work = Work::new(limits.max_check_work, &lent);
     let checked = (|| -> Step<(), O> {
-        budgets(certificate, limits)?;
+        budgets(certificate, limits, &lent)?;
         let plan =
             semantic::select(&timed, claim, &work).map_err(|stop| semantic_halt(stop, &work))?;
-        let mut source_funding = SourceFunding(&work);
-        let compared = timed
-            .compared_constraints_with_budget(&mut source_funding, cancel)
+        let compared = lent
+            .read(|ctx| timed.compared_constraints_with_budget(ctx))
             .map_err(|error| source_halt(error, &work))?;
         let maxima = semantic::source_maxima(&timed, &compared, &work)
             .map_err(|stop| semantic_halt(stop, &work))?;
@@ -1710,8 +1795,7 @@ pub(super) fn schedulability<'s, 'a, O: Clone + Eq>(
     })();
     match checked {
         Ok(()) => Ok(ZoneCertificateVerdict::Accepted),
-        Err(Halt::Verdict(verdict)) => Ok(verdict),
-        Err(Halt::Refusal(refusal)) => Err(refusal),
+        Err(halt) => super::settled(halt, &lent),
     }
 }
 
@@ -1735,7 +1819,7 @@ pub(super) fn route<O>(
     claim: &CheckedScheduleClaim,
     certificate: &ZoneCertificate<O>,
     limits: CertificateCheckLimits,
-    cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
 ) -> Result<Route, ZoneCertificateRefusal<O>> {
     let broken = || {
         Route::Verdict(ZoneCertificateVerdict::Rejected(
@@ -1751,9 +1835,10 @@ pub(super) fn route<O>(
     match member.time_progress.method {
         TaskClosureMethod::ClosedFiniteProduct => Ok(Route::FiniteProduct),
         TaskClosureMethod::ClosedNoReleaseProduct => {
-            let work = Work::new(limits.max_check_work, cancel);
+            let lent = LentRoute::new(exec);
+            let work = Work::new(limits.max_check_work, &lent);
             let routed = (|| -> Step<Route, O> {
-                budgets(certificate, limits)?;
+                budgets(certificate, limits, &lent)?;
                 let plan = semantic::select(timed, claim, &work)
                     .map_err(|stop| semantic_halt(stop, &work))?;
                 let rows = semantic::queue_bounds(&plan, &work)
@@ -1781,8 +1866,7 @@ pub(super) fn route<O>(
             })();
             match routed {
                 Ok(route) => Ok(route),
-                Err(Halt::Verdict(verdict)) => Ok(Route::Verdict(verdict)),
-                Err(Halt::Refusal(refusal)) => Err(refusal),
+                Err(halt) => super::settled(halt, &lent).map(Route::Verdict),
             }
         }
     }
@@ -1791,7 +1875,27 @@ pub(super) fn route<O>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::exec_fixture::Root;
+    use fsl_foundation::stop_record::StopCause;
     use ix_trace_rs::trace;
+
+    #[trace("FR-249-AC-1")]
+    #[test]
+    fn a_storage_stop_ends_the_task_check_as_stopped_and_never_as_a_verdict() {
+        let root = Root::new().with_retained_bytes(64);
+        let exec = root.exec();
+        let work = Work::new(1_000, &exec);
+        let mut values = Vec::<u64>::new();
+        let refused = semantic::funding::reserve(&work, &mut values, 100);
+        assert!(matches!(refused, Err(SemanticStop::Work)), "{refused:?}");
+        let Halt::Verdict(ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped { stop: record })) =
+            semantic_halt::<()>(SemanticStop::Work, &work)
+        else {
+            panic!("a storage stop is a stop, not a rejection or an acceptance");
+        };
+        assert_eq!(record.cause, StopCause::StorageLimit);
+        assert_eq!(record.bound, Some(64));
+    }
 
     #[test]
     #[trace("FR-249-AC-1", "FR-245-AC-4")]
@@ -1865,8 +1969,9 @@ mod tests {
     #[trace("FR-249-AC-1")]
     #[test]
     fn source_identity_allocation_retains_its_original_requested_bytes() {
-        let cancel = Cancel::new();
-        let work = Work::new(8, &cancel);
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
+        let work = Work::new(8, &exec);
         let stop: Halt<()> = source_halt(
             ModelKeyError::TransitionIdentity(
                 filament_semantic_value::semantic_node::IdentityRefusal::Allocation {

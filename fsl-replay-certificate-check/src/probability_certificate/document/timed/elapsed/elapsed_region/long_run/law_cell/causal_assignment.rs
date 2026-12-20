@@ -13,7 +13,7 @@ use num_integer::Integer as _;
 /// becomes M+event_time. This keeps the existing nonnegative Zone owner and
 /// makes simultaneous old-origin carries and integral resets nonexpansive.
 #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
-fn anchored(cell: &LawCell, budget: &mut Budget<'_>) -> Result<Zone, Error> {
+fn anchored(cell: &LawCell, budget: &mut Budget<'_, '_>) -> Result<Zone, Error> {
     let old = cell.relation.dim();
     let dim = old.checked_add(1).ok_or(Error::KeySizeOverflow)?;
     let mut relation = budget.universe(dim)?;
@@ -52,7 +52,7 @@ pub(super) fn assignment(
     known: &[Rational],
     old_error: &Rational,
     eta: &Rational,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Option<Vec<Rational>>, Error> {
     let zero = Rational::from_integer(Integer::from(0_u64));
     if old_error < &zero || eta <= &zero {
@@ -218,7 +218,7 @@ pub(super) fn assignment(
 
 fn arithmetic(
     operation: filament_exact::RationalArithmetic<'_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Rational, Error> {
     let value = crate::probability_certificate::document::arithmetic(
         operation,

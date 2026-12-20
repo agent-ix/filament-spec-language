@@ -9,7 +9,7 @@ type Actions = [Vec<Vec<(usize, Rational)>>];
 fn all_inside(
     successors: &[(usize, Rational)],
     contains: impl Fn(usize) -> bool,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<bool, ProbabilityDocumentError> {
     for (next, _) in successors {
         cx.work(1)?;
@@ -27,7 +27,7 @@ pub(super) fn components(
     mecs: &[Vec<usize>],
     weights: Option<&BTreeMap<ProbabilityProductKey, Vec<Rational>>>,
     all_zero: &[bool],
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<Vec<Vec<Vec<usize>>>, ProbabilityDocumentError> {
     cx.reserve(
         mecs.len()
@@ -99,11 +99,15 @@ fn value<'a>(
 }
 
 #[implements("FR-201-AC-92")]
-pub(super) fn combined(component: &LongRunProbabilityComponent, minimum: bool) -> Rational {
+pub(super) fn combined(
+    component: &LongRunProbabilityComponent,
+    minimum: bool,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<Rational, ProbabilityDocumentError> {
     match &component.zero_weight {
-        None => component.value.clone(),
-        Some(pair) if minimum => component.value.clone().min(pair.value.clone()),
-        Some(pair) => component.value.clone().max(pair.value.clone()),
+        None => meter.copy(&component.value),
+        Some(pair) if minimum => meter.min(&component.value, &pair.value),
+        Some(pair) => meter.max(&component.value, &pair.value),
     }
 }
 
@@ -135,7 +139,7 @@ pub(super) fn coverage(
     component: &LongRunProbabilityComponent,
     parts: &[Vec<usize>],
     keys: &[&ProbabilityProductKey],
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<Option<ExactProbabilityCertificateCheck>, ProbabilityDocumentError> {
     if parts.is_empty() {
         return Ok(component
@@ -173,7 +177,7 @@ pub(super) fn coverage(
 #[implements("FR-199-AC-6", "FR-201-AC-92")]
 pub(super) fn check(
     e: Evidence<'_>,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<Option<ExactProbabilityCertificateCheck>, ProbabilityDocumentError> {
     let Some(pair) = &e.component.zero_weight else {
         return Ok(None);
@@ -260,11 +264,9 @@ pub(super) fn check(
             cx.work(1)?;
             let own =
                 value(&pair.bias, e.keys[*state]).ok_or(ProbabilityDocumentError::Malformed)?;
-            let indicator = if e.graph.states[e.keys[*state]].terminal == Some(true) {
-                rational(1)
-            } else {
-                rational(0)
-            };
+            let indicator = cx.meter.integer(i64::from(
+                e.graph.states[e.keys[*state]].terminal == Some(true),
+            ))?;
             let reward = cx.arithmetic(filament_exact::RationalArithmetic::Subtract(
                 &indicator,
                 &pair.value,
@@ -279,7 +281,7 @@ pub(super) fn check(
                 {
                     continue;
                 }
-                let mut sum = reward.clone();
+                let mut sum = cx.meter.copy(&reward)?;
                 for (next, probability) in successors {
                     cx.work(1)?;
                     let next = value(&pair.bias, e.keys[*next])
@@ -290,7 +292,11 @@ pub(super) fn check(
                     ))?;
                     sum = cx.arithmetic(filament_exact::RationalArithmetic::Add(&sum, &term))?;
                 }
-                let on_side = if e.minimum { own <= &sum } else { own >= &sum };
+                let on_side = if e.minimum {
+                    cx.meter.le(own, &sum)?
+                } else {
+                    cx.meter.ge(own, &sum)?
+                };
                 if !on_side
                     || (policy
                         .get(state)
@@ -311,13 +317,13 @@ pub(super) fn check(
 #[implements("FR-201-AC-92")]
 pub(super) fn read_pair(
     pair: WireClassPair,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<LongRunClassPair, ProbabilityDocumentError> {
-    let value = ratio(pair.value, cx.limits.scalar_bits, &mut cx.meter, cx.cancel)?;
+    let value = ratio(pair.value, cx.limits.scalar_bits, cx.meter, cx.cancel)?;
     let gain = ratio_checked(
         pair.gain,
         cx.limits.scalar_bits,
-        &mut cx.meter,
+        cx.meter,
         cx.cancel,
         false,
     )?;

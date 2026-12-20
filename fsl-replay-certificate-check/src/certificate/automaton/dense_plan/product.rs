@@ -2,11 +2,11 @@
 //! Independent symbolic projection of divergent policy-counterexample tails.
 
 use filament_exact::Integer;
-use fsl_eval::automaton::{fund_plan_matrix, AutomatonError, PolicyStateError};
+use fsl_eval::automaton::{AutomatonError, PolicyStateError};
 use fsl_eval::simulation::model::{plan_zone::JointClockZone, PlanRegionFailure};
 
 use super::PlanZones;
-use crate::certificate::{automaton::Letter, plan::timed_regions::reservation_stop, zone::Zone};
+use crate::certificate::{automaton::Letter, zone::Zone};
 
 type Stop = PlanRegionFailure;
 type Cell = Zone<Integer>;
@@ -34,16 +34,16 @@ pub(super) trait IdleNegation {
     fn copy_state(
         &self,
         source: &Self::State,
-        owner: &mut PlanZones<'_, '_>,
+        owner: &mut PlanZones<'_, '_, '_>,
     ) -> Result<Self::State, Stop>;
     fn acceptance_sets(&self) -> usize;
     fn accepting(&self, state: &Self::State, set: usize) -> bool;
-    fn completed_witness(&self, state: &Self::State, owner: &mut PlanZones<'_, '_>) -> Result<bool, Stop>;
+    fn completed_witness(&self, state: &Self::State, owner: &mut PlanZones<'_, '_, '_>) -> Result<bool, Stop>;
     fn successors(
         &mut self,
         state: &Self::State,
         letter: Letter,
-        owner: &mut PlanZones<'_, '_>,
+        owner: &mut PlanZones<'_, '_, '_>,
     ) -> Result<Vec<Edge<Self::State>>, Stop>;
 }
 
@@ -82,23 +82,19 @@ fn broken() -> Stop {
     .into()
 }
 
-fn universe(owner: &PlanZones<'_, '_>, dim: usize) -> Result<Cell, Stop> {
-    fund_plan_matrix(owner.system, |admission, cancel| {
-        Zone::universe_with_budget(dim, admission, cancel)
-    })?
-    .map_err(|original| PolicyStateError::NativeKey(original).into())
+fn universe(owner: &PlanZones<'_, '_, '_>, dim: usize) -> Result<Cell, Stop> {
+    Zone::universe_with_budget(dim, &owner.exec).map_err(|original| PolicyStateError::NativeKey(original).into())
 }
 
-fn reindex(owner: &PlanZones<'_, '_>, zone: &Cell, clocks: &[usize]) -> Result<Cell, Stop> {
-    fund_plan_matrix(owner.system, |admission, cancel| {
-        zone.reindex_with_budget(clocks, admission, cancel)
-    })?
-    .map_err(PolicyStateError::NativeKey)?
+fn reindex(owner: &PlanZones<'_, '_, '_>, zone: &Cell, clocks: &[usize]) -> Result<Cell, Stop> {
+    zone
+        .reindex_with_budget(clocks, &owner.exec)
+        .map_err(PolicyStateError::NativeKey)?
     .map_err(|_| broken())
 }
 
 /// Exact projection from timestamps to clock ages at the original cut.
-fn ages<S>(owner: &mut PlanZones<'_, '_>, cut: &Cut<'_, S>) -> Result<Cell, Stop> {
+fn ages<S>(owner: &mut PlanZones<'_, '_, '_>, cut: &Cut<'_, S>) -> Result<Cell, Stop> {
     let dim = cut.resets.len().checked_add(3).ok_or_else(broken)?;
     let mut zone = universe(owner, dim)?;
     for left in 0..dim {
@@ -116,7 +112,7 @@ fn ages<S>(owner: &mut PlanZones<'_, '_>, cut: &Cut<'_, S>) -> Result<Cell, Stop
 
 /// Substitution in the opposite direction preserves the timestamp coordinates.
 fn pull_back<S>(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
     cut: &Cut<'_, S>,
     clock_region: &Cell,
 ) -> Result<Option<Cell>, Stop> {
@@ -138,7 +134,7 @@ fn pull_back<S>(
 }
 
 fn restrict(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
     zone: &Cell,
     left: usize,
     right: usize,
@@ -151,7 +147,7 @@ fn restrict(
 }
 
 fn region_split(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
     cell: &Region,
     left: usize,
     right: usize,
@@ -168,7 +164,7 @@ fn region_split(
 /// Enumerate full clock classes. The companion DBM contains the portion
 /// actually available, which determines which classes to emit.
 fn classes(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
     possible: Cell,
     ceiling: &Integer,
 ) -> Result<Vec<Cell>, Stop> {
@@ -246,7 +242,7 @@ fn classes(
 /// Require the negation's acceptance sets and time progress on one run.
 /// The two auxiliary clocks start at zero, and neither adds a word position.
 fn accepting<S: Eq>(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
     machine: &mut impl IdleNegation<State = S>,
     state: &S,
     final_letter: Letter,
@@ -267,10 +263,6 @@ fn accepting<S: Eq>(
     while index < nodes.len() {
         owner.visit()?;
         let mut at_letter = owner.copy_zone(&nodes[index].zone)?;
-        fund_plan_matrix(owner.system, |admission, _| {
-            admission.work(at_letter.dim() as u64)
-        })?
-        .map_err(reservation_stop)?;
         at_letter.up();
         // This measures the actual delay to the next letter. Prefix steps
         // instead read their independently derived timestamps.
@@ -322,9 +314,9 @@ fn accepting<S: Eq>(
                     for (existing, node) in nodes.iter().enumerate() {
                         owner.visit()?;
                         if node.state == edge.target
-                            && fund_plan_matrix(owner.system, |admission, cancel| {
-                                node.zone.same_dense_zone(&region, admission, cancel)
-                            })?
+                            && node
+                                .zone
+                                .same_dense_zone(&region, &owner.exec)
                             .map_err(PolicyStateError::NativeKey)?
                         {
                             recorded = Some(existing);
@@ -354,7 +346,7 @@ fn accepting<S: Eq>(
 }
 
 fn components<S: Eq>(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
     machine: &impl IdleNegation<State = S>,
     nodes: &[Node<S>],
 ) -> Result<bool, Stop> {
@@ -406,7 +398,7 @@ fn components<S: Eq>(
 }
 
 fn reachable<I: Iterator<Item = usize>>(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
     size: usize,
     start: usize,
     edges: impl Fn(usize) -> I,
@@ -435,7 +427,7 @@ fn reachable<I: Iterator<Item = usize>>(
 /// counterexample from this original cut configuration. Outside the union
 /// this configuration has no such counterexample.
 pub(super) fn violating<S: Eq>(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
     machine: &mut impl IdleNegation<State = S>,
     cut: &Cut<'_, S>,
     final_letter: Letter,
@@ -481,7 +473,7 @@ impl<S> Frontier<S> {
 /// Read a single original instance and fixed activation environment. Every
 /// branch keeps an exact restriction of the same input timestamp vector.
 pub(super) fn violating_word<S: Eq>(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
     machine: &mut impl IdleNegation<State = S>,
     initial: S,
     letters: &[Letter],

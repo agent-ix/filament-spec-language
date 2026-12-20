@@ -26,7 +26,7 @@ use super::{
 use crate::outcome::ItemLabel;
 use crate::proof_result::solver_basis::{BoundDimension, SolverHorizon, SolverMethod};
 use crate::witness::{CanonicalAssignment, WitnessValue};
-use filament_exact::{Integer, Rational};
+use filament_exact::Integer;
 use filament_semantic_value::fairness::PropertyForm;
 use fsl_foundation::ReductionKind;
 use fsl_replay_base::model_check::outcome::{AppliedReduction, Proviso};
@@ -37,12 +37,53 @@ pub(crate) use trace::read_hybrid_counterexample as read_hybrid_counterexample_f
 
 pub use trace::read_plugin_inconclusive_cause_over;
 
+/// A plugin member read: the reading or its typed refusal, inside the stop
+/// the wire's bounds raised while reading it.
+pub type PluginRead<T> = Result<Result<T, PluginResultRefusal>, filament_exact::Stop>;
+
+/// Why a plugin member read settled nothing: a typed refusal, or the stop
+/// the wire's bounds raised, which is carried and never refused.
+pub(crate) enum ReadFailure {
+    /// The member is refused.
+    Refused(PluginResultRefusal),
+    /// The wire's bounds stopped the read.
+    Stopped(filament_exact::Stop),
+}
+
+impl From<PluginResultRefusal> for ReadFailure {
+    fn from(refusal: PluginResultRefusal) -> Self {
+        Self::Refused(refusal)
+    }
+}
+
+/// The public form of a read: a stop outside, a refusal inside.
+pub(crate) fn settled<T>(read: Result<T, ReadFailure>) -> PluginRead<T> {
+    match read {
+        Ok(value) => Ok(Ok(value)),
+        Err(ReadFailure::Refused(refusal)) => Ok(Err(refusal)),
+        Err(ReadFailure::Stopped(stop)) => Err(stop),
+    }
+}
+
+/// A kernel result read off the wire: a semantic stop is the wire value's
+/// own defect and refuses it; any other stop is carried.
+fn kernel<T>(
+    result: Result<T, filament_exact::Stop>,
+    refused: impl FnOnce() -> PluginResultRefusal,
+) -> Result<T, ReadFailure> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(filament_exact::Stop::Semantic(_)) => Err(ReadFailure::Refused(refused())),
+        Err(stop) => Err(ReadFailure::Stopped(stop)),
+    }
+}
+
 /// Read a process-provider `refuted` entry's hybrid counterexample.
 #[ix_trace_rs::string_edge]
 pub fn read_plugin_hybrid_counterexample(
     entry: &Value,
     model: Option<&fsl_semantics::check::CheckedHybridModel>,
-) -> Result<crate::hybrid_replay::HybridCounterexample, PluginResultRefusal> {
+) -> PluginRead<crate::hybrid_replay::HybridCounterexample> {
     trace::read_hybrid_counterexample(entry, model, None)
 }
 
@@ -53,12 +94,11 @@ pub fn read_plugin_hybrid_counterexample_over(
     graph: &fsl_semantics::check::SourceCheckedGraph,
     claim: &fsl_semantics::check::CheckedHybridClaim,
     wire: &fsl_package_base::wire_id::WireGraph,
-) -> Result<crate::hybrid_replay::HybridCounterexample, PluginResultRefusal> {
-    let model = graph
-        .hybrid_models()
-        .get(claim.model.get())
-        .ok_or_else(|| invalid("/counterexample/type".to_owned()))?;
-    let claim = graph
+) -> PluginRead<crate::hybrid_replay::HybridCounterexample> {
+    let Some(model) = graph.hybrid_models().get(claim.model.get()) else {
+        return Ok(Err(invalid("/counterexample/type".to_owned())));
+    };
+    let Some(claim) = graph
         .hybrid_claims()
         .iter()
         .position(|candidate| std::ptr::eq(candidate, claim))
@@ -71,7 +111,9 @@ pub fn read_plugin_hybrid_counterexample_over(
             let (first, _) = hits.next()?;
             hits.next().is_none().then_some(first)
         })
-        .ok_or_else(|| invalid("/counterexample/kind".to_owned()))?;
+    else {
+        return Ok(Err(invalid("/counterexample/kind".to_owned())));
+    };
     trace::read_hybrid_counterexample(
         entry,
         Some(model),
@@ -276,24 +318,24 @@ fn refuse_core_only_basis(kind: &str) -> Result<(), PluginResultRefusal> {
 /// [`PluginResultRefusal`] as for [`read_plugin_basis`]; `Unsupported` at
 /// `/basis/type` for any other basis.
 #[ix_trace_rs::string_edge]
-pub fn read_first_party_solver_basis(basis: &Value) -> Result<ProofBasis, PluginResultRefusal> {
+pub fn read_first_party_solver_basis(basis: &Value) -> PluginRead<ProofBasis> {
     let kind = basis
         .as_object()
         .and_then(|members| members.get("type"))
         .and_then(Value::as_str);
     if !matches!(kind, Some("bounded-solver" | "inductive-solver")) {
-        return Err(PluginResultRefusal::Unsupported {
+        return Ok(Err(PluginResultRefusal::Unsupported {
             pointer: child("/basis", "type"),
             feature: kind.unwrap_or_default().to_owned(),
-        });
+        }));
     }
-    match read_plugin_basis(basis)? {
-        ProofBasis::BoundedSolver {
+    Ok(match read_plugin_basis(basis)? {
+        Ok(ProofBasis::BoundedSolver {
             method: SolverMethod::FlowpipeUnrounded | SolverMethod::Unclassified,
             ..
-        } => Err(invalid(child("/basis", "method"))),
-        read => Ok(read),
-    }
+        }) => Err(invalid(child("/basis", "method"))),
+        read => read,
+    })
 }
 
 /// Read a plugin's `proved` entry's `basis` member into a [`ProofBasis`]
@@ -308,7 +350,11 @@ pub fn read_first_party_solver_basis(basis: &Value) -> Result<ProofBasis, Plugin
 /// for a `type` outside FR-331 and `Unsupported` for a valid value FSL's type
 /// cannot hold.
 #[ix_trace_rs::string_edge]
-pub fn read_plugin_basis(basis: &Value) -> Result<ProofBasis, PluginResultRefusal> {
+pub fn read_plugin_basis(basis: &Value) -> PluginRead<ProofBasis> {
+    settled(basis_read(basis))
+}
+
+fn basis_read(basis: &Value) -> Result<ProofBasis, ReadFailure> {
     const BASE: &str = "/basis";
     let (members, entry) = check_member(basis, "basis", refuse_core_only_basis, BASIS, &[])?;
     Ok(match entry.name {
@@ -328,7 +374,7 @@ pub fn read_plugin_basis(basis: &Value) -> Result<ProofBasis, PluginResultRefusa
             let jumps = count(members, "jumps", BASE, false)?;
             let method = read_method(member(members, "method", BASE)?, child(BASE, "method"))?;
             if method == SolverMethod::InductiveEnclosure {
-                return Err(invalid(child(BASE, "method")));
+                return Err(invalid(child(BASE, "method")).into());
             }
             ProofBasis::BoundedSolver {
                 method,
@@ -340,7 +386,7 @@ pub fn read_plugin_basis(basis: &Value) -> Result<ProofBasis, PluginResultRefusa
         "inductive-solver" => {
             let method = read_method(member(members, "method", BASE)?, child(BASE, "method"))?;
             if method != SolverMethod::InductiveEnclosure {
-                return Err(invalid(child(BASE, "method")));
+                return Err(invalid(child(BASE, "method")).into());
             }
             ProofBasis::InductiveSolver { method }
         }
@@ -390,46 +436,50 @@ fn read_exhaustive(
     Ok(dimensions)
 }
 
-/// A canonical decimal integer: an optional `-`, then digits with no leading
-/// zero.
+/// Whether `text` is a canonical decimal integer: an optional `-`, then
+/// digits with no leading zero.
 #[ix_trace_rs::string_edge]
-fn canonical_integer(text: &str) -> Option<Integer> {
+fn canonical_digits(text: &str) -> bool {
     let digits = text.strip_prefix('-').unwrap_or(text);
-    let canonical = !digits.is_empty()
+    !digits.is_empty()
         && digits.bytes().all(|byte| byte.is_ascii_digit())
         && (digits == "0" || !digits.starts_with('0'))
-        && text != "-0";
-    if canonical {
-        text.parse::<Integer>().ok()
-    } else {
-        None
-    }
+        && text != "-0"
 }
 
 /// A checked-package v2 `Rational` `{numerator, denominator}` in lowest
 /// terms, with a non-negative numerator and a positive denominator.
-fn read_horizon(value: &Value, pointer: String) -> Result<SolverHorizon, PluginResultRefusal> {
+fn read_horizon(value: &Value, pointer: String) -> Result<SolverHorizon, ReadFailure> {
     let refuse = || invalid(pointer.clone());
     let Value::Object(members) = value else {
-        return Err(wrong_kind(pointer));
+        return Err(wrong_kind(pointer).into());
     };
     if members.len() != 2 {
-        return Err(refuse());
+        return Err(refuse().into());
     }
-    let part = |name: &str| {
-        members
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    let part = |name: &str| -> Result<Integer, ReadFailure> {
+        let text = members
             .get(name)
             .and_then(Value::as_str)
-            .and_then(canonical_integer)
+            .filter(|text| canonical_digits(text))
+            .ok_or_else(refuse)?;
+        kernel(Integer::parse_canonical(text, bounds, storage), refuse)
     };
-    let (Some(numerator), Some(denominator)) = (part("numerator"), part("denominator")) else {
-        return Err(refuse());
+    let numerator = part("numerator")?;
+    let denominator = part("denominator")?;
+    let route = crate::certificate::exact_ops::RouteParts {
+        bounds,
+        storage: storage.clone(),
     };
-    let reduced = Rational::new(numerator.clone(), denominator.clone()).map_err(|_| refuse())?;
+    let reduced = kernel(
+        crate::certificate::exact_ops::ratio(&numerator, &denominator, &route),
+        refuse,
+    )?;
     if reduced.numerator() != &numerator || reduced.denominator() != &denominator {
-        return Err(refuse());
+        return Err(refuse().into());
     }
-    SolverHorizon::new(reduced).map_err(|_| refuse())
+    Ok(SolverHorizon::new(reduced, bounds, storage).map_err(|_| refuse())?)
 }
 
 fn read_reductions(
@@ -595,9 +645,11 @@ pub fn read_plugin_certification(
 /// `UnknownSpelling` for a `type` outside FR-331 and `Unsupported` for a
 /// valid FR-331 cause FSL's type cannot hold for a plugin.
 #[ix_trace_rs::string_edge]
-pub fn read_plugin_inconclusive_cause(
-    cause: &Value,
-) -> Result<InconclusiveCause, PluginResultRefusal> {
+pub fn read_plugin_inconclusive_cause(cause: &Value) -> PluginRead<InconclusiveCause> {
+    settled(cause_read(cause))
+}
+
+fn cause_read(cause: &Value) -> Result<InconclusiveCause, ReadFailure> {
     const BASE: &str = "/cause";
     let (members, entry) = check_member(
         cause,
@@ -783,11 +835,15 @@ fn read_instance_limit(
 }
 
 /// A structural node identity: exactly `package`, `path` and `ordinal`.
-fn read_node(value: &Value, pointer: String) -> Result<NodeKey, PluginResultRefusal> {
+fn read_node(value: &Value, pointer: String) -> Result<NodeKey, ReadFailure> {
     let Value::Object(_) = value else {
-        return Err(wrong_kind(pointer));
+        return Err(wrong_kind(pointer).into());
     };
-    fsl_foundation::node_wire::node_key_from_json(value).map_err(|_| malformed(true, pointer))
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    kernel(
+        fsl_foundation::node_wire::node_key_from_json(value, bounds, storage),
+        || malformed(true, pointer),
+    )
 }
 
 /// An FR-331 `ResultValue`.
@@ -878,10 +934,10 @@ fn check_delay(value: &Value, pointer: String) -> Result<(), PluginResultRefusal
         members
             .get(name)
             .and_then(Value::as_str)
-            .and_then(canonical_integer)
+            .filter(|text| canonical_digits(text))
     };
     match (members.len(), part("numerator"), part("denominator")) {
-        (2, Some(_), Some(denominator)) if !denominator.is_zero() && !denominator.is_negative() => {
+        (2, Some(_), Some(denominator)) if denominator != "0" && !denominator.starts_with('-') => {
             Ok(())
         }
         _ => Err(invalid(pointer)),
@@ -902,21 +958,19 @@ fn check_delay(value: &Value, pointer: String) -> Result<(), PluginResultRefusal
 /// its values, in the order FSpec FR-331 reads them.
 #[ix_trace_rs::string_edge]
 #[implements("FR-621-AC-34")]
-pub fn read_plugin_assignments(
-    entry: &Value,
-) -> Result<Vec<CanonicalAssignment>, PluginResultRefusal> {
+pub fn read_plugin_assignments(entry: &Value) -> PluginRead<Vec<CanonicalAssignment>> {
     const BASE: &str = "/counterexample";
     let Value::Object(members) = entry else {
-        return Err(wrong_kind(String::new()));
+        return Ok(Err(wrong_kind(String::new())));
     };
     let Some(counterexample) = members.get("counterexample") else {
-        return Err(PluginResultRefusal::MissingCounterexample {
+        return Ok(Err(PluginResultRefusal::MissingCounterexample {
             pointer: BASE.to_owned(),
             cause: ValueFault::MissingMember,
-        });
+        }));
     };
     if let Some(extra) = first_undefined(members, &["backend", "counterexample", "request_index"]) {
-        return Err(unknown_member(child("", extra)));
+        return Ok(Err(unknown_member(child("", extra))));
     }
     read_assignment_counterexample(counterexample)
 }
@@ -929,7 +983,11 @@ pub fn read_plugin_assignments(
 #[implements("FR-621-AC-34")]
 pub fn read_assignment_counterexample(
     counterexample: &Value,
-) -> Result<Vec<CanonicalAssignment>, PluginResultRefusal> {
+) -> PluginRead<Vec<CanonicalAssignment>> {
+    settled(assignments_read(counterexample))
+}
+
+fn assignments_read(counterexample: &Value) -> Result<Vec<CanonicalAssignment>, ReadFailure> {
     const BASE: &str = "/counterexample";
     let not_assignments = |cause| PluginResultRefusal::MissingCounterexample {
         pointer: child(BASE, "type"),
@@ -939,25 +997,33 @@ pub fn read_assignment_counterexample(
         return Err(PluginResultRefusal::MissingCounterexample {
             pointer: BASE.to_owned(),
             cause: ValueFault::WrongValueKind,
-        });
+        }
+        .into());
     };
     match counterexample.get("type") {
-        None => return Err(not_assignments(ValueFault::MissingMember)),
+        None => return Err(not_assignments(ValueFault::MissingMember).into()),
         Some(Value::String(kind)) if kind == "assignments" => {}
-        Some(Value::String(_)) => return Err(not_assignments(ValueFault::InvalidValue)),
-        Some(_) => return Err(not_assignments(ValueFault::WrongValueKind)),
+        Some(Value::String(_)) => return Err(not_assignments(ValueFault::InvalidValue).into()),
+        Some(_) => return Err(not_assignments(ValueFault::WrongValueKind).into()),
     }
     let values_pointer = child(BASE, "values");
     let Some(values) = counterexample.get("values") else {
-        return Err(missing(values_pointer));
+        return Err(missing(values_pointer).into());
     };
     if let Some(extra) = first_undefined(counterexample, &["type", "values"]) {
-        return Err(unknown_member(child(BASE, extra)));
+        return Err(unknown_member(child(BASE, extra)).into());
     }
     let Value::Array(values) = values else {
-        return Err(wrong_kind(values_pointer));
+        return Err(wrong_kind(values_pointer).into());
     };
-    let mut assignments: Vec<CanonicalAssignment> = Vec::with_capacity(values.len());
+    let mut assignments: Vec<CanonicalAssignment> = Vec::new();
+    assignments.try_reserve_exact(values.len()).map_err(|_| {
+        ReadFailure::Stopped(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::Allocation {
+                requested_bytes: values.len().saturating_mul(size_of::<CanonicalAssignment>()),
+            },
+        ))
+    })?;
     for (index, element) in values.iter().enumerate() {
         let pointer = at_index(&values_pointer, index);
         let assignment = read_assignment(element, &pointer)?;
@@ -965,46 +1031,50 @@ pub fn read_assignment_counterexample(
             .iter()
             .any(|earlier| earlier.parameter == assignment.parameter)
         {
-            return Err(invalid(child(&pointer, "parameter")));
+            return Err(invalid(child(&pointer, "parameter")).into());
         }
         assignments.push(assignment);
     }
     Ok(assignments)
 }
 
-fn read_assignment(
-    element: &Value,
-    pointer: &str,
-) -> Result<CanonicalAssignment, PluginResultRefusal> {
+fn read_assignment(element: &Value, pointer: &str) -> Result<CanonicalAssignment, ReadFailure> {
     let Value::Object(members) = element else {
-        return Err(wrong_kind(pointer.to_owned()));
+        return Err(wrong_kind(pointer.to_owned()).into());
     };
     for required in ["parameter", "value"] {
         if !members.contains_key(required) {
-            return Err(missing(child(pointer, required)));
+            return Err(missing(child(pointer, required)).into());
         }
     }
     if let Some(extra) = first_undefined(members, &["parameter", "value"]) {
-        return Err(unknown_member(child(pointer, extra)));
+        return Err(unknown_member(child(pointer, extra)).into());
     }
     let parameter_pointer = child(pointer, "parameter");
     let text = member(members, "parameter", pointer)?;
-    let parameter = fsl_foundation::node_wire::node_key_from_json(text)
-        .map_err(|_| malformed(text.is_object(), parameter_pointer))?;
-    let value = from_wire_json(member(members, "value", pointer)?)
-        .map_err(|_| invalid(child(pointer, "value")))?;
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    let parameter = kernel(
+        fsl_foundation::node_wire::node_key_from_json(text, bounds, storage),
+        || malformed(text.is_object(), parameter_pointer),
+    )?;
+    let value = from_wire_json(member(members, "value", pointer)?, &child(pointer, "value"))?;
     Ok(CanonicalAssignment { parameter, value })
 }
 
-use crate::witness::EntryFault;
+use crate::witness::EntryReadError;
 
 /// The value a plugin's FR-331 wire writes as the JSON value `value`
 /// (FR-290 "Assignments"): the FR-070 decode of the value's RFC 8785
 /// encoding. The wire frame need not be written in canonical form, so
 /// the encoding is canonicalised here rather than compared.
-fn from_wire_json(value: &serde_json::Value) -> Result<WitnessValue, EntryFault> {
-    let written = serde_json::to_vec(value).map_err(|_| EntryFault::Json)?;
-    WitnessValue::from_wire_bytes(&written)
+/// A decode fault refuses the value at `pointer`; a stop is carried.
+fn from_wire_json(value: &serde_json::Value, pointer: &str) -> Result<WitnessValue, ReadFailure> {
+    let written = serde_json::to_vec(value).map_err(|_| invalid(pointer.to_owned()))?;
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    WitnessValue::from_wire_bytes(&written, bounds, storage).map_err(|error| match error {
+        EntryReadError::Fault(_) => ReadFailure::Refused(invalid(pointer.to_owned())),
+        EntryReadError::Stopped(stop) => ReadFailure::Stopped(stop),
+    })
 }
 
 use fsl_replay_base::proof_result::plugin_refusal::malformed;

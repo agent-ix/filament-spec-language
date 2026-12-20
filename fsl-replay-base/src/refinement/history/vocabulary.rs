@@ -19,6 +19,23 @@ pub struct HistoryValues {
 }
 
 impl HistoryValues {
+    /// A bounded copy of the history values.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of a value copy.
+    pub fn copy_within(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        let mut entries = BTreeMap::new();
+        for (key, value) in &self.entries {
+            entries.insert(key.clone(), value.checked_copy(bounds, storage)?);
+        }
+        Ok(Self { entries })
+    }
+
     /// The value of `field` of `object`, when it has one.
     pub fn get(&self, object: &ObjectKey, field: &str) -> Option<&Value> {
         self.entries.get(&(object.clone(), field.to_owned()))

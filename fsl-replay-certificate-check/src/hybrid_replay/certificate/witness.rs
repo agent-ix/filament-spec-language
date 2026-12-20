@@ -4,7 +4,9 @@
 //! `witness-unique`, `witness-guard`, `witness-violation`, and the decisive
 //! reading an accepted witness returns.
 
-use filament_exact::{Integer, Rational};
+use std::cmp::Ordering;
+
+use filament_exact::Rational;
 use fsl_semantics::check::{
     CheckedHybridClaim, CheckedHybridModel, CompareOp, HybridClock, HybridHorizon,
 };
@@ -14,11 +16,13 @@ use super::super::real::ExactReal;
 use super::super::signal::Span;
 use super::super::trace::zero;
 use super::super::{
-    ExactInterval, ExpressionLocus, ExpressionSite, HybridCounterexampleKind, HybridTrace,
-    UndefinedInstant,
+    ExactInterval, ExpressionLocus, ExpressionSite, HybridCheck, HybridCounterexampleKind,
+    HybridReplayRefusal, HybridTrace, UndefinedInstant,
 };
 use super::claim::{span, CapStatus, ClaimEval, Reading};
-use super::machine::{advance, tube, within, Bx, Def, Machine, ModelX, Undefined};
+use super::machine::{
+    advance, copy_box, tube, whole_box, within, Bx, Def, Machine, ModelX, Undefined,
+};
 use super::wire::WireStep;
 use super::{names, reject, shaped, At, Decisive, Fail, Rule};
 
@@ -34,26 +38,70 @@ fn pointer(d: usize, k: usize) -> String {
     format!("/certificate/dwells/{d}/{k}")
 }
 
-fn iv(interval: &ExactInterval) -> Interval {
-    Interval {
-        lower: Some(interval.lower.clone()),
-        upper: Some(interval.upper.clone()),
+fn iv(interval: &ExactInterval, meter: &HybridCheck<'_>) -> Result<Interval, HybridReplayRefusal> {
+    Ok(Interval {
+        lower: Some(meter.copy(&interval.lower)?),
+        upper: Some(meter.copy(&interval.upper)?),
+    })
+}
+
+fn exact(bx: &Bx, meter: &HybridCheck<'_>) -> Result<Vec<ExactInterval>, HybridReplayRefusal> {
+    let end = |end: &Option<Rational>| match end {
+        Some(q) => meter.copy(q),
+        None => Ok(zero()),
+    };
+    let mut exact = Vec::new();
+    meter.growth(&mut exact, bx.len())?;
+    for x in bx {
+        exact.push(ExactInterval::new(end(&x.lower)?, end(&x.upper)?));
+    }
+    Ok(exact)
+}
+
+fn pair(
+    time: &(Rational, Rational),
+    meter: &HybridCheck<'_>,
+) -> Result<(Rational, Rational), HybridReplayRefusal> {
+    Ok((meter.copy(&time.0)?, meter.copy(&time.1)?))
+}
+
+fn natural(value: usize, meter: &HybridCheck<'_>) -> Result<Rational, HybridReplayRefusal> {
+    meter.rational_usize(value)
+}
+
+/// The instant a reading ends at: a `box` reading's instant, an a-priori
+/// reading's step end.
+fn reading_end(m: &Meta) -> &Rational {
+    if m.at_box {
+        &m.time.0
+    } else {
+        &m.time.1
     }
 }
 
-fn exact(bx: &Bx) -> Vec<ExactInterval> {
-    bx.iter()
-        .map(|x| {
-            ExactInterval::new(
-                x.lower.clone().unwrap_or_else(zero),
-                x.upper.clone().unwrap_or_else(zero),
-            )
-        })
-        .collect()
-}
-
-fn natural(value: usize) -> Rational {
-    Rational::from_integer(Integer::from(i64::try_from(value).unwrap_or(i64::MAX)))
+/// The readings in timeline order: by dwell, then by the instant the
+/// reading ends at, a `box` reading before an a-priori one, then by step.
+fn reading_order(metas: &[Meta], meter: &HybridCheck<'_>) -> Result<Vec<usize>, HybridReplayRefusal> {
+    let before = |a: &Meta, b: &Meta| -> Result<bool, HybridReplayRefusal> {
+        let order = a
+            .dwell
+            .cmp(&b.dwell)
+            .then(meter.compare(reading_end(a), reading_end(b))?)
+            .then_with(|| b.at_box.cmp(&a.at_box))
+            .then_with(|| a.step.cmp(&b.step));
+        Ok(order == Ordering::Less)
+    };
+    let mut order: Vec<usize> = Vec::new();
+    meter.growth(&mut order, metas.len())?;
+    // A stable insertion sort: the comparison is fallible.
+    for index in 0..metas.len() {
+        let mut at = order.len();
+        while at > 0 && before(&metas[index], &metas[order[at - 1]])? {
+            at -= 1;
+        }
+        order.insert(at, index);
+    }
+    Ok(order)
 }
 
 /// One reading of a witness, with where it is.
@@ -84,21 +132,23 @@ pub(super) fn check(
 ) -> Result<Decisive, Fail> {
     let variable_names = names(model);
     let n = mx.n;
+    let meter = machine.meter();
     // 1: box-shape
     let mut ws: Vec<Vec<Ws>> = Vec::with_capacity(dwells.len());
     for (d, steps) in dwells.iter().enumerate() {
         let mut list = Vec::with_capacity(steps.len());
         for (k, step) in steps.iter().enumerate() {
-            let Some(bx) = shaped(&step.bx, &variable_names) else {
+            machine.visit_witness().at(&pointer(d, k))?;
+            let Some(bx) = shaped(&step.bx, &variable_names, meter)? else {
                 return reject(Rule::BoxShape, format!("{}/box", pointer(d, k)));
             };
-            let Some(ap) = shaped(&step.apriori, &variable_names) else {
+            let Some(ap) = shaped(&step.apriori, &variable_names, meter)? else {
                 return reject(Rule::BoxShape, format!("{}/apriori", pointer(d, k)));
             };
             list.push(Ws {
                 mode: step.mode,
-                h: step.step.clone(),
-                time: (step.time.lower.clone(), step.time.upper.clone()),
+                h: meter.copy(&step.step)?,
+                time: (meter.copy(&step.time.lower)?, meter.copy(&step.time.upper)?),
                 bx,
                 ap,
             });
@@ -112,11 +162,16 @@ pub(super) fn check(
     // 2: witness-start
     let start_at = pointer(0, 0);
     let start = &trace.start;
-    let point: Option<Bx> = start
-        .enclosure
-        .iter()
-        .map(|x| x.as_point().map(|q| Interval::point(q.clone())))
-        .collect();
+    let mut point: Option<Bx> = Some(Vec::new());
+    for x in &start.enclosure {
+        match (x.as_point(), point.as_mut()) {
+            (Some(q), Some(bx)) => {
+                meter.growth(bx, 1)?;
+                bx.push(Interval::point(meter.copy(q)?, meter)?);
+            }
+            _ => point = None,
+        }
+    }
     let started = start.time.lower.is_zero() && start.time.upper.is_zero();
     let Some(p) = point.filter(|_| started) else {
         return reject(Rule::WitnessStart, start_at);
@@ -134,7 +189,7 @@ pub(super) fn check(
             break;
         }
     }
-    if !satisfied || !ws[0][0].time.0.is_zero() || !within(&p, &ws[0][0].bx) {
+    if !satisfied || !ws[0][0].time.0.is_zero() || !within(&p, &ws[0][0].bx, meter)? {
         return reject(Rule::WitnessStart, start_at);
     }
 
@@ -145,13 +200,14 @@ pub(super) fn check(
             let step = &ws[d][k];
             let mode = &mx.modes[step.mode];
             let start_instant = if k > 0 {
-                ws[d][k - 1].time.1.clone()
+                meter.copy(&ws[d][k - 1].time.1)?
             } else if d > 0 {
-                ws[d - 1][last_step(d - 1)].time.1.clone()
+                meter.copy(&ws[d - 1][last_step(d - 1)].time.1)?
             } else {
                 zero()
             };
-            if step.time != (start_instant.clone(), start_instant.add(&step.h)) {
+            let end_instant = meter.add(&start_instant, &step.h)?;
+            if step.time != (start_instant, end_instant) {
                 return reject(Rule::WitnessPicard, at);
             }
             for exp in mode.rates.iter().chain(std::iter::once(&mode.invariant)) {
@@ -160,7 +216,7 @@ pub(super) fn check(
                 }
             }
             let rates = machine.rates(mode, &step.ap).at(&at)?;
-            if !within(&tube(&step.bx, &step.h, &rates), &step.ap) {
+            if !within(&tube(&step.bx, &step.h, &rates, meter)?, &step.ap, meter)? {
                 return reject(Rule::WitnessPicard, at);
             }
             if machine.tri(&mode.invariant, &step.bx).at(&at)? != Tri::True {
@@ -173,7 +229,8 @@ pub(super) fn check(
             if k > 0 {
                 let before = &ws[d][k - 1];
                 let before_rates = machine.rates(&mx.modes[before.mode], &before.ap).at(&at)?;
-                if !within(&advance(&before.bx, &before.h, &before_rates), &step.bx) {
+                let advanced = advance(&before.bx, &before.h, &before_rates, meter)?;
+                if !within(&advanced, &step.bx, meter)? {
                     return reject(Rule::WitnessPicard, at);
                 }
             }
@@ -200,7 +257,7 @@ pub(super) fn check(
         if !jump.h.is_zero() || jump.time.0 != jump.time.1 {
             return reject(Rule::WitnessGuard, at);
         }
-        let tau = jump.time.0.clone();
+        let tau = meter.copy(&jump.time.0)?;
         let mode = &mx.modes[jump.mode];
         let transition_position = trace.jumps[d].transition;
         let Some(transition) = usize::try_from(transition_position)
@@ -227,7 +284,7 @@ pub(super) fn check(
                 .resets
                 .iter()
                 .any(|(variable, _, _)| *variable == i);
-            if !named && !within(std::slice::from_ref(&x[i]), std::slice::from_ref(slot)) {
+            if !named && !within(std::slice::from_ref(&x[i]), std::slice::from_ref(slot), meter)? {
                 return reject(Rule::WitnessGuard, at);
             }
         }
@@ -237,8 +294,9 @@ pub(super) fn check(
                 CompareOp::Eq => within(
                     std::slice::from_ref(&value),
                     std::slice::from_ref(&y[*variable]),
-                ),
-                other => compare(*other, &y[*variable], &value, &zero()) == Tri::True,
+                    meter,
+                )?,
+                other => compare(*other, &y[*variable], &value, &zero(), meter)? == Tri::True,
             };
             if !holds {
                 return reject(Rule::WitnessGuard, at);
@@ -248,19 +306,23 @@ pub(super) fn check(
             return reject(Rule::WitnessGuard, at);
         }
         let state = &trace.jumps[d].state;
-        let meets = |enclosure: &[ExactInterval], bx: &Bx| {
-            enclosure
-                .iter()
-                .zip(bx)
-                .all(|(e, b)| iv(e).intersect(b).is_some())
+        let meets = |enclosure: &[ExactInterval], bx: &Bx| -> Result<bool, HybridReplayRefusal> {
+            for (e, b) in enclosure.iter().zip(bx) {
+                if iv(e, meter)?.intersect(b, meter)?.is_none() {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
         };
-        if !(state.time.lower <= tau && tau <= state.time.upper) || !meets(&state.enclosure, y) {
+        let holds_tau = |time: &ExactInterval| -> Result<bool, HybridReplayRefusal> {
+            Ok(meter.compare(&time.lower, &tau)? != Ordering::Greater
+                && meter.compare(&tau, &time.upper)? != Ordering::Greater)
+        };
+        if !holds_tau(&state.time)? || !meets(&state.enclosure, y)? {
             return reject(Rule::WitnessGuard, at);
         }
         if let Some(before) = &trace.jumps[d].before {
-            if !(before.time.lower <= tau && tau <= before.time.upper)
-                || !meets(&before.enclosure, x)
-            {
+            if !holds_tau(&before.time)? || !meets(&before.enclosure, x)? {
                 return reject(Rule::WitnessGuard, at);
             }
         }
@@ -279,8 +341,8 @@ pub(super) fn check(
                 dwell: d,
                 step: k,
                 at_box: true,
-                time: (step.time.0.clone(), step.time.0.clone()),
-                state: step.bx.clone(),
+                time: (meter.copy(&step.time.0)?, meter.copy(&step.time.0)?),
+                state: copy_box(&step.bx, meter)?,
             });
             if steps_clock {
                 continue;
@@ -299,53 +361,40 @@ pub(super) fn check(
                     dwell: d,
                     step: k,
                     at_box: false,
-                    time: step.time.clone(),
-                    state: step.ap.clone(),
+                    time: pair(&step.time, meter)?,
+                    state: copy_box(&step.ap, meter)?,
                 });
             }
         }
     }
-    let mut order: Vec<usize> = (0..metas.len()).collect();
-    order.sort_by(|a, b| {
-        let (a, b) = (&metas[*a], &metas[*b]);
-        let end = |m: &Meta| {
-            if m.at_box {
-                m.time.0.clone()
-            } else {
-                m.time.1.clone()
-            }
-        };
-        a.dwell
-            .cmp(&b.dwell)
-            .then_with(|| end(a).cmp(&end(b)))
-            .then_with(|| b.at_box.cmp(&a.at_box))
-            .then_with(|| a.step.cmp(&b.step))
-    });
+    let order = reading_order(&metas, meter)?;
     let (spans, tail): (Vec<Span>, Option<ExactReal>) = if steps_clock {
-        (
-            (0..ws.len())
-                .map(|d| span(&natural(d), &natural(d)))
-                .collect(),
-            Some(natural(ws.len()).into()),
-        )
+        let mut spans = Vec::with_capacity(ws.len());
+        for d in 0..ws.len() {
+            let at = natural(d, meter)?;
+            spans.push(span(&at, &at, meter)?);
+        }
+        (spans, Some(natural(ws.len(), meter)?.into()))
     } else {
-        let spans = ws
-            .iter()
-            .map(|list| span(&list[0].time.0, &list[list.len() - 1].time.1))
-            .collect();
+        let mut spans = Vec::new();
+        meter.growth(&mut spans, ws.len())?;
+        for list in &ws {
+            spans.push(span(&list[0].time.0, &list[list.len() - 1].time.1, meter)?);
+        }
         (
             spans,
-            Some(ws[last_dwell][last_step(last_dwell)].time.1.clone().into()),
+            Some(meter.copy(&ws[last_dwell][last_step(last_dwell)].time.1)?.into()),
         )
     };
-    let reading_time = |m: &Meta| -> (Rational, Option<Rational>) {
+    let reading_time = |m: &Meta| -> Result<(Rational, Option<Rational>), HybridReplayRefusal> {
         if steps_clock {
-            (natural(m.dwell), Some(natural(m.dwell)))
+            let at = natural(m.dwell, meter)?;
+            Ok((meter.copy(&at)?, Some(at)))
         } else {
-            (m.time.0.clone(), Some(m.time.1.clone()))
+            Ok((meter.copy(&m.time.0)?, Some(meter.copy(&m.time.1)?)))
         }
     };
-    let whole = vec![Interval::whole(); n];
+    let whole = whole_box(n, meter)?;
     // The activations: the origin, or each box reading the guard admits.
     let mut activations: Vec<Activation> = Vec::new();
     let mut guard_undefined: Vec<(usize, Undefined)> = Vec::new();
@@ -359,16 +408,10 @@ pub(super) fn check(
             let admitted = match &eval.guard {
                 None => true,
                 Some(guard) => {
-                    let ext = ClaimEval::ext(
-                        &meta.state,
-                        &super::claim::Ctx {
-                            tail: {
-                                let mut tail = meta.state.clone();
-                                tail.extend(vec![Interval::whole(); eval.captures.len()]);
-                                tail
-                            },
-                        },
-                    );
+                    let mut tail = copy_box(&meta.state, meter)?;
+                    meter.growth(&mut tail, eval.captures.len())?;
+                    tail.extend(std::iter::repeat_with(Interval::whole).take(eval.captures.len()));
+                    let ext = ClaimEval::ext(&meta.state, &tail, meter)?;
                     let (tri, def) = machine.reading(guard, &ext).at(&at)?;
                     if let Def::No(undefined) = def {
                         guard_undefined.push((position, undefined));
@@ -386,8 +429,11 @@ pub(super) fn check(
     };
     for at in candidates {
         let (state, act) = match at {
-            None => (p.clone(), whole.clone()),
-            Some(position) => (metas[position].state.clone(), metas[position].state.clone()),
+            None => (copy_box(&p, meter)?, copy_box(&whole, meter)?),
+            Some(position) => (
+                copy_box(&metas[position].state, meter)?,
+                copy_box(&metas[position].state, meter)?,
+            ),
         };
         let place = at.map_or_else(
             || pointer(0, 0),
@@ -403,44 +449,61 @@ pub(super) fn check(
         }
         activations.push(Activation { at, status, vals });
     }
-    let horizon_end = |origin: &Rational| -> Option<Rational> {
+    let horizon_end = |origin: &Rational| -> Result<Option<Rational>, HybridReplayRefusal> {
         match (&claim.horizon, claim.clock) {
-            (Some(HybridHorizon::Seconds(h)), HybridClock::ModelTime) => Some(origin.add(h)),
-            (Some(HybridHorizon::Positions(c)), HybridClock::ModelSteps) => {
-                Some(origin.add(&natural(usize::try_from(*c).unwrap_or(usize::MAX))))
+            (Some(HybridHorizon::Seconds(h)), HybridClock::ModelTime) => {
+                meter.add(origin, h).map(Some)
             }
-            _ => None,
+            (Some(HybridHorizon::Positions(c)), HybridClock::ModelSteps) => {
+                let count = natural(usize::try_from(*c).unwrap_or(usize::MAX), meter)?;
+                meter.add(origin, &count).map(Some)
+            }
+            _ => Ok(None),
         }
     };
-    let decisive_of = |meta: &Meta, kind: HybridCounterexampleKind| Decisive {
-        position: meta.dwell,
-        time: ExactInterval::new(meta.time.0.clone(), meta.time.1.clone()),
-        enclosure: exact(&meta.state),
-        kind,
+    let decisive_of = |meta: &Meta,
+                       kind: HybridCounterexampleKind|
+     -> Result<Decisive, HybridReplayRefusal> {
+        let (low, high) = pair(&meta.time, meter)?;
+        Ok(Decisive {
+            position: meta.dwell,
+            time: ExactInterval::new(low, high),
+            enclosure: exact(&meta.state, meter)?,
+            kind,
+        })
     };
-    let undefined_kind = |meta: &Meta, site: ExpressionSite, undefined: &Undefined| {
-        HybridCounterexampleKind::UndefinedEvaluation {
+    let undefined_kind = |meta: &Meta,
+                          site: ExpressionSite,
+                          undefined: &Undefined|
+     -> Result<HybridCounterexampleKind, HybridReplayRefusal> {
+        let time_interval = if meta.at_box {
+            None
+        } else {
+            let (low, high) = pair(&meta.time, meter)?;
+            Some(ExactInterval::new(low, high))
+        };
+        Ok(HybridCounterexampleKind::UndefinedEvaluation {
             at: Box::new(UndefinedInstant {
                 state: meta.dwell,
-                time: ExactReal::Rational(meta.time.0.clone()),
-                time_interval: (!meta.at_box)
-                    .then(|| ExactInterval::new(meta.time.0.clone(), meta.time.1.clone())),
+                time: ExactReal::Rational(meter.copy(&meta.time.0)?),
+                time_interval,
                 locus: ExpressionLocus {
                     site,
                     term: undefined.locus.clone(),
                 },
             }),
             cause: undefined.cause,
-        }
+        })
     };
     let mut found: Option<Decisive> = None;
     'search: for (position, &index) in order.iter().enumerate() {
         let meta = &metas[index];
         let included: Vec<usize> = order[..=position].to_vec();
         for (a, activation) in activations.iter().enumerate() {
-            let origin_time = activation
-                .at
-                .map_or_else(zero, |reading| reading_time(&metas[reading]).0);
+            let origin_time = match activation.at {
+                None => zero(),
+                Some(reading) => reading_time(&metas[reading])?.0,
+            };
             let activation_position = activation.at.map(|reading| {
                 order
                     .iter()
@@ -450,14 +513,17 @@ pub(super) fn check(
             if activation_position.is_some_and(|ap| ap > position) {
                 continue;
             }
-            let in_region = horizon_end(&origin_time).is_none_or(|end| reading_time(meta).0 <= end);
+            let in_region = match horizon_end(&origin_time)? {
+                None => true,
+                Some(end) => meter.compare(&reading_time(meta)?.0, &end)? != Ordering::Greater,
+            };
             if let CapStatus::Undefined(undefined) = &activation.status {
                 let at_reading = activation
                     .at
                     .map_or(position == 0, |reading| reading == index);
                 if at_reading {
                     let site = ExpressionSite::Capture { capture: 0 };
-                    found = Some(decisive_of(meta, undefined_kind(meta, site, undefined)));
+                    found = Some(decisive_of(meta, undefined_kind(meta, site, undefined)?)?);
                     break 'search;
                 }
             }
@@ -467,8 +533,8 @@ pub(super) fn check(
             {
                 found = Some(decisive_of(
                     meta,
-                    undefined_kind(meta, ExpressionSite::Activation, undefined),
-                ));
+                    undefined_kind(meta, ExpressionSite::Activation, undefined)?,
+                )?);
                 break 'search;
             }
             if in_region {
@@ -476,42 +542,46 @@ pub(super) fn check(
                     if let Def::No(undefined) = def {
                         found = Some(decisive_of(
                             meta,
-                            undefined_kind(meta, ExpressionSite::ClaimAtom { atom }, undefined),
-                        ));
+                            undefined_kind(meta, ExpressionSite::ClaimAtom { atom }, undefined)?,
+                        )?);
                         break 'search;
                     }
                 }
             }
-            let readings: Vec<Reading> = metas
-                .iter()
-                .enumerate()
-                .map(|(i, m)| {
-                    let (lo, hi) = reading_time(m);
-                    Reading {
-                        step: m.step,
-                        segment: m.dwell,
-                        lo,
-                        hi,
-                        hi_closed: true,
-                        vals: activations[a].vals[i].clone(),
-                    }
-                })
-                .collect();
+            let mut readings: Vec<Reading> = Vec::with_capacity(metas.len());
+            for (i, m) in metas.iter().enumerate() {
+                let (lo, hi) = reading_time(m)?;
+                readings.push(Reading {
+                    step: m.step,
+                    segment: m.dwell,
+                    lo,
+                    hi,
+                    hi_closed: true,
+                    vals: activations[a].vals[i].clone(),
+                });
+            }
             let (timeline, signal) =
-                eval.formula_signal(&readings, &included, &spans, tail.clone());
+                eval.formula_signal(
+                    &readings,
+                    &included,
+                    &spans,
+                    tail.as_ref().map(|t| t.copy(meter)).transpose()?,
+                    meter,
+                )?;
             let value = match activation.at {
-                None => timeline.at_origin(&signal),
+                None => timeline.at_origin(&signal, meter)?,
                 Some(reading) => {
                     let m = &metas[reading];
                     super::super::signal::Timeline::value(
                         &signal,
                         m.dwell,
-                        &ExactReal::Rational(reading_time(m).0),
-                    )
+                        &ExactReal::Rational(reading_time(m)?.0),
+                        meter,
+                    )?
                 }
             };
             if value == Tri::False {
-                found = Some(decisive_of(meta, HybridCounterexampleKind::Formula));
+                found = Some(decisive_of(meta, HybridCounterexampleKind::Formula)?);
                 break 'search;
             }
         }

@@ -15,7 +15,8 @@ use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel, HybridClock, 
 use ix_trace_rs::implements;
 
 use super::{
-    ExactInterval, HybridCounterexampleKind, HybridReplayMeter, HybridReplayRefusal, HybridTrace,
+    ExactInterval, HybridCheck, HybridCheckBounds, HybridCounterexampleKind, HybridReplayRefusal,
+    HybridTrace,
 };
 use fsl_replay_base::proof_result::bound_dimension::BoundDimension;
 
@@ -50,7 +51,7 @@ pub struct Rejection {
 
 /// The decisive reading of an accepted witness (FSpec FR-652 "Readings and
 /// the decisive box").
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct Decisive {
     /// The trace state (dwell) whose position the reading is at.
     pub position: usize,
@@ -64,7 +65,7 @@ pub struct Decisive {
 }
 
 /// What an accepted certificate establishes.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum Acceptance {
     /// A proof's enclosure.
     Proof,
@@ -73,7 +74,7 @@ pub enum Acceptance {
 }
 
 /// The outcome of checking a certificate.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum CertificateOutcome {
     /// Every rule of the form passes.
     Accepted(Acceptance),
@@ -82,7 +83,7 @@ pub enum CertificateOutcome {
 }
 
 /// A `bounded-solver` proof's `horizon`, `jumps` and `exhaustive`.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ProofCoverage {
     /// The covered duration in seconds.
     pub horizon: Rational,
@@ -95,34 +96,40 @@ pub struct ProofCoverage {
 impl ProofCoverage {
     /// Independently require coverage of every state the claim can read.
     #[implements("FR-751-AC-10")]
-    fn covers_horizon(&self, clock: HybridClock, horizon: &HybridHorizon) -> bool {
-        if self.horizon < super::trace::zero() {
-            return false;
+    fn covers_horizon(
+        &self,
+        clock: HybridClock,
+        horizon: &HybridHorizon,
+        meter: &HybridCheck<'_>,
+    ) -> Result<bool, HybridReplayRefusal> {
+        if self.horizon.numerator().is_negative() {
+            return Ok(false);
         }
-        match (clock, horizon) {
+        Ok(match (clock, horizon) {
             (HybridClock::ModelTime, HybridHorizon::Seconds(required)) => {
-                self.horizon >= *required && self.exhaustive.contains(&BoundDimension::Time)
+                meter.compare(&self.horizon, required)? != std::cmp::Ordering::Less
+                    && self.exhaustive.contains(&BoundDimension::Time)
             }
             (HybridClock::ModelSteps, HybridHorizon::Positions(required)) => {
                 self.jumps >= *required
                     && (*required == 0 || self.exhaustive.contains(&BoundDimension::Jumps))
             }
             _ => false,
-        }
+        })
     }
 }
 
 #[cfg(test)]
 mod coverage_tests {
     use super::{BoundDimension, HybridClock, HybridHorizon, ProofCoverage};
-    use filament_exact::{Integer, Rational};
+    use crate::hybrid_replay::q;
     use ix_trace_rs::trace;
     use std::collections::BTreeSet;
 
     #[test]
     #[trace("FR-751-AC-10")]
     fn coverage_contract_requires_the_clock_dimension_and_exact_extent() {
-        let exact = |n: i64| Rational::from_integer(Integer::from(n));
+        let exact = q;
         let mut coverage = ProofCoverage {
             horizon: exact(2),
             jumps: 2,
@@ -160,6 +167,12 @@ pub(super) enum Fail {
     Fault(HybridReplayRefusal),
 }
 
+impl From<HybridReplayRefusal> for Fail {
+    fn from(fault: HybridReplayRefusal) -> Self {
+        Self::Fault(fault)
+    }
+}
+
 pub(super) fn reject<T>(rule: Rule, at: impl Into<String>) -> Result<T, Fail> {
     Err(Fail::Reject(rule, at.into()))
 }
@@ -170,11 +183,8 @@ pub(super) trait At<T> {
 }
 
 impl<T> At<T> for Result<T, Stop> {
-    fn at(self, pointer: &str) -> Result<T, Fail> {
-        self.map_err(|stop| match stop {
-            Stop::WorkLimit => Fail::Reject(Rule::WorkLimit, pointer.to_owned()),
-            Stop::Fault(fault) => Fail::Fault(fault),
-        })
+    fn at(self, _pointer: &str) -> Result<T, Fail> {
+        self.map_err(|Stop::Fault(fault)| Fail::Fault(fault))
     }
 }
 
@@ -187,27 +197,32 @@ pub(super) fn step_pointer(k: usize) -> String {
 ///
 /// `coverage` is the `bounded-solver` proof's `horizon`, `jumps` and
 /// `exhaustive` for a flowpipe; `trace` is the trace a witness accompanies.
-/// Each evaluation of one expression over one box is charged to `meter`; a
-/// check it stops is `Rejected { rule: work-limit }`.
+/// Boxes, constraints and witness evaluations are counted under the limits of
+/// `bounds`, and a coefficient over `hybrid.max_coefficient_bits` stops the
+/// check. A stop, a deadline or a cancellation is never `Accepted` and never a
+/// rejection. A semantic refusal of arithmetic on the certificate's content
+/// (a zero divisor) rejects the certificate as invalid.
 ///
 /// # Errors
 ///
 /// [`HybridReplayRefusal`] for a fault of the checked model: a claim whose
-/// model the package lacks or a call whose function cannot be expanded.
+/// model the package lacks or a call whose function cannot be expanded, or
+/// [`HybridReplayRefusal::Stopped`] when a bound, the deadline or a
+/// cancellation stopped the check.
 pub fn check_certificate(
     graph: &SourceCheckedGraph,
     claim: &CheckedHybridClaim,
     certificate: &HybridCertificate,
     coverage: Option<&ProofCoverage>,
     trace: Option<&HybridTrace>,
-    meter: &mut HybridReplayMeter,
+    bounds: &HybridCheckBounds,
 ) -> Result<CertificateOutcome, HybridReplayRefusal> {
     check_certificate_for(
         super::HybridInput::source(graph, claim)?,
         certificate,
         coverage,
         trace,
-        meter,
+        bounds,
     )
 }
 
@@ -222,27 +237,27 @@ pub enum ProbeOutcome {
 }
 
 /// Check a submitted certificate over the originally selected hybrid input.
-/// The check owns its expansion, evaluation, work meter and initial containment.
+/// The check owns its expansion, evaluation, counts and initial containment.
+/// Boxes, constraints and witness evaluations count under the limits of
+/// `bounds`, and a coefficient over `hybrid.max_coefficient_bits` stops the
+/// check. A stop, deadline or cancellation is never `Accepted` and never a
+/// rejection.
 #[implements("FR-751-AC-1", "FR-751-AC-8")]
 pub fn check_certificate_for(
     input: super::HybridInput<'_>,
     certificate: &HybridCertificate,
     coverage: Option<&ProofCoverage>,
     trace: Option<&HybridTrace>,
-    meter: &mut HybridReplayMeter,
+    bounds: &HybridCheckBounds,
 ) -> Result<CertificateOutcome, HybridReplayRefusal> {
-    meter.check_cancel()?;
+    let meter = &HybridCheck::certificate(bounds);
+    meter.poll()?;
+    admit_coefficients(meter, &certificate.body)?;
     let model = input.model();
     let claim = input.claim();
     let mut machine = Machine::with_functions(input.functions(), meter);
     let mx = match machine.expand_model(model) {
         Ok(mx) => mx,
-        Err(Stop::WorkLimit) => {
-            return Ok(CertificateOutcome::Rejected(Rejection {
-                rule: Rule::WorkLimit,
-                at: "/certificate".to_owned(),
-            }))
-        }
         Err(Stop::Fault(fault)) => return Err(fault),
     };
     let result = match &certificate.body {
@@ -262,8 +277,57 @@ pub fn check_certificate_for(
     match result {
         Ok(acceptance) => Ok(CertificateOutcome::Accepted(acceptance)),
         Err(Fail::Reject(rule, at)) => Ok(CertificateOutcome::Rejected(Rejection { rule, at })),
+        // A semantic refusal of arithmetic on the certificate's own content
+        // (a zero divisor) makes the certificate invalid; a stop of any
+        // kind decides nothing and stays an incomplete check.
+        Err(Fail::Fault(HybridReplayRefusal::Arithmetic(_))) => {
+            Ok(CertificateOutcome::Rejected(Rejection {
+                rule: Rule::BoxShape,
+                at: wire::ROOT.to_owned(),
+            }))
+        }
         Err(Fail::Fault(fault)) => Err(fault),
     }
+}
+
+/// Admit every exact rational the certificate states against
+/// `hybrid.max_coefficient_bits` before any rule reads it.
+fn admit_coefficients(
+    meter: &HybridCheck<'_>,
+    body: &wire::Body,
+) -> Result<(), HybridReplayRefusal> {
+    let steps: Vec<&wire::WireStep> = match body {
+        wire::Body::Inductive(boxes) => {
+            for bx in boxes {
+                admit_box(meter, bx)?;
+            }
+            return Ok(());
+        }
+        wire::Body::Flowpipe(steps) => steps.iter().collect(),
+        wire::Body::Witness(dwells) => dwells.iter().flatten().collect(),
+    };
+    for step in steps {
+        meter.admit_coefficient(&step.step)?;
+        admit_interval(meter, &step.time)?;
+        admit_box(meter, &step.bx)?;
+        admit_box(meter, &step.apriori)?;
+    }
+    Ok(())
+}
+
+fn admit_box(meter: &HybridCheck<'_>, bx: &wire::WireBox) -> Result<(), HybridReplayRefusal> {
+    for (_, interval) in &bx.0 {
+        admit_interval(meter, interval)?;
+    }
+    Ok(())
+}
+
+fn admit_interval(
+    meter: &HybridCheck<'_>,
+    interval: &ExactInterval,
+) -> Result<(), HybridReplayRefusal> {
+    meter.admit_coefficient(&interval.lower)?;
+    meter.admit_coefficient(&interval.upper)
 }
 
 /// The variable names of `model`, in declaration order.
@@ -277,18 +341,27 @@ pub(super) fn names(model: &CheckedHybridModel) -> Vec<&str> {
 
 /// A wire box as a typed box when its keys are exactly `names` and every
 /// interval has `lower <= upper` (rule `box-shape`).
-pub(super) fn shaped(bx: &wire::WireBox, names: &[&str]) -> Option<machine::Bx> {
+pub(super) fn shaped(
+    bx: &wire::WireBox,
+    names: &[&str],
+    meter: &HybridCheck<'_>,
+) -> Result<Option<machine::Bx>, HybridReplayRefusal> {
     if bx.0.len() != names.len() {
-        return None;
+        return Ok(None);
     }
-    names
-        .iter()
-        .map(|name| {
-            let (_, interval) = bx.0.iter().find(|(key, _)| key == name)?;
-            (interval.lower <= interval.upper).then(|| super::interval::Interval {
-                lower: Some(interval.lower.clone()),
-                upper: Some(interval.upper.clone()),
-            })
-        })
-        .collect()
+    let mut shaped = Vec::new();
+    meter.growth(&mut shaped, names.len())?;
+    for name in names {
+        let Some((_, interval)) = bx.0.iter().find(|(key, _)| key == name) else {
+            return Ok(None);
+        };
+        if meter.compare(&interval.lower, &interval.upper)? == std::cmp::Ordering::Greater {
+            return Ok(None);
+        }
+        shaped.push(super::interval::Interval {
+            lower: Some(meter.copy(&interval.lower)?),
+            upper: Some(meter.copy(&interval.upper)?),
+        });
+    }
+    Ok(Some(shaped))
 }

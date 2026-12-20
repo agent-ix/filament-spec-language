@@ -11,19 +11,33 @@ use crate::model_check::replay::{
 };
 use crate::refinement::protocol_system::{vocabulary::AbstractProtocolSystem, ProtocolSystemKind};
 use crate::refinement::ProtocolCandidate;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::protocol::{
     MemoryModel, ProtocolState, ProtocolSystem, ProtocolTransition,
 };
 use fsl_eval::simulation::SubjectTransition;
 use fsl_replay_base::certificate::simulation::vocabulary::{ConcreteFairness, ConcreteTransition};
-use fsl_replay_base::model_check::counterexample::ModelStep;
+use fsl_replay_base::model_check::counterexample::{
+    ClosureStutter, CounterexampleKind, Lasso, ModelStep, TimedPoint, UndefinedEvaluation,
+    UndefinedSite,
+};
 use ix_trace_rs::implements;
 
 fn project<S: SubjectTransition, T: SubjectTransition>(
     trace: &TemporalCounterexample<S>,
     transition: impl Fn(&S) -> Result<T, ReplayRefusal>,
     fairness: impl Fn(&S::Fairness) -> Result<T::Fairness, ReplayRefusal>,
+    ctx: &EvalContext<'_>,
 ) -> Result<TemporalCounterexample<T>, ReplayRefusal> {
+    let (bounds, storage) = (ctx.bounds(), ctx.builder());
+    let stopped = |stop| crate::model_check::replay::stop_refusal(ctx, stop);
+    let rational = |value: &Option<filament_exact::Rational>| {
+        value
+            .as_ref()
+            .map(|value| value.checked_copy(bounds, storage))
+            .transpose()
+            .map_err(stopped)
+    };
     Ok(TemporalCounterexample {
         initial_state: trace.initial_state,
         prefix: trace
@@ -33,7 +47,7 @@ fn project<S: SubjectTransition, T: SubjectTransition>(
                 Ok(ModelStep {
                     transition: transition(&step.transition)?,
                     post_state: step.post_state.clone(),
-                    delay: step.delay.clone(),
+                    delay: rational(&step.delay)?,
                 })
             })
             .collect::<Result<Vec<_>, ReplayRefusal>>()?,
@@ -43,12 +57,32 @@ fn project<S: SubjectTransition, T: SubjectTransition>(
             .iter()
             .map(fairness)
             .collect::<Result<Vec<_>, _>>()?,
-        kind: trace.kind.clone(),
-        lasso: trace.lasso.clone(),
+        kind: copy_kind(&trace.kind, ctx)?,
+        lasso: trace
+            .lasso
+            .as_ref()
+            .map(|lasso| {
+                Ok::<_, ReplayRefusal>(Lasso {
+                    entry: lasso.entry,
+                    terminal_stutter: lasso.terminal_stutter,
+                    terminal_stutter_delay: rational(&lasso.terminal_stutter_delay)?,
+                })
+            })
+            .transpose()?,
         blocked: trace.blocked.clone(),
         refinement: trace.refinement.clone(),
-        final_delay: trace.final_delay.clone(),
-        closure_stutters: trace.closure_stutters.clone(),
+        final_delay: rational(&trace.final_delay)?,
+        closure_stutters: trace
+            .closure_stutters
+            .iter()
+            .map(|stutter| {
+                Ok(ClosureStutter {
+                    site: stutter.site,
+                    post_state: stutter.post_state.clone(),
+                    delay: rational(&stutter.delay)?,
+                })
+            })
+            .collect::<Result<Vec<_>, ReplayRefusal>>()?,
     })
 }
 
@@ -57,16 +91,19 @@ fn project<S: SubjectTransition, T: SubjectTransition>(
 #[implements("FR-145-AC-9")]
 pub(super) fn timed_trace(
     trace: &TemporalCounterexample,
+    ctx: &EvalContext<'_>,
 ) -> Result<TemporalCounterexample<ConcreteTransition>, ReplayRefusal> {
     project(
         trace,
         |step| Ok(ConcreteTransition::Model(step.clone())),
         |member| Ok(ConcreteFairness::Model(member.clone())),
+        ctx,
     )
 }
 
 pub(super) fn model_trace(
     trace: &TemporalCounterexample<ConcreteTransition>,
+    ctx: &EvalContext<'_>,
 ) -> Result<TemporalCounterexample, ReplayRefusal> {
     let mismatch = || {
         refused(ModelTraceRefusal::TraceAlphabet {
@@ -84,6 +121,7 @@ pub(super) fn model_trace(
             ConcreteFairness::Model(member) => Ok(member.clone()),
             ConcreteFairness::Protocol(_) => Err(mismatch()),
         },
+        ctx,
     )
 }
 
@@ -97,6 +135,7 @@ pub(super) fn replay_protocol(
     refinement: &dyn RefinementRead,
     owner: &AbstractProtocolSystem<'_>,
     trace: &TemporalCounterexample<ConcreteTransition>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<ConcretePrefix>, ReplayRefusal> {
     let mismatch = || {
         refused(ModelTraceRefusal::TraceAlphabet {
@@ -114,6 +153,7 @@ pub(super) fn replay_protocol(
             ConcreteFairness::Protocol(member) => Ok(member.clone()),
             ConcreteFairness::Model(_) => Err(mismatch()),
         },
+        ctx,
     )?;
     crate::model_check::replay::send_records_in_place(&trace)?;
     let fairness = protocol_authored_fairness_set(
@@ -125,11 +165,11 @@ pub(super) fn replay_protocol(
     )
     .map_err(|_| fault("concrete-protocol-fairness-resolves"))?;
     let replayed = match &owner.inner {
-        ProtocolSystemKind::Sc(system) => reexecute_protocol(system, &trace, ProtocolCandidate::Sc),
+        ProtocolSystemKind::Sc(system) => reexecute_protocol(system, &trace, ProtocolCandidate::Sc, ctx),
         ProtocolSystemKind::Tso(system) => {
-            reexecute_protocol(system, &trace, ProtocolCandidate::Tso)
+            reexecute_protocol(system, &trace, ProtocolCandidate::Tso, ctx)
         }
-        ProtocolSystemKind::Ra(system) => reexecute_protocol(system, &trace, ProtocolCandidate::Ra),
+        ProtocolSystemKind::Ra(system) => reexecute_protocol(system, &trace, ProtocolCandidate::Ra, ctx),
     }?;
     if trace.fairness != fairness {
         return Err(refused(ModelTraceRefusal::ProtocolFairnessSet {
@@ -145,8 +185,9 @@ fn reexecute_protocol<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     trace: &TemporalCounterexample<ProtocolTransition>,
     wrap: fn(ProtocolState<M>) -> ProtocolCandidate,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<ConcretePrefix>, ReplayRefusal> {
-    let Some((prefix, _)) = replay_prefix(system, trace, &PROTOCOL_STEPS)? else {
+    let Some((prefix, _)) = replay_prefix(system, trace, &PROTOCOL_STEPS, ctx)? else {
         return Ok(None);
     };
     if let Some(lasso) = trace.lasso.as_ref() {
@@ -159,9 +200,11 @@ fn reexecute_protocol<M: MemoryModel>(
                     let model_key = |state: &ProtocolState<M>| {
                         system
                             .model()
-                            .state_key_of(state.model().state())
+                            .state_key_of(state.model().state(), ctx)
                             .map(|(bytes, _)| bytes)
-                            .map_err(|_| fault("concrete-model-state-encodes"))
+                            .map_err(|error| {
+                                crate::model_check::graph_replay::key_fault(ctx, error, "concrete-model-state-encodes")
+                            })
                     };
                     if model_key(&entry.state)? == model_key(&last.state)? {
                         return Err(refused(ModelTraceRefusal::LoopDrifts {
@@ -171,7 +214,7 @@ fn reexecute_protocol<M: MemoryModel>(
                 }
             }
         }
-        close_loop(system, &prefix, lasso.clone())?;
+        close_loop(system, &prefix, lasso, ctx)?;
     }
     let (positions, candidates) = prefix
         .into_iter()
@@ -197,6 +240,7 @@ pub(super) fn check_fairness(
     trace: &TemporalCounterexample<ConcreteTransition>,
     trail: &[super::RefinementPosition],
     lasso: &super::Lasso,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<super::Found, ReplayRefusal> {
     let mut states = Vec::with_capacity(trail.len());
     for (position, (source, step)) in trail
@@ -211,9 +255,9 @@ pub(super) fn check_fairness(
         let ConcreteTransition::Protocol(taken) = &step.transition else {
             return Err(fault("protocol-loop-has-a-protocol-step"));
         };
-        let expansion = match super::protocol_successors(owner, candidate) {
+        let expansion = match super::protocol_successors(owner, candidate, ctx) {
             Ok(expansion) => expansion,
-            Err(stop) => return super::expansion_stop(owner, stop),
+            Err(stop) => return super::expansion_stop(owner, stop, ctx),
         };
         states.push(LoopState {
             position,
@@ -234,9 +278,9 @@ pub(super) fn check_fairness(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let unfair = match &owner.inner {
-        ProtocolSystemKind::Sc(system) => unfair_member(system, &states, lasso.clone(), &fairness),
-        ProtocolSystemKind::Tso(system) => unfair_member(system, &states, lasso.clone(), &fairness),
-        ProtocolSystemKind::Ra(system) => unfair_member(system, &states, lasso.clone(), &fairness),
+        ProtocolSystemKind::Sc(system) => unfair_member(system, &states, lasso, &fairness),
+        ProtocolSystemKind::Tso(system) => unfair_member(system, &states, lasso, &fairness),
+        ProtocolSystemKind::Ra(system) => unfair_member(system, &states, lasso, &fairness),
     }?;
     if let Some(constraint) = unfair {
         return Err(refused(ModelTraceRefusal::UnfairProtocolLasso {
@@ -260,10 +304,11 @@ pub(super) fn relation_successors(
     systems: &super::RefinementSystems<'_>,
     position: &super::RefinementPosition,
     model: &fsl_eval::simulation::model::ModelSimState,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<RelationExpansion, fsl_eval::simulation::ExpansionStop> {
     use fsl_eval::simulation::{Expansion, TransitionSystem};
     if let (Some(owner), Some(state)) = (&systems.concrete_protocol, &position.concrete_protocol) {
-        let expansion = super::protocol_successors(owner, state)?;
+        let expansion = super::protocol_successors(owner, state, ctx)?;
         let successors = expansion
             .successors
             .into_iter()
@@ -284,7 +329,7 @@ pub(super) fn relation_successors(
             findings: expansion.findings,
         })
     } else {
-        let expansion = systems.concrete.successors(model)?;
+        let expansion = systems.concrete.successors(model, ctx)?;
         let successors = expansion
             .successors
             .into_iter()
@@ -295,4 +340,56 @@ pub(super) fn relation_successors(
             findings: expansion.findings,
         })
     }
+}
+
+/// A copy of a counterexample's kind under the route's bounds.
+fn copy_kind(
+    kind: &CounterexampleKind,
+    ctx: &EvalContext<'_>,
+) -> Result<CounterexampleKind, ReplayRefusal> {
+    let (bounds, storage) = (ctx.bounds(), ctx.builder());
+    let stopped = |stop| crate::model_check::replay::stop_refusal(ctx, stop);
+    Ok(match kind {
+        CounterexampleKind::Formula => CounterexampleKind::Formula,
+        CounterexampleKind::Deadlock => CounterexampleKind::Deadlock,
+        CounterexampleKind::TimeLock => CounterexampleKind::TimeLock,
+        CounterexampleKind::Race(race) => CounterexampleKind::Race(race.clone()),
+        CounterexampleKind::LoopProof(proof) => CounterexampleKind::LoopProof(*proof),
+        CounterexampleKind::UndefinedEvaluation(evaluation) => {
+            let site = &evaluation.site;
+            let time =
+                match &site.time {
+                    Some(point) => {
+                        let mut clocks = Vec::new();
+                        clocks.try_reserve_exact(point.clocks.len()).map_err(|_| {
+                            stopped(filament_exact::Stop::Physical(
+                                filament_exact::PhysicalStop::Allocation {
+                                    requested_bytes: point.clocks.len().saturating_mul(
+                                        std::mem::size_of::<filament_exact::Rational>(),
+                                    ),
+                                },
+                            ))
+                        })?;
+                        for clock in &point.clocks {
+                            clocks.push(clock.checked_copy(bounds, storage).map_err(stopped)?);
+                        }
+                        Some(Box::new(TimedPoint {
+                            stamp: point.stamp.checked_copy(bounds, storage).map_err(stopped)?,
+                            clocks,
+                        }))
+                    }
+                    None => None,
+                };
+            CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
+                site: UndefinedSite {
+                    position: site.position,
+                    state_key: site.state_key.clone(),
+                    locus: site.locus.clone(),
+                    transition: site.transition.clone(),
+                    time,
+                },
+                cause: evaluation.cause.clone(),
+            })
+        }
+    })
 }
