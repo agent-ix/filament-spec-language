@@ -187,21 +187,14 @@ mod tests {
     fn nested_options_spell_each_level_without_a_deep_call_stack() {
         let (bounds, storage) = context();
         let depth = 2_000;
-        let mut value_type = ValueType::Boolean;
         let mut value = Value::Boolean(true);
+        // Caller-admitted payloads keep each level's declared type flat, so
+        // the fixture's storage stays linear in its depth.
         for _ in 0..depth {
-            let payload_type = value_type;
-            value_type = ValueType::option(
-                payload_type
-                    .checked_copy(&bounds, &storage)
-                    .expect("copies"),
-                &bounds,
-                &storage,
-            )
-            .expect("option type");
-            value = OptionValue::construct_admitted(payload_type, Some(value), &bounds, &storage)
-                .completed()
-                .expect("option value");
+            value =
+                OptionValue::construct_admitted(ValueType::Boolean, Some(value), &bounds, &storage)
+                    .completed()
+                    .expect("option value");
         }
         let expected = "some(".repeat(depth) + "true" + &")".repeat(depth);
         let text = std::thread::scope(|scope| {

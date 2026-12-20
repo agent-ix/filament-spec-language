@@ -9933,7 +9933,7 @@ fn walked_operands(
     content: &NodeContent,
     exact: super::exact_ops::Exact<'_>,
 ) -> Result<Vec<filament_exact::PathSegment>, filament_exact::Stop> {
-    use filament_exact::{PathSegment, PathSegmentView, Stop};
+    use filament_exact::{PathSegment, Stop};
     struct Walk<'e> {
         exact: super::exact_ops::Exact<'e>,
         /// The first stop a step met; the walk ends refused with it.
@@ -9992,13 +9992,15 @@ fn walked_operands(
             }
             self.operands
                 .push(PathSegment::Text(key.package().to_owned()));
-            for segment in key.view().path() {
+            // A nested segment is a shared handle to the key's own child.
+            for segment in filament_exact::RankedNode::segments(key) {
                 let segment = match segment {
-                    PathSegmentView::Text(text) => PathSegment::Text(text.to_owned()),
-                    PathSegmentView::Node(nested) => match owned_key(nested, self.exact) {
-                        Ok(nested) => PathSegment::Node(nested),
-                        Err(stop) => return self.fail(stop),
-                    },
+                    filament_exact::RankedSegment::Leaf { text, .. } => {
+                        PathSegment::Text(text.to_owned())
+                    }
+                    filament_exact::RankedSegment::Child(nested) => {
+                        PathSegment::Node(nested.clone())
+                    }
                 };
                 self.operands.push(segment);
             }
