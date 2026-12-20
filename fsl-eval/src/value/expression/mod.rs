@@ -535,9 +535,7 @@ pub fn evaluate_history_update(
         .reads()
         .map(|(location, observation)| (location.clone(), observation))
         .collect();
-    #[cfg(feature = "test-support")]
-    let mut allocation = history_update_allocation::reservation();
-    let machine = Machine::with_pre(
+    Machine::with_pre(
         package.checked().scope(),
         package.checked(),
         Some(package.clock_declaration_table()),
@@ -548,13 +546,8 @@ pub fn evaluate_history_update(
         },
         ctx,
         package.checked().dispatch_tables(),
-    );
-    #[cfg(feature = "test-support")]
-    let machine = match allocation.as_mut() {
-        Some(allocation) => machine.with_ordinary_allocation(allocation),
-        None => machine,
-    };
-    machine.run(row.body().root(), row.slots(), bindings)
+    )
+    .run(row.body().root(), row.slots(), bindings)
 }
 
 /// FR-179: evaluate a checked relation body over one transition per execution.
