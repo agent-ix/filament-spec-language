@@ -541,7 +541,7 @@ fn tc_444_claim_selection_comes_after_the_function_and_before_the_join() {
         ReplayRefusal::UnknownFunction { .. }
     ));
     let mut stray = build();
-    stray.source = ReplaySource::Input(vec![
+    stray.source = std::sync::Arc::new(ReplaySource::Input(vec![
         CanonicalAssignment {
             parameter: x,
             value: int(0),
@@ -550,7 +550,7 @@ fn tc_444_claim_selection_comes_after_the_function_and_before_the_join() {
             parameter: fsl_replay_base::test_support::fixture_node(0x22),
             value: int(0),
         },
-    ]);
+    ]));
     assert!(matches!(
         replay_function_control(stray, ReplayLimits::default()).unwrap_err(),
         ReplayRefusal::ClaimOccurrence { .. }

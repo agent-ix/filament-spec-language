@@ -1136,8 +1136,10 @@ fn tc_444_a_domain_package_comes_from_the_byte_provision() {
     };
 
     let mut with_package = wire();
+    with_package.documents.push(document.clone());
+    recompile_wire(with_package).expect("the supplied package reaches I1");
+    let mut with_package = wire();
     with_package.documents.push(document);
-    recompile_wire(with_package.clone()).expect("the supplied package reaches I1");
     function_replay_refuses_without_source_observation(with_package);
 
     let refused = recompile_wire(wire()).unwrap_err();
@@ -1538,8 +1540,17 @@ fn tc_444_the_package_reference_recompiles_multiple_sources() {
             .push(serde_json::json!({"authority": AUTHORITY, "identity": "test:other"}))
     });
     two.byte_provision
+        .push((AUTHORITY.to_owned(), "test:other".to_owned(), other.clone()));
+    recompile_wire(two).expect("both referenced sources recompile together");
+    let mut two = small(7);
+    two.package = crate::package_mutation_fixture::mutate_raw_package(&two.package, |package| {
+        package["lock"]["sources"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"authority": AUTHORITY, "identity": "test:other"}))
+    });
+    two.byte_provision
         .push((AUTHORITY.to_owned(), "test:other".to_owned(), other));
-    recompile_wire(two.clone()).expect("both referenced sources recompile together");
     function_replay_refuses_without_source_observation(two);
 }
 
@@ -1770,7 +1781,25 @@ fn transitive_only_library_source_reaches_replay() {
         .byte_provision
         .iter()
         .any(|(_, identity, _)| identity == "test:c"));
-    recompile_wire(wire.clone()).expect("transitive C reaches the recompiled package");
+    recompile_wire(wire).expect("transitive C reaches the recompiled package");
+    let compiled = spine(
+        &source,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+    );
+    let mut wire = request(
+        source.as_bytes(),
+        &compiled,
+        name(&["q"]),
+        input(parameter(&compiled, "q", 0), 3),
+    );
+    wire.dependencies = vec![
+        entry("test/b", vec![source_ref("test:b")]),
+        entry("test/c", vec![source_ref("test:c")]),
+    ];
+    wire.byte_provision = vec![
+        (AUTHORITY.to_owned(), "test:b".to_owned(), b.as_bytes().to_vec()),
+        (AUTHORITY.to_owned(), "test:c".to_owned(), c.as_bytes().to_vec()),
+    ];
     function_replay_refuses_without_source_observation(wire);
 }
 
@@ -1807,10 +1836,10 @@ fn call_site_with_a_dependency_input_keys_a_request_replay_accepts() {
     assert_eq!(parameter.as_str(), "x");
 
     let mut wire = importing.request(vec![importing.units_entry()], &[importing.units.as_bytes()]);
-    wire.source = input(node.clone(), 3);
+    wire.source = std::sync::Arc::new(input(node.clone(), 3));
     recompile_wire(wire).expect("call_site parameter key reaches the recompiled request");
     let mut refusal_wire = importing.request(vec![importing.units_entry()], &[importing.units.as_bytes()]);
-    refusal_wire.source = input(node.clone(), 3);
+    refusal_wire.source = std::sync::Arc::new(input(node.clone(), 3));
     function_replay_refuses_without_source_observation(refusal_wire);
 
     let refusal = locate(&fsl_replay_spine::spine::DependencyInput::default())
@@ -2835,8 +2864,8 @@ fn tc_904_an_integer_function_diverges_from_the_generated_outcome() {
     else {
         panic!("inc(3) is 4, not 5");
     };
-    assert!(fsl.same_as(&integer(4)), "{fsl:?}");
-    assert!(generated.same_as(&integer(5)), "{generated:?}");
+    assert!(fsl.same_as(&integer(4)).expect("bounded comparison"), "{fsl:?}");
+    assert!(generated.same_as(&integer(5)).expect("bounded comparison"), "{generated:?}");
 
     let report = replay_generated(
         parity("inc", 3),
@@ -2846,7 +2875,7 @@ fn tc_904_an_integer_function_diverges_from_the_generated_outcome() {
     let ValueParityResult::Diverged { fsl, .. } = report.result() else {
         panic!("inc(3) is a value, not out of range");
     };
-    assert!(fsl.same_as(&integer(4)), "{fsl:?}");
+    assert!(fsl.same_as(&integer(4)).expect("bounded comparison"), "{fsl:?}");
 }
 
 /// FR-357-AC-1: a `Rational`-valued function's generated value differs from
@@ -2858,8 +2887,8 @@ fn tc_904_a_rational_function_diverges_from_the_generated_outcome() {
     let ValueParityResult::Diverged { fsl, generated, .. } = report.result() else {
         panic!("inv(2) is 1/2, not 1/3");
     };
-    assert!(fsl.same_as(&one_over(2)), "{fsl:?}");
-    assert!(generated.same_as(&one_over(3)), "{generated:?}");
+    assert!(fsl.same_as(&one_over(2)).expect("bounded comparison"), "{fsl:?}");
+    assert!(generated.same_as(&one_over(3)).expect("bounded comparison"), "{generated:?}");
 }
 
 /// FR-357-AC-2: a generated outcome equal to FSL's settles `Agrees`: the counterexample does not reproduce.
@@ -2871,7 +2900,7 @@ fn tc_904_an_integer_function_agrees_with_the_generated_outcome() {
         panic!("inc(3) is 4");
     };
     let outcome = agreement.outcome().expect("a retained outcome");
-    assert!(outcome.same_as(&integer(4)), "{outcome:?}");
+    assert!(outcome.same_as(&integer(4)).expect("bounded comparison"), "{outcome:?}");
 }
 
 /// FR-357-AC-2: the same for a `Rational`-valued function.
@@ -2883,7 +2912,7 @@ fn tc_904_a_rational_function_agrees_with_the_generated_outcome() {
         panic!("inv(2) is 1/2");
     };
     let outcome = agreement.outcome().expect("a retained outcome");
-    assert!(outcome.same_as(&one_over(2)), "{outcome:?}");
+    assert!(outcome.same_as(&one_over(2)).expect("bounded comparison"), "{outcome:?}");
 }
 
 /// FR-357-AC-3: bindings that fail S6a admission -- a value outside a
@@ -2999,7 +3028,7 @@ fn tc_904_a_starved_function_evaluation_is_incomplete() {
         "{report:?}"
     );
     assert!(matches!(
-        report.terminal_value(),
+        report.into_terminal_value(),
         TerminalValue::Incomplete(fsl_replay_base::result::terminal_data::IncompleteCause::ResourceExhausted)
     ));
 }
@@ -3348,7 +3377,7 @@ mod operator_arm {
             let sent_operation = sent_claim.operation.clone();
             let expected = minted(&sent_claim);
             let report = replayed(sent_claim);
-            assert!(agreed(&report).same_as(&exact_value(value)));
+            assert!(agreed(&report).same_as(&exact_value(value)).expect("bounded comparison"));
             let OperatorParityResult::Agrees { agreement } = report.result() else {
                 unreachable!()
             };
@@ -3381,8 +3410,8 @@ mod operator_arm {
             let OperatorParityResult::Diverged { exact: found, .. } = report.result() else {
                 panic!("expected a divergence: {:?}", report.result());
             };
-            assert!(found.same_as(&exact), "{found:?}");
-            assert!(matches!(report.terminal_value(), TerminalValue::Failed));
+            assert!(found.same_as(&exact).expect("bounded comparison"), "{found:?}");
+            assert!(matches!(report.into_terminal_value(), TerminalValue::Failed));
         }
     }
 
@@ -3392,7 +3421,7 @@ mod operator_arm {
     #[test]
     fn tc_904_a_native_refusal_agrees_iff_the_exact_result_is_out_of_range() {
         let report = replayed(claim(mul(100, 2), NativeOutcome::RefusedOutOfRange));
-        assert!(agreed(&report).same_as(&ScalarOutcome::OutOfRange));
+        assert!(agreed(&report).same_as(&ScalarOutcome::OutOfRange).expect("bounded comparison"));
         let report = replayed(claim(add(2, 1), NativeOutcome::RefusedOutOfRange));
         assert!(matches!(
             report.result(),
@@ -3434,7 +3463,7 @@ mod operator_arm {
             assert!(
                 matches!(report.result(), OperatorParityResult::GeneratedFault(found) if *found == fault)
             );
-            assert!(matches!(report.terminal_value(), TerminalValue::Failed));
+            assert!(matches!(report.into_terminal_value(), TerminalValue::Failed));
         }
     }
 
@@ -3454,7 +3483,7 @@ mod operator_arm {
             report.result()
         );
         assert!(matches!(
-            report.terminal_value(),
+            report.into_terminal_value(),
             TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
                 Code::InvalidRuntimeInput
             ))
@@ -3538,17 +3567,17 @@ mod operator_arm {
     fn tc_904_an_agreement_is_inconclusive_and_nothing_is_refuted() {
         let agrees = replayed(claim(add(41, 1), completed(42)));
         let TerminalValue::Inconclusive(InconclusiveCause::ScalarAgrees(agreement)) =
-            agrees.terminal_value()
+            agrees.into_terminal_value()
         else {
             panic!("an agreement is inconclusive with ScalarAgrees");
         };
         assert!(matches!(agreement.claim(), Some(ScalarClaim::Operator(_))));
         let outcome = agreement.outcome().expect("a retained outcome");
-        assert!(outcome.same_as(&exact_value(42)));
+        assert!(outcome.same_as(&exact_value(42)).expect("bounded comparison"));
         let diverged = replayed(claim(add(41, 1), completed(43)));
-        assert!(matches!(diverged.terminal_value(), TerminalValue::Failed));
-        assert!(!matches!(agrees.terminal_value(), TerminalValue::Refuted));
-        assert!(!matches!(diverged.terminal_value(), TerminalValue::Refuted));
+        assert!(matches!(diverged.into_terminal_value(), TerminalValue::Failed));
+        assert!(!matches!(agrees.into_terminal_value(), TerminalValue::Refuted));
+        assert!(!matches!(diverged.into_terminal_value(), TerminalValue::Refuted));
     }
 
     /// FR-357-AC-10: an exact evaluation starved of its limits has no outcome.
@@ -3566,7 +3595,7 @@ mod operator_arm {
             OperatorParityResult::Incomplete(_)
         ));
         assert!(matches!(
-            report.terminal_value(),
+            report.into_terminal_value(),
             TerminalValue::Incomplete(fsl_replay_base::result::terminal_data::IncompleteCause::ResourceExhausted)
         ));
     }
@@ -3577,20 +3606,22 @@ mod operator_arm {
     #[trace("TC-904", "FR-357-AC-11")]
     #[test]
     fn tc_904_a_raised_replay_input_bound_admits_what_the_default_refuses() {
-        let claim = claim_raw(fsl_replay_base::test_support::fixture_node(7), add(2, 1), completed(3));
-        let (_, function) = site(&claim.operation);
-        let mut wire = wire_for(function, &claim);
+        let make_claim = || claim_raw(fsl_replay_base::test_support::fixture_node(7), add(2, 1), completed(3));
         let above = fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES * 2;
-        wire.stage_limits.insert("s1.input_bytes".to_owned(), above);
-        let report =
-            replay_operator_parity_with_input(wire.clone(), claim.clone(), ReplayLimits::default());
+        let first_claim = make_claim();
+        let mut first_wire = wire_for("add", &first_claim);
+        first_wire.stage_limits.insert("s1.input_bytes".to_owned(), above);
+        let report = replay_operator_parity_with_input(first_wire, first_claim, ReplayLimits::default());
         assert!(matches!(
             report.result(),
             OperatorParityResult::Refused(refusal)
                 if matches!(**refusal, ReplayRefusal::LimitAboveReader(_))
         ));
         let raised = ReplayLimits::default().with_input_bytes(above);
-        let report = replay_operator_parity_with_input(wire, claim, raised);
+        let second_claim = make_claim();
+        let mut second_wire = wire_for("add", &second_claim);
+        second_wire.stage_limits.insert("s1.input_bytes".to_owned(), above);
+        let report = replay_operator_parity_with_input(second_wire, second_claim, raised);
         assert!(matches!(
             report.result(),
             OperatorParityResult::Refused(refusal)
@@ -3621,7 +3652,7 @@ mod operator_arm {
                 panic!("{:?}", report.result());
             };
             let code = refusal.code();
-            let settled = report.terminal_value();
+            let settled = report.into_terminal_value();
             (refusal.to_string(), code, settled, report)
         };
         let stale_code =
@@ -3746,16 +3777,16 @@ mod operator_arm {
             assert_eq!(report.claim(), &expected, "{expected_kind}");
         }
         let base = claim(add(41, 1), completed(42));
-        let mut other_node = base.clone();
+        let mut other_node = claim(add(41, 1), completed(42));
         other_node.node = node_of("filament.op.integer.mul");
-        let mut other_range = base.clone();
+        let mut other_range = claim(add(41, 1), completed(42));
         other_range.result_range = range(-100, 100);
-        let mut other_limits = base.clone();
+        let mut other_limits = claim(add(41, 1), completed(42));
         other_limits.limits = ValueLimits {
             integer_bits: 7,
             ..UNLIMITED
         };
-        let mut other_outcome = base.clone();
+        let mut other_outcome = claim(add(41, 1), completed(42));
         other_outcome.generated = completed(43);
         for other in [
             claim(add(40, 1), completed(42)),
@@ -3909,7 +3940,7 @@ mod operator_arm {
     #[test]
     fn tc_904_an_inline_literal_the_node_has_is_accepted_and_one_it_lacks_is_refused() {
         let accepted = replayed(claim(add(2, 1), completed(3)));
-        assert!(agreed(&accepted).same_as(&exact_value(3)));
+        assert!(agreed(&accepted).same_as(&exact_value(3)).expect("bounded comparison"));
         let mut literal_for_child = claim(add(2, 1), completed(3));
         if let ScalarOperation::Add { left, .. } = &mut literal_for_child.operation {
             *left = ScalarOperand::literal(2);
@@ -4092,12 +4123,21 @@ fn tc_913_wide_integer_inputs_join_without_narrowing() {
                 WitnessValue::Integer(value),
             ),
         );
-        let control = function_control(wire.clone())
+        let control = function_control(wire)
             .unwrap_or_else(|refusal| panic!("{declared}: {refusal:?}"));
         assert_eq!(
             joined_arguments(&control).unwrap_or_else(|refusal| panic!("{declared}: {refusal:?}")),
             vec![WitnessValue::Integer(value)],
             "{declared}"
+        );
+        let wire = request(
+            source.as_bytes(),
+            &compiled,
+            name(&["wide"]),
+            typed_input(
+                parameter(&compiled, "wide", 0),
+                WitnessValue::Integer(value),
+            ),
         );
         function_replay_refuses_without_source_observation(wire);
     }
