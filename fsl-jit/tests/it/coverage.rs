@@ -195,11 +195,7 @@ fn covered_floor_values_and_the_rational_example_use_exact_value_handles() {
         matches!(rational_to_integer.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value))) if value == Integer::from(3_i64))
     );
 
-    let text = filament_exact::admit_text(
-        &filament_exact::TextPayload::from_utf8(b"value").expect("text payload"),
-        &filament_exact::TextType::new(0, 8, filament_exact::TextProfile::Nfc).expect("text type"),
-        &mut filament_exact::Meter::new(crate::common::UNLIMITED),
-    );
+    let text = crate::common::admitted_text(b"value");
     let Outcome::Completed(text) = text else {
         panic!("the text argument is admitted");
     };
@@ -207,16 +203,8 @@ fn covered_floor_values_and_the_rational_example_use_exact_value_handles() {
         compared_call(&package, &prepared, "text", &[Value::Text(text)]).outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Text(_)))
     ));
-    let text_a = filament_exact::admit_text(
-        &filament_exact::TextPayload::from_utf8(b"a").expect("text payload"),
-        &filament_exact::TextType::new(0, 8, filament_exact::TextProfile::Nfc).expect("text type"),
-        &mut filament_exact::Meter::new(crate::common::UNLIMITED),
-    );
-    let text_b = filament_exact::admit_text(
-        &filament_exact::TextPayload::from_utf8(b"b").expect("text payload"),
-        &filament_exact::TextType::new(0, 8, filament_exact::TextProfile::Nfc).expect("text type"),
-        &mut filament_exact::Meter::new(crate::common::UNLIMITED),
-    );
+    let text_a = crate::common::admitted_text(b"a");
+    let text_b = crate::common::admitted_text(b"b");
     let (Outcome::Completed(text_a), Outcome::Completed(text_b)) = (text_a, text_b) else {
         panic!("text ordering arguments are admitted");
     };
@@ -237,11 +225,7 @@ fn covered_floor_values_and_the_rational_example_use_exact_value_handles() {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(size)))
             if size == Integer::from(1_i64)
     ));
-    let digits = filament_exact::admit_text(
-        &filament_exact::TextPayload::from_utf8(b"42").expect("text payload"),
-        &filament_exact::TextType::new(0, 8, filament_exact::TextProfile::Nfc).expect("text type"),
-        &mut filament_exact::Meter::new(crate::common::UNLIMITED),
-    );
+    let digits = crate::common::admitted_text(b"42");
     let Outcome::Completed(digits) = digits else {
         panic!("the numeric text argument is admitted");
     };
@@ -351,12 +335,11 @@ fn jit_executes_map_filter_count_sum_and_fold() {
                 .expect("the cardinality bound is non-empty"),
         ),
     );
-    let sequence = filament_exact::form(
+    let sequence = crate::common::admitted_form(
         &sequence_type,
         [1_i64, 2]
             .map(|value| Value::Integer(Integer::from(value)))
             .to_vec(),
-        &mut filament_exact::Meter::new(crate::common::UNLIMITED),
     );
     let Outcome::Completed(input @ Value::Collection(_)) = sequence else {
         panic!("the input sequence is admitted");
@@ -414,23 +397,27 @@ fn bounded_fold_step_uses_register_operand() {
                 .expect("the cardinality bound is non-empty"),
         ),
     );
-    let input = filament_exact::form(
+    let input = crate::common::admitted_form(
         &sequence_type,
         [1_i64, 2]
             .map(|value| Value::Integer(Integer::from(value)))
             .to_vec(),
-        &mut filament_exact::Meter::new(crate::common::UNLIMITED),
     );
     let Outcome::Completed(input @ Value::Collection(_)) = input else {
         panic!("the input sequence is admitted");
     };
     let arguments = [input];
 
-    let reference = interpreted(&package, "folded", &arguments, crate::common::UNLIMITED);
-    let actual = jitted(&prepared, "folded", &arguments, crate::common::UNLIMITED);
+    let reference = interpreted(&package, "folded", &arguments, crate::common::ROOMY);
+    let actual = jitted(
+        &prepared,
+        &package,
+        "folded",
+        &arguments,
+        crate::common::ROOMY,
+    );
 
     assert_eq!(actual.result, reference.result);
-    assert_eq!(actual.charges, reference.charges);
 }
 
 const SOURCE: &str = "\
@@ -454,9 +441,9 @@ fn a_parameter_of_an_unlisted_type_is_listed_with_that_type_and_the_rest_are_pre
         *construct,
         UntranslatableConstruct::ValueType(Box::new(ValueType::Timestamp))
     );
-    let called = jitted_call(&prepared, "stamped", &[]);
+    let called = jitted_call(&prepared, &package, "stamped", &[]);
     assert!(matches!(called, Err(CallFailure::Unsupported(_))));
-    assert!(jitted_call(&prepared, "ok", &[int(4)]).is_ok());
+    assert!(jitted_call(&prepared, &package, "ok", &[int(4)]).is_ok());
 }
 
 #[trace("FR-560-AC-2", "FR-295-AC-1")]
@@ -465,8 +452,8 @@ fn an_operation_whose_result_does_not_fit_64_bits_uses_exact_values() {
     let package = package_of(SOURCE);
     let prepared = prepare(&package, &["wide"]);
     assert!(unsupported_names(&prepared).is_empty());
-    let result =
-        jitted_call(&prepared, "wide", &[int(i64::MAX), int(i64::MAX)]).expect("wide call");
+    let result = jitted_call(&prepared, &package, "wide", &[int(i64::MAX), int(i64::MAX)])
+        .expect("wide call");
     assert!(
         matches!(result.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value))) if value == Integer::from(i128::from(i64::MAX) * 2))
     );
