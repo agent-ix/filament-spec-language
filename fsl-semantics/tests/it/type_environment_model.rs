@@ -119,10 +119,7 @@ fn environment_of(view: &EffectiveView, ancestor_steps: u64) -> Admission<TypeEn
             ObjectTypeDeclaration::new(key.clone(), format!("{key:?}"), vec![])
                 .with_supertypes(generals)
         }),
-        TypeEnvironmentLimits {
-            ancestor_steps,
-            ..TypeEnvironmentLimits::default()
-        },
+        TypeEnvironmentLimits { ancestor_steps },
         &crate::kernel::bounds(),
         &crate::kernel::storage(),
     )

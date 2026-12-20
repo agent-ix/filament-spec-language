@@ -1534,7 +1534,7 @@ fn tc235_m17_run1_taxed_money_is_admitted_at_order_total_and_not_equal_to_money(
 
     assert_eq!(
         declarations.types.admits(
-            &total_type,
+            total_type,
             &child,
             &crate::kernel::bounds(),
             &crate::kernel::storage()
