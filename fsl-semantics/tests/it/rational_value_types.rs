@@ -21,9 +21,9 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, ScalarValueDomain, ValueTypeRef,
 };
-use fsl_semantics::model::intake::{admit, meaning, read_domain_package};
+use fsl_semantics::model::intake::{admit, meaning};
 use fsl_semantics::model::normalize::{
-    normalize_with_meter, ModelRefusal, ModelRefusalCause, NormalizeOutcome,
+    ModelRefusal, ModelRefusalCause, NormalizeOutcome,
 };
 
 fn identity(path: &str) -> String {
@@ -332,10 +332,10 @@ fn a_bounded_ratio_admits_as_a_tuple_position_and_a_variant_payload() {
     };
     assert_eq!(
         (
-            domain.numerator().lower().to_string(),
-            domain.numerator().upper().to_string(),
-            domain.denominator().lower().to_string(),
-            domain.denominator().upper().to_string(),
+            crate::kernel::integer_text(domain.numerator().lower()),
+            crate::kernel::integer_text(domain.numerator().upper()),
+            crate::kernel::integer_text(domain.denominator().lower()),
+            crate::kernel::integer_text(domain.denominator().upper()),
         ),
         (
             "-3".to_owned(),
