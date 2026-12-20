@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Private canonical inputs for the fixed Undefined source-run fixture.
 use fsl_replay_spine::spine::{
-    default_accounting, ClauseRunRequest, ClauseRunSelection, ClauseRunSource, DependencyInput,
-    OverObject, SpineLimits,
+    ClauseRunRequest, ClauseRunSelection, ClauseRunSource, DependencyInput, OverObject,
+    SpineLimits,
 };
 use fsl_semantics::model::intake::{ModelPackageDocument, ModelPackageInput};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
@@ -40,7 +40,8 @@ pub(crate) fn config_version_request_for(
         package_name: "fixture".to_owned(),
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
-        accounting: default_accounting(1_000_000),
+        accounting: fsl_replay_spine::route::test_limits(),
+        cancel: filament_exact::Cancel::new(),
     }
 }
 pub(crate) fn config_version_document_ref(identity: &str) -> DocumentRef {
