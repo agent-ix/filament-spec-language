@@ -131,7 +131,7 @@ impl Recording {
 /// `declarations`, checked.
 pub(super) fn probabilistic_refusals(declarations: &[&str]) -> Vec<SemanticCheckRefusal> {
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let packages = crate::emit::tests::model_input([document]).unwrap();
     let unit = config_version_unit::unit_text().replace(
         "profile v = \"filament.model.complete/v1\";\n",
         "profile v = \"filament.model.complete/v1\";\n\

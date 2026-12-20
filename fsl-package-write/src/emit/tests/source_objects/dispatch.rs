@@ -39,7 +39,7 @@ invariant ViaGuard using P on Order at current { self.tally() and self.guarded()
 invariant Unrelated using P on Order at current { self.tally() }
 "#
     );
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let packages = crate::emit::tests::model_input(std::iter::empty::<&[u8]>()).unwrap();
     let mut declarations =
         assemble_with_models_in(source.as_bytes(), &packages, "test:dispatch", "dispatch").unwrap();
     let pending = declarations
@@ -151,7 +151,7 @@ fn dispatch_equality_precheck_precedes_a_missing_sibling_table() {
             let CheckedTerm::Reference { target } = &arguments[2] else {
                 panic!("clause body")
             };
-            crate::reader_tests::assert_paid_precheck(&walker, target, expected);
+            assert_eq!(walker.index.equality_refusal(target), expected);
         }
     }
 }

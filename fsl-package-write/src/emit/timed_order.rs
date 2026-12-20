@@ -981,7 +981,8 @@ mod tests {
                         .or_insert(triple);
                 }
             }
-            let graph = Graph::new(&nodes, &source_map);
+            let (bounds, storage) = crate::emit::tests::execution();
+            let graph = Graph::new(&nodes, &source_map, &bounds, &storage);
             let apart = nested_id(7, "a");
             for query in [
                 &apart,
@@ -1046,14 +1047,15 @@ mod tests {
     fn model_correspondence_is_malformed_for_timed_order_key() {
         let nodes: [CheckedSemanticNodeV2; 0] = [];
         let source_map: [CheckedSourceMapEntry; 0] = [];
-        let graph = Graph::new(&nodes, &source_map);
+        let (bounds, storage) = crate::emit::tests::execution();
+        let graph = Graph::new(&nodes, &source_map, &bounds, &storage);
         let term = CheckedTerm::ModelCorrespondence {
             literal_types: Vec::new(),
             members: Vec::new(),
         };
         let mut key = Vec::new();
 
-        assert_eq!(graph.term(&term, &mut key), Err(OrderFault::Malformed));
+        assert_eq!(term_key(&graph, &term, &mut key), Err(OrderFault::Malformed));
     }
 
     /// A node of `ordinal` whose body is `body`.
@@ -1076,6 +1078,18 @@ mod tests {
         }
     }
 
+    /// The member key of `term`, under limits no fixture reaches.
+    fn term_key(
+        graph: &Graph<'_>,
+        term: &CheckedTerm,
+        key: &mut Vec<Token>,
+    ) -> Result<(), OrderFault> {
+        graph.term(term, key).map_err(|error| match error {
+            OrderError::Fault(fault) => fault,
+            OrderError::Stopped(stop) => panic!("generous limits: {stop:?}"),
+        })
+    }
+
     /// The recursive form this walk replaced, without its depth guard.
     fn recursive_term(
         graph: &Graph<'_>,
@@ -1094,7 +1108,11 @@ mod tests {
                 value_kind, value, ..
             } => {
                 key.push(Token::Text(value_kind.as_wire().into()));
-                key.push(literal_token(*value_kind, value));
+                key.push(
+                    graph
+                        .literal_token(*value_kind, value)
+                        .expect("generous limits"),
+                );
             }
             CheckedTerm::Aggregate { members, .. } => {
                 key.push(Token::Open);
@@ -1151,7 +1169,8 @@ mod tests {
             )]),
         )];
         let source_map: [CheckedSourceMapEntry; 0] = [];
-        let graph = Graph::new(&nodes, &source_map);
+        let (bounds, storage) = crate::emit::tests::execution();
+        let graph = Graph::new(&nodes, &source_map, &bounds, &storage);
         let ordinary = CheckedTerm::aggregate(vec![
             CheckedTerm::reference(crate::term_scan::deep::id(1)),
             CheckedTerm::binding(
@@ -1197,7 +1216,7 @@ mod tests {
         for term in [ordinary, dangling, refused, application, anchor] {
             let (mut expected, mut actual) = (Vec::new(), Vec::new());
             let want = recursive_term(&graph, &term, &mut expected);
-            let got = graph.term(&term, &mut actual);
+            let got = term_key(&graph, &term, &mut actual);
             assert_eq!(got, want);
             assert_eq!(actual, expected);
         }
@@ -1242,7 +1261,8 @@ mod tests {
             node_with(4, "d", CheckedTerm::literal_text(id(50), "end")),
         ];
         let source_map: [CheckedSourceMapEntry; 0] = [];
-        let graph = Graph::new(&nodes, &source_map);
+        let (bounds, storage) = crate::emit::tests::execution();
+        let graph = Graph::new(&nodes, &source_map, &bounds, &storage);
         let twice = CheckedTerm::aggregate(vec![
             CheckedTerm::reference(id(4)),
             CheckedTerm::reference(id(4)),
@@ -1251,7 +1271,7 @@ mod tests {
         for term in [twice, diamond] {
             let (mut expected, mut actual) = (Vec::new(), Vec::new());
             assert_eq!(recursive_term(&graph, &term, &mut expected), Ok(()));
-            assert_eq!(graph.term(&term, &mut actual), Ok(()));
+            assert_eq!(term_key(&graph, &term, &mut actual), Ok(()));
             assert_eq!(actual, expected);
         }
     }
@@ -1266,9 +1286,10 @@ mod tests {
             let term = aggregate_chain(DEPTH, binding_chain(DEPTH, "b", leaf));
             let nodes: [CheckedSemanticNodeV2; 0] = [];
             let source_map: [CheckedSourceMapEntry; 0] = [];
-            let graph = Graph::new(&nodes, &source_map);
+            let (bounds, storage) = crate::emit::tests::execution();
+            let graph = Graph::new(&nodes, &source_map, &bounds, &storage);
             let mut key = Vec::new();
-            assert_eq!(graph.term(&term, &mut key), Ok(()));
+            assert_eq!(term_key(&graph, &term, &mut key), Ok(()));
             let opens = key.iter().filter(|t| **t == Token::Open).count();
             let closes = key.iter().filter(|t| **t == Token::Close).count();
             assert_eq!((opens, closes), (DEPTH, DEPTH));
@@ -1293,19 +1314,21 @@ mod tests {
                 CheckedTerm::literal_text(id(DEPTH as u64 + 1), "end"),
             ));
             let source_map: [CheckedSourceMapEntry; 0] = [];
-            let graph = Graph::new(&nodes, &source_map);
+            let (bounds, storage) = crate::emit::tests::execution();
+            let graph = Graph::new(&nodes, &source_map, &bounds, &storage);
             let mut key = Vec::new();
             let start = CheckedTerm::reference(id(1));
-            assert_eq!(graph.term(&start, &mut key), Ok(()));
+            assert_eq!(term_key(&graph, &start, &mut key), Ok(()));
             assert_eq!(key.len(), DEPTH * 3 + 2);
 
             let cycle = [
                 node_with(1, "place", CheckedTerm::reference(id(2))),
                 node_with(2, "place", CheckedTerm::reference(id(1))),
             ];
-            let graph = Graph::new(&cycle, &source_map);
+            let (bounds, storage) = crate::emit::tests::execution();
+            let graph = Graph::new(&cycle, &source_map, &bounds, &storage);
             assert_eq!(
-                graph.term(&start, &mut Vec::new()),
+                term_key(&graph, &start, &mut Vec::new()),
                 Err(OrderFault::Malformed)
             );
         });

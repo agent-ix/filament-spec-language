@@ -67,7 +67,7 @@ fn dependency(identity: &str, clauses: &str) -> Dependency {
 fn dependency_source(identity: &str, unit: &str, dependencies: &[&Dependency]) -> Dependency {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let models = fsl_model_intake::package_input([bytes.as_slice()]).expect("the model package");
+    let models = crate::emit::tests::model_input([bytes.as_slice()]).expect("the model package");
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("agent-ix", identity),
@@ -164,7 +164,7 @@ fn compile_with(source: &str, dependencies: &[&Dependency]) -> Result<CheckedPac
         .iter()
         .map(|dependency| dependency.import.clone())
         .collect();
-    let no_models = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
+    let no_models = crate::emit::tests::model_input(std::iter::empty::<&[u8]>())
         .expect("an empty model package input");
     let models = fsl_semantics::model::intake::admit_unit(
         &built.selections().models,
@@ -336,7 +336,7 @@ fn public_reader_admits_root_with_provided_closure_evidence() {
     let package = world.checked("assume-guarantee", CASE_ONE_MEMBERS);
     let emission = emit_checked(&package).expect("the composition emits");
     let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let models = fsl_model_intake::package_input([bytes.as_slice()]).expect("the model package");
+    let models = crate::emit::tests::model_input([bytes.as_slice()]).expect("the model package");
     let closure = crate::provide_closure(&package, crate::EmitLimits::fixture())
         .expect("the producer supplies root admission evidence and dependencies");
 
@@ -670,7 +670,7 @@ fn a_composition_over_dependency_components_is_emitted_and_admitted() {
         owner != Some("test/producer") && owner != Some("test/consumer")
     }));
     let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let models = fsl_model_intake::package_input([bytes.as_slice()]).expect("the model package");
+    let models = crate::emit::tests::model_input([bytes.as_slice()]).expect("the model package");
     crate::read_import_view(
         &package,
         &emission,
@@ -689,7 +689,7 @@ fn an_admitted_dependency_is_not_emitted_again_for_a_later_closure_read() {
     let world = World::new();
     let package = world.checked("assume-guarantee", CASE_ONE_MEMBERS);
     let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let models = fsl_model_intake::package_input([bytes.as_slice()]).expect("the model package");
+    let models = crate::emit::tests::model_input([bytes.as_slice()]).expect("the model package");
     let mut admitted = crate::read::AdmittedPackages::default();
 
     for dependency in [&world.producer, &world.consumer] {
@@ -763,7 +763,7 @@ fn a_selected_composition_profile_is_retained_in_the_body_and_lock() {
         "definition": {"authority": "agent-ix", "identity": PROFILE}
     })));
     let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let models = fsl_model_intake::package_input([bytes.as_slice()]).expect("the model package");
+    let models = crate::emit::tests::model_input([bytes.as_slice()]).expect("the model package");
     crate::read_import_view(
         &package,
         &emission,
@@ -857,7 +857,7 @@ fn composition_declaration_and_canonical_members_keep_their_authored_regions() {
     assert!(emission.omitted().is_empty());
     let document = serde_json::to_vec(&fixture::document()).expect("model document");
     let models =
-        fsl_model_intake::package_input([document.as_slice()]).expect("the actual model package");
+        crate::emit::tests::model_input([document.as_slice()]).expect("the actual model package");
     let read = crate::read_evaluation_emission(
         &package,
         &emission,
@@ -1216,7 +1216,7 @@ fn composition_empty_arrays_and_region_refusal_precedence_are_preserved() {
     let emission = emit_checked(&package).expect("the source emits");
     let document = serde_json::to_vec(&fixture::document()).expect("model document");
     let models =
-        fsl_model_intake::package_input([document.as_slice()]).expect("the actual model package");
+        crate::emit::tests::model_input([document.as_slice()]).expect("the actual model package");
     let read = crate::read_evaluation_emission(
         &package,
         &emission,
@@ -1545,7 +1545,7 @@ fn a_transitive_component_operand_uses_a_local_index() {
         .expect("the emitted nodes");
     let model_bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
     let models =
-        fsl_model_intake::package_input([model_bytes.as_slice()]).expect("the model package");
+        crate::emit::tests::model_input([model_bytes.as_slice()]).expect("the model package");
     crate::read_import_view(
         &package,
         &emission,
@@ -1793,7 +1793,7 @@ fn a_diamond_reads_each_completed_dependency_once() {
     );
     let emission = emit_checked(&root.package).expect("the diamond emits");
     let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let models = fsl_model_intake::package_input([bytes.as_slice()]).expect("the model package");
+    let models = crate::emit::tests::model_input([bytes.as_slice()]).expect("the model package");
     let mut admitted = crate::read::AdmittedPackages::default();
     let before = crate::read::strict_read_count();
     crate::read_import_view(

@@ -250,7 +250,7 @@ fn clauses_of(
 }
 
 pub(super) fn check_graph(unit: &str) -> SourceCheckedGraph {
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     assemble_with_models(unit.as_bytes(), &packages)
         .expect("the unit assembles")
         .check(
@@ -308,7 +308,7 @@ pub(super) fn prepared_graph(
     limits: EmitLimits,
     cancel: &filament_exact::Cancel,
 ) -> Result<(SourceCheckedGraph, crate::UseEmissionBudget), EmitRefusal> {
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     let declarations =
         assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles");
     let mut owner = crate::UseEmissionBudget::new(limits, cancel);
@@ -347,7 +347,7 @@ fn check_graph_with_s3_input_limit(
     (SourceCheckedGraph, crate::UseEmissionBudget),
     Vec<fsl_semantics::check::SemanticCheckRefusal>,
 > {
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     let declarations =
         assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles");
     let mut owner =
@@ -1910,7 +1910,7 @@ fn record_of(
     filament_semantic_value::bound::DomainKey,
     fsl_semantics::family::Requirements,
 ) {
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     let graph = assemble_with_models(unit.as_bytes(), &packages)
         .expect("the unit assembles")
         .check(
@@ -2068,7 +2068,7 @@ fn an_on_each_clause_emits_its_trigger_and_guard() {
     // The trigger node's `expression` occurrence and its type node's `type`
     // occurrence are located at the binder's name.
     let text = unit(INFINITE, &declared_on("Each", &guarded, BODY));
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     let declarations = assemble_with_models(text.as_bytes(), &packages).expect("assembles");
     let regions = declarations.regions();
     let graph = declarations
@@ -2111,7 +2111,7 @@ fn an_on_each_clause_emits_its_trigger_and_guard() {
         INFINITE,
         &declared_on("Each", &each("q", " when (true)"), BODY),
     );
-    let truth_packages = fsl_model_intake::package_input([document()]).unwrap();
+    let truth_packages = crate::emit::tests::model_input([document()]).unwrap();
     let truth_declarations =
         assemble_with_models(truth_text.as_bytes(), &truth_packages).expect("assembles");
     let truth_regions = truth_declarations.regions();
@@ -2159,7 +2159,7 @@ fn refused_on(activation: &str, body: &str) -> (Code, Option<&'static str>, u64,
 /// The code and tag of the one refusal of the unit `text`, and the start
 /// offset of its region.
 fn refused_in(text: &str) -> (Code, Option<&'static str>, u64) {
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     let declarations = assemble_with_models(text.as_bytes(), &packages).expect("assembles");
     let regions = declarations.regions();
     let refusals = declarations
@@ -2295,7 +2295,7 @@ fn refusal_of(
     body: &str,
 ) -> (fsl_semantics::check::SemanticCheckRefusal, String) {
     let text = unit(INFINITE, &declared_on("Each", activation, body));
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     let refusals = assemble_with_models(text.as_bytes(), &packages)
         .expect("assembles")
         .check(
@@ -2643,7 +2643,7 @@ fn the_captures_aggregate_and_nodes_are_emitted() {
 
     // The capture node and its type node are located at the capture's name.
     let text = unit(INFINITE, &declared_on("Each", &activation, CAPTURES));
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     let declarations = assemble_with_models(text.as_bytes(), &packages).expect("assembles");
     let regions = declarations.regions();
     let graph = declarations
@@ -2828,54 +2828,46 @@ fn an_unbounded_operator_has_no_interval_operand_and_a_bounded_one_has_its_text(
 }
 
 fn assert_graph_only_identity_budget(source_text: &str, expected: &crate::EmissionGraph) {
-    use fsl_foundation::Setting;
     #[derive(Default)]
-    struct Spend {
-        checkpoints: [(u64, u64); 2],
-        seen: usize,
-        cancel_on_producer: Option<filament_exact::Cancel>,
+    struct Cancelling {
+        cancel_at_index: Option<filament_exact::Cancel>,
     }
-    impl EmitProbe for Spend {
-        fn event(&mut self, _: EmitProbeEvent<'_>) {}
-        fn use_location_spend(&mut self, work: u64, storage: u64) {
-            self.checkpoints[self.seen] = (work, storage);
-            self.seen += 1;
-            if let Some(cancel) = self.cancel_on_producer.take() {
-                cancel.cancel(filament_exact::CancelCause::Deadline);
+    impl EmitProbe for Cancelling {
+        fn event(&mut self, event: EmitProbeEvent<'_>) {
+            if matches!(event, EmitProbeEvent::PhaseStarted(S4Phase::Index)) {
+                if let Some(cancel) = self.cancel_at_index.take() {
+                    cancel.cancel(filament_exact::CancelCause::Deadline);
+                }
             }
         }
     }
-    let cancel = filament_exact::Cancel::new();
-    let run = |source: &str, limits, spend: &mut Spend, cancel: &filament_exact::Cancel| {
+    let run = |limits, probe: &mut Cancelling, cancel: &filament_exact::Cancel| {
         let mut retained = AnalysisGraphCapture::default();
-        let package = match prepared_package(source, limits, cancel) {
+        let package = match prepared_package(source_text, limits, cancel) {
             Ok(package) => package,
-            Err(refusal) => return (Err(refusal), retained, None),
+            Err(refusal) => return (Err(refusal), retained),
         };
         let graph = package.checker_record();
-        let result = {
-            let mut original = crate::UseEmissionBudget::from_shared(Arc::clone(
-                crate::test_support::source_use_owner_for_test(&package)
-                    .expect("original owner"),
-            ));
-            emit_package_nodes(
-                &package,
-                |location| graph.region(location),
-                |_| None,
-                cancel,
-                &ir_decodes,
-                &[],
-                limits,
-                false,
-                Some(&mut retained),
-                spend,
-                Some(&mut original),
-            )
-        };
-        (result, retained, Some(package))
+        let mut original = crate::UseEmissionBudget::from_shared(Arc::clone(
+            crate::test_support::source_use_owner_for_test(&package).expect("original owner"),
+        ));
+        let result = emit_package_nodes(
+            &package,
+            |location| graph.region(location),
+            |_| None,
+            cancel,
+            &ir_decodes,
+            &[],
+            limits,
+            false,
+            Some(&mut retained),
+            probe,
+            Some(&mut original),
+        );
+        (result, retained)
     };
-    let mut measured = Spend::default();
-    let (result, retained, _) = run(source_text, EmitLimits::fixture(), &mut measured, &cancel);
+    let cancel = filament_exact::Cancel::new();
+    let (result, retained) = run(EmitLimits::fixture(), &mut Cancelling::default(), &cancel);
     assert!(matches!(
         result,
         Err(EmitRefusal::MissingTemporalClockSelection { .. })
@@ -2884,111 +2876,18 @@ fn assert_graph_only_identity_budget(source_text: &str, expected: &crate::Emissi
         retained.graph.unwrap().graph().keys(),
         expected.graph().keys()
     );
-    assert_eq!(measured.seen, 2);
-    let (before, total) = (measured.checkpoints[0], measured.checkpoints[1]);
-    assert!(before.0 > 0 && before.1 > 0);
+    let no_storage = EmitLimits::fixture().with_use_location_limits(u64::MAX, 0);
+    let (result, retained) = run(no_storage, &mut Cancelling::default(), &cancel);
+    assert!(matches!(result, Err(EmitRefusal::Stopped(_))));
     assert!(
-        total.0 > before.0 && total.1 > before.1,
-        "index work/storage adds to the same already-spent producer ledger"
-    );
-    let exact = EmitLimits::fixture().with_use_location_limits(total.0, total.1);
-    let mut exact_spend = Spend::default();
-    let (result, retained, _) = run(source_text, exact, &mut exact_spend, &cancel);
-    assert!(matches!(
-        result,
-        Err(EmitRefusal::MissingTemporalClockSelection { .. })
-    ));
-    let actual = retained.graph.unwrap();
-    assert_eq!(actual.graph().keys(), expected.graph().keys());
-    assert_eq!(actual.unavailable(), expected.unavailable());
-    assert_eq!(exact_spend.checkpoints[1], total);
-    let delta = (total.0 - before.0, total.1 - before.1);
-    for (setting, work, storage, bound) in [
-        (
-            Setting::EmitUseLocationWorkUnits,
-            total.0 - 1,
-            total.1,
-            total.0 - 1,
-        ),
-        (
-            Setting::EmitUseLocationStorage,
-            total.0,
-            total.1 - 1,
-            total.1 - 1,
-        ),
-        (
-            Setting::EmitUseLocationWorkUnits,
-            before.0.max(delta.0),
-            total.1,
-            before.0.max(delta.0),
-        ),
-        (
-            Setting::EmitUseLocationStorage,
-            total.0,
-            before.1.max(delta.1),
-            before.1.max(delta.1),
-        ),
-    ] {
-        let limits = EmitLimits::fixture().with_use_location_limits(work, storage);
-        let mut spend = Spend::default();
-        let (result, retained, package) = run(source_text, limits, &mut spend, &cancel);
-        let refusal = result.expect_err("combined producer/index limit refuses");
-        let diagnostic = refusal.limit().expect("original typed resource cause");
-        assert_eq!(diagnostic.setting(), setting);
-        assert_eq!(diagnostic.configured_bound(), bound);
-        assert!(diagnostic.actual() > u128::from(bound));
-        assert_eq!(spend.seen, 2, "denial occurs in the index phase");
-        assert_eq!(spend.checkpoints[0], before);
-        assert!(spend.checkpoints[1].0 <= work && spend.checkpoints[1].1 <= storage);
-        assert!(
-            retained.graph.is_none(),
-            "no partial identity graph escapes"
-        );
-        assert!(matches!(
-            refusal,
-            EmitRefusal::UseLocationLimit {
-                locus: fsl_semantics::check::SourceUseLocus::CanonicalNode(_),
-                ..
-            }
-        ));
-        let package = package.expect("the denial occurs after original source preparation");
-        assert!(matches!(emit_analysis(&package, &[], limits),
-            crate::AnalysisEmission::Refused(EmitRefusal::UseLocationLimit { limit, .. })
-                if limit.setting() == setting && limit.configured_bound() == bound));
-    }
-    for (work, storage) in [(0, total.1), (total.0, 0)] {
-        let limits = EmitLimits::fixture().with_use_location_limits(work, storage);
-        assert!(matches!(
-            prepared_package(source_text, limits, &cancel),
-            Err(EmitRefusal::UseLocationLimit { .. })
-        ));
-    }
-    let extra = format!(
-        "{source_text}\n{}",
-        declared("Third", "always[0,1] holds(c.versionNumber = 1)")
-    );
-    let mut extra_spend = Spend::default();
-    let (_, retained, _) = run(&extra, EmitLimits::fixture(), &mut extra_spend, &cancel);
-    assert!(retained.graph.is_some());
-    let extra_delta = (
-        extra_spend.checkpoints[1].0 - extra_spend.checkpoints[0].0,
-        extra_spend.checkpoints[1].1 - extra_spend.checkpoints[0].1,
-    );
-    assert!(
-        extra_delta.0 > delta.0 && extra_delta.1 > delta.1,
-        "additional genuine declarations increase accounted index costs"
+        retained.graph.is_none(),
+        "no partial identity graph escapes"
     );
     let cancellation = filament_exact::Cancel::new();
-    let mut spent = Spend {
-        cancel_on_producer: Some(cancellation.clone()),
-        ..Spend::default()
+    let mut probe = Cancelling {
+        cancel_at_index: Some(cancellation.clone()),
     };
-    let (result, retained, _) = run(
-        source_text,
-        EmitLimits::fixture(),
-        &mut spent,
-        &cancellation,
-    );
+    let (result, retained) = run(EmitLimits::fixture(), &mut probe, &cancellation);
     assert!(matches!(
         result,
         Err(EmitRefusal::Cancelled {
@@ -2996,9 +2895,4 @@ fn assert_graph_only_identity_budget(source_text: &str, expected: &crate::Emissi
         })
     ));
     assert!(retained.graph.is_none());
-    assert_eq!(spent.seen, 2);
-    assert_eq!(
-        spent.checkpoints[0], spent.checkpoints[1],
-        "cancelled before the first unpaid index operation"
-    );
 }

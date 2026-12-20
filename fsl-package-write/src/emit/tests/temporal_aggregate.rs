@@ -331,7 +331,7 @@ fn the_aggregate_spans_resolve_through_the_source_map() {
     assert_eq!(bound(node, "threshold")["term"], "literal");
     assert_eq!(bound(node, "threshold")["value"], "15");
 
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     let declarations = assemble_with_models(text.as_bytes(), &packages).expect("assembles");
     let regions = declarations.regions();
     let graph = declarations
@@ -389,7 +389,7 @@ pub(super) fn emit_with_clock(
     timestamp_unit: &str,
 ) -> Result<Result<Value, EmitRefusal>, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let document = super::timed_source::package_units_document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let assembled =
         || assemble_with_models(text.as_bytes(), &packages).expect("the unit assembles");
     let probe = assembled()

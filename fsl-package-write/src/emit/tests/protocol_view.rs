@@ -135,7 +135,7 @@ struct Fixture {
 
 fn fixture_over(text: &str) -> Fixture {
     let domain = document();
-    let packages = fsl_model_intake::package_input([domain.as_slice()]).expect("model intake");
+    let packages = crate::emit::tests::model_input([domain.as_slice()]).expect("model intake");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n{TIMED_PROFILES_W}\

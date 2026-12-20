@@ -47,7 +47,7 @@ fn checked(
         Vec<fsl_semantics::check::SemanticCheckRefusal>,
     >,
 ) {
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let packages = crate::emit::tests::model_input([document]).unwrap();
     let unit = clocked_unit(body);
     let checked = assemble_with_models(unit.as_bytes(), &packages)
         .expect("the unit assembles")
@@ -1906,7 +1906,7 @@ fn point_bound_emission(
 ) -> (crate::emit::Emission, Value) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use filament_contract_model::{AnchorName, ExecutionPoint};
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let packages = crate::emit::tests::model_input([document]).unwrap();
     let unit = clocked_unit(body);
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
@@ -2632,7 +2632,7 @@ fn a_malformed_slot_domain_is_refused_at_its_locus() {
 fn a_clock_reference_claim_retains_its_original_contract_after_timed_rekey() {
     let document = clocked_document_with(false);
     let packages =
-        fsl_model_intake::package_input([document.as_slice()]).expect("the original model input");
+        crate::emit::tests::model_input([document.as_slice()]).expect("the original model input");
     let unit = clocked_unit(
         "invariant Stored using v on Config::ConfigVersion at current { ref(self.x) = ref(self.x) }",
     );
@@ -2755,7 +2755,7 @@ fn a_clock_reference_claim_retains_its_original_contract_after_timed_rekey() {
 fn a_mixed_presence_and_data_postcondition_keeps_its_original_clause_node() {
     let document = dropping_document();
     let packages =
-        fsl_model_intake::package_input([document.as_slice()]).expect("the original model input");
+        crate::emit::tests::model_input([document.as_slice()]).expect("the original model input");
     let unit = clocked_unit(
         "post Mixed using v on Config::ConfigVersion::attemptUpdate { present(self.v) and self.versionNumber >= 0 }",
     );

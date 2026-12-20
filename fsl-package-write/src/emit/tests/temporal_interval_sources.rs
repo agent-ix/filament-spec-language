@@ -78,7 +78,7 @@ fn fixture(
             .expect("the fixed original source-arena fixture");
     }
     let document = document();
-    let documents = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let documents = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
         &documents,

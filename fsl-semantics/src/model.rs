@@ -113,7 +113,7 @@ pub mod index {
 /// Semantic-IR model admission and reading of selected documents into domain-package records.
 pub mod intake {
     pub use fsl_semantics_model::model::intake::{
-        admit, admit_selections, admit_unit,
+        admit, admit_selections, admit_unit, admit_units,
         is_native_budget_denial, is_source_identity_uri, member_identity_name,
         native_budget_setting, number_lexeme_inexactness, parse_neutral_document,
         read_domain_package, read_records, read_value_type,

@@ -115,7 +115,7 @@ fn unit(
     protocol: bool,
 ) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
     let document = crate::emit::tests::wire_bytes(&document()).expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let profile = if protocol {
         "profile p = \"filament.protocol.finite-global/v1\";\n"
     } else {

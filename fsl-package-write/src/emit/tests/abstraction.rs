@@ -391,7 +391,7 @@ fn checked_with_abstraction_options(
         }
     }
     let document = crate::emit::tests::wire_bytes(&document_value).expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let profile = if abstraction.is_empty() {
         "filament.value.complete/v1"
     } else {

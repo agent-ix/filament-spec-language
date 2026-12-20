@@ -44,6 +44,41 @@ use super::*;
 )]
 mod tc235_k2;
 
+/// Generous value bounds and a live storage owner for one test request.
+pub(crate) fn execution() -> (filament_exact::Bounds, filament_exact::StorageBudget) {
+    let limit = 1 << 32;
+    let limits = filament_exact::ValueLimits {
+        integer_bits: limit,
+        decimal_digits: limit,
+        scale_expansion: limit,
+        text_input_bytes: limit,
+        text_scalars: limit,
+        normalized_scalars: limit,
+        unit_edges: limit,
+        value_occurrences: limit,
+    };
+    (
+        filament_exact::Bounds::new(limits, filament_exact::Cancel::new()),
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 1 << 32),
+    )
+}
+/// A join context that admits every visit and no byte of storage.
+pub(crate) fn no_storage() -> filament_contract_model::NativeJoinBudget {
+    filament_contract_model::NativeJoinBudget::new(u64::MAX, 0)
+}
+
+
+/// The model input of `documents`, read under [`execution`].
+pub(crate) fn model_input<'a>(
+    documents: impl IntoIterator<Item = &'a [u8]>,
+) -> Result<
+    fsl_semantics::model::intake::ModelPackageInput,
+    fsl_model_intake::ReadFailure<fsl_semantics::model::normalize::ModelRefusal>,
+> {
+    let (bounds, storage) = execution();
+    fsl_model_intake::package_input(documents, &bounds, &storage)
+}
+
 /// Assemble real authored units while preserving their explicit source references.
 fn assemble_units_with_models(
     sources: &[(&str, &str)],
@@ -72,11 +107,13 @@ fn assemble_units_with_models(
         .iter()
         .map(|(_, unit)| unit.selections().models.as_slice())
         .collect::<Vec<_>>();
-    let selected = fsl_semantics::model::intake::admit_units_with_cancel(
+    let (bounds, storage) = execution();
+    let selected = fsl_semantics::model::intake::admit_units(
         &selections,
         inputs,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        &filament_exact::Cancel::new(),
+        &bounds,
+        &storage,
     )
     .unwrap();
     PackageDeclarations::assemble_units(
@@ -85,7 +122,8 @@ fn assemble_units_with_models(
         selected,
         Vec::new(),
         fsl_semantics::check::AssemblyLimits::default(),
-        &filament_exact::Cancel::new(),
+        &bounds,
+        &storage,
     )
     .unwrap()
 }
@@ -3451,7 +3489,7 @@ fn spine_model_without(removed: &[&str]) -> String {
 /// identity as domain package evidence (or `evidence_identity`, when
 /// given). Returns the emission, its wire and the read.
 fn emit_model_unit(unit: &str, evidence_identity: Option<&str>) -> (Emission, Value, Read) {
-    let packages = fsl_model_intake::package_input([SPINE_MODEL_DOCUMENT]).unwrap();
+    let packages = crate::emit::tests::model_input([SPINE_MODEL_DOCUMENT]).unwrap();
     let graph = assemble_with_models(unit.as_bytes(), &packages)
         .expect("the unit assembles")
         .check(
@@ -3496,7 +3534,7 @@ fn emit_model_unit(unit: &str, evidence_identity: Option<&str>) -> (Emission, Va
 #[test]
 fn a_model_bearing_unit_emits_its_model_selection_and_reads_back_verified() {
     let unit = spine_model_without(&[FIELD_ACCESS, CONFORMING_EQUALITY]);
-    let packages = fsl_model_intake::package_input([SPINE_MODEL_DOCUMENT]).unwrap();
+    let packages = crate::emit::tests::model_input([SPINE_MODEL_DOCUMENT]).unwrap();
     let declarations =
         assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles");
     assert_eq!(declarations.models.len(), 1);
@@ -3774,7 +3812,7 @@ fn reference_equalities_require_the_admitted_witness_for_projection() {
 fn an_unknown_model_type_refuses_at_the_assembler_and_a_missing_package_at_intake() {
     let fixture = spine_model::unit();
     let unknown = fixture.replace("w: Reference<M::Widget>", "w: Reference<M::Nope>");
-    let packages = fsl_model_intake::package_input([SPINE_MODEL_DOCUMENT]).unwrap();
+    let packages = crate::emit::tests::model_input([SPINE_MODEL_DOCUMENT]).unwrap();
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "test:spine-model"),
@@ -3885,7 +3923,7 @@ fn normalization_refusals_and_limits_stop_intake_at_the_declaration() {
     let selections = unit_selections(&fixture);
     let limited = fsl_semantics::model::intake::admit_unit(
         &selections,
-        &fsl_model_intake::package_input([SPINE_MODEL_DOCUMENT]).unwrap(),
+        &crate::emit::tests::model_input([SPINE_MODEL_DOCUMENT]).unwrap(),
         fsl_semantics::model::accounting::ModelNormalizationLimits {
             declaration_records: 1,
             ..Default::default()
@@ -5346,7 +5384,7 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
         unit ms: Time = rational(1, 1);\n\
         object ClockRecord identity (id) { id: Int[0, 1]; }\n";
     let mut models =
-        fsl_model_intake::package_input([RPC.as_bytes(), FLOW.as_bytes(), CLOCK.as_bytes()])
+        crate::emit::tests::model_input([RPC.as_bytes(), FLOW.as_bytes(), CLOCK.as_bytes()])
             .expect("the rpc, flow, and clock model units compile");
     let mut flow = models
         .get("acme/flow")

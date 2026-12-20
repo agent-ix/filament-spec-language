@@ -37,7 +37,7 @@ fn source_owned_bindings_retain_the_later_units_original_owner() {
          mode Tasks hi on O::step;\n\
          schedulable TaskClaim on Tasks under fixed_priority;\n"
     );
-    let inputs = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let inputs = crate::emit::tests::model_input(std::iter::empty::<&[u8]>()).unwrap();
     let graph = assemble_units_with_models(
         &[("a-primary", &primary), ("z-owner", &later)],
         "tasks.native",
@@ -141,7 +141,7 @@ fn schedulability_claim_rows_emit_selected_release_and_mode_switch_bindings() {
     selected_model["populations"][0]["members"] = json!([fixture::id("Counter")]);
     let document = crate::emit::tests::wire_bytes(&selected_model)
         .expect("the selected operation fixture serializes");
-    let packages = fsl_model_intake::package_input([document.as_slice()])
+    let packages = crate::emit::tests::model_input([document.as_slice()])
         .expect("the selected model document is admitted");
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\

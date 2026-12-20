@@ -321,7 +321,7 @@ fn admitted_population_parameter_types_preserve_absence_zero_and_maximum() {
         "origin": {"generated": {"generatorIdentity": "ix://acme/orders/widgets", "generatorVersion": "1.0.0", "inputIdentities": ["ix://acme/orders/widgets"]}},
     }]);
     let model = crate::emit::tests::wire_bytes(&model).unwrap();
-    let packages = fsl_model_intake::package_input([model.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([model.as_slice()]).unwrap();
     let text = "language \"ix:native\" edition \"1-draft\";\n\
                 profile v = \"filament.model.complete/v1\";\n\
                 profile t = \"filament.temporal.event-position.false-extension/v1\";\n\

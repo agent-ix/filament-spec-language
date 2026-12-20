@@ -412,7 +412,7 @@ fn bound_value_mut<'a>(term: &'a mut Value, name: &str) -> &'a mut Value {
 
 fn compensation_wire(source: &str) -> (Value, Vec<u8>) {
     let document = crate::emit::tests::wire_bytes(&tc1070::document()).unwrap();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let graph = assemble_with_models(source.as_bytes(), &packages)
         .expect("the compensation fixture assembles")
         .check(
@@ -1687,7 +1687,7 @@ fn domain_document() -> &'static [u8] {
 /// `declarations` over the ConfigVersion model (one operation,
 /// `attemptUpdate`), emitted and read back by IR; returns the wire.
 fn admitted_config(declarations: &str) -> Value {
-    let packages = fsl_model_intake::package_input([domain_document()]).unwrap();
+    let packages = crate::emit::tests::model_input([domain_document()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -1976,7 +1976,7 @@ fn a_fence_emits_each_of_its_orderings() {
 #[trace("FR-383-AC-7", "TC-1061")]
 #[test]
 fn an_attempt_ordering_outside_a_parallel_is_refused_so_the_group_is_empty() {
-    let packages = fsl_model_intake::package_input([domain_document()]).unwrap();
+    let packages = crate::emit::tests::model_input([domain_document()]).unwrap();
     let unit = String::from(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -2339,7 +2339,7 @@ fn expression_with_operation<'a>(
 #[trace("TC-1074", "FR-390-AC-12")]
 fn activation_capture_self_and_foreign_reads_are_refused_by_the_reader() {
     let document = crate::emit::tests::wire_bytes(&tc1070::document()).unwrap();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let graph = assemble_with_models(tc1070::SOURCE.as_bytes(), &packages)
         .expect("E assembles")
         .check(
@@ -2448,7 +2448,7 @@ pub(super) fn expression_occurrences_of_node_at(
 #[test]
 fn each_position_of_an_application_has_its_own_occurrence_in_document_order() {
     let document = crate::emit::tests::wire_bytes(&tc1070::document()).unwrap();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let graph = assemble_with_models(tc1070::SOURCE.as_bytes(), &packages)
         .expect("E assembles")
         .check(
@@ -2517,7 +2517,7 @@ protocol Composed using P over (view: M::Node) on origin {
 #[test]
 fn e_c_shared_constraint_has_occurrence_zero_at_tried_and_one_at_picked() {
     let document = crate::emit::tests::wire_bytes(&tc1070::document()).unwrap();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let graph = assemble_with_models(E_C_TRIED_PICKED.as_bytes(), &packages)
         .expect("E-C fragment assembles")
         .check(

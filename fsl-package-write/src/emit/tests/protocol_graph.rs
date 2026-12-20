@@ -604,7 +604,7 @@ pub(super) fn checked_package(
     text: &str,
     open: bool,
 ) -> Result<fsl_semantics::check::SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n{PROFILES}\
@@ -844,7 +844,7 @@ fn checked_protocols_with_budget(
 ) -> Result<fsl_semantics::check::SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     let document = model();
     let packages =
-        fsl_model_intake::package_input([document.as_slice()]).expect("the test model admits");
+        crate::emit::tests::model_input([document.as_slice()]).expect("the test model admits");
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n{PROFILES}\
@@ -918,7 +918,7 @@ fn protocol_results_preserve_independent_emission_when_a_join_is_refused() {
     let check = |protocols: &str| {
         let document = model();
         let packages =
-            fsl_model_intake::package_input([document.as_slice()]).expect("the test model admits");
+            crate::emit::tests::model_input([document.as_slice()]).expect("the test model admits");
         assemble_with_models(unit(protocols).as_bytes(), &packages)
             .expect("the unit assembles")
             .check_with_protocol_results(

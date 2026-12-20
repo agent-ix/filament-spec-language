@@ -30,7 +30,7 @@ fn relation_unit() -> String {
 }
 
 pub(super) fn checked_graph() -> fsl_semantics::check::SourceCheckedGraph {
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     assemble_with_models(relation_unit().as_bytes(), &packages)
         .expect("the unit assembles")
         .check(
@@ -42,7 +42,7 @@ pub(super) fn checked_graph() -> fsl_semantics::check::SourceCheckedGraph {
 }
 
 fn checked_bound_graph() -> fsl_semantics::check::SourceCheckedGraph {
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     let unit = format!(
         "{}\
          abstraction A using v {{\n\
@@ -62,7 +62,7 @@ fn checked_bound_graph() -> fsl_semantics::check::SourceCheckedGraph {
 }
 
 fn checked_bound_graph_with_state_clauses() -> fsl_semantics::check::SourceCheckedGraph {
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     let unit = format!(
         "{}\
          invariant ConfigInvariant using v on Config::ConfigVersion at current {{ true }}\n\
@@ -858,7 +858,7 @@ fn check_declaring(
     bindings: &str,
 ) -> Result<fsl_semantics::check::SourceCheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>>
 {
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     let unit = format!(
         "{}abstraction A using v {{\n{bindings}}}\n",
         relation_unit()

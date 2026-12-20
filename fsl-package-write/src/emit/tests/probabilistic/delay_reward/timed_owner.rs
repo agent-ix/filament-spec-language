@@ -125,7 +125,7 @@ fn clock_document(document: &[u8], clocks: bool) -> Vec<u8> {
 }
 
 fn emitted_models(unit: &[u8], documents: &[Vec<u8>]) -> (Arc<CheckedPackageV2>, Emission) {
-    let packages = fsl_model_intake::package_input(documents.iter().map(Vec::as_slice)).unwrap();
+    let packages = crate::emit::tests::model_input(documents.iter().map(Vec::as_slice)).unwrap();
     let package = check_linked_prepared(assemble_with_models(unit, &packages).unwrap())
         .unwrap_or_else(|refusals| panic!("the timed claims check: {refusals:?}"));
     let emission = emit_checked(&package).unwrap();

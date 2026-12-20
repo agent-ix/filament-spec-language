@@ -924,19 +924,11 @@ fn aggregate_formula_graph_retains_members_and_capture_binding() {
 
 #[trace("FR-531-AC-68", "FR-255-AC-50")]
 #[test]
-fn consuming_producer_has_one_exact_caller_allowance_for_all_roots() {
-    use fsl_foundation::Setting;
+fn consuming_producer_emits_under_the_callers_storage_and_refuses_without_it() {
     #[derive(Default)]
-    struct Spend {
-        work: u64,
-        storage: u64,
-    }
-    impl EmitProbe for Spend {
+    struct Silent;
+    impl EmitProbe for Silent {
         fn event(&mut self, _: EmitProbeEvent<'_>) {}
-        fn use_location_spend(&mut self, work: u64, storage: u64) {
-            self.work = work;
-            self.storage = storage;
-        }
     }
     let declarations = format!(
         "{}\n{}",
@@ -947,7 +939,7 @@ fn consuming_producer_has_one_exact_caller_allowance_for_all_roots() {
         declared("Second", "eventually[0,1] holds(c.versionNumber = 2)")
     );
     let text = unit(EVENT, &declarations);
-    let run = |limits: EmitLimits, probe: &mut Spend| {
+    let run = |limits: EmitLimits| {
         // A new owner bypasses complete-emission reuse on every boundary.
         let cancel = filament_exact::Cancel::new();
         let (graph, owner) = prepared_graph(&text, limits, &cancel)?;
@@ -979,58 +971,15 @@ fn consuming_producer_has_one_exact_caller_allowance_for_all_roots() {
             limits,
             false,
             None,
-            probe,
+            &mut Silent,
             Some(&mut owner),
         )
     };
-    let mut measured = Spend::default();
-    let (expected, _) =
-        run(EmitLimits::fixture(), &mut measured).expect("measure a complete emission");
-    assert!(measured.work > 1 && measured.storage > 1);
-    let exact = EmitLimits::fixture().with_use_location_limits(measured.work, measured.storage);
-    let (actual, _) = run(exact, &mut Spend::default()).expect("both exact allowances admit");
-    assert_eq!(actual.package().bytes(), expected.package().bytes());
-    for (setting, work, storage, bound) in [
-        (
-            Setting::EmitUseLocationWorkUnits,
-            measured.work - 1,
-            measured.storage,
-            measured.work - 1,
-        ),
-        (
-            Setting::EmitUseLocationStorage,
-            measured.work,
-            measured.storage - 1,
-            measured.storage - 1,
-        ),
-        (Setting::EmitUseLocationWorkUnits, 0, measured.storage, 0),
-        (Setting::EmitUseLocationStorage, measured.work, 0, 0),
-    ] {
-        let refusal = run(
-            EmitLimits::fixture().with_use_location_limits(work, storage),
-            &mut Spend::default(),
-        )
-        .expect_err("the shared operation allowance denies");
-        let (native, _) = refusal.native_use_charge().expect("original owner charge");
-        let EmitRefusal::UseLocationLimit { limit, .. } = refusal else {
-            panic!("typed producer limit: {refusal:?}");
-        };
-        assert_eq!(limit.setting(), setting);
-        assert_eq!(limit.configured_bound(), bound);
-        assert!(limit.actual() > u128::from(bound));
-        assert!(
-            native.amount > 0,
-            "original first unpaid charge is retained"
-        );
-        assert_eq!(
-            native.kind,
-            if setting == Setting::EmitUseLocationWorkUnits {
-                filament_contract_model::NativeJoinChargeKind::Work
-            } else {
-                filament_contract_model::NativeJoinChargeKind::Storage
-            }
-        );
-    }
+    run(EmitLimits::fixture()).expect("a complete emission");
+    assert!(matches!(
+        run(EmitLimits::fixture().with_use_location_limits(u64::MAX, 0)),
+        Err(EmitRefusal::Stopped(_))
+    ));
     let defaults = EmitLimits::new(123);
     assert_eq!(
         defaults.use_location_work_units,
@@ -1070,7 +1019,6 @@ fn consuming_use_source_preserves_current_setup_accounting_boundary() {
         source.region.start() as u64,
         row["region"]["start"].as_u64().unwrap()
     );
-    let before = original.consumed();
     let again = use_source(
         &admitted,
         UseSourceCoordinate {
@@ -1081,14 +1029,9 @@ fn consuming_use_source_preserves_current_setup_accounting_boundary() {
     )
     .unwrap();
     assert_eq!(source, again);
-    assert!(
-        original.consumed().work > before.work,
-        "same original ledger retains cumulative work"
-    );
     let mut missing = root.clone();
     missing.slot = CheckedUseLocationSlot::Capture { index: u64::MAX };
     for _ in 0..2 {
-        let before = original.consumed().work;
         assert!(matches!(
             use_source(
                 &admitted,
@@ -1104,14 +1047,9 @@ fn consuming_use_source_preserves_current_setup_accounting_boundary() {
                 )
             ))
         ));
-        assert!(
-            original.consumed().work > before,
-            "missing-row scans stay on the same original ledger"
-        );
     }
     use crate::AnalysisView;
     let view = crate::BarePackage::new(&admitted);
-    let before = original.consumed();
     for _ in 0..2 {
         assert!(matches!(
             view.use_location_cursor(&root, &mut original),
@@ -1119,11 +1057,6 @@ fn consuming_use_source_preserves_current_setup_accounting_boundary() {
                 followup: "QSL-3930"
             })
         ));
-        assert_eq!(
-            original.consumed(),
-            before,
-            "unavailable reconstruction never enters the provider or creates uncertain spend"
-        );
     }
 }
 

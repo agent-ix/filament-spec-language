@@ -214,7 +214,7 @@ mod tests {
             CheckedPackageNodeRef, CheckedPackageSidecarsRef,
             CheckedPackageSourceCorrespondenceRef, CheckedTerm, NominalBody, ScalarTypeForm,
         };
-        use filament_exact::{Meter, Outcome, Quantity, ScalarLimits, UnitId};
+        use filament_exact::{Outcome, Quantity, UnitId};
         use filament_semantic_value::quantity::{convert_quantity, QuantityTarget};
         use fsl_semantics::library::LibraryName;
         let (dependency_emission, dependency) = admitted_units(
@@ -444,26 +444,15 @@ mod tests {
             declared_unit(&admitted),
         );
         let target = declared_unit(&artifacts[0].package);
-        let mut meter = Meter::new(ScalarLimits {
-            integer_bits: u64::MAX,
-            decimal_digits: u64::MAX,
-            scale_expansion: u64::MAX,
-            text_input_bytes: u64::MAX,
-            text_scalars: u64::MAX,
-            normalized_scalars: u64::MAX,
-            unit_edges: u64::MAX,
-            value_occurrences: u64::MAX,
-            work_units: u64::MAX,
-            result_units: u64::MAX,
-            projection_bytes: u64::MAX,
-        });
+        let (bounds, storage) = crate::emit::tests::execution();
         let Outcome::Completed(converted) = convert_quantity(
             table.resolve(&source).expect("the local source unit"),
             table
                 .get(target.clone())
                 .expect("the actual dependency unit"),
             &QuantityTarget::Exact,
-            &mut meter,
+            &bounds,
+            &storage,
         )
         .expect("the class conversion is eligible") else {
             panic!("the exact conversion completes");

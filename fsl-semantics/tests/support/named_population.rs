@@ -34,8 +34,8 @@ impl RewardEvaluator for PopulationFixtureRewardEvaluator {
         _arguments: Vec<Value>,
         _bounds: &Bounds,
         _storage: &StorageBudget,
-    ) -> Result<Value, RewardEvaluationFailure> {
-        Ok(Value::Integer(Integer::zero()))
+    ) -> Result<Result<Value, RewardEvaluationFailure>, filament_exact::Stop> {
+        Ok(Ok(Value::Integer(Integer::zero())))
     }
 }
 

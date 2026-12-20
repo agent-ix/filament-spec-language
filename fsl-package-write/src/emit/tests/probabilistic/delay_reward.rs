@@ -5,7 +5,7 @@ mod timed_owner;
 use super::*;
 pub(in crate::emit::tests) fn delay_package(delay: &str) -> (Vec<u8>, CheckedPackage) {
     let document = super::timed_source::package_units_document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -246,7 +246,7 @@ pub(super) fn a_delay_beside_a_second_object_type_is_refused_at_the_time_source(
     use super::abstraction::fixture;
     let document = crate::emit::tests::wire_bytes(&fixture::lineage_document())
         .expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -317,7 +317,7 @@ pub(super) fn reward_over_parameter(declarations: &str) -> (Vec<u8>, CheckedPack
     use super::abstraction::fixture;
     let document =
         crate::emit::tests::wire_bytes(&fixture::document()).expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -714,7 +714,7 @@ pub(super) fn source_object_reward(declarations: &str) -> CheckedPackage {
          object O {{ n: Integer; operation step(x: Integer) modifies self.n; }}\n\
          {declarations}\n"
     );
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
+    let packages = crate::emit::tests::model_input(std::iter::empty::<&[u8]>())
         .expect("the package input is empty");
     let graph = assemble_with_models(source.as_bytes(), &packages)
         .expect("the unit assembles")
@@ -753,7 +753,7 @@ pub(super) fn refusal_of(
     EmitRefusal,
     fsl_foundation::source::provenance::RawSourceRef,
 ) {
-    let packages = fsl_model_intake::package_input(documents.iter().copied())
+    let packages = crate::emit::tests::model_input(documents.iter().copied())
         .expect("the package input is valid");
     let graph = assemble_with_models(source.as_bytes(), &packages)
         .expect("the unit assembles")
@@ -1159,7 +1159,7 @@ pub(super) fn a_long_run_claim_retains_its_selected_event_position_profile() {
 /// states its own `using`.
 pub(super) fn mixed_profile_package(declarations: &[&str]) -> CheckedPackage {
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let packages = crate::emit::tests::model_input([document]).unwrap();
     let unit = config_version_unit::unit_text().replace(
         "profile v = \"filament.model.complete/v1\";\n",
         "profile v = \"filament.model.complete/v1\";\n\
@@ -1630,7 +1630,7 @@ pub(super) fn timed_claims_check_in(
     Result<CheckedPackage, Vec<fsl_semantics::check::SemanticCheckRefusal>>,
 ) {
     let (document, unit) = timed_claims_source_in(time_clause, declarations);
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let checked =
         check_linked_prepared(assemble_with_models(&unit, &packages).expect("the unit assembles"));
     (document, checked)
@@ -1950,7 +1950,7 @@ pub(super) fn a_source_random_parameter_and_workload_are_read_back_equal() {
     let sources = package.checker_record().source_packages();
     let mut selections = crate::AnalysisView::model_selections(&bare);
     selections.extend(sources.iter().map(|source| source.model_selection.clone()));
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
+    let packages = crate::emit::tests::model_input(std::iter::empty::<&[u8]>())
         .expect("the package input is empty");
     let model = fsl_semantics::model::state::StateModel::new(
         ModelSelections::new(&selections, sources),

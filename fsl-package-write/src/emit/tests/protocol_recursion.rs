@@ -84,7 +84,7 @@ fn check_result(
     (fsl_semantics::check::SourceCheckedGraph, String),
     Vec<fsl_semantics::check::SemanticCheckRefusal>,
 > {
-    let packages = fsl_model_intake::package_input([SPINE_MODEL_DOCUMENT])
+    let packages = crate::emit::tests::model_input([SPINE_MODEL_DOCUMENT])
         .expect("the spine model document admits");
     let identity = package_identity(SPINE_MODEL_DOCUMENT);
     let declarations = assemble_with_models(text.as_bytes(), &packages).expect("unit assembles");
@@ -331,7 +331,7 @@ fn a_clause_that_is_its_groups_only_declaration_reads_back() {
 fn an_attempt_contract_state_clause_cycle_is_key_ordered_and_reads_back() {
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
     let packages =
-        fsl_model_intake::package_input([document]).expect("the ConfigVersion model admits");
+        crate::emit::tests::model_input([document]).expect("the ConfigVersion model admits");
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -521,7 +521,7 @@ fn checked_large_text(
     limits: CheckingLimits,
 ) -> (fsl_semantics::check::SourceCheckedGraph, String) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let packages = fsl_model_intake::package_input([SPINE_MODEL_DOCUMENT])
+    let packages = crate::emit::tests::model_input([SPINE_MODEL_DOCUMENT])
         .expect("the spine model document admits");
     let identity = package_identity(SPINE_MODEL_DOCUMENT);
     let mut parse_limits = fsl_cst::SyntaxLimits::default();

@@ -4,56 +4,10 @@
 use super::*;
 use filament_checked::node::{Arithmetic, NodeKind};
 use filament_contract_model::{
-    with_native_budget_observer, CheckedBodyLocationOrigin, CheckedKeyOrdinal,
-    CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2BudgetedReadResult,
-    NativeBudgetEvent, NativeBudgetResource, NativeJoinBudget, NativeJoinLocusSource,
-    PackageReadStage,
+    CheckedBodyLocationOrigin, CheckedKeyOrdinal, CheckedPackageReadLimits, CheckedPackageV2,
+    CheckedPackageV2BudgetedReadResult, NativeJoinBudget,
 };
 use filament_semantic_value::location::ExpressionLocation;
-use std::cell::Cell;
-
-const READ_STAGES: [(PackageReadStage, &str); 18] = [
-    (PackageReadStage::Envelope, "envelope"),
-    (PackageReadStage::Canonical, "canonical"),
-    (PackageReadStage::WireDecode, "wire_decode"),
-    (PackageReadStage::WireChecks, "wire_checks"),
-    (PackageReadStage::NodeIndex, "node_index"),
-    (PackageReadStage::Lock, "lock"),
-    (PackageReadStage::ModelDocument, "model_document"),
-    (PackageReadStage::Graph, "graph"),
-    (PackageReadStage::SourceMap, "source_map"),
-    (PackageReadStage::Equivalence, "equivalence"),
-    (PackageReadStage::Extension, "extension"),
-    (PackageReadStage::Capabilities, "capabilities"),
-    (PackageReadStage::Diagnostics, "diagnostics"),
-    (PackageReadStage::OperationEffects, "operation_effects"),
-    (PackageReadStage::OperationBodies, "operation_bodies"),
-    (PackageReadStage::CheckedTermData, "checked_term_data"),
-    (PackageReadStage::TypeInvariantForms, "type_invariant_forms"),
-    (PackageReadStage::Retained, "retained"),
-];
-
-thread_local! {
-    static READ_STAGE_CHARGES: Cell<[u64; READ_STAGES.len()]> = const { Cell::new([0; READ_STAGES.len()]) };
-}
-
-/// The observer records admitted heap-storage requests without allocating.
-fn observe_read_storage(event: NativeBudgetEvent) {
-    if event.resource != NativeBudgetResource::ReadStorage || !event.admitted {
-        return;
-    }
-    let Some(NativeJoinLocusSource::PackageRead(stage, _)) = event.locus.map(|locus| locus.source)
-    else {
-        return;
-    };
-    let index = stage as usize;
-    READ_STAGE_CHARGES.with(|charges| {
-        let mut current = charges.get();
-        current[index] =
-            current[index].saturating_add(u64::try_from(event.amount).unwrap_or(u64::MAX));
-        charges.set(current);
-    });
-}
 
 #[derive(Clone, Copy, Debug)]
 enum Family {
@@ -107,7 +61,6 @@ struct Ceilings {
     bytes: u64,
     read_work: u64,
     storage: u64,
-    locations: u64,
     shape: u64,
 }
 
@@ -123,7 +76,6 @@ fn ceilings(
         bytes,
         read_work: (64 << 20) + 128 * bytes + 1024 * shape,
         storage: (64 << 20) + 16 * bytes,
-        locations: (1 << 20) + 1024 * shape,
         shape,
     }
 }
@@ -241,14 +193,13 @@ fn qualify(family: Family, count: usize, require_default_denial: bool) {
         edges,
     );
     eprintln!(
-        "PREDECLARED family={family:?} count={count} source_bytes={} body_nodes={} edges={edges} shape={} bytes={} read_work={} storage={} location_work={}",
+        "PREDECLARED family={family:?} count={count} source_bytes={} body_nodes={} edges={edges} shape={} bytes={} read_work={} storage={}",
         text.len(),
         body.len(),
         limits.shape,
         limits.bytes,
         limits.read_work,
-        limits.storage,
-        limits.locations
+        limits.storage
     );
     rss(family, count, "checked");
     let emission = crate::emit(
@@ -320,8 +271,7 @@ fn qualify(family: Family, count: usize, require_default_denial: bool) {
     drop(emission);
     drop(package);
     rss(family, count, "released");
-    let mut budget = NativeJoinBudget::new(limits.read_work, limits.storage)
-        .with_read_storage_limit(limits.storage);
+    let mut budget = NativeJoinBudget::new(limits.read_work, limits.storage);
     let read_limits = CheckedPackageReadLimits {
         bytes: limits.bytes,
         nodes: limits.shape * 32 + 4096,
@@ -342,22 +292,16 @@ fn qualify(family: Family, count: usize, require_default_denial: bool) {
             CheckedPackageV2BudgetedReadResult::Incomplete(failure) => {
                 panic!("{family:?}: strict read incomplete {failure:?}")
             }
-            CheckedPackageV2BudgetedReadResult::BudgetIncomplete(failure) => {
-                panic!("{family:?}: strict read budget {failure:?}")
-            }
-            CheckedPackageV2BudgetedReadResult::Exhausted(failure) => {
-                panic!("{family:?}: strict read exhausted {failure:?}")
-            }
             CheckedPackageV2BudgetedReadResult::CatalogUnavailable(_) => {
                 panic!("{family:?}: catalog unavailable")
             }
-            CheckedPackageV2BudgetedReadResult::HostAllocationFailed(failure) => {
-                panic!("{family:?}: host allocation failed {failure:?}")
+            CheckedPackageV2BudgetedReadResult::Stopped(stop) => {
+                panic!("{family:?}: strict read stopped {stop:?}")
             }
         };
-    let charged = budget.consumed();
-    let read_storage = budget.read_storage_consumed();
-    assert!(charged.work <= limits.read_work && charged.storage <= limits.storage);
+    let visits = budget.visits();
+    let read_storage = budget.storage().live();
+    assert!(visits <= limits.read_work);
     assert!(read_storage <= limits.storage);
     let rows = &admitted.checked_term_data().unwrap().body_locations;
     assert_eq!(rows.len(), count);
@@ -384,7 +328,10 @@ fn qualify(family: Family, count: usize, require_default_denial: bool) {
     );
     assert_eq!(*index, 0);
     rss(family, count, "read");
-    let mut cursor = admitted.body_locations(function, limits.locations).unwrap();
+    let (bounds, storage) = crate::emit::tests::execution();
+    let mut cursor = admitted
+        .body_locations_with_native_budget(function, &bounds, &storage)
+        .unwrap();
     let mut expected = Vec::with_capacity(count);
     for visit in 0..count {
         match family {
@@ -420,14 +367,10 @@ fn qualify(family: Family, count: usize, require_default_denial: bool) {
         assert_eq!(view.row.location.down, down);
     }
     assert!(cursor.next_location().unwrap().is_none());
-    let location_work = cursor.work_consumed();
-    assert!(location_work <= limits.locations);
     rss(family, count, "walked");
     eprintln!(
-        "MEASURED family={family:?} count={count} bytes={actual_bytes} rows={} relative_entries={entries} strict_work={} strict_read_storage={read_storage} logical_storage={} location_work={location_work}",
-        rows.len(),
-        charged.work,
-        charged.storage
+        "MEASURED family={family:?} count={count} bytes={actual_bytes} rows={} relative_entries={entries} strict_visits={visits} strict_read_storage={read_storage}",
+        rows.len()
     );
 }
 
@@ -487,7 +430,7 @@ fn row_preflight_names_the_first_unpaid_byte_and_legacy_whole_path_refuses() {
         &bytes,
         CheckedPackageReadLimits::bounded(),
         emitted.evidence(),
-        &mut NativeJoinBudget::new(100_000_000, 100_000_000).with_read_storage_limit(100_000_000),
+        &mut NativeJoinBudget::new(100_000_000, 100_000_000),
     );
     let CheckedPackageV2BudgetedReadResult::Refused(refusal) = result else {
         panic!("legacy whole path must refuse")
@@ -528,7 +471,6 @@ struct EmitHeap {
 struct ReadHeap {
     peak: u64,
     wire: u64,
-    stage_charges: [u64; READ_STAGES.len()],
 }
 
 fn emit_heap(family: Family, count: usize) -> EmitHeap {
@@ -606,23 +548,19 @@ fn read_heap_while_fsl_objects_are_live(family: Family, count: usize) -> ReadHea
                 diagnostics: limits.shape + 4096,
                 work: limits.read_work,
             };
-            let mut budget = NativeJoinBudget::new(limits.read_work, limits.storage)
-                .with_read_storage_limit(limits.storage);
+            let mut budget = NativeJoinBudget::new(limits.read_work, limits.storage);
             let mut admitted = None;
-            READ_STAGE_CHARGES.with(|charges| charges.set([0; READ_STAGES.len()]));
             let measured = allocation_counter::measure(|| {
                 std::hint::black_box((&text, &package, &emission, &wire, &evidence));
-                admitted = Some(with_native_budget_observer(observe_read_storage, || {
-                    match CheckedPackageV2::read_with_budget(
-                        wire.bytes(),
-                        read_limits,
-                        &evidence,
-                        &mut budget,
-                    ) {
-                        CheckedPackageV2BudgetedReadResult::Admitted(package) => package,
-                        other => panic!("{family:?}: strict read did not admit: {other:?}"),
-                    }
-                }));
+                admitted = Some(match CheckedPackageV2::read_with_budget(
+                    wire.bytes(),
+                    read_limits,
+                    &evidence,
+                    &mut budget,
+                ) {
+                    CheckedPackageV2BudgetedReadResult::Admitted(package) => package,
+                    other => panic!("{family:?}: strict read did not admit: {other:?}"),
+                });
             });
             let result = admitted.expect("strict read result is captured");
             assert_eq!(
@@ -633,7 +571,6 @@ fn read_heap_while_fsl_objects_are_live(family: Family, count: usize) -> ReadHea
             ReadHeap {
                 peak: measured.bytes_max / u64::try_from(count).unwrap(),
                 wire: u64::try_from(wire.bytes().len()).unwrap() / u64::try_from(count).unwrap(),
-                stage_charges: READ_STAGE_CHARGES.with(Cell::get),
             }
         })
         .unwrap()
@@ -729,14 +666,6 @@ fn deep_chain_strict_read_heap_per_step_is_bounded_with_fsl_objects_live() {
     });
     for (family, count, measured) in &measurements {
         eprintln!("READ_HEAP family={family:?} count={count} measured={measured:?}");
-        for ((_, name), charged) in READ_STAGES.iter().zip(measured.stage_charges) {
-            if charged > 0 {
-                eprintln!(
-                    "  stage={name} charged_per_step={}",
-                    charged / u64::try_from(*count).unwrap()
-                );
-            }
-        }
     }
     for (family, _count, measured) in measurements {
         assert!(

@@ -50,7 +50,7 @@ fn admitted_timed_root_fixture() -> (
     CheckedPackageEvidence,
 ) {
     let document = super::clock_places::clocked_document_with(false);
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = super::clock_places::clocked_unit("");
     let graph = assemble_with_models(unit.as_bytes(), &packages)
         .expect("the timed root fixture assembles")
@@ -127,7 +127,7 @@ fn public_timed_writer_refuses_a_repeated_root_key() {
 #[test]
 fn a_source_model_and_a_selected_model_keep_distinct_timed_roots() {
     let document = super::clock_places::clocked_document_with(false);
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = super::clock_places::clocked_unit(
         "object Local { n: Integer; }\n\
          unit s : Time = rational(1000, 1) * ms;\n\
@@ -198,7 +198,7 @@ fn a_source_model_and_a_selected_model_keep_distinct_timed_roots() {
 #[test]
 fn changing_only_the_source_alias_preserves_the_timed_package_bytes() {
     let document = super::clock_places::clocked_document_with(false);
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = super::clock_places::clocked_unit("");
     let renamed = unit
         .replace("model Config ", "model Sensor ")
@@ -258,7 +258,7 @@ fn a_checked_time_source_emits_and_reads_back_its_resolved_nodes() {
             .expect("the fixture is JSON");
     document["types"][1]["operations"] = json!([]);
     let document = crate::emit::tests::wire_bytes(&document).expect("the fixture remains JSON");
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -445,7 +445,7 @@ fn a_checked_time_source_emits_and_reads_back_its_resolved_nodes() {
 #[test]
 fn a_source_time_nominal_is_located_at_its_own_declaration() {
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let packages = crate::emit::tests::model_input([document]).unwrap();
     let unit = config_version_unit::unit_text().replace(
         "profile v = \"filament.model.complete/v1\";\n",
         "profile v = \"filament.model.complete/v1\";\n\
@@ -497,7 +497,7 @@ fn a_source_time_nominal_is_located_at_its_own_declaration() {
 #[test]
 fn a_package_dimension_a_function_names_is_written_model_owned() {
     let document = package_units_document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = config_version_unit::unit_text();
     let unit = format!(
         "{unit}dimension Dur = Config::Time;\nunit dsec : Dur = rational(1, 1);\n\
@@ -578,7 +578,7 @@ fn a_package_dimension_a_function_names_is_written_model_owned() {
 #[test]
 fn a_package_owned_time_unit_emits_its_model_owned_nominal_nodes() {
     let document = package_units_document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = config_version_unit::unit_text().replace(
         "profile v = \"filament.model.complete/v1\";\n",
         "profile v = \"filament.model.complete/v1\";\n\
@@ -634,7 +634,7 @@ fn a_package_owned_time_unit_emits_its_model_owned_nominal_nodes() {
 #[test]
 fn an_authentic_selected_model_unit_round_trips_in_required_identity_handoff() {
     let document = package_units_document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = config_version_unit::unit_text().replace(
         "profile v = \"filament.model.complete/v1\";\n",
         "profile v = \"filament.model.complete/v1\";\nprofile t = \"filament.temporal.complete/v1\";\n",
@@ -731,7 +731,7 @@ fn an_authentic_selected_model_unit_round_trips_in_required_identity_handoff() {
 #[test]
 fn a_tick_time_source_emits_its_exact_period_and_operation_anchor() {
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let packages = crate::emit::tests::model_input([document]).unwrap();
     let unit = config_version_unit::unit_text().replace(
         "profile v = \"filament.model.complete/v1\";\n",
         "profile v = \"filament.model.complete/v1\";\n\
@@ -799,7 +799,7 @@ fn three_time_dimensions_have_distinct_structural_keys() {
         "scale": "1", "offset": "0", "origin": origin,
     }]);
     let flow = crate::emit::tests::wire_bytes(&flow).expect("JSON");
-    let packages = fsl_model_intake::package_input([rpc.as_slice(), flow.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([rpc.as_slice(), flow.as_slice()]).unwrap();
     let identity = |unit: &str| {
         let text = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
@@ -885,7 +885,7 @@ fn the_timed_model_writer_carries_value_validity_rows_through_a_rename() {
     }]);
     let document = super::wire_bytes(&domain).expect("the domain package serializes");
     let document = document.as_slice();
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let packages = crate::emit::tests::model_input([document]).unwrap();
     let unit = config_version_unit::unit_text().replace(
         "profile v = \"filament.model.complete/v1\";\n",
         "profile v = \"filament.model.complete/v1\";\n\
@@ -1022,7 +1022,7 @@ fn a_declared_unit_reads_alike_on_the_reader_and_literal_routes() {
     use filament_exact::ValueType;
 
     let document = package_units_document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = config_version_unit::unit_text().replace(
         "profile v = \"filament.model.complete/v1\";\n",
         "profile v = \"filament.model.complete/v1\";\nprofile t = \"filament.temporal.complete/v1\";\n",

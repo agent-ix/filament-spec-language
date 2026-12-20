@@ -115,7 +115,7 @@ fn check(
     populations: &Populations,
     clauses: &str,
 ) -> Result<SourceCheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
-    let packages = fsl_model_intake::package_input([document(populations).as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document(populations).as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\

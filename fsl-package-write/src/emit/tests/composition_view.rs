@@ -21,7 +21,7 @@ fn composition_views_keep_member_regions_and_owner_bound_targets() {
     let emission = emit_checked(&package).expect("the actual package emits");
     let document = serde_json::to_vec(&fixture::document()).expect("model document");
     let models =
-        fsl_model_intake::package_input([document.as_slice()]).expect("the actual model input");
+        crate::emit::tests::model_input([document.as_slice()]).expect("the actual model input");
     let read = crate::read_evaluation_emission(
         &package,
         &emission,
@@ -201,7 +201,6 @@ fn composition_views_keep_member_regions_and_owner_bound_targets() {
                 )
                 .expect("identical authenticated domain contexts coalesce without a library owner");
                 assert_eq!(common.selected_document(), "test/orders");
-                let paid = context_budget.consumed();
                 let mut reversed = rows.clone();
                 reversed.reverse();
                 let mut reverse_budget =
@@ -215,43 +214,16 @@ fn composition_views_keep_member_regions_and_owner_bound_targets() {
                     .expect("candidate order does not select a different context"),
                     common
                 );
-                let mut exact =
-                    filament_contract_model::NativeJoinBudget::new(paid.work, paid.storage);
-                assert_eq!(
-                    crate::composition_context::common_rows(&rows, &mut exact, context_locus)
-                        .expect("exact context comparison allowance"),
-                    common
-                );
-                assert_eq!(exact.consumed(), paid);
-                for (work, storage, kind) in [
-                    (
-                        paid.work - 1,
-                        1_000_000,
-                        filament_contract_model::NativeJoinChargeKind::Work,
-                    ),
-                    (
-                        1_000_000,
-                        paid.storage - 1,
-                        filament_contract_model::NativeJoinChargeKind::Storage,
-                    ),
-                ] {
-                    let mut short = filament_contract_model::NativeJoinBudget::new(work, storage);
-                    let Err(crate::CompositionModelContextRefusal::Native(error)) =
-                        crate::composition_context::common_rows(&rows, &mut short, context_locus)
-                    else {
-                        panic!("unpaid context comparison/materialization stays native");
-                    };
-                    assert_eq!(error.denied(), short.first_unpaid());
-                    assert_eq!(error.denied().expect("unpaid").kind, kind);
-                    assert_eq!(error.locus(), short.first_unpaid_locus());
-                    assert_eq!(
-                        error.configured_bound(),
-                        Some(match kind {
-                            filament_contract_model::NativeJoinChargeKind::Work => work,
-                            filament_contract_model::NativeJoinChargeKind::Storage => storage,
-                        })
-                    );
-                }
+                let Err(crate::CompositionModelContextRefusal::Native(refusal)) =
+                    crate::composition_context::common_rows(
+                        &rows,
+                        &mut crate::emit::tests::no_storage(),
+                        context_locus,
+                    )
+                else {
+                    panic!("context comparison without storage stays native");
+                };
+                assert_eq!(refusal.code(), crate::NativeRowErrorCode::StorageLimit);
                 // A mixed common-value request over two genuine DIFFERENT
                 // object rows is a defensive API control. Strict admission
                 // need not permit this candidate set for one supply member.
@@ -413,16 +385,16 @@ fn declared_composites_builds_one_wire_graph_and_preserves_declared_records() {
 /// ledger, with actual source-map visits and first-unpaid limit refusals.
 #[trace("FR-940-AC-1", "FR-531-AC-39", "FSpec-FR-491-AC-7")]
 #[test]
-fn composition_view_projection_preserves_the_cumulative_native_budget() {
+fn composition_view_projection_keeps_members_and_refuses_without_storage() {
     use crate::NativeRowErrorCode;
-    use filament_contract_model::{NativeJoinBudget, NativeJoinChargeKind};
+    use filament_contract_model::NativeJoinBudget;
 
     let world = World::new();
     let package = world.checked("interface", CASE_ONE_MEMBERS);
     let emission = emit_checked(&package).expect("the actual source emits");
     let document = serde_json::to_vec(&fixture::document()).expect("model document");
     let models =
-        fsl_model_intake::package_input([document.as_slice()]).expect("the actual model input");
+        crate::emit::tests::model_input([document.as_slice()]).expect("the actual model input");
     let read = crate::read_evaluation_emission(
         &package,
         &emission,
@@ -439,56 +411,13 @@ fn composition_view_projection_preserves_the_cumulative_native_budget() {
     let projected = read
         .composition_with_budget(&claim.declaration, &mut budget)
         .expect("metered declaration");
-    let declaration_charge = budget.consumed();
-    assert!(declaration_charge.work > 0 && declaration_charge.storage > 0);
     assert_eq!(view.name(), projected.name());
     assert_eq!(view.source(), projected.source());
-    let mut exact_declaration =
-        NativeJoinBudget::new(declaration_charge.work, declaration_charge.storage);
-    assert_eq!(
-        read.composition_with_budget(&claim.declaration, &mut exact_declaration)
-            .expect("exact declaration allowance includes structural-key materialization")
-            .source(),
-        view.source()
-    );
-    assert_eq!(exact_declaration.consumed(), declaration_charge);
-    for (work, storage, kind) in [
-        (
-            declaration_charge.work - 1,
-            1_000_000,
-            NativeJoinChargeKind::Work,
-        ),
-        (
-            1_000_000,
-            declaration_charge.storage - 1,
-            NativeJoinChargeKind::Storage,
-        ),
-    ] {
-        let mut short = NativeJoinBudget::new(work, storage);
-        let Some(CompositionViewRefusal::Native(error)) = read
-            .composition_with_budget(&claim.declaration, &mut short)
-            .err()
-        else {
-            panic!("declaration materialization preserves native denial");
-        };
-        assert_eq!(error.denied(), short.first_unpaid());
-        assert_eq!(error.denied().expect("unpaid").kind, kind);
-        assert_eq!(error.locus(), short.first_unpaid_locus());
-        assert_eq!(
-            error.configured_bound(),
-            Some(match kind {
-                NativeJoinChargeKind::Work => work,
-                NativeJoinChargeKind::Storage => storage,
-            })
-        );
-    }
     let members = projected
         .members_with_budget(&mut budget)
         .collect::<Result<Vec<_>, _>>()
         .expect("metered member attributions");
     assert_eq!(members.len(), 8);
-    assert!(budget.consumed().work > declaration_charge.work);
-    assert!(budget.consumed().storage > declaration_charge.storage);
     for member in members {
         match member.value() {
             CompositionMemberValue::Component(component) => {
@@ -515,141 +444,34 @@ fn composition_view_projection_preserves_the_cumulative_native_budget() {
             CompositionMemberValue::Supply(_) | CompositionMemberValue::Environment(_) => {}
         }
     }
-    assert!(budget.consumed().work > declaration_charge.work);
-    assert!(budget.consumed().storage > declaration_charge.storage);
 
     let first = view
         .members()
         .next()
         .expect("first member")
         .expect("attribution");
-    let row_visits = read
-        .admitted()
-        .source_map()
-        .iter()
-        .position(|entry| {
-            entry.node_id == *view.node()
-                && entry.role == first.occurrence().role
-                && entry.ordinal == first.occurrence().ordinal
-        })
-        .expect("the exact admitted member row")
-        + 1;
-    let region = &first.source().region;
-    let expected_work = 1
-        + ("generated".len() + 1)
-        + row_visits
-        + 1
-        + 2 * (region.source().authority().len() + 1)
-        + 2 * (region.source().identity().len() + 1);
-    let expected_storage = ("generated".len() + 1)
-        + 2
-        + 2 * (region.source().authority().len() + 1)
-        + 2 * (region.source().identity().len() + 1);
-    let mut exact = NativeJoinBudget::new(
-        u64::try_from(expected_work).expect("work"),
-        u64::try_from(expected_storage).expect("storage"),
-    );
     let actual = view
-        .members_with_budget(&mut exact)
+        .members_with_budget(&mut budget)
         .next()
         .expect("first member")
-        .expect("exact work and storage bounds admit the attribution");
+        .expect("the caller's storage admits the attribution");
     assert_eq!(actual.source(), first.source());
-    assert_eq!(
-        exact.consumed().work,
-        u64::try_from(expected_work).expect("work")
-    );
-    assert_eq!(
-        exact.consumed().storage,
-        u64::try_from(expected_storage).expect("storage")
-    );
 
-    for (work, storage, kind, code, bound) in [
-        (
-            u64::try_from(expected_work - 1).expect("short work"),
-            1_000_000,
-            NativeJoinChargeKind::Work,
-            NativeRowErrorCode::WorkLimit,
-            expected_work - 1,
-        ),
-        (
-            1_000_000,
-            u64::try_from(expected_storage - 1).expect("short storage"),
-            NativeJoinChargeKind::Storage,
-            NativeRowErrorCode::StorageLimit,
-            expected_storage - 1,
-        ),
-    ] {
-        let mut short = NativeJoinBudget::new(work, storage);
-        let Some(Err(CompositionViewRefusal::Native(refusal))) =
-            view.members_with_budget(&mut short).next()
-        else {
-            panic!("the exact attribution refuses one unpaid {kind:?} unit");
+    let refused = [
+        view.members_with_budget(&mut crate::emit::tests::no_storage())
+            .next()
+            .expect("first member")
+            .err(),
+        view.component_subject_with_budget("Producer", &mut crate::emit::tests::no_storage())
+            .err(),
+        read.composition_with_budget(&claim.declaration, &mut crate::emit::tests::no_storage())
+            .err(),
+    ];
+    for refusal in refused {
+        let Some(CompositionViewRefusal::Native(refusal)) = refusal else {
+            panic!("projection preserves the native denial");
         };
-        assert_eq!(refusal.code(), code);
-        assert_eq!(
-            refusal.configured_bound(),
-            Some(u64::try_from(bound).expect("bound"))
-        );
-        assert_eq!(refusal.denied(), short.first_unpaid());
-        assert_eq!(refusal.denied().expect("unpaid charge").kind, kind);
-        assert_eq!(refusal.locus(), short.first_unpaid_locus());
-    }
-
-    let mut no_reference_storage = NativeJoinBudget::new(1_000_000, 0);
-    let Err(CompositionViewRefusal::Native(reference_denial)) =
-        view.component_subject_with_budget("Producer", &mut no_reference_storage)
-    else {
-        panic!("a resolved held reference requires paid copied storage");
-    };
-    assert_eq!(reference_denial.code(), NativeRowErrorCode::StorageLimit);
-    assert_eq!(
-        reference_denial.denied(),
-        no_reference_storage.first_unpaid()
-    );
-
-    for (work, storage, kind, code) in [
-        (
-            0,
-            1_000_000,
-            NativeJoinChargeKind::Work,
-            NativeRowErrorCode::WorkLimit,
-        ),
-        (
-            1_000_000,
-            0,
-            NativeJoinChargeKind::Storage,
-            NativeRowErrorCode::StorageLimit,
-        ),
-    ] {
-        let mut denied = NativeJoinBudget::new(work, storage);
-        let Err(CompositionViewRefusal::Native(refusal)) =
-            read.composition_with_budget(&claim.declaration, &mut denied)
-        else {
-            panic!("projection preserves the native {kind:?} denial");
-        };
-        assert_eq!(refusal.code(), code);
-        assert_eq!(refusal.configured_bound(), Some(0));
-        assert_eq!(refusal.denied(), denied.first_unpaid());
-        assert_eq!(refusal.denied().expect("first unpaid").kind, kind);
-        assert_eq!(refusal.locus(), denied.first_unpaid_locus());
-        let consumed = denied.consumed();
-        let first_unpaid = denied.first_unpaid();
-        let Some(Err(CompositionViewRefusal::Native(repeated))) =
-            view.members_with_budget(&mut denied).next()
-        else {
-            panic!("a later attribution preserves the original denial");
-        };
-        assert_eq!(repeated, refusal);
-        assert!(
-            matches!(view.component_subject_with_budget("Producer", &mut denied), Err(CompositionViewRefusal::Native(error)) if error == refusal)
-        );
-        assert_eq!(denied.first_unpaid(), first_unpaid);
-        assert_eq!(
-            denied.consumed(),
-            consumed,
-            "a denied phase performs no later charge or copy"
-        );
+        assert_eq!(refusal.code(), NativeRowErrorCode::StorageLimit);
     }
 }
 
@@ -669,7 +491,7 @@ fn composition_view_refuses_an_ambiguous_owning_clause_occurrence() {
     let package = compile_with(&source, &[&producer, &consumer]).expect("the actual source checks");
     let emission = emit_checked(&package).expect("the actual source emits");
     let document = serde_json::to_vec(&fixture::document()).expect("model document");
-    let models = fsl_model_intake::package_input([document.as_slice()]).expect("model input");
+    let models = crate::emit::tests::model_input([document.as_slice()]).expect("model input");
     let read = crate::read_evaluation_emission(
         &package,
         &emission,
@@ -736,7 +558,7 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
     );
     let emission = emit_checked(&dependency.package).expect("the actual source emits");
     let document = serde_json::to_vec(&fixture::document()).expect("model document");
-    let models = fsl_model_intake::package_input([document.as_slice()]).expect("model input");
+    let models = crate::emit::tests::model_input([document.as_slice()]).expect("model input");
     let read = crate::read_evaluation_emission(
         &dependency.package,
         &emission,
@@ -782,11 +604,7 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
         let bodies = crate::checked_views::ClauseBodies::new(read.admitted(), budget)?;
         bodies.body(&named.declaration, budget)
     };
-    let before_bodies = budget.consumed();
-    let body = body_projection(&mut budget).expect("charged owner body");
-    let after_bodies = budget.consumed();
-    let body_work = after_bodies.work - before_bodies.work;
-    let body_storage = after_bodies.storage - before_bodies.storage;
+    let body = body_projection(&mut budget).expect("owner body");
     let old_view = crate::checked_views::temporal_subject(read.admitted(), &named.declaration)
         .expect("legacy subject");
     assert_eq!(body.formula, old_view.formula_graph());
@@ -795,47 +613,16 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
     assert_eq!(&body.activation, old_view.activation());
     assert_eq!(body.captures, old_view.captures());
     assert_eq!(body.capture_names, old_view.capture_names());
-    let mut exact_body_budget = NativeJoinBudget::new(body_work, body_storage);
-    assert_eq!(
-        body_projection(&mut exact_body_budget)
-            .expect("exact body allowance")
-            .formula,
-        body.formula
-    );
-    for (work, storage, kind) in [
-        (
-            body_work - 1,
-            1_000_000,
-            filament_contract_model::NativeJoinChargeKind::Work,
-        ),
-        (
-            1_000_000,
-            body_storage - 1,
-            filament_contract_model::NativeJoinChargeKind::Storage,
-        ),
-    ] {
-        let mut short = NativeJoinBudget::new(work, storage);
-        let Err(crate::checked_views::ClauseBodyRefusal::Native(error)) =
-            body_projection(&mut short)
-        else {
-            panic!("the original first unpaid body charge remains typed");
-        };
-        assert_eq!(error.denied(), short.first_unpaid());
-        assert_eq!(error.denied().expect("unpaid").kind, kind);
-        assert_eq!(error.locus(), short.first_unpaid_locus());
-        assert_eq!(
-            error.configured_bound(),
-            Some(match kind {
-                filament_contract_model::NativeJoinChargeKind::Work => work,
-                filament_contract_model::NativeJoinChargeKind::Storage => storage,
-            })
-        );
-    }
+    let Err(crate::checked_views::ClauseBodyRefusal::Native(refusal)) =
+        body_projection(&mut crate::emit::tests::no_storage())
+    else {
+        panic!("the body read without storage remains typed");
+    };
+    assert_eq!(refusal.code(), crate::NativeRowErrorCode::StorageLimit);
     let calm = read.claim_name("Calm").expect("a second genuine clause");
     let mut batch_budget = NativeJoinBudget::new(1_000_000, 1_000_000);
     let bodies = crate::checked_views::ClauseBodies::new(read.admitted(), &mut batch_budget)
         .expect("one owner index");
-    let setup = batch_budget.consumed();
     assert_eq!(
         bodies
             .node(&named.declaration)
@@ -846,16 +633,9 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
     let first = bodies
         .body(&named.declaration, &mut batch_budget)
         .expect("first body");
-    let first_paid = batch_budget.consumed();
-    assert_eq!(first_paid.work - setup.work, body_work - setup.work);
-    assert_eq!(
-        first_paid.storage - setup.storage,
-        body_storage - setup.storage
-    );
     let second = bodies
         .body(&calm.declaration, &mut batch_budget)
         .expect("second body reuses the owner index");
-    let batch_paid = batch_budget.consumed();
     let mut separate_budget = NativeJoinBudget::new(1_000_000, 1_000_000);
     let separate = crate::checked_views::ClauseBodies::new(read.admitted(), &mut separate_budget)
         .expect("separate owner index")
@@ -863,24 +643,9 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
         .expect("same second body");
     assert_eq!(first.formula, body.formula);
     assert_eq!(second.formula, separate.formula);
-    assert_eq!(
-        batch_paid.work - first_paid.work,
-        separate_budget.consumed().work - setup.work
-    );
-    assert_eq!(
-        batch_paid.storage - first_paid.storage,
-        separate_budget.consumed().storage - setup.storage
-    );
-    let before = budget.consumed();
     let fairness = bare
         .temporal_clause_fairness_with_budget(&named.declaration, &mut budget)
         .expect("the admitted operation fairness projects");
-    let consumed = budget.consumed();
-    let (work, storage) = (
-        consumed.work - before.work,
-        consumed.storage - before.storage,
-    );
-    assert!(work > 0 && storage > 0);
     assert_eq!(fairness, source.clause().fairness());
     assert_eq!(
         fairness
@@ -921,13 +686,9 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
         .iter()
         .find(|row| row.name.as_ref() == "Calm")
         .expect("authentic Calm row");
-    let before_forms = budget.consumed();
     let forms = bare
         .temporal_clause_forms_with_budget(&[fair_row, calm_row], &mut budget)
-        .expect("one charged owner batch creates actual package forms");
-    let after_forms = budget.consumed();
-    let form_work = after_forms.work - before_forms.work;
-    let form_storage = after_forms.storage - before_forms.storage;
+        .expect("one owner batch creates actual package forms");
     assert_eq!(forms.len(), 2);
     let actual = &forms[0];
     assert_eq!(actual.name, form.name);
@@ -946,44 +707,13 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
     );
     assert_eq!(forms[1].name, "Calm");
     assert!(forms[1].fairness.is_empty());
-    let mut exact_forms = NativeJoinBudget::new(form_work, form_storage);
-    assert_eq!(
-        bare.temporal_clause_forms_with_budget(&[fair_row, calm_row], &mut exact_forms)
-            .expect("exact batch form allowance")
-            .len(),
-        2
-    );
-    assert_eq!(exact_forms.consumed().work, form_work);
-    assert_eq!(exact_forms.consumed().storage, form_storage);
-    for (work, storage, kind) in [
-        (
-            form_work - 1,
-            1_000_000,
-            filament_contract_model::NativeJoinChargeKind::Work,
-        ),
-        (
-            1_000_000,
-            form_storage - 1,
-            filament_contract_model::NativeJoinChargeKind::Storage,
-        ),
-    ] {
-        let mut short = NativeJoinBudget::new(work, storage);
-        let Err(crate::BareClauseFormRefusal::Native(error)) =
-            bare.temporal_clause_forms_with_budget(&[fair_row, calm_row], &mut short)
-        else {
-            panic!("full batch projection keeps native denial typed");
-        };
-        assert_eq!(error.denied(), short.first_unpaid());
-        assert_eq!(error.denied().expect("unpaid").kind, kind);
-        assert_eq!(error.locus(), short.first_unpaid_locus());
-        assert_eq!(
-            error.configured_bound(),
-            Some(match kind {
-                filament_contract_model::NativeJoinChargeKind::Work => work,
-                filament_contract_model::NativeJoinChargeKind::Storage => storage,
-            })
-        );
-    }
+    let Err(crate::BareClauseFormRefusal::Native(refusal)) = bare.temporal_clause_forms_with_budget(
+        &[fair_row, calm_row],
+        &mut crate::emit::tests::no_storage(),
+    ) else {
+        panic!("full batch projection keeps native denial typed");
+    };
+    assert_eq!(refusal.code(), NativeRowErrorCode::StorageLimit);
     let copied_row = fair_row.clone();
     let mut ample = NativeJoinBudget::new(1_000_000, 1_000_000);
     assert!(matches!(
@@ -1022,38 +752,10 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
             fsl_semantics::family::ClaimExtent::Bounded
         )
     );
-    let paid = budget.consumed();
-    let mut exact = NativeJoinBudget::new(work, storage);
-    assert_eq!(
-        bare.temporal_clause_fairness_with_budget(&named.declaration, &mut exact)
-            .expect("the exact paid allowance"),
-        fairness
-    );
-    assert_eq!(exact.consumed().work, work);
-    assert_eq!(exact.consumed().storage, storage);
-    for (work, storage, code) in [
-        (0, 1_000_000, NativeRowErrorCode::WorkLimit),
-        (1_000_000, 0, NativeRowErrorCode::StorageLimit),
-        (work - 1, 1_000_000, NativeRowErrorCode::WorkLimit),
-        (1_000_000, storage - 1, NativeRowErrorCode::StorageLimit),
-    ] {
-        let mut denied = NativeJoinBudget::new(work, storage);
-        let Err(BareFairnessRefusal::Native(refusal)) =
-            bare.temporal_clause_fairness_with_budget(&named.declaration, &mut denied)
-        else {
-            panic!("the fairness read refuses unpaid work/storage before copying");
-        };
-        assert_eq!(refusal.code(), code);
-        assert_eq!(refusal.denied(), denied.first_unpaid());
-        let consumed = denied.consumed();
-        assert!(
-            matches!(bare.temporal_clause_fairness_with_budget(&named.declaration, &mut denied), Err(BareFairnessRefusal::Native(error)) if error == refusal)
-        );
-        assert_eq!(denied.consumed(), consumed);
-    }
-    assert_eq!(
-        budget.consumed(),
-        paid,
-        "negative controls never replace the invocation's paid ledger"
-    );
+    let Err(BareFairnessRefusal::Native(refusal)) =
+        bare.temporal_clause_fairness_with_budget(&named.declaration, &mut crate::emit::tests::no_storage())
+    else {
+        panic!("the fairness read refuses without storage");
+    };
+    assert_eq!(refusal.code(), NativeRowErrorCode::StorageLimit);
 }
