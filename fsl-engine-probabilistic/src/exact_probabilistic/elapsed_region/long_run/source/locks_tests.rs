@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
+use crate::exact_probabilistic::elapsed_region::scenario_support::{
+    limited, stop_cause, storage_bound, storage_needed,
+};
 use crate::exact_probabilistic::item::fixture;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
-use filament_exact::CancelCause;
+use filament_exact::{Cancel, CancelCause};
+use fsl_foundation::stop_record::StopCause;
 use ix_trace_rs::trace;
 
 pub(super) fn run_scenario<'model, S: Scenario<'model>>(name: &str, scenario: &mut S) -> bool {
@@ -56,13 +60,11 @@ fn funded_lock_projection_exact_and_short_storage_keep_original_prefix_and_shape
 ) {
     let region = mixed_region();
     let before = region.clone();
-    let prefix = 23;
     let bytes = u64::try_from(4 * std::mem::size_of::<ClockPlace>()).unwrap();
     for short in [false, true] {
-        let item = fixture::item();
-        let mut storage = prefix;
-        let bound = prefix + bytes - u64::from(short);
-        let mut admission = scenario.operations().admission(&item, &mut storage, bound);
+        let bound = bytes - u64::from(short);
+        let item = limited(bound, Cancel::new());
+        let mut admission = scenario.operations().admission(item);
         match (short, lock_places(&region, &mut admission)) {
             (false, Ok(places)) => assert_eq!(
                 places,
@@ -79,21 +81,14 @@ fn funded_lock_projection_exact_and_short_storage_keep_original_prefix_and_shape
                     ClockPlace::Saturated,
                 ]
             ),
-            (
-                true,
-                Err(ProbabilityDocumentError::Limit {
-                    limit: ProbabilityDocumentLimit::StorageBytes,
-                    bound: actual_bound,
-                    actual,
-                }),
-            ) => {
-                assert_eq!(actual_bound, bound);
-                assert_eq!(actual, prefix + bytes);
+            (true, Err(error)) => {
+                assert_eq!(storage_bound(&error), Some(bound));
+                assert_eq!(storage_needed(&error), Some(bytes));
             }
             (_, other) => panic!("native projection storage disposition changed: {other:?}"),
         }
+        assert_eq!(item.storage().live(), if short { 0 } else { bytes });
         drop(admission);
-        assert_eq!(storage, if short { prefix } else { prefix + bytes });
         assert_eq!(region, before);
     }
 }
@@ -104,17 +99,20 @@ fn funded_lock_projection_first_work_and_deadline_precede_storage<'model, S: Sce
 ) {
     let region = mixed_region();
     let before = region.clone();
-    let item = fixture::item();
+    let item = limited(0, Cancel::new());
     item.cancel().cancel(CancelCause::Deadline);
     item.cancel().cancel(CancelCause::Requested);
-    let mut storage = 23;
-    let mut admission = scenario.operations().admission(&item, &mut storage, 23);
+    let mut admission = scenario.operations().admission(item);
     assert!(matches!(
         lock_places(&region, &mut admission),
-        Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
+        Err(ref error) if stop_cause(error) == Some(StopCause::Deadline)
     ));
+    assert_eq!(
+        item.storage().live(),
+        0,
+        "no output backing storage was admitted"
+    );
     drop(admission);
-    assert_eq!(storage, 23, "no output backing storage was admitted");
     assert_eq!(region, before);
 }
 
@@ -128,21 +126,19 @@ fn funded_lock_projection_initialization_and_partition_stops_keep_spent_storage<
     let region = mixed_region();
     let before = region.clone();
     let bytes = u64::try_from(4 * std::mem::size_of::<ClockPlace>()).unwrap();
-    let item = fixture::item();
+    let item = limited(bytes, Cancel::new());
     item.cancel().cancel(CancelCause::Requested);
-    let mut storage = 23;
-    let mut admission = scenario
-        .operations()
-        .admission(&item, &mut storage, 23 + bytes);
+    let mut admission = scenario.operations().admission(item);
     assert!(matches!(
         lock_places(&region, &mut admission),
-        Err(ProbabilityDocumentError::Cancelled(CancelCause::Requested))
+        Err(ref error) if stop_cause(error) == Some(StopCause::Cancelled)
     ));
-    drop(admission);
     assert_eq!(
-        storage, 23,
+        item.storage().live(),
+        0,
         "a stop before the projection admits no output storage"
     );
+    drop(admission);
     assert_eq!(
         region, before,
         "no partial projection mutates the source region"
@@ -158,12 +154,9 @@ fn original_partition_visit_preserves_late_deadline_and_spent_output<
 ) {
     let region = mixed_region();
     let before = region.clone();
-    let item = fixture::item();
-    let mut storage = 23;
     let bytes = u64::try_from(4 * std::mem::size_of::<ClockPlace>()).unwrap();
-    let mut admission = scenario
-        .operations()
-        .admission(&item, &mut storage, 23 + bytes);
+    let item = limited(bytes, Cancel::new());
+    let mut admission = scenario.operations().admission(item);
     let mut output = Vec::new();
     reserve_capacity(&mut admission, &mut output, 4).unwrap();
     collection_work(&mut admission, Some(4)).unwrap();
@@ -181,10 +174,10 @@ fn original_partition_visit_preserves_late_deadline_and_spent_output<
     );
     assert!(matches!(
         result,
-        Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
+        Err(ref error) if stop_cause(error) == Some(StopCause::Deadline)
     ));
+    assert_eq!(item.storage().live(), bytes);
     drop(admission);
-    assert_eq!(storage, 23 + bytes);
     assert_eq!(region, before);
 }
 
@@ -205,27 +198,22 @@ fn native_fire_lock_scan_keeps_complete_commit_shape_and_exact_zero_test<
     {
         let (request, claim, reference) = scenario.fixture(index);
         let reference = reference.expect("the original native fixture reference");
-        let item = fixture::item();
+        let item = fixture::shared(Cancel::new());
         let cancel = item.cancel();
-        let system = ModelSystem::new_probability_worker(request, item.exec()).unwrap();
-        let timed = TimedSystem::new(&system, "M").unwrap();
+        let system = crate::exact_probabilistic::admit_in_scope(request, item, cancel).unwrap();
+        let timed = TimedSystem::new(&system, "M", &item.ctx()).unwrap();
         let instance = system
-            .claim_bindings(claim.over().unwrap().1)
+            .claim_bindings(claim.over().unwrap().1, item.bounds(), item.storage())
             .unwrap()
             .into_instances()
             .pop()
             .unwrap();
         let limits = ProbabilityDocumentLimits::for_exact(&scenario.exact_limits());
-        let mut storage = 23;
-        let mut admission =
-            scenario
-                .operations()
-                .admission(&item, &mut storage, limits.storage_bytes);
+        let mut admission = scenario.operations().admission(item);
         let grid = super::super::super::grid::derive(
             &timed,
             claim,
             &scenario.exact_limits(),
-            cancel,
             &mut admission,
         )
         .unwrap();
@@ -248,10 +236,7 @@ fn native_fire_lock_scan_keeps_complete_commit_shape_and_exact_zero_test<
             "the original native loops are fully qualified"
         );
         let mut fires = 0;
-        let mut admission =
-            scenario
-                .operations()
-                .admission(&item, &mut storage, limits.storage_bytes);
+        let mut admission = scenario.operations().admission(item);
         for (at, position) in source.positions.iter().enumerate() {
             if !matches!(position.control, GeneralLongRunControl::Fire { .. }) {
                 continue;

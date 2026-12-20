@@ -8,9 +8,7 @@ use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::ProbBuild;
 #[cfg(test)]
 use crate::{timed_hand_models, timed_world::World};
-use filament_exact::CancelCause;
-#[cfg(feature = "test-support")]
-use fsl_eval::simulation::model::ModelSystem;
+use filament_exact::{Cancel, CancelCause};
 use fsl_eval::simulation::model::TimedSystem;
 use fsl_foundation::stop_record::StopCause;
 use ix_trace_rs::trace;
@@ -32,8 +30,9 @@ pub(super) fn run_scenario<'model, S: Scenario<'model>>(name: &str, scenario: &m
     true
 }
 
-fn ratio(n: i64, d: i64) -> Rational {
-    Rational::new(n.into(), d.into()).expect("positive denominator")
+/// The exact ratio `n/d`, held under `item`.
+fn ratio(item: &ItemExec<'_>, n: i64, d: i64) -> Q {
+    item.small(n, d).expect("positive denominator")
 }
 
 #[cfg(test)]
@@ -47,14 +46,16 @@ fn fixture(form: &str) -> World {
 }
 
 #[cfg(feature = "test-support")]
-fn built<'model, S: Scenario<'model>>(
+fn built<'i, 'model, S: Scenario<'model>>(
     scenario: &mut S,
     index: usize,
-    item: &ItemExec<'_>,
+    item: &'i ItemExec<'i>,
 ) -> (ProbProduct, Option<Analysis>, ExactProbLimits) {
     let (request, claim, _) = scenario.fixture(index);
-    let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, claim.subject()).expect("named dense time");
+    let system = crate::exact_probabilistic::admit_in_scope(request, item, item.cancel())
+        .expect("the system admits");
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx())
+        .expect("named dense time");
     let mut limits = scenario.exact_limits();
     limits.model.limits.max_states = 16_384;
     limits.model.limits.max_transitions = 131_072;
@@ -64,9 +65,9 @@ fn built<'model, S: Scenario<'model>>(
         timed,
         claim,
         &limits,
-        item.cancel(),
         true,
         scenario.operations(),
+        item,
     )
     .expect("the actual producer regions close");
     let ProbBuild::Built(product) = built else {
@@ -90,30 +91,32 @@ fn signed_transient_pair_preserves_both_exact_values() {
     // A exits to reward +1/2 or visits B, each with probability 1/2.
     // B exits to reward -1/2 or visits A, each with probability 1/2.
     // Thus A - B/2 = 1/4 and B - A/2 = -1/4.
+    let r = |n, d| ratio(&item, n, d);
     let rows = vec![
-        vec![one(), ratio(-1, 2), ratio(1, 4)],
-        vec![ratio(-1, 2), one(), ratio(-1, 4)],
+        vec![r(1, 1), r(-1, 2), r(1, 4)],
+        vec![r(-1, 2), r(1, 1), r(-1, 4)],
     ];
     assert_eq!(
         matrix_solve(rows, &mut budget).expect("the transient chain has unique values"),
-        vec![ratio(1, 6), ratio(-1, 6)]
+        vec![r(1, 6), r(-1, 6)]
     );
 }
 
 #[trace("FR-877-AC-7")]
 #[cfg(feature = "test-support")]
 fn producer_skew_derives_all_six_raw_cdf_extrema<'model, S: Scenario<'model>>(scenario: &mut S) {
-    let half = ratio(1, 2);
     for (index, (form, lower, upper)) in [
-        ("<= 1 ms", zero(), half.clone()),
-        ("<= 1.5 ms", half.clone(), one()),
-        (">= 1.5 ms", zero(), half.clone()),
+        ("<= 1 ms", (0, 1), (1, 2)),
+        ("<= 1.5 ms", (1, 2), (1, 1)),
+        (">= 1.5 ms", (0, 1), (1, 2)),
     ]
     .into_iter()
     .enumerate()
     {
-        let item = fixture::item();
-        let (product, analysis, limits) = built(scenario, index, &item);
+        let item = fixture::shared(Cancel::new());
+        let half = ratio(item, 1, 2);
+        let (lower, upper) = (ratio(item, lower.0, lower.1), ratio(item, upper.0, upper.1));
+        let (product, analysis, limits) = built(scenario, index, item);
         assert!(
             product.decided.iter().all(|(at, _)| matches!(
                 product.states[at.index()].monitor,
@@ -126,12 +129,12 @@ fn producer_skew_derives_all_six_raw_cdf_extrema<'model, S: Scenario<'model>>(sc
         );
         let start = product.initial[0].2.index();
         for (maximum, expected) in [(false, lower), (true, upper)] {
-            let solution = solve(&product, &half, maximum, analysis.as_ref(), &limits, &item)
+            let solution = solve(&product, &half, maximum, analysis.as_ref(), &limits, item)
                 .expect("the exact producer solver prices either objective");
             // Every proper policy has activation mass 1 on this acyclic
             // subject, so undoing the legitimate q=.5 shift gives its CDF.
             assert_eq!(
-                solution.values[start].add(&half),
+                item.add(&solution.values[start], &half).unwrap(),
                 expected,
                 "{form}, maximum={maximum}"
             );
@@ -147,32 +150,30 @@ fn finite_paths_reserves_working_storage_before_materializing_a_tree<
 >(
     scenario: &mut S,
 ) {
-    let item = fixture::item();
-    let (product, analysis, mut limits) = built(scenario, 0, &item);
+    let item = fixture::shared(Cancel::new());
+    let (product, analysis, mut limits) = built(scenario, 0, item);
     let solution = solve(
         &product,
-        &ratio(1, 2),
+        &ratio(item, 1, 2),
         false,
         analysis.as_ref(),
         &limits,
-        &item,
+        item,
     )
     .expect("the hand minimum refutes");
     let honest = solution
-        .finite_paths(&product, &limits, &item)
+        .finite_paths(&product, &limits, item)
         .expect("the full tree fits")
         .expect("acyclic selected policy");
     assert_eq!(honest.paths.len(), 2);
-    assert_eq!(
-        honest
-            .paths
-            .iter()
-            .fold(zero(), |mass, path| mass.add(&path.probability)),
-        one()
-    );
+    let mut mass = item.zero().unwrap();
+    for path in &honest.paths {
+        mass = item.add(&mass, &path.probability).unwrap();
+    }
+    assert_eq!(mass, item.one().unwrap());
     limits.document.storage_bytes = 1;
     assert!(matches!(
-        solution.finite_paths(&product, &limits, &item),
+        solution.finite_paths(&product, &limits, item),
         Err(ProductRefusal::Stopped(ProductStop::Limit {
             limit: ModelCheckLimit::CertificateMaxWorkingBytes,
             value: 1
@@ -187,20 +188,20 @@ fn finite_paths_reserves_working_storage_before_materializing_a_tree<
 fn finite_paths_preserves_cancellation_and_work_limits<'model, S: Scenario<'model>>(
     scenario: &mut S,
 ) {
-    let item = fixture::item();
-    let (product, analysis, limits) = built(scenario, 0, &item);
+    let item = fixture::shared(Cancel::new());
+    let (product, analysis, limits) = built(scenario, 0, item);
     let solution = solve(
         &product,
-        &ratio(1, 2),
+        &ratio(item, 1, 2),
         false,
         analysis.as_ref(),
         &limits,
-        &item,
+        item,
     )
     .expect("the hand minimum refutes");
     item.cancel().cancel(CancelCause::Requested);
     assert!(matches!(
-        solution.finite_paths(&product, &limits, &item),
+        solution.finite_paths(&product, &limits, item),
         Err(ProductRefusal::Stopped(ProductStop::Record(record)))
             if record.cause == StopCause::from(CancelCause::Requested)
     ));

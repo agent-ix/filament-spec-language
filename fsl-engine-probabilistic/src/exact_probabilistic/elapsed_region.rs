@@ -824,11 +824,13 @@ mod tests {
     #[trace("FR-877-AC-21", "FR-877-AC-22")]
     #[test]
     fn one_winning_given_row_does_not_establish_an_inactive_source_stay() {
+        let item = crate::exact_probabilistic::item::fixture::item();
+        let one = item.one().unwrap();
+        let half = item.small(1, 2).unwrap();
         let choice = |edges| Choice {
             action: ProductAction::TerminalStutter,
             edges,
         };
-        let half = one().div(&Rational::from_integer(2_i64.into())).unwrap();
         let source = SourceGraph {
             lattice: false,
             product_states: 3,
@@ -836,10 +838,10 @@ mod tests {
             fresh: vec![true; 5],
             choices: vec![
                 vec![choice(vec![(3, half.clone()), (4, half)])],
-                vec![choice(vec![(1, one())])],
-                vec![choice(vec![(2, one())])],
-                vec![choice(vec![(1, one())])],
-                vec![choice(vec![(2, one())])],
+                vec![choice(vec![(1, one.clone())])],
+                vec![choice(vec![(2, one.clone())])],
+                vec![choice(vec![(1, one.clone())])],
+                vec![choice(vec![(2, one.clone())])],
             ],
             ticks: SourceMap::Legacy(BTreeMap::from([((1, 1), ())])),
             divergent: SourceMap::Legacy(BTreeMap::new()),
@@ -852,5 +854,121 @@ mod tests {
         assert!(!source
             .can_stay(&BTreeSet::from([vec![0], vec![1]]), &mut || Ok(()))
             .unwrap());
+    }
+}
+
+/// Helpers the private scenario tests of this module share: an item whose
+/// builder storage has a small bound, and the readings of a stop the funded
+/// view recorded in a document error.
+#[cfg(feature = "test-support")]
+mod scenario_support {
+    use crate::exact_probabilistic::item::{fixture, ItemExec, STORAGE_SETTING};
+    use crate::exact_probabilistic::{ProductRefusal, ProductStop};
+    use filament_eval::StorageLimits;
+    use filament_exact::{Bounds, Cancel};
+    use fsl_eval::context::{EvalContext, StorageSettings};
+    use fsl_foundation::stop_record::StopCause;
+    use fsl_replay_base::probability_certificate::document::vocabulary::{
+        ProbabilityDocumentError, ProbabilityDocumentLimit,
+    };
+
+    /// An item whose builder storage holds at most `bytes`, so any growth a
+    /// view asks for beyond it is a storage stop naming that bound.
+    pub(super) fn limited(bytes: u64, cancel: Cancel) -> &'static ItemExec<'static> {
+        let bounds: &'static Bounds = Box::leak(Box::new(Bounds::new(fixture::LIMITS, cancel)));
+        Box::leak(Box::new(ItemExec::new(
+            EvalContext::route_root(
+                bounds,
+                StorageLimits {
+                    pending_bytes: bytes,
+                    builder_bytes: bytes,
+                },
+                StorageSettings {
+                    builder: STORAGE_SETTING,
+                    pending: STORAGE_SETTING,
+                },
+            ),
+            u64::MAX,
+        )))
+    }
+
+    /// The cause of the stop a document error carries.
+    pub(super) fn stop_cause(error: &ProbabilityDocumentError) -> Option<StopCause> {
+        match error {
+            ProbabilityDocumentError::Stopped(record) => Some(record.cause),
+            ProbabilityDocumentError::Cancelled(cause) => Some(match cause {
+                filament_exact::CancelCause::Deadline => StopCause::Deadline,
+                _ => StopCause::Cancelled,
+            }),
+            _ => None,
+        }
+    }
+
+    /// The bound a storage stop names, whether the view reports it as the
+    /// stop record or as the storage-byte limit.
+    pub(super) fn storage_bound(error: &ProbabilityDocumentError) -> Option<u64> {
+        match error {
+            ProbabilityDocumentError::Stopped(record)
+                if record.cause == StopCause::StorageLimit =>
+            {
+                record.bound
+            }
+            ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::StorageBytes,
+                bound,
+                ..
+            } => Some(*bound),
+            _ => None,
+        }
+    }
+
+    /// The bound a storage stop names when a traversal reports it as a
+    /// product refusal, whether as the stop record or as the working-byte limit.
+    pub(super) fn refusal_storage_bound(refusal: &ProductRefusal) -> Option<u64> {
+        match refusal {
+            ProductRefusal::Stopped(ProductStop::Record(record))
+                if record.cause == StopCause::StorageLimit =>
+            {
+                record.bound
+            }
+            ProductRefusal::Stopped(ProductStop::Limit {
+                limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::CertificateMaxWorkingBytes,
+                value,
+            }) => Some(*value),
+            _ => None,
+        }
+    }
+
+    /// The cause of the stop a product refusal carries, whether it holds the
+    /// stop record or the caller's cancellation cause.
+    pub(super) fn refusal_stop_cause(refusal: &ProductRefusal) -> Option<StopCause> {
+        match refusal {
+            ProductRefusal::Stopped(ProductStop::Record(record)) => Some(record.cause),
+            ProductRefusal::Stopped(ProductStop::Cancelled(cause)) => Some(match cause {
+                filament_exact::CancelCause::Deadline => StopCause::Deadline,
+                _ => StopCause::Cancelled,
+            }),
+            _ => None,
+        }
+    }
+
+    /// The storage a refused growth needed in all, held bytes included.
+    pub(super) fn storage_needed(error: &ProbabilityDocumentError) -> Option<u64> {
+        match error {
+            ProbabilityDocumentError::Stopped(record)
+                if record.cause == StopCause::StorageLimit =>
+            {
+                match record.needed?.amount {
+                    filament_exact::Needed::Exact(bytes) => Some(bytes),
+                    _ => None,
+                }
+            }
+            ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::StorageBytes,
+                actual,
+                ..
+            } => Some(*actual),
+            _ => None,
+        }
     }
 }

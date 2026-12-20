@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
+use super::scenario_support::{limited, refusal_stop_cause, refusal_storage_bound};
 use crate::exact_probabilistic::item::{fixture, ItemExec};
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
@@ -7,8 +8,8 @@ use crate::exact_probabilistic::{
     product_construction_counts, reset_product_construction_counts, ProductConstructionCounts,
     ProductStop,
 };
-use filament_exact::{Bounds, CancelCause, StorageBudget, StorageClass};
-use fsl_foundation::exec::{Exec, StorageOwner};
+use filament_exact::{Cancel, CancelCause};
+use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_foundation::stop_record::StopCause;
 use ix_trace_rs::trace;
 
@@ -48,17 +49,13 @@ pub(super) fn run_scenario<'model, S: Scenario<'model>>(name: &str, scenario: &m
     true
 }
 
-/// An item whose value bounds hold integers of at most `integer_bits` bits.
-fn item_with_integer_bits(integer_bits: u64) -> ItemExec<'static> {
-    let mut value_limits = fixture::LIMITS;
-    value_limits.integer_bits = integer_bits;
-    let bounds: &'static Bounds = Box::leak(Box::new(Bounds::new(value_limits, Cancel::new())));
-    let storage = StorageOwner::new(
-        StorageBudget::new(StorageClass::Builder, 1 << 30),
-        "storage.builder_bytes",
-    );
-    let exec: &'static Exec<'static> = Box::leak(Box::new(Exec::route_root(bounds, storage)));
-    ItemExec::new(exec, u64::MAX)
+/// The system of `request`, admitted under `item`.
+fn admitted<'model>(
+    request: ModelSimulationRequest<'model>,
+    item: &ItemExec<'_>,
+) -> ModelSystem<'model> {
+    crate::exact_probabilistic::admit_in_scope(request, item, item.cancel())
+        .expect("the system admits")
 }
 
 fn limits(mut limits: ExactProbLimits) -> ExactProbLimits {
@@ -74,26 +71,14 @@ fn source_constructor_preserves_consumed_storage_before_graph_allocation<
     scenario: &mut S,
 ) {
     let (request, claim, _) = scenario.fixture(0);
-    let system = ModelSystem::new(request).expect("the system admits");
-    let item = fixture::item();
+    let system = admitted(request, fixture::shared(Cancel::new()));
+    // No storage is granted: the constructor's first reservation is refused.
+    let item = limited(0, Cancel::new());
     let limits = limits(scenario.exact_limits());
-    let mut storage = limits.document.storage_bytes;
     reset_product_construction_counts();
-    let result = SourceGraph::build_admitted(
-        &system,
-        claim,
-        &limits,
-        &item,
-        &mut storage,
-        limits.document.storage_bytes,
-        scenario.operations(),
-    );
-    assert!(
-        matches!(result, Err(ProductRefusal::Stopped(ProductStop::Limit {
-        limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::CertificateMaxWorkingBytes, value,
-    })) if value == limits.document.storage_bytes)
-    );
-    assert_eq!(storage, limits.document.storage_bytes);
+    let result = SourceGraph::build_admitted(&system, claim, &limits, item, scenario.operations());
+    assert!(matches!(result, Err(ref refusal) if refusal_storage_bound(refusal) == Some(0)));
+    assert_eq!(item.storage().live(), 0);
     assert_eq!(
         product_construction_counts(),
         ProductConstructionCounts::default()
@@ -105,20 +90,11 @@ fn source_constructor_cannot_reset_spent_original_work<'model, S: Scenario<'mode
     scenario: &mut S,
 ) {
     let (request, claim, _) = scenario.fixture(0);
-    let system = ModelSystem::new(request).expect("the system admits");
-    let item = fixture::item_with(Cancel::new(), 0);
+    let system = admitted(request, fixture::shared(Cancel::new()));
+    let item = fixture::shared_with(Cancel::new(), 0, fixture::LIMITS.integer_bits);
     let limits = limits(scenario.exact_limits());
-    let mut storage = 17;
     reset_product_construction_counts();
-    let result = SourceGraph::build_admitted(
-        &system,
-        claim,
-        &limits,
-        &item,
-        &mut storage,
-        limits.document.storage_bytes,
-        scenario.operations(),
-    );
+    let result = SourceGraph::build_admitted(&system, claim, &limits, item, scenario.operations());
     assert!(matches!(
         result,
         Err(ProductRefusal::Stopped(ProductStop::Record(record)))
@@ -134,19 +110,10 @@ fn source_constructor_retains_the_original_scalar_refusal_before_undecided_conve
     scenario: &mut S,
 ) {
     let (request, claim, _) = scenario.fixture(0);
-    let system = ModelSystem::new(request).expect("the system admits");
-    let item = item_with_integer_bits(3);
+    let system = admitted(request, fixture::shared(Cancel::new()));
+    let item = fixture::shared_with(Cancel::new(), u64::MAX, 3);
     let limits = limits(scenario.exact_limits());
-    let mut storage = 0;
-    let result = SourceGraph::build_admitted(
-        &system,
-        claim,
-        &limits,
-        &item,
-        &mut storage,
-        limits.document.storage_bytes,
-        scenario.operations(),
-    );
+    let result = SourceGraph::build_admitted(&system, claim, &limits, item, scenario.operations());
     assert!(
         matches!(
             &result,
@@ -163,30 +130,21 @@ fn source_constructor_keeps_both_stricter_storage_ceilings<'model, S: Scenario<'
     scenario: &mut S,
 ) {
     let (request, claim, _) = scenario.fixture(0);
-    let system = ModelSystem::new(request).expect("the system admits");
-    let item = fixture::item();
+    let system = admitted(request, fixture::shared(Cancel::new()));
     for (caller_bound, operation_bound) in [(1, 1 << 26), (1 << 26, 1)] {
         let mut limits = limits(scenario.exact_limits());
         limits.document.storage_bytes = operation_bound;
-        let mut storage = 0;
+        // The caller's and the operation's ceilings are one storage budget
+        // now; the stricter of the two is the item's.
+        let item = limited(caller_bound.min(operation_bound), Cancel::new());
         reset_product_construction_counts();
-        let result = SourceGraph::build_admitted(
-            &system,
-            claim,
-            &limits,
-            &item,
-            &mut storage,
-            caller_bound,
-            scenario.operations(),
-        );
+        let result =
+            SourceGraph::build_admitted(&system, claim, &limits, item, scenario.operations());
         assert!(matches!(
             result,
-            Err(ProductRefusal::Stopped(ProductStop::Limit {
-                limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::CertificateMaxWorkingBytes,
-                value: 1,
-            }))
+            Err(ref refusal) if refusal_storage_bound(refusal) == Some(1)
         ));
-        assert_eq!(storage, 0);
+        assert_eq!(item.storage().live(), 0);
         assert_eq!(
             product_construction_counts(),
             ProductConstructionCounts::default()
@@ -202,28 +160,17 @@ fn source_constructor_preserves_original_cancellation_before_allocation<
     scenario: &mut S,
 ) {
     let (request, claim, _) = scenario.fixture(0);
-    let system = ModelSystem::new(request).expect("the system admits");
-    let item = fixture::item();
+    let system = admitted(request, fixture::shared(Cancel::new()));
+    let item = fixture::shared(Cancel::new());
     item.cancel().cancel(CancelCause::Deadline);
     let limits = limits(scenario.exact_limits());
-    let mut storage = 29;
     reset_product_construction_counts();
-    let result = SourceGraph::build_admitted(
-        &system,
-        claim,
-        &limits,
-        &item,
-        &mut storage,
-        limits.document.storage_bytes,
-        scenario.operations(),
-    );
+    let result = SourceGraph::build_admitted(&system, claim, &limits, item, scenario.operations());
     assert!(matches!(
         result,
-        Err(ProductRefusal::Stopped(ProductStop::Cancelled(
-            CancelCause::Deadline
-        )))
+        Err(ref refusal) if refusal_stop_cause(refusal) == Some(StopCause::Deadline)
     ));
-    assert_eq!(storage, 29);
+    assert_eq!(item.storage().live(), 0);
     assert_eq!(
         product_construction_counts(),
         ProductConstructionCounts::default()
@@ -239,22 +186,14 @@ fn source_constructor_refuses_unqualified_given_carry_and_clock_identity_shapes<
 ) {
     for (index, carries) in [false, true, false].into_iter().enumerate() {
         let (request, claim, _) = scenario.fixture(index);
-        let system = ModelSystem::new(request).expect("the system admits");
-        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+        let item = fixture::shared(Cancel::new());
+        let system = admitted(request, item);
+        let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
         assert_eq!(timed.carries_clocks(), carries);
-        let item = fixture::item();
         let limits = limits(scenario.exact_limits());
-        let mut storage = 0;
         reset_product_construction_counts();
-        let result = SourceGraph::build_admitted(
-            &system,
-            claim,
-            &limits,
-            &item,
-            &mut storage,
-            limits.document.storage_bytes,
-            scenario.operations(),
-        );
+        let result =
+            SourceGraph::build_admitted(&system, claim, &limits, item, scenario.operations());
         assert!(matches!(result, Err(ProductRefusal::TimedFormShape { .. })));
         assert_eq!(
             product_construction_counts(),
@@ -271,32 +210,23 @@ fn admitted_source_constructor_preserves_actual_legacy_source_keys_and_divergenc
     scenario: &mut S,
 ) {
     let (request, claim, _) = scenario.fixture(0);
-    let system = ModelSystem::new(request).expect("the system admits");
-    let item = fixture::item();
+    let item = fixture::shared(Cancel::new());
+    let system = admitted(request, item);
     let limits = limits(scenario.exact_limits());
-    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
     let mut builder = configured(
         &system,
         timed,
         claim,
         &limits,
-        item.cancel(),
+        item,
         Some(true),
         scenario.operations(),
     )
     .unwrap();
     let mut legacy = SourceGraph::build(&builder).unwrap_or_else(|_| panic!("tiny source builds"));
-    let mut storage = 37;
-    let mut admitted = SourceGraph::build_admitted(
-        &system,
-        claim,
-        &limits,
-        &item,
-        &mut storage,
-        limits.document.storage_bytes,
-        scenario.operations(),
-    )
-    .unwrap();
+    let mut admitted =
+        SourceGraph::build_admitted(&system, claim, &limits, item, scenario.operations()).unwrap();
     assert_eq!(admitted.keys, legacy.keys);
     assert_eq!(admitted.fresh, legacy.fresh);
     assert_eq!(admitted.ticks, legacy.ticks);
@@ -320,14 +250,17 @@ fn admitted_source_constructor_preserves_actual_legacy_source_keys_and_divergenc
         !admitted.divergent.is_empty(),
         "the actual pulse source diverges"
     );
-    assert!(storage > 37);
+    // The constructor charges the caller's storage: with none granted it is
+    // refused at its first reservation.
+    let none = limited(0, Cancel::new());
+    assert!(matches!(
+        SourceGraph::build_admitted(&system, claim, &limits, none, scenario.operations()),
+        Err(ref refusal) if refusal_storage_bound(refusal) == Some(0)
+    ));
     builder
         .explore()
         .unwrap_or_else(|_| panic!("tiny objective builds"));
-    let mut admission =
-        scenario
-            .operations()
-            .admission(&item, &mut storage, limits.document.storage_bytes);
+    let mut admission = scenario.operations().admission(item);
     for node in &builder.nodes {
         assert_eq!(
             project_admitted(&node.key, &mut admission).unwrap(),
@@ -379,16 +312,16 @@ fn a_real_mixed_tie_keeps_due_dispatch_without_an_idle_summary<'model, S: Scenar
     scenario: &mut S,
 ) {
     let (request, claim, _) = scenario.fixture(0);
-    let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-    let item = fixture::item();
+    let item = fixture::shared(Cancel::new());
+    let system = admitted(request, item);
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
     let limits = limits(scenario.exact_limits());
     let mut builder = configured(
         &system,
         timed,
         claim,
         &limits,
-        item.cancel(),
+        item,
         Some(true),
         scenario.operations(),
     )
@@ -444,16 +377,16 @@ fn a_fresh_native_source_lock_still_offers_its_idle_summary_without_pending_due<
     scenario: &mut S,
 ) {
     let (request, claim, _) = scenario.fixture(0);
-    let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-    let item = fixture::item();
+    let item = fixture::shared(Cancel::new());
+    let system = admitted(request, item);
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
     let limits = limits(scenario.exact_limits());
     let mut builder = configured(
         &system,
         timed,
         claim,
         &limits,
-        item.cancel(),
+        item,
         Some(true),
         scenario.operations(),
     )

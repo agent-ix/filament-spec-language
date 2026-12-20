@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
+use super::scenario_support::{limited, refusal_storage_bound};
 use crate::exact_probabilistic::item::fixture;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
 use crate::exact_probabilistic::ProductStop;
-use filament_exact::CancelCause;
+use filament_exact::{Cancel, CancelCause};
 use fsl_foundation::stop_record::StopCause;
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use ix_trace_rs::{implements, trace};
 
 pub(super) fn run_scenario<'model, S: Scenario<'model>>(name: &str, scenario: &mut S) -> bool {
@@ -38,13 +38,8 @@ fn admitted_scc_and_backwards_preserve_exact_components_and_positive_paths<
     let adjacency = vec![vec![1], vec![0, 2], vec![2], vec![4], vec![], vec![5]];
     let domain = (0..adjacency.len()).collect();
     let legacy = components(&adjacency, &domain, &mut || Ok(())).unwrap();
-    let item = fixture::item();
-    let mut storage = 17;
-    let admission = Rc::new(RefCell::new(scenario.operations().admission(
-        &item,
-        &mut storage,
-        1 << 20,
-    )));
+    let item = fixture::shared(Cancel::new());
+    let admission = Rc::new(RefCell::new(scenario.operations().admission(item)));
     let mut poll = || traversal_work(Some(&admission), Some(1));
     let paid = components_in(
         &adjacency,
@@ -82,8 +77,8 @@ fn admitted_scc_and_backwards_preserve_exact_components_and_positive_paths<
         backwards(&adjacency, &targets, &mut || Ok(())).unwrap(),
         [0, 1, 2].into_iter().collect()
     );
+    assert!(item.storage().live() > 0);
     drop(admission);
-    assert!(storage > 17);
 }
 
 /// A walk restricted to the members that leave out node 4 yields the same
@@ -103,15 +98,9 @@ fn restricted_walk<'model, S: Scenario<'model>>(
         vec![0],
         vec![3, 5, 4],
     ];
-    let item = fixture::item();
-    let mut storage = 0;
-    let admission = admitted.then(|| {
-        Rc::new(RefCell::new(scenario.operations().admission(
-            &item,
-            &mut storage,
-            storage_bytes,
-        )))
-    });
+    let item = limited(storage_bytes, Cancel::new());
+    let admission =
+        admitted.then(|| Rc::new(RefCell::new(scenario.operations().admission(item))));
     components_in(
         &adjacency,
         [0, 1, 2, 3, 5].into_iter(),
@@ -136,10 +125,7 @@ fn restricted_walk_keeps_its_polls_charges_and_refusal_points<'model, S: Scenari
     );
     assert!(matches!(
         restricted_walk(true, 0, scenario),
-        Err(ProductRefusal::Stopped(ProductStop::Limit {
-            limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-            value: 0,
-        }))
+        Err(ref refusal) if refusal_storage_bound(refusal) == Some(0)
     ));
 }
 
@@ -154,13 +140,8 @@ fn admitted_large_reverse_component_sorts_within_original_work_ceiling<
     let adjacency = (0..count)
         .map(|state| vec![(state + 1) % count])
         .collect::<Vec<_>>();
-    let item = fixture::item();
-    let mut storage = 0;
-    let admission = Rc::new(RefCell::new(scenario.operations().admission(
-        &item,
-        &mut storage,
-        1 << 20,
-    )));
+    let item = fixture::shared(Cancel::new());
+    let admission = Rc::new(RefCell::new(scenario.operations().admission(item)));
     let result = components_in(
         &adjacency,
         0..count,
@@ -184,13 +165,9 @@ fn admitted_traversal_retains_spent_storage_and_false_mask_cancellation<
     scenario: &mut S,
 ) {
     let adjacency = vec![Vec::new(); 8];
-    let item = fixture::item();
-    let mut storage = 23;
-    let admission = Rc::new(RefCell::new(scenario.operations().admission(
-        &item,
-        &mut storage,
-        23,
-    )));
+    // No storage is granted: the first traversal allocation is refused.
+    let none = limited(0, Cancel::new());
+    let admission = Rc::new(RefCell::new(scenario.operations().admission(none)));
     let error = components_in(
         &adjacency,
         0..8,
@@ -199,24 +176,16 @@ fn admitted_traversal_retains_spent_storage_and_false_mask_cancellation<
         Some(&admission),
     )
     .unwrap_err();
-    assert!(matches!(
-        error,
-        ProductRefusal::Stopped(ProductStop::Limit {
-            limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-            value: 23,
-        })
-    ));
-    drop(admission);
+    assert_eq!(refusal_storage_bound(&error), Some(0));
     assert_eq!(
-        storage, 23,
-        "the first traversal allocation uses the spent original prefix"
+        none.storage().live(),
+        0,
+        "the first traversal allocation is refused before any storage is held"
     );
+    drop(admission);
 
-    let admission = Rc::new(RefCell::new(scenario.operations().admission(
-        &item,
-        &mut storage,
-        1 << 20,
-    )));
+    let item = fixture::shared(Cancel::new());
+    let admission = Rc::new(RefCell::new(scenario.operations().admission(item)));
     let mut visited = 0;
     let error = backwards_in(
         &adjacency,
