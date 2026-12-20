@@ -676,7 +676,7 @@ impl<'a> ModelSystem<'a> {
         domain: &super::BoundedDomain,
         candidates: &mut CandidateCount,
         construct_origins: &super::walk::DiagnosticOriginConstructor<'_>,
-        _construct_value: &super::walk::DiagnosticValueConstructor<'_>,
+        construct_value: &super::walk::DiagnosticValueConstructor<'_>,
         visitor: &dyn Fn(
             Value,
             fsl_semantics::model::object_environment::ReferenceOrigins,
@@ -689,11 +689,20 @@ impl<'a> ModelSystem<'a> {
         }
         for index in 0..domain.cardinality {
             candidates.charge(ctx)?;
-            let (value, origins) = domain
-                .domain
-                .nth_with_origins(index, ctx)
-                .map_err(construction_stop)?
-                .ok_or_else(|| stop(BROKEN))?;
+            // Each candidate is built by the diagnostic's own constructor,
+            // under the context and admission it lends the build.
+            let mut origins = None;
+            let value = construct_value(&mut |build, _session, _admission| {
+                let Some((value, occurrences)) = domain.domain.nth_with_origins(index, build)?
+                else {
+                    return Ok(None);
+                };
+                origins = Some(occurrences);
+                Ok(Some(value))
+            })?;
+            let (Some(value), Some(origins)) = (value, origins) else {
+                return Err(stop(BROKEN));
+            };
             visitor(value, construct_origins(origins)?, candidates)?;
         }
         Ok(())
