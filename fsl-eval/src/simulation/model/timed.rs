@@ -1351,18 +1351,28 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// each object the state holds and each clock field of its type, one
     /// clock outside collections, and below a collection one for each
     /// element it holds, whether or not the element has a listed place.
+    ///
+    /// # Errors
+    ///
+    /// The route's stop while reading the clock-holding components under
+    /// `ctx`.
     #[implements("FR-230-AC-78", "FSpec-FR-415-AC-13")]
-    pub fn live_clocks(&self, state: &ModelSimState) -> u64 {
-        self.count_live(state, None, false).unwrap_or(u64::MAX)
+    pub fn live_clocks(
+        &self,
+        state: &ModelSimState,
+        ctx: &EvalContext<'_>,
+    ) -> Result<u64, ExpansionStop> {
+        initial_nested::funded(ctx, |policy| self.count_live(state, policy, false))
     }
 
     #[implements("FR-230-AC-78", "FSpec-FR-415-AC-13", "FR-204-AC-45", "FR-1012-AC-19")]
     fn count_live(
         &self,
         state: &ModelSimState,
-        policy: Option<&dyn KeyPolicy>,
+        funded: &dyn KeyPolicy,
         stop_at_excess: bool,
     ) -> Result<u64, ExpansionStop> {
+        let policy = Some(funded);
         visit(policy)?;
         if self.free_delay {
             return Ok(0);
@@ -2005,8 +2015,19 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// Whether `place` has a value at `state`: `state` holds its object
     /// and every collection on its path holds its slot (FR-230 "Clock
     /// collections": a slot is live exactly while the collection holds it).
-    pub fn live(&self, place: &ClockPlace, state: &ModelSimState) -> bool {
-        self.live_in(place, state.state())
+    ///
+    /// # Errors
+    ///
+    /// The route's stop while reading the path's components under `ctx`.
+    pub fn live(
+        &self,
+        place: &ClockPlace,
+        state: &ModelSimState,
+        ctx: &EvalContext<'_>,
+    ) -> Result<bool, ExpansionStop> {
+        initial_nested::funded(ctx, |policy| {
+            self.live_in_policy(place, state.state(), policy)
+        })
     }
 
     /// Read the existing live-place relation under the caller's original
