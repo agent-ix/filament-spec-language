@@ -1177,16 +1177,19 @@ impl<'e> Current<'e> {
             body: &self.0.body,
             environment: &self.0.environment,
             site: self.0.site,
+            unfoldings: self.0.unfoldings,
         }
     }
 }
 
-/// A body a call entered: the called body, its arguments, and the
-/// outermost call site.
+/// A body a call entered: the called body, its arguments, the outermost
+/// call site, and how many unfoldings that call has in progress, this
+/// one included.
 struct Entered<'d> {
     body: Body<'d>,
     environment: BTreeMap<String, Argument>,
     site: ExprId,
+    unfoldings: u64,
 }
 
 /// What reading one Boolean body node comes to.
@@ -1414,13 +1417,15 @@ fn not_checked(construct: TimedConstruct, span: Span) -> CheckCause {
 /// The bodies being expanded, outermost first, to refuse recursion.
 type Stack = Vec<String>;
 
-/// A body reading in progress: the body, its parameters' arguments, and
-/// the call-site node the outermost call is.
+/// A body reading in progress: the body, its parameters' arguments, the
+/// call-site node the outermost call is, and the unfoldings that call has
+/// in progress.
 #[derive(Clone, Copy)]
 struct Frame<'b, 'd> {
     body: &'b Body<'d>,
     environment: &'b BTreeMap<String, Argument>,
     site: ExprId,
+    unfoldings: u64,
 }
 
 impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
@@ -1453,7 +1458,7 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
             // A place expression: the comparison that reads it expands it.
             return Ok(None);
         }
-        budget.unfold()?;
+        budget.unfold(1, self.located.span(id))?;
         let call = Arguments {
             called: declaration,
             arguments: arguments.clone(),
@@ -2081,7 +2086,7 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
                 if declaration.result != ClockSlot::Clock {
                     return Ok(Next::Read(Read::Site(None)));
                 }
-                budget.unfold()?;
+                budget.unfold(1, self.located.span(id))?;
                 let call = Arguments {
                     called: declaration,
                     arguments: arguments.clone(),
@@ -2113,7 +2118,11 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
         budget: &mut PartBudget,
     ) -> Result<Next<'e>, CheckCause> {
         let recursive = stack.contains(&called.function.name);
-        budget.unfold()?;
+        let frame = current.frame();
+        budget.unfold(
+            frame.unfoldings.saturating_add(1),
+            self.located.span(frame.site),
+        )?;
         let call = Arguments {
             called,
             arguments,
@@ -2336,6 +2345,7 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
                     body: Body::of(called),
                     environment,
                     site,
+                    unfoldings: current.frame().unfoldings.saturating_add(1),
                 });
                 let root = entered.frame().body.expression().root_id();
                 match resume {
@@ -2348,6 +2358,7 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
                     body: Body::of(called),
                     environment,
                     site: call,
+                    unfoldings: 1,
                 });
                 let root = entered.frame().body.expression().root_id();
                 pending.push(Pending::Restore(std::mem::replace(
@@ -2571,6 +2582,7 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
                         body: Body::of(body.declaration),
                         environment,
                         site: frame.site,
+                        unfoldings: frame.unfoldings,
                     }),
                 })
             }

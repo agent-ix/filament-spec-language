@@ -2474,8 +2474,8 @@ type Dnf = Vec<(Vec<(DataLiteral, bool)>, Vec<ClockConstraintDraft>)>;
 
 /// The parts of a guard's disjunctive forms, counted against the package's
 /// node limit: a guard whose disjunctive form grows past it is refused, as
-/// a body with that many nodes would be. It also polls the stage's
-/// cancellation before each unfolding of a clock-reading declaration.
+/// a body with that many nodes would be. It also admits each unfolding of
+/// a clock-reading declaration in progress against that limit.
 struct PartBudget<'m> {
     limit: u64,
     used: u64,
@@ -2504,10 +2504,25 @@ impl PartBudget<'_> {
         Ok(())
     }
 
-    /// Observe the stage's cancellation before unfolding a clock-reading
-    /// declaration.
-    fn unfold(&self) -> Result<(), CheckCause> {
-        self.exact.bounds().poll().map_err(CheckCause::Stopped)
+    /// Admit one more unfolding of a clock-reading declaration, the
+    /// `live`th of the chain its outermost call at `call` has in progress.
+    /// Each unfolding in progress holds an expansion of the called body,
+    /// so the chain takes its place beside the parts against the node
+    /// limit: an unfolding that never reaches a base case is refused at
+    /// that call, as a body that many nodes deep would be. The stage's
+    /// cancellation is observed first.
+    fn unfold(&self, live: u64, call: Span) -> Result<(), CheckCause> {
+        self.exact.bounds().poll().map_err(CheckCause::Stopped)?;
+        let actual = self.used.saturating_add(live);
+        if actual > self.limit {
+            return Err(limit_exceeded(
+                super::refusal::CheckingLimitKind::Nodes,
+                self.limit,
+                u128::from(actual),
+                (self.locate)(call),
+            ));
+        }
+        Ok(())
     }
 
     /// The refusal of a constant of `bits` bits past the rational-bit
