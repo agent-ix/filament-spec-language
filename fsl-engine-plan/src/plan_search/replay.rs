@@ -700,16 +700,22 @@ fn selected_outcome<R, O: PlanOperations<R>>(
                 route.bounds(),
                 route.storage(),
             ) {
-                Ok(copied) => {
-                    seen.push(Seen::Completed {
-                        transition: transition.clone(),
-                        receiver: receiver.clone(),
-                        arguments: arguments.to_vec(),
-                        state: copied,
-                        ordinal,
-                    });
-                    Control::Continue
-                }
+                Ok(copied) => match copy::values(arguments, &route) {
+                    Ok(arguments) => {
+                        seen.push(Seen::Completed {
+                            transition: transition.clone(),
+                            receiver: receiver.clone(),
+                            arguments,
+                            state: copied,
+                            ordinal,
+                        });
+                        Control::Continue
+                    }
+                    Err(stop) => {
+                        failure = Some(PolicyStateError::from(stop));
+                        Control::Stop
+                    }
+                },
                 Err(error) => {
                     failure = Some(PolicyStateError::NativeKey(error));
                     Control::Stop

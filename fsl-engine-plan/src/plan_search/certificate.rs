@@ -326,7 +326,9 @@ pub(crate) fn write<R, O: PlanOperations<R>>(
         let mut layer: Vec<usize> = (0..search.nodes.len())
             .filter(|index| search.nodes[*index].depth == depth)
             .collect();
-        search.order_layer(&mut layer);
+        search
+            .order_layer(&mut layer)
+            .map_err(|stop| kernel_cause(search.ctx, stop))?;
         order.extend(layer);
     }
     let bound = search.request.limits.get(PlanLimit::MaxCertificateEntries);

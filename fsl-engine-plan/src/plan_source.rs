@@ -142,11 +142,11 @@ pub trait PlanOperations<R> {
     fn objective_at_elapsed(
         &self,
         _rules: &mut R,
-        _ctx: &mut EvalContext<'_>,
+        ctx: &mut EvalContext<'_>,
         _plan: PlanPrefix<'_, Self::Step>,
         elapsed: &Rational,
     ) -> Result<Rational, Self::Stop> {
-        Ok(elapsed.clone())
+        Ok(fsl_eval::automaton::copy_policy_delay(elapsed, ctx)?)
     }
     /// Preserve a dense-region refusal in the caller's original stop union.
     fn timed_region_stop(

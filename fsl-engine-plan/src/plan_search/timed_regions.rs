@@ -498,7 +498,7 @@ fn refine_goal(
 }
 
 /// Native model cells at one cut, before any policy reads a state or capture.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(super) struct Regions {
     pub(super) scale: Integer,
     pub(super) cut: usize,

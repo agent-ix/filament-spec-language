@@ -19,7 +19,7 @@ fn native_edges(
     native: &mut TimedClaim,
     state: StateId,
     letter: Letter,
-) -> Result<Vec<ClockedEdge>, Stop> {
+) -> Result<filament_exact::StorageBox<Vec<ClockedEdge>>, Stop> {
     native
         .plan_successors(state, letter, owner.exec.bounds(), owner.exec.storage())
         .map_err(PolicyStateError::from)
@@ -310,7 +310,7 @@ fn divergent_run(
         let mut after_delay = entries[cursor].region.copied(owner)?;
         after_delay.elapse(owner)?;
         limit(owner, &mut after_delay, 0, delay, Integer::zero(), true)?;
-        for transition in native_edges(owner, native, entries[cursor].state, final_letter)? {
+        for transition in native_edges(owner, native, entries[cursor].state, final_letter)?.iter() {
             let mut held = after_delay.copied(owner)?;
             for guard in &transition.guard {
                 owner.visit()?;
@@ -444,7 +444,7 @@ pub(super) fn word_violations(
         let mut next = Vec::new();
         for prefix in frontier {
             owner.visit()?;
-            for edge in native_edges(owner, native, prefix.state, letter)? {
+            for edge in native_edges(owner, native, prefix.state, letter)?.iter() {
                 let mut piece = prefix.schedules.copied(owner)?;
                 for guard in &edge.guard {
                     owner.visit()?;
@@ -461,7 +461,7 @@ pub(super) fn word_violations(
                 let mut resets = Vec::new();
                 owner.reserve(&mut resets, prefix.resets.len())?;
                 resets.extend_from_slice(&prefix.resets);
-                for clock in edge.resets {
+                for &clock in edge.resets.iter() {
                     *resets.get_mut(clock).ok_or_else(broken)? = position;
                 }
                 owner.reserve(&mut next, 1)?;

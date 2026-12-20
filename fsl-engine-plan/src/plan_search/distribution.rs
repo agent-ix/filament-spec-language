@@ -99,9 +99,9 @@ pub(crate) fn derive_action(
             probability =
                 route::rational(RationalArithmetic::Multiply(&probability, mass), route)
                     .map_err(stopped)?;
-            random.push(value.clone());
+            random.push(crate::copy::value(value, route).map_err(stopped)?);
         } else {
-            scheduled_arguments.push(value.clone());
+            scheduled_arguments.push(crate::copy::value(value, route).map_err(stopped)?);
         }
     }
     let identity = ScheduledIdentity {
@@ -206,6 +206,7 @@ pub(crate) fn actions_at_with_guards<R, O: PlanOperations<R>>(
                     cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
                     limit: None,
                     allocation_requested: None,
+                    kernel: None,
                 });
                 Control::Stop
             }
@@ -345,39 +346,66 @@ pub(crate) fn advance_scenario<R, O: PlanOperations<R>>(
         else {
             return Ok(None);
         };
-        let draws = action.draws.iter().map(|draw| {
-            (
-                draw.probability.clone(),
-                draw.successors
-                    .iter()
-                    .map(|(_, state)| state.clone())
-                    .collect(),
-            )
-        });
+        let invocation = |error: PolicyStateError| AdvanceError::Invocation(error);
         let route = RouteParts::of(ctx);
+        let mut draws = Vec::new();
+        route::growth(&mut draws, action.draws.len(), &route)
+            .map_err(|stop| invocation(PolicyStateError::from(stop)))?;
+        for draw in &action.draws {
+            let mut states = Vec::new();
+            route::growth(&mut states, draw.successors.len(), &route)
+                .map_err(|stop| invocation(PolicyStateError::from(stop)))?;
+            for (_, state) in &draw.successors {
+                states.push(
+                    system
+                        .clone_state_within(
+                            state,
+                            system.identity_limits(),
+                            route.bounds(),
+                            route.storage(),
+                        )
+                        .map_err(|error| invocation(PolicyStateError::NativeKey(error)))?,
+                );
+            }
+            let probability = draw
+                .probability
+                .checked_copy(route.bounds(), route.storage())
+                .map_err(|stop| invocation(PolicyStateError::from(stop)))?;
+            draws.push((probability, states));
+        }
         let Some(per_prior) = weighted_successors(&prior.probability, draws, &route)
-            .map_err(|stop| AdvanceError::Invocation(PolicyStateError::from(stop)))?
+            .map_err(|stop| invocation(PolicyStateError::from(stop)))?
         else {
             return Ok(None);
         };
-        let per_prior = per_prior
-            .into_iter()
-            .map(|outcomes| PlanScenario {
-                outcomes: outcomes
-                    .into_iter()
-                    .map(|(state, probability)| PlanOutcome {
-                        state,
-                        probability,
-                        monitors: prior.monitors.clone(),
-                    })
-                    .collect(),
-            })
-            .collect::<Vec<_>>();
+        let mut supports = Vec::new();
+        route::growth(&mut supports, per_prior.len(), &route)
+            .map_err(|stop| invocation(PolicyStateError::from(stop)))?;
+        for outcomes in per_prior {
+            let mut support = Vec::new();
+            route::growth(&mut support, outcomes.len(), &route)
+                .map_err(|stop| invocation(PolicyStateError::from(stop)))?;
+            for (state, probability) in outcomes {
+                support.push(PlanOutcome {
+                    state,
+                    probability,
+                    monitors: fsl_eval::automaton::StepPolicy::copy_states(&prior.monitors, ctx)
+                        .map_err(invocation)?,
+                });
+            }
+            supports.push(PlanScenario { outcomes: support });
+        }
         let mut combined = Vec::new();
+        route::growth(&mut combined, partials.len() * supports.len(), &route)
+            .map_err(|stop| invocation(PolicyStateError::from(stop)))?;
         for partial in &partials {
-            for support in &per_prior {
-                let mut scenario = partial.clone();
-                scenario.outcomes.extend(support.outcomes.iter().cloned());
+            for support in &supports {
+                let mut scenario = crate::copy::scenario(partial, system, ctx).map_err(invocation)?;
+                for outcome in &support.outcomes {
+                    scenario
+                        .outcomes
+                        .push(crate::copy::outcome(outcome, system, ctx).map_err(invocation)?);
+                }
                 combined.push(scenario);
             }
         }
@@ -407,10 +435,21 @@ fn weighted_successors<T: Clone>(
             route,
         )?;
         let mut extended = Vec::new();
+        route::growth(&mut extended, scenarios.len() * successors.len(), route)?;
         for scenario in &scenarios {
             for successor in &successors {
-                let mut next = scenario.clone();
-                next.push((successor.clone(), probability.clone()));
+                let mut next = Vec::new();
+                route::growth(&mut next, scenario.len() + 1, route)?;
+                for (kept, mass) in scenario {
+                    next.push((
+                        kept.clone(),
+                        mass.checked_copy(route.bounds(), route.storage())?,
+                    ));
+                }
+                next.push((
+                    successor.clone(),
+                    probability.checked_copy(route.bounds(), route.storage())?,
+                ));
                 extended.push(next);
             }
         }

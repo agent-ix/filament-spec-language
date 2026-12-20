@@ -92,3 +92,23 @@ pub(crate) fn scenarios(
     Ok(copied)
 }
 
+/// A copy of one kernel value under the route's bounds.
+pub(crate) fn value(
+    value: &filament_exact::Value,
+    route: &crate::route::RouteParts<'_>,
+) -> Result<filament_exact::Value, filament_exact::Stop> {
+    value.checked_copy(route.bounds(), route.storage())
+}
+
+/// A copy of a slice of kernel values under the route's bounds.
+pub(crate) fn values(
+    values: &[filament_exact::Value],
+    route: &crate::route::RouteParts<'_>,
+) -> Result<Vec<filament_exact::Value>, filament_exact::Stop> {
+    let mut copied = Vec::new();
+    crate::route::growth(&mut copied, values.len(), route)?;
+    for item in values {
+        copied.push(value(item, route)?);
+    }
+    Ok(copied)
+}
