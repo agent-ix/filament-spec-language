@@ -213,7 +213,8 @@ fn replay_state_clause(
     limits: fsl_replay_base::bounds::ReplayLimits,
 ) -> Result<StateClauseReplayResult, ReplayRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
-    crate::replay_state_clause(wire, &packages, envelope, limits)
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    crate::replay_state_clause(wire, &packages, envelope, limits, fixture.bounds().cancel())
 }
 
 fn derive_state_clause_witness(
@@ -222,7 +223,8 @@ fn derive_state_clause_witness(
     limits: fsl_replay_base::bounds::ReplayLimits,
 ) -> Result<Option<SeparatingWitnessRecord>, crate::spine::clause::DerivationRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
-    crate::derive_state_clause_witness(wire, &packages, envelope, limits)
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    crate::derive_state_clause_witness(wire, &packages, envelope, limits, fixture.bounds().cancel())
 }
 
 fn witness_unit() -> Unit {
@@ -1835,14 +1837,8 @@ fn tc_740_a_satisfied_exists_or_negated_forall_derives_a_decisive_witness() {
         Some(occurrence(&unit, "EqualsAll", &[], Operator::Binary))
     );
     let operands = equals.operands.as_ref().expect("comparison operands");
-    assert!(fsl_replay_base::result::same_element(
-        &operands[0],
-        &Value::Boolean(false)
-    ));
-    assert!(fsl_replay_base::result::same_element(
-        &operands[1],
-        &Value::Boolean(true)
-    ));
+    assert!(fixture_value_equal(&operands[0], &Value::Boolean(false)));
+    assert!(fixture_value_equal(&operands[1], &Value::Boolean(true)));
     assert!(equals.quantifier.is_none() && equals.index.is_none());
 }
 
@@ -2015,14 +2011,8 @@ fn tc_740_the_decision_path_reaches_the_decisive_quantifier() {
         ])
     );
     let operands = or_all.operands.as_ref().expect("comparison operands");
-    assert!(fsl_replay_base::result::same_element(
-        &operands[0],
-        &integer(600)
-    ));
-    assert!(fsl_replay_base::result::same_element(
-        &operands[1],
-        &integer(0)
-    ));
+    assert!(fixture_value_equal(&operands[0], &integer(600)));
+    assert!(fixture_value_equal(&operands[1], &integer(0)));
     assert!(or_all.quantifier.is_none());
 }
 
@@ -2275,14 +2265,8 @@ fn tc_741_corpus_and_function_reports_carry_their_basis() {
                 .expect("the decisive report has a witness record");
             assert_eq!(record.deciding_comparison, Some(comparison.clone()));
             let operands = record.operands.as_ref().expect("comparison operands");
-            assert!(fsl_replay_base::result::same_element(
-                &operands[0],
-                &integer(parent_version)
-            ));
-            assert!(fsl_replay_base::result::same_element(
-                &operands[1],
-                &integer(child_version)
-            ));
+            assert!(fixture_value_equal(&operands[0], &integer(parent_version)));
+            assert!(fixture_value_equal(&operands[1], &integer(child_version)));
             assert_eq!(
                 record.decision_path,
                 Some(vec![implication.clone(), comparison.clone()])
@@ -2347,14 +2331,8 @@ fn tc_741_corpus_and_function_reports_carry_their_basis() {
                 .expect("the decisive report has a witness record");
             assert_eq!(record.deciding_comparison, Some(version_comparison.clone()));
             let operands = record.operands.as_ref().expect("comparison operands");
-            assert!(fsl_replay_base::result::same_element(
-                &operands[0],
-                &integer(post_version)
-            ));
-            assert!(fsl_replay_base::result::same_element(
-                &operands[1],
-                &integer(pre_version)
-            ));
+            assert!(fixture_value_equal(&operands[0], &integer(post_version)));
+            assert!(fixture_value_equal(&operands[1], &integer(pre_version)));
             assert_eq!(record.decision_path, Some(vec![version_comparison.clone()]));
         };
     assert_version_unchanged_record(
@@ -2519,14 +2497,8 @@ fn parent_implication_witness_is_independent_of_the_fixture_runner() {
         .expect("the violating comparison has a witness");
     assert_eq!(witness.decision_path, Some(vec![implication, comparison]));
     let operands = witness.operands.as_ref().expect("comparison operands");
-    assert!(fsl_replay_base::result::same_element(
-        &operands[0],
-        &integer(3)
-    ));
-    assert!(fsl_replay_base::result::same_element(
-        &operands[1],
-        &integer(2)
-    ));
+    assert!(fixture_value_equal(&operands[0], &integer(3)));
+    assert!(fixture_value_equal(&operands[1], &integer(2)));
 }
 
 /// TC-741 step 3 (FR-266-AC-3): a `Frame` violation carries `closed-scope`
@@ -2797,14 +2769,8 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
         .operands
         .as_ref()
         .expect("comparison operands");
-    assert!(fsl_replay_base::result::same_element(
-        &version_operands[0],
-        &integer(4)
-    ));
-    assert!(fsl_replay_base::result::same_element(
-        &version_operands[1],
-        &integer(3)
-    ));
+    assert!(fixture_value_equal(&version_operands[0], &integer(4)));
+    assert!(fixture_value_equal(&version_operands[1], &integer(3)));
     assert_eq!(
         version_record.decision_path,
         Some(vec![
@@ -3021,8 +2987,8 @@ fn tc_3121_absent_quantifier_and_different_comparison_records_still_mismatch() {
     else {
         panic!("the supplied record has integer operands");
     };
-    assert_eq!(given_left.to_string(), "600");
-    assert_eq!(given_right.to_string(), "1");
+    assert_eq!(given_left.fixture_to_string(), "600");
+    assert_eq!(given_right.fixture_to_string(), "1");
     assert_eq!(
         witness_arm(&replay).settlement(),
         WitnessSettlement::Inconclusive
@@ -3034,8 +3000,8 @@ fn tc_3121_absent_quantifier_and_different_comparison_records_still_mismatch() {
     else {
         panic!("the derived record has integer operands");
     };
-    assert_eq!(derived_left.to_string(), "600");
-    assert_eq!(derived_right.to_string(), "0");
+    assert_eq!(derived_left.fixture_to_string(), "600");
+    assert_eq!(derived_right.fixture_to_string(), "0");
 }
 
 /// FR-269-AC-9: one unit below the combined evaluation/separation budget
@@ -3394,7 +3360,10 @@ fn tc_3121_public_derivation_range_violations_win_first() {
         assert_eq!(violations.len(), 1);
         assert_eq!(violations[0].object.object().to_string(), object);
         assert_eq!(violations[0].field.name, "versionNumber");
-        assert_eq!(violations[0].observed.to_string(), observed.to_string());
+        assert_eq!(
+            violations[0].observed.as_ref().fixture_to_string(),
+            observed.to_string()
+        );
     }
 }
 
@@ -3693,7 +3662,7 @@ fn tc_743_the_separation_check_names_its_failing_step() {
         index: Some(3),
         value_path: RuntimeValuePath {
             steps: vec![ValuePathStep::Index(3)],
-            ..record.value_path.clone()
+            ..record.fixture_copy().value_path
         },
         ..record.fixture_copy()
     };
@@ -3703,7 +3672,7 @@ fn tc_743_the_separation_check_names_its_failing_step() {
                 ValuePathStep::Member("versionNumber".to_owned()),
                 ValuePathStep::Index(1),
             ],
-            ..record.value_path.clone()
+            ..record.fixture_copy().value_path
         },
         ..record.fixture_copy()
     };
@@ -4890,9 +4859,13 @@ fn tc_1040_the_elements_of_a_built_list_are_read_at_their_index() {
         ValuePathSubject::Object(mid.self_object.clone()),
         vec![member("parent")],
     );
-    let reads: Vec<_> = evaluation.reads().iter().map(|r| r.path.clone()).collect();
+    let reads: Vec<_> = evaluation
+        .reads()
+        .iter()
+        .map(|read| read.path.as_ref().map(FixtureCheckedCopy::fixture_copy))
+        .collect();
     let expected_reads = vec![
-        parent.clone(),
+        parent.as_ref().map(FixtureCheckedCopy::fixture_copy),
         parent,
         path(
             ValuePathSubject::Built(list.clone()),
@@ -4955,14 +4928,8 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
     let equality = occurrence(&unit, "MatchesParent", &[1], Operator::Binary);
     assert_eq!(record.deciding_comparison, Some(equality.clone()));
     let operands = record.operands.as_ref().expect("comparison operands");
-    assert!(fsl_replay_base::result::same_element(
-        &operands[0],
-        &integer(600)
-    ));
-    assert!(fsl_replay_base::result::same_element(
-        &operands[1],
-        &integer(0)
-    ));
+    assert!(fixture_value_equal(&operands[0], &integer(600)));
+    assert!(fixture_value_equal(&operands[1], &integer(0)));
     assert_eq!(
         record.decision_path,
         Some(vec![
@@ -5154,7 +5121,7 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
         &mut comparison_owner
     ));
     assert!(
-        matches!(derive(&unit, "AtLeastParent", Snapshot::High, "mid"), Some((SettlementBasis::DecisiveWitness, Some(record))) if record.operands.as_ref().is_some_and(|operands| fsl_replay_base::result::same_element(&operands[0], &integer(600)) && fsl_replay_base::result::same_element(&operands[1], &integer(0))) && record.deciding_element == DecidingElement::Value(Value::Boolean(true))),
+        matches!(derive(&unit, "AtLeastParent", Snapshot::High, "mid"), Some((SettlementBasis::DecisiveWitness, Some(record))) if record.operands.as_ref().is_some_and(|operands| fixture_value_equal(&operands[0], &integer(600)) && fixture_value_equal(&operands[1], &integer(0))) && record.deciding_element == DecidingElement::Value(Value::Boolean(true))),
         "AtLeastParent over high ends at its `>=` and is a decisive witness"
     );
     // With no parent the walk ends at `present(self.parent)`, a call.
