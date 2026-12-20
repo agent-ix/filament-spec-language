@@ -6,9 +6,9 @@
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::operation::OperationDeclaration;
 use filament_exact::{
-    Bounds, Cancel, CardinalityBound, CollectionKind, CollectionType, Decimal, EnumMember, Integer,
-    IntegerInterval, NodeKey, PathSegment, Rational, Stop, StorageBox, StorageBudget, StorageClass,
-    ValueLimits, ValueType, VariantId,
+    member_equal, Bounds, Cancel, CardinalityBound, CollectionKind, CollectionType, Decimal,
+    EnumMember, Integer, IntegerInterval, NodeKey, Outcome, PathSegment, Rational, Stop,
+    StorageBox, StorageBudget, StorageClass, Value, ValueLimits, ValueType, VariantId,
 };
 use filament_semantic_value::declaration::TypeEnvironment;
 use fsl_foundation::selection::ModelSelection;
@@ -229,4 +229,74 @@ pub(crate) fn environment_copy(types: &TypeEnvironment) -> TypeEnvironment {
 /// An admitted operation declaration copied under the roomy limits.
 pub(crate) fn operation_copy(declaration: &OperationDeclaration) -> OperationDeclaration {
     built(declaration.checked_copy(&bounds(), &storage()))
+}
+
+/// Whether `left` and `right` are the same value under the kernel's member
+/// equality. Outside the kernel a `Value`'s `Debug` names only its kind, so
+/// `1` and `1001` format alike: compare values with this, never by their
+/// `Debug` text.
+pub(crate) fn same_value(left: &Value, right: &Value) -> bool {
+    match member_equal(left, right, &bounds(), &storage()) {
+        Outcome::Completed(same) => same,
+        Outcome::Stopped(stop) => panic!("the roomy test limits stop nothing: {stop:?}"),
+    }
+}
+
+/// Whether `left` and `right` hold the same values in the same order.
+pub(crate) fn same_values(left: &[Value], right: &[Value]) -> bool {
+    left.len() == right.len() && left.iter().zip(right).all(|(l, r)| same_value(l, r))
+}
+
+/// Whether two outcomes are the same: completed values under
+/// [`same_value`], stops by their record.
+pub(crate) fn same_outcome(left: &Outcome<Value>, right: &Outcome<Value>) -> bool {
+    match (left, right) {
+        (Outcome::Completed(left), Outcome::Completed(right)) => same_value(left, right),
+        (Outcome::Stopped(left), Outcome::Stopped(right)) => left == right,
+        _ => false,
+    }
+}
+
+/// `value` rendered from its public parts for assertions on text and for
+/// failure messages: integers and rationals by their exact decimal spelling,
+/// other scalars by their payload's own `Debug`, options and collections by
+/// their members. Composite, union, map and reference values render by kind
+/// only; compare those with [`same_value`].
+pub(crate) fn value_text(value: &Value) -> String {
+    match value {
+        Value::Boolean(value) => format!("Boolean({value})"),
+        Value::Integer(value) => format!("Integer({})", integer_text(value)),
+        Value::Rational(value) => format!("Rational({})", rational_text(value)),
+        Value::Decimal(value) => format!("{value:?}"),
+        Value::Float(value) => format!("{value:?}"),
+        Value::Quantity(value) => format!("{value:?}"),
+        Value::String(value) => format!("String({value:?})"),
+        Value::Text(value) => format!("Text({:?})", value.retained()),
+        Value::Bytes(value) => format!("Bytes({:?})", value.as_slice()),
+        Value::Uuid(value) => format!("Uuid({value})"),
+        Value::Timestamp(value) => format!("Timestamp({value})"),
+        Value::Enum(value) => format!("{value:?}"),
+        Value::Option(option) => match option.payload() {
+            Some(payload) => format!("Some({})", value_text(payload)),
+            None => "None".to_owned(),
+        },
+        Value::Collection(collection) => format!(
+            "Collection[{}]",
+            collection
+                .elements()
+                .iter()
+                .map(value_text)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        other => format!("{other:?}"),
+    }
+}
+
+/// `outcome` with a completed value rendered by [`value_text`].
+pub(crate) fn outcome_text(outcome: &Outcome<Value>) -> String {
+    match outcome {
+        Outcome::Completed(completed) => format!("Completed({})", value_text(completed)),
+        Outcome::Stopped(stop) => format!("Stopped({stop:?})"),
+    }
 }
