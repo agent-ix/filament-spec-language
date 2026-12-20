@@ -16,8 +16,8 @@ fn q(value: i64) -> Rational {
 
 fn copy_range(range: &ValueRange) -> ValueRange {
     ValueRange {
-        lower: range.lower.as_ref().map(FixtureNumberExt::fixture_copy),
-        upper: range.upper.as_ref().map(FixtureNumberExt::fixture_copy),
+        lower: range.lower.as_ref().map(|value| value.fixture_copy()),
+        upper: range.upper.as_ref().map(|value| value.fixture_copy()),
     }
 }
 
