@@ -270,7 +270,11 @@ fn type_id(view: &EffectiveView, identity: &str) -> EffectiveId {
     view.declarations()
         .iter()
         .find(|entry| entry.owner_effective_type().is_none() && *entry.original() == original)
-        .map(|entry| entry.effective_id().clone())
+        .map(|entry| {
+            entry
+                .effective_id(&crate::kernel::bounds(), &crate::kernel::storage())
+                .expect("the roomy test limits stop nothing")
+        })
         .unwrap_or_else(|| panic!("{identity} has no type-level effective declaration"))
 }
 

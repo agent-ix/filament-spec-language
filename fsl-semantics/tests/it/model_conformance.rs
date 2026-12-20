@@ -544,7 +544,8 @@ fn find_type(view: &EffectiveView, identity: &str) -> ViewEntry {
         .iter()
         .find(|entry| entry.owner_effective_type().is_none() && entry.original().node == identity)
         .unwrap_or_else(|| panic!("no effective type {identity} in {view:?}"))
-        .to_entry()
+        .to_entry(&crate::kernel::bounds(), &crate::kernel::storage())
+        .expect("the roomy test limits stop nothing")
 }
 
 /// Finds the effective MEMBER entry declared with original identity
@@ -558,7 +559,8 @@ fn find_member(view: &EffectiveView, owner: &EffectiveId, original_identity: &st
                 && entry.original().node == original_identity
         })
         .unwrap_or_else(|| panic!("no member {original_identity} owned by {owner:?} in {view:?}"))
-        .to_entry()
+        .to_entry(&crate::kernel::bounds(), &crate::kernel::storage())
+        .expect("the roomy test limits stop nothing")
 }
 
 /// A compatible field redefinition (FR-151's own variance rule admits it)

@@ -209,7 +209,9 @@ fn member_entry(view: &EffectiveView, owner: &str, original: &str) -> EffectiveI
         1,
         "{original} has one entry owned by {owner:?}"
     );
-    entries[0].effective_id().clone()
+    entries[0]
+        .effective_id(&crate::kernel::bounds(), &crate::kernel::storage())
+        .expect("the roomy test limits stop nothing")
 }
 
 /// TC-197 Y01: each supported kind resolves with its exact declaration key
@@ -267,9 +269,15 @@ fn y01_each_systems_kind_resolves_with_declaration_key_and_effective_identity() 
             ResolvedSystemsElement {
                 kind,
                 key: key(artifact),
-                effective,
                 owner,
             },
+            "{artifact}"
+        );
+        assert_eq!(
+            resolved
+                .effective_id(&crate::kernel::bounds(), &crate::kernel::storage())
+                .expect("the roomy test limits stop nothing"),
+            effective,
             "{artifact}"
         );
         // The resolve charge, then the admission rule's own charges: three

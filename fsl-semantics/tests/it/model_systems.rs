@@ -484,7 +484,9 @@ fn systems_members_have_effective_owner_entries() {
             1,
             "{member} must have one effective entry at its owner"
         );
-        let facts = &entries[0].derivation();
+        let facts = &entries[0]
+            .derivation(&crate::kernel::bounds(), &crate::kernel::storage())
+            .expect("the roomy test limits stop nothing");
         assert_eq!(
             facts.len(),
             qualify_facts,
@@ -592,7 +594,8 @@ fn systems_members_inherit_with_ordered_duplicate_end_facts() {
             .unwrap_or_else(|| panic!("{member} is inherited by model.SysSub"));
         assert_eq!(
             entry
-                .derivation()
+                .derivation(&crate::kernel::bounds(), &crate::kernel::storage())
+                .expect("the roomy test limits stop nothing")
                 .iter()
                 .map(|fact| fact.rule.identity)
                 .collect::<Vec<_>>(),
@@ -601,7 +604,8 @@ fn systems_members_inherit_with_ordered_duplicate_end_facts() {
         );
         assert_eq!(
             entry
-                .derivation()
+                .derivation(&crate::kernel::bounds(), &crate::kernel::storage())
+                .expect("the roomy test limits stop nothing")
                 .iter()
                 .map(|fact| fact.inputs.clone())
                 .collect::<Vec<_>>(),

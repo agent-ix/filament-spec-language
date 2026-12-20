@@ -1289,7 +1289,8 @@ fn inherited_business_members_derive_the_inherit_fact_only() {
             })
             .unwrap_or_else(|| panic!("{member} is an effective member"));
         entry
-            .derivation()
+            .derivation(&crate::kernel::bounds(), &crate::kernel::storage())
+            .expect("the roomy test limits stop nothing")
             .iter()
             .map(|fact| (fact.rule.identity, fact.inputs.clone()))
             .collect::<Vec<_>>()

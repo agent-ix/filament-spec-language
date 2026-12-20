@@ -684,23 +684,46 @@ impl EffectiveView {
 
     /// Whether `declarations` is correctly sorted ascending by effective
     /// identity — TC-195 N10's `unsorted-view` mutation, "refused by the
-    /// semantic check" over an already-constructed view (PR #140 F5).
-    pub fn validate_order(&self) -> Result<(), ModelRefusal> {
-        let mut previous: Option<EffectiveId> = None;
+    /// semantic check" over an already-constructed view (PR #140 F5). The
+    /// identities are compared in place; only the refusal's own is built,
+    /// under the caller's `bounds` and `storage`.
+    pub fn validate_order(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<(), ViewOrderFailure> {
+        let mut previous = None;
         for declaration in self.declarations() {
-            let at = declaration.effective_id();
-            if previous.as_ref().is_some_and(|previous| *previous > at) {
-                return Err(ModelRefusal {
+            let at = declaration.id_ref();
+            if previous.is_some_and(|previous| previous > at) {
+                let at = at.to_owned(bounds, storage)?;
+                return Err(ViewOrderFailure::Refused(ModelRefusal {
                     code: Code::InvalidModelBinding,
                     detail: format!(
                         "view declarations are not sorted ascending by effective identity at {at:?}"
                     ),
                     cause: ModelRefusalCause::UnsortedView { at },
-                });
+                }));
             }
             previous = Some(at);
         }
         Ok(())
+    }
+}
+
+/// Why [`EffectiveView::validate_order`] did not pass.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ViewOrderFailure {
+    /// The declarations are not ascending by effective identity.
+    Refused(ModelRefusal),
+    /// The caller's bounds or storage owner stopped building the refused
+    /// declaration's identity. Never a verdict.
+    Stopped(Stop),
+}
+
+impl From<Stop> for ViewOrderFailure {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
     }
 }
 
@@ -4271,7 +4294,7 @@ fn completed_view(
         .map(|declaration| {
             (
                 declaration.original().clone(),
-                length_amount(declaration.derivation().len()),
+                length_amount(declaration.facts().count()),
             )
         })
         .collect();
