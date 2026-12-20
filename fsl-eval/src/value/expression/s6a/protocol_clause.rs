@@ -18,7 +18,9 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_semantics::check::ProtocolClauseFamily;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::model::observation::{AdmittedInvocation, FrameVerdict, FrameWitness};
+use fsl_semantics::model::observation::{
+    AdmissionFailure, AdmittedInvocation, FrameVerdict, FrameWitness,
+};
 
 use super::super::causes::ProtocolClauseFrameRefusal;
 use super::super::population::CheckedBounds;
@@ -216,8 +218,12 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
                     .ok_or_else(|| {
                         InternalFault::new("S6a", "checked-identity-not-resolved-by-package")
                     })?;
-                let (outcome, witness) =
-                    frame_outcome(invocation, frame.operation().declaration().effect())?;
+                let (outcome, witness) = frame_outcome(
+                    invocation,
+                    frame.operation().declaration().effect(),
+                    ctx.bounds(),
+                    ctx.builder(),
+                )?;
                 env.witness = witness;
                 return Ok(outcome);
             }
@@ -283,8 +289,20 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
 pub(crate) fn frame_outcome(
     invocation: &AdmittedInvocation<'_>,
     effect: &filament_checked::model::domain_package::OperationEffect,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<(EvalOutcome<Value>, Option<Box<FrameWitness>>), InternalFault> {
-    Ok(match invocation.check_frame(effect, ctx.bounds(), ctx.builder())? {
+    let verdict = match invocation.check_frame(effect, bounds, storage) {
+        Ok(verdict) => verdict,
+        Err(AdmissionFailure::Stopped(stop)) => {
+            return Ok((EvalOutcome::Kernel(Outcome::Stopped(stop)), None));
+        }
+        Err(AdmissionFailure::Fault(fault)) => return Err(fault),
+        Err(AdmissionFailure::Refused(_) | AdmissionFailure::Incomplete(_)) => {
+            return Err(InternalFault::new("S6a", "admitted-invocation-unreadable"));
+        }
+    };
+    Ok(match verdict {
         FrameVerdict::Holds => (
             EvalOutcome::Kernel(Outcome::Completed(Value::Boolean(true))),
             None,

@@ -1897,7 +1897,7 @@ pub fn evaluate_frame(
                 "checked-identity-not-resolved-by-package",
             ))
         })?;
-    evaluate_bound_frame(frame, effect, invocation)
+    evaluate_bound_frame(frame, effect, invocation, ctx)
 }
 
 /// Evaluate a frame already resolved through an admitted operation anchor.
@@ -1905,12 +1905,24 @@ pub(crate) fn evaluate_bound_frame(
     frame: &NodeKey,
     effect: &filament_checked::model::domain_package::OperationEffect,
     invocation: &fsl_semantics::model::observation::AdmittedInvocation<'_>,
+    ctx: &EvalContext<'_>,
 ) -> Result<FrameEvaluation, CallFailure> {
     if invocation.frame != *frame {
         return Err(InputRefusal::ObservationsMismatch.into());
     }
-    let (outcome, witness) = super::s6a::protocol_clause::frame_outcome(invocation, effect)
-        .map_err(CallFailure::Fault)?;
+    let (outcome, witness) = super::s6a::protocol_clause::frame_outcome(
+        invocation,
+        effect,
+        ctx.bounds(),
+        ctx.builder(),
+    )
+    .map_err(CallFailure::Fault)?;
+    let outcome = match outcome {
+        filament_eval::EvalOutcome::Kernel(filament_exact::Outcome::Stopped(stop)) => {
+            return Err(package_stop(stop));
+        }
+        outcome => outcome,
+    };
     Ok(FrameEvaluation {
         evaluation: Evaluation {
             outcome: outcome.into(),
