@@ -12,7 +12,7 @@ use crate::value::OperationClause;
 
 #[implements("FR-940-AC-85", "FR-120-AC-2")]
 pub(in super::super) fn requires(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     clauses: &[OperationClause<'_>],
     row: &Row,
     args: &[(String, Value)],

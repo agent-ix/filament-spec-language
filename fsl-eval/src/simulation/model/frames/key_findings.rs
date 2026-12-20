@@ -15,7 +15,7 @@ use crate::simulation::StateKey;
 
 #[implements("FR-226-AC-13")]
 fn identity(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
 ) -> Result<filament_semantic_value::identity_limits::IdentityLimits, ExpansionStop> {
     walk.diagnostic_identity
         .ok_or_else(|| super::stop(super::BROKEN))
@@ -39,7 +39,7 @@ fn reserve(ctx: &EvalContext<'_>, bytes: usize) -> Result<StorageLease, ModelKey
 
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub(super) fn transition(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     row: &Row,
     application: &Application,
     args: &[(String, Value)],
@@ -54,7 +54,7 @@ pub(super) fn transition(
 
 fn build_transition(
     ctx: &EvalContext<'_>,
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     row: &Row,
     application: &Application,
     args: &[(String, Value)],
@@ -106,7 +106,7 @@ fn transition_failure(original: TransitionFundingRefusal<ModelKeyError>) -> Mode
 
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub(super) fn bytes(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     transition: &ModelTransition,
 ) -> Result<Vec<u8>, ExpansionStop> {
     if walk.diagnostic_value_constructor.is_none() {
@@ -147,7 +147,7 @@ fn transition_copy(
 /// Diagnostic callers never construct the unused counterexample case.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub(super) fn push(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     contract: &mut Vec<ContractFinding>,
     transition: &ModelTransition,
     transition_bytes: &[u8],
@@ -189,7 +189,7 @@ pub(super) fn push(
 
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub(super) fn candidate_key(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     candidate: &fsl_semantics::model::state::ModelState,
 ) -> Result<StateKey, ExpansionStop> {
     let identity = identity(walk)?;

@@ -993,9 +993,9 @@ impl ValueSink for Bounded<'_, '_> {
 
 /// Run canonical admission through the same reservation/cancellation bridge as encoding.
 #[implements("FR-120-AC-42")]
-pub(crate) fn with_reservation<T>(
+pub(crate) fn with_reservation<'k, T>(
     identity: IdentityLimits,
-    ctx: &impl KeyRoute<'_>,
+    ctx: &impl KeyRoute<'k>,
     action: impl FnOnce(
         &mut dyn filament_canonical::Reservation,
     ) -> Result<T, filament_canonical::ReadError>,
@@ -1017,10 +1017,10 @@ pub(crate) fn with_reservation<T>(
     Ok(result)
 }
 
-pub(crate) fn node_bytes(
+pub(crate) fn node_bytes<'k>(
     node: NodeRef<'_>,
     identity: IdentityLimits,
-    ctx: &impl KeyRoute<'_>,
+    ctx: &impl KeyRoute<'k>,
 ) -> Result<Vec<u8>, ModelKeyError> {
     let scope = Scope::admitted(identity, ctx);
     scope.canonical(|writer| node.encode_into(writer))
@@ -1029,13 +1029,13 @@ pub(crate) fn node_bytes(
 /// Emit the same original clock-place projection through this existing scope;
 /// no retained Enc tree or default String is constructed first.
 #[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
-pub(crate) fn clock_place_bytes(
+pub(crate) fn clock_place_bytes<'k>(
     object: &filament_exact::ObjectReference,
     field: &DeclarationKey,
     path: &[filament_checked::model::timed::ClockPlaceStep],
     slots: &[usize],
     identity: IdentityLimits,
-    ctx: &impl KeyRoute<'_>,
+    ctx: &impl KeyRoute<'k>,
 ) -> Result<Vec<u8>, ModelKeyError> {
     let scope = Scope::admitted(identity, ctx);
     scope.poll()?;
@@ -1049,11 +1049,11 @@ pub(crate) fn clock_place_bytes(
 /// The ordinary region identity borrows its original declaration and receiver;
 /// the canonical scope admits output before retaining any transport bytes.
 #[implements("FR-196-AC-6", "FR-204-AC-45")]
-pub(crate) fn ordinary_clock_place_bytes(
+pub(crate) fn ordinary_clock_place_bytes<'k>(
     timed: &super::super::TimedSystem<'_, '_>,
     index: usize,
     identity: IdentityLimits,
-    ctx: &impl KeyRoute<'_>,
+    ctx: &impl KeyRoute<'k>,
 ) -> Result<Vec<u8>, ModelKeyError> {
     let scope = Scope::admitted(identity, ctx);
     scope.poll()?;
@@ -1108,11 +1108,11 @@ impl Encode for ArenaValue<'_, '_, '_> {
 }
 
 #[implements("FR-226-AC-13")]
-pub(crate) fn value_bytes_with_envelope(
+pub(crate) fn value_bytes_with_envelope<'k>(
     value: &Value,
     typing: Typing<'_>,
     identity: IdentityLimits,
-    ctx: &impl KeyRoute<'_>,
+    ctx: &impl KeyRoute<'k>,
     envelope: &impl ValueEnvelope,
 ) -> Result<Vec<u8>, ModelKeyError> {
     value_bytes_using(value, typing, identity, ctx, false, |scope, sink| {
@@ -1133,22 +1133,22 @@ pub(crate) fn value_bytes_with_envelope(
 }
 
 #[implements("FR-120-AC-16")]
-pub(crate) fn value_bytes(
+pub(crate) fn value_bytes<'k>(
     value: &Value,
     typing: Typing<'_>,
     identity: IdentityLimits,
-    ctx: &impl KeyRoute<'_>,
+    ctx: &impl KeyRoute<'k>,
 ) -> Result<Vec<u8>, ModelKeyError> {
     value_bytes_normalized(value, typing, identity, ctx, false)
 }
 
 /// The same native projection with its caller's original normalization mode.
 /// Sort keys use the flag already selected by the retained projection recipe.
-pub(super) fn value_bytes_normalized(
+pub(super) fn value_bytes_normalized<'k>(
     value: &Value,
     typing: Typing<'_>,
     identity: IdentityLimits,
-    ctx: &impl KeyRoute<'_>,
+    ctx: &impl KeyRoute<'k>,
     normalize_decimal: bool,
 ) -> Result<Vec<u8>, ModelKeyError> {
     value_bytes_using(
@@ -1161,19 +1161,19 @@ pub(super) fn value_bytes_normalized(
     )
 }
 
-pub(super) fn projected_order_bytes(
+pub(super) fn projected_order_bytes<'k>(
     value: &Enc,
     identity: IdentityLimits,
-    ctx: &impl KeyRoute<'_>,
+    ctx: &impl KeyRoute<'k>,
 ) -> Result<Vec<u8>, ModelKeyError> {
     Scope::admitted(identity, ctx).canonical(|writer| value.encode_into(writer))
 }
 
-fn value_bytes_using(
+fn value_bytes_using<'k>(
     value: &Value,
     typing: Typing<'_>,
     identity: IdentityLimits,
-    ctx: &impl KeyRoute<'_>,
+    ctx: &impl KeyRoute<'k>,
     normalize_decimal: bool,
     finish: impl FnOnce(&Scope<'_>, &Bounded<'_, '_>) -> Result<Vec<u8>, ModelKeyError>,
 ) -> Result<Vec<u8>, ModelKeyError> {
@@ -1184,18 +1184,18 @@ fn value_bytes_using(
     finish(&scope, &sink)
 }
 
-pub(super) fn unit_text(
+pub(super) fn unit_text<'k>(
     unit: &filament_exact::UnitId,
     identity: IdentityLimits,
-    ctx: &impl KeyRoute<'_>,
+    ctx: &impl KeyRoute<'k>,
 ) -> Result<String, ModelKeyError> {
     projected_text(identity, ctx, |sink| projection::project_unit(sink, unit))
 }
 
-pub(super) fn declaration_text(
+pub(super) fn declaration_text<'k>(
     declaration: super::DeclarationRecord<'_>,
     identity: IdentityLimits,
-    ctx: &impl KeyRoute<'_>,
+    ctx: &impl KeyRoute<'k>,
 ) -> Result<String, ModelKeyError> {
     projected_text(identity, ctx, |sink| {
         projection::project_declaration(sink, declaration)
@@ -1205,10 +1205,10 @@ pub(super) fn declaration_text(
 /// The original reference projection, retaining its funded canonical bytes
 /// as UTF-8 without constructing a second identity representation.
 #[implements("FR-226-AC-13")]
-pub(in crate::simulation) fn reference_text(
+pub(in crate::simulation) fn reference_text<'k>(
     value: &filament_exact::ObjectReference,
     identity: IdentityLimits,
-    ctx: &impl KeyRoute<'_>,
+    ctx: &impl KeyRoute<'k>,
 ) -> Result<String, ModelKeyError> {
     projected_text(identity, ctx, |sink| {
         projection::project_reference(sink, value)
@@ -1217,11 +1217,11 @@ pub(in crate::simulation) fn reference_text(
 
 /// The original typed native value projection for one argument's identity.
 #[implements("FR-226-AC-13")]
-pub(in crate::simulation) fn value_text(
+pub(in crate::simulation) fn value_text<'k>(
     value: &Value,
     typing: Typing<'_>,
     identity: IdentityLimits,
-    ctx: &impl KeyRoute<'_>,
+    ctx: &impl KeyRoute<'k>,
 ) -> Result<String, ModelKeyError> {
     projected_text(identity, ctx, |sink| {
         projection::project_value(sink, value, typing, None, false)
@@ -1232,19 +1232,19 @@ pub(in crate::simulation) fn value_text(
 /// storage. The native transition implementation retains its own validation
 /// and embedding contract; this does not replace that original codec.
 #[implements("FR-226-AC-13")]
-pub(in crate::simulation) fn transition_bytes(
+pub(in crate::simulation) fn transition_bytes<'k>(
     transition: &filament_semantic_value::model_transition::ModelTransition,
     identity: IdentityLimits,
-    ctx: &impl KeyRoute<'_>,
+    ctx: &impl KeyRoute<'k>,
 ) -> Result<Vec<u8>, ModelKeyError> {
     let scope = Scope::admitted(identity, ctx);
     scope.canonical(|writer| transition.encode_into(writer))
 }
 
 #[implements("FR-226-AC-13")]
-fn projected_text(
+fn projected_text<'k>(
     identity: IdentityLimits,
-    ctx: &impl KeyRoute<'_>,
+    ctx: &impl KeyRoute<'k>,
     project: impl FnOnce(&mut Bounded<'_, '_>) -> Result<(), ModelKeyError>,
 ) -> Result<String, ModelKeyError> {
     let scope = Scope::admitted(identity, ctx);
@@ -1258,12 +1258,12 @@ fn projected_text(
 /// Write the existing semantic projection into the caller's admitted writer.
 /// The caller's writer and this arena must use the same operation controls.
 #[implements("FR-120-AC-42")]
-pub(crate) fn write_semantic_into<S: Sink + ?Sized>(
+pub(crate) fn write_semantic_into<'k, S: Sink + ?Sized>(
     model: &StateModel,
     state: &ModelState,
     typing: Typing<'_>,
     identity: IdentityLimits,
-    ctx: &impl KeyRoute<'_>,
+    ctx: &impl KeyRoute<'k>,
     writer: &mut Writer<'_, S>,
 ) -> Result<(), ModelKeyError> {
     let scope = Scope::admitted(identity, ctx);
@@ -1275,11 +1275,11 @@ pub(crate) fn write_semantic_into<S: Sink + ?Sized>(
 
 /// Write a borrowed value through the existing admission-aware projection.
 #[implements("FR-120-AC-42")]
-pub(crate) fn write_value_into<S: Sink + ?Sized>(
+pub(crate) fn write_value_into<'k, S: Sink + ?Sized>(
     value: &Value,
     typing: Typing<'_>,
     identity: IdentityLimits,
-    ctx: &impl KeyRoute<'_>,
+    ctx: &impl KeyRoute<'k>,
     writer: &mut Writer<'_, S>,
 ) -> Result<(), ModelKeyError> {
     let scope = Scope::admitted(identity, ctx);
@@ -1318,12 +1318,12 @@ fn write_projected_arena<S: Sink + ?Sized>(
 
 #[implements("FR-120-AC-4")]
 #[implements("FR-120-AC-42")]
-pub(crate) fn model_bytes(
+pub(crate) fn model_bytes<'k>(
     model: &StateModel,
     state: &ModelState,
     typing: Typing<'_>,
     identity: IdentityLimits,
-    ctx: &impl KeyRoute<'_>,
+    ctx: &impl KeyRoute<'k>,
 ) -> Result<Vec<u8>, ModelKeyError> {
     let scope = Scope::admitted(identity, ctx);
     project_model_bytes(&scope, model, state, typing)
@@ -1358,12 +1358,12 @@ fn project_model_bytes(
 }
 
 #[implements("FR-196-AC-25")]
-pub(crate) fn pending_bytes(
+pub(crate) fn pending_bytes<'k>(
     scheduled: &super::super::ScheduledIdentity,
     random: &[Value],
     typing: Typing<'_>,
     identity: IdentityLimits,
-    ctx: &impl KeyRoute<'_>,
+    ctx: &impl KeyRoute<'k>,
 ) -> Result<Vec<u8>, ModelKeyError> {
     let scope = Scope::admitted(identity, ctx);
     let parsed = pending_operation(&scope, &scheduled.operation)?;
@@ -1477,12 +1477,12 @@ fn pending_from_schedule(
 }
 
 #[implements("FR-196-AC-25")]
-pub(crate) fn pending_transition_bytes(
+pub(crate) fn pending_transition_bytes<'k>(
     scheduled: &filament_semantic_value::model_transition::ModelTransition,
     random: &[Value],
     typing: Typing<'_>,
     identity: IdentityLimits,
-    ctx: &impl KeyRoute<'_>,
+    ctx: &impl KeyRoute<'k>,
 ) -> Result<Vec<u8>, ModelKeyError> {
     let scope = Scope::admitted(identity, ctx);
     let schedule = transition_schedule(&scope, scheduled)?;
@@ -1490,13 +1490,13 @@ pub(crate) fn pending_transition_bytes(
 }
 
 #[implements("FR-196-AC-25", "FR-204-AC-45")]
-pub(crate) fn pending_drawn_transition_bytes(
+pub(crate) fn pending_drawn_transition_bytes<'k>(
     actual: &filament_semantic_value::model_transition::ModelTransition,
     positions: impl Clone + ExactSizeIterator<Item = usize>,
     random: &[Value],
     typing: Typing<'_>,
     identity: IdentityLimits,
-    ctx: &impl KeyRoute<'_>,
+    ctx: &impl KeyRoute<'k>,
 ) -> Result<Vec<u8>, ModelKeyError> {
     let scope = Scope::admitted(identity, ctx);
     let schedule = transition_schedule_excluding(&scope, actual, positions)?;
@@ -1504,22 +1504,22 @@ pub(crate) fn pending_drawn_transition_bytes(
 }
 
 #[implements("FR-196-AC-25", "FR-204-AC-45")]
-pub(crate) fn scheduled_transition_bytes(
+pub(crate) fn scheduled_transition_bytes<'k>(
     scheduled: &filament_semantic_value::model_transition::ModelTransition,
     identity: IdentityLimits,
-    ctx: &impl KeyRoute<'_>,
+    ctx: &impl KeyRoute<'k>,
 ) -> Result<Vec<u8>, ModelKeyError> {
     let scope = Scope::admitted(identity, ctx);
     transition_schedule(&scope, scheduled)
 }
 
 #[implements("FR-196-AC-25", "FR-204-AC-45")]
-pub(crate) fn pending_schedule_bytes(
+pub(crate) fn pending_schedule_bytes<'k>(
     schedule: &[u8],
     random: &[Value],
     typing: Typing<'_>,
     identity: IdentityLimits,
-    ctx: &impl KeyRoute<'_>,
+    ctx: &impl KeyRoute<'k>,
 ) -> Result<Vec<u8>, ModelKeyError> {
     let scope = Scope::admitted(identity, ctx);
     pending_from_schedule(&scope, schedule, random, typing)

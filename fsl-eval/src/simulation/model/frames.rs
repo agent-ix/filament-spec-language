@@ -578,7 +578,7 @@ fn transition_of(
 /// its type's domain.
 #[implements("FR-226-AC-9", "FR-226-AC-13")]
 fn argument_domains(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     application: &Application,
 ) -> Result<Vec<Domain>, ExpansionStop> {
     let system = walk.system;
@@ -679,7 +679,7 @@ fn arguments_of(
 /// Reserve `bytes` from the builder budget; the bytes stay reserved until the
 /// lease drops.
 fn reserve_builder(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     bytes: usize,
 ) -> Result<filament_exact::StorageLease, ExpansionStop> {
     let bytes = u64::try_from(bytes).map_err(|_| stop(EXHAUSTED))?;
@@ -691,7 +691,7 @@ fn reserve_builder(
 
 #[implements("FR-226-AC-7", "FR-226-AC-9", "FR-226-AC-13")]
 fn diagnostic_arguments_of(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     application: &Application,
     domains: &[Domain],
     digits: &[u128],
@@ -741,7 +741,7 @@ fn diagnostic_arguments_of(
 /// An [`ExpansionStop`] when the identities cannot be listed within the
 /// candidate bound.
 pub(super) fn identities(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     row: &Row,
     application: &Application,
     budget: &mut CandidateCount,
@@ -776,7 +776,7 @@ pub(super) fn identities(
 ///
 /// An [`ExpansionStop`] when the successor set cannot be known.
 pub(super) fn apply(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     row: &Row,
     application: &Application,
     clauses: &Selected<'_>,
@@ -848,7 +848,7 @@ struct ApplicationContext<'a, 'c> {
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 #[implements("FR-893-AC-6", "FR-940-AC-85")]
 fn apply_argument(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     context: ApplicationContext<'_, '_>,
     args: Vec<(String, Value)>,
     frames: &ArgumentFrames,
@@ -1089,7 +1089,7 @@ fn apply_argument(
 /// The supported scalar domains are indexed lazily rather than collected.
 #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]
 pub(super) fn visit_operation(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     declaring: &filament_exact::EffectiveId,
     name: &str,
     budget: &mut CandidateCount,
@@ -1300,7 +1300,7 @@ pub(super) fn visit_operation(
 /// An [`ExpansionStop`] when a precondition's evaluation stops.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub(super) fn first_precondition(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     row: &Row,
     application: &Application,
     clauses: &Selected<'_>,
@@ -1352,7 +1352,7 @@ pub(super) struct PreconditionCase {
 /// An [`ExpansionStop`] when the budget runs out or an evaluation stops.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub(super) fn precondition_cases(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     row: &Row,
     application: &Application,
     clause: &ClauseInfo,
@@ -1377,7 +1377,7 @@ pub(super) fn precondition_cases(
 /// An [`ExpansionStop`] when an evaluation stops.
 #[implements("FSpec-FR-485-AC-18")]
 pub(super) fn precondition_case_bound(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     row: &Row,
     application: &Application,
     clause: &ClauseInfo,
@@ -1400,7 +1400,7 @@ pub(super) fn precondition_case_bound(
 /// The precondition `clause` of `application` at `row` and the argument
 /// vector `args`, which the caller has already counted.
 fn precondition_case(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     row: &Row,
     application: &Application,
     clause: &ClauseInfo,
@@ -1439,7 +1439,7 @@ fn precondition_case(
 ///
 /// An [`ExpansionStop`] when a parameter domain cannot be built.
 fn bound_arguments(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     application: &Application,
     values: &[Value],
 ) -> Result<Option<Vec<(String, Value)>>, ExpansionStop> {
@@ -1470,7 +1470,7 @@ fn bound_arguments(
 /// stops.
 #[implements("FSpec-FR-485-AC-18")]
 pub(super) fn apply_bound(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     row: &Row,
     application: &Application,
     clauses: &Selected<'_>,
@@ -1569,7 +1569,7 @@ pub(super) fn identity_bytes(
 /// copy before constructing the metadata consumed by selected clauses.
 #[implements("FR-226-AC-9", "FR-226-AC-13")]
 fn diagnostic_value_origins(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     args: &[(String, Value)],
     origins: Option<&[ReferenceOrigins]>,
     result: Option<&ReferenceOrigins>,
@@ -1601,7 +1601,7 @@ fn diagnostic_value_origins(
 }
 
 fn clone_value_origins(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     origins: &AdmittedValueOrigins,
 ) -> Result<AdmittedValueOrigins, ExpansionStop> {
     if walk.diagnostic_value_constructor.is_some() {
@@ -1616,7 +1616,7 @@ fn clone_value_origins(
 /// seam").
 #[implements("FR-226-AC-13")]
 pub(super) fn pre_observations(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     clause: &ClauseInfo,
     row: &Row,
     args: &[(String, Value)],
@@ -1646,8 +1646,8 @@ pub(super) fn pre_observations(
 }
 
 /// One enabled application and what its candidates need.
-struct Run<'w, 's, 'a> {
-    walk: &'w Walk<'s, 'a>,
+struct Run<'w, 's, 'a, 'b> {
+    walk: &'w Walk<'s, 'a, 'b>,
     row: &'w Row,
     application: &'w Application,
     args: &'w [(String, Value)],
@@ -1763,7 +1763,7 @@ impl Allowed {
     fn of_selected(
         domain: &Domain,
         targets: &FieldTargets,
-        scope: &NarrowScope<'_, '_, '_>,
+        scope: &NarrowScope<'_, '_, '_, '_>,
     ) -> Result<Option<Self>, ExpansionStop> {
         let walk = scope.walk();
         // FR-851: a bound narrows only an integer field with a finite range;
@@ -1915,7 +1915,7 @@ impl Allowed {
 /// is the kernel stop it recorded, and a missing value without one is a broken
 /// invariant.
 fn narrowing_values<T>(
-    scope: &NarrowScope<'_, '_, '_>,
+    scope: &NarrowScope<'_, '_, '_, '_>,
     step: impl FnOnce(&mut super::domain::values::Values<'_>) -> Option<T>,
 ) -> Result<T, ExpansionStop> {
     scope.with(|ctx| {
@@ -1940,14 +1940,14 @@ fn narrowing_key_stop(error: super::ModelKeyError) -> ExpansionStop {
 }
 
 fn narrowing_integer_copy(
-    ctx: &EvalContext<'_>,
+    scope: &NarrowScope<'_, '_, '_, '_>,
     value: &Integer,
 ) -> Result<Integer, ExpansionStop> {
     narrowing_values(scope, |values| values.integer_copy(value))
 }
 
 fn narrowing_integer_add(
-    scope: &NarrowScope<'_, '_, '_>,
+    scope: &NarrowScope<'_, '_, '_, '_>,
     left: &Integer,
     right: &Integer,
 ) -> Result<Integer, ExpansionStop> {
@@ -1957,7 +1957,7 @@ fn narrowing_integer_add(
 /// The order of two integers; an ordering allocates nothing, so only
 /// cancellation can interrupt it.
 fn narrowing_integer_order(
-    scope: &NarrowScope<'_, '_, '_>,
+    scope: &NarrowScope<'_, '_, '_, '_>,
     left: &Integer,
     right: &Integer,
 ) -> Result<std::cmp::Ordering, ExpansionStop> {
@@ -1968,7 +1968,7 @@ fn narrowing_integer_order(
 }
 
 fn narrowing_integer_u64(
-    scope: &NarrowScope<'_, '_, '_>,
+    scope: &NarrowScope<'_, '_, '_, '_>,
     value: &Integer,
 ) -> Result<Option<u64>, ExpansionStop> {
     narrowing_values(scope, |values| values.integer_u64(value))
@@ -1977,7 +1977,7 @@ fn narrowing_integer_u64(
 /// Grow `values` by `additional` entries, reserving the bytes from the
 /// builder budget first.
 fn narrowing_room<T>(
-    scope: &NarrowScope<'_, '_, '_>,
+    scope: &NarrowScope<'_, '_, '_, '_>,
     values: &mut Vec<T>,
     additional: usize,
 ) -> Result<(), ExpansionStop> {
@@ -1991,14 +1991,14 @@ fn narrowing_room<T>(
 /// Where narrowing takes its limits from: the walk's own context, borrowed
 /// only for the duration of one step so that the walk's domain operations may
 /// borrow it between steps, or a context the caller already holds.
-enum NarrowScope<'a, 'w, 'c> {
-    Walk(&'a Walk<'w, 'w>),
+enum NarrowScope<'a, 's, 'w, 'c> {
+    Walk(&'a Walk<'s, 'w, 'c>),
     Ctx(&'a EvalContext<'c>),
 }
 
-impl NarrowScope<'_, '_, '_> {
+impl NarrowScope<'_, '_, '_, '_> {
     /// The walk, when narrowing runs inside one.
-    fn walk(&self) -> Option<&Walk<'_, '_>> {
+    fn walk(&self) -> Option<&Walk<'_, '_, '_>> {
         match self {
             Self::Walk(walk) => Some(walk),
             Self::Ctx(_) => None,
@@ -2051,7 +2051,7 @@ impl Dimension<'_> {
         }
     }
 
-    fn diagnostic_radix(&self, walk: &Walk<'_, '_>) -> Result<u128, ExpansionStop> {
+    fn diagnostic_radix(&self, walk: &Walk<'_, '_, '_>) -> Result<u128, ExpansionStop> {
         match &self.allowed {
             Allowed::All => Ok(walk
                 .diagnostic_domain_len(&self.domain)?
@@ -2127,7 +2127,7 @@ struct CompletionContext<'a> {
     result_independent: bool,
 }
 
-impl Run<'_, '_, '_> {
+impl Run<'_, '_, '_, '_> {
     #[implements("FR-226-AC-9")]
     fn ordinary_origin_rows(
         &self,
@@ -3499,11 +3499,7 @@ impl Run<'_, '_, '_> {
                 let ctx = self.walk.ctx();
                 let (bounds, storage) = (ctx.bounds(), ctx.builder());
                 let prepared = (|| {
-                    let identity = super::state_document_using(|text| {
-                        fsl_semantics::model::observation::copy_preparation_text(
-                            text, bounds, storage,
-                        )
-                    })?;
+                    let identity = super::state_document();
                     let mut observation = self
                         .walk
                         .system
@@ -4011,7 +4007,7 @@ fn float_probe_values(value_type: &ValueType, current: Option<&Value>) -> Vec<Va
 /// occurrence and each result. ValueOccurrences bounds that one collection, and
 /// the occurrences retained so far accumulate over the invocation. Duplicate raw
 /// outcomes count until deduplication, so sorting cannot hide retained memory.
-fn retain_outcome(walk: &Walk<'_, '_>, next: &Applied) -> Result<(), ExpansionStop> {
+fn retain_outcome(walk: &Walk<'_, '_, '_>, next: &Applied) -> Result<(), ExpansionStop> {
     let scope = NarrowScope::Walk(walk);
     let add = |left: &Integer, right: &Integer| narrowing_integer_add(&scope, left, right);
     let occurrences_of = |value: &Value| -> Result<Integer, ExpansionStop> {

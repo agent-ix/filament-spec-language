@@ -136,10 +136,10 @@ pub(super) fn declaration_text(key: &DeclarationKey, limits: Limits) -> Result<S
 
 /// The same original declaration ordering projection, under the route's
 /// context and an explicit identity authority.
-pub(super) fn declaration_text_with_budget(
+pub(super) fn declaration_text_with_budget<'k>(
     key: &DeclarationKey,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
-    ctx: &impl KeyRoute<'_>,
+    ctx: &impl KeyRoute<'k>,
 ) -> Result<String, super::ModelKeyError> {
     bounded::declaration_text(DeclarationRecord::of_key(key), identity, ctx)
 }
@@ -1003,10 +1003,10 @@ impl<'a> RunValueContext<'a> {
 ///
 /// Every decimal conversion and buffer growth reserves its bytes first. No
 /// retained encoding tree is constructed.
-pub fn run_value_bytes(
+pub fn run_value_bytes<'k>(
     value: &Value,
     context: RunValueContext<'_>,
-    ctx: &impl KeyRoute<'_>,
+    ctx: &impl KeyRoute<'k>,
 ) -> Result<Vec<u8>, super::ModelKeyError> {
     let RunValueContext {
         types,
@@ -2202,9 +2202,9 @@ enum OwnershipTask<'a> {
 /// The kernel stop of a storage bound or cancellation, or a scratch-allocation
 /// refusal.
 #[implements("FR-895-AC-54", "FR-895-AC-55", "FR-895-AC-57", "FR-895-AC-58")]
-pub fn admit_json_payload_ownership(
+pub fn admit_json_payload_ownership<'k>(
     value: &Json,
-    ctx: &impl KeyRoute<'_>,
+    ctx: &impl KeyRoute<'k>,
 ) -> Result<(), super::ModelKeyError> {
     let scope = super::OwnershipScope::new(ctx);
     admit_owned_payload(OwnershipTask::Json(value), &scope)
