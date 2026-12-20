@@ -19,7 +19,7 @@
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Undefined};
-use fsl_foundation::exec::Exec;
+use fsl_eval::context::EvalContext;
 use fsl_eval::hyper::{HyperLetters, MatchReading, ParameterBinding, StepLabel, StepMatch};
 use fsl_eval::simulation::model::ModelSimState;
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
@@ -416,7 +416,7 @@ impl HyperLetters for UndefinedWhereTheyDiffer<'_> {
         atom: FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&ModelSimState],
-        exec: &Exec<'_>,
+        exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, fsl_eval::model_subject::AtomStop> {
         if low_of(states[0], KEY) != low_of(states[1], KEY) {
             return Ok(AtomReading::Undefined(UndefinedCause::Kernel(
@@ -440,7 +440,7 @@ impl HyperLetters for UndefinedForTheCopyAhead<'_> {
         atom: FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&ModelSimState],
-        exec: &Exec<'_>,
+        exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, fsl_eval::model_subject::AtomStop> {
         let source_atom =
             filament_checked::model::temporal::FormulaNodeId::from_arena_index(atom.index());
@@ -513,7 +513,7 @@ fn an_undefined_atom_of_three_copies_names_the_atom_of_the_concrete_tuple() {
             atom: FormulaNodeId,
             instance: &[ParameterBinding],
             states: &[&ModelSimState],
-            exec: &Exec<'_>,
+            exec: &mut EvalContext<'_>,
         ) -> Result<AtomReading, fsl_eval::model_subject::AtomStop> {
             let own = ["@ a", "@ b", "@ c"]
                 .iter()
@@ -998,7 +998,7 @@ impl StepMatch for UndefinedForMixedSteps<'_> {
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        exec: &Exec<'_>,
+        exec: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
         let resets = steps
             .iter()
@@ -1019,7 +1019,7 @@ impl StepMatch for UndefinedForMixedSteps<'_> {
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        exec: &Exec<'_>,
+        exec: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
         self.0.existential(instance, steps, exec)
     }

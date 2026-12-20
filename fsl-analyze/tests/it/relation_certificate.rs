@@ -2,6 +2,7 @@
 //! FR-163: HP-1 certificates checked independently of retained engine graphs.
 
 use filament_checked::model::hyper::CheckedModelRelation;
+use crate::route::TestRoot;
 use filament_exact::Cancel;
 use fsl_analyze::model_check::{
     check_model_relation, ModelRelationCheckRequest, ModelRelationOutcome,
@@ -97,7 +98,7 @@ impl Fixture {
                 subjects: self.subjects(),
                 limits,
                 max_depth: None,
-                meter: UNLIMITED,
+                value: UNLIMITED,
             },
             &Cancel::new(),
         )
@@ -134,11 +135,10 @@ impl Fixture {
         check_product_closure(
             &ProductClosureRequest {
                 subject: self.checked_subject(),
-                meter: UNLIMITED,
             },
             proof,
             &limits,
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
     }
 
@@ -176,13 +176,16 @@ impl Fixture {
 
     fn initial_keys(&self) -> Vec<StateKey> {
         let subjects = self.subjects();
+        let root = TestRoot::new();
+        let mut exec = root.exec();
         let system = ModelSystem::for_alias(
             subjects[0].simulation.clone(),
             &self.relation().aliases()[0],
+            &mut exec,
         )
         .expect("model admits");
         let mut keys: Vec<_> = system
-            .try_initial()
+            .try_initial(&mut exec)
             .expect("the fixture native initial domain constructs")
             .iter()
             .map(|state| {
@@ -190,6 +193,7 @@ impl Fixture {
                     .state_key(
                         state,
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        &exec,
                     )
                     .expect("state key")
                     .1
@@ -457,7 +461,7 @@ fn hp1_checker_owns_its_tuple_allowance_and_names_first_unpaid_tuple() {
             subjects: fixture.subjects(),
             limits: tight,
             max_depth: None,
-            meter: UNLIMITED,
+            value: UNLIMITED,
         },
         &Cancel::new(),
     )
@@ -867,7 +871,7 @@ fn hp1_coalesced_results_and_typed_null_remain_distinct() {
             subjects: fixture.subjects(),
             limits: ModelCheckLimits::default(),
             max_depth: None,
-            meter: UNLIMITED,
+            value: UNLIMITED,
         },
         &cancel,
     )
@@ -891,6 +895,7 @@ fn hp1_coalesced_results_and_typed_null_remain_distinct() {
             cancel: &cancel,
         },
         &counterexample,
+        &mut TestRoot::with_cancel(&cancel).exec(),
     )
     .expect("nonleast result edge replays");
     assert!(matches!(
@@ -905,6 +910,8 @@ fn hp1_coalesced_results_and_typed_null_remain_distinct() {
 #[trace("FR-163-AC-12", "FR-179-AC-2")]
 #[test]
 fn hp1_result_expansion_keeps_all_results_and_ordinary_successors_stay_unchanged() {
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let fixture = Fixture::from_checked(package_and_relation_with_document(
         step_with_result_document(),
         Vault::Custom(
@@ -914,14 +921,14 @@ fn hp1_result_expansion_keeps_all_results_and_ordinary_successors_stay_unchanged
     ));
     let subjects = fixture.subjects();
     let system =
-        ModelSystem::for_alias(subjects[0].simulation.clone(), "V").expect("result-bearing system");
+        ModelSystem::for_alias(subjects[0].simulation.clone(), "V", &mut exec).expect("result-bearing system");
     let state = system
-        .try_initial()
+        .try_initial(&mut exec)
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let ordinary = system.successors(&state).expect("ordinary successors");
+    let ordinary = system.successors(&state, &mut exec).expect("ordinary successors");
     let all = system
-        .relation_successors(&state, &Cancel::new())
+        .relation_successors(&state, &mut exec)
         .expect("all result successors");
     assert_eq!(
         ordinary.successors.len(),
@@ -943,6 +950,7 @@ fn hp1_result_expansion_keeps_all_results_and_ordinary_successors_stay_unchanged
                         .state_key(
                             candidate,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &exec,
                         )
                         .expect("post key")
                         .1
@@ -950,6 +958,7 @@ fn hp1_result_expansion_keeps_all_results_and_ordinary_successors_stay_unchanged
                             .state_key(
                                 post,
                                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                                &exec,
                             )
                             .expect("ordinary post key")
                             .1
@@ -967,7 +976,7 @@ fn hp1_result_expansion_keeps_all_results_and_ordinary_successors_stay_unchanged
     }
     assert_eq!(
         system
-            .successors(&state)
+            .successors(&state, &mut exec)
             .expect("ordinary after all-results expansion")
             .successors
             .len(),
@@ -975,10 +984,10 @@ fn hp1_result_expansion_keeps_all_results_and_ordinary_successors_stay_unchanged
     );
     let mut denied = subjects[0].simulation.clone();
     denied.limits.expansion.max_candidates = 2;
-    let denied = ModelSystem::for_alias(denied, "V").expect("bounded result system");
+    let denied = ModelSystem::for_alias(denied, "V", &mut exec).expect("bounded result system");
     assert!(
         matches!(
-            denied.relation_successors(&state, &Cancel::new()),
+            denied.relation_successors(&state, &mut exec),
             Err(fsl_eval::simulation::ExpansionStop {
                 allocation_requested: None,
                 limit: Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates),
@@ -1046,11 +1055,10 @@ fn hp1_checker_state_transition_and_cancellation_stops_never_certify() {
     let result = check_product_closure(
         &ProductClosureRequest {
             subject: fixture.checked_subject(),
-            meter: UNLIMITED,
         },
         &proof,
         &ModelCheckLimits::default(),
-        &cancel,
+        &mut TestRoot::with_cancel(&cancel).exec(),
     )
     .expect("cancellation result");
     assert!(matches!(
@@ -1093,7 +1101,7 @@ fn hp1_relation_port_preserves_search_and_undefined_outcomes() {
                 subjects: fixture.subjects(),
                 limits: ModelCheckLimits::default(),
                 max_depth: None,
-                meter: UNLIMITED,
+                value: UNLIMITED,
             },
             &Cancel::new(),
         )
@@ -1107,7 +1115,7 @@ fn hp1_relation_port_preserves_search_and_undefined_outcomes() {
                 subjects: fixture.subjects(),
                 limits: ModelCheckLimits::default(),
                 max_depth: None,
-                meter: UNLIMITED,
+                value: UNLIMITED,
             },
             &Cancel::new(),
         )
@@ -1133,15 +1141,16 @@ fn hp1_relation_port_preserves_certificate_rejection_and_fresh_budget() {
     let fixture = Fixture::new(Vault::Secure, DETERMINISTIC);
     let proof = fixture.proof(ModelCheckLimits::default());
     let request = ModelRelationClosureRequest {
+    let root = TestRoot::new();
+    let mut exec = root.exec();
         subject: fixture.checked_subject(),
-        meter: UNLIMITED,
     };
     for allowance in [64, 63, 64] {
         let limits = ModelCheckLimits {
             max_relation_tuples: allowance,
             ..ModelCheckLimits::default()
         };
-        let check = check_model_relation_closure(&request, &proof, &limits, &Cancel::new())
+        let check = check_model_relation_closure(&request, &proof, &limits, &mut exec)
             .expect("the independent checker reconstructs from original inputs");
         let adapted = fixture.check(&proof, limits).expect("source adapter");
         if allowance == 64 {
@@ -1180,7 +1189,7 @@ fn hp1_relation_port_preserves_certificate_rejection_and_fresh_budget() {
             &request,
             &tampered,
             &ModelCheckLimits::default(),
-            &Cancel::new()
+            &mut exec
         ),
         Err(fsl_replay::ProductClosureRefusal::Input("execution-edges"))
     ));

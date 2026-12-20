@@ -11,7 +11,7 @@ use filament_eval::FamilyOutcome;
 use filament_exact::{Outcome, Rational, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_analyze::monitor_entries::{render, spec_from_plan, EntrySpec, Expr};
-use fsl_analyze::test_context::TestRoot;
+use crate::route::TestRoot;
 use fsl_eval::temporal::{TickBound, TickMonitorReference, TickMonitorSpec, TickOutcome, TickStep};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
@@ -342,7 +342,7 @@ fn run_entries_core(
             &QualifiedName::unqualified("scenario").expect("an identifier"),
             Vec::new(),
             &ObjectEnvironment::default(),
-            &root.exec(),
+            &mut root.exec(),
         )
         .expect("the call runs");
     let FamilyOutcome::Evaluated(Outcome::Completed(Value::Collection(flat))) = evaluation.outcome
@@ -1557,7 +1557,7 @@ fn two_monitors_from_one_plan_share_no_state() {
             &QualifiedName::unqualified("scenario").unwrap(),
             Vec::new(),
             &ObjectEnvironment::default(),
-            &root.exec(),
+            &mut root.exec(),
         )
         .unwrap();
     let FamilyOutcome::Evaluated(Outcome::Completed(Value::Collection(sizes))) = evaluation.outcome

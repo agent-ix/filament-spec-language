@@ -26,7 +26,7 @@ use fsl_analyze::model_check::{
     check_model, check_single_existential, check_state_graph, ModelCheckRefusal, ModelCheckRequest,
     SingleExistentialRequest, StateGraphItem, StateGraphRequest,
 };
-use fsl_analyze::test_context::TestRoot;
+use crate::route::TestRoot;
 use fsl_eval::hyper::{CheckedHyperLetters, HyperLetters, ParameterBinding};
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::{
@@ -37,7 +37,7 @@ use fsl_eval::simulation::{NotSimulated, RequiresBound};
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::exec::Exec;
+use fsl_eval::context::EvalContext;
 use fsl_package::CheckedPackage;
 use fsl_replay::{check_closure, ClosureCertificate, ClosureRefusal};
 use fsl_replay::{settle_existential, ProductClosureRequest, ResultLabel, StateGraphMethod};
@@ -330,7 +330,6 @@ impl World {
                 reductions: Default::default(),
             },
             &Cancel::new(),
-            &TestRoot::new().exec(),
         )
     }
 
@@ -412,7 +411,6 @@ impl World {
             },
             &mut graph_output_owner,
             &Cancel::new(),
-            &root.exec(),
         )?;
         Ok(run)
     }
@@ -447,7 +445,7 @@ impl World {
             ),
             &ClosureCertificate { states: Vec::new() },
             &ModelCheckLimits::default(),
-            &TestRoot::new().exec(),
+            &mut TestRoot::new().exec(),
         )
     }
 }
@@ -467,7 +465,7 @@ impl ModelLetters for Constant {
         _atom: FormulaNodeId,
         _instance: &ModelInstance,
         _state: &ModelSimState,
-        _exec: &Exec<'_>,
+        _exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Ok(if self.0 {
             AtomReading::True
@@ -768,7 +766,7 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
         .expect("Thing hyper letters");
     assert_eq!(
         thing_letters
-            .atom(thing_atom, &binding, &[state], &TestRoot::new().exec())
+            .atom(thing_atom, &binding, &[state], &mut TestRoot::new().exec())
             .expect("the held Switch reference is read"),
         AtomReading::True,
     );
@@ -786,7 +784,7 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
     let lamp_letters = CheckedHyperLetters::new(&package, &lamp_clause, vec![&system])
         .expect("Lamp hyper letters");
     let absent = lamp_letters
-        .atom(lamp_atom, &binding, &[state], &TestRoot::new().exec())
+        .atom(lamp_atom, &binding, &[state], &mut TestRoot::new().exec())
         .expect("an absent key is undefined, not a refusal");
     assert!(
         matches!(
@@ -1299,7 +1297,6 @@ impl World {
                 reductions: Default::default(),
             },
             &Cancel::new(),
-            &TestRoot::new().exec(),
         )
     }
 
@@ -1335,7 +1332,6 @@ impl World {
                 reductions: Default::default(),
             },
             &Cancel::new(),
-            &TestRoot::new().exec(),
         )
         .expect("checked")
     }
@@ -1362,7 +1358,7 @@ impl World {
             .iter()
             .map(|instance| {
                 letters
-                    .activation(instance, &start, &TestRoot::new().exec())
+                    .activation(instance, &start, &mut TestRoot::new().exec())
                     .expect("the context is not exhausted")
             })
             .collect()
@@ -1395,7 +1391,7 @@ impl World {
                     .iter()
                     .map(|instance| {
                         letters
-                            .atom(atom, instance, &start, &TestRoot::new().exec())
+                            .atom(atom, instance, &start, &mut TestRoot::new().exec())
                             .expect("the context is not exhausted")
                     })
                     .collect()
@@ -1687,12 +1683,12 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
                 .iter()
                 .map(|instance| {
                     let root = TestRoot::new();
-                    let exec = root.exec();
+                    let mut exec = root.exec();
                     let start = &system.initial_states().expect("the fixture native initial domain constructs")[0];
                     if guard {
-                        letters.activation(instance, start, &exec)
+                        letters.activation(instance, start, &mut exec)
                     } else {
-                        letters.atom(atom, instance, start, &exec)
+                        letters.atom(atom, instance, start, &mut exec)
                     }
                     .unwrap_or_else(|failure| {
                         let call_failure = bytes_letters.take_call_failure();
@@ -1727,7 +1723,6 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
                     reductions: Default::default(),
                 },
                 &Cancel::new(),
-                &TestRoot::new().exec(),
             )
             .expect("the model check runs")
         };
@@ -2060,7 +2055,6 @@ fn absent_key_guard_provenance_flows_through_let_aliases_and_helpers() {
                 reductions: Default::default(),
             },
             &Cancel::new(),
-            &TestRoot::new().exec(),
         )
         .expect("the model check runs")
     };
@@ -2179,7 +2173,7 @@ fn an_atom_that_is_no_holds_atom_of_the_clause_is_a_fault() {
         FormulaNodeId::from_arena_index(not_holds),
         &instance("P1", "l"),
         &start,
-        &TestRoot::new().exec(),
+        &mut TestRoot::new().exec(),
     );
     assert!(
         matches!(read, Err(AtomStop::Fault(_))),
@@ -2212,7 +2206,7 @@ fn a_refused_holds_evaluation_is_a_refusal_of_the_atom_and_of_the_check() {
         holds_atom(node),
         &instance("PM", "a"),
         &start,
-        &TestRoot::new().exec(),
+        &mut TestRoot::new().exec(),
     );
     assert!(
         matches!(
@@ -2243,7 +2237,6 @@ fn a_refused_holds_evaluation_is_a_refusal_of_the_atom_and_of_the_check() {
             reductions: Default::default(),
         },
         &Cancel::new(),
-        &TestRoot::new().exec(),
     );
     assert!(
         matches!(
@@ -2285,7 +2278,7 @@ fn a_state_is_observed_once_for_all_the_reads_of_it() {
                 holds_atom(node),
                 &instance("P1", key),
                 &start,
-                &TestRoot::new().exec(),
+                &mut TestRoot::new().exec(),
             )
             .expect("the context is not exhausted");
     }
@@ -2339,7 +2332,7 @@ fn a_changed_state_is_observed_afresh() {
     let instance = instance("P1", "s");
     let read = |letters: &dyn ModelLetters, state: &ModelSimState| {
         letters
-            .atom(atom, &instance, state, &TestRoot::new().exec())
+            .atom(atom, &instance, state, &mut TestRoot::new().exec())
             .expect("a reading")
     };
     let oracle: Vec<_> = states
@@ -2509,7 +2502,6 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
         },
         &mut graph_output_owner,
         &Cancel::new(),
-        &root.exec(),
     )
     .expect("the HP-5 run is not refused");
     let bound = |key: &str| vec![("v".to_owned(), key.to_owned())];
@@ -2564,7 +2556,6 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
         &method,
         &mut graph_output_owner,
         &Cancel::new(),
-        &root.exec(),
     )
     .expect("replay binds the key the engine listed");
     assert_eq!(held.record.label(), ResultLabel::Proved);
@@ -2590,7 +2581,6 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
             &method,
             &mut graph_output_owner,
             &Cancel::new(),
-            &root.exec(),
         )
         .err()
         .unwrap_or_else(|| panic!("{key}: the binding must be refused"));

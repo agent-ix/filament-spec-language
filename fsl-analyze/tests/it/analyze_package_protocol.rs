@@ -295,7 +295,7 @@ fn package_protocol_graph_with_snapshot<M: crate::fill::Explored + Clone>(
         .expect("package memory"),
     };
     let mut source_system = ProtocolSystem::new(
-        ModelSystem::new(source.model.simulation.clone()).expect("source model"),
+        ModelSystem::new(source.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("source model"),
         &source,
         memory.clone(),
     )
@@ -313,7 +313,7 @@ fn package_protocol_graph_with_snapshot<M: crate::fill::Explored + Clone>(
             .expect("source removed before package execution");
     }
     let mut package_system = ProtocolSystem::new_package(
-        ModelSystem::new(package.model.simulation.clone()).expect("package model"),
+        ModelSystem::new(package.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("package model"),
         &package,
         memory,
     )
@@ -668,7 +668,7 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
             ignore_memory_constraints: false,
         },
         &filament_exact::Cancel::new(),
-        &fsl_analyze::test_context::TestRoot::new().exec(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the real deadlock checks");
     let ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
@@ -2544,7 +2544,7 @@ fn capacity_outcome(
             ignore_memory_constraints: false,
         },
         &filament_exact::Cancel::new(),
-        &fsl_analyze::test_context::TestRoot::new().exec(),
+        &mut crate::route::TestRoot::new().exec(),
     )
 }
 
@@ -4657,13 +4657,13 @@ fn a_helper_call_attempt_has_equal_tso_results_and_footprints() {
             .expect("the package TSO selection resolves"),
     };
     let source_system = ProtocolSystem::new(
-        ModelSystem::new(source.model.simulation.clone()).expect("source model admits"),
+        ModelSystem::new(source.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("source model admits"),
         &source,
         Tso::default(),
     )
     .expect("source protocol builds");
     let package_system = ProtocolSystem::new_package(
-        ModelSystem::new(package.model.simulation.clone()).expect("package model admits"),
+        ModelSystem::new(package.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("package model admits"),
         &package,
         Tso::default(),
     )

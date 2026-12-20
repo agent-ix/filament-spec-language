@@ -61,7 +61,7 @@ pub(crate) type Stored = fsl_replay::StoredZoneCertificate<OccurrenceKey>;
 
 /// The checker's reading of a stored certificate.
 pub(crate) fn checked(stored: Stored) -> Certificate {
-    fsl_replay::read_stored_certificate(&stored).expect("a matrix")
+    fsl_replay::read_stored_certificate(&stored, &TestRoot::new().exec()).expect("a matrix")
 }
 
 pub(crate) fn claim_of<'a>(
@@ -290,7 +290,7 @@ fn build_with_expected_refusal(
     let written = fsl_analyze::zone_check::task_product_certificate(
         &automaton,
         &graph,
-        fsl_semantics::source::schedule_claim_occurrence(claim_of(world, claim_name))
+        fsl_semantics::source::schedule_claim_occurrence(claim_of(world, claim_name), TestRoot::new().bounds(), TestRoot::new().exec().builder())
             .expect("authored claim occurrence"),
     );
     let Some(expected) = expected_refusal else {
@@ -379,7 +379,7 @@ fn build_with_expected_refusal(
         .map(|initial| node_of_key[&initial.key])
         .collect();
     let member = producer_member(&automaton, &graph).expect("a finite product");
-    let occurrence = fsl_semantics::source::schedule_claim_occurrence(claim_of(world, claim_name))
+    let occurrence = fsl_semantics::source::schedule_claim_occurrence(claim_of(world, claim_name), TestRoot::new().bounds(), TestRoot::new().exec().builder())
         .expect("the claim's occurrence");
     let mut certificate = ZoneCertificate {
         obligation: occurrence,
@@ -543,9 +543,7 @@ pub(crate) fn accounted_verdict(
         },
         &certificate.obligation,
         certificate,
-        limits,
-        cancel,
-    )
+        limits, &mut TestRoot::with_cancel(&cancel).exec())
 }
 
 fn verdict_with(
@@ -572,9 +570,7 @@ fn verdict_with(
         },
         &certificate.obligation,
         certificate,
-        limits,
-        cancel,
-    )
+        limits, &mut TestRoot::with_cancel(&cancel).exec())
 }
 
 fn assert_task_rejection(
@@ -1266,7 +1262,7 @@ fn a_mixed_criticality_set_is_certificate_unchecked() {
     );
     let mut certificate = build(&solo(), "SFp").certificate;
     certificate.obligation =
-        fsl_semantics::source::schedule_claim_occurrence(claim_of(&world, "DFp"))
+        fsl_semantics::source::schedule_claim_occurrence(claim_of(&world, "DFp"), TestRoot::new().bounds(), TestRoot::new().exec().builder())
             .expect("occurrence");
     assert_task_verdict(
         verdict(
@@ -1306,7 +1302,7 @@ fn no_release_certificate(world: &World, claim_name: &str) -> Certificate {
     let product = TaskProductSystem::new(timed, claim_name).expect("checked task product");
     fsl_analyze::zone_check::no_release_task_product_certificate(
         &product,
-        fsl_semantics::source::schedule_claim_occurrence(claim_of(world, claim_name))
+        fsl_semantics::source::schedule_claim_occurrence(claim_of(world, claim_name), TestRoot::new().bounds(), TestRoot::new().exec().builder())
             .expect("authored claim occurrence"),
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
         &Cancel::new(),
@@ -1323,7 +1319,7 @@ fn forged_no_release_certificate(world: &World, claim_name: &str) -> Certificate
     assert!(
         fsl_analyze::zone_check::no_release_task_product_certificate(
             &product,
-            fsl_semantics::source::schedule_claim_occurrence(claim_of(world, claim_name))
+            fsl_semantics::source::schedule_claim_occurrence(claim_of(world, claim_name), TestRoot::new().bounds(), TestRoot::new().exec().builder())
                 .expect("authored claim occurrence"),
             fsl_analyze::zone_check::ZoneCheckLimits::default(),
             &Cancel::new(),
@@ -1339,7 +1335,7 @@ fn forged_no_release_certificate(world: &World, claim_name: &str) -> Certificate
     let source_clocks = automaton.source_clocks();
     let dim = source_clocks + 1;
     ZoneCertificate {
-        obligation: fsl_semantics::source::schedule_claim_occurrence(claim_of(world, claim_name))
+        obligation: fsl_semantics::source::schedule_claim_occurrence(claim_of(world, claim_name), TestRoot::new().bounds(), TestRoot::new().exec().builder())
             .expect("occurrence"),
         scale: Integer::from(1_u64),
         lu_bounds: fsl_replay::LuBounds {
@@ -1650,7 +1646,7 @@ pub(crate) fn forged_deadline_miss_certificate(world: &World, claim_name: &str) 
     )
     .expect("singleton fixed work");
     ZoneCertificate {
-        obligation: fsl_semantics::source::schedule_claim_occurrence(claim_of(world, claim_name))
+        obligation: fsl_semantics::source::schedule_claim_occurrence(claim_of(world, claim_name), TestRoot::new().bounds(), TestRoot::new().exec().builder())
             .expect("claim occurrence"),
         scale: Integer::one(),
         lu_bounds: fsl_replay::LuBounds {

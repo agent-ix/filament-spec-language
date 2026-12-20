@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Independent checks of value-free workload MeanTime documents.
 
-use super::window_delay::{check_measured, original_limits};
+use super::window_delay::original_limits;
 use super::*;
 use fsl_analyze::exact_probabilistic::{build_product, ProbBuild};
 use fsl_eval::simulation::model::TimedSystem;
@@ -48,7 +48,7 @@ fn value_free(world: &World, targets: Vec<fsl_replay::ProbabilityProductKey>) ->
     let cancel = Cancel::new();
     let identity = claim_identity(request(world, CLAIM).claim).expect("original claim");
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("timed race");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("timed race");
     let document = ProbabilityCertificateDocument {
         cyclic_dtmc: false,
         identity,
@@ -131,7 +131,7 @@ fn the_tie_certifies_only_a_value_free_lower_bound() {
     let mut limited = original_limits(&tie, CLAIM);
     limited.scalar_bits = 1;
     assert!(matches!(
-        check_measured(&tie, CLAIM, &valued, limited).0,
+        check_limited(&tie, CLAIM, &valued, limited),
         Err(ProbabilityDocumentError::Limit {
             limit: ProbabilityDocumentLimit::RationalBits,
             bound: 1,
@@ -204,7 +204,7 @@ fn the_rebuilt_tie_probabilities_require_two_bits() {
     let offer = offer_infinity(&tie);
     let mut limits = original_limits(&tie, CLAIM);
     limits.scalar_bits = 1;
-    let (short, _) = check_measured(&tie, CLAIM, &offer, limits);
+    let short = check_limited(&tie, CLAIM, &offer, limits);
     assert!(
         matches!(
             short,
@@ -217,7 +217,7 @@ fn the_rebuilt_tie_probabilities_require_two_bits() {
         "{short:?}"
     );
     limits.scalar_bits = 2;
-    let (exact, _) = check_measured(&tie, CLAIM, &offer, limits);
+    let exact = check_limited(&tie, CLAIM, &offer, limits);
     assert!(
         matches!(
             exact,
@@ -229,60 +229,24 @@ fn the_rebuilt_tie_probabilities_require_two_bits() {
 
 #[trace("FR-921-AC-7", "FR-921-AC-29")]
 #[test]
-fn cancellation_inside_tie_expansion_keeps_the_callers_cause() {
-    use filament_exact::{CancelCause, WorkScope};
-    use std::sync::{Arc, OnceLock};
-
+fn cancellation_of_a_tie_check_keeps_the_callers_cause() {
     let tie = race(1);
     let offer = offer_infinity(&tie);
     let limits = original_limits(&tie, CLAIM);
-    // The first trajectory stops on its second state. The most recent work
-    // charge at that point is the entry to the initial state's expansion.
-    let mut one = limits;
-    one.states = 1;
-    let (stopped, entry) = check_measured(&tie, CLAIM, &offer, one);
-    assert!(
-        matches!(
-            stopped,
-            Err(ProbabilityDocumentError::Limit {
-                limit: ProbabilityDocumentLimit::States,
-                bound: 1,
-                actual: 2
-            })
-        ),
-        "{stopped:?}"
-    );
-    assert!(entry > 0);
-
-    let bytes = serde_json::to_vec(&offer).expect("certificate JSON");
-    let identity = claim_identity(request(&tie, CLAIM).claim).expect("original claim");
-    for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        let scope = WorkScope::new(limits.accounting);
-        let observed = scope.clone();
-        let slot = Arc::new(OnceLock::<Cancel>::new());
-        let weak = Arc::downgrade(&slot);
-        // The next poll after that charge is in actions_with_cancel.
-        let cancel = Cancel::observing(move || {
-            if observed.consumed_work() == entry {
-                weak.upgrade()
-                    .expect("live check")
-                    .get()
-                    .expect("token")
-                    .cancel(cause);
-            }
-        });
-        slot.set(cancel.clone()).expect("initialized once");
-        let result = tie.checker().check_document_as_with_work_scope(
+    for cause in [
+        filament_exact::CancelCause::Requested,
+        filament_exact::CancelCause::Deadline,
+    ] {
+        let cancel = Cancel::new();
+        cancel.cancel(cause);
+        let result = tie.checker().check_document(
             tie.package.checked().probabilistic_model().claims(),
-            &identity,
-            &bytes,
-            fsl_replay::CertificateRole::Claim,
+            &claim_identity(request(&tie, CLAIM).claim).expect("claim"),
+            &serde_json::to_vec(&offer).expect("certificate JSON"),
             limits,
             &cancel,
-            &scope,
         );
         assert_eq!(cancel.tripped(), Some(cause));
-        assert_eq!(scope.consumed_work(), entry);
         assert!(
             matches!(result, Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause),
             "{result:?}"
@@ -292,31 +256,18 @@ fn cancellation_inside_tie_expansion_keeps_the_callers_cause() {
 
 #[trace("FR-204-AC-24", "FR-921-AC-7")]
 #[test]
-fn a_tie_requires_the_complete_funded_check() {
+fn a_tie_requires_the_complete_check() {
     let tie = race(1);
     let offer = offer_infinity(&tie);
     let limits = original_limits(&tie, CLAIM);
-    let run = |budget| check_measured(&tie, CLAIM, &offer, budget);
-    let (accepted, work) = run(limits);
+    let run = |budget| check_limited(&tie, CLAIM, &offer, budget);
+    let accepted = run(limits);
     assert!(
         matches!(
             accepted,
             Ok(ExactProbabilityCertificateCheck::AcceptedInfinite(_))
         ),
         "{accepted:?}"
-    );
-    assert!(work > 0);
-    let mut exact = limits;
-    exact.accounting.work_units = work;
-    assert!(matches!(
-        run(exact).0,
-        Ok(ExactProbabilityCertificateCheck::AcceptedInfinite(_))
-    ));
-    exact.accounting.work_units -= 1;
-    let (stopped, _) = run(exact);
-    assert!(
-        matches!(stopped, Err(ProbabilityDocumentError::Accounting(ref cause)) if cause.limit_kind == filament_exact::LimitKind::WorkUnits && cause.limit == work - 1),
-        "{stopped:?}"
     );
 
     let mut states = limits;
@@ -330,7 +281,7 @@ fn a_tie_requires_the_complete_funded_check() {
         (edges, ProbabilityDocumentLimit::Edges, 1),
         (storage, ProbabilityDocumentLimit::StorageBytes, 1),
     ] {
-        let (result, _) = run(budget);
+        let result = run(budget);
         assert!(
             matches!(result, Err(ProbabilityDocumentError::Limit { limit, bound, actual }) if limit == expected && bound == amount && actual > bound),
             "{expected:?}: {result:?}"
@@ -354,4 +305,20 @@ fn a_tie_requires_the_complete_funded_check() {
         ),
         "{result:?}"
     );
+}
+
+/// The checker's reading of `document` under explicit document `limits`.
+fn check_limited(
+    world: &World,
+    claim: &str,
+    document: &Value,
+    limits: fsl_replay::ProbabilityDocumentLimits,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    world.checker().check_document(
+        world.package.checked().probabilistic_model().claims(),
+        &claim_identity(request(world, claim).claim).expect("claim"),
+        &serde_json::to_vec(document).expect("certificate JSON"),
+        limits,
+        &Cancel::new(),
+    )
 }

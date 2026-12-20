@@ -3,44 +3,28 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
-use filament_canonical::{Reservation, ReservationDenied};
-use filament_exact::Integer;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
-    ModelKeyBudget, ModelKeyEncoder, ModelKeyPurpose, ModelSimState, ModelSystem, TimedSystem,
+    ModelKeyEncoder, ModelSimState, ModelSystem, TimedSystem,
 };
 use ix_trace_rs::trace;
 
+use crate::route::TestRoot;
 use crate::timed_world::World;
-
-/// A comparison owner that admits every key operation.
-struct Owner;
-
-impl Reservation for Owner {
-    fn reserve(&mut self, _bytes: usize) -> Result<(), ReservationDenied> {
-        Ok(())
-    }
-}
-
-impl ModelKeyBudget for Owner {
-    fn integer(&mut self, _value: &Integer) -> Result<(), ReservationDenied> {
-        Ok(())
-    }
-}
 
 fn compare(
     system: &ModelSystem<'_>,
     prepared: &mut ModelKeyEncoder<'_, '_>,
     state: &ModelSimState,
-    owner: &mut Owner,
-    cancel: &filament_exact::Cancel,
+    ctx: &EvalContext<'_>,
     label: &str,
     position: usize,
 ) -> Vec<u8> {
     let native = system
-        .state_key_bytes_with_budget(state, system.identity_limits(), owner, cancel)
+        .state_key_bytes_with_budget(state, system.identity_limits(), ctx)
         .expect("original native codec admits this actual state");
     let encoded = prepared
-        .encode(state, ModelKeyPurpose::Temporary(owner), cancel)
+        .encode(state, ctx)
         .expect("prepared native codec admits this actual state");
     assert_eq!(encoded, native, "{label}: actual state {position}");
     native
@@ -55,23 +39,22 @@ fn source_paths(label: &str, world: &World) -> usize {
 
 fn source_paths_for_model(label: &str, world: &World, model: &str) -> usize {
     let system = world.system();
-    let timed = TimedSystem::new(&system, model).expect("the fixture timed model");
-    let cancel = filament_exact::Cancel::new();
-    let mut owner = Owner;
+    let timed = TimedSystem::new(&system, model, &crate::route::TestRoot::new().exec()).expect("the fixture timed model");
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let mut prepared = system
-        .state_key_encoder(system.identity_limits(), &mut owner, &cancel)
+        .state_key_encoder(system.identity_limits(), &exec)
         .unwrap();
     let mut seen = BTreeSet::new();
     let mut pending = VecDeque::new();
     let mut compared = 0;
-    for initial in timed.initial().expect("the original native initial domain") {
+    for initial in timed.initial(&exec).expect("the original native initial domain") {
         let state = initial.discrete();
         let key = compare(
             &system,
             &mut prepared,
             state,
-            &mut owner,
-            &cancel,
+            &exec,
             label,
             compared,
         );
@@ -83,7 +66,7 @@ fn source_paths_for_model(label: &str, world: &World, model: &str) -> usize {
     assert!(compared > 0, "{label}: no empty coverage credit");
     while let Some(state) = pending.pop_front() {
         for edge in timed
-            .guarded_steps(&state)
+            .guarded_steps(&state, &mut exec)
             .expect("native guarded source relation")
         {
             let state = edge.post();
@@ -91,8 +74,7 @@ fn source_paths_for_model(label: &str, world: &World, model: &str) -> usize {
                 &system,
                 &mut prepared,
                 state,
-                &mut owner,
-                &cancel,
+                &exec,
                 label,
                 compared,
             );
@@ -130,29 +112,28 @@ fn prepared_native_bytes_match_every_actual_regression_and_control_path_state() 
         "analyze-unit",
     );
     let system = world.system();
-    let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "BFp").unwrap();
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let product = TaskProductSystem::new(TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).unwrap(), "BFp").unwrap();
     let TaskProductSearchOutcome::Refuted(refutation) =
-        check_task_product(&product, TaskProductSearchLimits { max_work: 100_000 }).unwrap()
+        check_task_product(&product, TaskProductSearchLimits { max_work: 100_000 }, &mut exec).unwrap()
     else {
         panic!("the original B product has its native missed-deadline lasso")
     };
     assert_eq!(refutation.trace.steps.len(), 150);
     let states = product
-        .replay_trace_states(&refutation.trace)
+        .replay_trace_states(&refutation.trace, &mut exec)
         .expect("actual native B states");
     assert_eq!(states.len(), 151);
-    let cancel = filament_exact::Cancel::new();
-    let mut owner = Owner;
     let mut prepared = system
-        .state_key_encoder(system.identity_limits(), &mut owner, &cancel)
+        .state_key_encoder(system.identity_limits(), &exec)
         .unwrap();
     for (position, state) in states.iter().enumerate() {
         compare(
             &system,
             &mut prepared,
             state.source().discrete(),
-            &mut owner,
-            &cancel,
+            &exec,
             "B 150-step path",
             position,
         );
@@ -177,18 +158,17 @@ fn prepared_native_bytes_match_every_actual_regression_and_control_path_state() 
     );
     let once_system = once.system();
     let once_product =
-        TaskProductSystem::new(TimedSystem::new(&once_system, "M").unwrap(), "OnceFp").unwrap();
+        TaskProductSystem::new(TimedSystem::new(&once_system, "M", &crate::route::TestRoot::new().exec()).unwrap(), "OnceFp").unwrap();
     let TaskProductSearchOutcome::Refuted(once_refutation) =
-        check_task_product(&once_product, TaskProductSearchLimits { max_work: 100_000 }).unwrap()
+        check_task_product(&once_product, TaskProductSearchLimits { max_work: 100_000 }, &mut exec).unwrap()
     else {
         panic!("the one-shot control has its native missed-deadline path")
     };
     let once_states = once_product
-        .replay_trace_states(&once_refutation.trace)
+        .replay_trace_states(&once_refutation.trace, &mut exec)
         .unwrap();
-    let mut once_owner = Owner;
     let mut once_prepared = once_system
-        .state_key_encoder(once_system.identity_limits(), &mut once_owner, &cancel)
+        .state_key_encoder(once_system.identity_limits(), &exec)
         .unwrap();
     assert!(once_states.len() > 1);
     for (position, state) in once_states.iter().enumerate() {
@@ -196,8 +176,7 @@ fn prepared_native_bytes_match_every_actual_regression_and_control_path_state() 
             &once_system,
             &mut once_prepared,
             state.source().discrete(),
-            &mut once_owner,
-            &cancel,
+            &exec,
             "one-shot terminal-stutter control",
             position,
         );

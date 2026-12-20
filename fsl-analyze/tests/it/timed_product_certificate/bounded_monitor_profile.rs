@@ -844,6 +844,7 @@ fn settle_chain(count: usize) -> AnalyzeRecord {
         vec![exact_probabilistic_item(
             RequestIndex::new(0),
             analysis_request,
+            crate::route::value_limits(),
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,

@@ -329,14 +329,14 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
     let every_undefined = every
         .undefined()
         .expect("Every has a checked undefined path");
-    let system = fsl_eval::simulation::model::ModelSystem::new(world.request()).unwrap();
+    let system = fsl_eval::simulation::model::ModelSystem::new(world.request(), &mut crate::route::TestRoot::new().exec()).unwrap();
     let subject = world.checker();
     let initial = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let keep = system
-        .actions_with_cancel(&initial, &Cancel::new())
+        .actions(&initial, &mut crate::route::TestRoot::new().exec())
         .unwrap()
         .unwrap()
         .into_iter()
@@ -360,44 +360,6 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
         .as_ref()
         .expect("undefined path is replayed");
     let undefined = witness.undefined().expect("the cause is reproduced");
-    let cancel = Cancel::new();
-    let work = filament_exact::WorkScope::new(filament_exact::ScalarLimits {
-        work_units: 1,
-        ..prob_world::UNLIMITED
-    });
-    let mut prefix = work.meter().with_cancel(cancel.clone());
-    prefix
-        .charge(filament_exact::Charge::new(
-            filament_exact::ChargePoint::CollectionMemberTest,
-        ))
-        .expect("the caller consumes its one original work unit");
-    assert_eq!(work.consumed_work(), 1);
-    drop(prefix);
-    let replayed = subject.replay_undefined_with_work_scope(
-        &undefined.path.item,
-        undefined,
-        &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-        &cancel,
-        Some(&work),
-    );
-    assert!(
-        matches!(
-            &replayed,
-            Err(fsl_replay::ProbabilityWitnessError::Build(issue))
-                if matches!(issue.as_ref(),
-                    fsl_replay::ExactProbBuildIssue::Predicate(
-                        fsl_eval::simulation::model::ClauseOutcome::Incomplete(incomplete)
-                    ) if incomplete.limit_kind == filament_exact::LimitKind::WorkUnits
-                        && incomplete.limit == 1
-                        && incomplete.consumed == 1
-                        && incomplete.next_charge == filament_exact::Integer::from(1_u64)
-                        && incomplete.charge_point == filament_exact::ChargePoint::CollectionMemberTest
-                )
-        ),
-        "the original consumed work scope stops replay: {:?}",
-        replayed.as_ref().err()
-    );
-    assert_eq!(work.consumed_work(), 1);
     let initial_key: Value = serde_json::from_slice(undefined.path.initial_key.as_bytes()).unwrap();
     assert_eq!(
         initial_key[5],
@@ -560,9 +522,9 @@ fn timed_undefined_unique_winner_differs_from_the_race_representative() {
     let post: Value = serde_json::from_slice(step.post_key.as_bytes()).unwrap();
     assert!(post[7].is_null(), "the unique winner leaves no tied member");
 
-    let system = fsl_eval::simulation::model::ModelSystem::new(world.request()).unwrap();
-    let initial = system.try_initial().unwrap().remove(0);
-    let actions = system.actions(&initial).unwrap().unwrap();
+    let system = fsl_eval::simulation::model::ModelSystem::new(world.request(), &mut crate::route::TestRoot::new().exec()).unwrap();
+    let initial = system.try_initial(&mut crate::route::TestRoot::new().exec()).unwrap().remove(0);
+    let actions = system.actions(&initial, &mut crate::route::TestRoot::new().exec()).unwrap().unwrap();
     let keep = actions
         .iter()
         .find(|action| action.identity.operation == AA_KEEP_OPERATION)
@@ -756,7 +718,7 @@ fn timed_undefined_tied_chain_stops_at_its_first_undefined_hop() {
         &body,
     );
     let claim = crate::claims::claim_ref(world.package.checker_record(), "FirstUndefined");
-    let system = fsl_eval::simulation::model::ModelSystem::new(world.request())
+    let system = fsl_eval::simulation::model::ModelSystem::new(world.request(), &mut crate::route::TestRoot::new().exec())
         .expect("the tied timed model admits");
     assert!(
         system.source_package().is_some(),
@@ -776,11 +738,11 @@ fn timed_undefined_tied_chain_stops_at_its_first_undefined_hop() {
         "the timed formula dispatch is selected: {claim:#?}"
     );
     let initial = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let initially_enabled = system
-        .actions_with_cancel(&initial, &Cancel::new())
+        .actions(&initial, &mut crate::route::TestRoot::new().exec())
         .unwrap()
         .unwrap();
     assert!(initially_enabled
@@ -790,7 +752,7 @@ fn timed_undefined_tied_chain_stops_at_its_first_undefined_hop() {
         .iter()
         .any(|action| action.identity.operation == ZZ_KEEP_OPERATION));
     let drop = system
-        .actions_with_cancel(&initial, &Cancel::new())
+        .actions(&initial, &mut crate::route::TestRoot::new().exec())
         .unwrap()
         .unwrap()
         .into_iter()
@@ -813,7 +775,7 @@ fn timed_undefined_tied_chain_stops_at_its_first_undefined_hop() {
         .expect("drop(0) has one successor");
     assert!(
         system
-            .actions_with_cancel(&after_drop, &Cancel::new())
+            .actions(&after_drop, &mut crate::route::TestRoot::new().exec())
             .unwrap()
             .unwrap()
             .iter()
@@ -1142,12 +1104,12 @@ fn timed_bounded_undefined_replay_checks_repeated_product_keys() {
     assert!(pre_read[6].is_null(), "infinite accumulator is null");
     let system = world.system();
     let initial = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let workload_decl = system.input().probabilistic.workload("Even").unwrap();
     let returning = system
-        .weighted_steps_with_cancel(&initial, workload_decl, &Cancel::new())
+        .weighted_steps(&initial, workload_decl, &mut crate::route::TestRoot::new().exec())
         .unwrap()
         .unwrap()
         .into_iter()

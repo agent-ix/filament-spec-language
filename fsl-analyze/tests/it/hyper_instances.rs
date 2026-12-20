@@ -242,7 +242,7 @@ fn the_single_existential_instances_are_the_admitted_keys() {
             panic!("one hyper clause");
         };
         let both = || universes(&[("pets", &["l", "m"])]);
-        let system = ModelSystem::new(held.subject(&package, both()).simulation).expect("admitted");
+        let system = ModelSystem::new(held.subject(&package, both()).simulation, &mut crate::route::TestRoot::new().exec()).expect("admitted");
         let evaluator_clause = clause;
         let letters =
             CheckedHyperLetters::new(&package, &evaluator_clause, vec![&system]).expect("letters");
@@ -257,7 +257,7 @@ fn the_single_existential_instances_are_the_admitted_keys() {
                 limits: ModelCheckLimits::default(),
                 max_depth: None,
                 seed: None,
-                meter: UNLIMITED,
+                value: UNLIMITED,
             },
             &mut output_owner,
             &Cancel::new(),
@@ -292,7 +292,6 @@ fn the_single_existential_instances_are_the_admitted_keys() {
                     .clone(),
                 position_limit: u64::MAX,
             },
-            meter: UNLIMITED,
         };
         let method = StateGraphMethod {
             limits: ModelCheckLimits::default(),
@@ -904,7 +903,7 @@ fn run_universal_under(
         panic!("one hyper clause");
     };
     let subject = || held.subject(package, universes(listed));
-    let system = ModelSystem::new(subject().simulation)
+    let system = ModelSystem::new(subject().simulation, &mut crate::route::TestRoot::new().exec())
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
     let evaluator_clause = clause;
     let letters = CheckedHyperLetters::new(package, &evaluator_clause, vec![&system, &system])
@@ -920,7 +919,7 @@ fn run_universal_under(
             letters: &letters,
             matcher: &matcher,
             limits,
-            meter: UNLIMITED,
+            value: UNLIMITED,
             reductions: Default::default(),
             retained: None,
             max_depth: None,
@@ -941,7 +940,7 @@ fn run_single(
         panic!("one hyper clause");
     };
     let subject = || held.subject(package, universes(listed));
-    let system = ModelSystem::new(subject().simulation)
+    let system = ModelSystem::new(subject().simulation, &mut crate::route::TestRoot::new().exec())
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
     let evaluator_clause = clause;
     let letters =
@@ -957,7 +956,7 @@ fn run_single(
             limits: ModelCheckLimits::default(),
             max_depth: None,
             seed: None,
-            meter: UNLIMITED,
+            value: UNLIMITED,
         },
         output_owner,
         &Cancel::new(),
@@ -1006,6 +1005,8 @@ fn accepted_members(
     certificate: &ProductClosureCertificate,
 ) -> Vec<Json> {
     let subjects = [subject];
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let checked = fsl_replay::check_product_closure(
         &ProductClosureRequest {
             subject: fsl_replay::CheckedProductSubject {
@@ -1025,11 +1026,10 @@ fn accepted_members(
                     .clone(),
                 position_limit: u64::MAX,
             },
-            meter: UNLIMITED,
         },
         certificate,
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &mut exec,
     );
     assert!(matches!(checked, Ok(ProductClosureCheck::Accepted)));
     let ProductClosure::Product(members) = &certificate.closure else {
@@ -1394,10 +1394,9 @@ fn a_key_only_an_operation_creates_is_no_hyper_instance() {
             &documents,
             vec![start.clone()],
             &["c", "d", "z"],
-            UNLIMITED,
         )
     };
-    let system = ModelSystem::new(subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let evaluator_clause = clause;
     let letters =
         CheckedHyperLetters::new(&package, &evaluator_clause, vec![&system]).expect("letters");
@@ -1413,7 +1412,7 @@ fn a_key_only_an_operation_creates_is_no_hyper_instance() {
             limits: ModelCheckLimits::default(),
             max_depth: None,
             seed: None,
-            meter: UNLIMITED,
+            value: UNLIMITED,
         },
         &mut output_owner,
         &Cancel::new(),
@@ -1619,8 +1618,8 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
     let [clause] = world.package.checked().hyper_clauses() else {
         panic!("one hyper clause");
     };
-    let subject = || world.subject(&["p", "q"], UNLIMITED);
-    let system = ModelSystem::new(subject().simulation).expect("admitted");
+    let subject = || world.subject(&["p", "q"]);
+    let system = ModelSystem::new(subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("admitted");
     let evaluator_clause = clause;
     let letters =
         CheckedHyperLetters::new(&world.package, &evaluator_clause, vec![&system, &system])
@@ -1638,7 +1637,7 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
             letters: &letters,
             matcher: &matcher,
             limits,
-            meter: UNLIMITED,
+            value: UNLIMITED,
             reductions: Default::default(),
             retained: None,
             max_depth: None,
@@ -1653,11 +1652,11 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
     let selected_instance = counterexample.instance.clone();
 
     let initial = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let (transition, next) = system
-        .successors(&initial)
+        .successors(&initial, &mut crate::route::TestRoot::new().exec())
         .expect("the counter expands")
         .successors
         .into_iter()
@@ -1674,6 +1673,7 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
             .state_key(
                 &next,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
             .expect("a key")
             .0
@@ -1743,8 +1743,8 @@ fn hyper_settlement_keeps_the_original_selected_instance() {
         let [clause] = world.package.checked().hyper_clauses() else {
             panic!("one authored clause");
         };
-        let subject = || world.subject(&["p", "q"], UNLIMITED);
-        let system = ModelSystem::new(subject().simulation).expect("admitted native subject");
+        let subject = || world.subject(&["p", "q"]);
+        let system = ModelSystem::new(subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("admitted native subject");
         assert!(system
             .instances(&ValueType::Reference(
                 clause.parameters()[0].object().clone()
@@ -1767,7 +1767,7 @@ fn hyper_settlement_keeps_the_original_selected_instance() {
                 letters: &letters,
                 matcher: &matcher,
                 limits,
-                meter: UNLIMITED,
+                value: UNLIMITED,
                 reductions: Default::default(),
                 retained: None,
                 max_depth: None,
@@ -1950,7 +1950,6 @@ fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
                 .clone(),
             position_limit: u64::MAX,
         },
-        meter: UNLIMITED,
     };
     let original_certificates = certificates.as_ptr();
     let original_stats = outcome.stats();
@@ -1966,7 +1965,7 @@ fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
             replay: fsl_replay::HyperReplayRequest {
                 subject: request.subject.clone(),
                 instance: Vec::new(),
-                meter: request.meter,
+                meter: UNLIMITED,
                 max_witness_set: limits.max_witness_set,
                 identity: limits.identity,
                 max_states: u64::try_from(limits.limits.max_states).unwrap_or(u64::MAX),
@@ -2017,12 +2016,14 @@ fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
     let mut unheld = certificates.remove(0);
     unheld.instance = pair("z", "l");
 
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     assert!(matches!(
         fsl_replay::check_product_closure(
             &request,
             &unheld,
             &ModelCheckLimits::default(),
-            &Cancel::new()
+            &mut exec
         ),
         Err(ProductClosureRefusal::Input("instance-key"))
     ));
@@ -2062,7 +2063,6 @@ fn certificate_retention_denial_returns_the_original_holding_source() {
                 .clone(),
             position_limit: u64::MAX,
         },
-        meter: UNLIMITED,
     };
     let original_stats = outcome.stats();
     let HyperOutcome::Holds { certificates, .. } = &mut outcome else {
@@ -2082,7 +2082,7 @@ fn certificate_retention_denial_returns_the_original_holding_source() {
         replay: fsl_replay::HyperReplayRequest {
             subject: request.subject.clone(),
             instance: Vec::new(),
-            meter: request.meter,
+            meter: UNLIMITED,
             max_witness_set: limits.max_witness_set,
             identity: limits.identity,
             max_states: u64::try_from(limits.limits.max_states).unwrap_or(u64::MAX),
@@ -2158,15 +2158,15 @@ fn product_closure_check_below_the_identity_bound_refuses_with_the_typed_limit()
                 .clone(),
             position_limit: u64::MAX,
         },
-        meter: UNLIMITED,
     };
     let mut refused = 0;
     let mut bound = 0_u64;
     loop {
         let mut limits = ModelCheckLimits::default();
         limits.identity.input_bytes = bound;
-        match fsl_replay::check_product_closure(&request, &certificates[0], &limits, &Cancel::new())
-        {
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
+        match fsl_replay::check_product_closure(&request, &certificates[0], &limits, &mut exec) {
             Err(ProductClosureRefusal::Identity(
                 fsl_foundation::diagnostic::EncodingRefusal::Limit(exceeded),
             )) => {

@@ -3,7 +3,7 @@
 
 use filament_exact::Cancel;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
-use fsl_analyze::test_context::TestRoot;
+use crate::route::TestRoot;
 use fsl_replay::{ModelCheckItem, ModelCheckLimits};
 use fsl_route::reductions::Reductions;
 
@@ -33,7 +33,7 @@ fn engine_counts(case: &Case) -> Counts {
             smt_run: Default::default(),
         },
         &cancel,
-        &root.exec(),
+        &mut root.exec(),
     )
     .expect("the finite graph is checked");
     let stats = outcome.stats();

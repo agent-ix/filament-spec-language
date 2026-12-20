@@ -31,8 +31,8 @@ use crate::refinement_fixture::{failing_compensation, key, Variant, CAS, SPEC};
 use crate::ring_world::{
     key as ring_key, RingWorld, Variant as RingVariant, QUEUE as RING_QUEUE, RING as RING_MODEL,
 };
-use fsl_analyze::test_context::TestRoot;
-use fsl_foundation::exec::Exec;
+use crate::route::TestRoot;
+use fsl_eval::context::EvalContext;
 
 fn output_admission() -> fsl_foundation::budget::OutputAdmission {
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
@@ -221,7 +221,7 @@ fn a_twice_protocol_refinement_holds_uncertified() {
     );
     let settled = settle_refinement_safety(
         outcome.safety,
-        &replay_request(&world, &Cancel::new(), &TestRoot::new().exec()),
+        &replay_request(&world, &Cancel::new(), &mut TestRoot::new().exec()),
         &mut output_admission(),
     )
     .expect("the fixture native construction succeeds");
@@ -583,7 +583,7 @@ fn a_stronger_concrete_assumption_never_settles_proved() {
     }
     assert!(matches!(
         replay_protocol_assumption_witness(
-            &replay_request(&world, &Cancel::new(), &TestRoot::new().exec()),
+            &replay_request(&world, &Cancel::new(), &mut TestRoot::new().exec()),
             witness
         )
         .expect("typed lasso replay runs"),
@@ -593,7 +593,7 @@ fn a_stronger_concrete_assumption_never_settles_proved() {
     stale.path.loop_entry = Some(usize::MAX);
     assert!(matches!(
         replay_protocol_assumption_witness(
-            &replay_request(&world, &Cancel::new(), &TestRoot::new().exec()),
+            &replay_request(&world, &Cancel::new(), &mut TestRoot::new().exec()),
             &stale
         )
         .expect("a stale assumption lasso settles by parity"),
@@ -682,7 +682,7 @@ fn a_direct_protocol_check_stops_at_the_retained_allowance() {
     fsl_replay::refinement::protocol_bound_replay_retained(protocol, 1);
     let initial = systems
         .concrete
-        .initial_states()
+        .initial_states(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let verdict = check_protocol_initial(
@@ -1346,7 +1346,7 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
     }));
     assert!(matches!(
         replay_protocol_assumption_witness(
-            &replay_request(&world, &Cancel::new(), &TestRoot::new().exec()),
+            &replay_request(&world, &Cancel::new(), &mut TestRoot::new().exec()),
             witness
         )
         .expect("the paired witness replays"),
@@ -1881,7 +1881,7 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
     assert!(witness.undecided_locus.is_some());
     assert!(matches!(
         replay_protocol_assumption_witness(
-            &replay_request(&world, &Cancel::new(), &TestRoot::new().exec()),
+            &replay_request(&world, &Cancel::new(), &mut TestRoot::new().exec()),
             witness
         )
         .expect("typed assumption witness replay runs"),
@@ -1891,7 +1891,7 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
     stale.path.protocol_initial = vec![0];
     assert!(matches!(
         replay_protocol_assumption_witness(
-            &replay_request(&world, &Cancel::new(), &TestRoot::new().exec()),
+            &replay_request(&world, &Cancel::new(), &mut TestRoot::new().exec()),
             &stale
         )
         .expect("a stale assumption witness settles by parity"),
@@ -1901,7 +1901,7 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
     stale_locus.undecided_locus = Some("forged-contract-undetermined-locus".to_owned());
     assert!(matches!(
         replay_protocol_assumption_witness(
-            &replay_request(&world, &Cancel::new(), &TestRoot::new().exec()),
+            &replay_request(&world, &Cancel::new(), &mut TestRoot::new().exec()),
             &stale_locus
         )
         .expect("a stale undecided locus settles by parity"),
@@ -2345,7 +2345,7 @@ fn protocol_closure_shares_the_product_ledger_and_replays_the_same_failure() {
     };
     let cancel = Cancel::new();
     let root = TestRoot::with_cancel(&cancel);
-    let exec = root.exec();
+    let mut exec = root.exec();
     let run = |fingerprint, spill_memory_ceiling_bytes| {
         let mut accounting = ItemAccounting::new(
             fsl_foundation::RequestIndex::new(0),
@@ -2369,7 +2369,7 @@ fn protocol_closure_shares_the_product_ledger_and_replays_the_same_failure() {
                 retained: None,
             },
             &cancel,
-            &exec,
+            &mut exec,
             &mut accounting,
         );
         let core = accounting.unwrap();
@@ -2422,7 +2422,7 @@ fn protocol_closure_shares_the_product_ledger_and_replays_the_same_failure() {
                 assert_eq!(*expected.get_or_insert(inputs), inputs);
             }
             assert!(matches!(
-                replay_refinement_trace(&replay_request(&world, &cancel, &exec), &actual).unwrap(),
+                replay_refinement_trace(&replay_request(&world, &cancel, &mut exec), &actual).unwrap(),
                 RefinementTraceSettlement::Reproduced { .. }
             ));
         }
@@ -2476,8 +2476,8 @@ fn changed_protocol_refinement_failure_kind_and_position_are_actual_replay_parit
     );
     let cancel = Cancel::new();
     let root = TestRoot::with_cancel(&cancel);
-    let exec = root.exec();
-    let request = replay_request(&world, &cancel, &exec);
+    let mut exec = root.exec();
+    let request = replay_request(&world, &cancel, &mut exec);
     assert!(matches!(
         replay_refinement_trace(&request, &counterexample).unwrap(),
         RefinementTraceSettlement::Reproduced { .. }
@@ -2598,7 +2598,7 @@ fn a_stuttering_peek_loop_is_protocol_observable_divergence() {
     ));
     assert!(matches!(
         replay_refinement_trace(
-            &replay_request(&world, &Cancel::new(), &TestRoot::new().exec()),
+            &replay_request(&world, &Cancel::new(), &mut TestRoot::new().exec()),
             &counterexample,
         )
         .expect("protocol divergence replay runs"),
@@ -2618,7 +2618,7 @@ fn a_stuttering_peek_loop_is_protocol_observable_divergence() {
             protocol_class: Some(class.to_owned()),
         });
         let settlement = replay_refinement_trace(
-            &replay_request(&world, &Cancel::new(), &TestRoot::new().exec()),
+            &replay_request(&world, &Cancel::new(), &mut TestRoot::new().exec()),
             &edited,
         )
         .expect("edited divergence replays");
@@ -2690,7 +2690,7 @@ fn a_terminal_refusal_of_a_protocol_event_replays() {
     );
     assert!(matches!(
         replay_refinement_trace(
-            &replay_request(&world, &Cancel::new(), &TestRoot::new().exec()),
+            &replay_request(&world, &Cancel::new(), &mut TestRoot::new().exec()),
             &counterexample,
         )
         .expect("counterexample replay runs"),
@@ -2712,7 +2712,7 @@ fn a_terminal_refusal_of_a_protocol_event_replays() {
     field["value"] = serde_json::json!(!flag);
     assert!(matches!(
         replay_refinement_trace(
-            &replay_request(&world, &Cancel::new(), &TestRoot::new().exec()),
+            &replay_request(&world, &Cancel::new(), &mut TestRoot::new().exec()),
             &alternate,
         ).expect("the second qualifying label replays"),
         RefinementTraceSettlement::Reproduced { failure, .. }
@@ -2726,7 +2726,7 @@ fn a_terminal_refusal_of_a_protocol_event_replays() {
     }
     assert!(matches!(
         replay_refinement_trace(
-            &replay_request(&world, &Cancel::new(), &TestRoot::new().exec()),
+            &replay_request(&world, &Cancel::new(), &mut TestRoot::new().exec()),
             &wrong_label,
         )
         .expect("wrong refusal label replay runs"),
@@ -2741,7 +2741,7 @@ fn a_terminal_refusal_of_a_protocol_event_replays() {
     }
     assert!(matches!(
         replay_refinement_trace(
-            &replay_request(&world, &Cancel::new(), &TestRoot::new().exec()),
+            &replay_request(&world, &Cancel::new(), &mut TestRoot::new().exec()),
             &wrong_position,
         )
         .expect("wrong refusal position replay runs"),
@@ -3128,7 +3128,7 @@ fn check_initial_and_steps_retain_protocol_control_candidates() {
     let protocol = systems.abstract_protocol.as_ref().unwrap();
     let concrete_initial = systems
         .concrete
-        .initial_states()
+        .initial_states(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let initial = check_protocol_initial(
@@ -3172,7 +3172,7 @@ fn check_initial_and_steps_retain_protocol_control_candidates() {
             &format!("Counter/{name}"),
         ))
         .expect("the concrete operation identity");
-        let expansion = systems.concrete.successors(concrete_state).unwrap();
+        let expansion = systems.concrete.successors(concrete_state, &mut crate::route::TestRoot::new().exec()).unwrap();
         let (transition, post_state) = expansion
             .successors
             .into_iter()
@@ -3257,7 +3257,7 @@ fn an_any_row_can_take_a_visible_protocol_transition() {
     let protocol = systems.abstract_protocol.as_ref().unwrap();
     let initial_state = systems
         .concrete
-        .initial_states()
+        .initial_states(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let initial = check_protocol_initial(
@@ -3283,7 +3283,7 @@ fn an_any_row_can_take_a_visible_protocol_transition() {
         .expect("the concrete operation identity");
         let (transition, post_state) = systems
             .concrete
-            .successors(concrete_state)
+            .successors(concrete_state, &mut crate::route::TestRoot::new().exec())
             .unwrap()
             .successors
             .into_iter()
@@ -3353,7 +3353,7 @@ fn a_node_row_matches_the_attempt_identity_and_binder() {
     let protocol = systems.abstract_protocol.as_ref().unwrap();
     let initial_state = systems
         .concrete
-        .initial_states()
+        .initial_states(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let initial = check_protocol_initial(
@@ -3379,7 +3379,7 @@ fn a_node_row_matches_the_attempt_identity_and_binder() {
         .expect("the concrete operation identity");
         let (transition, post_state) = systems
             .concrete
-            .successors(concrete_state)
+            .successors(concrete_state, &mut crate::route::TestRoot::new().exec())
             .unwrap()
             .successors
             .into_iter()
@@ -3476,7 +3476,7 @@ fn node_row_verdict(
         .expect("the abstract protocol opens");
     let initial_state = systems
         .concrete
-        .initial_states()
+        .initial_states(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let initial = check_protocol_initial(
@@ -3495,7 +3495,7 @@ fn node_row_verdict(
         .expect("the concrete operation identity");
     let (transition, post) = systems
         .concrete
-        .successors(&initial_state)
+        .successors(&initial_state, &mut crate::route::TestRoot::new().exec())
         .expect("the concrete state expands")
         .successors
         .into_iter()
@@ -3660,10 +3660,8 @@ fn protocol_attempt_fallback_by_application_with_node_override() {
     assert_eq!(counterexample.prefix.len(), 2);
     let cancel = Cancel::new();
     let root = TestRoot::with_cancel(&cancel);
-    let exec = root.exec();
+    let mut exec = root.exec();
     let request = fsl_replay::RefinementReplayRequest {
-        cancel: &cancel,
-        exec: &exec,
         subject: SimulationCertificateRequest {
             concrete: fsl_replay::checked_subject(&world.concrete_request(), Vec::new())
                 .expect("checked"),
@@ -3794,7 +3792,7 @@ fn the_certificate_checker_refuses_a_missing_concrete_protocol_binding() {
         },
         &certificate,
         &ModelCheckLimits::default(),
-        &TestRoot::new().exec(),
+        &mut TestRoot::new().exec(),
     );
     assert!(
         matches!(
@@ -4105,7 +4103,7 @@ fn a_protocol_enabled_class_the_concrete_loop_never_takes_is_hidden_unfair_and_r
                 vec![unfair.abstract_initial()],
                 forever_binding(&unit, &unfair),
                 &filament_exact::Cancel::new(),
-                &TestRoot::new().exec(),
+                &mut TestRoot::new().exec(),
             ),
             &counterexample,
         )
@@ -4195,7 +4193,7 @@ fn last_taken(world: &World, systems: &fsl_replay::RefinementSystems<'_>, names:
     let protocol = systems.abstract_protocol.as_ref().expect("a protocol side");
     let mut state = systems
         .concrete
-        .initial_states()
+        .initial_states(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let initial = check_protocol_initial(
@@ -4222,7 +4220,7 @@ fn last_taken(world: &World, systems: &fsl_replay::RefinementSystems<'_>, names:
         .expect("the concrete operation identity");
         let (transition, post_state) = systems
             .concrete
-            .successors(&state)
+            .successors(&state, &mut crate::route::TestRoot::new().exec())
             .expect("the concrete state expands")
             .successors
             .into_iter()

@@ -12,7 +12,7 @@ use crate::prob_world::{self, World};
 use filament_exact::CancelCause;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_analyze::analyze::claim_identity;
-use fsl_analyze::test_context::TestRoot;
+use crate::route::TestRoot;
 use fsl_foundation::Setting;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
@@ -99,8 +99,8 @@ fn bounded_monitor_keys_are_rederived_on_source_and_package_routes() {
             .expect("both routes carry the bounded claim");
         let item = route_item(claim);
         let root = TestRoot::new();
-        let exec = root.exec();
-        let checked = subject.check_document(claims, &item, &bytes, limits(), &exec);
+        let mut exec = root.exec();
+        let checked = subject.check_document(claims, &item, &bytes, limits(), &mut exec);
         assert!(accepted(&checked), "{route}: {checked:?}");
         let ExactProbabilityCertificateCheck::Accepted(accepted) = checked.unwrap() else {
             unreachable!()
@@ -112,7 +112,7 @@ fn bounded_monitor_keys_are_rederived_on_source_and_package_routes() {
         );
         assert!(
             matches!(
-                subject.check_document(claims, &item, &changed, limits(), &exec),
+                subject.check_document(claims, &item, &changed, limits(), &mut exec),
                 Ok(ExactProbabilityCertificateCheck::Rejected(
                     fsl_replay::ProbabilityCertificateRejection {
                         rule: fsl_replay::ProbabilityCertificateRule::Malformed,
@@ -147,7 +147,7 @@ fn bounded_population_predicate_reads_the_admitted_catalog_on_both_routes() {
             .expect("both routes project the population predicate");
         let root = TestRoot::new();
         let checked =
-            subject.check_document(claims, &route_item(claim), &bytes, limits(), &root.exec());
+            subject.check_document(claims, &route_item(claim), &bytes, limits(), &mut root.exec());
         let Ok(ExactProbabilityCertificateCheck::Accepted(token)) = checked else {
             panic!("{route}: the one initial coin satisfies the atom: {checked:?}");
         };
@@ -188,8 +188,8 @@ fn bounded_undefined_observation_replays_on_source_and_package_routes() {
             "{route}: occurrence identity survives projection"
         );
         let root = TestRoot::new();
-        let exec = root.exec();
-        let replay = subject.replay_undefined(&item, &witness, &limits, &exec);
+        let mut exec = root.exec();
+        let replay = subject.replay_undefined(&item, &witness, &limits, &mut exec);
         let Ok(ProbabilityWitnessReplay::Reproduced(token)) = replay else {
             panic!("{route}: the hand-derived deletion path must replay: {replay:?}");
         };
@@ -207,7 +207,7 @@ fn bounded_undefined_observation_replays_on_source_and_package_routes() {
         stopped.model.max_automaton_states = 0;
         assert!(
             matches!(
-                subject.replay_undefined(&item, &witness, &stopped, &exec),
+                subject.replay_undefined(&item, &witness, &stopped, &mut exec),
                 Err(fsl_replay::ProbabilityWitnessError::Limit {
                     limit: fsl_replay::ModelCheckLimit::ExactProbMaxAutomatonStates,
                     value: 0,
@@ -219,7 +219,7 @@ fn bounded_undefined_observation_replays_on_source_and_package_routes() {
         changed.evaluation.site.position = 0;
         assert!(
             matches!(
-                subject.replay_undefined(&item, &changed, &limits, &exec),
+                subject.replay_undefined(&item, &changed, &limits, &mut exec),
                 Ok(ProbabilityWitnessReplay::Parity)
             ),
             "{route}"
@@ -240,9 +240,9 @@ fn the_document_entries_accept_the_claims_own_certificate_and_refuse_a_wrong_ord
         let item = route_item(world.claim(name));
         let item = &item;
         let root = TestRoot::new();
-        let exec = root.exec();
+        let mut exec = root.exec();
         assert!(
-            accepted(&subject.check_document(claims, item, &bytes, limits(), &exec)),
+            accepted(&subject.check_document(claims, item, &bytes, limits(), &mut exec)),
             "{route}: check_document accepts the claim's own certificate"
         );
         assert!(
@@ -252,21 +252,21 @@ fn the_document_entries_accept_the_claims_own_certificate_and_refuse_a_wrong_ord
                 &bytes,
                 CertificateRole::Claim,
                 limits(),
-                &exec
+                &mut exec
             )),
             "{route}: check_document_as accepts it as a claim certificate"
         );
         let wrong = wrong_ordinal(item);
         assert!(
             matches!(
-                subject.check_document(claims, &wrong, &bytes, limits(), &exec),
+                subject.check_document(claims, &wrong, &bytes, limits(), &mut exec),
                 Err(ProbabilityDocumentError::IdentityMismatch)
             ),
             "{route}: a wrong ordinal is an identity mismatch"
         );
         assert!(
             matches!(
-                subject.check_document(foreign, item, &bytes, limits(), &exec),
+                subject.check_document(foreign, item, &bytes, limits(), &mut exec),
                 Err(ProbabilityDocumentError::IdentityMismatch)
             ),
             "{route}: an equal claim list checked separately is another list"
@@ -279,19 +279,19 @@ fn the_document_entries_accept_the_claims_own_certificate_and_refuse_a_wrong_ord
                     &bytes,
                     CertificateRole::Claim,
                     limits(),
-                    &exec
+                    &mut exec
                 ),
                 Err(ProbabilityDocumentError::IdentityMismatch)
             ),
             "{route}: check_document_as refuses another list"
         );
         assert!(
-            subject.instancing(claims, item, &exec).is_ok(),
+            subject.instancing(claims, item, &mut exec).is_ok(),
             "{route}: the subject's own list binds for instancing"
         );
         assert!(
             matches!(
-                subject.instancing(foreign, item, &exec),
+                subject.instancing(foreign, item, &mut exec),
                 Err(ProbabilityDocumentError::IdentityMismatch)
             ),
             "{route}: instancing refuses another list"
@@ -303,7 +303,7 @@ fn the_document_entries_accept_the_claims_own_certificate_and_refuse_a_wrong_ord
                     item,
                     &bytes,
                     limits(),
-                    &exec,
+                    &mut exec,
                     None
                 ),
                 Err(ProbabilityDocumentError::IdentityMismatch)
@@ -317,7 +317,7 @@ fn the_document_entries_accept_the_claims_own_certificate_and_refuse_a_wrong_ord
                     item,
                     &bytes,
                     limits(),
-                    &exec,
+                    &mut exec,
                     None
                 ),
                 Err(ProbabilityDocumentError::IdentityMismatch)
@@ -339,7 +339,7 @@ fn the_long_run_entries_observe_every_phase_and_keep_the_identity_limit() {
         let item = route_item(world.claim(name));
         let item = &item;
         let root = TestRoot::new();
-        let exec = root.exec();
+        let mut exec = root.exec();
         assert!(
             matches!(
                 subject.check_long_run_observing(
@@ -347,7 +347,7 @@ fn the_long_run_entries_observe_every_phase_and_keep_the_identity_limit() {
                     item,
                     &bytes,
                     limits(),
-                    &exec,
+                    &mut exec,
                     &mut PhaseProbe::watching(),
                 ),
                 Err(ProbabilityDocumentError::IdentityMismatch)
@@ -362,7 +362,7 @@ fn the_long_run_entries_observe_every_phase_and_keep_the_identity_limit() {
                     &bytes,
                     limits(),
                     IdentityLimits::default(),
-                    &exec,
+                    &mut exec,
                 ),
                 Err(ProbabilityDocumentError::IdentityMismatch)
             ),
@@ -383,7 +383,7 @@ fn the_long_run_entries_observe_every_phase_and_keep_the_identity_limit() {
                 item,
                 &bytes,
                 limits(),
-                &exec,
+                &mut exec,
                 &mut watch,
             );
             assert!(accepted(&control), "{route}: {phase:?}");
@@ -396,7 +396,7 @@ fn the_long_run_entries_observe_every_phase_and_keep_the_identity_limit() {
                     item,
                     &bytes,
                     limits(),
-                    &stopping_root.exec(),
+                    &mut stopping_root.exec(),
                     &mut stop,
                 );
                 assert!(
@@ -412,7 +412,7 @@ fn the_long_run_entries_observe_every_phase_and_keep_the_identity_limit() {
                 &bytes,
                 limits(),
                 IdentityLimits { input_bytes: 0 },
-                &exec,
+                &mut exec,
             )
             .unwrap_err();
         let ProbabilityDocumentError::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(
@@ -438,7 +438,7 @@ fn the_bounded_fair_entry_observes_each_stage_and_stops_at_it() {
         let item = route_item(world.claim(name));
         let item = &item;
         let root = TestRoot::new();
-        let exec = root.exec();
+        let mut exec = root.exec();
         assert!(
             matches!(
                 subject.check_bounded_fair_observing(
@@ -446,7 +446,7 @@ fn the_bounded_fair_entry_observes_each_stage_and_stops_at_it() {
                     item,
                     &bytes,
                     limits(),
-                    &exec,
+                    &mut exec,
                     &mut PhaseProbe::watching(),
                 ),
                 Err(ProbabilityDocumentError::IdentityMismatch)
@@ -470,7 +470,7 @@ fn the_bounded_fair_entry_observes_each_stage_and_stops_at_it() {
                 item,
                 &bytes,
                 limits(),
-                &exec,
+                &mut exec,
                 &mut watch,
             );
             assert!(accepted(&control), "{route}: {phase:?}");
@@ -484,7 +484,7 @@ fn the_bounded_fair_entry_observes_each_stage_and_stops_at_it() {
                         item,
                         &bytes,
                         limits(),
-                        &stopping_root.exec(),
+                        &mut stopping_root.exec(),
                         &mut stop
                     ),
                     Err(ProbabilityDocumentError::Cancelled(CancelCause::Requested))
@@ -507,7 +507,7 @@ fn the_cyclic_mdp_entries_observe_passes_and_keep_the_identity_limit() {
         let item = route_item(world.claim(name));
         let item = &item;
         let root = TestRoot::new();
-        let exec = root.exec();
+        let mut exec = root.exec();
         assert!(
             matches!(
                 subject.check_cyclic_mdp_observing(
@@ -515,7 +515,7 @@ fn the_cyclic_mdp_entries_observe_passes_and_keep_the_identity_limit() {
                     item,
                     &bytes,
                     limits(),
-                    &exec,
+                    &mut exec,
                     &mut PhaseProbe::watching(),
                 ),
                 Err(ProbabilityDocumentError::IdentityMismatch)
@@ -529,7 +529,7 @@ fn the_cyclic_mdp_entries_observe_passes_and_keep_the_identity_limit() {
                     item,
                     &bytes,
                     limits(),
-                    &exec,
+                    &mut exec,
                     IdentityLimits::default(),
                 ),
                 Err(ProbabilityDocumentError::IdentityMismatch)
@@ -549,7 +549,7 @@ fn the_cyclic_mdp_entries_observe_passes_and_keep_the_identity_limit() {
                 item,
                 &bytes,
                 limits(),
-                &exec,
+                &mut exec,
                 &mut watch,
             );
             assert!(accepted(&control), "{route}: {phase:?}");
@@ -563,7 +563,7 @@ fn the_cyclic_mdp_entries_observe_passes_and_keep_the_identity_limit() {
                         item,
                         &bytes,
                         limits(),
-                        &stopping_root.exec(),
+                        &mut stopping_root.exec(),
                         &mut stop
                     ),
                     Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
@@ -577,7 +577,7 @@ fn the_cyclic_mdp_entries_observe_passes_and_keep_the_identity_limit() {
                 item,
                 &bytes,
                 limits(),
-                &exec,
+                &mut exec,
                 IdentityLimits { input_bytes: 0 },
             )
             .unwrap_err();
@@ -617,7 +617,7 @@ fn the_cyclic_reward_entry_observes_passes_and_stops_at_them() {
         let item = route_item(world.claim(name));
         let item = &item;
         let root = TestRoot::new();
-        let exec = root.exec();
+        let mut exec = root.exec();
         assert!(
             matches!(
                 subject.check_cyclic_reward_observing(
@@ -625,7 +625,7 @@ fn the_cyclic_reward_entry_observes_passes_and_stops_at_them() {
                     item,
                     &bytes,
                     limits(),
-                    &exec,
+                    &mut exec,
                     &mut PhaseProbe::watching(),
                 ),
                 Err(ProbabilityDocumentError::IdentityMismatch)
@@ -650,7 +650,7 @@ fn the_cyclic_reward_entry_observes_passes_and_stops_at_them() {
                 item,
                 &bytes,
                 limits(),
-                &exec,
+                &mut exec,
                 &mut watch,
             );
             assert!(accepted(&control), "{route}: {phase:?}");
@@ -664,7 +664,7 @@ fn the_cyclic_reward_entry_observes_passes_and_stops_at_them() {
                         item,
                         &bytes,
                         limits(),
-                        &stopping_root.exec(),
+                        &mut stopping_root.exec(),
                         &mut stop
                     ),
                     Err(ProbabilityDocumentError::Cancelled(CancelCause::Requested))
@@ -691,7 +691,7 @@ fn reachability_over_no_instances_is_no_instance_on_both_routes() {
     };
     world.on_both_routes(|route, subject, claims, _facts| {
         let root = TestRoot::new();
-        let exec = root.exec();
+        let mut exec = root.exec();
         assert!(
             matches!(
                 subject.check_exact_reachability(
@@ -700,7 +700,7 @@ fn reachability_over_no_instances_is_no_instance_on_both_routes() {
                     &ExactProbabilityCertificate { values: Vec::new() },
                     1_000,
                     1_000,
-                    &exec
+                    &mut exec
                 ),
                 Ok(ExactProbabilityCertificateCheck::NoInstance)
             ),
@@ -714,7 +714,7 @@ fn reachability_over_no_instances_is_no_instance_on_both_routes() {
                     &ExactProbabilityCertificate { values: Vec::new() },
                     1_000,
                     1_000,
-                    &exec
+                    &mut exec
                 ),
                 Err(ExactProbabilityGraphError::ClaimNotBound)
             ),

@@ -25,7 +25,7 @@ use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
-use fsl_analyze::test_context::TestRoot;
+use crate::route::TestRoot;
 use fsl_eval::automaton::translate;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::{
@@ -33,7 +33,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
-use fsl_foundation::exec::Exec;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
@@ -451,13 +451,13 @@ impl Fixture {
 
     /// The subject's model system.
     pub(crate) fn system(&self) -> ModelSystem<'_> {
-        ModelSystem::new(self.subject().simulation).expect("the subject admits")
+        ModelSystem::new(self.subject().simulation, &mut TestRoot::new().exec()).expect("the subject admits")
     }
 
     /// The initial state.
     pub(crate) fn start(&self) -> ModelSimState {
         self.system()
-            .try_initial()
+            .try_initial(&mut TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")[0]
             .clone()
     }
@@ -478,7 +478,7 @@ impl Fixture {
         let clause = &self.clauses[index];
         let evaluator_clause = clause;
         let root = TestRoot::new();
-        let nodes = translate(evaluator_clause, 1 << 20, &root.exec())
+        let nodes = translate(evaluator_clause, 1 << 20, &mut root.exec())
             .expect("the clause translates")
             .atoms()
             .to_vec();
@@ -550,7 +550,7 @@ impl Fixture {
                 reductions,
             },
             &cancel,
-            &root.exec(),
+            &mut root.exec(),
         )
     }
 
@@ -559,12 +559,12 @@ impl Fixture {
     pub(crate) fn positions(&self, counterexample: &TemporalCounterexample) -> Vec<ModelSimState> {
         let system = self.system();
         let mut current = system
-            .try_initial()
+            .try_initial(&mut TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")[counterexample.initial_state]
             .clone();
         let mut states = vec![current.clone()];
         for step in &counterexample.prefix {
-            let expansion = system.successors(&current).expect("the state expands");
+            let expansion = system.successors(&current, &mut TestRoot::new().exec()).expect("the state expands");
             current = expansion
                 .successors
                 .into_iter()
@@ -573,8 +573,7 @@ impl Fixture {
                         && system
                             .state_key(
                                 state,
-                                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                            )
+                                filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
                             .expect("encodes")
                             .0
                             .as_slice()
@@ -647,7 +646,7 @@ impl ModelLetters for Letters {
         atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _exec: &Exec<'_>,
+        _exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Ok(match (self.atoms[self.index(atom)])(state, &instance.key) {
             Some(true) => AtomReading::True,

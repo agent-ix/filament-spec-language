@@ -584,9 +584,9 @@ impl World {
             seed: fsl_replay::DEFAULT_WITNESS_SEED,
             state_constraint: request.reductions.constraint.is_some(),
         };
-        let root = fsl_analyze::test_context::TestRoot::with_cancel(cancel);
-        let exec = root.exec();
-        let run = fsl_analyze::model_check::check_state_graph(request, owner, cancel, &exec)?;
+        let root = crate::route::TestRoot::with_cancel(cancel);
+        let mut exec = root.exec();
+        let run = fsl_analyze::model_check::check_state_graph(request, owner, cancel, &mut exec)?;
         method.seed = run.seed;
         let mut replay = Vec::new();
         for (claim, instances) in claims.iter().zip(&run.items) {
@@ -670,7 +670,7 @@ impl World {
             },
             owner,
             cancel,
-            &exec,
+            &mut exec,
             None,
         )
     }

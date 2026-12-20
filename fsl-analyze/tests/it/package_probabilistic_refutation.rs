@@ -3,7 +3,7 @@
 
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ReachTarget;
-use filament_exact::{Meter, Value};
+use filament_exact::Value;
 use fsl_eval::simulation::model::{ModelEvaluator, ProbabilityPredicateInput};
 use fsl_forms::cst;
 use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
@@ -18,7 +18,6 @@ use super::package_probabilistic_parity::{assert_predicate_parity, read_package_
 use crate::analyze_cli_support::{
     analyze, label, package_selection, request_over, Workspace, HANDOFF,
 };
-use crate::counter::UNLIMITED;
 
 const LINK_UNIT: &str =
     include_str!("../../../tools/fsl-probability-check/tests/fixtures/link.native");
@@ -353,11 +352,10 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
             expansion: ExpansionLimits {
                 max_candidates: 1_000_000,
             },
-            meter: UNLIMITED,
             emit: compiled.emit_limits(),
         },
     };
-    let system = ModelSystem::new(simulation.clone()).expect("the source system admits");
+    let system = ModelSystem::new(simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("the source system admits");
     let claim = crate::claims::claim_ref(checked.checker_record(), "TooLikely");
     let engines = Engines::fsl().expect("linked engines");
     let mut registry = fsl_route::Registry::new();
@@ -497,6 +495,7 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
             .state_key(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
             .ok()
             .map(|(_, key)| key)
@@ -680,7 +679,8 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
         .find(|reference| reference.object().as_str() == "m")
         .expect("the message is present")
         .clone();
-    let (mut source_meter, mut package_meter) = (Meter::new(UNLIMITED), Meter::new(UNLIMITED));
+    let root = crate::route::TestRoot::new();
+    let (mut source_exec, mut package_exec) = (root.exec(), root.exec());
     let expected = checked
         .evaluate_state_predicate(
             predicate,
@@ -688,7 +688,7 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
             &objects,
             Some(over.clone()),
             Vec::new(),
-            &mut source_meter,
+            &mut source_exec,
         )
         .expect("the source probability predicate evaluates");
     let actual = bare
@@ -699,10 +699,10 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
             objects: &objects,
             over: Some(over),
             further: Vec::new(),
-            meter: &mut package_meter,
+            ctx: &mut package_exec,
         })
         .expect("the package probability predicate evaluates");
-    assert_predicate_parity(&expected, &actual, &source_meter, &package_meter);
+    assert_predicate_parity(&expected, &actual);
 
     let package = analyze(
         &ws.write(

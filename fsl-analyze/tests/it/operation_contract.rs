@@ -372,7 +372,7 @@ fn a_refuted_contract_item_is_spelled_and_its_counterexample_replays() {
     let subject_for_replay = world.subject(&["a"]).simulation;
     let checked =
         fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
-    let system = ModelSystem::new(subject_for_replay).expect("admits");
+    let system = ModelSystem::new(subject_for_replay, &mut crate::route::TestRoot::new().exec()).expect("admits");
     let target = ContractTarget::new(selected, &world.package, &system, None)
         .expect("no fault")
         .expect("decided");
@@ -499,7 +499,7 @@ fn the_replay_boundary_reproduces_the_written_document_and_refuses_a_broken_one(
     let subject_for_replay = world.subject(&["a"]).simulation;
     let checked =
         fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
-    let system = ModelSystem::new(subject_for_replay).expect("admits");
+    let system = ModelSystem::new(subject_for_replay, &mut crate::route::TestRoot::new().exec()).expect("admits");
     let target = ContractTarget::new(selected, &world.package, &system, None)
         .expect("no fault")
         .expect("decided");
@@ -552,7 +552,7 @@ fn read_received(
     let subject_for_replay = world.subject(keys).simulation;
     let checked =
         fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
-    let system = ModelSystem::new(subject_for_replay).expect("admits");
+    let system = ModelSystem::new(subject_for_replay, &mut crate::route::TestRoot::new().exec()).expect("admits");
     let target = ContractTarget::new(selected, &world.package, &system, None)
         .expect("no fault")
         .expect("decided");
@@ -681,7 +681,7 @@ fn a_step_counterexample_replays_its_recorded_application_alone() {
     let subject_for_replay = subject;
     let checked =
         fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
-    let system = ModelSystem::new(subject_for_replay).expect("admits");
+    let system = ModelSystem::new(subject_for_replay, &mut crate::route::TestRoot::new().exec()).expect("admits");
     let target = ContractTarget::new(selected, &world.package, &system, None)
         .expect("no fault")
         .expect("decided");
@@ -768,7 +768,7 @@ fn a_precondition_counterexample_replays_its_recorded_application_alone() {
     let subject_for_replay = subject;
     let checked =
         fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
-    let system = ModelSystem::new(subject_for_replay).expect("admits");
+    let system = ModelSystem::new(subject_for_replay, &mut crate::route::TestRoot::new().exec()).expect("admits");
     let target = ContractTarget::new(selected, &world.package, &system, None)
         .expect("no fault")
         .expect("decided");
@@ -1029,7 +1029,7 @@ fn a_counterexample_the_replay_does_not_reproduce_is_not_a_refutation() {
     let subject_for_replay = world.subject(&["a"]).simulation;
     let checked =
         fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
-    let system = ModelSystem::new(subject_for_replay).expect("admits");
+    let system = ModelSystem::new(subject_for_replay, &mut crate::route::TestRoot::new().exec()).expect("admits");
     let target = ContractTarget::new(selected, &world.package, &system, None)
         .expect("no fault")
         .expect("decided");
@@ -1050,10 +1050,8 @@ fn a_counterexample_the_replay_does_not_reproduce_is_not_a_refutation() {
     .unwrap()
     .is_none());
     // A case that holds is no violation.
-    let holds = system
-        .declared_states()
-        .expect("enumerable")
-        .map(|state| state.expect("enumerates"))
+    let holds = declared_states_of(&system)
+        .into_iter()
         .find(|state| {
             state
                 .state()
@@ -1082,7 +1080,7 @@ fn a_reader_with_no_implementation_engine_refuses_a_bound_counterexample() {
     let subject_for_replay = world.subject(&["a"]).simulation;
     let checked =
         fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
-    let system = ModelSystem::new(subject_for_replay).expect("admits");
+    let system = ModelSystem::new(subject_for_replay, &mut crate::route::TestRoot::new().exec()).expect("admits");
     let target = ContractTarget::new(selected, &world.package, &system, None)
         .expect("no fault")
         .expect("decided");
@@ -1619,6 +1617,20 @@ fn relation(typed: bool) -> String {
 const BOUNDED_POST: &str = "post Bounded using v on Config::ConfigVersion::attemptUpdate \
      { self.versionNumber >= 0 }\n";
 
+/// Every declared pre-state of `system`, built under a generous route root.
+fn declared_states_of(
+    system: &ModelSystem<'_>,
+) -> Vec<fsl_eval::simulation::model::ModelSimState> {
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
+    let mut declared = system.declared_states(&exec).expect("enumerable");
+    let mut states = Vec::new();
+    while let Some(state) = declared.next_state(&exec) {
+        states.push(state.expect("enumerates"));
+    }
+    states
+}
+
 /// The world with `body` and an abstraction relation, under the model
 /// profile that admits it.
 fn bound_world(body: &str) -> World {
@@ -1952,7 +1964,7 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_contract_counterexample() 
 
     let selected = select_contract(&world.package, &claim).expect("selects");
     let subject_for_replay = world.subject(&["a"]).simulation;
-    let system = ModelSystem::new(subject_for_replay).expect("admits");
+    let system = ModelSystem::new(subject_for_replay, &mut crate::route::TestRoot::new().exec()).expect("admits");
     let target = ContractTarget::new(selected, &world.package, &system, None)
         .expect("no fault")
         .expect("decided");
@@ -2153,7 +2165,7 @@ fn a_recorded_argument_that_is_not_the_operations_does_not_reproduce() {
     let subject_for_replay = subject();
     let checked =
         fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
-    let system = ModelSystem::new(subject_for_replay).expect("admits");
+    let system = ModelSystem::new(subject_for_replay, &mut crate::route::TestRoot::new().exec()).expect("admits");
     let target = ContractTarget::new(
         select_contract(&world.package, &claim).expect("selects"),
         &world.package,

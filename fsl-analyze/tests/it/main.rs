@@ -46,6 +46,12 @@ mod hyper_support;
 mod hyper_world;
 #[path = "../support/letters.rs"]
 mod letters;
+#[allow(
+    dead_code,
+    reason = "shared fixture support spans split integration test binaries"
+)]
+#[path = "../support/route.rs"]
+mod route;
 mod litmus;
 #[allow(
     dead_code,

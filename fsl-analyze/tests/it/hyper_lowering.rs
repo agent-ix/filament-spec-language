@@ -8,7 +8,7 @@ use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Refusal, Undefined};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_analyze::test_context::TestRoot;
+use crate::route::TestRoot;
 use fsl_eval::hyper::{
     CheckedHyperLetters, CheckedStepMatch, HyperLetters, HyperSlot, MatchReading, StepLabel,
     StepMatch,
@@ -18,7 +18,7 @@ use fsl_eval::simulation::model::{ClauseOutcome, ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_eval::value::CheckedPackageEvaluation;
-use fsl_foundation::exec::Exec;
+use fsl_eval::context::EvalContext;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::operation::operation_text;
 use ix_trace_rs::trace;
@@ -45,7 +45,7 @@ fn atom(world: &World, index: usize) -> FormulaNodeId {
 }
 
 fn system(world: &World) -> ModelSystem<'_> {
-    ModelSystem::new(world.subject().simulation).expect("the subject admits")
+    ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).expect("the subject admits")
 }
 
 /// The atom `atom` over the component states `states`, one per trace.
@@ -53,7 +53,7 @@ fn read(
     world: &World,
     atom: FormulaNodeId,
     states: &[&ModelSimState],
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<AtomReading, AtomStop> {
     let system = system(world);
     let evaluator_clause = &world.extra.evaluator_clause;
@@ -75,26 +75,26 @@ fn an_atom_is_evaluated_over_its_components_and_is_deterministic() {
     );
     let system = system(&world);
     let initial = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs");
     let [low_zero, low_one] = &initial[..] else {
         panic!("two initial states");
     };
     let at = atom(&world, 0);
     let root = TestRoot::new();
-    let exec = root.exec();
+    let mut exec = root.exec();
     assert_eq!(
-        read(&world, at, &[low_zero, low_zero], &exec).expect("reads"),
+        read(&world, at, &[low_zero, low_zero], &mut exec).expect("reads"),
         AtomReading::True
     );
     assert_eq!(
-        read(&world, at, &[low_zero, low_one], &exec).expect("reads"),
+        read(&world, at, &[low_zero, low_one], &mut exec).expect("reads"),
         AtomReading::False
     );
     // Two equal calls give equal readings.
     assert_eq!(
-        read(&world, at, &[low_zero, low_one], &exec).expect("reads"),
-        read(&world, at, &[low_zero, low_one], &exec).expect("reads")
+        read(&world, at, &[low_zero, low_one], &mut exec).expect("reads"),
+        read(&world, at, &[low_zero, low_one], &mut exec).expect("reads")
     );
     // A slot vector of the wrong length is a fault, with one observed
     // component for each trace so that only the slots are wrong.
@@ -104,7 +104,7 @@ fn an_atom_is_evaluated_over_its_components_and_is_deterministic() {
         at,
         vec![HyperSlot::Bound(filament_exact::Value::Boolean(true))],
         &[&environments[0], &environments[1]],
-        &exec,
+        &mut exec,
     );
     assert!(
         matches!(&fault, Err(failure) if format!("{failure:?}").contains("hyper-atom-binds-one-value-per-slot")),
@@ -126,13 +126,13 @@ fn an_exact_sqrt_refusal_reaches_the_hyper_atom_boundary() {
     let world = World::new(Vault::Secure, false, &[(0, 0)], declaration);
     let system = system(&world);
     let initial = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs");
     let [state] = &initial[..] else {
         panic!("one initial state");
     };
     let root = TestRoot::new();
-    let outcome = read(&world, atom(&world, 1), &[state, state], &root.exec());
+    let outcome = read(&world, atom(&world, 1), &[state, state], &mut root.exec());
     assert!(
         matches!(
             &outcome,
@@ -161,14 +161,14 @@ fn an_atom_dividing_by_zero_in_one_component_is_undefined() {
     );
     let system = system(&world);
     let initial = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs");
     let [high, low] = &initial[..] else {
         panic!("two initial states");
     };
     let root = TestRoot::new();
     assert_eq!(
-        read(&world, atom(&world, 0), &[high, low], &root.exec()).expect("reads"),
+        read(&world, atom(&world, 0), &[high, low], &mut root.exec()).expect("reads"),
         AtomReading::Undefined(UndefinedCause::Kernel(Undefined::DivisionByZero))
     );
 }
@@ -204,11 +204,11 @@ fn a_later_unproved_divisor_gets_its_own_source_span() {
 fn steps(world: &World) -> (ModelTransition, ModelTransition) {
     let system = system(world);
     let state = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let mut found = [None, None];
-    for (transition, _) in system.successors(&state).expect("expands").successors {
+    for (transition, _) in system.successors(&state, &mut TestRoot::new().exec()).expect("expands").successors {
         match input_of(&StepLabel::Operation(&transition)) {
             Some(0) => found[0] = Some(transition),
             Some(1) => found[1] = Some(transition),
@@ -224,7 +224,7 @@ fn steps(world: &World) -> (ModelTransition, ModelTransition) {
 fn universal(
     world: &World,
     labels: &[StepLabel<'_>],
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
     CheckedStepMatch::new(&world.package, &world.extra.clause).universal(&instance(), labels, exec)
 }
@@ -242,9 +242,9 @@ fn the_match_conjuncts_are_evaluated_in_order_and_short_circuit() {
     );
     let (zero, one) = steps(&world);
     let root = TestRoot::new();
-    let exec = root.exec();
+    let mut exec = root.exec();
     let both =
-        |a: StepLabel<'_>, b: StepLabel<'_>| universal(&world, &[a, b], &exec).expect("complete");
+        |a: StepLabel<'_>, b: StepLabel<'_>| universal(&world, &[a, b], &mut exec).expect("complete");
     assert!(matches!(
         both(StepLabel::Operation(&zero), StepLabel::Operation(&zero)),
         MatchReading::Holds
@@ -284,7 +284,7 @@ fn a_conjunct_without_a_value_ends_the_reading_there() {
         universal(
             &world,
             &[StepLabel::Operation(&zero), StepLabel::Operation(&zero)],
-            &root.exec()
+            &mut root.exec()
         )
         .expect("complete"),
         MatchReading::Undefined {
@@ -296,7 +296,7 @@ fn a_conjunct_without_a_value_ends_the_reading_there() {
     // third is never read.
     let labels = [StepLabel::Operation(&zero), StepLabel::Operation(&one)];
     assert!(matches!(
-        universal(&world, &labels, &root.exec()).expect("complete"),
+        universal(&world, &labels, &mut root.exec()).expect("complete"),
         MatchReading::Fails
     ));
 }
@@ -331,18 +331,18 @@ fn a_call_in_a_conjunct_receives_the_argument_as_an_option() {
     };
     assert_eq!(conjunct.slots().len(), 1);
     let root = TestRoot::new();
-    let exec = root.exec();
+    let mut exec = root.exec();
     assert!(matches!(
         universal(
             &world,
             &[StepLabel::Operation(&one), StepLabel::Operation(&one)],
-            &exec
+            &mut exec
         )
         .expect("complete"),
         MatchReading::Holds
     ));
     assert!(matches!(
-        universal(&world, &[StepLabel::Stutter, StepLabel::Stutter], &exec).expect("complete"),
+        universal(&world, &[StepLabel::Stutter, StepLabel::Stutter], &mut exec).expect("complete"),
         MatchReading::Fails
     ));
 }
@@ -352,11 +352,11 @@ fn a_call_in_a_conjunct_receives_the_argument_as_an_option() {
 fn reset_step(world: &World) -> ModelTransition {
     let system = system(world);
     let state = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     system
-        .successors(&state)
+        .successors(&state, &mut TestRoot::new().exec())
         .expect("expands")
         .successors
         .into_iter()
@@ -385,7 +385,7 @@ fn a_label_constant_equals_the_operation_text_of_its_steps() {
     let (zero, _) = steps(&equal);
     let reset = reset_step(&equal);
     let reading = |world: &World, a: StepLabel<'_>, b: StepLabel<'_>| {
-        universal(world, &[a, b], &TestRoot::new().exec()).expect("complete")
+        universal(world, &[a, b], &mut TestRoot::new().exec()).expect("complete")
     };
     for (a, expected_equal) in [
         (StepLabel::Operation(&zero), true),
@@ -419,10 +419,10 @@ fn the_lowered_operation_text_is_the_text_of_the_model_s_transitions() {
     );
     let system = system(&world);
     let state = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
-    let successors = system.successors(&state).expect("expands").successors;
+    let successors = system.successors(&state, &mut TestRoot::new().exec()).expect("expands").successors;
     assert!(!successors.is_empty());
     let Some(EvaluatorStepRead::Argument(read)) =
         world.extra.clause.mu_universal()[1].slots().first()

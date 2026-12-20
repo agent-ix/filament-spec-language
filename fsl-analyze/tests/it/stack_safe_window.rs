@@ -40,7 +40,7 @@ use ix_trace_rs::trace;
 use serde_json::json;
 
 use crate::stack_safe_support::{deep_unit, on_small_stack};
-use crate::timed_world::{document, unit_text, DENSE, VALUE_LIMITS, PACKAGE};
+use crate::timed_world::{document, unit_text, DENSE, PACKAGE};
 
 /// Operators in the chain and atoms in the state formula (see the module
 /// comment for why 200).
@@ -135,7 +135,6 @@ fn stack_safe_window_deep() {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                meter: VALUE_LIMITS,
                 emit: fsl_package::EmitLimits::fixture(),
             },
         };

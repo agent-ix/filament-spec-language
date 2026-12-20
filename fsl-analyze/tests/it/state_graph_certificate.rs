@@ -26,7 +26,6 @@ use fsl_replay::{
 };
 use ix_trace_rs::trace;
 
-use crate::counter::UNLIMITED;
 use crate::graph_world::{
     config_kernel_world, config_kernel_world_over, config_version, config_world,
     counter_kernel_world, fork_kernel_world, fork_world, game_world, job_world, World,
@@ -84,12 +83,13 @@ fn check_cancelled(
     cancel: &Cancel,
 ) -> TemporalCertificateCheck {
     let request = StateGraphCertificateRequest {
-        subject: fsl_analyze::analyze::checked_model_subject(&world.subject(keys, UNLIMITED))
+        subject: fsl_analyze::analyze::checked_model_subject(&world.subject(keys))
             .expect("the subject names its package"),
         claim: world.claim(claim),
         over,
     };
-    check_state_graph(&request, certificate, limits, cancel).expect("the request admits")
+    let root = crate::route::TestRoot::with_cancel(cancel);
+    check_state_graph(&request, certificate, limits, &mut root.exec()).expect("the request admits")
 }
 
 fn rejected(rule: CertificateRule, at: StateKey) -> TemporalCertificateCheck {
@@ -269,7 +269,7 @@ fn successors(world: &World, keys: &[&str]) -> BTreeMap<StateKey, Vec<StateKey>>
         .into_iter()
         .map(|(state_key, state)| {
             let next = system
-                .successors(&state)
+                .successors(&state, &mut crate::route::TestRoot::new().exec())
                 .expect("expands")
                 .successors
                 .into_iter()
@@ -278,6 +278,7 @@ fn successors(world: &World, keys: &[&str]) -> BTreeMap<StateKey, Vec<StateKey>>
                         .state_key(
                             &next,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &crate::route::TestRoot::new().exec(),
                         )
                         .expect("encodes")
                         .0
@@ -1074,7 +1075,7 @@ fn the_checker_refuses_no_initial_state_before_no_instance() {
         &[],
     );
     let request = StateGraphCertificateRequest {
-        subject: fsl_analyze::analyze::checked_model_subject(&empty.subject(AB, UNLIMITED))
+        subject: fsl_analyze::analyze::checked_model_subject(&empty.subject(AB))
             .expect("the subject names its package"),
         claim: empty.claim("ReachesTwo"),
         over,
@@ -1083,7 +1084,7 @@ fn the_checker_refuses_no_initial_state_before_no_instance() {
         &request,
         &certificate,
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     );
     assert!(
         matches!(checked, Err(ClosureRefusal::NoInitialState)),

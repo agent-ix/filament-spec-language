@@ -3,7 +3,7 @@
 
 use super::*;
 use filament_exact::CancelCause;
-use fsl_analyze::test_context::TestRoot;
+use crate::route::TestRoot;
 use fsl_replay::outcome::TaskProductTraceReplayRefusal as Refused;
 use fsl_replay::TaskReplayResources;
 
@@ -47,14 +47,14 @@ pub(super) fn replay_finite(
     let payload = finite_payload(product, trace);
     let (subject, claim) = replay_inputs(world);
     let root = TestRoot::new();
-    let exec = root.exec();
+    let mut exec = root.exec();
     fsl_replay::replay_task_product_trace(
         &subject,
         &claim,
         fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
         &payload,
         &mut TaskReplayResources {
-            exec: &exec,
+            exec: &mut exec,
             identity: product.source().system().identity_limits(),
         },
     )
@@ -146,14 +146,14 @@ fn task_mismatch_text_names_the_precise_original_diagnostic() {
             }
         };
         let root = TestRoot::new();
-        let exec = root.exec();
+        let mut exec = root.exec();
         let error = fsl_replay::replay_task_product_trace(
             &subject,
             &claim,
             fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             &payload,
             &mut TaskReplayResources {
-                exec: &exec,
+                exec: &mut exec,
                 identity: system.identity_limits(),
             },
         )
@@ -242,14 +242,14 @@ fn source_and_scheduler_mismatches_retain_their_native_literals() {
             )
         };
         let root = TestRoot::new();
-        let exec = root.exec();
+        let mut exec = root.exec();
         let error = fsl_replay::replay_task_product_trace(
             &subject,
             &claim,
             fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             &payload,
             &mut TaskReplayResources {
-                exec: &exec,
+                exec: &mut exec,
                 identity: system.identity_limits(),
             },
         )
@@ -402,14 +402,14 @@ fn zero_elapsed_loop_mismatch_is_an_invalid_runtime_input() {
     });
     let (subject, claim) = replay_inputs(&world);
     let root = TestRoot::new();
-    let exec = root.exec();
+    let mut exec = root.exec();
     let error = fsl_replay::replay_task_product_trace(
         &subject,
         &claim,
         fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
         &payload,
         &mut TaskReplayResources {
-            exec: &exec,
+            exec: &mut exec,
             identity: system.identity_limits(),
         },
     )
@@ -473,14 +473,14 @@ fn a_later_source_candidate_retains_its_native_refusal_before_selection() {
     let system = world.system();
     let (subject, claim) = replay_inputs(&world);
     let root = TestRoot::new();
-    let exec = root.exec();
+    let mut exec = root.exec();
     let result = fsl_replay::replay_task_product_trace(
         &subject,
         &claim,
         fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
         &payload,
         &mut TaskReplayResources {
-            exec: &exec,
+            exec: &mut exec,
             identity: system.identity_limits(),
         },
     );
@@ -510,7 +510,7 @@ fn public_task_replay_uses_the_original_cancel_context() {
             cancel.cancel(CancelCause::Deadline);
         }
         let root = TestRoot::with_cancel(&cancel);
-        let exec = root.exec();
+        let mut exec = root.exec();
         let _ =
             fsl_replay_certificate_check::measurement_support::take_retained_bytes_measurement();
         let result = fsl_replay::replay_task_product_counterexample(
@@ -519,7 +519,7 @@ fn public_task_replay_uses_the_original_cancel_context() {
             fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             &payload,
             &mut TaskReplayResources {
-                exec: &exec,
+                exec: &mut exec,
                 identity: system.identity_limits(),
             },
         );
@@ -664,14 +664,14 @@ fn concrete_replay_resolves_reused_alias_in_the_releasing_unit() {
         }
         let (subject, claim) = replay_inputs(&world);
         let root = TestRoot::new();
-        let exec = root.exec();
+        let mut exec = root.exec();
         let result = fsl_replay::replay_task_product_trace(
             &subject,
             &claim,
             fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             &payload,
             &mut TaskReplayResources {
-                exec: &exec,
+                exec: &mut exec,
                 identity: world.system().identity_limits(),
             },
         );
@@ -701,14 +701,14 @@ fn concrete_replay_keeps_same_model_alias_releases_and_refuses_a_foreign_binding
         let world = alias_world(aliases, foreign);
         let (subject, claim) = replay_inputs(&world);
         let root = TestRoot::new();
-        let exec = root.exec();
+        let mut exec = root.exec();
         let result = fsl_replay::replay_task_product_trace(
             &subject,
             &claim,
             fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             &payload,
             &mut TaskReplayResources {
-                exec: &exec,
+                exec: &mut exec,
                 identity: world.system().identity_limits(),
             },
         );

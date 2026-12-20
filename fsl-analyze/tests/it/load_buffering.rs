@@ -1039,7 +1039,7 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
 )]
 #[test]
 fn native_diagnostic_grant_and_usage_conform_to_the_delivered_shared_schema() {
-    use filament_exact::{Cancel, Charge, ChargePoint, Integer, ScalarLimits};
+    use filament_exact::{Cancel, ValueLimits};
     use fsl_foundation::budget::{DiagnosticGrant, DiagnosticUsage};
 
     let schema =
@@ -1048,7 +1048,7 @@ fn native_diagnostic_grant_and_usage_conform_to_the_delivered_shared_schema() {
     for cap in [0, u64::MAX] {
         let grant = DiagnosticGrant {
             retained_bytes: cap,
-            scalar_limits: ScalarLimits {
+            scalar_limits: ValueLimits {
                 integer_bits: cap,
                 decimal_digits: cap,
                 scale_expansion: cap,
@@ -1057,9 +1057,6 @@ fn native_diagnostic_grant_and_usage_conform_to_the_delivered_shared_schema() {
                 normalized_scalars: cap,
                 unit_edges: cap,
                 value_occurrences: cap,
-                work_units: cap,
-                result_units: cap,
-                projection_bytes: cap,
             },
             max_candidates: cap,
         };
@@ -1071,26 +1068,22 @@ fn native_diagnostic_grant_and_usage_conform_to_the_delivered_shared_schema() {
             cap.to_string()
         );
         let scalars = document["scalar_limits"].as_object().unwrap();
-        assert_eq!(scalars.len(), 11);
+        assert_eq!(scalars.len(), 8);
         assert!(scalars.values().all(|value| value == &cap.to_string()));
         assert_eq!(
             serde_json::from_value::<DiagnosticGrant>(document.clone()).unwrap(),
             grant
         );
         let mut malformed = document;
-        malformed["scalar_limits"]["work_units"] = serde_json::json!(cap);
+        malformed["scalar_limits"]["integer_bits"] = serde_json::json!(cap);
         assert!(!schema.is_valid(&malformed));
         assert!(serde_json::from_value::<DiagnosticGrant>(malformed).is_err());
 
         let owner = grant.budget(&Cancel::new());
         if cap > 0 {
             owner.retain(cap).expect("exact native retention charge");
-            owner
-                .charge(Charge::new(ChargePoint::CollectionVisit).work(Integer::from(cap)))
-                .expect("exact native work charge");
         }
         let native_usage = owner.usage();
-        assert_eq!(native_usage.work_units, cap);
         assert_eq!(native_usage.retained_bytes, cap);
         let written = serde_json::to_value(native_usage).unwrap();
         crate::provider_schema_support::assert_valid(
@@ -1103,7 +1096,7 @@ fn native_diagnostic_grant_and_usage_conform_to_the_delivered_shared_schema() {
             native_usage
         );
         let mut malformed = written;
-        malformed["work_units"] = serde_json::json!(cap);
+        malformed["retained_bytes"] = serde_json::json!(cap);
         assert!(!usage_schema.is_valid(&malformed));
         assert!(serde_json::from_value::<DiagnosticUsage>(malformed).is_err());
     }
@@ -1483,7 +1476,6 @@ fn scoped_native_settlement_keeps_original_budget_stop_and_main_fields_after_lat
             assert_reservation_denied(stream.budget_stop());
             assert!(stream.warnings().is_empty());
             assert!(stream.point().is_none());
-            assert_eq!(stream.usage().work_units, 0);
             assert_eq!(stream.usage().retained_bytes, 0);
             assert!(!stream.has_later_preparation_stop());
             assert!(output.is_none(), "denied retention yields no token");
@@ -1695,7 +1687,6 @@ fn assert_scoped_native_incomplete<'scope>(
     assert!(raw.warnings().is_empty());
     assert!(raw.point().is_none());
     let usage = raw.usage();
-    assert_eq!(usage.work_units, 0);
     assert_eq!(usage.retained_bytes, 0);
     owner.cancel(CancelCause::Requested);
     drop(diagnostics);
@@ -1830,12 +1821,12 @@ fn assert_scoped_native_incomplete<'scope>(
     assert_eq!(cancel.tripped(), None);
 }
 
-/// Only the diagnostic owner receives the positive work grant.
+/// Only the diagnostic owner receives the positive value-limit grant.
 fn native_stream_test_grant(retained_bytes: u64) -> fsl_foundation::budget::DiagnosticGrant {
     use fsl_foundation::budget::DiagnosticGrant;
     DiagnosticGrant {
         retained_bytes,
-        scalar_limits: filament_exact::ScalarLimits {
+        scalar_limits: filament_exact::ValueLimits {
             integer_bits: 1_048_576,
             decimal_digits: 1_048_576,
             scale_expansion: 1_048_576,
@@ -1844,9 +1835,6 @@ fn native_stream_test_grant(retained_bytes: u64) -> fsl_foundation::budget::Diag
             normalized_scalars: 16_777_216,
             unit_edges: 1_048_576,
             value_occurrences: 16_777_216,
-            work_units: NATIVE_DIAGNOSTIC_WORK,
-            result_units: 16_777_216,
-            projection_bytes: 16_777_216,
         },
         max_candidates: 1_000_000,
     }
@@ -2022,225 +2010,6 @@ fn assert_scoped_native_storage_token<'scope>(
         .protocol_load_buffering_diagnostics()
         .expect_err("a terminal source marker without its owner is invalid");
     assert_eq!(missing.request_index, record.request_index);
-}
-
-/// Withhold the paid output token from actual work denials. Recording must
-/// preserve the native diagnostic and allow one retry with that same token.
-#[trace("FR-226-AC-13", "FR-226-AC-16", "FSpec-FR-331-AC-80")]
-#[test]
-fn scoped_native_early_accounting_without_token_keeps_original_incomplete_and_main_record() {
-    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    let mut output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-    let body = format!("{} {}", load("Lx", "X", "relaxed"), store("Sy", "Y"));
-    let case = Case::with_three_cells(&unit(&body));
-    let selected = selection(Ra);
-    assert_scoped_native_accounting_storage(
-        &case,
-        || case.subject(&selected),
-        &mut output_admission,
-    );
-    with_strict_package_input(&case, |input| {
-        assert_scoped_native_accounting_storage(
-            &case,
-            || {
-                let mut subject = case.subject(&selected);
-                subject.model.simulation.input = input.input();
-                assert!(subject.model.simulation.source_package().is_none());
-                let definition = subject
-                    .model
-                    .simulation
-                    .input
-                    .protocol_definition("SB")
-                    .expect("actual admitted package protocol");
-                subject.memory =
-                    fsl_eval::simulation::protocol::ResolvedMemory::resolve_definition(
-                        &definition,
-                        &selected,
-                    )
-                    .expect("same original strict Bare memory selection");
-                subject
-            },
-            &mut output_admission,
-        );
-    });
-}
-
-fn assert_scoped_native_accounting_storage<'scope>(
-    case: &'scope Case,
-    mut subject: impl FnMut() -> fsl_eval::model_subject::ProtocolSubject<'scope>,
-    output_admission: &mut OutputAdmission,
-) {
-    // Same three-cell fixture as the funded storage control. Change only work.
-    for work_units in [0, 1_000_000_000] {
-        assert_work_denial(case, &mut subject, output_admission, work_units);
-    }
-}
-
-fn assert_work_denial<'scope>(
-    case: &'scope Case,
-    subject: &mut impl FnMut() -> fsl_eval::model_subject::ProtocolSubject<'scope>,
-    output_admission: &mut OutputAdmission,
-    work_units: u64,
-) {
-    use filament_exact::{Cancel, CancelCause, ChargePoint, Integer, LimitKind};
-    use fsl_eval::simulation::protocol::LoadBufferingDiagnostics;
-    use fsl_foundation::budget::{BudgetStop, DiagnosticStop, DiagnosticWarningStream};
-    let source = subject().model.simulation.source_package().is_some();
-    let certificate = fsl_analyze::model_check::protocol_certificate_request(
-        subject(),
-        case.temporal_clock_selections(),
-        ModelCheckItem::DeadlockFreedom,
-        None,
-        None,
-        None,
-        None,
-    )
-    .expect("actual original certificate request");
-    let cancel = Cancel::new();
-    let _polls = cancel.count_charges();
-    let mut grant = native_stream_test_grant(268_435_456);
-    grant.scalar_limits.work_units = work_units;
-    let owner = grant.budget(&cancel);
-    let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
-    let (record, outcome, previous, output) = case.scoped_diagnostic_record(
-        subject(),
-        certificate,
-        &cancel,
-        &diagnostics,
-        output_admission,
-    );
-    assert!(previous.is_none());
-    let Some(Ok(withheld)) = output else {
-        panic!("the producer reserves output before its first work charge");
-    };
-    assert!(!withheld.is_for_recording_observation());
-    let before_main = serde_json::to_value(outcome.as_ref().unwrap().as_ref().unwrap())
-        .expect("actual independently prepared main outcome");
-    let original = record
-        .terminal_holder()
-        .expect("actual native terminal")
-        .load_buffering_diagnostics()
-        .expect("actual native RA field");
-    let Some(BudgetStop::Accounting(accounting)) = original.budget_stop() else {
-        panic!("actual first diagnostic work denial owns its Accounting record");
-    };
-    assert!(!original.is_complete());
-    assert!(original.warnings().is_empty());
-    assert!(original.point().is_none());
-    let usage = original.usage();
-    assert_eq!(usage, owner.usage());
-    let next = accounting.next_charge.clone();
-    let reservation = fsl_replay::DiagnosticStreamReservation::retained_bytes();
-    if work_units == 0 {
-        assert_eq!(usage.work_units, 0);
-        assert_eq!(usage.retained_bytes, reservation);
-        assert_eq!(next, Integer::from(1_u64));
-    } else {
-        let (consumed, retained, attempted) = if source {
-            (996_989_820, 717_073, 3_790_598_u64)
-        } else {
-            (996_371_474, 785_496, 81_528_192_u64)
-        };
-        assert_eq!(usage.work_units, consumed);
-        assert_eq!(usage.retained_bytes, retained);
-        assert_eq!(next, Integer::from(attempted));
-        assert!(next > Integer::from(work_units - usage.work_units));
-    }
-    let assert_original = |stop: &filament_exact::Incomplete| {
-        assert_eq!(stop.limit_kind, LimitKind::WorkUnits);
-        assert_eq!(stop.limit, work_units);
-        assert_eq!(stop.consumed, usage.work_units);
-        assert_eq!(stop.charge_point, ChargePoint::GraphEdge);
-        assert_eq!(stop.next_charge, next);
-    };
-    assert_original(accounting);
-    let settled_charges = cancel.charges();
-    owner.cancel(CancelCause::Requested);
-    drop(diagnostics);
-    drop(owner);
-    let native =
-        fsl_analyze::analyze::try_project_native_protocol_record((record, outcome, previous, None))
-            .unwrap_or_else(|_| panic!("original nonnegative Accounting record projects by move"));
-    let mut native = match fsl_analyze::analyze::try_record_native_protocol_record(native) {
-        Err(original) => original,
-        Ok(_) => {
-            panic!("Accounting must not be treated as universally fixed, allocation-free data")
-        }
-    };
-    assert!(native.2.is_none());
-    assert!(
-        native.3.is_none(),
-        "no new grant, reservation or output token"
-    );
-    assert!(native
-        .0
-        .protocol_check
-        .as_ref()
-        .unwrap()
-        .load_buffering_diagnostics()
-        .is_none());
-    let original = native
-        .0
-        .terminal_holder()
-        .expect("same retained native terminal")
-        .load_buffering_diagnostics()
-        .expect("same canonical native stream on storage refusal");
-    let DiagnosticWarningStream::Incomplete {
-        cause,
-        warnings,
-        usage: actual,
-    } = original
-    else {
-        panic!("original early work denial remains native Incomplete");
-    };
-    assert!(warnings.is_empty());
-    assert_eq!(*actual, usage);
-    assert!(
-        !cause.is_fixed_storage(),
-        "actual original owner policy for Accounting"
-    );
-    let Some(DiagnosticStop::Budget(BudgetStop::Accounting(accounting))) = cause.native_stop()
-    else {
-        panic!("same original typed Accounting cause, not a later storage/cancellation cause");
-    };
-    assert_original(accounting);
-    assert_eq!(
-        serde_json::to_value(native.1.as_ref().unwrap().as_ref().unwrap()).unwrap(),
-        before_main
-    );
-    assert_eq!(cancel.charges(), settled_charges);
-    native.3 = Some(Ok(withheld));
-    let (record, outcome, previous, output) =
-        fsl_analyze::analyze::try_record_native_protocol_record(native)
-            .unwrap_or_else(|_| panic!("the original reservation admits this accounting stop"));
-    assert!(previous.is_none());
-    assert!(output.is_none(), "the reservation was consumed once");
-    let recorded = record
-        .protocol_load_buffering_diagnostics()
-        .expect("the terminal link resolves")
-        .expect("the same recorded diagnostic");
-    let DiagnosticWarningStream::Incomplete {
-        cause,
-        warnings,
-        usage: actual,
-    } = recorded.native()
-    else {
-        panic!("retry must preserve the diagnostic stop");
-    };
-    assert!(warnings.is_empty());
-    assert_eq!(*actual, usage);
-    let Some(DiagnosticStop::Budget(BudgetStop::Accounting(accounting))) = cause.native_stop()
-    else {
-        panic!("retry must retain the original accounting cause");
-    };
-    assert_original(accounting);
-    assert_eq!(
-        serde_json::to_value(outcome.as_ref().unwrap().as_ref().unwrap()).unwrap(),
-        before_main
-    );
-    assert_eq!(cancel.charges(), settled_charges);
-    assert_eq!(cancel.tripped(), None);
 }
 
 /// Source-only: the original strict Reader has no protocol-reference body arm.

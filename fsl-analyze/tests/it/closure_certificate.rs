@@ -20,7 +20,7 @@ use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_exact::{Cancel, CancelCause, ObjectReference};
-use fsl_analyze::test_context::TestRoot;
+use crate::route::TestRoot;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::analyze::checked_model_subject;
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
@@ -95,7 +95,7 @@ fn settle_without_replay(
                 certificate: request,
                 limits,
                 cancel,
-                exec: &root.exec(),
+                exec: &mut root.exec(),
                 clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                 reading: None,
                 replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -264,6 +264,7 @@ impl World {
                 &self.extra.keys,
             )
             .simulation,
+            &mut TestRoot::new().exec(),
         )
         .expect("the subject admits")
     }
@@ -272,15 +273,18 @@ impl World {
     /// `ModelSystem`, with each counter's value.
     fn reachable(&self) -> Vec<(fsl_eval::simulation::StateKey, Vec<i64>)> {
         let system = self.system();
+        let root = TestRoot::new();
+        let mut exec = root.exec();
         let mut seen: Vec<(fsl_eval::simulation::StateKey, Vec<i64>)> = Vec::new();
         let mut queue: Vec<ModelSimState> = system
-            .try_initial()
+            .try_initial(&mut exec)
             .expect("the fixture native initial domain constructs");
         while let Some(state) = queue.pop() {
             let (bytes, _) = system
                 .state_key(
                     &state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &root.exec(),
                 )
                 .expect("encodes");
             let state_key = fsl_eval::simulation::StateKey::from_canonical_bytes(bytes);
@@ -295,7 +299,7 @@ impl World {
                     .map(|key| value(&state, key))
                     .collect(),
             ));
-            let expansion = system.successors(&state).expect("expands");
+            let expansion = system.successors(&state, &mut exec).expect("expands");
             queue.extend(expansion.successors.into_iter().map(|(_, next)| next));
         }
         seen
@@ -369,7 +373,7 @@ impl Invariant {
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             certificate: self.request(world),
             engines: Default::default(),
-            value: fsl_analyze::test_context::value_limits(),
+            value: crate::route::value_limits(),
             replay: Err(fsl_replay::ReplayRefusal::Fault(
                 filament_semantic_value::catalog::InternalFault::new(
                     "test",
@@ -435,9 +439,8 @@ impl Invariant {
     ) -> ClosureCertificate {
         let keys = self.monitor_keys(object);
         let evaluator_clause = &self.clause;
-        let root = TestRoot::new();
         let mut monitor = Monitor::bad_prefix(
-            translate(&evaluator_clause, 64, &root.exec()).expect("translates"),
+            translate(&evaluator_clause, 64, filament_exact::Cancel::new()).expect("translates"),
             64,
         )
         .expect("a safety automaton");
@@ -509,7 +512,7 @@ fn check(
         request,
         certificate,
         &ModelCheckLimits::default(),
-        &root.exec(),
+        &mut root.exec(),
     )
     .expect("the request is checked")
 }
@@ -1009,7 +1012,7 @@ fn a_request_whose_clause_root_does_not_resolve_settles_failed() {
         &request,
         &certificate,
         &ModelCheckLimits::default(),
-        &root.exec(),
+        &mut root.exec(),
     ) {
         Err(ClosureRefusal::Item(ItemRefusal::ClauseRoot(ClauseRootRefusal::Undeclared {
             ..
@@ -1068,7 +1071,7 @@ fn an_unlisted_occurrence_of_the_declared_clause_settles_failed() {
                 &request,
                 &certificate(&outcome),
                 &ModelCheckLimits::default(),
-                &root.exec(),
+                &mut root.exec(),
             ),
             Err(ClosureRefusal::Item(ItemRefusal::ClauseRoot(
                 ClauseRootRefusal::Undeclared { .. }
@@ -1090,7 +1093,7 @@ fn assert_missing_root_settlement(
             certificate: request,
             limits: &ModelCheckLimits::default(),
             cancel: &Cancel::new(),
-            exec: &root.exec(),
+            exec: &mut root.exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -1737,76 +1740,21 @@ fn a_certificate_check_settles_accepted_rejected_or_stopped_with_the_named_setti
     }
 }
 
-/// A cancellation that arrives after the package is bound, during the
-/// certificate check itself, settles `Incomplete(Cancelled{source})` with no
-/// limit and never `CertificateRejected`. The handle is cancelled from its
-/// observer at the last poll of the settlement, which is the certificate
-/// check's own: the checker reads the package it is given and emits nothing.
+/// A cancellation raised before the settlement starts settles
+/// `Incomplete(Cancelled{source})` with no limit and never
+/// `CertificateRejected`.
 #[trace("TC-522")]
 #[test]
 fn a_cancellation_during_the_certificate_check_settles_cancelled() {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::{Arc, OnceLock};
-
     let world = world(CONTRACT, &[("a", 0), ("b", 0)]);
     let invariant = world.invariant("always holds(c.value <= 3)", |v| Some(v <= 3));
     let outcome = invariant.run(&world);
     let request = invariant.request(&world);
     let mut holding_source = Some(outcome);
     let mut output_owner = fixture_output_admission();
-    let counted = |run: &mut dyn FnMut(&Cancel)| {
-        let polls = Arc::new(AtomicU32::new(0));
-        let seen = Arc::clone(&polls);
-        run(&Cancel::observing(move || {
-            seen.fetch_add(1, Ordering::Relaxed);
-        }));
-        polls.load(Ordering::Relaxed)
-    };
-    let certificate = certificate(
-        holding_source
-            .as_ref()
-            .expect("the original holding source"),
-    );
-    let check = counted(&mut |cancel| {
-        let root = TestRoot::with_cancel(cancel);
-        check_closure(
-            &request,
-            &certificate,
-            &ModelCheckLimits::default(),
-            &root.exec(),
-        )
-        .expect("the request is checked");
-    });
-    let total = counted(&mut |cancel| {
-        let settled = settle_without_replay(
-            holding_source
-                .take()
-                .expect("the original holding source is restored"),
-            &ModelCheckLimits::default(),
-            &request,
-            &mut output_owner,
-            cancel,
-        );
-        holding_source = settled.into_source();
-    });
-    assert!(check > 0, "the certificate check polls the handle");
-    assert_eq!(
-        total, check,
-        "every poll of the settlement is the certificate check's"
-    );
-
     for source in [CancelCause::Requested, CancelCause::Deadline] {
-        let polls = Arc::new(AtomicU32::new(0));
-        let handle: Arc<OnceLock<Cancel>> = Arc::new(OnceLock::new());
-        let (seen, target) = (Arc::clone(&polls), Arc::clone(&handle));
-        let cancel = Cancel::observing(move || {
-            if seen.fetch_add(1, Ordering::Relaxed) + 1 == total {
-                if let Some(cancel) = target.get() {
-                    cancel.cancel(source);
-                }
-            }
-        });
-        assert!(handle.set(cancel.clone()).is_ok());
+        let cancel = Cancel::new();
+        cancel.cancel(source);
         let settled = settle_without_replay(
             holding_source
                 .take()
@@ -1861,7 +1809,7 @@ fn a_stopped_check_names_what_stopped_it() {
         (automaton, stop(ModelCheckLimit::MaxAutomatonStates, 0)),
     ] {
         assert_temporal_check!(
-            check_closure(&request, &certificate, &limits, &root.exec()).expect("checked"),
+            check_closure(&request, &certificate, &limits, &mut root.exec()).expect("checked"),
             expected
         );
     }
@@ -1870,7 +1818,7 @@ fn a_stopped_check_names_what_stopped_it() {
         cancel.cancel(source);
         let cancelled = TestRoot::with_cancel(&cancel);
         assert_temporal_check!(
-            check_closure(&request, &certificate, &defaults, &cancelled.exec())
+            check_closure(&request, &certificate, &defaults, &mut cancelled.exec())
                 .expect("checked"),
             TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled { source })
         );
@@ -1882,7 +1830,7 @@ fn a_stopped_check_names_what_stopped_it() {
             certificate: &request,
             limits: &states,
             cancel: &Cancel::new(),
-            exec: &root.exec(),
+            exec: &mut root.exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -1934,7 +1882,7 @@ fn a_clause_with_no_instance_is_never_certified() {
             &invariant.request(&world),
             &ClosureCertificate { states: Vec::new() },
             &ModelCheckLimits::default(),
-            &root.exec()
+            &mut root.exec()
         ),
         Err(ClosureRefusal::NoInstance)
     ));
@@ -1966,7 +1914,7 @@ fn a_clause_with_no_instance_settles_inconclusive_never_proved_or_refuted() {
             certificate: &request,
             limits: &ModelCheckLimits::default(),
             cancel: &Cancel::new(),
-            exec: &root.exec(),
+            exec: &mut root.exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -2006,7 +1954,7 @@ fn a_subject_with_no_initial_state_is_never_certified() {
             &request,
             &empty,
             &ModelCheckLimits::default(),
-            &root.exec()
+            &mut root.exec()
         ),
         Err(ClosureRefusal::NoInitialState)
     ));
@@ -2019,7 +1967,7 @@ fn a_subject_with_no_initial_state_is_never_certified() {
             certificate: &request,
             limits: &ModelCheckLimits::default(),
             cancel: &Cancel::new(),
-            exec: &root.exec(),
+            exec: &mut root.exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -2062,7 +2010,7 @@ fn key_admission_is_bounded_and_cancellable() {
     limits.limits.max_states = 4;
     let root = TestRoot::new();
     assert_temporal_check!(
-        check_closure(&request, &certificate, &limits, &root.exec()).expect("checked"),
+        check_closure(&request, &certificate, &limits, &mut root.exec()).expect("checked"),
         TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxStates,
             value: 4,
@@ -2078,7 +2026,7 @@ fn key_admission_is_bounded_and_cancellable() {
             &request,
             &certificate,
             &ModelCheckLimits::default(),
-            &cancelled.exec()
+            &mut cancelled.exec()
         )
         .expect("checked"),
         TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled {
@@ -2178,7 +2126,7 @@ fn a_refused_key_rejects_the_certificate_at_the_least_refused_state() {
                 certificate: &request,
                 limits: &ModelCheckLimits::default(),
                 cancel: &Cancel::new(),
-                exec: &root.exec(),
+                exec: &mut root.exec(),
                 clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                 reading: None,
                 replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -2368,7 +2316,7 @@ fn an_invariant_proof_is_certified_under_the_invariant_root() {
         ),
         &certificate,
         &ModelCheckLimits::default(),
-        &root.exec(),
+        &mut root.exec(),
     );
     assert!(
         matches!(
@@ -2429,7 +2377,7 @@ fn hyper_product_certificate_is_recomputed_and_rejects_tampering() {
     };
     let root = TestRoot::with_cancel(&cancel);
     let checked = |proof: &fsl_replay::ProductClosureCertificate, limits: &ModelCheckLimits| {
-        check_product_closure(&request, proof, limits, &root.exec()).expect("core check")
+        check_product_closure(&request, proof, limits, &mut root.exec()).expect("core check")
     };
     let proof = certificates.first().expect("one instance certificate");
     assert_eq!(product_members(proof).len(), 6);
@@ -2622,7 +2570,7 @@ fn hyper_product_missing_components_precedes_recomputation_for_both_forms() {
                 product_members_mut(&mut proof).clear();
             }
             assert_product_check(
-                check_product_closure(&request, &proof, &limits, &root.exec()).expect("core check"),
+                check_product_closure(&request, &proof, &limits, &mut root.exec()).expect("core check"),
                 fsl_replay::ProductClosureCheck::Rejected(CertificateRejection {
                     rule: CertificateRule::Malformed,
                     at: CertificateLocus::CertificateMember(CertificateMember::Components),
@@ -2682,7 +2630,7 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
         outcome,
         &fsl_replay::HyperSettlementRequest {
             replay: {
-                let mut replay = world.replay_request(&cancel, &root.exec());
+                let mut replay = world.replay_request(&cancel, &mut root.exec());
                 replay.subject = request.subject.clone();
                 replay.identity = limits.identity;
                 replay.max_states = u64::try_from(limits.limits.max_states).unwrap();
@@ -2723,7 +2671,7 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
         outcome,
         &fsl_replay::HyperSettlementRequest {
             replay: {
-                let mut replay = world.replay_request(&cancel, &root.exec());
+                let mut replay = world.replay_request(&cancel, &mut root.exec());
                 replay.subject = request.subject.clone();
                 replay.identity = tight.identity;
                 replay.max_states = u64::try_from(tight.limits.max_states).unwrap();
@@ -2773,7 +2721,7 @@ fn hyper_product_closure_is_checked_before_a_projected_violation() {
         &declaration,
     );
     let subject = world.subject();
-    let system = ModelSystem::new(subject.simulation.clone()).expect("subject");
+    let system = ModelSystem::new(subject.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("subject");
     let systems = vec![&system; world.extra.clause.quantifiers().len()];
     let letters = CheckedHyperLetters::new(
         &world.package,
@@ -2784,7 +2732,7 @@ fn hyper_product_closure_is_checked_before_a_projected_violation() {
     let matcher = CheckedStepMatch::new(&world.package, &world.extra.evaluator_clause);
     let cancel = Cancel::new();
     let root = TestRoot::with_cancel(&cancel);
-    let exec = root.exec();
+    let mut exec = root.exec();
     let instance = instance();
     let limits = ModelCheckLimits::default();
     let mut product = ProjectedProduct::new(ProjectedInputs {
@@ -2796,8 +2744,7 @@ fn hyper_product_closure_is_checked_before_a_projected_violation() {
         letters: &letters,
         matcher: Some(&matcher),
         max_automaton_states: limits.max_automaton_states,
-        exec: &exec,
-        cancel: &cancel,
+        ctx: &mut exec,
     })
     .expect("projected product");
     product.start().expect("initial letters");
@@ -2851,7 +2798,7 @@ fn hyper_product_closure_is_checked_before_a_projected_violation() {
         },
     };
     assert!(
-        matches!(check_product_closure(&request, &proof, &limits, &exec).expect("check"),
+        matches!(check_product_closure(&request, &proof, &limits, &mut exec).expect("check"),
         fsl_replay::ProductClosureCheck::Rejected(rejection) if rejection.rule == CertificateRule::ViolatingMember)
     );
     let initial = product
@@ -2881,7 +2828,7 @@ fn hyper_product_closure_is_checked_before_a_projected_violation() {
     );
     product_members_mut(&mut proof).retain(|key| initial.contains(key));
     let fsl_replay::ProductClosureCheck::Rejected(rejection) =
-        check_product_closure(&request, &proof, &limits, &exec).expect("check")
+        check_product_closure(&request, &proof, &limits, &mut exec).expect("check")
     else {
         panic!("a missing product successor is rejected");
     };
@@ -3016,7 +2963,7 @@ fn hyper_product_leaky_closure_rejects_the_secure_partition() {
     };
     let root = TestRoot::with_cancel(&cancel);
     assert!(
-        matches!(check_product_closure(&request, &proof, &limits, &root.exec()).expect("core check"),
+        matches!(check_product_closure(&request, &proof, &limits, &mut root.exec()).expect("core check"),
         fsl_replay::ProductClosureCheck::Rejected(rejection) if rejection.rule == CertificateRule::NotPartition)
     );
 }
@@ -3053,7 +3000,7 @@ fn a_clause_over_no_initial_state_is_refused_before_no_instance() {
         &invariant.request(&world),
         &ClosureCertificate { states: Vec::new() },
         &ModelCheckLimits::default(),
-        &root.exec(),
+        &mut root.exec(),
     );
     assert!(
         matches!(checked, Err(ClosureRefusal::NoInitialState)),

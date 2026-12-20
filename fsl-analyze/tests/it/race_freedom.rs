@@ -225,22 +225,22 @@ fn has_reachable_non_atomic_access<M: MemoryModel>(
     let system = case
         .concrete_system(selection, memory)
         .expect("protocol system");
-    let mut queue: VecDeque<_> = system.try_initial().expect("initial states settle").into();
+    let mut queue: VecDeque<_> = system.try_initial(&mut crate::route::TestRoot::new().exec()).expect("initial states settle").into();
     let mut seen = BTreeSet::new();
     while let Some(state) = queue.pop_front() {
-        let (key, _) = system.state_key(&state).expect("state key");
+        let (key, _) = system.state_key(&state, &crate::route::TestRoot::new().exec()).expect("state key");
         if !seen.insert(key) {
             continue;
         }
         let has_access = system
-            .has_non_atomic_access_at(&state)
+            .has_non_atomic_access_at(&state, &mut crate::route::TestRoot::new().exec())
             .expect("state access classification");
         if has_access {
             return true;
         }
-        let expansion = system.successors(&state).expect("state successors");
+        let expansion = system.successors(&state, &mut crate::route::TestRoot::new().exec()).expect("state successors");
         for (_, successor) in expansion.successors {
-            let (key, _) = system.state_key(&successor).expect("successor key");
+            let (key, _) = system.state_key(&successor, &crate::route::TestRoot::new().exec()).expect("successor key");
             if !seen.contains(&key) {
                 queue.push_back(successor);
             }
@@ -456,13 +456,13 @@ fn forged_race_under<M: MemoryModel>(
 ) -> TemporalCounterexample<ProtocolTransition> {
     let system = case.concrete_system(selection, memory).expect("builds");
     let mut state = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("initial states settle")
         .remove(0);
     let mut prefix = Vec::new();
     for hop in path {
         let (transition, next) = system
-            .successors(&state)
+            .successors(&state, &mut crate::route::TestRoot::new().exec())
             .expect("expands")
             .successors
             .into_iter()
@@ -479,7 +479,7 @@ fn forged_race_under<M: MemoryModel>(
                 }
             })
             .unwrap_or_else(|| panic!("a step for the hop of the path is enabled"));
-        let (_, state_key) = SubjectSystem::state_key(&system, &next).expect("a key");
+        let (_, state_key) = SubjectSystem::state_key(&system, &next, &crate::route::TestRoot::new().exec()).expect("a key");
         prefix.push(ModelStep {
             transition: system.reported(transition, &next).expect("reports"),
             post_state: state_key,
@@ -751,20 +751,20 @@ fn a_store_after_the_send_races_with_the_receivers_load() {
 /// criterion; it backs a refusal no AC names.
 #[test]
 fn the_race_freedom_item_over_a_model_subject_is_refused() {
-    use crate::counter::{package_with_clauses, subject as model_subject, CONTRACT, UNLIMITED};
+    use crate::counter::{package_with_clauses, subject as model_subject, CONTRACT};
     let documents = ModelDocuments::new(crate::counter::document(false));
     let (package, _) = package_with_clauses(&documents.document, CONTRACT, &[]);
     let mut documents = documents;
     let start = documents.start("s0", &[("c", 0)]);
     let second = start.clone();
-    let subject = model_subject(&package, &documents, vec![start], &["c"], UNLIMITED);
+    let subject = model_subject(&package, &documents, vec![start], &["c"]);
     let refusal = fsl_analyze::model_check::check_model(
         fsl_analyze::model_check::ModelCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
-            subject: model_subject(&package, &documents, vec![second], &["c"], UNLIMITED),
+            subject: model_subject(&package, &documents, vec![second], &["c"]),
             item: ModelCheckItem::RaceFreedom,
             max_depth: None,
             limits: ModelCheckLimits::default(),
@@ -1145,13 +1145,13 @@ fn tso_keys_after(case: &Case, path: &[Hop]) -> Vec<Json> {
         .concrete_system(&tso(), Tso::default())
         .expect("builds");
     let mut state = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("initial states settle")
         .remove(0);
     let mut keys = Vec::new();
     for hop in path {
         let (_, next) = system
-            .successors(&state)
+            .successors(&state, &mut crate::route::TestRoot::new().exec())
             .expect("expands")
             .successors
             .into_iter()
@@ -1161,7 +1161,7 @@ fn tso_keys_after(case: &Case, path: &[Hop]) -> Vec<Json> {
                 Hop::Node(node) | Hop::At(node, _) => is_at(transition, node),
             })
             .unwrap_or_else(|| panic!("a step for the hop of the path is enabled"));
-        let (key, _) = system.state_key(&next).expect("a key");
+        let (key, _) = system.state_key(&next, &crate::route::TestRoot::new().exec()).expect("a key");
         keys.push(serde_json::from_slice::<Json>(&key).expect("JSON"));
         state = next;
     }

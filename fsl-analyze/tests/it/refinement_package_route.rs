@@ -5,7 +5,7 @@
 //! claim only by a certificate of that claim's own refinement.
 
 use filament_exact::Cancel;
-use fsl_analyze::test_context::TestRoot;
+use crate::route::TestRoot;
 use fsl_analyze::model_check::{
     check_refinement, FingerprintBits, FingerprintOptions, FingerprintSeed, RefinementCheckRequest,
 };
@@ -196,7 +196,7 @@ fn certificate(
             retained: None,
         },
         &Cancel::new(),
-        &root.exec(),
+        &mut root.exec(),
     )
     .expect("the package refinement is checked");
     let SafetyOutcome::Holds { certificate, .. } = checked.safety else {
@@ -248,7 +248,7 @@ fn a_clean_fingerprinted_package_refinement_is_inconclusive() {
             retained: None,
         },
         &Cancel::new(),
-        &root.exec(),
+        &mut root.exec(),
     )
     .expect("the package refinement is checked");
     let SafetyOutcome::FingerprintComplete {
@@ -277,7 +277,7 @@ fn check(
         request,
         certificate,
         &ModelCheckLimits::default(),
-        &root.exec(),
+        &mut root.exec(),
     )
 }
 
@@ -423,7 +423,7 @@ fn a_certificate_of_the_package_s_other_refinement_does_not_settle_the_claim_on_
             retained: None,
         },
         &Cancel::new(),
-        &root.exec(),
+        &mut root.exec(),
     )
     .expect("the twin refinement is checked");
     let SafetyOutcome::Holds { certificate, .. } = checked.safety else {

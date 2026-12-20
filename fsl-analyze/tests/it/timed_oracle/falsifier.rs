@@ -21,8 +21,8 @@ use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use std::cell::RefCell;
 
 use filament_exact::{Identifier, Integer, Rational, Value};
-use fsl_analyze::test_context::TestRoot;
-use fsl_foundation::exec::Exec;
+use crate::route::TestRoot;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
     step_rewards, ModelSimState, ModelSystem, TimedState, TimedSystem,
@@ -574,7 +574,7 @@ impl<L: ModelLetters> TemporalLetters for Letters<'_, L> {
         &mut self,
         atom: filament_checked::model::temporal::FormulaNodeId,
         position: TemporalPosition,
-        exec: &Exec<'_>,
+        exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let index = usize::try_from(position.index()).expect("a represented position");
         Ok(self
@@ -585,7 +585,7 @@ impl<L: ModelLetters> TemporalLetters for Letters<'_, L> {
     fn activation(
         &mut self,
         _position: TemporalPosition,
-        _exec: &Exec<'_>,
+        _exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         Ok(AtomReading::True)
     }
@@ -611,7 +611,7 @@ pub(super) fn holds(
             instance: &instance,
             states: &behaviour.states,
         },
-        &TestRoot::new().exec(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the formula evaluates");
     match outcome {
@@ -638,13 +638,13 @@ pub(super) fn truths(
         .node_id(evaluator_clause.formula().root().index())
         .expect("the root has an identity");
     let context = TestRoot::new();
-    let exec = context.exec();
+    let mut exec = context.exec();
     behaviour
         .states
         .iter()
         .map(|state| {
             match model
-                .atom(root, &instance, state, &exec)
+                .atom(root, &instance, state, &mut exec)
                 .expect("the predicate reads")
             {
                 AtomReading::True => true,

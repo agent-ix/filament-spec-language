@@ -3,18 +3,22 @@
 //! QSL-3501), checked against record octets written from FR-201's record
 //! form for four fair profiles, then compared with the checker-path
 //! document only here.
+use crate::route::TestRoot;
 use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
 use crate::timed_world;
 use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
-use filament_exact::{Cancel, CancelCause, LimitKind, Meter};
+use filament_exact::{Cancel, CancelCause};
+use fsl_replay_certificate_check::probability_certificate::{ProbabilityBounds, ProbabilityCheck};
 use fsl_analyze::analyze::{
     admit_fair_profile, fairness_records, long_run_document, long_run_subject, measure_objective,
     write_timed_fair_document,
 };
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
-use fsl_replay::{FairnessRecord, MeasurePayoffKind, ProbabilityDocumentError};
+use fsl_replay::{
+    FairnessRecord, MeasurePayoffKind, ProbabilityDocumentError, ProbabilityDocumentLimits,
+};
 use ix_trace_rs::trace;
 
 /// FR-201's canonical record: `{fairness_kind, granularity, target:
@@ -49,8 +53,28 @@ fn derive(
     cancel: &Cancel,
 ) -> Result<Vec<Vec<u8>>, ProbabilityDocumentError> {
     let limits = limits();
-    let mut meter = Meter::new(limits.accounting).with_cancel(cancel.clone());
-    fairness_records(system, claim, limits, cancel, &mut meter, &mut 0)
+    let root = TestRoot::with_cancel(cancel);
+    fairness_records(
+        system,
+        claim,
+        limits,
+        cancel,
+        &fsl_replay_spine::route::route_exec(root.bounds()),
+        &mut 0,
+    )
+}
+
+/// A fairness record read from its canonical octets under a probability check
+/// observing `cancel`.
+fn read_record(
+    octets: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    storage: &mut u64,
+) -> Result<FairnessRecord, ProbabilityDocumentError> {
+    let bounds = ProbabilityBounds::new(&limits, cancel);
+    let check = ProbabilityCheck::start(&bounds);
+    FairnessRecord::from_canonical_bytes(octets, limits, cancel, &check, storage)
 }
 
 const BOUNDED_FAIR: &str = "probabilistic Likely using ev on M over (m: M::Msg) under every scheduler fair weak Msg::send_a fair strong each Msg::send_b on origin { probability >= 0.95 [ eventually[0,2] holds(m.delivered) ] }\n";
@@ -69,7 +93,7 @@ fn bounded_fair_records_are_canonical_sorted_and_deduplicated() {
         ),
     ] {
         let world = World::new(&prob_world::link(&claim));
-        let system = ModelSystem::new(world.subject().simulation).unwrap();
+        let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
         let claim = world.claim("Likely");
         let (package, node) = declaring(&system, claim.claim());
         assert_eq!(
@@ -98,7 +122,7 @@ fn bounded_fair_records_equal_the_checker_documents() {
             filament_canonical::to_vec(&parsed, filament_canonical::Limits::new(u64::MAX)).unwrap()
         })
         .collect();
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     assert_eq!(
         derive(&system, world.claim("Likely"), &Cancel::new()).unwrap(),
         checker
@@ -112,7 +136,7 @@ fn cyclic_mdp_fair_records() {
     let world = World::new(&prob_world::link(
         "probabilistic Fair using inf on M over (m: M::Msg) under every scheduler fair strong Msg::send_a on origin { probability >= 0.5 [ eventually holds(m.delivered) ] }\n",
     ));
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let claim = world.claim("Fair");
     let (package, node) = declaring(&system, claim.claim());
     assert_eq!(
@@ -221,7 +245,7 @@ fn timed_fair_writer_carries_the_records() {
         claim,
         fsl_replay::TimedProbabilityForm::ExpectedElapsed,
     );
-    let bytes = write_timed_fair_document(&system, claim, &elapsed, limits, &cancel).unwrap();
+    let bytes = write_timed_fair_document(&system, claim, &elapsed, limits, &cancel, &fsl_replay_spine::route::route_exec(TestRoot::new().bounds())).unwrap();
     let written: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     let expected: serde_json::Value =
         serde_json::from_slice(&record("strong", "whole", &package, &node, "send")).unwrap();
@@ -229,7 +253,6 @@ fn timed_fair_writer_carries_the_records() {
         written["objective"]["fairness"],
         serde_json::json!([expected])
     );
-    let mut meter = Meter::new(limits.accounting).with_cancel(cancel.clone());
     let octets = serde_json::to_vec(&written["objective"]["fairness"][0]).unwrap();
     let octets = filament_canonical::to_vec(
         &filament_canonical::read(&octets, u64::MAX).unwrap(),
@@ -237,19 +260,18 @@ fn timed_fair_writer_carries_the_records() {
     )
     .unwrap();
     let decoded =
-        FairnessRecord::from_canonical_bytes(&octets, limits, &cancel, &mut meter, &mut 0).unwrap();
-    let expected = FairnessRecord::from_canonical_bytes(
+        read_record(&octets, limits, &cancel, &mut 0).unwrap();
+    let expected = read_record(
         &record("strong", "whole", &package, &node, "send"),
         limits,
         &cancel,
-        &mut meter,
         &mut 0,
     )
     .unwrap();
     assert_eq!(decoded, expected);
     let reach = elapsed_document(&system, claim, fsl_replay::TimedProbabilityForm::Reach);
     assert!(matches!(
-        write_timed_fair_document(&system, claim, &reach, limits, &cancel),
+        write_timed_fair_document(&system, claim, &reach, limits, &cancel, &fsl_replay_spine::route::route_exec(TestRoot::new().bounds())),
         Err(ProbabilityDocumentError::ObjectiveMismatch)
     ));
     let unfair = timed_world(false);
@@ -261,7 +283,7 @@ fn timed_fair_writer_carries_the_records() {
         fsl_replay::TimedProbabilityForm::ExpectedElapsed,
     );
     assert!(matches!(
-        write_timed_fair_document(&unfair_system, unfair_claim, &elapsed, limits, &cancel),
+        write_timed_fair_document(&unfair_system, unfair_claim, &elapsed, limits, &cancel, &fsl_replay_spine::route::route_exec(TestRoot::new().bounds())),
         Err(ProbabilityDocumentError::ObjectiveMismatch)
     ));
 }
@@ -299,21 +321,21 @@ fn long_run_fair_subject_and_records() {
     let world = growth(
         "probabilistic Growth using inf on M over (s: M::Server) under every scheduler fair weak Server::grow on origin { long_run_fraction holds(s.level = 99) >= rational(1,2) }",
     );
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let claim = world.claim("Growth");
     let (package, node) = declaring(&system, claim.claim());
     let cancel = Cancel::new();
     let limits = limits();
-    let mut meter = Meter::new(limits.accounting).with_cancel(cancel.clone());
-    let subject = long_run_subject(&system, claim, limits, &cancel, &mut meter, &mut 0).unwrap();
+    let root = TestRoot::with_cancel(&cancel);
+    let exec = fsl_replay_spine::route::route_exec(root.bounds());
+    let subject = long_run_subject(&system, claim, limits, &cancel, &exec, &mut 0).unwrap();
     assert!(subject.binding.is_some());
     assert!(subject.workload.is_none());
     assert!(subject.weight.is_none());
-    let expected = FairnessRecord::from_canonical_bytes(
+    let expected = read_record(
         &record("weak", "whole", &package, &node, "grow"),
         limits,
         &cancel,
-        &mut Meter::new(limits.accounting),
         &mut 0,
     )
     .unwrap();
@@ -328,14 +350,14 @@ fn long_run_subject_refusals() {
     let cancel = Cancel::new();
     let limits = limits();
     let read = |world: &World, name: &str, cancel: &Cancel| {
-        let system = ModelSystem::new(world.subject().simulation).unwrap();
-        let mut meter = Meter::new(limits.accounting).with_cancel(cancel.clone());
+        let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
+        let root = TestRoot::with_cancel(cancel);
         long_run_subject(
             &system,
             world.claim(name),
             limits,
             cancel,
-            &mut meter,
+            &fsl_replay_spine::route::route_exec(root.bounds()),
             &mut 0,
         )
         .map(|subject| {
@@ -470,24 +492,24 @@ const FAIR_GROWTH: &str = "probabilistic Growth using inf on M over (s: M::Serve
 #[test]
 fn long_run_document_members_match_hand_written_and_checker_readings() {
     let world = growth(FAIR_GROWTH);
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let claim = world.claim("Growth");
     let item = fsl_analyze::analyze::claim_identity(claim).unwrap();
     let cancel = Cancel::new();
     let limits = limits();
     let document =
-        long_run_document(&system, claim, &item, vec![], vec![], limits, &cancel, None).unwrap();
+        long_run_document(&system, claim, &item, vec![], vec![], limits, &cancel, &fsl_replay_spine::route::route_exec(TestRoot::with_cancel(&cancel).bounds())).unwrap();
     // Hand-written: the reached `level = 99` state is the post-state of the
     // initial state's one action.
     let binding = fsl_analyze::analyze::claim_binding(&system, claim)
         .unwrap()
         .expect("an `over` binding");
     let initial = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let actions = system
-        .actions_with_cancel(&initial, &cancel)
+        .actions(&initial, &mut TestRoot::with_cancel(&cancel).exec())
         .unwrap()
         .unwrap();
     let [action] = actions.as_slice() else {
@@ -502,8 +524,7 @@ fn long_run_document_members_match_hand_written_and_checker_readings() {
     let raw = system
         .state_key(
             grown,
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-        )
+            filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
         .unwrap()
         .0;
     let grown = fsl_replay::model_state_product_key(Some(&binding.reference), &raw).unwrap();
@@ -514,14 +535,12 @@ fn long_run_document_members_match_hand_written_and_checker_readings() {
     );
     assert_eq!(document.predicate_states, vec![grown]);
     let (package, node) = declaring(&system, claim.claim());
-    let mut meter = Meter::new(limits.accounting).with_cancel(cancel.clone());
     assert_eq!(
         document.fairness,
-        vec![FairnessRecord::from_canonical_bytes(
+        vec![read_record(
             &record("weak", "whole", &package, &node, "grow"),
             limits,
             &cancel,
-            &mut meter,
             &mut 0
         )
         .unwrap()]
@@ -592,7 +611,7 @@ fn weighted_long_run_document_carries_the_reward_objective() {
     let weighted = growth(
         "probabilistic Growth using inf on M over (s: M::Server) under Steady on origin { long_run_fraction holds(s.level = 99) weighted by cost >= rational(1,2) }",
     );
-    let system = ModelSystem::new(weighted.subject().simulation).unwrap();
+    let system = ModelSystem::new(weighted.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let claim = weighted.claim("Growth");
     let item = fsl_analyze::analyze::claim_identity(claim).unwrap();
     let cancel = Cancel::new();
@@ -605,7 +624,7 @@ fn weighted_long_run_document_carries_the_reward_objective() {
         vec![],
         limits,
         &cancel,
-        None,
+        &fsl_replay_spine::route::route_exec(TestRoot::with_cancel(&cancel).bounds()),
     )
     .unwrap();
     assert_eq!(document.weight.name.as_str(), "cost");
@@ -623,11 +642,11 @@ fn weighted_long_run_document_carries_the_reward_objective() {
         fsl_replay::LongRunOptimization::Workload
     );
     assert!(matches!(
-        long_run_document(&system, claim, &item, vec![], vec![], limits, &cancel, None),
+        long_run_document(&system, claim, &item, vec![], vec![], limits, &cancel, &fsl_replay_spine::route::route_exec(TestRoot::with_cancel(&cancel).bounds())),
         Err(ProbabilityDocumentError::Unsupported)
     ));
     let unweighted = growth(FAIR_GROWTH);
-    let system = ModelSystem::new(unweighted.subject().simulation).unwrap();
+    let system = ModelSystem::new(unweighted.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let claim = unweighted.claim("Growth");
     let item = fsl_analyze::analyze::claim_identity(claim).unwrap();
     assert!(matches!(
@@ -639,7 +658,7 @@ fn weighted_long_run_document_carries_the_reward_objective() {
             vec![],
             limits,
             &cancel,
-            None,
+            &fsl_replay_spine::route::route_exec(TestRoot::with_cancel(&cancel).bounds()),
         ),
         Err(ProbabilityDocumentError::Unsupported)
     ));
@@ -651,40 +670,38 @@ fn weighted_long_run_document_carries_the_reward_objective() {
 #[test]
 fn producer_octets_read_back_as_the_checkers_record() {
     let world = World::new(&prob_world::link(BOUNDED_FAIR));
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let claim = world.claim("Likely");
     let octets = derive(&system, claim, &Cancel::new()).unwrap();
     assert_eq!(octets.len(), 2);
     let cancel = Cancel::new();
     let limits = limits();
-    let mut meter = Meter::new(limits.accounting).with_cancel(cancel.clone());
     let mut storage = 0;
     let record =
-        FairnessRecord::from_canonical_bytes(&octets[0], limits, &cancel, &mut meter, &mut storage)
+        read_record(&octets[0], limits, &cancel, &mut storage)
             .unwrap();
     // Re-reading the same octets yields an equal record, one type.
     let again =
-        FairnessRecord::from_canonical_bytes(&octets[0], limits, &cancel, &mut meter, &mut storage)
+        read_record(&octets[0], limits, &cancel, &mut storage)
             .unwrap();
     assert_eq!(record, again);
     assert_ne!(
         record,
-        FairnessRecord::from_canonical_bytes(&octets[1], limits, &cancel, &mut meter, &mut storage)
+        read_record(&octets[1], limits, &cancel, &mut storage)
             .unwrap()
     );
     for bad in [&b"[]"[..], b"{}", b"not json", &[0xff][..]] {
         assert!(matches!(
-            FairnessRecord::from_canonical_bytes(bad, limits, &cancel, &mut meter, &mut storage),
+            read_record(bad, limits, &cancel, &mut storage),
             Err(ProbabilityDocumentError::MalformedMember("objective"))
         ));
     }
 }
 
 /// A fair profile's records cost the item what their derivation costs and
-/// nothing more: the measure objective of a fair quantile charges the work
-/// and storage of the same quantile without its fairness clause plus those
-/// of the claim's fairness records, so no record is read back from its
-/// octets on the item's meter.
+/// nothing more: the measure objective of a fair quantile retains the
+/// storage of the same quantile without its fairness clause plus that of the
+/// claim's fairness records, so no record is read back from its octets.
 #[trace("FR-201-AC-48")]
 #[test]
 fn fair_records_charge_only_their_derivation() {
@@ -694,12 +711,13 @@ fn fair_records_charge_only_their_derivation() {
     let cancel = Cancel::new();
     let charged = |source: &str, records: bool| {
         let world = World::new(&prob_world::link(source));
-        let system = ModelSystem::new(world.subject().simulation).unwrap();
+        let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
         let claim = world.claim("FairQuantile");
-        let mut meter = Meter::new(limits.accounting).with_cancel(cancel.clone());
+        let root = TestRoot::with_cancel(&cancel);
+        let exec = fsl_replay_spine::route::route_exec(root.bounds());
         let mut storage = 0;
         if records {
-            fairness_records(&system, claim, limits, &cancel, &mut meter, &mut storage).unwrap();
+            fairness_records(&system, claim, limits, &cancel, &exec, &mut storage).unwrap();
         } else {
             measure_objective(
                 &system,
@@ -707,17 +725,15 @@ fn fair_records_charge_only_their_derivation() {
                 MeasurePayoffKind::Satisfied,
                 limits,
                 &cancel,
-                &mut meter,
+                &exec,
                 &mut storage,
             )
             .unwrap();
         }
-        (meter.consumed(LimitKind::WorkUnits), storage)
+        storage
     };
-    let (fair_work, fair_storage) = charged(fair, false);
-    let (plain_work, plain_storage) = charged(&unfair, false);
-    let (record_work, record_storage) = charged(fair, true);
-    assert!(record_work > 0, "the records' derivation charges work");
-    assert_eq!(fair_work, plain_work + record_work);
+    let fair_storage = charged(fair, false);
+    let plain_storage = charged(&unfair, false);
+    let record_storage = charged(fair, true);
     assert_eq!(fair_storage, plain_storage + record_storage);
 }

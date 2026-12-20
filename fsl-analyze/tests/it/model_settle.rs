@@ -37,7 +37,8 @@ use fsl_replay::{
 };
 use ix_trace_rs::trace;
 
-use crate::counter::{subject, CONTRACT, UNLIMITED};
+use crate::counter::{subject, CONTRACT};
+use crate::route::TestRoot;
 
 #[path = "model_settle/replay_contracts.rs"]
 mod replay_contracts;
@@ -274,14 +275,15 @@ fn a_counterexample_the_model_does_not_take_refuses_with_no_result() {
     let payload = counterexample(&case);
 
     let mut altered = payload.clone();
-    let system = fsl_eval::simulation::model::ModelSystem::new(case.subject().simulation)
+    let system = fsl_eval::simulation::model::ModelSystem::new(case.subject().simulation, &mut crate::route::TestRoot::new().exec())
         .expect("the model admits");
     let (bytes, _) = system
         .state_key(
             &system
-                .initial_states()
+                .initial_states(&TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[0],
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &TestRoot::new().exec(),
         )
         .expect("encodes");
     let recorded = fsl_eval::simulation::StateKey::from_canonical_bytes(bytes);
@@ -469,6 +471,7 @@ fn settle(
             certificate: &case.request(),
             limits: &ModelCheckLimits::default(),
             cancel: &Cancel::new(),
+            exec: &mut TestRoot::new().exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Ok(case.replay_data()),
@@ -616,18 +619,14 @@ fn each_outcome_settles_its_row_of_the_map() {
     }
 }
 
-/// FR-127-AC-16: a stop by an exhausted meter counter or by the candidate
-/// bound settles `failed`, `resource-incomplete`, `unavailable`,
+/// FR-127-AC-16: a stop by the candidate bound settles `failed`, `resource-incomplete`, `unavailable`,
 /// `Incomplete(LimitReached{limit, value, setting})`, category incomplete,
-/// for `work_units` 0, `value_occurrences` 7, `integer_bits` `u64::MAX` and
-/// `max_candidates` 1. Each setting is the FR-255 accounting or expansion
-/// name, never `meter`, a bare counter or a bare `max_candidates`, and the
-/// settings operation accepts each accounting name to raise that bound (the
-/// settings table registers no `expansion.*` row yet).
+/// for `max_candidates` 1. The setting is the FR-255 expansion name, never a
+/// bare `max_candidates`, and the settings operation accepts it to raise that
+/// bound (the settings table registers no `expansion.*` row yet).
 #[trace("TC-522", "FR-127-AC-16")]
 #[test]
-fn a_meter_or_candidate_stop_settles_naming_its_setting() {
-    use filament_exact::LimitKind;
+fn a_candidate_stop_settles_naming_its_setting() {
     use fsl_replay::CallerLimits;
 
     let case = case(CONTRACT, &[0]);
@@ -635,33 +634,6 @@ fn a_meter_or_candidate_stop_settles_naming_its_setting() {
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     for (limit, value, name, setting, operand) in [
-        (
-            ModelCheckLimit::EvaluationMeter {
-                counter: LimitKind::WorkUnits,
-            },
-            0,
-            "work_units",
-            "accounting.work_units",
-            "accounting.work_units=1",
-        ),
-        (
-            ModelCheckLimit::EvaluationMeter {
-                counter: LimitKind::ValueOccurrences,
-            },
-            7,
-            "value_occurrences",
-            "accounting.value_occurrences",
-            "accounting.value_occurrences=8",
-        ),
-        (
-            ModelCheckLimit::EvaluationMeter {
-                counter: LimitKind::IntegerBits,
-            },
-            u64::MAX,
-            "integer_bits",
-            "accounting.integer_bits",
-            "accounting.integer_bits=1",
-        ),
         (
             ModelCheckLimit::MaxCandidates,
             1,
@@ -701,7 +673,7 @@ fn a_meter_or_candidate_stop_settles_naming_its_setting() {
         assert_eq!(record.limit_reached(), Some(reached));
         assert_eq!(limit.as_str(), name);
         assert_eq!(limit.setting(), setting);
-        assert!(!matches!(setting, "meter" | "max_candidates"));
+        assert!(setting != "max_candidates");
         assert!(!setting.eq(name), "no bare counter name: {setting}");
         CallerLimits::from_operands([operand]).expect("the settings operation accepts the name");
     }
@@ -727,6 +699,7 @@ fn a_deadlock_violation_settles_refuted_through_its_replay() {
             certificate: &case.request(),
             limits: &ModelCheckLimits::default(),
             cancel: &Cancel::new(),
+            exec: &mut TestRoot::new().exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Ok(case.replay_data()),
@@ -786,6 +759,7 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
             certificate: &case.request(),
             limits: &ModelCheckLimits::default(),
             cancel: &Cancel::new(),
+            exec: &mut TestRoot::new().exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Ok(case.replay_data()),
@@ -807,14 +781,15 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
     assert_eq!(parity.label(), ResultLabel::Inconclusive);
 
     let mut altered = counterexample(&case);
-    let system = fsl_eval::simulation::model::ModelSystem::new(case.subject().simulation)
+    let system = fsl_eval::simulation::model::ModelSystem::new(case.subject().simulation, &mut crate::route::TestRoot::new().exec())
         .expect("the model admits");
     let (bytes, _) = system
         .state_key(
             &system
-                .initial_states()
+                .initial_states(&TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[0],
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &TestRoot::new().exec(),
         )
         .expect("encodes");
     altered.prefix[0].post_state = fsl_eval::simulation::StateKey::from_canonical_bytes(bytes);
@@ -824,6 +799,7 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
             certificate: &case.request(),
             limits: &ModelCheckLimits::default(),
             cancel: &Cancel::new(),
+            exec: &mut TestRoot::new().exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Ok(case.replay_data()),
@@ -842,6 +818,7 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
             certificate: &case.request(),
             limits: &ModelCheckLimits::default(),
             cancel: &Cancel::new(),
+            exec: &mut TestRoot::new().exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Err(ReplayRefusal::Fault(InternalFault::new(
@@ -922,6 +899,7 @@ fn an_undefined_terminal_predicate_reproduces_and_a_deadlock_kind_settles_the_sa
             certificate: &case.request(),
             limits: &ModelCheckLimits::default(),
             cancel: &Cancel::new(),
+            exec: &mut TestRoot::new().exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Ok(case.replay_data()),
@@ -1000,7 +978,6 @@ fn an_invariant_counterexample_replays_by_the_invariant_rule() {
                 &case.documents,
                 case.initial.clone(),
                 &["c"],
-                UNLIMITED,
             ),
             item: ModelCheckItem::Invariant {
                 clause: fsl_replay::InvariantClause::of(clause),
@@ -1136,7 +1113,6 @@ fn invariant_en1_spill_preserves_fingerprinted_violation_replay() {
                     &case.documents,
                     case.initial.clone(),
                     &["c"],
-                    UNLIMITED,
                 ),
                 item: ModelCheckItem::Invariant {
                     clause: fsl_replay::InvariantClause::of(clause),
@@ -1246,6 +1222,7 @@ fn automatic_model_readmission_keeps_the_callers_original_cancellation() {
                     reading: None,
                     replay: Ok(case.replay_data()),
                     cancel: &cancel,
+                    exec: &mut TestRoot::with_cancel(&cancel).exec(),
                 },
                 &mut output_admission,
             )
@@ -1345,6 +1322,7 @@ fn source_model_replay_retains_the_original_emission_output_denial() {
             certificate: &certificate,
             limits: &ModelCheckLimits::default(),
             cancel: &Cancel::new(),
+            exec: &mut TestRoot::new().exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Ok(case.replay_data()),

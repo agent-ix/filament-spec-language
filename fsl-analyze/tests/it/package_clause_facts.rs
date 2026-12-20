@@ -578,8 +578,8 @@ fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
         })
         .collect();
     let evaluator_clause = &clause;
-    let root = fsl_analyze::test_context::TestRoot::new();
-    let exec = root.exec();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let window = fsl_eval::temporal::TimestampedTrace::admit_progressed(
         &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&evaluator_clause),
         observations,
@@ -590,7 +590,7 @@ fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
             execution: ProgressClosure::Open,
             lower_boundary: fsl_eval::temporal::LowerBoundary::AuthoritativeOrigin,
         },
-        &exec,
+        &mut exec,
     )
     .expect("original temporal profile")
     .expect("original progress");
@@ -608,7 +608,7 @@ fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
                 classes: &[],
                 silent_from: Some(u64::try_from(window.observed()).expect("observed length")),
             },
-            exec: &exec,
+            ctx: &mut exec,
         },
         &fsl_eval::temporal::PackageAggregateFacts {
             facts: clause.aggregates(),

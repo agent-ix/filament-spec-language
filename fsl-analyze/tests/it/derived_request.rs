@@ -141,7 +141,7 @@ fn zone_run<'w>(
     let obligation = fsl_route::deadlock::ItemObligation {
         subject: native
             .subject
-            .to_settlement_scope(output_owner)
+            .to_settlement_scope(output_owner, TestRoot::new().bounds(), TestRoot::new().exec().builder())
             .expect("the original request owner funds its scope metadata"),
         kind: native.kind.clone(),
         reductions: native.reductions.clone(),
@@ -386,7 +386,7 @@ fn a_derived_items_caller_limits_reach_en6() {
     let deadlock = |written: &WrittenRequest<SubjectIdentity>, max_clocks: NonZeroU64| {
         let mut output_owner = output_owner();
         let timed =
-            TimedSystem::with_max_clocks(&system, "M", max_clocks).expect("a timed subject");
+            TimedSystem::with_max_clocks(&system, "M", max_clocks, &TestRoot::new().exec()).expect("a timed subject");
         let run = zone_run(
             &world,
             written,
@@ -757,7 +757,7 @@ fn a_derived_run_settles_only_through_its_joined_adapter() {
             obligation: fsl_route::deadlock::ItemObligation {
                 subject: native
                     .subject
-                    .to_settlement_scope(&mut output_owner)
+                    .to_settlement_scope(&mut output_owner, TestRoot::new().bounds(), TestRoot::new().exec().builder())
                     .expect("the original owner funds its scope"),
                 kind: native.kind.clone(),
                 reductions: native.reductions.clone(),

@@ -103,7 +103,6 @@ pub(crate) fn replayed(
 ) -> RefinementTraceSettlement {
     replay_refinement_trace(
         &fsl_replay::RefinementReplayRequest {
-            cancel: &filament_exact::Cancel::new(),
             subject: fsl_replay::SimulationCertificateRequest {
                 concrete_protocol_binding: None,
                 abstract_protocol_binding: None,
@@ -119,6 +118,7 @@ pub(crate) fn replayed(
             retained: None,
         },
         payload,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the trace replays")
 }

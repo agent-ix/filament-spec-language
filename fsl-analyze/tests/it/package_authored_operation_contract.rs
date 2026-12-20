@@ -4,7 +4,6 @@
 use crate::analyze_cli_support::{
     analyze, counter_request, label, package_selection, Workspace, HANDOFF,
 };
-use crate::counter::UNLIMITED;
 use crate::graph_world::{config_kernel_world_over, config_version, World, CONFIG_CONTRACT};
 use fsl_analyze::contract_check::{check_contract, ContractOutcome, ContractRequest};
 use fsl_eval::simulation::model::PackageModelInput;
@@ -123,7 +122,7 @@ fn native_invariant_issuer_keeps_scope_and_first_output_denial_on_both_routes() 
             SubjectPackage::Package(package_owner),
         ] {
             let mut subject = fsl_replay::checked_subject(
-                &world.subject(&["a"], UNLIMITED).simulation,
+                &world.subject(&["a"]).simulation,
                 Vec::new(),
             )
             .expect("the original native subject");
@@ -261,7 +260,7 @@ fn result_with_replay<'a>(
         clause.identity().clone(),
         clause.claim().clone(),
     );
-    let mut subject = world.subject(&["a"], UNLIMITED).simulation;
+    let mut subject = world.subject(&["a"]).simulation;
     let selection = match owner {
         Some(owner) => {
             subject.input = owner.input();
@@ -533,7 +532,7 @@ fn authored_requests_authenticate_the_full_selection_before_check_and_received_r
             wrong_form.form = fsl_replay::contract_check::ContractForm::Clause;
             for claim in [wrong_target, wrong_bound, wrong_form] {
                 let request = || {
-                    let mut subject = world.subject(&["a"], UNLIMITED).simulation;
+                    let mut subject = world.subject(&["a"]).simulation;
                     if let Some(owner) = owner {
                         subject.input = owner.input();
                     }
@@ -781,7 +780,7 @@ fn foreign_source_owners_cannot_answer_a_bound_request_before_subject_authentica
                 json!({"result":"unsupported", "form":"clause", "reason":"no-implementation-engine"}),
                 "an honest bound post retains its refusal"
             );
-            let mut subject = foreign.subject(&["a"], UNLIMITED).simulation;
+            let mut subject = foreign.subject(&["a"]).simulation;
             if let Some(owner) = owner {
                 subject.input = owner.input();
             }
@@ -805,7 +804,7 @@ fn foreign_source_owners_cannot_answer_a_bound_request_before_subject_authentica
         for package_subject in [false, true] {
             for explicit_input in [false, true] {
                 let request = || {
-                    let mut subject = original.subject(&["a"], UNLIMITED).simulation;
+                    let mut subject = original.subject(&["a"]).simulation;
                     if package_subject {
                         subject.input = owner.input();
                     }

@@ -13,7 +13,8 @@
 //! bound, an interval in an operand and past operators, which have no
 //! canonical bounded state yet (Remaining work: QSL-878).
 
-use filament_exact::{Cancel, Meter};
+use filament_exact::Cancel;
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_eval::automaton::{AutomatonStateKey, BoundedState, BoundedTranslation, StateContext};
@@ -47,16 +48,16 @@ impl ModelLetters for Condition {
         atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
-        self.atoms.atom(atom, instance, state, meter)
+        self.atoms.atom(atom, instance, state, ctx)
     }
 
     fn activation(
         &self,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Ok(match (self.when)(value(state, &instance.key)) {
             Some(true) => AtomReading::True,
@@ -255,18 +256,18 @@ impl Bounded {
                 &fixture.documents,
                 fixture.initial.clone(),
                 &fixture.keys,
-                UNLIMITED,
             )
             .simulation,
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the subject admits");
         let mut state: ModelSimState = system
-            .try_initial()
+            .try_initial(&mut crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")
             .remove(0);
         while value(&state, "c") != v {
             state = system
-                .successors(&state)
+                .successors(&state, &mut crate::route::TestRoot::new().exec())
                 .expect("expands")
                 .successors
                 .remove(0)
@@ -277,6 +278,7 @@ impl Bounded {
                 .state_key(
                     &state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &crate::route::TestRoot::new().exec(),
                 )
                 .expect("encodes");
             fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
@@ -343,7 +345,7 @@ fn check(
         request,
         certificate,
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the request is checked")
 }
@@ -704,7 +706,7 @@ fn a_stopped_bounded_check_names_what_stopped_it() {
         (transitions, stop(ModelCheckLimit::MaxTransitions, 1)),
     ] {
         assert_temporal_check!(
-            check_closure(&request, &proof, &limits, &Cancel::new()).expect("checked"),
+            check_closure(&request, &proof, &limits, &mut crate::route::TestRoot::new().exec()).expect("checked"),
             expected
         );
     }
@@ -775,7 +777,7 @@ fn a_formula_product_embeds_the_real_complete_monitor_without_inner_transport() 
         states: 100,
         edges: 100,
         scalar_bits: 128,
-        accounting: fsl_replay::AccountingLimits::default().0,
+        state_edge_visits: u64::MAX,
     };
     let bytes = fsl_replay::write_probability_certificate(&document, limits, &Cancel::new())
         .expect("structural formula keys admit");

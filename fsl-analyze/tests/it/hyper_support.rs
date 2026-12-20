@@ -8,7 +8,7 @@
 use fsl_eval::hyper::{MatchReading, ParameterBinding, StepLabel, StepMatch};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
-use fsl_foundation::exec::Exec;
+use fsl_eval::context::EvalContext;
 use fsl_replay::{HyperCounterexample, HyperOutcome, HyperStep};
 
 use crate::hyper_world::{high, low, World};
@@ -104,7 +104,7 @@ impl StepMatch for Refusing {
         &self,
         _instance: &[ParameterBinding],
         _steps: &[StepLabel<'_>],
-        _exec: &Exec<'_>,
+        _exec: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
         Ok(MatchReading::Refused {
             conjunct: 0,
@@ -116,14 +116,14 @@ impl StepMatch for Refusing {
         &self,
         _instance: &[ParameterBinding],
         _steps: &[StepLabel<'_>],
-        _exec: &Exec<'_>,
+        _exec: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
         panic!("an HP-2 clause has no existential conjunct")
     }
 }
 
-/// A `match` whose evaluation is stopped: its first visit is refused by a
-/// zero bound.
+/// A `match` whose evaluation is stopped: its first visit reads as a
+/// kernel stop.
 pub(crate) struct Exhausted;
 
 impl StepMatch for Exhausted {
@@ -131,14 +131,13 @@ impl StepMatch for Exhausted {
         &self,
         _instance: &[ParameterBinding],
         _steps: &[StepLabel<'_>],
-        exec: &Exec<'_>,
+        _exec: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
-        let record = exec
-            .visit("test.match-visits", 0)
-            .expect_err("a zero bound refuses the first visit");
         Err(fsl_eval::hyper::MatchIncomplete {
             conjunct: 0,
-            record,
+            stop: filament_exact::Stop::Cancelled {
+                cause: filament_exact::CancelCause::Requested,
+            },
         })
     }
 
@@ -146,7 +145,7 @@ impl StepMatch for Exhausted {
         &self,
         _instance: &[ParameterBinding],
         _steps: &[StepLabel<'_>],
-        _exec: &Exec<'_>,
+        _exec: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
         panic!("an HP-2 clause has no existential conjunct")
     }

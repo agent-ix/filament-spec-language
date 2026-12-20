@@ -2,8 +2,7 @@
 //! A concrete protocol whose second branch implements the required abstract step.
 use crate::refinement_aux::{Unit, World};
 use filament_exact::Cancel;
-use fsl_analyze::test_context::TestRoot;
-use fsl_foundation::exec::Exec;
+use crate::route::TestRoot;
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
 use fsl_eval::model_subject::{ModelInstance, ModelSubject, RoleBinding};
 use fsl_eval::simulation::protocol::{FairnessOrigin, ResolvedMemory};
@@ -107,6 +106,7 @@ fn checked_run(
             limits: ModelCheckLimits::default(),
         },
         &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("both subjects admit")
 }
@@ -161,12 +161,9 @@ fn protocol_unfair_trace_is_refused_by_replay() {
     let unit = unit();
     let mut trace = starving(&unit);
     let fair = world(&unit, "");
-    let cancel = Cancel::new();
-    let root = TestRoot::with_cancel(&cancel);
-    let exec = root.exec();
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let request = RefinementReplayRequest {
-        cancel: &cancel,
-        exec: &exec,
         subject: SimulationCertificateRequest {
             concrete: checked_subject(&fair.concrete_request(), Vec::new()).expect("subject"),
             refinement: fair.refinement().name().to_owned(),
@@ -179,7 +176,7 @@ fn protocol_unfair_trace_is_refused_by_replay() {
     };
     // The adversarial envelope carries no scheduler assumptions. Separate
     // that mismatch from the unfair loop under the target's actual set.
-    let mismatch = replay_refinement_trace(&request, &trace);
+    let mismatch = replay_refinement_trace(&request, &trace, &mut exec);
     let Err(ReplayRefusal::ModelTrace(reason)) = mismatch else {
         panic!("expected the scheduler assumptions to differ: {mismatch:?}");
     };
@@ -198,7 +195,7 @@ fn protocol_unfair_trace_is_refused_by_replay() {
         .into_iter()
         .map(fsl_replay::ConcreteFairness::Protocol)
         .collect();
-    let replay = replay_refinement_trace(&request, &trace);
+    let replay = replay_refinement_trace(&request, &trace, &mut exec);
     let Err(ReplayRefusal::ModelTrace(failure)) = replay else {
         panic!("unfair trace: {replay:?}")
     };
@@ -235,19 +232,12 @@ fn two_protocol_run(unit: &Unit, world: &World<'_>) -> fsl_replay::RefinementOut
     )
 }
 
-fn two_protocol_request<'p, 'r>(
-    unit: &Unit,
-    world: &'p World<'_>,
-    cancel: &'r Cancel,
-    exec: &'r Exec<'r>,
-) -> RefinementReplayRequest<'p, 'r> {
+fn two_protocol_request<'p>(unit: &Unit, world: &'p World<'_>) -> RefinementReplayRequest<'p, 'p> {
     let mut request = super::native_replay_request(
         world.concrete_request(),
         world.refinement().name(),
         vec![world.abstract_initial()],
         super::forever_binding(unit, world),
-        cancel,
-        exec,
     );
     request.subject.concrete_protocol_binding = Some(binding(unit, world, "Running"));
     request
@@ -281,12 +271,11 @@ fn two_protocol_bindings_replay_in_owner_order() {
         counterexample.refinement,
         Some(fsl_replay::RefinementFailure::HiddenUnfair { .. })
     ));
-    let cancel = Cancel::new();
-    let root = TestRoot::with_cancel(&cancel);
-    let exec = root.exec();
-    let mut request = two_protocol_request(&unit, &world, &cancel, &exec);
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let mut request = two_protocol_request(&unit, &world);
     let replay =
-        replay_refinement_trace(&request, &counterexample).expect("paired protocol replay");
+        replay_refinement_trace(&request, &counterexample, &mut exec).expect("paired protocol replay");
     assert!(
         matches!(&replay, fsl_replay::RefinementTraceSettlement::Reproduced {failure, ..} if Some(failure) == counterexample.refinement.as_ref()),
         "{replay:?}"
@@ -295,7 +284,7 @@ fn two_protocol_bindings_replay_in_owner_order() {
         &mut request.subject.concrete_protocol_binding,
         &mut request.subject.abstract_protocol_binding,
     );
-    let refused = replay_refinement_trace(&request, &counterexample);
+    let refused = replay_refinement_trace(&request, &counterexample, &mut exec);
     assert!(
         matches!(&refused, Err(ReplayRefusal::RefinementSubject(reason)) if matches!(reason.as_ref(), fsl_replay::ProtocolSystemsRefusal::Subject(fsl_replay::SubjectRefusal::ProtocolAbstractSide))),
         "{refused:?}"
@@ -324,8 +313,9 @@ fn observable_divergence_precedes_default_scheduler_fairness() {
         }
     ));
     let replay = replay_refinement_trace(
-        &two_protocol_request(&unit, &world, &Cancel::new(), &TestRoot::new().exec()),
+        &two_protocol_request(&unit, &world),
         &counterexample,
+        &mut TestRoot::new().exec(),
     )
     .expect("safety evidence is independent of scheduler fairness");
     assert!(

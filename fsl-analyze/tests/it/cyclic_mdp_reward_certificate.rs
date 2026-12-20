@@ -5,7 +5,7 @@ use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use fsl_analyze::analyze::claim_identity;
-use fsl_analyze::test_context::TestRoot;
+use crate::route::TestRoot;
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
 use fsl_replay::{
     read_probability_proof_document, ExactProbabilityCertificateCheck, ProbabilityDocumentError,
@@ -78,7 +78,7 @@ fn native_mixed_infinity_exact_minimum_is_certified() {
     let document = read_probability_proof_document(
         bytes,
         fsl_replay::ProbabilityDocumentLimits::for_exact(&fsl_replay::ExactProbLimits::default()),
-        &TestRoot::new().exec(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the proof document is readable");
     assert_eq!(document.positive_infinity_values().len(), 1);
@@ -94,14 +94,14 @@ fn initial_target_stops_query_and_real_reward_phases_preserve_cancellation() {
     let world = World::new(&model(0, "x.phase = 1", "<= 4", false));
     let bytes = produce(&world, "Cost");
     let root = TestRoot::new();
-    let exec = root.exec();
-    let document = read_probability_proof_document(&bytes, limits(), &exec).unwrap();
+    let mut exec = root.exec();
+    let document = read_probability_proof_document(&bytes, limits(), &mut exec).unwrap();
     assert!(document.is_cyclic_mdp_reward());
     let subject = world.checker();
     let item = claim_identity(world.claim("Cost")).unwrap();
     let claims = world.package.checked().probabilistic_model().claims();
     assert!(matches!(
-        subject.check_document(claims, &item, &bytes, limits(), &exec),
+        subject.check_document(claims, &item, &bytes, limits(), &mut exec),
         Ok(ExactProbabilityCertificateCheck::Accepted(_))
     ));
     use fsl_replay::{PhaseProbe, RewardProbabilityPhase as P};
@@ -119,14 +119,14 @@ fn initial_target_stops_query_and_real_reward_phases_preserve_cancellation() {
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
             let cancelled_root = TestRoot::with_cancel(&cancel);
-            let cancelled = cancelled_root.exec();
+            let mut cancelled = cancelled_root.exec();
             let mut probe = PhaseProbe::stopping_at(phase, cause);
             let stopped = subject.check_cyclic_reward_observing(
                 claims,
                 &item,
                 &bytes,
                 limits(),
-                &cancelled,
+                &mut cancelled,
                 &mut probe,
             );
             assert!(probe.has_reached(phase), "{phase:?}");
@@ -137,7 +137,7 @@ fn initial_target_stops_query_and_real_reward_phases_preserve_cancellation() {
     cancel.cancel(CancelCause::Requested);
     let cancelled_root = TestRoot::with_cancel(&cancel);
     assert_cancelled(
-        subject.check_document(claims, &item, &bytes, limits(), &cancelled_root.exec()),
+        subject.check_document(claims, &item, &bytes, limits(), &mut cancelled_root.exec()),
         CancelCause::Requested,
     );
     for which in 0..5 {
@@ -151,14 +151,14 @@ fn initial_target_stops_query_and_real_reward_phases_preserve_cancellation() {
         }
         assert!(
             subject
-                .check_document(claims, &item, &bytes, bound, &exec)
+                .check_document(claims, &item, &bytes, bound, &mut exec)
                 .is_err(),
             "quota {which}"
         );
     }
     let initial = World::new(&model(1, "x.phase = 1", "<= 0", false));
     let bytes = produce(&initial, "Cost");
-    let document = read_probability_proof_document(&bytes, limits(), &exec).unwrap();
+    let document = read_probability_proof_document(&bytes, limits(), &mut exec).unwrap();
     assert_eq!(document.document().values.len(), 1);
     assert_eq!(
         document.document().values[0].value,

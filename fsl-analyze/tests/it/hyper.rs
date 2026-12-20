@@ -22,7 +22,7 @@
 use crate::hyper_support::{inputs, positions, refuted, Exhausted, Refusing};
 use filament_exact::{Cancel, CancelCause, Undefined};
 use fsl_eval::hyper::{HyperLetters, MatchReading, ParameterBinding, StepLabel, StepMatch};
-use fsl_foundation::exec::Exec;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelSimState;
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_replay::{
@@ -462,7 +462,7 @@ impl HyperLetters for UndefinedWhereBHigh<'_> {
         atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&ModelSimState],
-        exec: &Exec<'_>,
+        exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, fsl_eval::model_subject::AtomStop> {
         if low(states[1]) == 1 {
             return Ok(AtomReading::Undefined(UndefinedCause::Kernel(
@@ -829,7 +829,7 @@ impl HyperLetters for UndefinedFor<'_> {
         atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&ModelSimState],
-        exec: &Exec<'_>,
+        exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, fsl_eval::model_subject::AtomStop> {
         if instance[0].instance.key == self.key && low_of(states[0], self.key) == 1 {
             return Ok(AtomReading::Undefined(UndefinedCause::Kernel(
@@ -851,7 +851,7 @@ impl StepMatch for UndefinedMatchFor<'_> {
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        exec: &Exec<'_>,
+        exec: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
         if instance[0].instance.key == self.key {
             return Ok(MatchReading::Undefined {
@@ -866,7 +866,7 @@ impl StepMatch for UndefinedMatchFor<'_> {
         &self,
         _instance: &[ParameterBinding],
         _steps: &[StepLabel<'_>],
-        _exec: &Exec<'_>,
+        _exec: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
         panic!("an HP-2 clause has no existential conjunct")
     }
@@ -927,7 +927,7 @@ impl HyperLetters for NoLaterInstance<'_> {
         atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&ModelSimState],
-        exec: &Exec<'_>,
+        exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, fsl_eval::model_subject::AtomStop> {
         assert_eq!(instance[0].instance.key, self.0.key, "a later instance");
         self.0.atom(atom, instance, states, exec)

@@ -13,7 +13,6 @@ fn parity(
     refutation: Option<CounterexampleKind>,
 ) -> Vec<Discovery> {
     let check = |fingerprint, spill_memory_ceiling_bytes| {
-        let root = fsl_analyze::test_context::TestRoot::new();
         check_model(
             ModelCheckRequest {
                 fingerprint,
@@ -34,7 +33,6 @@ fn parity(
                 reductions: Reductions::default(),
             },
             &Cancel::new(),
-            &root.exec(),
         )
         .expect("admitted Counter search")
     };

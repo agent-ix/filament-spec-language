@@ -22,7 +22,7 @@ macro_rules! unguarded {
             &self,
             _instance: &fsl_eval::model_subject::ModelInstance,
             _state: &fsl_eval::simulation::model::ModelSimState,
-            _exec: &fsl_foundation::exec::Exec<'_>,
+            _ctx: &mut fsl_eval::context::EvalContext<'_>,
         ) -> Result<fsl_eval::temporal::AtomReading, fsl_eval::model_subject::AtomStop> {
             unreachable!("an unguarded clause has no activation condition")
         }

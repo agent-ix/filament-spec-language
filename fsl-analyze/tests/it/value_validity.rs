@@ -14,6 +14,7 @@
 //! The vectors place a clause at occurrence role `claim`; the tests build
 //! that key on the function's node, as the vector states it.
 
+use crate::route::TestRoot;
 use crate::provider_test_support::answers;
 use crate::value_validity_support::{package_of, package_with_source_mode};
 use filament_semantic_value::checking::CheckMode;
@@ -442,7 +443,7 @@ fn run_in(
     function: &str,
     ask: Ask,
 ) -> (AnalyzeRecord, fsl_foundation::budget::OutputAdmission) {
-    let request = ValueTarget::select(package, function, key).map(|target| ValueRequest {
+    let request = ValueTarget::select(package, function, key, TestRoot::new().bounds(), TestRoot::new().exec().builder()).map(|target| ValueRequest {
         target: NativeValueTarget::new(target),
         max_cases: ask.max_cases.and_then(NonZeroU64::new),
         reported: ask.reported,
@@ -937,11 +938,11 @@ fn recursive_function_body_evaluations_consume_the_item_case_budget() {
         "subject",
         &serde_json::json!({"role": "claim", "ordinal": 0}),
     );
-    let target = ValueTarget::select(&package, "subject", &key).unwrap();
+    let target = ValueTarget::select(&package, "subject", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()).unwrap();
     let node = target.parameters()[0].node();
     let only_deep_input =
         IntegerInterval::new(Integer::from(20_i64), Integer::from(20_i64)).unwrap();
-    let target = target.bounded(node, &only_deep_input);
+    let target = target.bounded(node, &only_deep_input, TestRoot::new().bounds(), TestRoot::new().exec().builder()).unwrap();
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
@@ -1063,10 +1064,10 @@ fn an_unsatisfiable_domain_is_inconclusive_with_the_value_check_vacuity_cause() 
         "subject",
         &serde_json::json!({"role": "claim", "ordinal": 0}),
     );
-    let target = ValueTarget::select(&package, "subject", &key).unwrap();
+    let target = ValueTarget::select(&package, "subject", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()).unwrap();
     let node = target.parameters()[0].node();
     let outside = IntegerInterval::new(Integer::from(10_i64), Integer::from(20_i64)).unwrap();
-    let target = target.bounded(node, &outside);
+    let target = target.bounded(node, &outside, TestRoot::new().bounds(), TestRoot::new().exec().builder()).unwrap();
     assert!(matches!(
         target.parameters()[0].domain(),
         ParameterDomain::Integers(None)
@@ -1123,20 +1124,20 @@ fn a_value_evaluation_over_its_case_budget_reports_the_case_limit() {
         "subject",
         &serde_json::json!({"role": "claim", "ordinal": 0}),
     );
-    let target = ValueTarget::select(&package, "subject", &key).unwrap();
+    let target = ValueTarget::select(&package, "subject", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()).unwrap();
     let at = [integer(1)];
     let cancel = Cancel::new();
     assert_eq!(fsl_replay::value_check::DEFAULT_MAX_CASES, 1_048_576);
     assert!(matches!(
-        target.evaluate(&at, &cancel).unwrap(),
+        target.evaluate(&at, &mut TestRoot::with_cancel(&cancel).exec()).unwrap(),
         ValueCheckVerdict::Holds
     ));
     assert!(matches!(
-        target.evaluate_with_case_budget(&at, &cancel, 0).unwrap(),
+        target.evaluate_with_case_budget(&at, &mut TestRoot::with_cancel(&cancel).exec(), 0).unwrap(),
         (ValueCheckVerdict::CaseLimit, 0)
     ));
     assert!(matches!(
-        target.evaluate_with_case_budget(&at, &cancel, 1).unwrap(),
+        target.evaluate_with_case_budget(&at, &mut TestRoot::with_cancel(&cancel).exec(), 1).unwrap(),
         (ValueCheckVerdict::Holds, 1)
     ));
 }
@@ -1155,42 +1156,47 @@ fn a_replay_confirms_the_violation_it_was_asked_about_and_no_other() {
         "subject",
         &serde_json::json!({"role": "claim", "ordinal": 0}),
     );
-    let target = ValueTarget::select(&package, "subject", &key).unwrap();
+    let target = ValueTarget::select(&package, "subject", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()).unwrap();
     let at = [integer(1), integer(0)];
-    let ValueCheckVerdict::Violated(actual) = target.evaluate(&at, &Cancel::new()).unwrap() else {
+    let ValueCheckVerdict::Violated(actual) = target.evaluate(&at, &mut TestRoot::new().exec()).unwrap() else {
         panic!("undefined at b = 0")
     };
     assert!(target
-        .replay(&at, &actual, &Cancel::new())
+        .replay(&at, &actual, &mut TestRoot::new().exec())
+        .unwrap()
         .unwrap()
         .is_some());
     // A false goal is not the undefined one the candidate claimed.
     let claimed_false = Violation { undefined: None };
     assert!(target
-        .replay(&at, &claimed_false, &Cancel::new())
+        .replay(&at, &claimed_false, &mut TestRoot::new().exec())
+        .unwrap()
         .unwrap()
         .is_none());
     // A different locus or reason is not the same violation.
     let mut elsewhere = actual.clone();
     elsewhere.undefined.as_mut().unwrap().reason = "none-value";
     assert!(target
-        .replay(&at, &elsewhere, &Cancel::new())
+        .replay(&at, &elsewhere, &mut TestRoot::new().exec())
+        .unwrap()
         .unwrap()
         .is_none());
     let mut other_locus = actual.clone();
     other_locus.undefined.as_mut().unwrap().locus = key.clone();
     assert!(target
-        .replay(&at, &other_locus, &Cancel::new())
+        .replay(&at, &other_locus, &mut TestRoot::new().exec())
+        .unwrap()
         .unwrap()
         .is_none());
     // Where the goal holds, no violation is reproduced.
     let fine = [integer(1), integer(1)];
     assert_eq!(
-        target.evaluate(&fine, &Cancel::new()).unwrap(),
+        target.evaluate(&fine, &mut TestRoot::new().exec()).unwrap(),
         ValueCheckVerdict::Holds
     );
     assert!(target
-        .replay(&fine, &actual, &Cancel::new())
+        .replay(&fine, &actual, &mut TestRoot::new().exec())
+        .unwrap()
         .unwrap()
         .is_none());
     // A false goal replays only as a false goal.
@@ -1200,14 +1206,16 @@ fn a_replay_confirms_the_violation_it_was_asked_about_and_no_other() {
         "subject",
         &serde_json::json!({"role": "claim", "ordinal": 0}),
     );
-    let target = ValueTarget::select(&false_goal, "subject", &key).unwrap();
+    let target = ValueTarget::select(&false_goal, "subject", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()).unwrap();
     let three = [integer(3)];
     assert!(target
-        .replay(&three, &claimed_false, &Cancel::new())
+        .replay(&three, &claimed_false, &mut TestRoot::new().exec())
+        .unwrap()
         .unwrap()
         .is_some());
     assert!(target
-        .replay(&three, &actual, &Cancel::new())
+        .replay(&three, &actual, &mut TestRoot::new().exec())
+        .unwrap()
         .unwrap()
         .is_none());
 }
@@ -1225,14 +1233,14 @@ fn a_claim_that_selects_no_form_is_declined_without_a_check() {
         Origin::new(Role::new("claim"), 0),
     );
     assert!(matches!(
-        ValueTarget::select(&package, "f", &none),
+        ValueTarget::select(&package, "f", &none, TestRoot::new().bounds(), TestRoot::new().exec().builder()),
         Err(ValueCheckSelection::NoForm)
     ));
     // A non-Boolean function is not a clause, by either role.
     for role in ["declaration", "claim"] {
         let key = OccurrenceKey::new(wire_of(&package, "f"), Origin::new(Role::new(role), 0));
         assert!(matches!(
-            ValueTarget::select(&package, "f", &key),
+            ValueTarget::select(&package, "f", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()),
             Err(ValueCheckSelection::NoForm)
         ));
     }
@@ -1242,7 +1250,7 @@ fn a_claim_that_selects_no_form_is_declined_without_a_check() {
     let clause_of_a =
         OccurrenceKey::new(wire_of(&package, "a"), Origin::new(Role::new("claim"), 0));
     assert!(matches!(
-        ValueTarget::select(&package, "b", &clause_of_a),
+        ValueTarget::select(&package, "b", &clause_of_a, TestRoot::new().bounds(), TestRoot::new().exec().builder()),
         Err(ValueCheckSelection::NoForm)
     ));
     let (record, mut _record_output_owner) = run(&package, &clause_of_a, "b", None);
@@ -1348,7 +1356,7 @@ fn a_huge_domain_and_a_huge_budget_are_enumerated_lazily() {
         &serde_json::json!({"role": "claim", "ordinal": 0}),
     );
     let cancel = guarded();
-    let request = ValueTarget::select(&package, "breaks", &breaks).map(|target| ValueRequest {
+    let request = ValueTarget::select(&package, "breaks", &breaks, TestRoot::new().bounds(), TestRoot::new().exec().builder()).map(|target| ValueRequest {
         target: NativeValueTarget::new(target),
         max_cases: NonZeroU64::new(u64::MAX),
         reported: None,
@@ -1387,7 +1395,7 @@ fn a_cancelled_run_is_incomplete_cancelled_and_evaluates_nothing() {
     );
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Deadline);
-    let request = ValueTarget::select(&package, "subject", &key).map(|target| ValueRequest {
+    let request = ValueTarget::select(&package, "subject", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()).map(|target| ValueRequest {
         target: NativeValueTarget::new(target),
         max_cases: None,
         reported: None,
@@ -1428,10 +1436,10 @@ fn an_unbounded_integer_parameter_needs_a_bound_and_a_bound_makes_it_bounded() {
         panic!("a disposition, not {:?}", record.settlement)
     };
     assert_eq!(disposed.kind, DispositionKind::Unsupported);
-    let target = ValueTarget::select(&package, "subject", &key).unwrap();
+    let target = ValueTarget::select(&package, "subject", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()).unwrap();
     let node = target.parameters()[0].node();
     let bound = IntegerInterval::new(Integer::from(-3_i64), Integer::from(3_i64)).unwrap();
-    let target = target.bounded(node, &bound);
+    let target = target.bounded(node, &bound, TestRoot::new().bounds(), TestRoot::new().exec().builder()).unwrap();
     assert!(matches!(
         target.parameters()[0].domain(),
         ParameterDomain::Integers(Some(_))
@@ -1505,7 +1513,7 @@ fn the_production_registry_holds_the_arm_and_an_absent_provider_is_refused() {
         "subject",
         &serde_json::json!({"role": "claim", "ordinal": 0}),
     );
-    let request = ValueTarget::select(&package, "subject", &key).map(|target| ValueRequest {
+    let request = ValueTarget::select(&package, "subject", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()).map(|target| ValueRequest {
         target: NativeValueTarget::new(target),
         max_cases: None,
         reported: None,
@@ -1616,7 +1624,7 @@ fn negotiated_refusals_run_no_arm() {
             DispositionKind::InvalidRequest,
         ),
     ] {
-        let request = ValueTarget::select(&package, "subject", &key).map(|target| ValueRequest {
+        let request = ValueTarget::select(&package, "subject", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()).map(|target| ValueRequest {
             target: NativeValueTarget::new(target),
             max_cases: None,
             reported: None,
@@ -1765,7 +1773,7 @@ fn missing_division_bound_is_negotiated_and_skips_value_evaluation() {
     );
 
     let occurrence = division.occurrence().clone();
-    let target = ValueTarget::select(&package, "q", &occurrence);
+    let target = ValueTarget::select(&package, "q", &occurrence, TestRoot::new().bounds(), TestRoot::new().exec().builder());
     let request = target.map(|target| ValueRequest {
         target: NativeValueTarget::new(target),
         max_cases: None,
@@ -1925,21 +1933,22 @@ fn a_mathematical_integer_division_counterexample_replays_to_the_violation() {
     );
     let key = only_scalar_key(&violated, "q");
     let key_of_violated = key.clone();
-    let target = ValueTarget::select(&violated, "q", &key).unwrap();
+    let target = ValueTarget::select(&violated, "q", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()).unwrap();
     assert!(target
         .parameters()
         .iter()
         .all(|p| matches!(p.domain(), ParameterDomain::Unbounded)));
     let at = [integer(1_i128 << 100), integer(0)];
     assert!(target.admits(&at), "an Integer counterexample is admitted");
-    let ValueCheckVerdict::Violated(found) = target.evaluate(&at, &Cancel::new()).unwrap() else {
+    let ValueCheckVerdict::Violated(found) = target.evaluate(&at, &mut TestRoot::new().exec()).unwrap() else {
         panic!("a / 0 is undefined")
     };
     let undefined = found.undefined.as_ref().expect("undefined, not false");
     assert_eq!(undefined.locus, key, "the violation is at the div itself");
     assert_eq!(undefined.reason, NATIVE_ZERO_DIVISOR_CAUSE);
     let reproduced = target
-        .replay(&at, &found, &Cancel::new())
+        .replay(&at, &found, &mut TestRoot::new().exec())
+        .unwrap()
         .unwrap()
         .expect("the counterexample replays");
     assert_eq!(format!("{:?}", reproduced.assignment()), format!("{at:?}"));
@@ -1947,16 +1956,18 @@ fn a_mathematical_integer_division_counterexample_replays_to_the_violation() {
     // assignment of the wrong type reproduce nothing.
     let defined = [integer(7), integer(2)];
     assert_eq!(
-        target.evaluate(&defined, &Cancel::new()).unwrap(),
+        target.evaluate(&defined, &mut TestRoot::new().exec()).unwrap(),
         ValueCheckVerdict::Holds
     );
     assert!(target
-        .replay(&defined, &found, &Cancel::new())
+        .replay(&defined, &found, &mut TestRoot::new().exec())
+        .unwrap()
         .unwrap()
         .is_none());
     let claimed_false = Violation { undefined: None };
     assert!(target
-        .replay(&at, &claimed_false, &Cancel::new())
+        .replay(&at, &claimed_false, &mut TestRoot::new().exec())
+        .unwrap()
         .unwrap()
         .is_none());
     assert!(!target.admits(&[Value::Boolean(true), integer(0)]));
@@ -1969,13 +1980,13 @@ fn a_mathematical_integer_division_counterexample_replays_to_the_violation() {
         CheckMode::Kernel,
     );
     let key = only_scalar_key(&holding, "q");
-    let target = ValueTarget::select(&holding, "q", &key).unwrap();
+    let target = ValueTarget::select(&holding, "q", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()).unwrap();
     for at in [
         [integer(7), integer(2)],
         [integer(7), integer(0)],
         [integer(-7), integer(-3)],
     ] {
-        let verdict = target.evaluate(&at, &Cancel::new()).unwrap();
+        let verdict = target.evaluate(&at, &mut TestRoot::new().exec()).unwrap();
         assert!(
             matches!(
                 verdict,
@@ -1985,7 +1996,8 @@ fn a_mathematical_integer_division_counterexample_replays_to_the_violation() {
         );
     }
     assert!(target
-        .replay(&[integer(7), integer(0)], &found, &Cancel::new())
+        .replay(&[integer(7), integer(0)], &found, &mut TestRoot::new().exec())
+        .unwrap()
         .unwrap()
         .is_none());
 
@@ -2146,7 +2158,7 @@ fn provider_run(
     package: &CheckedPackage,
     key: &OccurrenceKey,
 ) -> (AnalyzeRecord, fsl_foundation::budget::OutputAdmission) {
-    let target = ValueTarget::select(package, "q", key);
+    let target = ValueTarget::select(package, "q", key, TestRoot::new().bounds(), TestRoot::new().exec().builder());
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
@@ -2216,7 +2228,7 @@ fn a_provider_item_over_a_package_that_does_not_emit_settles_unsupported() {
                 ),
                 emit: fsl_package::EmitLimits::new(0),
                 read: fsl_package::V2ReadLimits::bounded(0),
-                selection: ValueTarget::select(&package, "q", &key),
+                selection: ValueTarget::select(&package, "q", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()),
             },
         )],
         &guarded(),
@@ -2365,7 +2377,7 @@ fn an_unnamed_single_candidate_item_is_sent_without_backend_at_its_request_posit
                 ),
                 emit: fsl_package::EmitLimits::new(u64::MAX),
                 read: fsl_package::V2ReadLimits::bounded(0),
-                selection: ValueTarget::select(&package, "q", &key),
+                selection: ValueTarget::select(&package, "q", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()),
             },
         )],
         &Cancel::new(),
@@ -2656,7 +2668,7 @@ fn a_provider_item_stopped_by_the_case_budget_or_cancellation_is_incomplete() {
     let (engines, calls) = engines_with_provider(refuted.clone());
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Deadline);
-    let target = ValueTarget::select(&package, "q", &key);
+    let target = ValueTarget::select(&package, "q", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder());
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );

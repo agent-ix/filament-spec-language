@@ -8,7 +8,7 @@
 //! reconstructs its systems, atoms, matches and selected instance.
 
 use filament_exact::{Cancel, CancelCause, Undefined};
-use fsl_analyze::test_context::TestRoot;
+use crate::route::TestRoot;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
@@ -123,9 +123,9 @@ fn assert_same_settlement(left: ModelTraceSettlement, right: ModelTraceSettlemen
 
 /// The step `step(input)` out of `state` and the state it reaches.
 fn take(world: &World, state: &ModelSimState, input: i64) -> (ModelStep, ModelSimState) {
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let (transition, next) = system
-        .successors(state)
+        .successors(state, &mut crate::route::TestRoot::new().exec())
         .expect("the vault expands")
         .successors
         .into_iter()
@@ -138,6 +138,7 @@ fn take(world: &World, state: &ModelSimState, input: i64) -> (ModelStep, ModelSi
         .state_key(
             &next,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &crate::route::TestRoot::new().exec(),
         )
         .expect("a key")
         .0
@@ -187,7 +188,7 @@ fn the_leaky_lockstep_counterexample_replays_to_its_evaluated_witness() {
 fn a_counterexample_that_breaks_a_replay_rule_is_refused() {
     let world = leaky();
     let counterexample = refuted(&world);
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
 
     let mut shorter = counterexample.clone();
     shorter.traces[1].steps.pop();
@@ -202,7 +203,7 @@ fn a_counterexample_that_breaks_a_replay_rule_is_refused() {
     // `l` to 1, and the loop is checked before `μ_U`; with both changed the
     // loop closes (its secret is 1, and `l` stays 0) and only `μ_U` is false.
     let initial = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         [unmatched.traces[1].initial as usize]
         .clone();
@@ -220,9 +221,10 @@ fn a_counterexample_that_breaks_a_replay_rule_is_refused() {
     step.post_state = system
         .state_key(
             &system
-                .try_initial()
+                .try_initial(&mut crate::route::TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[1],
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &crate::route::TestRoot::new().exec(),
         )
         .expect("a key")
         .0
@@ -695,9 +697,9 @@ fn a_witness_exhausted_counterexample_that_breaks_a_replay_rule_is_refused() {
     shape(&outside);
 
     // `step(0)` then `step(1)` from (0, 0) ends at (0, 1), not where it began.
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let initial = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let (first, after) = take(&world, &initial, 0);
@@ -802,10 +804,10 @@ fn a_cancelled_replay_reproduces_nothing() {
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
     let root = TestRoot::with_cancel(&cancel);
-    let exec = root.exec();
-    let mut request = secure.replay_request(&cancel, &exec);
+    let mut exec = root.exec();
+    let mut request = secure.replay_request(&cancel);
     request.max_witness_set = 65_536;
-    let replayed = replay_hyper_trace_tuple(&request, &counterexample);
+    let replayed = replay_hyper_trace_tuple(&request, &counterexample, &mut exec);
     assert!(
         !matches!(
             replayed.as_ref().map(ModelTraceSettlement::observation),
@@ -864,9 +866,9 @@ fn a_witness_set_that_lost_a_member_to_an_undefined_contract_reproduces_nothing(
         GUARDED_CLAUSE,
         KERNEL_DIV_FUNCTION,
     );
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let initial = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[1]
         .clone();
     let (first, after) = take(&world, &initial, 0);
@@ -919,9 +921,9 @@ fn an_undefined_witness_counterexample_reads_each_match_over_its_own_variables()
         "{replayed:?}"
     );
 
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let initial = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         [counterexample.traces[1].initial as usize]
         .clone();
@@ -965,9 +967,9 @@ fn a_witness_replay_follows_the_post_state_a_nondeterministic_step_took() {
         Some(counterexample.trace_position),
     );
     // The first post-state `a`'s first step has is not the one it took.
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let initial = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         [counterexample.traces[0].initial as usize]
         .clone();
@@ -975,7 +977,7 @@ fn a_witness_replay_follows_the_post_state_a_nondeterministic_step_took() {
         panic!("a model step");
     };
     let posts: Vec<_> = system
-        .successors(&initial)
+        .successors(&initial, &mut crate::route::TestRoot::new().exec())
         .expect("the vault expands")
         .successors
         .into_iter()
@@ -985,6 +987,7 @@ fn a_witness_replay_follows_the_post_state_a_nondeterministic_step_took() {
                 .state_key(
                     &state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &crate::route::TestRoot::new().exec(),
                 )
                 .expect("a key")
                 .1
@@ -1109,29 +1112,28 @@ fn an_undefined_witness_path_through_a_rejected_existential_step_is_not_reproduc
         &clause,
         KERNEL_MOD_FUNCTION,
     );
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let (a_step, _) = take(
         &world,
         &system
-            .try_initial()
+            .try_initial(&mut crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")[0],
         0,
     );
     let (b_step, _) = take(
         &world,
         &system
-            .try_initial()
+            .try_initial(&mut crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")[1],
         1,
     );
     let evaluator_clause = &world.extra.clause;
-    let root = TestRoot::new();
     let atom = fsl_eval::automaton::translate_negation(
         evaluator_clause.formula(),
         evaluator_clause.profile(),
         u64::MAX,
         None,
-        &root.exec(),
+        filament_exact::Cancel::new(),
     )
     .expect("the body translates")
     .atoms()[0];
@@ -1185,11 +1187,11 @@ fn a_witness_set_computed_past_a_universal_contract_with_no_value_reproduces_not
         &opaque(""),
         KERNEL_DIV_FUNCTION,
     );
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let (step, _) = take(
         &world,
         &system
-            .try_initial()
+            .try_initial(&mut crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")[0],
         0,
     );
@@ -1247,9 +1249,9 @@ const REFUSED: Vault = Vault::Custom(
 #[test]
 fn a_witness_replay_through_a_state_with_a_refused_contract_reproduces_nothing() {
     let world = World::new(REFUSED, false, &STARTS, GUARDED_CLAUSE);
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let initial = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[1]
         .clone();
     let (first, _) = take(&world, &initial, 0);
@@ -1397,9 +1399,9 @@ fn a_projected_counterexample_that_breaks_a_replay_rule_is_refused() {
     // `μ_U` is false at the one joint visible step.
     let idle = World::busy(Vault::BusyLeaky, &IDLE, &aligned(&[]));
     let mut unmatched = refuted(&idle);
-    let system = ModelSystem::new(idle.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(idle.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let initial = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         [unmatched.traces[1].initial as usize]
         .clone();
@@ -1421,17 +1423,17 @@ fn a_projected_counterexample_that_breaks_a_replay_rule_is_refused() {
 fn a_projected_prefix_that_is_bad_early_reproduces_at_the_position_that_fixes_it() {
     let world = World::busy(Vault::BusyLeaky, &IDLE, &aligned(&[]));
     let mut counterexample = refuted(&world);
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     for trace in &mut counterexample.traces {
         let mut state = system
-            .try_initial()
+            .try_initial(&mut crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")[trace.initial as usize]
             .clone();
         let (_, next) = take(&world, &state, 0);
         state = next;
         if busy_of(&state) == 1 {
             let (transition, next) = system
-                .successors(&state)
+                .successors(&state, &mut crate::route::TestRoot::new().exec())
                 .expect("the vault expands")
                 .successors
                 .into_iter()
@@ -1441,6 +1443,7 @@ fn a_projected_prefix_that_is_bad_early_reproduces_at_the_position_that_fixes_it
                 .state_key(
                     &next,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &crate::route::TestRoot::new().exec(),
                 )
                 .expect("a key")
                 .0
@@ -1525,10 +1528,10 @@ fn every_listed_refusal_settles_no_result() {
 fn checked_witness(world: &World, bound: &str, witness: &MatchWitness) -> MatchWitnessCheck {
     let cancel = Cancel::new();
     let root = TestRoot::with_cancel(&cancel);
-    let exec = root.exec();
-    let mut request = world.replay_request(&cancel, &exec);
+    let mut exec = root.exec();
+    let mut request = world.replay_request(&cancel);
     request.instance = vec![("v".to_owned(), bound.to_owned())];
-    let check = || check_match_witness(&request, witness, ReplayLimits::default());
+    let mut check = || check_match_witness(&request, witness, ReplayLimits::default(), &mut exec);
     let first = check();
     assert_eq!(format!("{first:?}"), format!("{:?}", check()));
     first
@@ -1537,9 +1540,9 @@ fn checked_witness(world: &World, bound: &str, witness: &MatchWitness) -> MatchW
 /// The trace of `variable` from `(h, l) = (0, 0)` taking `step` with each of
 /// `inputs`.
 fn witness_trace(world: &World, variable: &str, inputs: [i64; 2]) -> HyperTrace {
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let start = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
@@ -1700,10 +1703,10 @@ fn an_instance_no_initial_state_admits_is_refused_before_replay() {
     }
     let cancel = Cancel::new();
     let root = TestRoot::with_cancel(&cancel);
-    let exec = root.exec();
-    let mut request = world.replay_request(&cancel, &exec);
+    let mut exec = root.exec();
+    let mut request = world.replay_request(&cancel);
     request.instance = vec![("v".to_owned(), "w".to_owned())];
-    let result = replay_hyper_trace_tuple(&request, &at_w);
+    let result = replay_hyper_trace_tuple(&request, &at_w, &mut exec);
     let refused = refusal(result);
     assert!(not_an_instance(&refused), "{refused:?}");
 }

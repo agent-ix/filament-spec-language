@@ -2,7 +2,7 @@
 //! Hand-derived reset-position ratios and adverse source/certificate controls.
 
 use super::*;
-use fsl_analyze::test_context::TestRoot;
+use crate::route::TestRoot;
 use fsl_replay::NativeRegionKey;
 
 mod strict_endpoints;
@@ -266,7 +266,7 @@ fn reset_ratios_bind_same_named_models_to_the_claims_own_package() {
                 world.request(name, fsl_replay::ModelCheckLimits::default()),
                 &mut output_owner,
                 &Cancel::new(),
-                fsl_analyze::test_context::value_limits(),
+                crate::route::value_limits(),
             )
             .expect("the declared exact request admits terminal settlement");
             assert_eq!(proved_value(&record), expected);
@@ -277,7 +277,7 @@ fn reset_ratios_bind_same_named_models_to_the_claims_own_package() {
                 &identity,
                 &bytes,
                 limits(),
-                &TestRoot::new().exec(),
+                &mut TestRoot::new().exec(),
             );
             assert!(
                 matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),
@@ -318,7 +318,7 @@ fn fractional_residence_keeps_physical_bias_units_and_clock_limits() {
             .exact_certificate_document()
             .unwrap(),
         limits(),
-        &TestRoot::new().exec(),
+        &mut TestRoot::new().exec(),
     )
     .expect("typed certificate");
     let mut true_bias = None;
@@ -364,7 +364,7 @@ fn fractional_residence_keeps_physical_bias_units_and_clock_limits() {
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 analysis_request,
-                fsl_analyze::test_context::value_limits(),
+                crate::route::value_limits(),
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -1024,7 +1024,7 @@ fn observed_reset_membership_excludes_an_unread_fully_reset_clock() {
         fsl_replay::read_reset_long_run_probability_certificate(
             &serde_json::to_vec(&forged).unwrap(),
             limits(),
-            &TestRoot::new().exec(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the forged key is structurally well formed");
         assert!(
@@ -1085,13 +1085,13 @@ fn assert_restricted_r_requires_general(world: &World, name: &str, fixture: &str
     );
     let reference = document(&settle(&reference, name));
     let root = TestRoot::new();
-    let exec = root.exec();
+    let mut exec = root.exec();
     let original = request(world, name);
     let document_limits = fsl_replay::ProbabilityDocumentLimits::for_exact(&original.limits);
     let mut restricted = fsl_replay::read_reset_long_run_probability_certificate(
         &serde_json::to_vec(&reference).unwrap(),
         document_limits,
-        &exec,
+        &mut exec,
     )
     .expect("the reference has an honest restricted-R document");
     restricted.certificate.identity = claim_identity(crate::claims::claim_ref(
@@ -1107,7 +1107,7 @@ fn assert_restricted_r_requires_general(world: &World, name: &str, fixture: &str
         let bytes = fsl_replay::write_reset_long_run_probability_certificate(
             &restricted,
             document_limits,
-            &exec,
+            &mut exec,
         )
         .expect("a closed restricted-R candidate");
         let candidate = serde_json::from_slice(&bytes).expect("the native R writer emits JSON");
@@ -1309,9 +1309,12 @@ fn a_newly_present_reset_clock_uses_authenticated_timed_action_context() {
         &body,
     );
     let system = world.system();
-    let timed = fsl_eval::simulation::model::TimedSystem::new(&system, "M").expect("timed");
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let timed =
+        fsl_eval::simulation::model::TimedSystem::new(&system, "M", &exec).expect("timed");
     let initial = timed
-        .initial()
+        .initial(&exec)
         .expect("the fixture native initial domain constructs");
     assert!(!initial.is_empty());
     let mut saw_absent = false;
@@ -1326,11 +1329,13 @@ fn a_newly_present_reset_clock_uses_authenticated_timed_action_context() {
                     .is_some_and(|clock| clock.name() == "v")
             })
             .expect("v place");
-        saw_absent |= !timed.live(v, state.discrete());
+        saw_absent |= !timed
+            .live(v, state.discrete(), &exec)
+            .expect("liveness is decided");
         // Ordinary data actions keep their existing fail-closed treatment
         // of a post-presence read without authenticated timed context.
         let ordinary = system
-            .actions(state.discrete())
+            .actions(state.discrete(), &mut exec)
             .expect_err("unqualified post-presence evaluation remains fail closed");
         assert_eq!(
             ordinary.cause,
@@ -1341,13 +1346,13 @@ fn a_newly_present_reset_clock_uses_authenticated_timed_action_context() {
         );
         assert_eq!(ordinary.limit, None);
         let actions = timed
-            .actions_with_cancel(state.discrete(), &Cancel::new())
+            .actions(state.discrete(), &mut exec)
             .expect("timed expansion")
             .expect("decided");
         assert_eq!(actions.len(), 1);
         let posts = &actions[0].draws[0].successors;
         assert!(!posts.is_empty());
-        assert!(posts.iter().all(|(_, post)| timed.live(v, post)));
+        assert!(posts.iter().all(|(_, post)| timed.live(v, post, &exec).expect("liveness is decided")));
     }
     assert!(saw_absent, "the source really creates a newly live clock");
     let record = settle(&world, "Upper");
@@ -1388,7 +1393,7 @@ fn reset_ratio_limits_stop_at_the_actual_source_or_expansion_phase() {
         let item = exact_probabilistic_item(
             RequestIndex::new(0),
             analysis_request,
-            fsl_analyze::test_context::value_limits(),
+            crate::route::value_limits(),
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
@@ -1609,7 +1614,7 @@ fn reset_ratio_cancellation_keeps_its_cause_at_actual_construction_polls() {
         let item = exact_probabilistic_item(
             RequestIndex::new(0),
             analysis_request,
-            fsl_analyze::test_context::value_limits(),
+            crate::route::value_limits(),
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);

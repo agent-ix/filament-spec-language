@@ -7,7 +7,7 @@
 
 use filament_exact::Cancel;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_analyze::test_context::TestRoot;
+use crate::route::TestRoot;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::{StateKey, TransitionSystem};
@@ -243,7 +243,7 @@ fn replay_reference_route(
         &envelope_at(payload, node_key, occurrence),
         selected,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
-        &root.exec(),
+        &mut root.exec(),
     )
 }
 
@@ -341,7 +341,7 @@ fn the_native_admit_entry_refuses_a_closure_lasso_at_its_alphabet() {
         &payload,
         &fixture.clauses[0],
         &letters,
-        &root.exec(),
+        &mut root.exec(),
     ) else {
         panic!("the native entry refuses the closure lasso");
     };
@@ -605,7 +605,6 @@ fn a_closure_lasso_the_evaluator_does_not_refute_disagrees() {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-    let root = TestRoot::new();
     let settled = settle_model_check_over_stutter_closure(
         ModelCheckOutcome::Violated {
             counterexample: Box::new(partial_payload),
@@ -619,7 +618,6 @@ fn a_closure_lasso_the_evaluator_does_not_refute_disagrees() {
             ),
             reading: None,
             cancel: &Cancel::new(),
-            exec: &root.exec(),
             replay: Ok(crate::model_settle_support::source_trace_data(
                 &partial.package,
                 &partial.unit,

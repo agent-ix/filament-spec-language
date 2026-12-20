@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Identifier, Meter, NodeKey, ScalarLimits, Value};
+use filament_exact::{Cancel, Identifier, NodeKey, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
@@ -44,6 +44,8 @@ use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use serde_json::{json, Value as Json};
 
 use crate::counter::UNLIMITED;
+use crate::route::TestRoot;
+use fsl_eval::context::EvalContext;
 use crate::shared_world::{self, ModelDocuments, OperationClauses, UnitSource};
 
 const PACKAGE: &str = "test/sym";
@@ -198,8 +200,6 @@ pub(crate) struct ReductionExtra {
     pub(crate) clauses: Vec<CheckedTemporalClause>,
     /// The universe of `counters`; `None` gives the subject no universe.
     pub(crate) keys: Option<Vec<String>>,
-    /// The subject's evaluation meter.
-    pub(crate) meter: ScalarLimits,
     text: String,
 }
 
@@ -317,7 +317,6 @@ impl World {
             extra: ReductionExtra {
                 clauses: checked,
                 keys: Some(keys.iter().map(|key| (*key).to_owned()).collect()),
-                meter: UNLIMITED,
                 text,
             },
         };
@@ -340,6 +339,8 @@ impl World {
             AnchorKind, ClauseSelection, ClauseSelectionInput, SelectedAnchor, SelectedObject,
         };
 
+        let root = TestRoot::new();
+        let mut exec = root.exec();
         run_clause(ClauseRunRequest {
             clocks: Default::default(),
             source: ClauseRunSource::Program {
@@ -370,8 +371,7 @@ impl World {
             }),
             limits: SpineLimits::default(),
             observation_limits: ObservationLimits::default(),
-            accounting: self.extra.meter,
-        })
+        }, &mut exec)
         .expect("the clause run reports")
     }
 
@@ -408,7 +408,6 @@ impl World {
                     expansion: ExpansionLimits {
                         max_candidates: 1_000_000,
                     },
-                    meter: self.extra.meter,
                     emit: fsl_package::EmitLimits::fixture(),
                 },
             },
@@ -422,7 +421,7 @@ impl World {
         let nodes = translate(
             &self.extra.clauses[index],
             1 << 20,
-            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+            Cancel::new(),
         )
         .expect("the clause translates")
         .atoms()
@@ -432,7 +431,10 @@ impl World {
 
     /// The subject's model system.
     pub(crate) fn system(&self) -> ModelSystem<'_> {
-        ModelSystem::new(self.subject().simulation).expect("the subject admits")
+        let root = TestRoot::new();
+        let mut exec = root.exec();
+        ModelSystem::new(self.subject().simulation, &mut exec)
+            .expect("the subject admits")
     }
 
     /// The run of clause `clause` (`None`: the deadlock-freedom item), its
@@ -444,26 +446,6 @@ impl World {
         reductions: Reductions,
         max_depth: Option<usize>,
         limits: ModelCheckLimits,
-    ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
-        self.run_with_meter(
-            clause,
-            atoms,
-            reductions,
-            max_depth,
-            limits,
-            self.extra.meter,
-        )
-    }
-
-    /// The run with a caller supplied scalar evaluation meter.
-    pub(crate) fn run_with_meter(
-        &self,
-        clause: Option<usize>,
-        atoms: Vec<Atom>,
-        reductions: Reductions,
-        max_depth: Option<usize>,
-        limits: ModelCheckLimits,
-        meter: ScalarLimits,
     ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
         let letters = clause.map(|index| Letters::new(self, index, atoms));
         let item = match (clause, &letters) {
@@ -479,11 +461,7 @@ impl World {
                 spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
-                subject: {
-                    let mut subject = self.subject();
-                    subject.simulation.limits.meter = meter;
-                    subject
-                },
+                subject: self.subject(),
                 item,
                 max_depth,
                 limits,
@@ -577,13 +555,15 @@ impl World {
     /// state key it records.
     pub(crate) fn positions(&self, counterexample: &TemporalCounterexample) -> Vec<ModelSimState> {
         let system = self.system();
+        let root = TestRoot::new();
+        let mut exec = root.exec();
         let mut current = system
-            .try_initial()
+            .try_initial(&mut exec)
             .expect("the fixture native initial domain constructs")[counterexample.initial_state]
             .clone();
         let mut states = vec![current.clone()];
         for step in &counterexample.prefix {
-            let expansion = system.successors(&current).expect("the state expands");
+            let expansion = system.successors(&current, &mut exec).expect("the state expands");
             current = expansion
                 .successors
                 .into_iter()
@@ -593,6 +573,7 @@ impl World {
                             .state_key(
                                 state,
                                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                                &exec,
                             )
                             .expect("encodes")
                             .0
@@ -751,6 +732,8 @@ pub(crate) fn replay_unit_result(
     let packages =
         fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
             .expect("model documents admit");
+    let root = TestRoot::with_cancel(cancel);
+    let mut exec = root.exec();
     fsl_replay::replay_model_trace_with_temporal_selections(
         wire,
         &packages,
@@ -761,7 +744,7 @@ pub(crate) fn replay_unit_result(
         None,
         &unit.temporal_clock_selections,
         ReplayLimits::default(),
-        cancel,
+        &mut exec,
     )
 }
 
@@ -855,6 +838,7 @@ impl World {
                 reading: None,
                 replay: Ok(self.replay_data(clause)),
                 cancel: &Cancel::new(),
+                exec: &mut TestRoot::new().exec(),
             },
             output_owner,
         )
@@ -945,13 +929,15 @@ impl Letters {
         let holds = translate(
             clause,
             1 << 20,
-            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+            Cancel::new(),
         )
         .expect("the clause translates")
         .atoms()
         .to_vec();
         assert_eq!(holds.len(), atoms.len(), "one predicate per `holds` atom");
         let system = world.system();
+        let root = TestRoot::new();
+        let exec = root.exec();
         let node = &world.package.checked().temporal_clauses()[index];
         let reads = holds
             .iter()
@@ -960,7 +946,7 @@ impl Letters {
                     .conditions()
                     .get(&atom.index())
                     .expect("a `holds` atom");
-                system.atom_reads(clause.over(), condition.root())
+                system.atom_reads(clause.over(), condition.root(), &exec)
             })
             .collect();
         Self {
@@ -985,7 +971,7 @@ impl ModelLetters for Letters {
         &self,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         let (guard, _) = self
             .guard
@@ -1022,7 +1008,7 @@ impl ModelLetters for Letters {
         atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         let index = self
             .holds

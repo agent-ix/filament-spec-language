@@ -232,6 +232,7 @@ fn canonicalise_is_permutation_invariant_on_each_fairness_quotient() {
             .state_key(
                 &canonical,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
             .expect("canonical key")
             .0;
@@ -314,7 +315,7 @@ fn canonicalise_is_idempotent_on_each_fairness_quotient() {
         );
     }
     let state = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()

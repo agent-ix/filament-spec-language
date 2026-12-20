@@ -54,10 +54,10 @@ fn seed_qsl_923_analysis_does_not_prove_the_never_set_output_claim() {
 fn seed_qsl_923_a_certificate_that_the_lasso_misses_the_acceptance_set_is_rejected() {
     let world = world();
     let subject = world.subject();
-    let system = ModelSystem::new(subject.simulation.clone()).expect("the subject admits");
+    let system = ModelSystem::new(subject.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let seams = world.seams();
-    let root = fsl_analyze::test_context::TestRoot::new();
-    let exec = root.exec();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let instance = instance();
     let evaluator_clause = &world.extra.clause;
     let mut product = HyperProduct::new(HyperInputs {
@@ -69,7 +69,7 @@ fn seed_qsl_923_a_certificate_that_the_lasso_misses_the_acceptance_set_is_reject
         letters: &seams,
         matcher: None,
         max_automaton_states: u64::MAX,
-        exec: &exec,
+        ctx: &mut exec,
         copy_swap: None,
         key_generators: Vec::new(),
         constraint: None,
@@ -134,7 +134,7 @@ fn seed_qsl_923_a_certificate_that_the_lasso_misses_the_acceptance_set_is_reject
             position_limit: u64::MAX,
         },
     };
-    let checked = check_product_closure(&request, &forged, &ModelCheckLimits::default(), &exec)
+    let checked = check_product_closure(&request, &forged, &ModelCheckLimits::default(), &mut exec)
         .expect("the check entry decides the certificate");
     let ProductClosureCheck::Rejected(rejection) = checked else {
         panic!("the forged certificate was not rejected: {checked:?}");

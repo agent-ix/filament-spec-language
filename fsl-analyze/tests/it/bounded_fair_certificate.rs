@@ -5,7 +5,7 @@ use crate::long_run_support::limits;
 use crate::prob_world::{self, World};
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::checking::CheckMode;
-use fsl_analyze::test_context::{value_limits, TestRoot};
+use crate::route::{value_limits, TestRoot};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, DispositionKind, Engines};
 use fsl_analyze::analyze::{claim_binding, claim_identity, monitor_context};
 use fsl_eval::simulation::model::ModelSystem;
@@ -51,11 +51,11 @@ fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
     let item = claim_identity(claim).unwrap();
     assert_ne!(item, claim_identity(valid.claim("Likely")).unwrap());
     let root = TestRoot::new();
-    let exec = root.exec();
-    let mut document = read_probability_proof_document(&bytes, limits(), &exec).unwrap();
+    let mut exec = root.exec();
+    let mut document = read_probability_proof_document(&bytes, limits(), &mut exec).unwrap();
     document.document_mut().identity = item.clone();
     let bytes =
-        fsl_replay::write_probability_proof_document(&document, limits(), &exec).unwrap();
+        fsl_replay::write_probability_proof_document(&document, limits(), &mut exec).unwrap();
     let binding = claim_binding(&system, claim).unwrap().unwrap();
     let ProbForm::Probability {
         event: Event::Formula { formula, .. },
@@ -87,7 +87,7 @@ fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
         &item,
         &bytes,
         limits(),
-        &exec,
+        &mut exec,
     );
     let Err(ProbabilityDocumentError::UndefinedPredicate(actual)) = result else {
         panic!("the exact undefined predicate cause is returned: {result:?}");
@@ -101,8 +101,8 @@ fn actual_fairness_stages_preserve_requested_deadline_and_caller_ceilings() {
     let world = World::new(&prob_world::link(CLAIM));
     let bytes = produce(&world, "Likely");
     let root = TestRoot::new();
-    let exec = root.exec();
-    assert!(read_probability_proof_document(&bytes, limits(), &exec)
+    let mut exec = root.exec();
+    assert!(read_probability_proof_document(&bytes, limits(), &mut exec)
         .unwrap()
         .is_bounded_fair());
     let subject = world.checker();
@@ -122,7 +122,7 @@ fn actual_fairness_stages_preserve_requested_deadline_and_caller_ceilings() {
                 &item,
                 &bytes,
                 limits(),
-                &exec,
+                &mut exec,
                 &mut probe,
             )
             .unwrap();
@@ -134,14 +134,14 @@ fn actual_fairness_stages_preserve_requested_deadline_and_caller_ceilings() {
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
             let cancelled_root = TestRoot::with_cancel(&cancel);
-            let cancelled_exec = cancelled_root.exec();
+            let mut cancelled_exec = cancelled_root.exec();
             let mut probe = PhaseProbe::stopping_at(phase, cause);
             let stopped = subject.check_bounded_fair_observing(
                 claims,
                 &item,
                 &bytes,
                 limits(),
-                &cancelled_exec,
+                &mut cancelled_exec,
                 &mut probe,
             );
             assert!(probe.has_reached(phase), "phase {phase:?}");
@@ -161,8 +161,8 @@ fn actual_fairness_stages_preserve_requested_deadline_and_caller_ceilings() {
             _ => unreachable!(),
         }
         let narrow_root = TestRoot::with_limits(value, &Cancel::new());
-        let narrow_exec = narrow_root.exec();
-        let stopped = subject.check_document(claims, &item, &bytes, narrow, &narrow_exec);
+        let mut narrow_exec = narrow_root.exec();
+        let stopped = subject.check_document(claims, &item, &bytes, narrow, &mut narrow_exec);
         assert!(
             matches!(
                 stopped,
@@ -346,14 +346,14 @@ fn multiple_receivers_require_actual_markov_draws_and_keep_each_identity() {
         .all(|draw| draw.successors.len() == 1));
     let item = claim_identity(world.claim("Likely")).unwrap();
     let root = TestRoot::new();
-    let exec = root.exec();
+    let mut exec = root.exec();
     assert!(matches!(
         subject.check_document(
             world.package.checked().probabilistic_model().claims(),
             &item,
             &bytes,
             limits(),
-            &exec
+            &mut exec
         ),
         Ok(ExactProbabilityCertificateCheck::Accepted(_))
     ));

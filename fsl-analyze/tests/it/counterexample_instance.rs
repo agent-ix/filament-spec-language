@@ -12,7 +12,7 @@ use fsl_replay::{ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
 use ix_trace_rs::trace;
 
 use crate::counter::{
-    document, instance, package_with_clauses, subject, Letters, CONTRACT, UNLIMITED,
+    document, instance, package_with_clauses, subject, Letters, CONTRACT,
 };
 
 /// Over the Counter subject with `a` at 0 and `b` at 3 and the universe
@@ -107,7 +107,7 @@ fn outcome_with(
             spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
-            subject: subject(&package, &documents, initial, &["a", "b"], UNLIMITED),
+            subject: subject(&package, &documents, initial, &["a", "b"]),
             item: ModelCheckItem::Clause {
                 clause,
                 letters: &letters,

@@ -60,8 +60,6 @@ impl At {
             .admit_output_materialization(usize::try_from(PREFIX).unwrap())
             .unwrap();
         let cancel = Cancel::new();
-        let root = fsl_analyze::test_context::TestRoot::with_cancel(&cancel);
-        let exec = root.exec();
         let mut limits = unsampled();
         let target = match self {
             Self::Construction => {
@@ -82,6 +80,7 @@ impl At {
             subject: world.subject(),
             letters: &seams,
             limits,
+            value: crate::route::value_limits(),
             max_depth: None,
             seed: None,
             fingerprint: None,
@@ -91,7 +90,7 @@ impl At {
             target,
             &cancel,
             self.source(),
-            || check_single_existential(request, owner, &cancel, &exec),
+            || check_single_existential(request, owner, &cancel),
         );
         assert_eq!(cancel.cause(), Some(self.source()));
         result

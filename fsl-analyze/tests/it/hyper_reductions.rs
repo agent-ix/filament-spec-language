@@ -8,8 +8,8 @@ use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::model_check::ModelCheckRefusal;
-use fsl_analyze::test_context::TestRoot;
-use fsl_foundation::exec::Exec;
+use crate::route::TestRoot;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::ReductionKind;
 use fsl_replay::{
     AppliedReduction, HyperOutcome, HyperReductionCause, ModelCheckLimits, ModelTraceObservation,
@@ -174,8 +174,8 @@ fn a_key_symmetry_keeps_the_verdict_with_fewer_states() {
     let mut output_owner = fixture_output_admission();
     let cancel = Cancel::new();
     let root = TestRoot::with_cancel(&cancel);
-    let exec = root.exec();
-    let replay_request = secure.replay_request(&cancel, &exec);
+    let mut exec = root.exec();
+    let replay_request = secure.replay_request(&cancel, &mut exec);
     let settlement_request = fsl_replay::HyperSettlementRequest {
         replay: replay_request,
         limits: ModelCheckLimits::default(),
@@ -249,8 +249,8 @@ fn a_state_constraint_reduces_and_holds_reduced() {
     let mut output_owner = fixture_output_admission();
     let cancel = Cancel::new();
     let root = TestRoot::with_cancel(&cancel);
-    let exec = root.exec();
-    let mut replay_request = secure.replay_request(&cancel, &exec);
+    let mut exec = root.exec();
+    let mut replay_request = secure.replay_request(&cancel, &mut exec);
     replay_request.subject = request.subject.clone();
     let settlement_request = fsl_replay::HyperSettlementRequest {
         replay: replay_request,
@@ -411,8 +411,8 @@ fn a_finite_diagonal_stabiliser_stores_the_actual_closed_tuple_orbits() {
     let mut output_owner = fixture_output_admission();
     let cancel = Cancel::new();
     let root = TestRoot::with_cancel(&cancel);
-    let exec = root.exec();
-    let replay_request = world.replay_request(&cancel, &exec);
+    let mut exec = root.exec();
+    let replay_request = world.replay_request(&cancel, &mut exec);
     let settlement_request = fsl_replay::HyperSettlementRequest {
         replay: replay_request,
         limits: ModelCheckLimits::default(),
@@ -462,8 +462,8 @@ fn a_finite_constraint_keeps_genuine_boundaries_out_of_its_proof() {
     let mut output_owner = fixture_output_admission();
     let cancel = Cancel::new();
     let root = TestRoot::with_cancel(&cancel);
-    let exec = root.exec();
-    let replay_request = world.replay_request(&cancel, &exec);
+    let mut exec = root.exec();
+    let replay_request = world.replay_request(&cancel, &mut exec);
     let settlement_request = fsl_replay::HyperSettlementRequest {
         replay: replay_request,
         limits: ModelCheckLimits::default(),
@@ -496,8 +496,8 @@ fn a_finite_constraint_keeps_genuine_boundaries_out_of_its_proof() {
     let mut output_owner = fixture_output_admission();
     let cancel = Cancel::new();
     let root = TestRoot::with_cancel(&cancel);
-    let exec = root.exec();
-    let replay_request = world.replay_request(&cancel, &exec);
+    let mut exec = root.exec();
+    let replay_request = world.replay_request(&cancel, &mut exec);
     let settlement_request = fsl_replay::HyperSettlementRequest {
         replay: replay_request,
         limits: ModelCheckLimits::default(),
@@ -985,9 +985,7 @@ fn a_finite_cut_excludes_completions_before_the_stored_state_allowance() {
         systems[0],
         3,
         100,
-        &std::collections::BTreeSet::new(),
-        &Cancel::new(),
-    )
+        &std::collections::BTreeSet::new(), &mut TestRoot::new().exec())
     .expect("the unconstrained control has all of its completions");
     assert_eq!(component.len(), 8);
     let mut limits = ModelCheckLimits::default();
@@ -1094,7 +1092,7 @@ impl fsl_eval::hyper::StepMatch for CancelAfterMatch<'_> {
         &self,
         instance: &[fsl_eval::hyper::ParameterBinding],
         steps: &[fsl_eval::hyper::StepLabel<'_>],
-        exec: &Exec<'_>,
+        exec: &mut EvalContext<'_>,
     ) -> Result<fsl_eval::hyper::MatchReading, fsl_eval::hyper::MatchIncomplete> {
         let reading = self.inner.universal(instance, steps, exec);
         self.matches.set(self.matches.get() + 1);
@@ -1106,7 +1104,7 @@ impl fsl_eval::hyper::StepMatch for CancelAfterMatch<'_> {
         &self,
         instance: &[fsl_eval::hyper::ParameterBinding],
         steps: &[fsl_eval::hyper::StepLabel<'_>],
-        exec: &Exec<'_>,
+        exec: &mut EvalContext<'_>,
     ) -> Result<fsl_eval::hyper::MatchReading, fsl_eval::hyper::MatchIncomplete> {
         self.inner.existential(instance, steps, exec)
     }

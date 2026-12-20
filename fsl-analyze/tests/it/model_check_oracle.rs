@@ -16,7 +16,7 @@ mod catalogue_verdicts {
 
     use filament_exact::Cancel;
     use fsl_analyze::model_check::{check_model, ModelCheckRequest};
-    use fsl_analyze::test_context::TestRoot;
+    use crate::route::TestRoot;
     use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
     use fsl_eval::simulation::TransitionSystem;
     use fsl_replay::{InvariantClause, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
@@ -59,7 +59,6 @@ mod catalogue_verdicts {
                 smt_run: Default::default(),
             },
             &Cancel::new(),
-            &TestRoot::new().exec(),
         )
         .expect("the finite model is checked")
     }
@@ -76,10 +75,12 @@ mod catalogue_verdicts {
         world: &crate::graph_world::World,
         counterexample: &fsl_replay::TemporalCounterexample,
     ) -> Vec<Vec<i64>> {
-        let system =
-            ModelSystem::new(world.subject(&["x"]).simulation).expect("the subject admits");
+        let root = TestRoot::new();
+        let mut exec = root.exec();
+        let system = ModelSystem::new(world.subject(&["x"]).simulation, &mut exec)
+            .expect("the subject admits");
         let mut current = system
-            .try_initial()
+            .try_initial(&mut exec)
             .expect("the fixture native initial domain constructs")[counterexample.initial_state]
             .clone();
         let project = |state: &ModelSimState| {
@@ -91,7 +92,7 @@ mod catalogue_verdicts {
         };
         let mut reference = vec![project(&current)];
         for step in &counterexample.prefix {
-            let expansion = system.successors(&current).expect("the state expands");
+            let expansion = system.successors(&current, &mut exec).expect("the state expands");
             current = expansion
                 .successors
                 .into_iter()
@@ -101,6 +102,7 @@ mod catalogue_verdicts {
                             .state_key(
                                 next,
                                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                                &exec,
                             )
                             .expect("state key encodes")
                             .0
@@ -196,7 +198,6 @@ mod catalogue_verdicts {
                     smt_run: Default::default(),
                 },
                 &Cancel::new(),
-                &TestRoot::new().exec(),
             )
             .expect("the invariant item is checked");
             let expected = reachable(&case)
@@ -306,7 +307,6 @@ mod catalogue_verdicts {
                 smt_run: Default::default(),
             },
             &Cancel::new(),
-            &TestRoot::new().exec(),
         )
         .expect("checked");
         let ModelCheckOutcome::Violated {
@@ -422,7 +422,6 @@ mod catalogue_verdicts {
                 smt_run: Default::default(),
             },
             &Cancel::new(),
-            &TestRoot::new().exec(),
         )
         .expect("checked");
         let ModelCheckOutcome::Violated {
@@ -484,7 +483,7 @@ mod catalogue_verdicts {
             _atom: filament_checked::model::temporal::FormulaNodeId,
             instance: &fsl_eval::model_subject::ModelInstance,
             state: &ModelSimState,
-            _exec: &fsl_foundation::exec::Exec<'_>,
+            _exec: &mut fsl_eval::context::EvalContext<'_>,
         ) -> Result<fsl_eval::temporal::AtomReading, fsl_eval::model_subject::AtomStop> {
             Ok(
                 if self.target == Some(self.world.value(state, &instance.key, "f0")) {
@@ -618,7 +617,7 @@ mod catalogue_verdicts {
         use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
         use fsl_eval::simulation::model::ModelSimState;
         use fsl_eval::temporal::AtomReading;
-        use fsl_foundation::exec::Exec;
+        use fsl_eval::context::EvalContext;
         use fsl_replay::ModelCheckItem;
 
         struct RingLetters<'a> {
@@ -640,7 +639,7 @@ mod catalogue_verdicts {
                 _atom: filament_checked::model::temporal::FormulaNodeId,
                 instance: &ModelInstance,
                 state: &ModelSimState,
-                _exec: &Exec<'_>,
+                _exec: &mut EvalContext<'_>,
             ) -> Result<AtomReading, AtomStop> {
                 Ok(
                     if self.target == Some(self.world.value(state, &instance.key, "f0")) {
@@ -747,7 +746,6 @@ mod catalogue_verdicts {
                     smt_run: Default::default(),
                 },
                 &Cancel::new(),
-                &TestRoot::new().exec(),
             )
             .expect("the finite liveness product is checked");
             let expected_holds = !has_property_avoiding_cycle(&case, target, !fairness.is_empty());

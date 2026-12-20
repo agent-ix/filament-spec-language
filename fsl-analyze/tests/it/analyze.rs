@@ -525,7 +525,7 @@ fn a_counterexample_settles_refuted_only_when_replay_reproduces_it() {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        let root = fsl_analyze::test_context::TestRoot::new();
+        let root = crate::route::TestRoot::new();
         settle_model_check(
             ModelCheckOutcome::Violated {
                 counterexample: Box::new(payload),
@@ -538,7 +538,7 @@ fn a_counterexample_settles_refuted_only_when_replay_reproduces_it() {
                 reading: None,
                 replay: Ok(case.replay_data()),
                 cancel: &Cancel::new(),
-                exec: &root.exec(),
+                exec: &mut root.exec(),
             },
             &mut output_admission,
         )
@@ -654,7 +654,7 @@ fn an_undefined_claim_evaluation_settles_refuted_with_the_undefined_cause() {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-    let root = fsl_analyze::test_context::TestRoot::new();
+    let root = crate::route::TestRoot::new();
     let settled = settle_model_check(
         ModelCheckOutcome::Violated {
             counterexample: Box::new(counterexample.clone()),
@@ -667,7 +667,7 @@ fn an_undefined_claim_evaluation_settles_refuted_with_the_undefined_cause() {
             reading: None,
             replay: Ok(case.replay_data()),
             cancel: &Cancel::new(),
-            exec: &root.exec(),
+            exec: &mut root.exec(),
         },
         &mut output_admission,
     )

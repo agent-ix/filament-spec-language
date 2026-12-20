@@ -13,7 +13,7 @@ use fsl_replay::{
 use ix_trace_rs::trace;
 
 use super::{cas_twice, protocol_binding, Variant, World};
-use fsl_analyze::test_context::TestRoot;
+use crate::route::TestRoot;
 
 fn world(strengthened: bool) -> World {
     let mut source = cas_twice(true, false).replace(
@@ -93,7 +93,7 @@ fn r61_an_assumption_lasso_offered_for_the_established_refinement_is_not_reprodu
         "the neighbour holds: {neighbour:?}"
     );
     let settled = replay_protocol_assumption_witness(
-        &super::replay_request(&established, &Cancel::new(), &TestRoot::new().exec()),
+        &super::replay_request(&established, &Cancel::new(), &mut TestRoot::new().exec()),
         &witness,
     )
     .expect("the replay settles");

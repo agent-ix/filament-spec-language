@@ -107,8 +107,8 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::observation::ObservationLimits;
 
-    let root = fsl_analyze::test_context::TestRoot::new();
-    let exec = root.exec();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF))
         .expect("source oracle before deletion");
     let source = compiled.checked();
@@ -191,6 +191,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
                 package_metadata
                     .subject_models()
                     .expect("package hyper clause has authenticated subject models"),
+                &mut exec,
             )
             .expect("package scoped model")
         })
@@ -204,6 +205,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
                 source_simulation.clone(),
                 source_evaluator_clause,
                 alias.as_str(),
+                &mut exec,
             )
             .expect("source scoped model")
         })
@@ -226,7 +228,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
     let mut copied_simulation = source_simulation.clone();
     copied_simulation.input.types = &copied_types;
     let copied_system =
-        ModelSystem::new(copied_simulation).expect("source system over copied types");
+        ModelSystem::new(copied_simulation, &mut crate::route::TestRoot::new().exec()).expect("source system over copied types");
     for parameter in package_source_clause.parameters() {
         let object = parameter.object().clone();
         let stored = input
@@ -291,34 +293,40 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         });
     }
     let letters =
-        CheckedHyperLetters::for_evaluator(&bare, clause, package_systems.iter().collect())
-            .expect("package letters");
+        CheckedHyperLetters::for_evaluator(
+            &bare,
+            clause,
+            package_systems.iter().collect(),
+            &exec,
+        )
+        .expect("package letters");
     let source_letters = CheckedHyperLetters::new(
         source,
         source_evaluator_clause,
         source_systems.iter().collect(),
+        &exec,
     )
     .expect("source letters");
     let mut reachable: Vec<Vec<ModelSimState>> = Vec::new();
     for system in &package_systems {
         let initial = system
-            .try_initial()
-            .expect("the fixture native initial domain constructs")
+            .try_initial(&mut exec)
+                        .expect("the fixture native initial domain constructs")
             .into_iter()
             .next()
             .expect("initial Vault");
-        let initial_key = system.canonical_state_key(&initial).expect("initial key");
+        let initial_key = system.canonical_state_key(&initial, &exec).expect("initial key");
         let mut seen = StateKeySet::default();
         seen.insert(initial_key);
         let mut states = vec![initial];
         let mut cursor = 0;
         while let Some(state) = states.get(cursor).cloned() {
             for (_, next) in system
-                .relation_successors(&state, &Cancel::new())
+                .relation_successors(&state, &mut exec)
                 .expect("reachable successors")
                 .successors
             {
-                if seen.insert(system.canonical_state_key(&next).expect("state key")) {
+                if seen.insert(system.canonical_state_key(&next, &exec).expect("state key")) {
                     assert!(
                         states.len() < 2,
                         "the fixture has two reachable public values"
@@ -345,10 +353,10 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
                     filament_checked::model::temporal::FormulaNodeId::from_arena_index(index);
                 assert_eq!(
                     letters
-                        .atom(atom, &instance, &[left, right], &exec)
+                        .atom(atom, &instance, &[left, right], &mut exec)
                         .expect("package atom"),
                     source_letters
-                        .atom(atom, &instance, &[left, right], &exec)
+                        .atom(atom, &instance, &[left, right], &mut exec)
                         .expect("source atom")
                 );
                 readings += 1;
@@ -419,12 +427,12 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
             letters: &letters,
             matcher: &matcher,
             limits: ModelCheckLimits::default(),
+            value: crate::route::value_limits(),
             max_depth: None,
             reductions: fsl_route::reductions::Reductions::default(),
             retained: None,
         },
         &Cancel::new(),
-        &exec,
     )
     .expect("two-model product");
     let certificates = match outcome {
@@ -439,7 +447,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
                 &originals,
                 &certificate,
                 &ModelCheckLimits::default(),
-                &exec
+                &mut exec
             )
             .expect("independent certificate check"),
             ProductClosureCheck::Accepted
@@ -455,7 +463,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
                 &originals,
                 &tampered,
                 &ModelCheckLimits::default(),
-                &exec
+                &mut exec
             ),
             Ok(ProductClosureCheck::Rejected(_))
         ));

@@ -333,7 +333,7 @@ pub(crate) fn settle_en1(
     );
     let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let (clause_node, occurrence) = crate::lasso_replay::clause_identity(fixture);
-    let root = fsl_analyze::test_context::TestRoot::new();
+    let root = crate::route::TestRoot::new();
     settle_model_check(
         outcome,
         fsl_replay::ModelSettlementRequest {
@@ -358,7 +358,7 @@ pub(crate) fn settle_en1(
             )
             .expect("the certificate request names the subject's package and clause"),
             cancel: &Cancel::new(),
-            exec: &root.exec(),
+            exec: &mut root.exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Ok(crate::model_settle_support::source_trace_data(

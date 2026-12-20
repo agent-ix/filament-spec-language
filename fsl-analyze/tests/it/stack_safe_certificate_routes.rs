@@ -18,7 +18,7 @@ use fsl_analyze::analyze::{
     NegotiatedItem, SourceProvision, SubjectBinding, TemporalItem,
 };
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
-use fsl_analyze::test_context::TestRoot;
+use crate::route::TestRoot;
 use fsl_eval::model_subject::{ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
@@ -281,7 +281,7 @@ impl Counter {
     }
 
     fn system(&self) -> ModelSystem<'_> {
-        ModelSystem::new(self.subject().simulation).expect("the source model admits")
+        ModelSystem::new(self.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the source model admits")
     }
 
     fn identity_limits(&self, system: &ModelSystem<'_>) -> ModelCheckLimits {
@@ -345,7 +345,6 @@ impl Counter {
                 reductions: Default::default(),
             },
             &Cancel::new(),
-            &TestRoot::new().exec(),
         )
         .expect("the deep source's proof request admits");
         match outcome {
@@ -416,7 +415,7 @@ fn stack_safe_closure_certificate_deep() {
                 &world.request(),
                 &certificate,
                 &limits,
-                &TestRoot::new().exec()
+                &mut TestRoot::new().exec()
             )
             .expect("the closure checker completes"),
             TemporalCertificateCheck::Accepted
@@ -450,7 +449,7 @@ fn stack_safe_component_certificate_deep() {
                 &world.request(),
                 &certificate,
                 &limits,
-                &TestRoot::new().exec()
+                &mut TestRoot::new().exec()
             )
             .expect("the component checker completes"),
             TemporalCertificateCheck::Accepted
@@ -646,14 +645,14 @@ fn stack_safe_hybrid_certificate_deep() {
             started.elapsed()
         );
         let root = TestRoot::new();
-        let exec = root.exec();
+        let mut exec = root.exec();
         let result = fsl_replay::check_hybrid_certificate(
             graph,
             claim,
             &certificate,
             None,
             None,
-            &fsl_replay::HybridVisits::new(&exec, u64::MAX),
+            &fsl_replay::HybridVisits::new(&mut exec, u64::MAX),
         )
         .expect("the checked model has no fault");
         assert!(

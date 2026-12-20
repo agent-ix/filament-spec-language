@@ -8,7 +8,7 @@ use filament_exact::{Cancel, Undefined};
 use filament_semantic_value::catalog::{UndefinedReason, UndefinedRecord};
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
-use fsl_analyze::test_context::TestRoot;
+use crate::route::TestRoot;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::operation_identity_text;
 use fsl_replay::refinement::open_systems;
@@ -48,7 +48,7 @@ fn run(world: &World<'_>) -> SafetyOutcome {
             retained: None,
         },
         &Cancel::new(),
-        &TestRoot::new().exec(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the refinement is checked");
     safety
@@ -67,8 +67,6 @@ fn replay(
 ) -> Result<RefinementTraceSettlement, fsl_replay::ReplayRefusal> {
     replay_refinement_trace(
         &fsl_replay::RefinementReplayRequest {
-            cancel: &filament_exact::Cancel::new(),
-            exec: &TestRoot::new().exec(),
             subject: SimulationCertificateRequest {
                 concrete_protocol_binding: None,
                 abstract_protocol_binding: None,
@@ -84,6 +82,7 @@ fn replay(
             retained: None,
         },
         payload,
+        &mut crate::route::TestRoot::new().exec(),
     )
 }
 
@@ -109,8 +108,6 @@ fn settle(
         &fsl_replay::RefinementReplayRequest {
             subject: certified,
             limits: ModelCheckLimits::default(),
-            cancel: &Cancel::new(),
-            exec: &TestRoot::new().exec(),
             retained: None,
         },
         &mut output_admission,
@@ -195,9 +192,9 @@ fn a_wrong_history_update_is_refuted_at_the_first_write() {
         .successors
         .into_iter()
         .find(|(_, reached)| {
-            abstracted.state_key_of(reached.state()).expect("a key").0
+            abstracted.state_key_of(reached.state(), &crate::route::TestRoot::new().exec()).expect("a key").0
                 == abstracted
-                    .state_key_of(&world.abstract_state(&[("value", int(1)), ("prev", int(0))]))
+                    .state_key_of(&world.abstract_state(&[("value", int(1)), ("prev", int(0))]), &crate::route::TestRoot::new().exec())
                     .expect("a key")
                     .0
         })
@@ -422,7 +419,7 @@ fn the_product_key_holds_the_candidate_set() {
             retained: None,
         },
         &Cancel::new(),
-        &TestRoot::new().exec(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the refinement is checked");
     let SafetyOutcome::BoundReached { stats, .. } = safety else {
@@ -459,7 +456,7 @@ fn a_certificate_position_carries_its_history() {
             &request,
             certificate,
             &ModelCheckLimits::default(),
-            &TestRoot::new().exec(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the certificate is checked")
     };
@@ -514,12 +511,13 @@ fn a_hidden_side_ranges_over_the_abstract_initial_states_the_mapping_leaves_open
         &hidden.concrete_request(),
         hidden.package(),
         fsl_replay::AbstractInitial::Mapped,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the subjects open");
     assert_eq!(
         systems
             .abstract_system
-            .initial_states()
+            .initial_states(&crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")
             .len(),
         2
@@ -542,7 +540,7 @@ fn a_hidden_side_ranges_over_the_abstract_initial_states_the_mapping_leaves_open
             retained: None,
         },
         &Cancel::new(),
-        &TestRoot::new().exec(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the refinement is checked");
     assert!(matches!(safety, SafetyOutcome::Holds { .. }), "{safety:?}");
@@ -578,7 +576,7 @@ fn the_open_field_assignments_count_against_the_candidate_bound() {
             retained: None,
         },
         &Cancel::new(),
-        &TestRoot::new().exec(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the stop is an outcome, not a refusal");
     assert!(liveness.is_none());

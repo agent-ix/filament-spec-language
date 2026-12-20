@@ -641,8 +641,8 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
         .find(|reference| reference.object().as_str() == "m")
         .expect("the message is present")
         .clone();
-    let root = fsl_analyze::test_context::TestRoot::new();
-    let exec = root.exec();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let expected = checked
         .evaluate_state_predicate(
             predicate,
@@ -650,7 +650,7 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
             &objects,
             Some(over.clone()),
             Vec::new(),
-            &exec,
+            &mut exec,
         )
         .expect("the source probability predicate evaluates");
     let actual = bare
@@ -661,7 +661,7 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
             objects: &objects,
             over: Some(over),
             further: Vec::new(),
-            exec: &exec,
+            ctx: &mut exec,
         })
         .expect("the package probability predicate evaluates");
     assert_predicate_parity(&expected, &actual);

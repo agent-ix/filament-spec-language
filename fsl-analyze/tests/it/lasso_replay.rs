@@ -19,7 +19,7 @@ use crate::lasso_support::bounded_fixture;
 use filament_exact::{Cancel, NodeKey};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
-use fsl_analyze::test_context::TestRoot;
+use crate::route::TestRoot;
 use fsl_eval::model_subject::ModelLetters;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSystem};
 use fsl_eval::temporal::UndefinedCause;
@@ -207,10 +207,10 @@ pub(crate) fn found_from_checked(fixture: &Fixture) -> TemporalCounterexample {
             &fixture.keys,
         )
     };
-    let system = ModelSystem::new(model().simulation).expect("the subject admits");
+    let system = ModelSystem::new(model().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let node = &fixture.package.checked().temporal_clauses()[0];
     let letters = system
-        .clause_letters(node)
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
         .expect("the checked clause has letters");
     let outcome = check_model(
         ModelCheckRequest {
@@ -230,7 +230,7 @@ pub(crate) fn found_from_checked(fixture: &Fixture) -> TemporalCounterexample {
             reductions: Default::default(),
         },
         &Cancel::new(),
-        &TestRoot::new().exec(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the engine reads the checked clause");
     match outcome {
@@ -357,10 +357,10 @@ fn a_guarded_on_each_prefix_replays_through_production_letters() {
         fixture.initial.clone(),
         &fixture.keys,
     );
-    let system = ModelSystem::new(model_subject.simulation).expect("the subject admits");
+    let system = ModelSystem::new(model_subject.simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let node = &fixture.package.checked().temporal_clauses()[0];
     let letters = system
-        .clause_letters(node)
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
         .expect("the production letters build");
     assert!(letters
         .activation_reads()
@@ -396,7 +396,7 @@ fn a_guarded_on_each_prefix_replays_through_production_letters() {
             reductions: Default::default(),
         },
         &Cancel::new(),
-        &TestRoot::new().exec(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the liveness run completes");
     let payload = match outcome {
@@ -688,7 +688,7 @@ fn a_liveness_violation_settles_refuted_through_replay() {
             ),
             reading: None,
             cancel: &Cancel::new(),
-            exec: &root.exec(),
+            exec: &mut root.exec(),
             replay: Ok(crate::model_settle_support::source_trace_data(
                 &fixture.package,
                 &fixture.unit,
@@ -770,7 +770,7 @@ fn a_liveness_violation_settles_refuted_through_replay() {
             ),
             reading: None,
             cancel: &Cancel::new(),
-            exec: &root.exec(),
+            exec: &mut root.exec(),
             replay: Ok(crate::model_settle_support::source_trace_data(
                 &fixture.package,
                 &fixture.unit,
@@ -1099,7 +1099,7 @@ fn a_clause_with_a_capture_replays_through_the_production_letters() {
     )
     .expect("the subject admits");
     let node = &fixture.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("the clause has letters");
+    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("the clause has letters");
     let outcome = fsl_analyze::model_check::check_model(
         fsl_analyze::model_check::ModelCheckRequest {
             fingerprint: None,
@@ -1123,7 +1123,7 @@ fn a_clause_with_a_capture_replays_through_the_production_letters() {
             reductions: Default::default(),
         },
         &Cancel::new(),
-        &TestRoot::new().exec(),
+        &mut TestRoot::new().exec(),
     )
     .expect("checked");
     let ModelCheckOutcome::Violated { counterexample, .. } = outcome else {

@@ -3,7 +3,7 @@
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use fsl_analyze::analyze::claim_identity;
-use fsl_analyze::test_context::TestRoot;
+use crate::route::TestRoot;
 use fsl_foundation::stop_record::StopCause;
 use fsl_replay::ExactProbabilityCertificate;
 use serde_json::{json, Value};
@@ -49,7 +49,6 @@ fn check(
 ) -> Result<ExactProbabilityCertificateCheck, fsl_replay::ProbabilityDocumentError> {
     let subject = world.checker();
     let item = claim_identity(world.claim(name)).unwrap();
-    let root = TestRoot::new();
     subject.check_document(
         world.package.checked().probabilistic_model().claims(),
         &item,
@@ -61,7 +60,7 @@ fn check(
             edges: 1024,
             scalar_bits: 128,
         },
-        &root.exec(),
+        &Cancel::new(),
     )
 }
 /// The producer's objective for `payoff`, for a hand-assembled document.
@@ -79,7 +78,7 @@ fn objective(
         payoff,
         limits,
         &cancel,
-        &root.exec(),
+        &fsl_replay_spine::route::route_exec(root.bounds()),
         &mut 0,
     )
     .unwrap()
@@ -620,7 +619,7 @@ fn measure_and_fraction_undefined_reads_replay_the_unadvanced_control() {
             &undefined.path.item,
             undefined,
             &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-            &TestRoot::new().exec(),
+            &mut TestRoot::new().exec(),
         );
         assert!(
             matches!(
@@ -652,13 +651,12 @@ fn the_independent_measure_checker_preserves_caller_limits_and_cancellation() {
         scalar_bits: 128,
     };
     let run = |limits, cancel: &Cancel| {
-        let root = TestRoot::with_cancel(cancel);
         subject.check_document(
             world.package.checked().probabilistic_model().claims(),
             &item,
             &bytes,
             limits,
-            &root.exec(),
+            cancel,
         )
     };
     let actual = run(limits, &Cancel::new());
@@ -707,27 +705,6 @@ fn the_independent_measure_checker_preserves_caller_limits_and_cancellation() {
             "{expected:?}: {actual:?}"
         );
     }
-    let refusing = TestRoot::with_limits(
-        filament_exact::ValueLimits {
-            integer_bits: 0,
-            ..fsl_analyze::test_context::value_limits()
-        },
-        &Cancel::new(),
-    );
-    let actual = subject.check_document(
-        world.package.checked().probabilistic_model().claims(),
-        &item,
-        &bytes,
-        limits,
-        &refusing.exec(),
-    );
-    assert!(
-        matches!(
-            actual,
-            Err(fsl_replay::ProbabilityDocumentError::Stopped(_))
-        ),
-        "{actual:?}"
-    );
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Deadline);
     let actual = run(limits, &cancel);
@@ -1128,7 +1105,7 @@ fn unreachable_activation_has_a_certified_value_free_vacuity_basis_for_each_sche
                 "probability <= 0.5 [steps from holds(false) until holds(m.delivered) within 4 <= 2]",
             )),
         ));
-        let system = ModelSystem::new(world.subject().simulation).unwrap();
+        let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
         let numeric = settle(&world, "Numeric", ModelCheckLimits::default());
         let numeric_document = fsl_replay::read_measure_probability_certificate(
             numeric
@@ -1137,7 +1114,7 @@ fn unreachable_activation_has_a_certified_value_free_vacuity_basis_for_each_sche
                 .exact_certificate_document()
                 .expect("a complete numeric profile"),
             document_limits(),
-            &TestRoot::new().exec(),
+            &Cancel::new(),
         )
         .unwrap();
         let seed = ExactProbabilityCertificate {
@@ -1201,8 +1178,7 @@ fn unreachable_activation_has_a_certified_value_free_vacuity_basis_for_each_sche
             let numeric = if scheduler == "Steady" {
                 fsl_replay::conditional_measure_probability_certificate(
                     zero_document(fsl_replay::MeasurePayoffKind::Satisfied),
-                    zero_document(fsl_replay::MeasurePayoffKind::Activated),
-                )
+                    zero_document(fsl_replay::MeasurePayoffKind::Activated), document_limits(), &Cancel::new())
                 .unwrap()
             } else {
                 zero_document(fsl_replay::MeasurePayoffKind::Shifted)
@@ -1211,7 +1187,7 @@ fn unreachable_activation_has_a_certified_value_free_vacuity_basis_for_each_sche
                 &fsl_replay::write_measure_probability_certificate(
                     &numeric,
                     document_limits(),
-                    &TestRoot::new().exec(),
+                    &Cancel::new(),
                 )
                 .unwrap(),
             )
@@ -1256,7 +1232,7 @@ fn unreachable_activation_has_a_certified_value_free_vacuity_basis_for_each_sche
         };
         let numeric = proof(&activated, "Q", expected);
         assert_ne!(numeric["conditional"]["mode"], "vacuous");
-        let system = ModelSystem::new(activated.subject().simulation).unwrap();
+        let system = ModelSystem::new(activated.subject().simulation, &mut TestRoot::new().exec()).unwrap();
         let item = claim_identity(activated.claim("Q")).unwrap();
         let forged = fsl_replay::assemble_measure_probability_document(
             item.clone(),
@@ -1274,7 +1250,7 @@ fn unreachable_activation_has_a_certified_value_free_vacuity_basis_for_each_sche
             &fsl_replay::write_measure_probability_certificate(
                 &forged,
                 document_limits(),
-                &TestRoot::new().exec(),
+                &Cancel::new(),
             )
             .unwrap(),
         )
@@ -1367,7 +1343,7 @@ fn workload_mean_refutation_uses_a_checked_subsystem_and_equality_never_refutes(
         &token.evidence().item,
         token.evidence(),
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-        &TestRoot::new().exec(),
+        &Cancel::new(),
     );
     assert!(
         matches!(
@@ -1383,7 +1359,7 @@ fn workload_mean_refutation_uses_a_checked_subsystem_and_equality_never_refutes(
         let mut document = fsl_replay::read_measure_probability_certificate(
             subsystem.as_bytes(),
             document_limits(),
-            &TestRoot::new().exec(),
+            &Cancel::new(),
         )
         .unwrap();
         document.identity = offered.item.clone();
@@ -1391,7 +1367,7 @@ fn workload_mean_refutation_uses_a_checked_subsystem_and_equality_never_refutes(
             fsl_replay::subsystem_from_measure_document(
                 &document,
                 document_limits(),
-                &TestRoot::new().exec(),
+                &Cancel::new(),
             )
             .unwrap(),
         ));
@@ -1399,7 +1375,7 @@ fn workload_mean_refutation_uses_a_checked_subsystem_and_equality_never_refutes(
             &offered.item,
             &offered,
             &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-            &TestRoot::new().exec(),
+            &Cancel::new(),
         );
         assert!(
             matches!(
@@ -1417,7 +1393,7 @@ fn workload_mean_refutation_uses_a_checked_subsystem_and_equality_never_refutes(
     let mut document = fsl_replay::read_measure_probability_certificate(
         subsystem.as_bytes(),
         document_limits(),
-        &TestRoot::new().exec(),
+        &Cancel::new(),
     )
     .unwrap();
     document.values[0].value = ratio(1, 7);
@@ -1426,7 +1402,7 @@ fn workload_mean_refutation_uses_a_checked_subsystem_and_equality_never_refutes(
         fsl_replay::subsystem_from_measure_document(
             &document,
             document_limits(),
-            &TestRoot::new().exec(),
+            &Cancel::new(),
         )
         .unwrap(),
     ));
@@ -1434,7 +1410,7 @@ fn workload_mean_refutation_uses_a_checked_subsystem_and_equality_never_refutes(
         &offered.item,
         &offered,
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-        &TestRoot::new().exec(),
+        &Cancel::new(),
     );
     assert!(
         matches!(
@@ -1463,12 +1439,12 @@ fn every_scheduler_exact_mean_witness_attains_the_deciding_extremum() {
         "mean of (fraction holds(m.delivered) over [0,2]) <= rational(1,3)",
     );
     let world = World::new(&retry(&claims));
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let initial = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let actions = system.actions(&initial).unwrap().unwrap();
+    let actions = system.actions(&initial, &mut TestRoot::new().exec()).unwrap().unwrap();
     let [fast, slow] = actions.as_slice() else {
         panic!("expected exactly fast and slow: {actions:?}");
     };
@@ -1513,14 +1489,14 @@ fn every_scheduler_exact_mean_witness_attains_the_deciding_extremum() {
     }
     let baseline = settle(&world, "MinNo", ModelCheckLimits::default());
     let token = baseline.probabilistic_counterexample.as_ref().unwrap();
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let subject = world.checker();
     let initial = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let fast = system
-        .actions(&initial)
+        .actions(&initial, &mut TestRoot::new().exec())
         .unwrap()
         .unwrap()
         .remove(0)
@@ -1543,7 +1519,7 @@ fn every_scheduler_exact_mean_witness_attains_the_deciding_extremum() {
         &changed.item,
         &changed,
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-        &TestRoot::new().exec(),
+        &Cancel::new(),
     );
     assert!(
         matches!(replay, Ok(fsl_replay::ProbabilityWitnessReplay::Parity)),
@@ -1635,7 +1611,7 @@ fn replay_mean_document(
         fsl_replay::subsystem_from_bytes(
             &serde_json::to_vec(document).unwrap(),
             document_limits(),
-            &TestRoot::new().exec(),
+            &Cancel::new(),
         )
         .unwrap(),
     ));
@@ -1644,7 +1620,7 @@ fn replay_mean_document(
         &offered.item,
         &offered,
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-        &TestRoot::new().exec(),
+        &Cancel::new(),
     )
 }
 
@@ -1665,12 +1641,12 @@ fn settle_mean_document(
                 fsl_replay::subsystem_from_bytes(
                     &bytes,
                     document_limits(),
-                    &TestRoot::new().exec(),
+                    &Cancel::new(),
                 )
                 .unwrap(),
             ));
         },
-        fsl_analyze::test_context::value_limits(),
+        crate::route::value_limits(),
     );
     {
         let mut output_admission =
@@ -2455,7 +2431,7 @@ fn residual_measure_paths_replay_one_positive_physical_draw_and_reject_wrong_pos
     let mut model = retry(&claims);
     model.body = model.body.replace("self.delivered = (lost = 1)", "true");
     let world = World::new(&model);
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let subject = world.checker();
     for name in ["Event", "Quantile"] {
         let record = settle(&world, name, ModelCheckLimits::default());
@@ -2488,7 +2464,7 @@ fn residual_measure_paths_replay_one_positive_physical_draw_and_reject_wrong_pos
                 &offered.item,
                 offered,
                 &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-                &TestRoot::new().exec(),
+                &Cancel::new(),
             )
         };
         let baseline = replay(witness);
@@ -2527,12 +2503,11 @@ fn residual_measure_paths_replay_one_positive_physical_draw_and_reject_wrong_pos
         let original = system
             .state_key(
                 &first.post,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
+                filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
             .unwrap()
             .0;
         let alternate = system
-            .actions_with_cancel(&witness.initial, &Cancel::new())
+            .actions(&witness.initial, &mut TestRoot::new().exec())
             .unwrap()
             .unwrap()
             .into_iter()
@@ -2547,8 +2522,7 @@ fn residual_measure_paths_replay_one_positive_physical_draw_and_reject_wrong_pos
                 system
                     .state_key(
                         post,
-                        filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    )
+                        filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
                     .unwrap()
                     .0
                     != original
@@ -2598,7 +2572,7 @@ fn a_residual_undefined_measure_keeps_its_pending_policy_and_unadvanced_control(
             &offered.path.item,
             offered,
             &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-            &TestRoot::new().exec(),
+            &mut TestRoot::new().exec(),
         )
     };
     let baseline = replay(undefined);
@@ -2719,12 +2693,12 @@ fn a_slack_mean_bound_emits_the_checked_policy_and_refuses_the_old_optimizer_pol
                 fsl_replay::subsystem_from_bytes(
                     &bytes,
                     document_limits(),
-                    &TestRoot::new().exec(),
+                    &Cancel::new(),
                 )
                 .unwrap(),
             ));
         },
-        fsl_analyze::test_context::value_limits(),
+        crate::route::value_limits(),
     );
     let result = {
         let mut output_admission =
@@ -2792,14 +2766,13 @@ fn a_live_mean_bound_checker_limit_or_cancellation_cannot_produce_a_token() {
         fsl_replay::subsystem_from_bytes(
             &serde_json::to_vec(&document).unwrap(),
             document_limits(),
-            &TestRoot::new().exec(),
+            &Cancel::new(),
         )
         .unwrap(),
     ));
     let subject = world.checker();
     let replay = |limits: &fsl_analyze::exact_probabilistic::ExactProbLimits, cancel: &Cancel| {
-        let root = TestRoot::with_cancel(cancel);
-        subject.replay_witness(&offered.item, &offered, limits, &root.exec())
+        subject.replay_witness(&offered.item, &offered, limits, cancel)
     };
     let limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
     let accepted = replay(&limits, &Cancel::new());
@@ -2869,7 +2842,7 @@ fn a_zero_reward_fraction_replays_the_undefined_fraction_value() {
         "division-by-zero"
     );
 
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let subject = world.checker();
     let post = &undefined.path.paths[0].steps[0].post;
     let readings = system
@@ -2896,7 +2869,7 @@ fn a_zero_reward_fraction_replays_the_undefined_fraction_value() {
         &undefined.path.item,
         undefined,
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-        &TestRoot::new().exec(),
+        &mut TestRoot::new().exec(),
     );
     assert!(matches!(
         replay,
@@ -2944,7 +2917,7 @@ fn zero_weight_fraction_replays_its_tentative_value_before_an_outside_window_pre
         assert_eq!(context[6][4], json!(["0", "1"]));
         let wire = token.wire.as_ref().unwrap();
         assert_eq!(wire["evidence"]["undefined"]["cause"], "division-by-zero");
-        let system = ModelSystem::new(world.subject().simulation).unwrap();
+        let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
         let subject = world.checker();
         let post = &undefined.path.paths[0].steps[0].post;
         let readings = system
@@ -2975,7 +2948,7 @@ fn zero_weight_fraction_replays_its_tentative_value_before_an_outside_window_pre
                 &offered.path.item,
                 offered,
                 &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-                &TestRoot::new().exec(),
+                &mut TestRoot::new().exec(),
             )
         };
         let baseline = replay(undefined);
@@ -3087,12 +3060,12 @@ fn object_parameter_reward_candidates_are_checked_before_runtime() {
         );
     }
     let admitted = World::new(&source("if peer = peer then 1 else 0"));
-    let system = ModelSystem::new(admitted.subject().simulation).unwrap();
+    let system = ModelSystem::new(admitted.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let initial = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let actions = system.actions(&initial).unwrap().unwrap();
+    let actions = system.actions(&initial, &mut TestRoot::new().exec()).unwrap().unwrap();
     assert!(!actions.is_empty());
     assert!(actions.iter().flat_map(|action| &action.draws).any(|draw| draw.rewards.iter().any(|(reward, value)| reward.as_str() == "duration" && matches!(value, filament_exact::Value::Integer(value) if value == &Integer::one()))));
 }
@@ -3292,7 +3265,7 @@ fn a_partial_lower_expands_only_named_states_and_their_immediate_successors() {
         fsl_replay::subsystem_from_bytes(
             &serde_json::to_vec(&document).unwrap(),
             document_limits(),
-            &TestRoot::new().exec(),
+            &Cancel::new(),
         )
         .unwrap(),
     ));
@@ -3300,7 +3273,7 @@ fn a_partial_lower_expands_only_named_states_and_their_immediate_successors() {
     limits.model.limits.max_states = cap;
     let subject = world.checker();
     let accepted =
-        subject.replay_witness(&offered.item, &offered, &limits, &TestRoot::new().exec());
+        subject.replay_witness(&offered.item, &offered, &limits, &Cancel::new());
     assert!(
         matches!(
             accepted,
@@ -3345,7 +3318,7 @@ fn measure_and_vacuity_limits_settle_incomplete_without_certification() {
                 vec![exact_probabilistic_item(
                     RequestIndex::new(0),
                     request,
-                    fsl_analyze::test_context::value_limits(),
+                    crate::route::value_limits(),
                 )],
                 &Cancel::new(),
                 fsl_replay::CertificationPolicy::AdmitAny,
@@ -3397,7 +3370,7 @@ fn vacuity_cancellation_at_the_checker_boundary_retains_its_typed_cause() {
                 vec![exact_probabilistic_item(
                     RequestIndex::new(0),
                     world.request("Q", ModelCheckLimits::default()),
-                    fsl_analyze::test_context::value_limits(),
+                    crate::route::value_limits(),
                 )],
                 cancel,
                 fsl_replay::CertificationPolicy::AdmitAny,
@@ -3679,7 +3652,7 @@ fn a_restored_named_state_is_not_expanded_from_an_anchored_state_with_equal_byte
         fsl_replay::subsystem_from_bytes(
             &serde_json::to_vec(&document).unwrap(),
             document_limits(),
-            &TestRoot::new().exec(),
+            &Cancel::new(),
         )
         .unwrap(),
     ));
@@ -3688,7 +3661,7 @@ fn a_restored_named_state_is_not_expanded_from_an_anchored_state_with_equal_byte
         &offered.item,
         &offered,
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-        &TestRoot::new().exec(),
+        &Cancel::new(),
     );
     let Err(fsl_replay::ProbabilityWitnessError::Build(issue)) = replayed else {
         panic!("the restored equal-bytes state must refuse its expansion: {replayed:?}");
@@ -3721,7 +3694,7 @@ fn the_producer_objective_is_the_hand_read_objective_the_checker_derives() {
         "every scheduler",
         &format!("quantile 0.6 of ({}) >= 2", steps()),
     )));
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let produced = objective(
         &system,
         world.claim("Q"),
@@ -3774,7 +3747,7 @@ fn the_producer_objective_is_the_hand_read_objective_the_checker_derives() {
     let document = fsl_replay::read_measure_probability_certificate(
         bytes,
         document_limits(),
-        &TestRoot::new().exec(),
+        &Cancel::new(),
     )
     .unwrap();
     let item = claim_identity(world.claim("Q")).unwrap();
@@ -3800,7 +3773,7 @@ fn the_producer_objective_is_the_hand_read_objective_the_checker_derives() {
             &fsl_replay::write_measure_probability_certificate(
                 &forged,
                 document_limits(),
-                &TestRoot::new().exec(),
+                &Cancel::new(),
             )
             .unwrap(),
         )

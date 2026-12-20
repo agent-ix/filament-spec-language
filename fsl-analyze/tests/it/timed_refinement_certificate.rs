@@ -7,7 +7,8 @@
 //! The certificates are the engine's own; each tampering edits one part of
 //! a valid certificate.
 
-use filament_exact::{Cancel, Integer};
+use crate::route::TestRoot;
+use filament_exact::{Cancel, CancelCause, Integer};
 use fsl_analyze::zone_check::{
     check_free_delay_refinement, TimedRefinementUndecided, TimedSafetyOutcome,
 };
@@ -15,8 +16,8 @@ use fsl_foundation::diagnostic::{Locus, StageFailure};
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_replay::{
     check_free_delay_zone_certificate, check_zone_certificate, CertificateCheckLimits,
-    CertificateLocus, CertificateMember, CertificateRejection, CertificateRule, IncompleteCause,
-    InconclusiveCause, ModelCheckLimit, RefinementFailure, Taken, TerminalValue, ZoneCertificate,
+    CertificateLocus, CertificateMember, CertificateRejection, CertificateRule,
+    InconclusiveCause, RefinementFailure, Taken, TerminalValue, ZoneCertificate,
     ZoneCertificateRefusal, ZoneCertificateRequest, ZoneCertificateVerdict,
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
@@ -42,18 +43,28 @@ fn certified(world: &Refining) -> Certificate {
     }
 }
 
-/// FR-245's check of `certificate` under `request`, for `world`'s item.
 fn check_with(
     world: &Refining,
     request: ZoneCertificateRequest<'_>,
     certificate: &Certificate,
 ) -> Checked {
+    check_with_cancel(world, request, certificate, &Cancel::new())
+}
+
+/// [`check_with`] under a route observing `cancel`.
+fn check_with_cancel(
+    world: &Refining,
+    request: ZoneCertificateRequest<'_>,
+    certificate: &Certificate,
+    cancel: &Cancel,
+) -> Checked {
+    let root = TestRoot::with_cancel(cancel);
     check_zone_certificate(
         request,
         &obligation(world),
-        &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
+        &fsl_replay::read_stored_certificate(&certificate, &TestRoot::new().exec()).expect("a matrix"),
         CertificateCheckLimits::default(),
-        &Cancel::new(),
+        &mut root.exec(),
     )
 }
 
@@ -292,7 +303,11 @@ fn a_timed_abstract_refinement_returns_a_replayable_certificate() {
 #[test]
 fn a_free_delay_refinement_certificate_has_only_the_abstract_clock() {
     let world = free_delay_world("self.y >= 0 ms");
-    let certificate = match check_free_delay_refinement(safety_request(&world), &Cancel::new())
+    let root = TestRoot::new();
+    let certificate = match check_free_delay_refinement(
+        safety_request(&world),
+        &fsl_replay_spine::route::route_exec(root.bounds()),
+    )
         .expect("the free-delay refinement is admitted")
         .safety
     {
@@ -300,13 +315,13 @@ fn a_free_delay_refinement_certificate_has_only_the_abstract_clock() {
         other => panic!("the guard always holds: {other:?}"),
     };
     assert_eq!(certificate.nodes[0].zone.dim(), 2);
-    let certificate = fsl_replay::read_stored_certificate(&certificate).expect("a matrix");
+    let certificate = fsl_replay::read_stored_certificate(&certificate, &TestRoot::new().exec()).expect("a matrix");
     let checked = check_free_delay_zone_certificate(
         certificate_request(&world),
         &obligation(&world),
         &certificate,
         CertificateCheckLimits::default(),
-        &Cancel::new(),
+        &mut root.exec(),
     )
     .expect("FR-245 checks the free-delay certificate");
     assert_zone_verdict!(checked, ZoneCertificateVerdict::Accepted);
@@ -321,7 +336,7 @@ fn a_free_delay_refinement_certificate_has_only_the_abstract_clock() {
         &obligation(&world),
         &altered,
         CertificateCheckLimits::default(),
-        &Cancel::new(),
+        &mut root.exec(),
     )
     .expect("the altered certificate is checked");
     assert!(matches!(rejected, ZoneCertificateVerdict::Rejected(_)));
@@ -704,25 +719,24 @@ fn the_treq_certificate_refuses_foreign_join_evidence() {
     ));
 }
 
-/// FR-245-AC-8 (TC-700): the `TReq` certificate checked with an evaluation
-/// meter of no work units stops `LimitReached` naming the evaluation meter
-/// at the first `check_initial` or `check_step`, never `Rejected`; checked
-/// against the refinement over another abstract package it refuses
-/// `stale_dependency`.
+/// FR-245-AC-8 (TC-700): the `TReq` certificate checked on a route whose
+/// cancellation has tripped stops at the first `check_initial` or
+/// `check_step`, never `Rejected`; checked against the refinement over
+/// another abstract package it refuses `stale_dependency`. (The old
+/// evaluation-meter stop is gone with the work counter; a stop is the same
+/// stop whichever bound ends the run.)
 #[trace("TC-1197", "FR-245-AC-7")]
 #[trace("TC-700", "FR-245-AC-8")]
 #[test]
-fn a_meter_stop_is_no_rejection_and_another_package_is_stale() {
+fn a_stop_is_no_rejection_and_another_package_is_stale() {
     let world = holds("self.inflight");
     let certificate = certified(&world);
-    let mut request = certificate_request(&world);
-    request.subject.limits.meter.work_units = 0;
-    match check_with(&world, request, &certificate) {
-        Ok(ZoneCertificateVerdict::Stopped(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::EvaluationMeter { .. },
-            ..
-        })) => {}
-        other => panic!("a meter stop: {other:?}"),
+    let request = certificate_request(&world);
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    match check_with_cancel(&world, request, &certificate, &cancel) {
+        Ok(ZoneCertificateVerdict::Stopped(_)) => {}
+        other => panic!("a stop: {other:?}"),
     }
 
     let other = dead_undo(true);

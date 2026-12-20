@@ -5,7 +5,7 @@ use filament_exact::Cancel;
 use fsl_analyze::model_check::{
     check_model_relation_input, ModelRelationInput, ModelRelationOutcome,
 };
-use fsl_analyze::test_context::TestRoot;
+use crate::route::TestRoot;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelRelationDescriptor, ModelSimulationRequest, PackageModelInput,
@@ -200,7 +200,7 @@ pub(super) fn assert_tuple_evaluator_parity(
             let before: Vec<_> = pre.iter().map(|value| value.environment()).collect();
             let after: Vec<_> = post.iter().map(|value| value.environment()).collect();
             let root = TestRoot::new();
-            let exec = root.exec();
+            let mut exec = root.exec();
             let expected = source
                 .evaluate_model_relation(
                     &descriptor,
@@ -210,7 +210,7 @@ pub(super) fn assert_tuple_evaluator_parity(
                         pre: &before,
                         post: &after,
                     },
-                    &exec,
+                    &mut exec,
                 )
                 .unwrap_or_else(|failure| {
                     panic!(
@@ -229,7 +229,7 @@ pub(super) fn assert_tuple_evaluator_parity(
                         pre: &before,
                         post: &after,
                     },
-                    &exec,
+                    &mut exec,
                 )
                 .expect("package tuple evaluates");
             assert!(relation_evaluations_equal(&actual, &expected));
@@ -257,7 +257,7 @@ pub(super) fn assert_tuple_evaluator_parity(
                             pre: &swapped_pre,
                             post: &swapped_post,
                         },
-                        &exec,
+                        &mut exec,
                     )
                     .expect("swapped observation projection evaluates");
                 swapped_differs |= !relation_evaluations_equal(&swapped, &actual);
@@ -446,9 +446,9 @@ fn hp1_package_checker_accepts_and_refuses_tampering_without_source() {
                 .collect(),
             limits: ModelCheckLimits::default(),
             max_depth: None,
+            value: crate::route::value_limits(),
         },
         &Cancel::new(),
-        &root.exec(),
     )
     .expect("package EN-1 admits");
     let ModelRelationOutcome::Holds { certificate, stats } = outcome else {
@@ -480,7 +480,7 @@ fn hp1_package_checker_accepts_and_refuses_tampering_without_source() {
             max_relation_tuples: allowance,
             ..ModelCheckLimits::default()
         };
-        let result = check_model_relation_closure(&request, &certificate, &limits, &root.exec())
+        let result = check_model_relation_closure(&request, &certificate, &limits, &mut root.exec())
             .expect("checker reconstructs from package inputs");
         if allowance == 64 {
             assert!(matches!(result, ProductClosureCheck::Accepted));
@@ -525,7 +525,7 @@ fn hp1_package_checker_accepts_and_refuses_tampering_without_source() {
             &request,
             &tampered,
             &ModelCheckLimits::default(),
-            &root.exec(),
+            &mut root.exec(),
         );
         if defect == 0 {
             assert!(matches!(checked, Ok(ProductClosureCheck::Rejected(_))));

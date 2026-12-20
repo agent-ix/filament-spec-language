@@ -21,13 +21,13 @@ use crate::liveness_support::{
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::model_check::{Product, ProductTransition, PropertyComponent};
-use fsl_analyze::test_context::TestRoot;
+use crate::route::TestRoot;
 use fsl_eval::simulation::{ExpansionStop, TransitionSystem};
 use fsl_eval::temporal::{
     evaluate, AtomReading, LetterStop, TemporalLetters, TemporalOutcome, TemporalPosition,
     TemporalTrace, UndefinedCause,
 };
-use fsl_foundation::exec::Exec;
+use fsl_eval::context::EvalContext;
 use fsl_replay::{
     check_components_over_stutter_closure, ComponentWitness, CounterexampleKind, IncompleteCause,
     Lasso, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ReachedLimit,
@@ -156,7 +156,7 @@ fn a_certificate_valid_only_over_the_plain_graph_is_rejected_over_the_stutter_cl
         &request,
         &certificate,
         &ModelCheckLimits::default(),
-        &root.exec(),
+        &mut root.exec(),
     )
     .expect("the request is checked");
     let initial = certificate.components[0].states[0].clone();
@@ -692,7 +692,7 @@ fn evaluated(
             &mut self,
             _atom: FormulaNodeId,
             position: TemporalPosition,
-            _exec: &Exec<'_>,
+            _exec: &mut EvalContext<'_>,
         ) -> Result<AtomReading, LetterStop> {
             let index = usize::try_from(position.index()).expect("a small position");
             Ok(match (self.atom)(self.values[index]) {
@@ -704,7 +704,7 @@ fn evaluated(
         fn activation(
             &mut self,
             _position: TemporalPosition,
-            _exec: &Exec<'_>,
+            _exec: &mut EvalContext<'_>,
         ) -> Result<AtomReading, LetterStop> {
             panic!("an `on origin` clause has no activation condition")
         }
@@ -712,7 +712,7 @@ fn evaluated(
     let mut letters = Positions { values, atom };
     let evaluator_clause = &fixture.clauses[0];
     let root = TestRoot::new();
-    evaluate(&evaluator_clause, trace, &mut letters, &root.exec()).expect("the trace is readable")
+    evaluate(&evaluator_clause, trace, &mut letters, &mut root.exec()).expect("the trace is readable")
 }
 
 /// FR-125-AC-2, over the `Counter` subject whose one behaviour is `0, 1, 2,
@@ -938,7 +938,7 @@ fn a_liveness_run_charges_each_product_state_to_retained_bytes() {
             ),
             certificate: fixture.certificate_request(&letters),
             engines: Default::default(),
-            value: fsl_analyze::test_context::value_limits(),
+            value: crate::route::value_limits(),
             replay: Err(fsl_replay::ReplayRefusal::Fault(
                 filament_semantic_value::catalog::InternalFault::new(
                     "test",
@@ -1077,11 +1077,9 @@ fn liveness_expands_each_model_key_once() {
         reductions: Default::default(),
     };
     let probe = fsl_engine_explicit::model_check::ModelCheckProbe::default();
-    let root = TestRoot::new();
     let outcome = fsl_engine_explicit::model_check::check_model_with_probe_counters(
         request,
         &Cancel::new(),
-        &root.exec(),
         &probe,
     )
     .expect("checked");

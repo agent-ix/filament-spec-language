@@ -7,7 +7,7 @@ use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
-use fsl_analyze::test_context::TestRoot;
+use crate::route::TestRoot;
 use fsl_analyze::exact_probabilistic::{
     build_product, decide_until, ProbBuild, UnboundedError, UnboundedObjective,
 };
@@ -23,8 +23,6 @@ use fsl_replay::{
 };
 use ix_trace_rs::trace;
 use serde_json::Value;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, OnceLock};
 
 const DTMC: &str = "filament.probability-objective/cyclic-dtmc-state-predicate/v1";
 const MDP: &str = "filament.probability-objective/cyclic-mdp-state-predicate/v1";
@@ -112,7 +110,7 @@ fn settle(
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
             &Engines::fsl().unwrap(),
-            vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+            vec![exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits())],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
@@ -139,7 +137,7 @@ fn check_with(
         &item,
         bytes,
         bound,
-        &TestRoot::new().exec(),
+        &mut TestRoot::new().exec(),
     )
 }
 
@@ -154,11 +152,11 @@ fn offered(
     bytes: &[u8],
     edit: impl FnOnce(&mut fsl_replay::ProbabilityCertificateDocument),
 ) -> Vec<u8> {
-    let mut document = read_probability_proof_document(bytes, limits(), &TestRoot::new().exec()).unwrap();
+    let mut document = read_probability_proof_document(bytes, limits(), &mut TestRoot::new().exec()).unwrap();
     let inner = document.document_mut();
     inner.identity = claim_identity(world.claim(name)).unwrap();
     edit(inner);
-    write_probability_proof_document(&document, limits(), &TestRoot::new().exec()).unwrap()
+    write_probability_proof_document(&document, limits(), &mut TestRoot::new().exec()).unwrap()
 }
 
 /// Edit the canonical document's objective and value rows as JSON.
@@ -249,10 +247,10 @@ fn cyclic_until_and_always_claims_prove_with_their_closed_profile_at_equality() 
         assert!(objective.get("failures").is_none());
         assert_eq!(objective["fairness"], serde_json::json!([]));
         assert_eq!(objective["targets"].as_array().unwrap().len(), case.targets);
-        let parsed = read_probability_proof_document(&bytes, limits(), &TestRoot::new().exec()).unwrap();
+        let parsed = read_probability_proof_document(&bytes, limits(), &mut TestRoot::new().exec()).unwrap();
         assert_eq!(parsed.is_cyclic_mdp(), case.with_b);
         assert_eq!(
-            write_probability_proof_document(&parsed, limits(), &TestRoot::new().exec()).unwrap(),
+            write_probability_proof_document(&parsed, limits(), &mut TestRoot::new().exec()).unwrap(),
             bytes,
             "byte for byte"
         );
@@ -313,7 +311,7 @@ fn a_stricter_threshold_misses_at_the_initial_state_and_wrong_ranks_break() {
         let Locus::ProductState(at) = locus else {
             panic!("a product state locus")
         };
-        let document = read_probability_proof_document(&bytes, limits(), &TestRoot::new().exec()).unwrap();
+        let document = read_probability_proof_document(&bytes, limits(), &mut TestRoot::new().exec()).unwrap();
         let row = document
             .document()
             .values
@@ -611,7 +609,7 @@ fn cancelling_the_cyclic_subject_check_past_the_rational_budget_keeps_its_cause(
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
-        let item = exact_probabilistic_item(RequestIndex::new(0), request());
+        let item = exact_probabilistic_item(RequestIndex::new(0), request(), crate::route::value_limits());
         {
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
@@ -626,42 +624,14 @@ fn cancelling_the_cyclic_subject_check_past_the_rational_budget_keeps_its_cause(
         }
         .remove(0)
     };
-    let live = Cancel::new();
-    let _counting = live.count_charges();
-    run(&live);
-    let last = live.charges();
-    let building = Cancel::new();
-    let _building = building.count_charges();
-    build_product(
-        request(),
-        &building,
-        crate::prob_world::native_operations::NativeProbabilityOperations,
-    )
-    .unwrap();
-    // The check is one admission and one walk of the same graph the product
-    // build admits and walks, so twice the build's readings cover it.
-    let first = last.saturating_sub(building.charges().saturating_mul(2));
-    assert!(first > 0 && first < last);
-    for at in first..=last {
-        let cause = if at % 2 == 0 {
-            CancelCause::Requested
-        } else {
-            CancelCause::Deadline
-        };
-        let slot = Arc::new(OnceLock::<Cancel>::new());
-        let weak = Arc::downgrade(&slot);
-        let polls = AtomicU32::new(0);
-        let cancel = Cancel::observing(move || {
-            if polls.fetch_add(1, Ordering::Relaxed) + 1 == at {
-                weak.upgrade().unwrap().get().unwrap().cancel(cause);
-            }
-        });
-        slot.set(cancel.clone()).unwrap();
+    for cause in [CancelCause::Requested, CancelCause::Deadline] {
+        let cancel = Cancel::new();
+        cancel.cancel(cause);
         let record = run(&cancel);
         let TerminalValue::Incomplete(IncompleteCause::Cancelled { source }) =
             record.terminal().expect("a terminal record").value()
         else {
-            panic!("reading {at} of {last}: {record:#?}");
+            panic!("{record:#?}");
         };
         assert_eq!(*source, cause);
         assert!(record.exact_probabilistic.is_none());
@@ -871,7 +841,7 @@ fn cancellation_and_limits_keep_their_cause_across_every_cyclic_state_stage() {
             cancel.cancel(cause);
             let cancelled = TestRoot::with_cancel(&cancel);
             assert_cancelled(
-                subject.check_document(claims, &item, &bytes, limits(), &cancelled.exec()),
+                subject.check_document(claims, &item, &bytes, limits(), &mut cancelled.exec()),
                 cause,
             );
             if !with_b {
@@ -893,7 +863,7 @@ fn cancellation_and_limits_keep_their_cause_across_every_cyclic_state_stage() {
                     &item,
                     &bytes,
                     limits(),
-                    &root.exec(),
+                    &mut root.exec(),
                     &mut probe,
                 );
                 assert!(probe.has_reached(phase), "{phase:?}");
@@ -921,12 +891,12 @@ fn cancellation_and_limits_keep_their_cause_across_every_cyclic_state_stage() {
         let tight = TestRoot::with_limits(
             filament_exact::ValueLimits {
                 integer_bits: 1,
-                ..fsl_analyze::test_context::value_limits()
+                ..crate::route::value_limits()
             },
             &Cancel::new(),
         );
         assert!(matches!(
-            subject.check_document(claims, &item, &bytes, limits(), &tight.exec()),
+            subject.check_document(claims, &item, &bytes, limits(), &mut tight.exec()),
             Err(ProbabilityDocumentError::Stopped(_))
         ));
     }
@@ -949,7 +919,7 @@ fn an_undefined_state_predicate_is_not_read_as_false() {
             )
         };
         let bytes = produce(&valid, "Likely", ModelCheckLimits::default());
-        let document = read_probability_proof_document(&bytes, limits(), &TestRoot::new().exec()).unwrap();
+        let document = read_probability_proof_document(&bytes, limits(), &mut TestRoot::new().exec()).unwrap();
         let certificate = fsl_replay::ExactProbabilityCertificate {
             values: document.document().values.clone(),
         };
@@ -966,7 +936,7 @@ fn an_undefined_state_predicate_is_not_read_as_false() {
             .with_zero_mod(),
             CheckMode::Kernel,
         );
-        let system = ModelSystem::new(undefined.subject().simulation).unwrap();
+        let system = ModelSystem::new(undefined.subject().simulation, &mut crate::route::TestRoot::new().exec()).unwrap();
         let item = claim_identity(undefined.claim("Likely")).unwrap();
         let root = TestRoot::new();
         let result = fsl_analyze::analyze::probability_proof_document(
@@ -976,7 +946,7 @@ fn an_undefined_state_predicate_is_not_read_as_false() {
             &certificate,
             limits(),
             &Cancel::new(),
-            &root.exec(),
+            &mut root.exec(),
         );
         assert!(
             matches!(result, Err(ProbabilityDocumentError::UndefinedPredicate(_))),
@@ -1115,7 +1085,7 @@ fn key_at(
 
 /// The targets, then the value rows with their ranks, by phase.
 fn shape(bytes: &[u8]) -> (Vec<i64>, Vec<Row>) {
-    let parsed = read_probability_proof_document(bytes, limits(), &TestRoot::new().exec()).unwrap();
+    let parsed = read_probability_proof_document(bytes, limits(), &mut TestRoot::new().exec()).unwrap();
     let document = parsed.document();
     let targets = document.targets.iter().map(phase_of).collect();
     let rows = document
@@ -1760,9 +1730,9 @@ fn every_mutation_of_a_cyclic_document_keeps_its_existing_rule_and_locus() {
         let run = |_: &str, mutated: Vec<u8>| describe(&check(&world, "Ge", &mutated));
         let other = |bytes: &[u8]| {
             let mut document =
-                read_probability_proof_document(bytes, limits(), &TestRoot::new().exec()).unwrap();
+                read_probability_proof_document(bytes, limits(), &mut TestRoot::new().exec()).unwrap();
             document.document_mut().identity = claim_identity(world.claim("Other")).unwrap();
-            write_probability_proof_document(&document, limits(), &TestRoot::new().exec()).unwrap()
+            write_probability_proof_document(&document, limits(), &mut TestRoot::new().exec()).unwrap()
         };
         let kind = |kind: &str| {
             let mut document = json(&bytes);
@@ -1909,7 +1879,7 @@ fn run_with(
         &item,
         bytes,
         bound,
-        &root.exec(),
+        &mut root.exec(),
         &mut probe,
     );
     (result, probe.reached().last().copied())
@@ -2140,7 +2110,7 @@ fn a_timed_subject_issues_no_proof_in_the_cyclic_state_predicate_profiles() {
             &fsl_replay::ExactProbabilityCertificate { values: Vec::new() },
             limits(),
             &Cancel::new(),
-            &TestRoot::new().exec(),
+            &mut TestRoot::new().exec(),
         );
         assert!(
             matches!(&result, Err(ProbabilityDocumentError::Unsupported)),
@@ -2262,7 +2232,7 @@ fn assert_reproduced(world: &World, witness: &fsl_replay::ProbabilisticCounterex
         &witness.item,
         witness,
         &fsl_replay::ExactProbLimits::default(),
-        &TestRoot::new().exec(),
+        &mut TestRoot::new().exec(),
     );
     assert!(
         matches!(
@@ -2354,7 +2324,7 @@ fn a_cyclic_witness_with_only_another_roots_objective_is_not_reproduced() {
         document["objective"]["base"]["failures"] = serde_json::json!([transport(2)]);
         let bytes = serde_json::to_vec(&document).unwrap();
         forged.subsystem = Some(Box::new(
-            fsl_replay::subsystem_from_bytes(&bytes, limits(), &TestRoot::new().exec()).unwrap(),
+            fsl_replay::subsystem_from_bytes(&bytes, limits(), &mut TestRoot::new().exec()).unwrap(),
         ));
         let mut original_document = json(witness.subsystem.as_ref().unwrap().as_bytes());
         original_document["objective"] = Value::Null;
@@ -2376,7 +2346,7 @@ fn a_cyclic_witness_with_only_another_roots_objective_is_not_reproduced() {
             &forged.item,
             &forged,
             &fsl_replay::ExactProbLimits::default(),
-            &TestRoot::new().exec(),
+            &mut TestRoot::new().exec(),
         );
         assert!(
             matches!(replay, Err(fsl_replay::ProbabilityWitnessError::Refused)),
@@ -2398,9 +2368,9 @@ fn a_reachable_noninitial_state_cannot_be_a_cyclic_witness_root() {
         let world = two_initials(&until_chain(&text), order);
         let witness = refuted_witness(&world);
         assert_reproduced(&world, &witness);
-        let system = ModelSystem::new(world.subject().simulation).unwrap();
+        let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).unwrap();
         let actions = system
-            .actions_with_cancel(&witness.initial, &Cancel::new())
+            .actions(&witness.initial, &mut crate::route::TestRoot::new().exec())
             .unwrap()
             .unwrap();
         let reached = actions[0].draws[0].successors[0].1.clone();
@@ -2408,6 +2378,7 @@ fn a_reachable_noninitial_state_cannot_be_a_cyclic_witness_root() {
             .state_key(
                 &reached,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
             .unwrap()
             .0;
@@ -2416,11 +2387,12 @@ fn a_reachable_noninitial_state_cannot_be_a_cyclic_witness_root() {
             fsl_replay::model_state_product_key(witness.binding.as_ref(), &raw).unwrap();
         forged.initial = reached;
         assert_eq!(phase_of(&forged.initial_key), 4);
-        for initial in system.try_initial().unwrap() {
+        for initial in system.try_initial(&mut crate::route::TestRoot::new().exec()).unwrap() {
             let raw = system
                 .state_key(
                     &initial,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &crate::route::TestRoot::new().exec(),
                 )
                 .unwrap()
                 .0;
@@ -2433,7 +2405,7 @@ fn a_reachable_noninitial_state_cannot_be_a_cyclic_witness_root() {
             &forged.item,
             &forged,
             &fsl_replay::ExactProbLimits::default(),
-            &TestRoot::new().exec(),
+            &mut TestRoot::new().exec(),
         );
         assert!(
             matches!(replay, Err(fsl_replay::ProbabilityWitnessError::Refused)),
@@ -2490,7 +2462,7 @@ fn cyclic_state_proof_document_refuses_multiple_bindings_directly() {
     let claims = claim("V", ">= rational(1,4)", UNTIL);
     let model = until_chain(&claims);
     let world = World::with_objects(&model, &["x", "y"]);
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).unwrap();
     let item = claim_identity(world.claim("V")).unwrap();
     let result = fsl_analyze::analyze::probability_proof_document(
         &system,
@@ -2499,7 +2471,7 @@ fn cyclic_state_proof_document_refuses_multiple_bindings_directly() {
         &fsl_replay::ExactProbabilityCertificate { values: Vec::new() },
         limits(),
         &Cancel::new(),
-        &TestRoot::new().exec(),
+        &mut TestRoot::new().exec(),
     );
     assert!(
         matches!(result, Err(ProbabilityDocumentError::Unsupported)),

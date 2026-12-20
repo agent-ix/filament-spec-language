@@ -46,7 +46,7 @@ fn explicit_relation_refutation_matches_the_smt_query_for_its_tuple() {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                meter: UNLIMITED,
+
                 emit: fsl_package::EmitLimits::fixture(),
             },
         },
@@ -64,7 +64,7 @@ fn explicit_relation_refutation_matches_the_smt_query_for_its_tuple() {
             }],
             limits: ModelCheckLimits::default(),
             max_depth: None,
-            meter: UNLIMITED,
+            value: UNLIMITED,
         },
         &filament_exact::Cancel::new(),
     )

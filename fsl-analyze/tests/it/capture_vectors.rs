@@ -7,7 +7,7 @@
 
 use filament_exact::Cancel;
 use fsl_analyze::model_check::{check_protocol, ModelCheckRefusal, ProtocolCheckRequest};
-use fsl_analyze::test_context::TestRoot;
+use crate::route::TestRoot;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::ProtocolTransition;
 use fsl_replay::{
@@ -89,9 +89,9 @@ fn run_case_spilling(
     ceiling: Option<u64>,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
     let model =
-        ModelSystem::new(case.subject(name).model.simulation.clone()).expect("the subject admits");
+        ModelSystem::new(case.subject(name).model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let letters = model
-        .clause_letters(&case.checked.checked().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0], &crate::route::TestRoot::new().exec())
         .expect("the clause has letters");
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_states = 5000;
@@ -115,7 +115,7 @@ fn run_case_spilling(
             ignore_memory_constraints: false,
         },
         &Cancel::new(),
-        &TestRoot::new().exec(),
+        &mut TestRoot::new().exec(),
     )
 }
 
@@ -147,10 +147,10 @@ fn a_paid_occurrence_is_established_at_most_once_over_charge() {
     else {
         panic!("a capture-reading proof carries its closure: {outcome:?}");
     };
-    let model = ModelSystem::new(case.subject("Charge").model.simulation.clone())
+    let model = ModelSystem::new(case.subject("Charge").model.simulation.clone(), &mut crate::route::TestRoot::new().exec())
         .expect("the subject admits");
     let letters = model
-        .clause_letters(&case.checked.checked().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0], &crate::route::TestRoot::new().exec())
         .expect("the clause has letters");
     assert!(matches!(
         crate::protocol_counted_steps::closure_check_over(&case, "Charge", &letters, certificate),
@@ -195,9 +195,9 @@ fn fr_338_ac_27_protocol_capture_vectors_are_rederived_and_dead_values_are_null(
     else {
         panic!("a capture proof carries its closure: {outcome:?}");
     };
-    let model = ModelSystem::new(case.subject("Charge").model.simulation.clone()).expect("model");
+    let model = ModelSystem::new(case.subject("Charge").model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("model");
     let letters = model
-        .clause_letters(&case.checked.checked().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0], &crate::route::TestRoot::new().exec())
         .expect("letters");
     let check = |certificate: &fsl_replay::ClosureCertificate| {
         crate::protocol_counted_steps::closure_check_over(&case, "Charge", &letters, certificate)
@@ -317,9 +317,9 @@ fn fr_338_ac_27_valid_capture_vectors_allow_unreached_superset_states() {
         "the strict sub-conjunction is unreachable"
     );
     certificate.states.push(added);
-    let model = ModelSystem::new(case.subject("Charge").model.simulation.clone()).expect("model");
+    let model = ModelSystem::new(case.subject("Charge").model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("model");
     let letters = model
-        .clause_letters(&case.checked.checked().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0], &crate::route::TestRoot::new().exec())
         .expect("letters");
     assert!(matches!(
         crate::protocol_counted_steps::closure_check_over(&case, "Charge", &letters, &certificate),
@@ -384,9 +384,9 @@ fn fr_338_ac_27_once_on_origin_has_the_each_activate_context() {
     let case = Case::new(&unit);
     let outcome = run_case(&case, "Once", Some(12), Some(1)).expect("a scoped capture is decided");
     assert_instance_bound_reached(&outcome);
-    let model = ModelSystem::new(case.subject("Once").model.simulation.clone()).expect("model");
+    let model = ModelSystem::new(case.subject("Once").model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("model");
     let letters = model
-        .clause_letters(&case.checked.checked().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0], &crate::route::TestRoot::new().exec())
         .expect("letters");
     let request = crate::model_intake_support::with_protocol_certificate_provision(
         fsl_analyze::model_check::protocol_certificate_request(
@@ -409,7 +409,7 @@ fn fr_338_ac_27_once_on_origin_has_the_each_activate_context() {
         &request,
         &fsl_replay::ClosureCertificate { states: Vec::new() },
         &ModelCheckLimits::default(),
-        &TestRoot::new().exec(),
+        &mut TestRoot::new().exec(),
     )
     .expect("checker request");
     let fsl_replay::TemporalCertificateCheck::Rejected(fsl_replay::CertificateRejection {
@@ -458,9 +458,9 @@ fn fr_338_ac_27_once_removed_lifetimes_have_identical_obligation_keys() {
             + &claim),
     );
     let subject = case.subject("Once");
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("model");
+    let model = ModelSystem::new(subject.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("model");
     let letters = model
-        .clause_letters(&case.checked.checked().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0], &crate::route::TestRoot::new().exec())
         .expect("letters");
     let identity = fsl_replay::ClauseIdentity::resolve(
         fsl_package::provide_package,
@@ -502,7 +502,7 @@ fn fr_338_ac_27_once_removed_lifetimes_have_identical_obligation_keys() {
             StepKind::Receive,
             StepKind::Finish,
         ] {
-            let expansion = system.successors(&state).expect("successors");
+            let expansion = system.successors(&state, &mut crate::route::TestRoot::new().exec()).expect("successors");
             let (step, next) = expansion
                 .successors
                 .into_iter()
@@ -515,7 +515,7 @@ fn fr_338_ac_27_once_removed_lifetimes_have_identical_obligation_keys() {
                     .capture_values(
                         &subject.over,
                         &system.atom_state(&next),
-                        &TestRoot::new().exec(),
+                        &mut TestRoot::new().exec(),
                     )
                     .expect("capture seam");
                 assert!(matches!(reading, fsl_eval::temporal::CaptureReading::Fixed));

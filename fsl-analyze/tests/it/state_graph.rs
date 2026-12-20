@@ -2049,12 +2049,10 @@ fn duplicate_graph_roots_count_each_input_and_keep_the_first_witness() {
             fsl_foundation::RequestIndex::new(0),
             AccountingSettlement::Result,
         );
-        let root = fsl_analyze::test_context::TestRoot::new();
         let result = check_state_graph_with_accounting(
             request,
             &mut output,
             &Cancel::new(),
-            &root.exec(),
             Some(&mut ledger),
         )
         .expect("the checked config graph admits duplicate declarations");

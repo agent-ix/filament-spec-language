@@ -23,7 +23,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Meter, ScalarLimits, Value};
+use filament_exact::{Cancel, Value, ValueLimits};
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -61,6 +62,7 @@ use fsl_semantics::value::DefinitionRole;
 use serde_json::{json, Value as Json};
 
 use crate::counter::UNLIMITED;
+use crate::route::TestRoot;
 use crate::shared_world::{self, write_snapshot, ModelDocuments, OperationClauses, UnitSource};
 
 pub(crate) const PACKAGE: &str = "test/vault";
@@ -860,7 +862,6 @@ impl World {
                     expansion: ExpansionLimits {
                         max_candidates: self.extra.max_candidates,
                     },
-                    meter: UNLIMITED,
                     emit: fsl_package::EmitLimits::fixture(),
                 },
             },
@@ -932,7 +933,7 @@ impl World {
                 letters: &seams,
                 matcher: &seams,
                 limits: ModelCheckLimits::default(),
-                meter: UNLIMITED,
+                value: UNLIMITED,
                 reductions: Reductions::default(),
                 retained: None,
                 max_depth: self.extra.max_depth,
@@ -960,7 +961,7 @@ impl World {
                 letters: &seams,
                 matcher: &seams,
                 limits: ModelCheckLimits::default(),
-                meter: UNLIMITED,
+                value: UNLIMITED,
                 reductions,
                 retained: None,
                 max_depth: self.extra.max_depth,
@@ -979,12 +980,12 @@ impl World {
         self.run_single_metered(limits, seed, UNLIMITED, cancel)
     }
 
-    /// [`Self::run_single`] with the evaluation meter `meter`.
+    /// [`Self::run_single`] with the evaluation value limits `value`.
     pub(crate) fn run_single_metered(
         &self,
         limits: ModelCheckLimits,
         seed: Option<u64>,
-        meter: ScalarLimits,
+        value: ValueLimits,
         cancel: &Cancel,
     ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
         let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
@@ -1005,7 +1006,7 @@ impl World {
                 limits,
                 max_depth: self.extra.max_depth,
                 seed,
-                meter,
+                value,
             },
             &mut output_owner,
             cancel,
@@ -1048,7 +1049,7 @@ impl World {
                 limits,
                 max_depth: self.extra.max_depth,
                 seed,
-                meter: UNLIMITED,
+                value: UNLIMITED,
             },
             &mut output_owner,
             &Cancel::new(),
@@ -1072,7 +1073,7 @@ impl World {
                 matcher: &seams,
                 limits: ModelCheckLimits::default(),
                 max_depth: self.extra.max_depth,
-                meter: UNLIMITED,
+                value: UNLIMITED,
                 reductions: Reductions::default(),
                 retained: Some(retained),
             },
@@ -1100,7 +1101,7 @@ impl World {
                 matcher,
                 limits,
                 max_depth: self.extra.max_depth,
-                meter: UNLIMITED,
+                value: UNLIMITED,
                 reductions: Reductions::default(),
                 retained: None,
             },
@@ -1172,7 +1173,7 @@ impl HyperLetters for Seams<'_> {
         atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&ModelSimState],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         CheckedHyperLetters::new(
             &self.world.package,
@@ -1180,7 +1181,7 @@ impl HyperLetters for Seams<'_> {
             self.per_trace(),
         )
         .map_err(|_| AtomStop::Fault(InternalFault::new("hyper-world", "letters-admit")))?
-        .atom(atom, instance, states, meter)
+        .atom(atom, instance, states, ctx)
     }
 }
 
@@ -1214,20 +1215,20 @@ impl StepMatch for Seams<'_> {
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, MatchIncomplete> {
         CheckedStepMatch::new(&self.world.package, &self.world.extra.evaluator_clause)
-            .universal(instance, steps, meter)
+            .universal(instance, steps, ctx)
     }
 
     fn existential(
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, MatchIncomplete> {
         CheckedStepMatch::new(&self.world.package, &self.world.extra.evaluator_clause)
-            .existential(instance, steps, meter)
+            .existential(instance, steps, ctx)
     }
 }
 
@@ -1326,7 +1327,7 @@ impl World {
         let cancel = Cancel::new();
         let mut request = self.replay_request(&cancel);
         request.max_witness_set = max_witness_set;
-        replay_hyper_trace_tuple(&request, counterexample)
+        replay_hyper_trace_tuple(&request, counterexample, &mut TestRoot::with_cancel(&cancel).exec())
     }
 
     /// Replay `counterexample` with replay's `identity.input_bytes` at `input_bytes`.
@@ -1338,7 +1339,7 @@ impl World {
         let cancel = Cancel::new();
         let mut request = self.replay_request(&cancel);
         request.identity.input_bytes = input_bytes;
-        replay_hyper_trace_tuple(&request, counterexample)
+        replay_hyper_trace_tuple(&request, counterexample, &mut TestRoot::with_cancel(&cancel).exec())
     }
 
     /// Original native inputs of this world's authored checked claim.
@@ -1389,9 +1390,11 @@ impl World {
     /// Explore the self-composition product of the clause (FR-176) with the
     /// engine's own exploration, with no limit.
     pub(crate) fn explore(&self) -> Explored {
-        let system = ModelSystem::new(self.subject().simulation).expect("the subject admits");
+        let root = TestRoot::new();
+        let mut exec = root.exec();
+        let system = ModelSystem::new(self.subject().simulation, &mut exec).expect("the subject admits");
         let seams = self.seams();
-        let cancel = Cancel::new();
+
         let instance = instance();
         let mut product = HyperProduct::new(HyperInputs {
             systems: vec![&system; self.extra.clause.quantifiers().len()],
@@ -1403,8 +1406,7 @@ impl World {
             matcher: (!self.extra.clause.mu_universal().is_empty())
                 .then_some(&seams as &dyn StepMatch),
             max_automaton_states: u64::MAX,
-            meter: UNLIMITED,
-            cancel: &cancel,
+            ctx: &mut exec,
             copy_swap: None,
             key_generators: Vec::new(),
             constraint: None,
@@ -1471,9 +1473,11 @@ impl World {
     /// Explore the witness-set product of the clause (FR-177) with the
     /// engine's own exploration, with no limit.
     pub(crate) fn explore_witness(&self) -> WitnessExplored {
-        let system = ModelSystem::new(self.subject().simulation).expect("the subject admits");
+        let root = TestRoot::new();
+        let mut exec = root.exec();
+        let system = ModelSystem::new(self.subject().simulation, &mut exec).expect("the subject admits");
         let seams = self.seams();
-        let cancel = Cancel::new();
+
         let instance = instance();
         let mut product = WitnessProduct::new(WitnessInputs {
             systems: vec![&system; self.extra.clause.quantifiers().len()],
@@ -1488,8 +1492,7 @@ impl World {
                 .then_some(&seams as &dyn StepMatch),
             max_automaton_states: u64::MAX,
             max_witness_set: u64::MAX,
-            meter: UNLIMITED,
-            cancel: &cancel,
+            ctx: &mut exec,
         })
         .expect("the body translates to a safety automaton");
         product.start().expect("the initial states read");

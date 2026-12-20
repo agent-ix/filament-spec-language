@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Direct infinite-trace state-event witnesses use independent native replay.
+use crate::route::TestRoot;
 use crate::prob_world::{self, Operation, World};
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
@@ -84,9 +85,9 @@ fn replay(
     cancel: &Cancel,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     let subject = world.checker();
-    let root = fsl_analyze::test_context::TestRoot::with_cancel(cancel);
-    let exec = root.exec();
-    subject.replay_witness(&witness.item, witness, limits, &exec)
+    let root = crate::route::TestRoot::with_cancel(cancel);
+    let mut exec = root.exec();
+    subject.replay_witness(&witness.item, witness, limits, &mut exec)
 }
 fn mass(world: &World, witness: &ProbabilisticCounterexample) -> Rational {
     match replay(world, witness, &ExactProbLimits::default(), &Cancel::new()).unwrap() {
@@ -209,18 +210,17 @@ fn cancellation_and_caller_storage_arithmetic_limits_return_no_token() {
 }
 
 fn empty(world: &World) -> ProbabilisticCounterexample {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let binding = claim_binding(&system, world.claim("Claim")).unwrap();
     let reference = binding.as_ref().map(|binding| binding.reference.clone());
     let initial = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let bytes = system
         .state_key(
             &initial,
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-        )
+            filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
         .unwrap()
         .0;
     ProbabilisticCounterexample {
@@ -417,10 +417,10 @@ fn choices_at_one_complete_key_and_workload_policies_must_be_consistent() {
     for event in [UNTIL, ALWAYS] {
         let world = world(event, "every scheduler", ">=", "0.5");
         let mut witness = evidence(&world);
-        let system = ModelSystem::new(world.subject().simulation).unwrap();
+        let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
         let step = &witness.paths[0].steps[0];
         let other = system
-            .actions(&witness.initial)
+            .actions(&witness.initial, &mut TestRoot::new().exec())
             .unwrap()
             .unwrap()
             .into_iter()
@@ -540,8 +540,7 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
             &Engines::fsl().unwrap(),
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
-                analysis_request,
-            )],
+                analysis_request, crate::route::value_limits())],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
@@ -563,10 +562,10 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
             witness.item.node(),
             "the actual checked over node differs from the claim node"
         );
-        let root = fsl_analyze::test_context::TestRoot::new();
-        let exec = root.exec();
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
         assert!(matches!(
-            subject.replay_witness(&witness.item, witness, &ExactProbLimits::default(), &exec),
+            subject.replay_witness(&witness.item, witness, &ExactProbLimits::default(), &mut exec),
             Ok(ProbabilityWitnessReplay::Reproduced(_))
         ));
         // FR-125: only a universe key an initial record admits is an instance,
@@ -577,16 +576,15 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
             &["m", "other"],
             std::slice::from_ref(&model.initial),
         );
-        let system = ModelSystem::new(both.subject().simulation).unwrap();
+        let system = ModelSystem::new(both.subject().simulation, &mut TestRoot::new().exec()).unwrap();
         let initial = system
-            .try_initial()
+            .try_initial(&mut TestRoot::new().exec())
             .expect("the initial states construct")
             .remove(0);
         let state_key = system
             .state_key(
                 &initial,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
+                filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
             .unwrap();
         let mut foreign_initial = witness.clone();
         foreign_initial.initial_key =
@@ -595,7 +593,7 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
             &foreign_initial.item,
             &foreign_initial,
             &ExactProbLimits::default(),
-            &exec,
+            &mut exec,
         );
         assert!(
             matches!(replayed, Err(ProbabilityWitnessError::Refused)),
@@ -606,7 +604,7 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
             &witness.item,
             witness,
             &ExactProbLimits::default(),
-            &exec,
+            &mut exec,
         );
         assert!(
             matches!(
@@ -665,7 +663,7 @@ fn cancellation_inside_qualified_expansion_step_and_predicate_returns_no_token()
                 (Phase::StepEntered, Phase::StepReturned),
             ] {
                 let mut probe = PhaseProbe::watching();
-                let control_root = fsl_analyze::test_context::TestRoot::new();
+                let control_root = crate::route::TestRoot::new();
                 let control_exec = control_root.exec();
                 let control = subject
                     .replay_witness_observing(
@@ -682,7 +680,7 @@ fn cancellation_inside_qualified_expansion_step_and_predicate_returns_no_token()
                     "uncancelled control traverses the same semantic call"
                 );
                 let cancel = Cancel::new();
-                let cancelled_root = fsl_analyze::test_context::TestRoot::with_cancel(&cancel);
+                let cancelled_root = crate::route::TestRoot::with_cancel(&cancel);
                 let cancelled = cancelled_root.exec();
                 let mut probe =
                     PhaseProbe::stopping_at(entered, filament_exact::CancelCause::Deadline);

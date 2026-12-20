@@ -55,13 +55,12 @@ fn package_hyper_atom_has_source_values() {
     let source_package = handoff.compiled.checked();
     let source = &source_package.checked().hyper_clauses()[0];
     let form = bare
-        .hyper_clause_form(source.occurrence().expect("claim occurrence"))
+        .hyper_clause_form(source.occurrence().expect("claim occurrence"), TestRoot::new().bounds(), TestRoot::new().exec().builder())
         .expect("the package form");
     let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(
         form,
         bare.world().expect("world").types(),
-        1_000_000,
-    )
+        1_000_000, TestRoot::new().bounds(), TestRoot::new().exec().builder())
     .expect("the package clause");
     assert!(rebuilt.condition(atom(&rebuilt)).is_none());
     let source = source;
@@ -71,14 +70,14 @@ fn package_hyper_atom_has_source_values() {
         let environments = [objects(&handoff, left), objects(&handoff, right)];
         let components = [&environments[0], &environments[1]];
         let root = TestRoot::new();
-        let exec = root.exec();
+        let mut exec = root.exec();
         let source_result = source_package
             .evaluate_hyper_holds(
                 &source,
                 atom(&source),
                 slots(&source, &components),
                 &components,
-                &exec,
+                &mut exec,
             )
             .expect("source atom");
         let bare_result = bare
@@ -87,7 +86,7 @@ fn package_hyper_atom_has_source_values() {
                 atom(&rebuilt),
                 slots(&rebuilt, &components),
                 &components,
-                &exec,
+                &mut exec,
             )
             .expect("package atom");
         assert_eq!(
@@ -118,13 +117,12 @@ fn package_hyper_atom_preserves_absent_object_outcomes() {
     let source_package = handoff.compiled.checked();
     let source = &source_package.checked().hyper_clauses()[0];
     let form = bare
-        .hyper_clause_form(source.occurrence().expect("claim occurrence"))
+        .hyper_clause_form(source.occurrence().expect("claim occurrence"), TestRoot::new().bounds(), TestRoot::new().exec().builder())
         .expect("package form");
     let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(
         form,
         bare.world().expect("world").types(),
-        1_000_000,
-    )
+        1_000_000, TestRoot::new().bounds(), TestRoot::new().exec().builder())
     .expect("the package clause");
     let source = source;
     let present = objects(&handoff, 0);
@@ -155,14 +153,14 @@ fn package_hyper_atom_preserves_absent_object_outcomes() {
                 .collect()
         };
         let root = TestRoot::new();
-        let exec = root.exec();
+        let mut exec = root.exec();
         let source_result = source_package
             .evaluate_hyper_holds(
                 &source,
                 atom(&source),
                 bindings(&source),
                 &components,
-                &exec,
+                &mut exec,
             )
             .expect("source absent atom");
         let bare_result = bare
@@ -171,7 +169,7 @@ fn package_hyper_atom_preserves_absent_object_outcomes() {
                 atom(&rebuilt),
                 bindings(&rebuilt),
                 &components,
-                &exec,
+                &mut exec,
             )
             .expect("package absent atom");
         assert!(matches!(
@@ -200,13 +198,12 @@ fn package_hyper_atom_refuses_wrong_binding_shapes() {
         .expect("the handoff supply joins");
     let source = &handoff.compiled.checked().checked().hyper_clauses()[0];
     let form = bare
-        .hyper_clause_form(source.occurrence().expect("claim occurrence"))
+        .hyper_clause_form(source.occurrence().expect("claim occurrence"), TestRoot::new().bounds(), TestRoot::new().exec().builder())
         .expect("package form");
     let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(
         form,
         bare.world().expect("world").types(),
-        1_000_000,
-    )
+        1_000_000, TestRoot::new().bounds(), TestRoot::new().exec().builder())
     .expect("the package clause");
     let claim = rebuilt.occurrence().expect("claim occurrence");
     let environment = objects(&handoff, 0);
@@ -223,14 +220,14 @@ fn package_hyper_atom_refuses_wrong_binding_shapes() {
             atom(&rebuilt),
             bindings,
             &components,
-            &root.exec(),
+            &mut root.exec(),
         );
         assert!(
             matches!(result, Err(filament_eval::CallFailure::Fault(_))),
             "{result:?}"
         );
     }
-    assert!(matches!(bare.project_hyper_holds(claim, usize::MAX),
+    assert!(matches!(bare.project_hyper_holds(claim, usize::MAX, TestRoot::new().bounds(), TestRoot::new().exec().builder()),
         Err(fsl_package::BareClauseRefusal::Selection(fsl_package::BareSelectionFailure::Slot(
             fsl_package::SlotSelectionFailure::MalformedNode(node)))) if node == *claim.node()));
 }
@@ -285,13 +282,12 @@ fn package_hyper_local_aliases_preserve_component_values() {
                 .expect("the supply joins");
             let clause = &package.checked().hyper_clauses()[0];
             let form = bare
-                .hyper_clause_form(clause.occurrence().expect("claim occurrence"))
+                .hyper_clause_form(clause.occurrence().expect("claim occurrence"), TestRoot::new().bounds(), TestRoot::new().exec().builder())
                 .expect("Linked package form");
             let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(
                 form,
                 bare.world().expect("world").types(),
-                1_000_000,
-            )
+                1_000_000, TestRoot::new().bounds(), TestRoot::new().exec().builder())
             .expect("the package clause");
             assert!(rebuilt.condition(atom(&rebuilt)).is_none());
             let source_clause = clause;
@@ -358,14 +354,14 @@ fn package_hyper_local_aliases_preserve_component_values() {
                         .collect()
                 };
                 let root = TestRoot::new();
-                let exec = root.exec();
+                let mut exec = root.exec();
                 let source_result = package
                     .evaluate_hyper_holds(
                         &source_clause,
                         atom(&source_clause),
                         bindings(&source_clause),
                         &components,
-                        &exec,
+                        &mut exec,
                     )
                     .expect("source Linked atom");
                 let bare_result = bare
@@ -374,7 +370,7 @@ fn package_hyper_local_aliases_preserve_component_values() {
                         atom(&rebuilt),
                         bindings(&rebuilt),
                         &components,
-                        &exec,
+                        &mut exec,
                     )
                     .expect("package Linked atom");
                 assert_eq!(

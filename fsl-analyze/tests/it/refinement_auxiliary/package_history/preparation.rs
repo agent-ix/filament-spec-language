@@ -22,7 +22,7 @@ use ix_trace_rs::trace;
 
 use super::{
     broken_last, certified, register_history, run, violated, with_admitted_package, Unit, World,
-    LAST, UNLIMITED,
+    LAST,
 };
 
 fn view<'a>(package: &'a BarePackage<'a>) -> RefinementView<'a> {
@@ -45,7 +45,7 @@ fn with_funded_input<'a, T>(
     cancel: &Cancel,
     read: impl FnOnce(&PackageModelInput<'_>, &Mutex<NativeJoinBudget>, NativeJoinCharge) -> T,
 ) -> T {
-    let simulation = world.concrete_request(UNLIMITED);
+    let simulation = world.concrete_request();
     let mut budget = NativeJoinBudget::new(work, u64::MAX);
     let input = PackageModelInput::of_protocol_refinements_cancellable(
         package,
@@ -144,14 +144,14 @@ fn funded_package_history_receiver_preserves_the_first_denial_in_producer_and_ch
         panic!("the genuine source refinement holds");
     };
     let limits = ModelCheckLimits::default();
-    let simulation = world.concrete_request(UNLIMITED);
+    let simulation = world.concrete_request();
     with_admitted_package(world.package(), simulation.packages, |package| {
         let work = fitting_work(package, &world);
         let cancel = Cancel::new();
         let check = |input: &PackageModelInput<'_>, cancel: &Cancel| {
             let simulation = ModelSimulationRequest {
                 input: input.input(),
-                ..world.concrete_request(UNLIMITED)
+                ..world.concrete_request()
             };
             check_simulation_certificate(
                 &certified(&world, &simulation),
@@ -231,19 +231,18 @@ fn funded_package_history_replay_preserves_input_denial_and_cancellation() {
     let unit = Unit::register();
     let world = unit.world(&broken_last());
     let counterexample = violated(run(&world));
-    let simulation = world.concrete_request(UNLIMITED);
+    let simulation = world.concrete_request();
     with_admitted_package(world.package(), simulation.packages, |package| {
         let replay = |input: &PackageModelInput<'_>| {
             let simulation = ModelSimulationRequest {
                 input: input.input(),
-                ..world.concrete_request(UNLIMITED)
+                ..world.concrete_request()
             };
             let cancel = Cancel::new();
             replay_refinement_trace(
                 &RefinementReplayRequest {
                     subject: certified(&world, &simulation),
                     limits: ModelCheckLimits::default(),
-                    cancel: &cancel,
                     retained: None,
                 },
                 &counterexample,

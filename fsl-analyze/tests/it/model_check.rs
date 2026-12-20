@@ -27,7 +27,7 @@ use filament_semantic_value::bound::DomainKey;
 use fsl_analyze::model_check::{
     check_model as check_model_in, ModelCheckRefusal, ModelCheckRequest,
 };
-use fsl_analyze::test_context::TestRoot;
+use crate::route::TestRoot;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, PopulationUniverse, TerminalClass};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
@@ -205,7 +205,7 @@ fn check_model_under(
     value: ValueLimits,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
     let root = TestRoot::with_limits(value, cancel);
-    check_model_in(request, cancel, &root.exec())
+    check_model_in(request, cancel, &mut root.exec())
 }
 
 fn run(
@@ -629,6 +629,7 @@ fn system<'w>(world: &'w World, keys: &[&str]) -> ModelSystem<'w> {
             keys,
         )
         .simulation,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the subject admits")
 }
@@ -643,12 +644,12 @@ fn positions(
 ) -> Vec<ModelSimState> {
     let system = system(world, keys);
     let mut current = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[counterexample.initial_state]
         .clone();
     let mut states = vec![current.clone()];
     for step in &counterexample.prefix {
-        let expansion = system.successors(&current).expect("the state expands");
+        let expansion = system.successors(&current, &mut crate::route::TestRoot::new().exec()).expect("the state expands");
         current = expansion
             .successors
             .into_iter()
@@ -658,6 +659,7 @@ fn positions(
                         .state_key(
                             state,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &crate::route::TestRoot::new().exec(),
                         )
                         .expect("encodes")
                         .0
@@ -704,12 +706,12 @@ fn the_terminal_state_is_deadlocked_only_without_a_declaration_covering_it() {
         let world = world(terminal, &starts);
         let system = system(&world, &["c"]);
         for (index, state) in system
-            .try_initial()
+            .try_initial(&mut crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")
             .iter()
             .enumerate()
         {
-            let expansion = system.successors(state).expect("the state expands");
+            let expansion = system.successors(state, &mut crate::route::TestRoot::new().exec()).expect("the state expands");
             let class = system
                 .terminal_class(state, !expansion.successors.is_empty())
                 .expect("the state classifies");
@@ -738,7 +740,7 @@ fn terminal_when_self_ranges_over_every_object_and_is_vacuous_when_empty() {
             system
                 .terminal_class(
                     &system
-                        .try_initial()
+                        .try_initial(&mut crate::route::TestRoot::new().exec())
                         .expect("the fixture native initial domain constructs")[0],
                     false
                 )
@@ -769,7 +771,7 @@ fn terminal_when_population_predicates_are_read_once_even_without_objects() {
                     system
                         .terminal_class(
                             &system
-                                .try_initial()
+                                .try_initial(&mut crate::route::TestRoot::new().exec())
                                 .expect("the fixture native initial domain constructs")[0],
                             false
                         )
@@ -826,9 +828,9 @@ fn terminal_when_quantifies_two_populations_at_the_reachable_terminal_state() {
         population: crate::counter::key("gates"),
         keys: vec!["g1".to_owned()],
     });
-    let system = ModelSystem::new(request).expect("two-population subject");
+    let system = ModelSystem::new(request, &mut crate::route::TestRoot::new().exec()).expect("two-population subject");
     let mut queue: VecDeque<_> = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .collect();
@@ -840,13 +842,14 @@ fn terminal_when_quantifies_two_populations_at_the_reachable_terminal_state() {
                 .state_key(
                     &state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &crate::route::TestRoot::new().exec(),
                 )
                 .expect("key")
                 .0,
         ) {
             continue;
         }
-        let expansion = system.successors(&state).expect("expands");
+        let expansion = system.successors(&state, &mut crate::route::TestRoot::new().exec()).expect("expands");
         if expansion.successors.is_empty() {
             terminals += 1;
             assert_eq!(value(&state, "c1"), 3);
@@ -884,7 +887,7 @@ fn terminal_when_false_outweighs_undefined_regardless_of_object_order() {
         let class = system
             .terminal_class(
                 &system
-                    .try_initial()
+                    .try_initial(&mut crate::route::TestRoot::new().exec())
                     .expect("the fixture native initial domain constructs")[0],
                 false,
             )
@@ -1225,6 +1228,7 @@ fn an_undefined_atom_refutes_at_the_first_position_it_is_undefined() {
         .state_key(
             last.last().expect("a state"),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &crate::route::TestRoot::new().exec(),
         )
         .expect("encodes")
         .1;
@@ -1676,7 +1680,7 @@ fn zero_instances_report_no_instance_after_the_requires_bound_pre_check() {
     assert_eq!(roots.len(), 1, "{roots:?}");
     assert_eq!(roots[0].1, DomainKind::Population);
     let held: Vec<_> = system_without_universe(&world)
-        .domains()
+        .domains(&crate::route::TestRoot::new().exec())
         .into_iter()
         .filter(|(_, value_type)| matches!(value_type, ValueType::Population(_)))
         .collect();
@@ -1850,7 +1854,7 @@ fn system_without_universe(world: &World) -> ModelSystem<'_> {
     )
     .simulation;
     simulation.universes = Vec::new();
-    ModelSystem::new(simulation).expect("the subject admits")
+    ModelSystem::new(simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits")
 }
 
 fn unbounded_roots(refusal: &ModelCheckRefusal) -> Vec<(DomainKey, DomainKind)> {
@@ -1882,7 +1886,7 @@ fn a_population_with_no_universe_is_refused_before_exploring() {
     assert_eq!(roots.len(), 1, "{roots:?}");
     assert_eq!(roots[0].1, DomainKind::Population);
     let held: Vec<_> = system_without_universe(&world)
-        .domains()
+        .domains(&crate::route::TestRoot::new().exec())
         .into_iter()
         .filter(|(_, value_type)| matches!(value_type, ValueType::Population(_)))
         .collect();

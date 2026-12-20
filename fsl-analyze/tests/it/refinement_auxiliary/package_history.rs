@@ -6,7 +6,7 @@ mod preparation;
 
 use filament_exact::{Cancel, CancelCause, Integer, Value};
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
-use fsl_analyze::test_context::TestRoot;
+use crate::route::TestRoot;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ModelSimulationRequest, PackageModelInput};
 use fsl_eval::simulation::ExplorationLimits;
@@ -97,7 +97,7 @@ fn run_over(
             retained: None,
         },
         cancel,
-        &root.exec(),
+        &mut root.exec(),
     )
     .expect("the package refinement runs")
     .safety
@@ -247,14 +247,14 @@ fn assert_certificate_check(
 ) {
     let limits = ModelCheckLimits::default();
     let root = TestRoot::new();
-    let exec = root.exec();
-    let accepted = check_simulation_certificate(&request, certificate, &limits, &exec)
+    let mut exec = root.exec();
+    let accepted = check_simulation_certificate(&request, certificate, &limits, &mut exec)
         .expect("the certificate checks");
     assert!(
         matches!(accepted, TemporalCertificateCheck::Accepted),
         "{accepted:?}"
     );
-    let rejected = check_simulation_certificate(&request, missing_history, &limits, &exec)
+    let rejected = check_simulation_certificate(&request, missing_history, &limits, &mut exec)
         .expect("the certificate with a changed history key checks");
     let TemporalCertificateCheck::Rejected(rejection) = rejected else {
         panic!("the changed history key is rejected: {rejected:?}");
@@ -317,12 +317,9 @@ fn assert_replayed(
         &RefinementReplayRequest {
             subject,
             limits: ModelCheckLimits::default(),
-            cancel: &Cancel::new(),
-            exec: &root.exec(),
             retained: None,
         },
-        counterexample,
-    )
+        counterexample, &mut TestRoot::new().exec())
     .expect("the counterexample replays");
     let RefinementTraceSettlement::Reproduced { failure, mapped } = result else {
         panic!("the wrong history update reproduces: {result:?}");
@@ -464,14 +461,13 @@ fn register_history_shared_expression_retains_each_operation_identity() {
             refinement,
             &simulation,
             owner,
-            vec![world.abstract_initial()],
-        )
+            vec![world.abstract_initial()], &mut TestRoot::new().exec())
         .expect("the refinement systems open");
         let pre = world.concrete_state(&[("value", int(0))]);
-        let history = initial_history(refinement, &systems.concrete, &pre);
+        let history = initial_history(refinement, &systems.concrete, &pre, &TestRoot::new().exec());
         let expansion = systems
             .concrete
-            .expand_state(&pre)
+            .expand_state(&pre, &mut TestRoot::new().exec())
             .expect("the register expands");
         for operation in ["Register/write", "Register/peek"] {
             let key = unit.concrete_key(operation);
@@ -488,8 +484,7 @@ fn register_history_shared_expression_retains_each_operation_identity() {
                 &history,
                 &pre,
                 transition,
-                post,
-            );
+                post, &mut TestRoot::new().exec());
             let Err(MappingFailure::Undefined { row, object, cause }) = result else {
                 panic!("the shared update is undefined for {operation}: {result:?}");
             };

@@ -17,7 +17,8 @@ use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use filament_exact::{Cancel, CancelCause, ScalarLimits};
+use crate::route::TestRoot;
+use filament_exact::{Cancel, CancelCause, ValueLimits};
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_eval::model_subject::ModelLetters;
 use fsl_eval::simulation::model::ModelSystem;
@@ -142,7 +143,21 @@ fn check(
     limits: &ModelCheckLimits,
     cancel: &Cancel,
 ) -> TemporalCertificateCheck {
-    check_components(request, certificate, limits, cancel).expect("the request is checked")
+    check_under(request, certificate, limits, crate::route::value_limits(), cancel)
+}
+
+/// Check `certificate` for `request` under `limits`, the value bounds
+/// `value` and `cancel`.
+fn check_under(
+    request: &CertificateRequest<'_>,
+    certificate: &ComponentCertificate,
+    limits: &ModelCheckLimits,
+    value: ValueLimits,
+    cancel: &Cancel,
+) -> TemporalCertificateCheck {
+    let root = TestRoot::with_limits(value, cancel);
+    check_components(request, certificate, limits, &mut root.exec())
+        .expect("the request is checked")
 }
 
 /// The claim occurrence of `world`'s first clause.
@@ -157,11 +172,10 @@ fn config_request<'a>(
     world: &'a World,
     letters: &'a dyn ModelLetters,
     claim: &'a filament_semantic_value::provenance::OccurrenceKey,
-    meter: ScalarLimits,
 ) -> CertificateRequest<'a> {
     let request = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
         fsl_analyze::analyze::checked_model_subject,
-        &world.subject(meter),
+        &world.subject(),
         &[],
         &ModelCheckItem::Clause {
             clause: &world.extra.clauses[0],
@@ -184,7 +198,7 @@ fn weak_each_proof() -> (World, ComponentCertificate, RunStats) {
 fn accepts(world: &World, certificate: &ComponentCertificate) -> TemporalCertificateCheck {
     let letters = reaches_two(world);
     check(
-        &config_request(world, &letters, &first_claim(world), UNLIMITED),
+        &config_request(world, &letters, &first_claim(world)),
         certificate,
         &ModelCheckLimits::default(),
         &Cancel::new(),
@@ -470,6 +484,7 @@ fn a_backward_edge_rejection_is_written_in_the_fspec_locus_form() {
             certificate: &request,
             limits: &ModelCheckLimits::default(),
             cancel: &Cancel::new(),
+            exec: &mut TestRoot::new().exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -546,7 +561,6 @@ fn a_backward_edge_rejection_is_written_in_the_fspec_locus_form() {
                 .clone(),
             position_limit: u64::MAX,
         },
-        meter: UNLIMITED,
     };
     let record = settle_hyper_check(
         forged,
@@ -554,7 +568,6 @@ fn a_backward_edge_rejection_is_written_in_the_fspec_locus_form() {
             replay: {
                 let mut replay = world.replay_request(&cancel);
                 replay.subject = request.subject.clone();
-                replay.meter = request.meter;
                 replay.identity = limits.identity;
                 replay.max_states = u64::try_from(limits.limits.max_states).unwrap();
                 replay.max_witness_set = limits.max_witness_set;
@@ -564,6 +577,7 @@ fn a_backward_edge_rejection_is_written_in_the_fspec_locus_form() {
             requested: &[],
         },
         &mut output_admission,
+        &mut TestRoot::new().exec(),
     )
     .expect("a settled core check");
     let mut at = serde_json::to_value(&cycle[1]).expect("the source key serializes");
@@ -604,7 +618,7 @@ fn a_liveness_proof_settles_certified_through_its_component_certificate() {
     ));
     let letters = reaches_two(&world);
     let claim = first_claim(&world);
-    let request = config_request(&world, &letters, &claim, UNLIMITED);
+    let request = config_request(&world, &letters, &claim);
     let mut output_admission = output_admission();
     let proved = fsl_replay::settle_model_check_with_source(
         outcome,
@@ -612,6 +626,7 @@ fn a_liveness_proof_settles_certified_through_its_component_certificate() {
             limits: &ModelCheckLimits::default(),
             certificate: &request,
             cancel: &Cancel::new(),
+            exec: &mut TestRoot::new().exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -664,6 +679,7 @@ fn a_liveness_proof_settles_certified_through_its_component_certificate() {
             certificate: &request,
             limits: &ModelCheckLimits::default(),
             cancel: &Cancel::new(),
+            exec: &mut TestRoot::new().exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -785,18 +801,17 @@ fn proof_of(fixture: &Fixture, atoms: Vec<Atom>) -> (ComponentCertificate, RunSt
     held(fixture.run(Some(0), atoms, Default::default()))
 }
 
-/// The checker's request for `fixture`'s only clause under `meter`.
+/// The checker's request for `fixture`'s only clause under the value bounds `value`.
 fn unit_check(
     fixture: &Fixture,
     atoms: Vec<Atom>,
     certificate: &ComponentCertificate,
     limits: &ModelCheckLimits,
-    meter: ScalarLimits,
+    value: ValueLimits,
     cancel: &Cancel,
 ) -> TemporalCertificateCheck {
     let (letters, _) = fixture.letters(0, atoms);
-    let mut subject = fixture.subject();
-    subject.simulation.limits.meter = meter;
+    let subject = fixture.subject();
     let claim = ModelCheckRequest::clause_claim(&subject, fixture.clause(0))
         .expect("the package lists the clause");
     let request = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
@@ -816,7 +831,7 @@ fn unit_check(
         fixture.checked_package(),
         &[],
     );
-    check(&request, certificate, limits, cancel)
+    check_under(&request, certificate, limits, value, cancel)
 }
 
 /// A `Cancel` that cancels itself, `Requested`, at its `polls + 1`th poll.
@@ -849,7 +864,7 @@ fn limit(limit: ModelCheckLimit, value: u64) -> TemporalCertificateCheck {
 /// naming `a`). Checked with `max_states` 5, `max_transitions` 9 and
 /// `max_automaton_states` 2 it is accepted, so the three components charge
 /// none of them; one below the closure's count in any of the three stops the
-/// closure check naming that limit. A meter budget with no work stops it
+/// closure check naming that limit. A value bound of zero stops it
 /// where FR-338's check of the closure alone stops, and a cancel at the
 /// first poll after the closure check stops it `Cancelled`.
 #[trace("TC-526", "FR-339-AC-6")]
@@ -869,8 +884,8 @@ fn component_work_charges_no_budget_and_the_closure_check_stops_first() {
         shape(&certificate),
         [(3, MISSING), (1, ComponentWitness::Trivial), (1, weak(0))]
     );
-    let unit = |limits: &ModelCheckLimits, meter, cancel: &Cancel| {
-        unit_check(&fixture, ring_atoms(), &certificate, limits, meter, cancel)
+    let unit = |limits: &ModelCheckLimits, value, cancel: &Cancel| {
+        unit_check(&fixture, ring_atoms(), &certificate, limits, value, cancel)
     };
     let mut exact = ModelCheckLimits::default();
     exact.limits.max_states = 5;
@@ -903,20 +918,20 @@ fn component_work_charges_no_budget_and_the_closure_check_stops_first() {
         &limit(ModelCheckLimit::MaxAutomatonStates, 1),
     );
 
-    // The meter stop is the closure check's own: a certificate with no
+    // The value-bound stop is the closure check's own: a certificate with no
     // components stops at the same place, before any component rule runs.
     let defaults = ModelCheckLimits::default();
     let closure_only = ComponentCertificate {
         closure: certificate.closure.clone(),
         components: Vec::new(),
     };
-    let alone = |meter| {
+    let alone = |value| {
         unit_check(
             &fixture,
             ring_atoms(),
             &closure_only,
             &defaults,
-            meter,
+            value,
             &Cancel::new(),
         )
     };
@@ -924,10 +939,7 @@ fn component_work_charges_no_budget_and_the_closure_check_stops_first() {
     assert!(
         matches!(
             stopped,
-            TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::EvaluationMeter { .. },
-                ..
-            })
+            TemporalCertificateCheck::Stopped(IncompleteCause::Stopped { .. })
         ),
         "{stopped:?}"
     );
@@ -972,10 +984,15 @@ fn component_work_charges_no_budget_and_the_closure_check_stops_first() {
 /// The model-state phase, as the state key of the state it is: `Fork`'s
 /// product states are told apart by their model state and automaton key.
 fn state_key_of(fixture: &Fixture, phase: u8) -> fsl_eval::simulation::StateKey {
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let system = fixture.system();
     let mut state = fixture.start();
     if phase != 0 {
-        let successors = system.successors(&state).expect("expands").successors;
+        let successors = system
+            .successors(&state, &mut exec)
+            .expect("expands")
+            .successors;
         // `left` is canonically before `right`.
         let pick = usize::from(phase == 2);
         state = successors[pick].1.clone();
@@ -985,6 +1002,7 @@ fn state_key_of(fixture: &Fixture, phase: u8) -> fsl_eval::simulation::StateKey 
             .state_key(
                 &state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &exec,
             )
             .expect("encodes");
         fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
@@ -1167,7 +1185,7 @@ impl<'p> Production<'p> {
 }
 
 fn with_production_letters<T>(world: &World, run: impl for<'p> FnOnce(&Production<'p>) -> T) -> T {
-    let system = ModelSystem::new(world.unlimited().simulation).expect("the subject admits");
+    let system = ModelSystem::new(world.unlimited().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let node = &world.package.checked().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("the clause has letters");
     let claim = fsl_replay::node_occurrence(node);
@@ -1250,6 +1268,7 @@ fn a_guarded_each_activation_has_its_own_acceptance_set_in_the_certificate() {
                 limits: &ModelCheckLimits::default(),
                 certificate: &production.request(production.letters),
                 cancel: &Cancel::new(),
+                exec: &mut TestRoot::new().exec(),
                 clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                 reading: None,
                 replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -1295,13 +1314,15 @@ fn a_guarded_each_activation_has_its_own_acceptance_set_in_the_certificate() {
 
     // Binding `a`'s active state at `(1,0)`: its model state is the
     // successor of the start that updates `a`.
-    let system = ModelSystem::new(world.unlimited().simulation).expect("admits");
+    let system = ModelSystem::new(world.unlimited().simulation, &mut crate::route::TestRoot::new().exec()).expect("admits");
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let start = system
-        .try_initial()
+        .try_initial(&mut exec)
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let updated = system
-        .successors(&start)
+        .successors(&start, &mut exec)
         .expect("expands")
         .successors
         .into_iter()
@@ -1316,6 +1337,7 @@ fn a_guarded_each_activation_has_its_own_acceptance_set_in_the_certificate() {
             .state_key(
                 &updated,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &exec,
             )
             .expect("encodes");
         fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
@@ -1412,6 +1434,7 @@ fn a_closure_certificate_never_proves_a_liveness_claim() {
                 certificate: request,
                 limits: &ModelCheckLimits::default(),
                 cancel: &Cancel::new(),
+                exec: &mut TestRoot::new().exec(),
                 clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                 reading: None,
                 replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -1432,7 +1455,7 @@ fn a_closure_certificate_never_proves_a_liveness_claim() {
             &request,
             &forged.closure,
             &ModelCheckLimits::default(),
-            &Cancel::new()
+            &mut TestRoot::new().exec(),
         ),
         Err(ClosureRefusal::LivenessNeedsComponents)
     ));
@@ -1473,7 +1496,7 @@ fn components_offered_for_a_safety_clause_are_refused() {
             &fixture.certificate_request(&letters, UNLIMITED),
             &liveness,
             &ModelCheckLimits::default(),
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         ),
         Err(ClosureRefusal::NotLiveness)
     ));
@@ -1505,7 +1528,7 @@ fn components_over_no_initial_state_are_refused_before_not_liveness() {
         &request,
         &empty,
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     );
     assert!(
         matches!(checked, Err(ClosureRefusal::NoInitialState)),
@@ -1521,6 +1544,7 @@ fn components_over_no_initial_state_are_refused_before_not_liveness() {
             certificate: &request,
             limits: &ModelCheckLimits::default(),
             cancel: &Cancel::new(),
+            exec: &mut TestRoot::new().exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -1556,8 +1580,10 @@ fn a_successor_of_a_constraint_false_state_missing_is_refused() {
     );
     let (certificate, _) = fixture.certified(is_three);
     let system = fixture.system();
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let mut frontier = system
-        .try_initial()
+        .try_initial(&mut exec)
         .expect("the fixture native initial domain constructs");
     let two = loop {
         let state = frontier.pop().expect("value 2 is reachable from 0");
@@ -1566,7 +1592,7 @@ fn a_successor_of_a_constraint_false_state_missing_is_refused() {
         }
         frontier.extend(
             system
-                .successors(&state)
+                .successors(&state, &mut exec)
                 .expect("the state expands")
                 .successors
                 .into_iter()
@@ -1577,6 +1603,7 @@ fn a_successor_of_a_constraint_false_state_missing_is_refused() {
         .state_key(
             &two,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &exec,
         )
         .expect("encodes");
     let two = fsl_eval::simulation::StateKey::from_canonical_bytes(bytes);

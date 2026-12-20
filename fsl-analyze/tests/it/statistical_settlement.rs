@@ -110,7 +110,7 @@ impl BehaviourSampler for WorkerSampler {
 }
 
 fn settle(outcome: StatisticalOutcome) -> fsl_replay::statistical::StatisticalRecord {
-    let meter = filament_exact::ScalarLimits {
+    let meter = filament_exact::ValueLimits {
         integer_bits: 64,
         decimal_digits: 64,
         scale_expansion: 64,
@@ -119,9 +119,6 @@ fn settle(outcome: StatisticalOutcome) -> fsl_replay::statistical::StatisticalRe
         normalized_scalars: 64,
         unit_edges: 64,
         value_occurrences: 64,
-        work_units: 4_096,
-        result_units: 64,
-        projection_bytes: 64,
     };
     fsl_replay::settle::settle_statistical(
         outcome,

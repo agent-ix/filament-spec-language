@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The two intakes of one compiled unit feed the same model engine.
 
+use crate::route::TestRoot;
 use crate::counter::{self, CounterStarts, CONTRACT};
 use crate::shared_world::ModelDocuments;
 use fsl_eval::simulation::model::{ModelCheckInput, ModelSystem, PackageModelInput};
@@ -106,20 +107,20 @@ fn both_builders_reach_the_same_operation_identity_and_location() {
         let mut request = subject.simulation.clone();
         request.input = package_input;
         let systems = [
-            ModelSystem::new(subject.simulation.clone()).expect("source model"),
-            ModelSystem::new(request).expect("package model"),
+            ModelSystem::new(subject.simulation.clone(), &mut TestRoot::new().exec()).expect("source model"),
+            ModelSystem::new(request, &mut TestRoot::new().exec()).expect("package model"),
         ];
         let steps = systems.map(|system| {
-            let initial = system.try_initial().expect("initial domain");
+            let initial = system.try_initial(&mut TestRoot::new().exec()).expect("initial domain");
             assert_eq!(initial.len(), 1);
-            let expansion = system.successors(&initial[0]).expect("same engine expands");
+            let expansion = system.successors(&initial[0], &mut TestRoot::new().exec()).expect("same engine expands");
             assert_eq!(expansion.successors.len(), 1, "inc moves 0 to 1");
             expansion
                 .successors
                 .into_iter()
                 .map(|(operation, state)| {
                     let key = system
-                        .state_key(&state, Default::default())
+                        .state_key(&state, Default::default(), &TestRoot::new().exec())
                         .expect("canonical successor identity")
                         .0;
                     (operation, key)
@@ -217,8 +218,8 @@ fn a_single_existential_in_two_models_uses_its_own_alias_on_both_routes() {
         "hyper Possible using inf over behaviours () exists trace b of V { eventually holds(true) }",
     );
     let subject = world.subject();
-    let root = fsl_analyze::test_context::TestRoot::new();
-    let exec = root.exec();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     with_package(&world.package, &world.documents, |package| {
         let owned = PackageModelInput::of(
             package,
@@ -270,7 +271,7 @@ fn a_single_existential_in_two_models_uses_its_own_alias_on_both_routes() {
                 },
                 &mut output,
                 &Cancel::new(),
-                &exec,
+                &mut exec,
             )
             .expect("the real HP-5 engine admits both routes");
             assert_eq!(run.instances.len(), 1);
@@ -324,8 +325,8 @@ fn direct_hyper_engine_keeps_known_siblings_but_refuses_foreign_populations() {
         "hyper Equal using inf over behaviours (v: V::Vault, w: N::Vault) forall trace a of V forall trace b of N { always holds(v.h @ a = w.h @ b) }",
     );
     let subject = world.subject();
-    let root = fsl_analyze::test_context::TestRoot::new();
-    let exec = root.exec();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     with_package(&world.package, &world.documents, |package| {
         let owned = PackageModelInput::of(
             package,
@@ -406,7 +407,7 @@ fn direct_hyper_engine_keeps_known_siblings_but_refuses_foreign_populations() {
                         retained: None,
                     },
                     &Cancel::new(),
-                    &exec,
+                    &mut exec,
                 );
                 if let Some(foreign) = foreign {
                     let Err(ModelCheckRefusal::Admission(failure)) = result else {

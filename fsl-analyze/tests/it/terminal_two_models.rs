@@ -13,7 +13,7 @@ use fsl_analyze::analyze::{
     TemporalItem,
 };
 use fsl_analyze::model_check::{check_state_graph, StateGraphItem, StateGraphRequest};
-use fsl_analyze::test_context::TestRoot;
+use crate::route::TestRoot;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PackageModelInput,
@@ -267,7 +267,7 @@ fn handoff(world: &Two) -> Handoff {
 /// The class of every state `system` reaches, breadth first.
 fn classes(system: &ModelSystem<'_>) -> Vec<(Vec<u8>, TerminalClass)> {
     let mut queue: std::collections::VecDeque<_> = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .collect();
@@ -277,17 +277,16 @@ fn classes(system: &ModelSystem<'_>) -> Vec<(Vec<u8>, TerminalClass)> {
         let key = system
             .state_key(
                 &state,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
+                filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
             .expect("a state key")
             .0;
         if seen.contains(&key) {
             continue;
         }
         seen.push(key.clone());
-        let expansion = system.successors(&state).expect("expands");
+        let expansion = system.successors(&state, &mut TestRoot::new().exec()).expect("expands");
         let class = system
-            .terminal_class(&state, !expansion.successors.is_empty())
+            .terminal_class(&state, !expansion.successors.is_empty(), &mut TestRoot::new().exec())
             .expect("the class reads");
         classes.push((key, class));
         queue.extend(expansion.successors.into_iter().map(|(_, next)| next));
@@ -355,7 +354,7 @@ fn package_state_graph_value(
         },
         output_owner,
         &Cancel::new(),
-        &TestRoot::new().exec(),
+        &mut TestRoot::new().exec(),
     )
     .unwrap_or_else(|error| panic!("direct package state-graph check failed: {error:?}"));
     let item = PackageStateGraphSubject::new(
@@ -443,7 +442,7 @@ fn source_state_graph_run(
         request,
         output_owner,
         &Cancel::new(),
-        &TestRoot::new().exec(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the source state graph runs")
 }
@@ -454,7 +453,10 @@ fn assert_terminal_node_is_the_only_open_successor(
     world: &Two,
     run: &fsl_analyze::model_check::StateGraphRun,
 ) {
-    let system = ModelSystem::new(world.simulation(ModelCheckInput::source(&world.package)))
+    let system = ModelSystem::new(
+        world.simulation(ModelCheckInput::source(&world.package)),
+        &mut TestRoot::new().exec(),
+    )
         .expect("the source model system admits");
     let unknown_terminal = classes(&system)
         .into_iter()
@@ -721,10 +723,10 @@ fn two_models_read_their_terminals_in_selection_identity_order_on_both_routes() 
                 .expect("the package route reads both terminals");
         let over_source = ModelSystem::new(world.simulation(
             fsl_eval::simulation::model::ModelCheckInput::source(&world.package),
-        ))
+        ), &mut TestRoot::new().exec())
         .expect("the source admits");
         let over_bytes =
-            ModelSystem::new(world.simulation(input.input())).expect("the package admits");
+            ModelSystem::new(world.simulation(input.input()), &mut TestRoot::new().exec()).expect("the package admits");
         let (from_source, from_bytes) = (classes(&over_source), classes(&over_bytes));
         assert_eq!(from_bytes, from_source, "{terminals}");
         assert!(
@@ -804,7 +806,7 @@ fn an_undefined_terminal_of_two_models_runs_and_replays_as_on_the_source_route()
     };
     let check = |item: fsl_analyze::analyze::ModelItem<'_>| {
         let root = TestRoot::with_limits(item.value, &Cancel::new());
-        fsl_analyze::model_check::check_model(item.request, &Cancel::new(), &root.exec())
+        fsl_analyze::model_check::check_model(item.request, &Cancel::new(), &mut root.exec())
     };
     let from_source = check(source_item()).expect("the source checks");
     let from_package = check(package_item()).expect("the package checks");
@@ -922,7 +924,7 @@ fn bare_terminal_keys(
         )
         .expect("the package witnesses join");
     filament_checked::model::terminal::TerminalKeys::of(
-        bare.terminal_declarations()
+        bare.terminal_declarations(TestRoot::new().bounds(), TestRoot::new().exec().builder())
             .expect("the bare terminal rows read")
             .into_iter()
             .map(|terminal| ((terminal.model, terminal.ordinal), terminal.node)),
@@ -999,7 +1001,7 @@ fn two_aliases_of_one_identity_keep_their_terminals_apart() {
         V2ReadLimits::fixture(),
     );
     let admitted = admitted.expect("a package carries two terminal nodes on one model node");
-    let rows = fsl_package::read_terminals(&admitted).expect("the terminal rows read");
+    let rows = fsl_package::read_terminals(&admitted, TestRoot::new().bounds(), TestRoot::new().exec().builder()).expect("the terminal rows read");
     let [first_row, second_row] = &rows[..] else {
         panic!("two terminal rows: {rows:?}");
     };
@@ -1008,7 +1010,7 @@ fn two_aliases_of_one_identity_keep_their_terminals_apart() {
     assert!(first_row.node < second_row.node);
     assert_ne!(first_row.node, second_row.node);
     assert_eq!(
-        fsl_package::read_terminal(&admitted, &second_row.model, 1),
+        fsl_package::read_terminal(&admitted, &second_row.model, 1, TestRoot::new().bounds(), TestRoot::new().exec().builder()),
         Ok(second_row.declaration.clone())
     );
     assert_ne!(first_row.declaration, second_row.declaration);
@@ -1106,7 +1108,7 @@ fn one_identity_undefined_terminal_keeps_key_and_source_label_across_routes() {
         };
         let check = |item: fsl_analyze::analyze::ModelItem<'_>| {
             let root = TestRoot::with_limits(item.value, &Cancel::new());
-            fsl_analyze::model_check::check_model(item.request, &Cancel::new(), &root.exec())
+            fsl_analyze::model_check::check_model(item.request, &Cancel::new(), &mut root.exec())
         };
         let from_source = check(source_item()).expect("the source checks");
         let from_package = check(package_item()).expect("the package checks");
@@ -1190,7 +1192,7 @@ fn one_identity_refused_terminal_is_inconclusive_and_names_done() {
     };
     let check = |item: fsl_analyze::analyze::ModelItem<'_>| {
         let root = TestRoot::with_limits(item.value, &Cancel::new());
-        fsl_analyze::model_check::check_model(item.request, &Cancel::new(), &root.exec())
+        fsl_analyze::model_check::check_model(item.request, &Cancel::new(), &mut root.exec())
     };
     let from_source = check(source_item()).expect("the source check completes");
     let from_package = check(package_item()).expect("the package check completes");
@@ -1205,20 +1207,20 @@ fn one_identity_refused_terminal_is_inconclusive_and_names_done() {
 
     let source_system = ModelSystem::new(world.simulation(
         fsl_eval::simulation::model::ModelCheckInput::source(&world.package),
-    ))
+    ), &mut TestRoot::new().exec())
     .expect("the source admits");
     let package_system =
-        ModelSystem::new(world.simulation(input.input())).expect("the package admits");
+        ModelSystem::new(world.simulation(input.input()), &mut TestRoot::new().exec()).expect("the package admits");
     let classify = |system: &ModelSystem<'_>| {
         let state = system
-            .try_initial()
+            .try_initial(&mut TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")
             .into_iter()
             .next()
             .expect("initial state");
-        let expansion = system.successors(&state).expect("expands");
+        let expansion = system.successors(&state, &mut TestRoot::new().exec()).expect("expands");
         system
-            .terminal_class(&state, !expansion.successors.is_empty())
+            .terminal_class(&state, !expansion.successors.is_empty(), &mut TestRoot::new().exec())
             .expect("the terminal predicates read")
     };
     let fsl_eval::simulation::model::TerminalClass::Undecided {
@@ -1295,7 +1297,7 @@ fn deadlock_outcome<'w>(
     .model_item();
     let check = |item: fsl_analyze::analyze::ModelItem<'_>| {
         let root = TestRoot::with_limits(item.value, &Cancel::new());
-        fsl_analyze::model_check::check_model(item.request, &Cancel::new(), &root.exec())
+        fsl_analyze::model_check::check_model(item.request, &Cancel::new(), &mut root.exec())
             .expect("the item completes")
     };
     let from_source = check(source_item);
@@ -1328,7 +1330,7 @@ fn undefined_terminal(outcome: &fsl_replay::ModelCheckOutcome) -> (String, usize
 fn terminal_class_of(world: &Two) -> TerminalClass {
     let system = ModelSystem::new(world.simulation(
         fsl_eval::simulation::model::ModelCheckInput::source(&world.package),
-    ))
+    ), &mut TestRoot::new().exec())
     .expect("the source admits");
     classes(&system)
         .into_iter()
@@ -1657,7 +1659,7 @@ fn an_uncovered_identitys_invariant_is_refused_and_its_snapshot_admitted() {
         keys: vec!["v".to_owned()],
     }];
     assert!(
-        ModelSystem::new(covered.clone()).is_ok(),
+        ModelSystem::new(covered.clone(), &mut TestRoot::new().exec()).is_ok(),
         "a snapshot listing the uncovered identity's population is admitted"
     );
     let clause = world
@@ -1687,7 +1689,7 @@ fn an_uncovered_identitys_invariant_is_refused_and_its_snapshot_admitted() {
             reductions: Default::default(),
         },
         &Cancel::new(),
-        &TestRoot::new().exec(),
+        &mut TestRoot::new().exec(),
     );
     assert!(
         matches!(outcome, Err(ModelCheckRefusal::RequiresBound(_))),

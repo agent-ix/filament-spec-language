@@ -5,7 +5,7 @@
 //! ones EN-1 finds over the `Counter` subject, so the steps and post-state
 //! keys are the model's own.
 
-use filament_exact::{LimitKind, ScalarLimits, Value};
+use filament_exact::Value;
 use filament_semantic_value::value_path::ValuePathSubject;
 use fsl_eval::simulation::StateKey;
 use fsl_foundation::SourceIdentity;
@@ -19,12 +19,12 @@ use fsl_replay_spine::spine::{ClauseRunSelection, TraceInput};
 use fsl_semantics::model::observation::ObservationLimits;
 use ix_trace_rs::trace;
 
-use crate::counter::{document, document_with_ranged_parameter, PACKAGE, UNLIMITED};
+use crate::counter::{document, document_with_ranged_parameter, PACKAGE};
 use crate::lasso_replay::found;
 use crate::liveness_support::{counter, Fixture};
 
-/// The work-unit bound a model run stops its first expansion at.
-const STOPS_AT: u64 = 1;
+/// The candidate bound a model run stops its first expansion at.
+const STOPS_AT: u64 = 0;
 
 fn is_three(value: i64) -> Option<bool> {
     Some(value == 3)
@@ -72,11 +72,6 @@ fn selection(trace: TraceInput) -> ClauseRunSelection {
 
 /// The run of the fixture's clause `C` over `trace`.
 fn run(fixture: &Fixture, trace: TraceInput) -> ClauseRunReport {
-    run_under(fixture, trace, UNLIMITED)
-}
-
-/// [`run`] under the accounting limits `accounting`.
-fn run_under(fixture: &Fixture, trace: TraceInput, accounting: ScalarLimits) -> ClauseRunReport {
     run_clause(ClauseRunRequest {
         clocks: Default::default(),
         source: ClauseRunSource::Program {
@@ -92,7 +87,6 @@ fn run_under(fixture: &Fixture, trace: TraceInput, accounting: ScalarLimits) -> 
         package_name: "fixture".to_owned(),
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
-        accounting,
     })
     .expect("a request that forms always reports")
 }
@@ -238,25 +232,36 @@ fn a_model_trace_with_an_empty_loop_is_refused() {
 #[test]
 fn a_model_trace_whose_expansion_stops_is_incomplete_naming_the_limit() {
     let (fixture, payload) = stuttering();
-    // One work unit admits the initial state and stops the first expansion.
-    let accounting = ScalarLimits {
-        work_units: STOPS_AT,
-        ..UNLIMITED
+    // A zero candidate bound stops the first expansion.
+    let TraceInput::Model {
+        initial,
+        universes,
+        prefix,
+        repeat,
+        terminal_stutter,
+        ..
+    } = model_trace(&fixture, &payload)
+    else {
+        unreachable!("model_trace builds a model trace");
     };
-    let report = run_under(&fixture, model_trace(&fixture, &payload), accounting);
+    let trace = TraceInput::Model {
+        initial,
+        universes,
+        prefix,
+        repeat,
+        terminal_stutter,
+        max_candidates: STOPS_AT,
+    };
+    let report = run(&fixture, trace);
     let ClauseDisposition::Temporal(TemporalVerdict::ExpansionLimitReached(reached)) =
         &report.disposition
     else {
         panic!("{:?}", report.disposition);
     };
-    assert_eq!(
-        reached.limit,
-        ModelCheckLimit::EvaluationMeter {
-            counter: LimitKind::WorkUnits
-        }
-    );
+    assert_eq!(reached.limit, ModelCheckLimit::MaxCandidates);
     assert_eq!(reached.value, STOPS_AT);
-    assert_eq!(reached.limit.setting(), "accounting.work_units");
+    let setting = "expansion.max_candidates";
+    assert_eq!(reached.limit.setting(), setting);
     assert_eq!(
         report.disposition.category(),
         filament_semantic_value::catalog::Category::Incomplete
@@ -271,16 +276,10 @@ fn a_model_trace_whose_expansion_stops_is_incomplete_naming_the_limit() {
         written["disposition"]["temporal"]["kind"], "incomplete",
         "{written}"
     );
-    assert_eq!(
-        written["disposition"]["outcome"],
-        serde_json::json!({
-            "kind": "incomplete",
-            "limit": "work_units",
-            "value": reached.value.to_string(),
-            "setting": "accounting.work_units",
-        }),
-        "{written}"
-    );
+    let outcome = &written["disposition"]["outcome"];
+    assert_eq!(outcome["kind"], "incomplete", "{written}");
+    assert_eq!(outcome["value"], reached.value.to_string(), "{written}");
+    assert_eq!(outcome["setting"], setting, "{written}");
     let fsl_replay::spine::NativeRunResult::Clause(read_back) =
         fsl_replay::spine::read_native_run_result(&bytes).expect("the written record reads back")
     else {
@@ -295,10 +294,10 @@ fn a_model_trace_whose_expansion_stops_is_incomplete_naming_the_limit() {
     assert!(matches!(
         read_back.outcome(),
         Some(fsl_replay::spine::NativeRunOutcome::Incomplete {
-            limit: "work_units",
-            setting: Some("accounting.work_units"),
+            limit: "max_candidates",
+            setting: Some(read_setting),
             ..
-        })
+        }) if read_setting == setting
     ));
 }
 

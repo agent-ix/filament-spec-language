@@ -69,7 +69,7 @@ enum Payoff {
 
 fn pay(payoff: &Payoff, world: &World, system: &ModelSystem<'_>, b: &Behaviour) -> Rational {
     let truths = |name: &str| falsifier::truths(world, system, name, b);
-    let meter = || filament_exact::Meter::new(system.meter_limits());
+    let root = crate::route::TestRoot::new();
     let origin = TemporalPosition::new(0);
     let indicator = |value: bool| whole(i64::from(value));
     let rewards = |reward: &str| {
@@ -96,7 +96,7 @@ fn pay(payoff: &Payoff, world: &World, system: &ModelSystem<'_>, b: &Behaviour) 
                 &truths(from),
                 &truths(until),
                 &whole(*within),
-                &mut meter(),
+                &mut root.exec(),
             )
             .expect("a represented position");
             indicator(
@@ -112,7 +112,7 @@ fn pay(payoff: &Payoff, world: &World, system: &ModelSystem<'_>, b: &Behaviour) 
                 &truths(from),
                 &truths(until),
                 &whole(*within),
-                &mut meter(),
+                &mut root.exec(),
             )
             .expect("a represented position");
             let value = falsifier::amount(reading).expect("every behaviour activates");
@@ -127,7 +127,7 @@ fn pay(payoff: &Payoff, world: &World, system: &ModelSystem<'_>, b: &Behaviour) 
                 origin,
                 &truths(name),
                 &whole(*within),
-                &mut meter(),
+                &mut root.exec(),
             )
             .expect("a represented position");
             falsifier::amount(reading)
@@ -145,7 +145,7 @@ fn pay(payoff: &Payoff, world: &World, system: &ModelSystem<'_>, b: &Behaviour) 
                 &truths(until),
                 &incoming,
                 &whole(*within),
-                &mut meter(),
+                &mut root.exec(),
             )
             .expect("the concrete positions and incoming rewards");
             indicator(
@@ -166,7 +166,7 @@ fn pay(payoff: &Payoff, world: &World, system: &ModelSystem<'_>, b: &Behaviour) 
                 &truths(until),
                 &incoming,
                 &whole(1000),
-                &mut meter(),
+                &mut root.exec(),
             )
             .expect("the concrete positions and incoming rewards");
             falsifier::amount(reading)
@@ -190,7 +190,7 @@ fn pay(payoff: &Payoff, world: &World, system: &ModelSystem<'_>, b: &Behaviour) 
                 &truths(name),
                 &outgoing,
                 &whole(*within),
-                &mut meter(),
+                &mut root.exec(),
             )
             .expect("the concrete outgoing rewards");
             falsifier::amount(reading)
@@ -203,7 +203,7 @@ fn pay(payoff: &Payoff, world: &World, system: &ModelSystem<'_>, b: &Behaviour) 
                 origin,
                 &truths(name),
                 &whole(*within),
-                &mut meter(),
+                &mut root.exec(),
             )
             .expect("the concrete stamps");
             falsifier::amount(reading)

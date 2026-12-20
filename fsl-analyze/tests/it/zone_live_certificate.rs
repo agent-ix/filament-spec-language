@@ -512,7 +512,7 @@ fn the_liveness_checker_enforces_its_own_work_limit() {
     let world = response(4, "");
     let certificate = proved(decide(&world));
     assert!(certificate.components.is_some());
-    let checked = fsl_replay::read_stored_certificate(&certificate).expect("genuine zones");
+    let checked = fsl_replay::read_stored_certificate(&certificate, &TestRoot::new().exec()).expect("genuine zones");
     let enough = CertificateCheckLimits::default();
     let work = u64::try_from(certificate.nodes.len() + certificate.edges.len())
         .expect("small certificate");
@@ -523,7 +523,7 @@ fn the_liveness_checker_enforces_its_own_work_limit() {
     let check = |limits, cancel: &Cancel| {
         let (request, obligation, limits) =
             crate::zone_search::proof_inputs(&world, limits).expect("the original proof subject");
-        fsl_replay::check_zone_certificate(request, &obligation, &checked, limits, cancel)
+        fsl_replay::check_zone_certificate(request, &obligation, &checked, limits, &mut TestRoot::with_cancel(&cancel).exec())
             .expect("the checker returns a verdict")
     };
     assert!(matches!(

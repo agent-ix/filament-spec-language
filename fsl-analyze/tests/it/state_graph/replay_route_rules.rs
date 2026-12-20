@@ -215,7 +215,7 @@ fn request_proved_over(
     );
     wire.obligation_identity = obligation;
     wire.backend = "fsl-en-1".to_owned();
-    wire.accounting_limits = fsl_analyze::test_context::value_limits();
+    wire.accounting_limits = crate::route::value_limits();
     wire.source = fsl_replay::ReplaySource::ModelGraph(Box::new(envelope));
     let subject = ModelTraceSubject {
         timed: timing,

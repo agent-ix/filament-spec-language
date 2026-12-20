@@ -37,7 +37,6 @@ fn world_with(prelude: &str, contracts: &str) -> World {
 }
 
 fn outcome_in(world: &World) -> SafetyOutcome {
-    let root = fsl_analyze::test_context::TestRoot::new();
     check_refinement(
         RefinementCheckRequest {
             concrete_protocol_binding: None,
@@ -56,7 +55,6 @@ fn outcome_in(world: &World) -> SafetyOutcome {
             retained: None,
         },
         &Cancel::new(),
-        &root.exec(),
     )
     .expect("the refinement is checked")
     .safety
@@ -165,10 +163,9 @@ fn ue6_refinement_concrete_guard_settles_refuted_after_replay() {
             output_bytes: 1_000_000,
         },
     );
-    let root = fsl_analyze::test_context::TestRoot::new();
-    let exec = root.exec();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let request = fsl_replay::RefinementReplayRequest {
-        exec: &exec,
         subject: SimulationCertificateRequest {
             concrete_protocol_binding: None,
             abstract_protocol_binding: None,
@@ -187,6 +184,7 @@ fn ue6_refinement_concrete_guard_settles_refuted_after_replay() {
         record
             .counterexample()
             .expect("the refuted item retains its witness"),
+        &mut exec,
     )
     .expect("the retained witness independently replays");
     assert!(matches!(

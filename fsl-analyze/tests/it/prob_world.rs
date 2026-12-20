@@ -63,7 +63,7 @@ pub(crate) fn assert_dense_elimination_cancelled(request: ProductRequest<'_>) {
         request,
         &mut output_owner,
         &cancel,
-        fsl_analyze::test_context::value_limits(),
+        crate::route::value_limits(),
     )
         .expect("the declared exact request admits terminal settlement");
     let terminal = record
@@ -342,7 +342,7 @@ impl RewardEvaluator for ZeroRewardEvaluator {
         _graph: &filament_checked::CheckedGraph,
         _reward: &CheckedReward,
         _arguments: Vec<Value>,
-        _exec: &fsl_foundation::exec::Exec<'_>,
+        _exec: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<Value, RewardEvaluationFailure> {
         Ok(Value::Integer(Integer::zero()))
     }
@@ -700,7 +700,8 @@ impl World {
             models,
             Vec::new(),
             fsl_semantics::check::AssemblyLimits::default(),
-            &filament_exact::Cancel::new(),
+            crate::route::TestRoot::new().bounds(),
+            crate::route::TestRoot::new().exec().builder(),
         )
         .expect("the units assemble")
         .check(

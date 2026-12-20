@@ -13,7 +13,7 @@ use fsl_replay::{
 };
 use ix_trace_rs::trace;
 
-use fsl_analyze::test_context::TestRoot;
+use crate::route::TestRoot;
 
 use super::{initial_world, package_and_relation, replay_request, subjects, DETERMINISTIC};
 use crate::hyper_world::Vault;
@@ -36,7 +36,7 @@ use crate::hyper_world::Vault;
 fn r56_a_step_tuple_forged_for_a_true_relation_is_not_reproduced() {
     let cancel = Cancel::new();
     let root = TestRoot::with_cancel(&cancel);
-    let exec = root.exec();
+    let mut exec = root.exec();
     let nondeterministic ="post Step using v on V::Vault::step { self.l = i or self.l = 1 - i }\n";
     let (false_package, false_relation, false_document) =
         package_and_relation(Vault::Custom(nondeterministic), DETERMINISTIC);
@@ -52,7 +52,7 @@ fn r56_a_step_tuple_forged_for_a_true_relation_is_not_reproduced() {
             spill_memory_ceiling_bytes: None,
         },
         &cancel,
-        &exec,
+        &mut exec,
     )
     .expect("the relation check is admitted") else {
         panic!("the false relation is refuted");
@@ -61,7 +61,7 @@ fn r56_a_step_tuple_forged_for_a_true_relation_is_not_reproduced() {
     let foreign_subjects = subjects(&false_package, &packages, &snapshots, &initial);
     assert!(matches!(
         replay_model_relation_tuple(
-            &replay_request(&false_package, &foreign_subjects, &cancel, &exec),
+            &replay_request(&false_package, &foreign_subjects, &cancel, &mut exec),
             &counterexample,
         )
         .expect("the honest foreign refutation replays")
@@ -89,7 +89,7 @@ fn r56_a_step_tuple_forged_for_a_true_relation_is_not_reproduced() {
                     spill_memory_ceiling_bytes: None,
                 },
                 &cancel,
-                &exec,
+                &mut exec,
             )
             .expect("the relation check is admitted"),
             ModelRelationOutcome::Holds { .. }
@@ -98,7 +98,7 @@ fn r56_a_step_tuple_forged_for_a_true_relation_is_not_reproduced() {
     );
     let subject_values = subjects(&package, &packages, &snapshots, &initial);
     let settlement = replay_model_relation_tuple(
-        &replay_request(&package, &subject_values, &cancel, &exec),
+        &replay_request(&package, &subject_values, &cancel, &mut exec),
         &counterexample,
     )
     .expect("the step tuple replays")

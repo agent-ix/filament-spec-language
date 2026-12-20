@@ -22,7 +22,7 @@ use fsl_eval::hyper::{HyperLetters, MatchReading, ParameterBinding, StepLabel, S
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::ExplorationLimits;
 use fsl_eval::temporal::AtomReading;
-use fsl_foundation::exec::Exec;
+use fsl_eval::context::EvalContext;
 use fsl_replay::{
     BoundCovers, Code, HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperOutcome,
     HyperStep, ModelCheckLimits, ModelTraceRefusal, ReplayRefusal, StepMark, UndecidedCause,
@@ -555,7 +555,7 @@ impl HyperLetters for Probe<'_> {
         atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&ModelSimState],
-        exec: &Exec<'_>,
+        exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, fsl_eval::model_subject::AtomStop> {
         let tuple: Vec<i64> = states
             .iter()
@@ -628,7 +628,7 @@ impl StepMatch for UndefinedOnOne<'_> {
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        exec: &Exec<'_>,
+        exec: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
         Ok(match self.0.universal(instance, steps, exec)? {
             MatchReading::Holds if input_of(&steps[0]) == Some(1) => MatchReading::Undefined {
@@ -643,7 +643,7 @@ impl StepMatch for UndefinedOnOne<'_> {
         &self,
         _instance: &[ParameterBinding],
         _steps: &[StepLabel<'_>],
-        _exec: &Exec<'_>,
+        _exec: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
         panic!("an HP-6 clause has no existential conjunct")
     }
@@ -754,7 +754,7 @@ fn the_first_refuted_instance_ends_the_search_whatever_its_depth() {
 #[test]
 fn an_align_skip_key_selects_the_operation_of_its_own_declaring_type() {
     let world = World::busy(Vault::Busy, &IDLE, &aligned(&[]));
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let key = |declaring: DeclarationKey, operation: &str| OperationKey {
         declaring,
         operation: Identifier::new(operation).expect("an identifier"),

@@ -513,8 +513,8 @@ fn check_universal_atoms_and_certificate<'a>(
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::observation::ObservationLimits;
 
-    let root = fsl_analyze::test_context::TestRoot::new();
-    let exec = root.exec();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF))
         .expect("source oracle compiles before source deletion");
     let source = compiled.checked();
@@ -619,10 +619,10 @@ fn check_universal_atoms_and_certificate<'a>(
                 let evaluator_atom =
                     filament_checked::model::temporal::FormulaNodeId::from_arena_index(index);
                 let expected = source_letters
-                    .atom(evaluator_atom, &instance, &[left, right], &exec)
+                    .atom(evaluator_atom, &instance, &[left, right], &mut exec)
                     .expect("source atom");
                 let actual = package_letters
-                    .atom(evaluator_atom, &instance, &[left, right], &exec)
+                    .atom(evaluator_atom, &instance, &[left, right], &mut exec)
                     .expect("package atom");
                 assert_eq!(actual, expected);
                 evaluated += 1;
@@ -672,7 +672,7 @@ fn check_universal_atoms_and_certificate<'a>(
             retained: None,
         },
         &Cancel::new(),
-        &exec,
+        &mut exec,
     )
     .expect("package product runs");
     let certificates = match outcome {
@@ -687,7 +687,7 @@ fn check_universal_atoms_and_certificate<'a>(
                 &original,
                 &certificate,
                 &ModelCheckLimits::default(),
-                &exec
+                &mut exec
             )
             .expect("independent check"),
             ProductClosureCheck::Accepted
@@ -704,7 +704,7 @@ fn check_universal_atoms_and_certificate<'a>(
                     &original,
                     &tampered,
                     &ModelCheckLimits::default(),
-                    &exec
+                    &mut exec
                 ),
                 Ok(ProductClosureCheck::Rejected(_))
             ),
@@ -739,7 +739,7 @@ fn check_universal_atoms_and_certificate<'a>(
                 &forged_request,
                 &certificate,
                 &ModelCheckLimits::default(),
-                &exec,
+                &mut exec,
             );
             assert!(
                 matches!(

@@ -8,7 +8,7 @@ use fsl_analyze::analyze::{
     acyclic_model_graph, acyclic_model_graph_with_identity,
     admit_cyclic_eventual_subject_with_identity, claim_binding,
 };
-use fsl_analyze::test_context::TestRoot;
+use crate::route::TestRoot;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::stop_record::StopCause;
@@ -52,7 +52,7 @@ fn admit(
         limits,
         identity,
         cancel,
-        fsl_analyze::test_context::value_limits(),
+        crate::route::value_limits(),
     )
 }
 /// [`admit`] under a context with `value` limits observing `cancel`.
@@ -70,7 +70,7 @@ fn admit_under(
         world.claim("Growth"),
         limits,
         cancel,
-        &root.exec(),
+        &mut root.exec(),
         identity,
     )
 }
@@ -90,7 +90,7 @@ fn identity_error(error: ProbabilityDocumentError, bound: u64) {
 #[test]
 fn cyclic_and_native_preserve_raw_post_and_full_key_identity_causes() {
     let world = world();
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let cancel = Cancel::new();
     let mut no_transport = limits();
     no_transport.bytes = 0;
@@ -116,7 +116,7 @@ fn cyclic_and_native_preserve_raw_post_and_full_key_identity_causes() {
     .unwrap();
     let representation_bits = ValueLimits {
         integer_bits: 1,
-        ..fsl_analyze::test_context::value_limits()
+        ..crate::route::value_limits()
     };
     assert!(
         matches!(admit_under(&world, &system, limits(), IdentityLimits::default(), &cancel, representation_bits),
@@ -137,10 +137,9 @@ fn cyclic_and_native_preserve_raw_post_and_full_key_identity_causes() {
     let raw = system
         .state_key(
             &system
-                .try_initial()
+                .try_initial(&mut TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[0],
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-        )
+            filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
         .unwrap()
         .0;
     let bound = u64::try_from(raw.len()).unwrap();
@@ -151,7 +150,7 @@ fn cyclic_and_native_preserve_raw_post_and_full_key_identity_causes() {
             &system,
             &native,
             &cancel,
-            &root.exec(),
+            &mut root.exec(),
             IdentityLimits { input_bytes: bound },
         )
         .unwrap_err(),
@@ -228,7 +227,7 @@ fn assert_mid_operation_cancellation(
 #[test]
 fn real_owner_route_preserves_cumulative_stops_and_mid_operation_cancellation() {
     let world = world();
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     assert_mid_operation_cancellation(|cancel| {
         admit(&world, &system, limits(), IdentityLimits::default(), cancel)
     });
@@ -238,7 +237,7 @@ fn real_owner_route_preserves_cumulative_stops_and_mid_operation_cancellation() 
             &system,
             &fsl_replay::ExactProbLimits::default(),
             cancel,
-            &root.exec(),
+            &mut root.exec(),
         )
         .map(|_| ())
     });
@@ -258,35 +257,30 @@ fn real_owner_route_preserves_cumulative_stops_and_mid_operation_cancellation() 
             ..
         })
     ));
-    let mut retained = 0;
     let cancel = Cancel::new();
     let root = TestRoot::with_cancel(&cancel);
     let exec = root.exec();
-    {
-        let mut budget =
-            fsl_replay::ProbabilityKeyAdmission::new(&exec, &mut retained, limits().storage_bytes);
-        let raw = system
-            .state_key_bytes_with_budget(
-                &system
-                    .try_initial()
-                    .expect("the fixture native initial domain constructs")[0],
-                IdentityLimits::default(),
-                &mut budget,
-                &cancel,
-            )
-            .unwrap();
-        let binding = claim_binding(&system, world.claim("Growth"))
-            .unwrap()
-            .unwrap();
-        fsl_replay::model_product_key_with_budget(
-            Some(&binding.reference),
-            &raw,
+    let raw = system
+        .state_key_bytes_with_budget(
+            &system
+                .try_initial(&mut TestRoot::new().exec())
+                .expect("the fixture native initial domain constructs")[0],
             IdentityLimits::default(),
-            &mut budget,
             &exec,
         )
         .unwrap();
-    }
+    let binding = claim_binding(&system, world.claim("Growth"))
+        .unwrap()
+        .unwrap();
+    let full = fsl_replay::model_product_key_with_budget(
+        Some(&binding.reference),
+        &raw,
+        IdentityLimits::default(),
+        &exec,
+    )
+    .unwrap();
+    // The bytes one real raw/full key pair retains.
+    let retained = u64::try_from(raw.len() + full.as_bytes().len()).unwrap();
     let mut cumulative = limits();
     cumulative.storage_bytes = retained;
     assert!(retained > 0);

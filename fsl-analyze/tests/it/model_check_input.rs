@@ -3,6 +3,7 @@
 //! source route from the source package and on the package route once from
 //! a `BarePackage`'s admitted nodes and handoff supply.
 
+use crate::route::TestRoot;
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
 use fsl_eval::simulation::model::{ModelCheckInput, ModelSystem, PackageModelInput};
@@ -159,7 +160,7 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
         let source_system = world.system();
         let mut package_request = request.clone();
         package_request.input = input.input();
-        let package_system = ModelSystem::new(package_request).expect("package model system");
+        let package_system = ModelSystem::new(package_request, &mut TestRoot::new().exec()).expect("package model system");
         let source = TimedSystem::new(&source_system, "M").expect("source timed model");
         let package = TimedSystem::new(&package_system, crate::timed_world::PACKAGE)
             .expect("package timed model");
@@ -190,15 +191,13 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
                 .system()
                 .state_key(
                     source_initial.discrete(),
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                )
+                    filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
                 .expect("source state key"),
             package
                 .system()
                 .state_key(
                     package_initial.discrete(),
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                )
+                    filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
                 .expect("package state key"),
             "the clock remains in timed state, not a Value::Clock payload"
         );
@@ -252,15 +251,13 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
                     .system()
                     .state_key(
                         source_reset.discrete(),
-                        filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    )
+                        filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
                     .expect("source reset state key"),
                 package
                     .system()
                     .state_key(
                         package_reset.discrete(),
-                        filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    )
+                        filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
                     .expect("package reset state key"),
                 "reset selects the same Armed place at exactly 0 ms"
             );
@@ -322,7 +319,7 @@ fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
     let source = world.system();
     let mut bytes_request = request.clone();
     bytes_request.input = input.input();
-    let bytes = ModelSystem::new(bytes_request).expect("bytes system");
+    let bytes = ModelSystem::new(bytes_request, &mut TestRoot::new().exec()).expect("bytes system");
     let source = TimedSystem::new(&source, "M").expect("source timed");
     let bytes = TimedSystem::new(&bytes, "test/timed").expect("bytes timed");
     assert_eq!(source.places().len(), 2);
@@ -417,7 +414,7 @@ fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
         )
     }
     .expect("the admitted dense tables");
-    assert_eq!(input.input().time_sources[0], read_sources[0].checked_ref());
+    assert_eq!(input.input().time_sources[0], read_sources[0].checked_ref(TestRoot::new().bounds(), TestRoot::new().exec().builder()));
     assert_eq!(
         read_sources[0].span,
         world.package.checker_record().time_sources()[0].span
@@ -508,7 +505,7 @@ fn package_direct_dense_reader_reads_derived_units_and_timed_guards() {
         let source_system = world.system();
         let mut bytes_request = request.clone();
         bytes_request.input = input.input();
-        let bytes_system = ModelSystem::new(bytes_request).expect("bytes system");
+        let bytes_system = ModelSystem::new(bytes_request, &mut TestRoot::new().exec()).expect("bytes system");
         let source = TimedSystem::new(&source_system, "M").expect("source timed");
         let bytes = TimedSystem::new(&bytes_system, "test/timed").expect("bytes timed");
         assert_eq!(source.model().clocks(), bytes.model().clocks());
@@ -550,7 +547,7 @@ fn package_direct_dense_reader_reads_derived_units_and_timed_guards() {
         // The checker's time source; only its model name differs, the source
         // alias `M` against the package identity the package route names.
         let read_source = &read_sources[0];
-        assert_eq!(input.input().time_sources[0], read_source.checked_ref());
+        assert_eq!(input.input().time_sources[0], read_source.checked_ref(TestRoot::new().bounds(), TestRoot::new().exec().builder()));
         assert_eq!(
             (original.model.as_str(), read_source.model.as_str()),
             ("M", "test/timed")
@@ -655,16 +652,16 @@ fn a_clockful_terminal_package_reaches_model_admission() {
         .expect("clockful terminal input admits");
     let mut package_request = request;
     package_request.input = input.input();
-    let package = ModelSystem::new(package_request).expect("package model system");
+    let package = ModelSystem::new(package_request, &mut TestRoot::new().exec()).expect("package model system");
     let source = world.system();
     for (system, model) in [(&source, "M"), (&package, "test/timed")] {
         let timed = TimedSystem::new(system, model).expect("clockful timed subject");
         assert_eq!(timed.places().len(), 1);
-        let initial = system.try_initial().expect("initial domain");
+        let initial = system.try_initial(&mut TestRoot::new().exec()).expect("initial domain");
         assert_eq!(initial.len(), 1);
         assert_eq!(
             system
-                .terminal_class(&initial[0], false)
+                .terminal_class(&initial[0], false, &mut TestRoot::new().exec())
                 .expect("terminal classification"),
             TerminalClass::Intended
         );
@@ -696,7 +693,7 @@ fn package_dense_reader_preserves_empty_and_live_clock_collection_slots() {
             PackageModelInput::of(&bare, request.packages, ModelNormalizationLimits::default())
                 .expect("the bounded slot model is admitted");
         request.input = input.input();
-        let package = ModelSystem::new(request).expect("package system");
+        let package = ModelSystem::new(request, &mut TestRoot::new().exec()).expect("package system");
         let source = world.system();
         let source = TimedSystem::new(&source, "M").expect("source timed");
         let package = TimedSystem::new(&package, "test/timed").expect("package timed");
@@ -878,8 +875,7 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
                 system
                     .state_key(
                         &node.state,
-                        filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    )
+                        filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
                     .expect("state key")
                     .0,
             ),
@@ -955,7 +951,7 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
             occurrence.clone(),
             occurrence.node().clone(),
             Vec::new(),
-            request.limits.meter,
+            UNLIMITED,
             Vec::new(),
             fsl_foundation::BackendId::new("en-1"),
             crate::fixture_ids::evidence_document(
@@ -981,7 +977,7 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
         );
         wire.obligation_identity = obligation;
         wire.backend = "en-1".to_owned();
-        wire.accounting_limits = request.limits.meter;
+        wire.accounting_limits = UNLIMITED;
         wire.source = fsl_replay::ReplaySource::ModelGraph(Box::new(envelope));
         if let Some(bytes) = bytes {
             wire.stage_limits.insert(
@@ -1018,7 +1014,7 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
         .expect("Reach");
     let valid = certificate(reach);
     let over = system
-        .bound_reference(reach.over().expect("over").object().clone(), &instance)
+        .bound_reference(reach.over().expect("over").object().clone(), &instance, TestRoot::new().bounds(), TestRoot::new().exec().builder())
         .expect("bound c");
     assert!(matches!(
         fsl_replay::check_zone_certificate(
@@ -1038,10 +1034,8 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
                 },
             },
             &valid.obligation,
-            &fsl_replay::read_stored_certificate(&valid).expect("a matrix"),
-            fsl_replay::CertificateCheckLimits::default(),
-            &Cancel::new()
-        )
+            &fsl_replay::read_stored_certificate(&valid, &TestRoot::new().exec()).expect("a matrix"),
+            fsl_replay::CertificateCheckLimits::default(), &mut TestRoot::new().exec())
         .expect("valid certificate checked"),
         fsl_replay::ZoneCertificateVerdict::Accepted
     ));
@@ -1080,10 +1074,8 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
                 },
             },
             &valid.obligation,
-            &fsl_replay::read_stored_certificate(&valid).expect("a matrix"),
-            fsl_replay::CertificateCheckLimits::default(),
-            &Cancel::new(),
-        )
+            &fsl_replay::read_stored_certificate(&valid, &TestRoot::new().exec()).expect("a matrix"),
+            fsl_replay::CertificateCheckLimits::default(), &mut TestRoot::new().exec())
     };
     let rebuilt = input
         .state_graph_claim(reach.occurrence().expect("occurrence"), 1000)
@@ -1230,15 +1222,14 @@ fn bare(handoff: &Handoff) -> BarePackage<'_> {
 /// The state keys of `system`'s initial states, in order.
 fn initial_keys(system: &ModelSystem<'_>) -> Vec<Vec<u8>> {
     system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .iter()
         .map(|state| {
             system
                 .state_key(
                     state,
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                )
+                    filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
                 .expect("a state key")
                 .0
         })
@@ -1257,7 +1248,7 @@ fn the_package_route_input_builds_the_source_route_model_system() {
     let (package, _) = package_with_clauses(&model, "", &[]);
     let mut documents = ModelDocuments::new(model);
     let start = documents.start("start", &[("a", 1), ("b", 2)]);
-    let source = subject(&package, &documents, vec![start], &["a", "b"], UNLIMITED);
+    let source = subject(&package, &documents, vec![start], &["a", "b"]);
     let handoff = handoff(&package, &documents);
     let bare = bare(&handoff);
     let input = PackageModelInput::of(
@@ -1271,13 +1262,13 @@ fn the_package_route_input_builds_the_source_route_model_system() {
     assert!(request.source_package().is_none());
     assert!(source.simulation.source_package().is_some());
 
-    let over_source = ModelSystem::new(source.simulation.clone()).expect("the source admits");
-    let over_bytes = ModelSystem::new(request).expect("the package route admits");
+    let over_source = ModelSystem::new(source.simulation.clone(), &mut TestRoot::new().exec()).expect("the source admits");
+    let over_bytes = ModelSystem::new(request, &mut TestRoot::new().exec()).expect("the package route admits");
     assert_eq!(
         format!("{:?}", over_source.populations()),
         format!("{:?}", over_bytes.populations())
     );
-    assert_eq!(over_source.rooted_domains(), over_bytes.rooted_domains());
+    assert_eq!(over_source.rooted_domains(&TestRoot::new().exec()), over_bytes.rooted_domains(&TestRoot::new().exec()));
     assert_eq!(initial_keys(&over_source), initial_keys(&over_bytes));
     assert_eq!(initial_keys(&over_bytes).len(), 1);
     assert!(over_bytes.source_package().is_none());
@@ -1339,7 +1330,7 @@ fn terminal_classes(
     system: &ModelSystem<'_>,
 ) -> Vec<(Vec<u8>, fsl_eval::simulation::model::TerminalClass)> {
     let mut queue: std::collections::VecDeque<_> = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .collect();
@@ -1349,17 +1340,16 @@ fn terminal_classes(
         let key = system
             .state_key(
                 &state,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
+                filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
             .expect("a state key")
             .0;
         if seen.contains(&key) {
             continue;
         }
         seen.push(key.clone());
-        let expansion = system.successors(&state).expect("expands");
+        let expansion = system.successors(&state, &mut TestRoot::new().exec()).expect("expands");
         let class = system
-            .terminal_class(&state, !expansion.successors.is_empty())
+            .terminal_class(&state, !expansion.successors.is_empty(), &mut TestRoot::new().exec())
             .expect("the class reads");
         classes.push((key, class));
         queue.extend(expansion.successors.into_iter().map(|(_, next)| next));
@@ -1393,7 +1383,7 @@ fn terminal_when_population_and_self_classify_equally_on_both_routes() {
             let mut documents = ModelDocuments::new(model);
             let start = documents.start("start", &objects);
             let keys: Vec<_> = objects.iter().map(|(key, _)| *key).collect();
-            let source = subject(&package, &documents, vec![start], &keys, UNLIMITED);
+            let source = subject(&package, &documents, vec![start], &keys);
             let handoff = handoff(&package, &documents);
             let bare = bare(&handoff);
             let input = PackageModelInput::of(
@@ -1405,8 +1395,8 @@ fn terminal_when_population_and_self_classify_equally_on_both_routes() {
             let mut request = source.simulation.clone();
             request.input = input.input();
             for system in [
-                ModelSystem::new(source.simulation).expect("source system"),
-                ModelSystem::new(request).expect("package system"),
+                ModelSystem::new(source.simulation, &mut TestRoot::new().exec()).expect("source system"),
+                ModelSystem::new(request, &mut TestRoot::new().exec()).expect("package system"),
             ] {
                 let states = terminal_classes(&system);
                 assert_eq!(states.len(), 1);
@@ -1441,7 +1431,7 @@ fn a_package_route_input_reads_a_terminal_declaration_as_the_source_does() {
         let (package, _) = package_with_clauses(&model, &body, &[]);
         let mut documents = ModelDocuments::new(model);
         let start = documents.start("start", &[("a", 0)]);
-        let source = subject(&package, &documents, vec![start], &["a"], UNLIMITED);
+        let source = subject(&package, &documents, vec![start], &["a"]);
         let handoff = handoff(&package, &documents);
         let bare = bare(&handoff);
         let input = PackageModelInput::of(
@@ -1452,8 +1442,8 @@ fn a_package_route_input_reads_a_terminal_declaration_as_the_source_does() {
         .expect("the package route reads the terminal declaration");
         let mut request = source.simulation.clone();
         request.input = input.input();
-        let over_bytes = ModelSystem::new(request).expect("the package route admits");
-        let over_source = ModelSystem::new(source.simulation).expect("the source admits");
+        let over_bytes = ModelSystem::new(request, &mut TestRoot::new().exec()).expect("the package route admits");
+        let over_source = ModelSystem::new(source.simulation, &mut TestRoot::new().exec()).expect("the source admits");
         let (from_bytes, from_source) = (
             terminal_classes(&over_bytes),
             terminal_classes(&over_source),
@@ -1484,13 +1474,12 @@ fn reachable(system: &ModelSystem<'_>) -> Vec<(Vec<u8>, Vec<Vec<u8>>)> {
         system
             .state_key(
                 state,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
+                filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
             .expect("a state key")
             .0
     };
     let mut queue: std::collections::VecDeque<_> = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .collect();
@@ -1500,7 +1489,7 @@ fn reachable(system: &ModelSystem<'_>) -> Vec<(Vec<u8>, Vec<Vec<u8>>)> {
         if seen.iter().any(|(known, _)| *known == at) {
             continue;
         }
-        let expansion = system.successors(&state).expect("expands");
+        let expansion = system.successors(&state, &mut TestRoot::new().exec()).expect("expands");
         let next: Vec<_> = expansion
             .successors
             .into_iter()
@@ -1523,7 +1512,7 @@ fn a_package_route_system_steps_the_operations_of_its_domain_packages() {
     let (package, _) = package_with_clauses(&model, "", &[]);
     let mut documents = ModelDocuments::new(model);
     let start = documents.start("start", &[("a", 1)]);
-    let source = subject(&package, &documents, vec![start], &["a"], UNLIMITED);
+    let source = subject(&package, &documents, vec![start], &["a"]);
     let handoff = handoff(&package, &documents);
     let bare = bare(&handoff);
     let input = PackageModelInput::of(
@@ -1544,8 +1533,8 @@ fn a_package_route_system_steps_the_operations_of_its_domain_packages() {
     );
     let mut request = source.simulation.clone();
     request.input = input.input();
-    let over_bytes = ModelSystem::new(request).expect("the package route admits operations");
-    let over_source = ModelSystem::new(source.simulation).expect("the source admits");
+    let over_bytes = ModelSystem::new(request, &mut TestRoot::new().exec()).expect("the package route admits operations");
+    let over_source = ModelSystem::new(source.simulation, &mut TestRoot::new().exec()).expect("the source admits");
     let (from_bytes, from_source) = (reachable(&over_bytes), reachable(&over_source));
     assert_eq!(from_bytes, from_source);
     assert!(
@@ -1607,7 +1596,7 @@ fn the_model_checker_decides_a_package_form_clause_as_its_source_form() {
     );
     let mut documents = ModelDocuments::new(model);
     let start = documents.start("start", &[("a", 0)]);
-    let source = subject(&package, &documents, vec![start], &["a"], UNLIMITED);
+    let source = subject(&package, &documents, vec![start], &["a"]);
     let handoff = handoff(&package, &documents);
     let bare = bare(&handoff);
     let input = PackageModelInput::of(
@@ -1618,8 +1607,8 @@ fn the_model_checker_decides_a_package_form_clause_as_its_source_form() {
     .expect("the package holds no unread node");
     let mut over_bytes = source.simulation.clone();
     over_bytes.input = input.input();
-    let source_system = ModelSystem::new(source.simulation.clone()).expect("the source admits");
-    let package_system = ModelSystem::new(over_bytes.clone()).expect("the package route admits");
+    let source_system = ModelSystem::new(source.simulation.clone(), &mut TestRoot::new().exec()).expect("the source admits");
+    let package_system = ModelSystem::new(over_bytes.clone(), &mut TestRoot::new().exec()).expect("the package route admits");
     fn run(
         simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'_>,
         item: ModelCheckItem<'_>,
@@ -1655,12 +1644,11 @@ fn the_model_checker_decides_a_package_form_clause_as_its_source_form() {
                     key.clone(),
                     node.claim().clone(),
                 ),
-                filament_semantic_value::checking::CheckingLimits::default().nodes(),
-            )
+                filament_semantic_value::checking::CheckingLimits::default().nodes(), TestRoot::new().bounds(), TestRoot::new().exec().builder())
             .unwrap_or_else(|refusal| panic!("{}: {refusal}", node.clause().name()));
-        let source_letters = source_system.clause_letters(node).expect("source letters");
+        let source_letters = source_system.clause_letters(node, &TestRoot::new().exec()).expect("source letters");
         let package_letters = package_system
-            .package_clause_letters(&package_source_clause, &key)
+            .package_clause_letters(&package_source_clause, &key, &TestRoot::new().exec())
             .expect("package letters");
         let from_source = run(
             &source.simulation,
@@ -1696,7 +1684,7 @@ fn the_model_checker_decides_deadlock_freedom_over_the_package_route_as_over_sou
         let (package, _) = package_with_clauses(&model, "", &[]);
         let mut documents = ModelDocuments::new(model);
         let start = documents.start("start", &[("a", 0)]);
-        let source = subject(&package, &documents, vec![start], &["a"], UNLIMITED);
+        let source = subject(&package, &documents, vec![start], &["a"]);
         let handoff = handoff(&package, &documents);
         let bare = bare(&handoff);
         let input = PackageModelInput::of(
@@ -1834,7 +1822,7 @@ fn deadlock_parity_with_terminal_variant(
     };
     use fsl_route::request::{DerivedLimits, ItemKind};
     let written = crate::derived_request_support::written(
-        &world.subject(&["c"], UNLIMITED),
+        &world.subject(&["c"]),
         &DerivedLimits::default(),
     );
     let derived = &written.items()[1];
@@ -2171,7 +2159,7 @@ fn a_package_route_run_over_another_terminal_declaration_is_refused_as_the_sourc
     ));
     let none = counter_with(CONTRACT);
     let written = crate::derived_request_support::written(
-        &when.subject(&["c"], UNLIMITED),
+        &when.subject(&["c"]),
         &DerivedLimits::default(),
     );
     let derived = &written.items()[1];
@@ -2302,12 +2290,12 @@ fn a_package_route_terminal_self_is_the_populations_canonical_member() {
     let (package, _) = package_with_clauses(&model, body, &[]);
     let mut documents = ModelDocuments::new(model);
     let start = documents.start("start", &[("a", 3), ("b", 1)]);
-    let source = subject(&package, &documents, vec![start], &["a", "b"], UNLIMITED);
+    let source = subject(&package, &documents, vec![start], &["a", "b"]);
     let handoff = handoff(&package, &documents);
     let bare = bare(&handoff);
 
     let terminals = bare
-        .terminal_declarations()
+        .terminal_declarations(TestRoot::new().bounds(), TestRoot::new().exec().builder())
         .expect("the terminal rows read");
     let [terminal] = terminals.as_slice() else {
         panic!("one terminal declaration");
@@ -2326,8 +2314,8 @@ fn a_package_route_terminal_self_is_the_populations_canonical_member() {
     .expect("the package route reads the terminal");
     let mut request = source.simulation.clone();
     request.input = input.input();
-    let over_bytes = ModelSystem::new(request).expect("the package route admits");
-    let over_source = ModelSystem::new(source.simulation).expect("the source admits");
+    let over_bytes = ModelSystem::new(request, &mut TestRoot::new().exec()).expect("the package route admits");
+    let over_source = ModelSystem::new(source.simulation, &mut TestRoot::new().exec()).expect("the source admits");
     let classes = |system: &ModelSystem<'_>| {
         terminal_classes(system)
             .into_iter()
@@ -2389,7 +2377,7 @@ fn digital_replay_refuses_always_possible_and_unique_path() {
             occurrence.clone(),
             occurrence.node().clone(),
             Vec::new(),
-            request.limits.meter,
+            UNLIMITED,
             Vec::new(),
             fsl_foundation::BackendId::new("en-1"),
             crate::fixture_ids::evidence_document(
@@ -2414,7 +2402,7 @@ fn digital_replay_refuses_always_possible_and_unique_path() {
         );
         wire.obligation_identity = obligation;
         wire.backend = "en-1".to_owned();
-        wire.accounting_limits = request.limits.meter;
+        wire.accounting_limits = UNLIMITED;
         wire.source = fsl_replay::ReplaySource::ModelGraph(Box::new(envelope));
         let replayed = crate::model_intake_support::replay_model_graph(
             wire,

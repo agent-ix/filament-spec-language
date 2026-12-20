@@ -10,7 +10,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
-use fsl_analyze::test_context::TestRoot;
+use crate::route::TestRoot;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{operation_identity_text, ModelSimulationRequest, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
@@ -99,7 +99,7 @@ fn outcome(subject: &Subject<'_>) -> RefinementOutcome {
             retained: None,
         },
         &Cancel::new(),
-        &TestRoot::new().exec(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the refinement is checked")
 }
@@ -124,13 +124,12 @@ fn replay(
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     replay_refinement_trace(
         &fsl_replay::RefinementReplayRequest {
-            cancel: &filament_exact::Cancel::new(),
-            exec: &TestRoot::new().exec(),
             subject: certified(subject),
             limits: ModelCheckLimits::default(),
             retained: None,
         },
         payload,
+        &mut TestRoot::new().exec(),
     )
 }
 
@@ -144,11 +143,10 @@ fn settle(subject: &Subject<'_>, outcome: SafetyOutcome) -> ModelCheckRecord<Con
         &fsl_replay::RefinementReplayRequest {
             subject: certified(subject),
             limits,
-            cancel: &Cancel::new(),
-            exec: &TestRoot::new().exec(),
             retained: None,
         },
         &mut output_admission,
+        &mut TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds")
 }
@@ -188,11 +186,14 @@ fn the_lost_update_counterexample_replays_with_its_mapped_values() {
         panic!("the failure reproduces");
     };
     assert_eq!(Some(failure), payload.refinement);
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let systems = open_systems(
         &subject.refinement,
         &subject.concrete,
         subject.package,
         subject.abstract_initials.clone(),
+        &mut exec,
     )
     .expect("the subjects open");
     let keys: Vec<Vec<u8>> = mapped
@@ -200,7 +201,7 @@ fn the_lost_update_counterexample_replays_with_its_mapped_values() {
         .map(|state| {
             systems
                 .abstract_system
-                .state_key_of(state)
+                .state_key_of(state, &exec)
                 .expect("a key")
                 .0
         })
@@ -210,7 +211,7 @@ fn the_lost_update_counterexample_replays_with_its_mapped_values() {
         .map(|value| {
             systems
                 .abstract_system
-                .state_key_of(&spec_state(*value))
+                .state_key_of(&spec_state(*value), &exec)
                 .expect("a key")
                 .0
         })
@@ -486,11 +487,10 @@ fn settle_item(subject: &Subject<'_>, outcome: RefinementOutcome) -> RefinementR
         &fsl_replay::RefinementReplayRequest {
             subject: certified(subject),
             limits,
-            cancel: &Cancel::new(),
-            exec: &TestRoot::new().exec(),
             retained: None,
         },
         &mut output_admission,
+        &mut TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds")
 }
@@ -511,8 +511,6 @@ fn protocol_refinement_replay_disagreement_retains_target_assumptions_and_failur
     counterexample.refinement = Some(claimed.clone());
     let root = TestRoot::new();
     let request = fsl_replay::RefinementReplayRequest {
-        cancel: &Cancel::new(),
-        exec: &root.exec(),
         subject: protocol_request(&world),
         limits: ModelCheckLimits::default(),
         retained: None,
@@ -527,6 +525,7 @@ fn protocol_refinement_replay_disagreement_retains_target_assumptions_and_failur
         },
         &request,
         &mut owner,
+        &mut root.exec(),
     )
     .expect("the original settlement is retained");
     assert_eq!(record.record.label(), ResultLabel::Inconclusive);
@@ -694,17 +693,21 @@ fn drifting_lasso(world: &AuxWorld<'_>) -> TemporalCounterexample<ConcreteTransi
     use fsl_eval::simulation::TransitionSystem;
 
     let system = world.concrete_system();
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let one = system
-        .state_key_of(&world.concrete_state(&[("value", int(1))]))
+        .state_key_of(&world.concrete_state(&[("value", int(1))]), &exec)
         .expect("a key")
         .0;
     let mut state = system
-        .initial_states()
+        .initial_states(&exec)
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let mut prefix = Vec::new();
     for _ in 0..2 {
-        let expansion = system.successors(&state).expect("the state expands");
+        let expansion = system
+            .successors(&state, &mut exec)
+            .expect("the state expands");
         let (transition, next) = expansion
             .successors
             .into_iter()
@@ -713,6 +716,7 @@ fn drifting_lasso(world: &AuxWorld<'_>) -> TemporalCounterexample<ConcreteTransi
                     .state_key(
                         next,
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        &exec,
                     )
                     .is_ok_and(|(key, _)| key == one)
             })
@@ -723,6 +727,7 @@ fn drifting_lasso(world: &AuxWorld<'_>) -> TemporalCounterexample<ConcreteTransi
                 .state_key(
                     &next,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &exec,
                 )
                 .expect("a key")
                 .0
@@ -951,6 +956,7 @@ fn assert_mapped_composite_refinement(
         &subject.concrete,
         subject.package,
         subject.abstract_initials.clone(),
+        &mut exec,
     )
     .expect("the model systems open");
     verify(&systems.concrete, &systems.abstract_system);
@@ -1000,13 +1006,13 @@ fn tuple_reference_refinement_settles_with_its_mapped_components() {
                 .into_boxed_slice(),
             );
             let root = TestRoot::new();
-            let exec = root.exec();
+            let mut exec = root.exec();
             for (system, package, population, field_key, expected) in [
                 (concrete, RING, "rings", "Ring/pair", concrete_pair),
                 (abstract_, RING_QUEUE, "queues", "Queue/pair", abstract_pair),
             ] {
                 let state = system
-                    .initial_states()
+                    .initial_states(&exec)
                     .expect("the fixture native initial domain constructs")[0]
                     .state();
                 assert!(matches!(
@@ -1062,7 +1068,7 @@ fn payload_union_refinement_settles_with_its_mapped_member() {
                 vec![Value::Reference(abstract_target)],
             );
             let root = TestRoot::new();
-            let exec = root.exec();
+            let mut exec = root.exec();
             for (system, package, population, field_key, expected) in [
                 (concrete, RING, "rings", "Ring/holder", concrete_holder),
                 (
@@ -1074,7 +1080,7 @@ fn payload_union_refinement_settles_with_its_mapped_member() {
                 ),
             ] {
                 let state = system
-                    .initial_states()
+                    .initial_states(&exec)
                     .expect("the fixture native initial domain constructs")[0]
                     .state();
                 assert!(matches!(
@@ -1220,14 +1226,16 @@ fn a_single_initial_valuation_names_fire2_as_the_first_violated_constraint() {
 /// The steps of `operations`, each the first successor of the state before
 /// it whose transition is of that operation's text.
 fn walk(system: &ModelSystem<'_>, operations: &[String]) -> Vec<ModelStep<ConcreteTransition>> {
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let mut state = system
-        .initial_states()
+        .initial_states(&exec)
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let mut steps = Vec::new();
     for operation in operations {
         let (transition, next) = system
-            .successors(&state)
+            .successors(&state, &mut exec)
             .expect("the state expands")
             .successors
             .into_iter()
@@ -1239,6 +1247,7 @@ fn walk(system: &ModelSystem<'_>, operations: &[String]) -> Vec<ModelStep<Concre
                 .state_key(
                     &next,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &exec,
                 )
                 .expect("a key")
                 .0

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Real deadlock, terminal, undefined and limited runs through settlement/replay.
 
+use crate::route::TestRoot;
 use super::*;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::{StateKey, TransitionSystem};
@@ -75,11 +76,11 @@ fn terminal_predicates_do_not_turn_enabled_states_into_early_terminal_states() {
             let witness = counterexample(&case);
             assert_eq!(witness.kind, CounterexampleKind::Deadlock);
             assert_eq!(witness.prefix.len(), 1);
-            let system = ModelSystem::new(case.subject().simulation).expect("the model admits");
+            let system = ModelSystem::new(case.subject().simulation, &mut TestRoot::new().exec()).expect("the model admits");
             let expansion = system
                 .successors(
                     &system
-                        .try_initial()
+                        .try_initial(&mut TestRoot::new().exec())
                         .expect("the fixture native initial domain constructs")[0],
                 )
                 .expect("the enabled state expands");
@@ -94,8 +95,7 @@ fn terminal_predicates_do_not_turn_enabled_states_into_early_terminal_states() {
                     system
                         .state_key(
                             state,
-                            filament_semantic_value::identity_limits::IdentityLimits::default()
-                        )
+                            filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
                         .expect("a key")
                         .0
                 )
@@ -146,17 +146,16 @@ fn a_returned_counterexample_rejects_an_out_of_range_initial_state() {
 fn a_returned_counterexample_rejects_a_different_real_post_state_as_content_mismatch() {
     let case = case(CONTRACT, &[2]);
     let returned = counterexample(&case);
-    let system = ModelSystem::new(case.subject().simulation).expect("the model admits");
+    let system = ModelSystem::new(case.subject().simulation, &mut TestRoot::new().exec()).expect("the model admits");
     let initial = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs");
     let mut wrong_target = returned;
     wrong_target.prefix[0].post_state = StateKey::from_canonical_bytes(
         system
             .state_key(
                 &initial[0],
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
+                filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
             .expect("initial key")
             .0,
     );
@@ -264,11 +263,11 @@ const CHOOSING_INC: &str = "pre CanInc using v on M::Counter::inc { self.value <
 fn a_recorded_post_state_selects_among_the_successors_of_one_transition_identity() {
     let case = case(CHOOSING_INC, &[1]);
     let returned = counterexample(&case);
-    let system = ModelSystem::new(case.subject().simulation).expect("the model admits");
+    let system = ModelSystem::new(case.subject().simulation, &mut TestRoot::new().exec()).expect("the model admits");
     let expansion = system
         .successors(
             &system
-                .try_initial()
+                .try_initial(&mut TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[0],
         )
         .expect("the enabled state expands");
@@ -289,8 +288,7 @@ fn a_recorded_post_state_selects_among_the_successors_of_one_transition_identity
                 system
                     .state_key(
                         state,
-                        filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    )
+                        filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
                     .expect("a key")
                     .0,
             )

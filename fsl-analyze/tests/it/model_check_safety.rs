@@ -22,7 +22,7 @@
 //! hand-built package and its production letters.
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Charge, ChargePoint, Incomplete, LimitKind, Meter};
+use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{
     check_model, Atoms, FingerprintBits, FingerprintOptions, FingerprintSeed, ModelCheckRefusal,
@@ -46,7 +46,8 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use crate::counter::{CONTRACT, UNLIMITED};
+use fsl_eval::context::EvalContext;
+use crate::counter::CONTRACT;
 use crate::model_settle_support::{envelope_at, request};
 use crate::model_world::{self, Atom, Clause, Letters, World, BOUNDED, INFINITE};
 
@@ -102,7 +103,7 @@ fn run_letters_with_spill(
             spill_memory_ceiling_bytes,
             workers: 1,
             temporal_clock_selections: &temporal_clock_selections,
-            subject: world.subject(keys, UNLIMITED),
+            subject: world.subject(keys),
             item: ModelCheckItem::Clause { clause, letters },
             max_depth: None,
             limits,
@@ -153,7 +154,7 @@ fn clean_fingerprint_search_settles_with_seed_and_key_count() {
     let run = |fingerprint, spill_memory_ceiling_bytes| {
         check_model(
             ModelCheckRequest {
-                subject: world.subject(&["c"], UNLIMITED),
+                subject: world.subject(&["c"]),
                 workers: 1,
                 temporal_clock_selections: &temporal_clock_selections,
                 item: ModelCheckItem::Clause {
@@ -289,7 +290,7 @@ impl CountingLetters {
         let atoms = translate(
             &clause,
             1 << 20,
-            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+            Cancel::new(),
         )
         .expect("the clause translates")
         .atoms()
@@ -320,7 +321,7 @@ impl ModelLetters for CountingLetters {
         atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         let index = self
             .atoms
@@ -377,7 +378,7 @@ fn safety_atoms_are_memoized_by_model_key_and_instance() {
                 spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &temporal_clock_selections,
-                subject: world.subject(&["a", "b"], UNLIMITED),
+                subject: world.subject(&["a", "b"]),
                 item: ModelCheckItem::Clause {
                     clause: &world.extra.clauses[0],
                     letters: &letters,
@@ -454,7 +455,7 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
     );
     let letters = CountingLetters::new(&world.extra.clauses[0]);
     let claim = fsl_analyze::model_check::ModelCheckRequest::clause_claim(
-        &world.subject(&["a", "b"], UNLIMITED),
+        &world.subject(&["a", "b"]),
         &world.extra.clauses[0],
     )
     .expect("the package lists the clause");
@@ -465,7 +466,7 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
             spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &temporal_clock_selections,
-            subject: world.subject(&["a", "b"], UNLIMITED),
+            subject: world.subject(&["a", "b"]),
             item: ModelCheckItem::Clause {
                 clause: &world.extra.clauses[0],
                 letters: &letters,
@@ -479,7 +480,7 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
         stutter_closure: false,
         certificate: fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
             fsl_analyze::analyze::checked_model_subject,
-            &world.subject(&["a", "b"], UNLIMITED),
+            &world.subject(&["a", "b"]),
             &temporal_clock_selections,
             &ModelCheckItem::Clause {
                 clause: &world.extra.clauses[0],
@@ -577,12 +578,12 @@ impl<L: ModelLetters> fsl_eval::temporal::TemporalLetters for RecordedLetters<'_
         &mut self,
         atom: FormulaNodeId,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let index = usize::try_from(position.index()).expect("a position");
         let reading = self
             .letters
-            .atom(atom, &self.instance, &self.states[index], meter)?;
+            .atom(atom, &self.instance, &self.states[index], ctx)?;
         self.reads.push((position.index(), reading.clone()));
         Ok(reading)
     }
@@ -590,7 +591,7 @@ impl<L: ModelLetters> fsl_eval::temporal::TemporalLetters for RecordedLetters<'_
     fn activation(
         &mut self,
         _position: TemporalPosition,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         panic!("an `on origin` clause has no activation condition")
     }
@@ -615,7 +616,7 @@ fn a_model_letter_is_read_up_to_its_first_undefined_position_or_its_horizon() {
                 formula,
             }],
         );
-        let system = ModelSystem::new(world.subject(&["c"], UNLIMITED).simulation)
+        let system = ModelSystem::new(world.subject(&["c"]).simulation)
             .expect("the subject admits");
         let mut states = vec![system
             .initial_states()
@@ -650,7 +651,7 @@ fn a_model_letter_is_read_up_to_its_first_undefined_position_or_its_horizon() {
             node.clause(),
             trace,
             &mut recorded,
-            &mut Meter::new(UNLIMITED),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the trace is readable");
         (outcome, recorded.reads)
@@ -733,7 +734,7 @@ fn an_operation_created_key_stays_excluded_from_temporal_instances() {
     let world = counter_with_make();
     let keys = ["c", "d", "z"];
     let system =
-        ModelSystem::new(world.subject(&keys, UNLIMITED).simulation).expect("the subject admits");
+        ModelSystem::new(world.subject(&keys).simulation).expect("the subject admits");
     let [node] = world.package.checked().temporal_clauses() else {
         panic!("one temporal clause");
     };
@@ -785,7 +786,7 @@ fn an_operation_created_key_stays_excluded_from_temporal_instances() {
             spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
-            subject: world.subject(&keys, UNLIMITED),
+            subject: world.subject(&keys),
             item: ModelCheckItem::Clause {
                 clause,
                 letters: &letters,
@@ -815,7 +816,7 @@ fn a_lasso_bound_over_an_unadmitted_key_is_refused_before_any_step() {
     let world = counter_with_make();
     let keys = ["c", "d", "z"];
     let system =
-        ModelSystem::new(world.subject(&keys, UNLIMITED).simulation).expect("the subject admits");
+        ModelSystem::new(world.subject(&keys).simulation).expect("the subject admits");
     let node = &world.package.checked().temporal_clauses()[0];
     let (transition, _) = system
         .successors(
@@ -854,7 +855,7 @@ fn a_lasso_bound_over_an_unadmitted_key_is_refused_before_any_step() {
     };
     let subject = ModelTraceSubject {
         timed: None,
-        initial: world.subject(&keys, UNLIMITED).simulation.initial,
+        initial: world.subject(&keys).simulation.initial,
         universes: crate::counter::universe(&keys),
         expansion: ExpansionLimits {
             max_candidates: 1_000_000,
@@ -1252,7 +1253,7 @@ fn the_production_letters_read_the_counter_guard_and_its_footprint() {
                 formula: "always holds(c.value <= 2)",
             }],
         );
-        let system = ModelSystem::new(world.subject(&["c"], UNLIMITED).simulation)
+        let system = ModelSystem::new(world.subject(&["c"]).simulation)
             .expect("the subject admits");
         let node = &world.package.checked().temporal_clauses()[0];
         let letters = system.clause_letters(node).expect("the clause has letters");
@@ -1265,7 +1266,7 @@ fn the_production_letters_read_the_counter_guard_and_its_footprint() {
             .expect("the fixture native initial domain constructs")[0]
             .clone();
         let reading = letters
-            .activation(&instance, &start, &mut Meter::new(UNLIMITED))
+            .activation(&instance, &start, &mut crate::route::TestRoot::new().exec())
             .expect("the guard reads");
         let reads = letters
             .activation_reads()
@@ -1278,7 +1279,7 @@ fn the_production_letters_read_the_counter_guard_and_its_footprint() {
                 temporal_clock_selections: &crate::fill::tcb_01_event_position_selection(
                     &world.package,
                 ),
-                subject: world.subject(&["c"], UNLIMITED),
+                subject: world.subject(&["c"]),
                 item: ModelCheckItem::Clause {
                     clause: node.clause(),
                     letters: &letters,
@@ -1336,7 +1337,7 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
                 formula,
             }],
         );
-        let system = ModelSystem::new(world.subject(&["c"], UNLIMITED).simulation)
+        let system = ModelSystem::new(world.subject(&["c"]).simulation)
             .expect("the subject admits");
         let node = &world.package.checked().temporal_clauses()[0];
         let letters = system
@@ -1350,7 +1351,7 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
                 temporal_clock_selections: &crate::fill::tcb_01_event_position_selection(
                     &world.package,
                 ),
-                subject: world.subject(&["c"], UNLIMITED),
+                subject: world.subject(&["c"]),
                 item: ModelCheckItem::Clause {
                     clause: node.clause(),
                     letters: &letters,
@@ -1406,7 +1407,7 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
             formula: "always holds(true)",
         }],
     );
-    let system = ModelSystem::new(por_world.subject(&["c"], UNLIMITED).simulation)
+    let system = ModelSystem::new(por_world.subject(&["c"]).simulation)
         .expect("the subject admits");
     let node = &por_world.package.checked().temporal_clauses()[0];
     let letters = system
@@ -1416,7 +1417,7 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
     let automaton = translate(
         &evaluator_clause,
         1 << 20,
-        filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+        Cancel::new(),
     )
     .expect("the clause translates");
     let source_atoms: Vec<_> = automaton
@@ -1647,140 +1648,6 @@ fn guarded_run(
     run_letters(world, 0, &["c"], &letters, ModelCheckLimits::default()).expect("checked")
 }
 
-/// A letter seam that denies the selected read through the real evaluation
-/// meter, preserving the counter named by the denied charge.
-struct MeteredLetters<'a> {
-    inner: &'a Letters,
-    charge_atom: bool,
-    charge_activation: bool,
-    counter: LimitKind,
-}
-
-impl MeteredLetters<'_> {
-    fn charge(&self, meter: &mut Meter) -> Result<(), Incomplete> {
-        let charge = Charge::new(ChargePoint::GraphExpand);
-        let charge = match self.counter {
-            LimitKind::WorkUnits => charge,
-            counter => charge.size(counter, 1),
-        };
-        meter.charge(charge)
-    }
-}
-
-impl ModelLetters for MeteredLetters<'_> {
-    fn atom(
-        &self,
-        atom: FormulaNodeId,
-        instance: &ModelInstance,
-        state: &ModelSimState,
-        meter: &mut Meter,
-    ) -> Result<AtomReading, AtomStop> {
-        if self.charge_atom {
-            self.charge(meter)?;
-        }
-        self.inner.atom(atom, instance, state, meter)
-    }
-
-    fn activation(
-        &self,
-        instance: &ModelInstance,
-        state: &ModelSimState,
-        meter: &mut Meter,
-    ) -> Result<AtomReading, AtomStop> {
-        if self.charge_activation {
-            self.charge(meter).map_err(AtomStop::Incomplete)?;
-        }
-        self.inner.activation(instance, state, meter)
-    }
-
-    fn reads(&self, atom: FormulaNodeId) -> crate::units::Reads {
-        self.inner.reads(atom)
-    }
-
-    fn activation_reads(&self) -> crate::units::Reads {
-        self.inner.activation_reads()
-    }
-}
-
-#[trace("TC-521", "FR-126-AC-5", "FR-126-AC-19", "FR-127-AC-4")]
-#[test]
-fn a_denied_letter_or_guard_charge_stops_with_the_accounting_setting() {
-    for (guarded, counter, setting) in [
-        (false, LimitKind::WorkUnits, "accounting.work_units"),
-        (true, LimitKind::WorkUnits, "accounting.work_units"),
-        (
-            false,
-            LimitKind::ValueOccurrences,
-            "accounting.value_occurrences",
-        ),
-        (
-            true,
-            LimitKind::ValueOccurrences,
-            "accounting.value_occurrences",
-        ),
-    ] {
-        let world = if guarded {
-            guarded_world(BOUNDED, "always[0,1] holds(c.value <= 3)")
-        } else {
-            counter_world(
-                BOUNDED,
-                &[Clause {
-                    activation: ORIGIN,
-                    formula: "always[0,1] holds(c.value <= 3)",
-                }],
-            )
-        };
-        let letters = Letters::new(&world.extra.clauses[0], vec![value(|v| Some(v <= 3))]);
-        let letters = if guarded {
-            letters.guarded(value(|_| Some(true)), crate::units::unread())
-        } else {
-            letters
-        };
-        let metered = MeteredLetters {
-            inner: &letters,
-            charge_atom: !guarded,
-            charge_activation: guarded,
-            counter,
-        };
-        let mut meter = UNLIMITED;
-        match counter {
-            LimitKind::WorkUnits => meter.work_units = 0,
-            LimitKind::ValueOccurrences => meter.value_occurrences = 0,
-            _ => unreachable!("test cases choose a configured counter"),
-        }
-        let outcome = check_model(
-            ModelCheckRequest {
-                fingerprint: None,
-                spill_memory_ceiling_bytes: None,
-                workers: 1,
-                temporal_clock_selections: &crate::fill::tcb_01_event_position_selection(
-                    &world.package,
-                ),
-                subject: world.subject(&["c"], meter),
-                item: ModelCheckItem::Clause {
-                    clause: &world.extra.clauses[0],
-                    letters: &metered,
-                },
-                max_depth: None,
-                limits: ModelCheckLimits::default(),
-                smt_encoding: Default::default(),
-                smt_run: Default::default(),
-                reductions: Default::default(),
-            },
-            &Cancel::new(),
-        )
-        .expect("checked");
-        let ModelCheckOutcome::Stopped { cause, limit, .. } = outcome else {
-            panic!("letter or guard exhaustion must stop the run: {outcome:?}");
-        };
-        assert!(matches!(cause, IncompleteCause::ResourceExhausted));
-        let reached = limit.expect("the denied meter counter is named");
-        assert_eq!(reached.limit, ModelCheckLimit::EvaluationMeter { counter });
-        assert_eq!(reached.value, 0);
-        assert_eq!(reached.limit.setting(), setting);
-    }
-}
-
 /// FR-126-AC-16 for TP-2: a guarded `on each` clause activates at the
 /// positions where its `when` condition is true. Over the Counter subject,
 /// `eventually[0,1] holds(c.value = 3)` is violated unguarded by the prefix
@@ -1866,14 +1733,14 @@ fn an_on_each_past_or_interval_proof_settles_certified() {
     };
     assert!(!certificate.states.is_empty(), "{certificate:?}");
     let claim = fsl_analyze::model_check::ModelCheckRequest::clause_claim(
-        &world.subject(&["c"], UNLIMITED),
+        &world.subject(&["c"]),
         &world.extra.clauses[0],
     )
     .expect("the package lists the clause");
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     let request = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
         fsl_analyze::analyze::checked_model_subject,
-        &world.subject(&["c"], UNLIMITED),
+        &world.subject(&["c"]),
         &temporal_clock_selections,
         &ModelCheckItem::Clause {
             clause: &world.extra.clauses[0],
@@ -2022,7 +1889,7 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
     let keys = ["c", "d"];
     let node = &built.package.checked().temporal_clauses()[0];
     let system =
-        ModelSystem::new(built.subject(&keys, UNLIMITED).simulation).expect("the subject admits");
+        ModelSystem::new(built.subject(&keys).simulation).expect("the subject admits");
     let letters = system.clause_letters(node).expect("the clause has letters");
     let selections = crate::fill::tcb_01_event_position_selection(&built.package);
     let outcome = check_model(
@@ -2031,7 +1898,7 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
             spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &selections,
-            subject: built.subject(&keys, UNLIMITED),
+            subject: built.subject(&keys),
             item: ModelCheckItem::Clause {
                 clause: &built.extra.clauses[0],
                 letters: &letters,
@@ -2117,7 +1984,7 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
 
     let identity = node.identity().clone();
     let occurrence = OccurrenceKey::new(identity.clone(), node.claim().clone());
-    let replay_request = built.subject(&keys, UNLIMITED).simulation;
+    let replay_request = built.subject(&keys).simulation;
     let replay_subject = fsl_replay::checked_subject(&replay_request, Vec::new())
         .expect("the edited native subject admits");
     let replay = |payload: TemporalCounterexample| {
@@ -2189,7 +2056,7 @@ fn a_partial_order_run_reads_the_guards_footprint() {
                 spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
-                subject: world.subject(&["c"], UNLIMITED),
+                subject: world.subject(&["c"]),
                 item: ModelCheckItem::Clause {
                     clause: &world.extra.clauses[0],
                     letters: &letters,

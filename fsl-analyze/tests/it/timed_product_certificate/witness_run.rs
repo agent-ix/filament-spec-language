@@ -5,16 +5,15 @@
 
 use filament_exact::Value;
 #[cfg(feature = "test-support")]
-use filament_exact::{Cancel, LimitKind};
+use filament_exact::Cancel;
 #[cfg(feature = "test-support")]
 use fsl_analyze::analyze::{
-    analyze_items, exact_probabilistic_item, exact_work_checkpoints, reset_exact_work_checkpoints,
-    Engines, ExactWorkCheckpoint, ExactWorkPhase,
+    analyze_items, exact_probabilistic_item, Engines,
 };
 #[cfg(feature = "test-support")]
 use fsl_foundation::RequestIndex;
 #[cfg(feature = "test-support")]
-use fsl_replay::{IncompleteCause, ModelCheckLimit, TerminalValue};
+use fsl_replay::{IncompleteCause, TerminalValue};
 use fsl_replay::{
     ProbabilisticCounterexample, ProbabilityProductKey, ProbabilityWitnessStep, ProductAction,
 };
@@ -586,32 +585,27 @@ fn an_idle_tail_replays_and_its_delays_are_checked() {
     }
 }
 
-/// The search for the five tied operations expands at least each of the 16 sets
-/// of them taken before the last, and each expansion is charged: its work shows
-/// in the production span, a budget inside the span stops it there, and a cancel
-/// at a poll inside it settles the item cancelled.
+/// The search for the five tied operations polls cancellation at every
+/// expansion: a cancel at a poll inside the search settles the item
+/// cancelled.
 #[cfg(feature = "test-support")]
 #[trace("TC-639", "FR-204-AC-38")]
 #[test]
-fn the_search_of_a_tie_is_charged_and_cancellable() {
+fn the_search_of_a_tie_is_cancellable() {
+    use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::{Arc, OnceLock};
 
     let world = five_tied();
     let engines = Engines::fsl().expect("the linked engines are admitted");
-    let run = |work_units: Option<u64>, cancel: &Cancel| {
-        reset_exact_work_checkpoints();
-        let mut request = request(&world, "Tie");
-        if let Some(work_units) = work_units {
-            request.subject.simulation.limits.meter.work_units = work_units;
-        }
-        let analysis_request = request;
+    let run = |cancel: &Cancel| {
+        let analysis_request = request(&world, "Tie");
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
         let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request);
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        let record = analyze_items(
+        analyze_items(
             &engines,
             vec![item],
             cancel,
@@ -619,48 +613,25 @@ fn the_search_of_a_tie_is_charged_and_cancellable() {
             &mut output_admission,
         )
         .expect("the explicit analysis request admits its output")
-        .remove(0);
-        (record, exact_work_checkpoints())
-    };
-    let produced = |checkpoints: &[ExactWorkCheckpoint], completed: bool| {
-        checkpoints
-            .iter()
-            .find(|at| at.phase == ExactWorkPhase::WitnessProduction && at.completed == completed)
-            .map(|at| at.consumed)
+        .remove(0)
     };
 
-    let (record, checkpoints) = run(None, &Cancel::new());
+    let polls = Arc::new(AtomicU32::new(0));
+    let count = Arc::clone(&polls);
+    let counting = Cancel::observing(move || {
+        count.fetch_add(1, Ordering::Relaxed);
+    });
+    let record = run(&counting);
     assert!(is_refuted(&record), "{record:#?}");
-    let start = produced(&checkpoints, false).expect("production starts");
-    let end = produced(&checkpoints, true).expect("production ends");
-    assert!(end - start >= 16, "production consumed {}", end - start);
+    let total = polls.load(Ordering::Relaxed);
+    assert!(total >= 16, "the search polled only {total} times");
 
-    let (record, checkpoints) = run(Some(start + (end - start) / 2), &Cancel::new());
-    assert!(
-        matches!(
-            record.terminal().map(|terminal| terminal.value()),
-            Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::EvaluationMeter {
-                    counter: LimitKind::WorkUnits
-                },
-                ..
-            }))
-        ),
-        "{record:#?}"
-    );
-    assert!(produced(&checkpoints, false).is_some(), "{checkpoints:?}");
-    assert!(produced(&checkpoints, true).is_none(), "{checkpoints:?}");
-
-    // The tenth poll after production starts.
     let cause = filament_exact::CancelCause::Requested;
     let slot = Arc::new(OnceLock::<Cancel>::new());
     let weak = Arc::downgrade(&slot);
-    let polls = std::sync::atomic::AtomicU32::new(0);
+    let seen = AtomicU32::new(0);
     let cancel = Cancel::observing(move || {
-        let producing = exact_work_checkpoints()
-            .last()
-            .is_some_and(|at| at.phase == ExactWorkPhase::WitnessProduction && !at.completed);
-        if producing && polls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 9 {
+        if seen.fetch_add(1, Ordering::Relaxed) == total / 2 {
             weak.upgrade()
                 .expect("the run owns the slot")
                 .get()
@@ -669,7 +640,7 @@ fn the_search_of_a_tie_is_charged_and_cancellable() {
         }
     });
     slot.set(cancel.clone()).expect("initialized once");
-    let (record, checkpoints) = run(None, &cancel);
+    let record = run(&cancel);
     assert!(
         matches!(
             record.terminal().map(|terminal| terminal.value()),
@@ -677,7 +648,6 @@ fn the_search_of_a_tie_is_charged_and_cancellable() {
         ),
         "{record:#?}"
     );
-    assert!(produced(&checkpoints, true).is_none(), "{checkpoints:?}");
 }
 
 /// Whether `step` is a delay whose post-key holds the claim clock at 3 ms with

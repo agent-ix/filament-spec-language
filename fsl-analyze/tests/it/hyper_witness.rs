@@ -17,7 +17,8 @@
 //! which needs the HP-1 engine.
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, CancelCause, Charge, ChargePoint, Meter, Undefined};
+use filament_exact::{Cancel, CancelCause, Undefined};
+use fsl_eval::context::EvalContext;
 use fsl_analyze::model_check::{HyperRefusal, ModelCheckRefusal};
 use fsl_eval::hyper::{
     HyperLetters, MatchReading, ParameterBinding, Property, StepLabel, StepMatch,
@@ -32,7 +33,6 @@ use fsl_replay::{
 };
 use ix_trace_rs::trace;
 
-use crate::counter::ZERO;
 pub(crate) use crate::hyper_support::KERNEL_MOD_FUNCTION;
 use crate::hyper_support::{input, inputs, positions, refuted};
 use crate::hyper_world::{assert_hyper_division_refused, high, low, opaque, Vault, World, STARTS};
@@ -318,7 +318,7 @@ fn an_unproved_existential_match_divisor_is_refused_at_s3() {
     assert_hyper_division_refused(&opaque(divided), "value(b.step.Vault::step.i)");
 }
 
-/// A `match` whose existential conjuncts exhaust their meter, reading
+/// A `match` whose existential conjuncts are stopped, reading
 /// everything else as the vault world does.
 pub(crate) struct ExhaustedExistential<'w>(pub(crate) crate::hyper_world::Seams<'w>);
 
@@ -327,32 +327,33 @@ impl StepMatch for ExhaustedExistential<'_> {
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
-        self.0.universal(instance, steps, meter)
+        self.0.universal(instance, steps, ctx)
     }
 
     fn existential(
         &self,
         _instance: &[ParameterBinding],
         _steps: &[StepLabel<'_>],
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
-        Meter::new(ZERO)
-            .charge(Charge::new(ChargePoint::GraphExpand))
-            .map_err(|incomplete| fsl_eval::hyper::MatchIncomplete {
-                conjunct: 0,
-                incomplete,
-            })?;
-        Ok(MatchReading::Holds)
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Requested);
+        let root = crate::route::TestRoot::with_cancel(&cancel);
+        let stop = root
+            .exec()
+            .begin_dispatch()
+            .expect_err("a cancelled route stops the first dispatch");
+        Err(fsl_eval::hyper::MatchIncomplete { conjunct: 0, stop })
     }
 }
 
-/// FR-177-AC-6: a `match` conjunct whose evaluation exhausts its meter at the
+/// FR-177-AC-6: a `match` conjunct whose evaluation is stopped at the
 /// first joint step (incomplete) returns `Undecided(MatchUndetermined)` and
 /// never `Holds`. The members it leaves out would empty the set at the same
 /// joint position, and the refused `match` ranks before that. The seam is a
-/// stub whose `existential` charges a meter that admits no work: no S3
+/// stub whose `existential` returns a stop: no S3
 /// lowering of a hyper `match` conjunct exists to call a function yet, so this
 /// is the engine half of the criterion.
 #[trace("TC-602", "FR-177-AC-6")]
@@ -391,7 +392,7 @@ impl StepMatch for UndefinedUniversal<'_> {
         &self,
         _instance: &[ParameterBinding],
         _steps: &[StepLabel<'_>],
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
         Ok(MatchReading::Undefined {
             conjunct: 0,
@@ -403,9 +404,9 @@ impl StepMatch for UndefinedUniversal<'_> {
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
-        self.0.existential(instance, steps, meter)
+        self.0.existential(instance, steps, ctx)
     }
 }
 
@@ -455,7 +456,7 @@ impl StepMatch for LateUndefined<'_> {
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
         let calls = self.calls.get() + 1;
         self.calls.set(calls);
@@ -468,16 +469,16 @@ impl StepMatch for LateUndefined<'_> {
                 cause: UndefinedCause::Kernel(Undefined::DivisionByZero),
             });
         }
-        self.seams.universal(instance, steps, meter)
+        self.seams.universal(instance, steps, ctx)
     }
 
     fn existential(
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
-        self.seams.existential(instance, steps, meter)
+        self.seams.existential(instance, steps, ctx)
     }
 }
 
@@ -530,7 +531,7 @@ impl HyperLetters for UndefinedWhereB<'_> {
         atom: FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&ModelSimState],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, fsl_eval::model_subject::AtomStop> {
         let partner = states[1];
         let undefined = if self.at_start {
@@ -543,7 +544,7 @@ impl HyperLetters for UndefinedWhereB<'_> {
                 Undefined::DivisionByZero,
             )));
         }
-        self.seams.atom(atom, instance, states, meter)
+        self.seams.atom(atom, instance, states, ctx)
     }
 }
 
@@ -1042,7 +1043,7 @@ impl StepMatch for RefuseStepOne<'_> {
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
         let one = matches!(steps[0], StepLabel::Operation(step)
             if step.arguments().first().is_some_and(|argument| argument.contains("\"value\":\"1\"")));
@@ -1052,7 +1053,7 @@ impl StepMatch for RefuseStepOne<'_> {
                 outcome: fsl_eval::simulation::model::ClauseOutcome::NotBoolean,
             })
         } else {
-            self.seams.universal(instance, steps, meter)
+            self.seams.universal(instance, steps, ctx)
         }
     }
 
@@ -1060,9 +1061,9 @@ impl StepMatch for RefuseStepOne<'_> {
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
-        self.seams.existential(instance, steps, meter)
+        self.seams.existential(instance, steps, ctx)
     }
 }
 
@@ -1130,7 +1131,7 @@ impl HyperLetters for PerInstance<'_> {
         atom: FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&ModelSimState],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, fsl_eval::model_subject::AtomStop> {
         let key = instance[0].instance.key.as_str();
         if self.undefined_at_w && key == "w" {
@@ -1141,7 +1142,7 @@ impl HyperLetters for PerInstance<'_> {
         if !self.undefined_at_w && key == self.silent {
             return Ok(AtomReading::False);
         }
-        self.seams.atom(atom, instance, states, meter)
+        self.seams.atom(atom, instance, states, ctx)
     }
 }
 
@@ -1150,7 +1151,7 @@ impl StepMatch for PerInstance<'_> {
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
         if instance[0].instance.key == self.silent && !self.undefined_at_w {
             return Ok(MatchReading::Undefined {
@@ -1158,16 +1159,16 @@ impl StepMatch for PerInstance<'_> {
                 cause: UndefinedCause::Kernel(Undefined::DivisionByZero),
             });
         }
-        self.seams.universal(instance, steps, meter)
+        self.seams.universal(instance, steps, ctx)
     }
 
     fn existential(
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
-        self.seams.existential(instance, steps, meter)
+        self.seams.existential(instance, steps, ctx)
     }
 }
 
@@ -1583,16 +1584,16 @@ impl StepMatch for UndefinedExistential<'_> {
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
-        self.0.universal(instance, steps, meter)
+        self.0.universal(instance, steps, ctx)
     }
 
     fn existential(
         &self,
         _instance: &[ParameterBinding],
         _steps: &[StepLabel<'_>],
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
         Ok(MatchReading::Undefined {
             conjunct: 0,

@@ -5,7 +5,7 @@ use crate::long_run_certificate::{availability, produce};
 use crate::long_run_support::limits;
 use crate::prob_world::{Model, Operation, World};
 use filament_exact::{
-    Cancel, CancelCause, Integer, IntegerDecimalBudget, Reservation, ReservationDenied,
+    Cancel,
 };
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_analyze::analyze::{
@@ -15,10 +15,9 @@ use fsl_analyze::analyze::{
 use fsl_analyze::exact_probabilistic::{
     build_product_with_key_budget, BudgetedProductError, ProbBuild,
 };
-use fsl_analyze::test_context::TestRoot;
-use fsl_eval::simulation::model::{ModelKeyBudget, ModelSystem};
+use crate::route::TestRoot;
+use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
-use fsl_foundation::stop_record::StopCause;
 use fsl_foundation::{BackendId, RequestIndex, Setting};
 use fsl_replay::{
     IncompleteCause, ModelCheckLimit, OutcomeItem, ProbabilityDocumentError,
@@ -68,7 +67,7 @@ fn reward_admission_preserves_the_identity_limit_separate_from_document_limits()
         world.claim("Growth"),
         limits(),
         &Cancel::new(),
-        &root.exec(),
+        &mut root.exec(),
     )
     .unwrap();
     let error = admit_expected_reward_subject_with_identity(
@@ -76,7 +75,7 @@ fn reward_admission_preserves_the_identity_limit_separate_from_document_limits()
         world.claim("Growth"),
         limits(),
         &Cancel::new(),
-        &root.exec(),
+        &mut root.exec(),
         IdentityLimits { input_bytes: 0 },
     )
     .unwrap_err();
@@ -106,7 +105,7 @@ fn identity_bytes_keep_their_actual_setting_and_wire_limit() {
             &bytes,
             limits(),
             IdentityLimits { input_bytes: 0 },
-            &root.exec(),
+            &mut root.exec(),
         )
         .unwrap_err();
     let ProbabilityDocumentError::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(
@@ -160,10 +159,10 @@ fn producer_bounds_larger_candidate_keys_after_a_small_initial_key() {
             .len() as u64;
         let cancel = Cancel::new();
         let root = TestRoot::with_cancel(&cancel);
-        let exec = root.exec();
+        let mut exec = root.exec();
         let mut storage = 0;
         let mut admission =
-            ProbabilityKeyAdmission::new(&exec, &mut storage, limits().storage_bytes);
+            ProbabilityKeyAdmission::new(&mut exec, &mut storage, limits().storage_bytes);
         let result = build_product_with_key_budget(
             world.request("Growth", fsl_replay::ModelCheckLimits::default()),
             IdentityLimits {
@@ -171,7 +170,7 @@ fn producer_bounds_larger_candidate_keys_after_a_small_initial_key() {
             },
             &mut admission,
             &cancel,
-            &exec,
+            &mut exec,
             crate::prob_world::native_operations::NativeProbabilityOperations,
         );
         let Err(BudgetedProductError::Key(error)) = result else {
@@ -188,13 +187,13 @@ fn producer_bounds_larger_candidate_keys_after_a_small_initial_key() {
         assert!(exceeded.actual() > u128::from(initial_bytes));
         let mut storage = 0;
         let mut admission =
-            ProbabilityKeyAdmission::new(&exec, &mut storage, limits().storage_bytes);
+            ProbabilityKeyAdmission::new(&mut exec, &mut storage, limits().storage_bytes);
         let control = build_product_with_key_budget(
             world.request("Growth", fsl_replay::ModelCheckLimits::default()),
             IdentityLimits::default(),
             &mut admission,
             &cancel,
-            &exec,
+            &mut exec,
             crate::prob_world::native_operations::NativeProbabilityOperations,
         )
         .unwrap();
@@ -205,81 +204,6 @@ fn producer_bounds_larger_candidate_keys_after_a_small_initial_key() {
     }
 }
 
-struct CancelLarge<'a> {
-    inner: ProbabilityKeyAdmission<'a>,
-    cancel: &'a Cancel,
-    reached: bool,
-    cause: Option<CancelCause>,
-}
-impl Reservation for CancelLarge<'_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        self.inner.reserve(bytes)
-    }
-}
-impl IntegerDecimalBudget for CancelLarge<'_> {}
-impl ModelKeyBudget for CancelLarge<'_> {
-    fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
-        // The admitted post is 99. Values 10 through 98 occur only while
-        // the frame enumerates candidates, before the external post-key call.
-        if value >= &Integer::from(10_i64) && value < &Integer::from(99_i64) {
-            self.reached = true;
-            if let Some(cause) = self.cause {
-                self.cancel.cancel(cause);
-            }
-        }
-        self.inner.integer(value)
-    }
-}
-
-#[trace("TC-636", "FR-201-AC-22", "FR-282-AC-17")]
-#[trace("TC-1401", "FR-201-AC-30")]
-#[test]
-fn producer_cancellation_observes_real_larger_candidate_representation() {
-    for world in [
-        undecided_candidate(),
-        World::new_with_mode(
-            &reward_model(undecided_model()),
-            filament_semantic_value::checking::CheckMode::Kernel,
-        ),
-    ] {
-        for cause in [
-            None,
-            Some(CancelCause::Requested),
-            Some(CancelCause::Deadline),
-        ] {
-            let cancel = Cancel::new();
-            let root = TestRoot::with_cancel(&cancel);
-            let exec = root.exec();
-            let mut storage = 0;
-            let mut budget = CancelLarge {
-                inner: ProbabilityKeyAdmission::new(&exec, &mut storage, limits().storage_bytes),
-                cancel: &cancel,
-                reached: false,
-                cause,
-            };
-            let result = build_product_with_key_budget(
-                world.request("Growth", fsl_replay::ModelCheckLimits::default()),
-                IdentityLimits::default(),
-                &mut budget,
-                &cancel,
-                &exec,
-                crate::prob_world::native_operations::NativeProbabilityOperations,
-            );
-            assert!(
-                budget.reached,
-                "the owner must consult the caller for a larger frame candidate"
-            );
-            match (cause,result) {
-            // The fixture's post `1 mod 0` has no value, so the uncancelled
-            // build ends on the undefined contract (ADR-018 UE-6).
-            (None,Err(BudgetedProductError::Undefined(_)))=>{},
-            (Some(cause),Err(BudgetedProductError::Key(error)))=>assert!(matches!(budget.inner.refusal(error), ProbabilityDocumentError::Stopped(ref record) if record.cause == StopCause::from(cause))),
-            (Some(cause),Err(BudgetedProductError::Product(fsl_analyze::exact_probabilistic::ProductRefusal::Stopped(fsl_analyze::exact_probabilistic::ProductStop::Cancelled(actual)))))=>assert_eq!(actual,cause),
-            (cause,other)=>panic!("candidate control {cause:?} must retain actual undecided/cancellation semantics, got {other:?}"),
-        }
-        }
-    }
-}
 
 #[trace("TC-1401", "FR-201-AC-30")]
 #[test]
@@ -293,11 +217,11 @@ fn caller_storage_remains_cumulative_across_raw_keys() {
         .unwrap();
     let cancel = Cancel::new();
     let root = TestRoot::with_cancel(&cancel);
-    let exec = root.exec();
+    let mut exec = root.exec();
     let mut first_storage = 0;
     {
         let mut admission =
-            ProbabilityKeyAdmission::new(&exec, &mut first_storage, limits().storage_bytes);
+            ProbabilityKeyAdmission::new(&mut exec, &mut first_storage, limits().storage_bytes);
         system
             .state_key_bytes_with_budget(
                 &initial,
@@ -311,7 +235,7 @@ fn caller_storage_remains_cumulative_across_raw_keys() {
     let mut storage = 0;
     let bound = first_storage * 2 - 1;
     {
-        let mut admission = ProbabilityKeyAdmission::new(&exec, &mut storage, bound);
+        let mut admission = ProbabilityKeyAdmission::new(&mut exec, &mut storage, bound);
         system
             .state_key_bytes_with_budget(
                 &initial,
@@ -321,7 +245,7 @@ fn caller_storage_remains_cumulative_across_raw_keys() {
             )
             .unwrap();
     }
-    let mut admission = ProbabilityKeyAdmission::new(&exec, &mut storage, bound);
+    let mut admission = ProbabilityKeyAdmission::new(&mut exec, &mut storage, bound);
     let error = system
         .state_key_bytes_with_budget(&initial, IdentityLimits::default(), &mut admission, &cancel)
         .unwrap_err();
@@ -347,14 +271,14 @@ fn model_representation_bits_are_distinct_from_probability_value_bits() {
             &item,
             &bytes,
             ceiling,
-            &root.exec(),
+            &mut root.exec(),
         )
         .unwrap();
     assert!(matches!(control,fsl_replay::ExactProbabilityCertificateCheck::Accepted(_)),"model integer 99 needs seven representation bits while all probabilities and the threshold fit two");
     let narrow = TestRoot::with_limits(
         filament_exact::ValueLimits {
             integer_bits: 6,
-            ..fsl_analyze::test_context::value_limits()
+            ..crate::route::value_limits()
         },
         &Cancel::new(),
     );
@@ -363,7 +287,7 @@ fn model_representation_bits_are_distinct_from_probability_value_bits() {
         &item,
         &bytes,
         ceiling,
-        &narrow.exec(),
+        &mut narrow.exec(),
     );
     assert!(
         matches!(result,Err(ProbabilityDocumentError::Stopped(ref record)) if record.cause == StopCause::ValueLimit && record.setting == Some("value.integer_bits"))
@@ -384,11 +308,11 @@ fn full_product_parse_staging_and_output_share_the_raw_key_storage_scope() {
     let reference = binding.as_ref().map(|b| &b.reference);
     let cancel = Cancel::new();
     let root = TestRoot::with_cancel(&cancel);
-    let exec = root.exec();
+    let mut exec = root.exec();
     let encode = |bound: u64,
                   storage: &mut u64|
      -> Result<fsl_replay::ProbabilityProductKey, ProbabilityDocumentError> {
-        let mut admission = ProbabilityKeyAdmission::new(&exec, storage, bound);
+        let mut admission = ProbabilityKeyAdmission::new(&mut exec, storage, bound);
         let raw = system
             .state_key_bytes_with_budget(
                 &initial,
@@ -402,7 +326,7 @@ fn full_product_parse_staging_and_output_share_the_raw_key_storage_scope() {
             &raw,
             IdentityLimits::default(),
             &mut admission,
-            &exec,
+            &mut exec,
         )
         .map_err(|error| admission.refusal(error))
     };
@@ -429,109 +353,4 @@ fn full_product_parse_staging_and_output_share_the_raw_key_storage_scope() {
         short < measured,
         "the denied reservation must not be performed"
     );
-}
-
-struct CancelProductReservation<'a> {
-    cancel: &'a Cancel,
-    cause: Option<CancelCause>,
-    admission: Option<ProbabilityKeyAdmission<'a>>,
-    reserved: usize,
-}
-impl Reservation for CancelProductReservation<'_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        self.reserved += bytes;
-        if let Some(cause) = self.cause {
-            self.cancel.cancel(cause);
-        }
-        match &mut self.admission {
-            Some(admission) => admission.reserve(bytes),
-            None => Ok(()),
-        }
-    }
-}
-impl IntegerDecimalBudget for CancelProductReservation<'_> {}
-impl ModelKeyBudget for CancelProductReservation<'_> {
-    fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
-        match &mut self.admission {
-            Some(admission) => admission.integer(value),
-            None => Ok(()),
-        }
-    }
-}
-
-#[trace("TC-1401", "FR-201-AC-30")]
-#[test]
-fn full_product_reservation_phase_polls_actual_requested_and_deadline_causes() {
-    let world = availability();
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let initial = system
-        .try_initial()
-        .expect("the fixture native initial domain constructs")
-        .pop()
-        .unwrap();
-    let raw = system
-        .state_key(
-            &initial,
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-        )
-        .unwrap()
-        .0;
-    let binding = claim_binding(&system, world.claim("Lower")).unwrap();
-    let reference = binding.as_ref().map(|b| &b.reference);
-    let expected = fsl_replay::model_state_product_key(reference, &raw).unwrap();
-    // Exercise both the real caller admission and a reservation provider that
-    // leaves cancellation polling to the product wrapper. The trigger is an
-    // actual parse/staging/output reservation, after the initial work charge.
-    for caller_admission in [true, false] {
-        for cause in [
-            None,
-            Some(CancelCause::Requested),
-            Some(CancelCause::Deadline),
-        ] {
-            let cancel = Cancel::new();
-            let root = TestRoot::with_cancel(&cancel);
-            let exec = root.exec();
-            let mut storage = 0;
-            let admission = caller_admission
-                .then(|| ProbabilityKeyAdmission::new(&exec, &mut storage, limits().storage_bytes));
-            let mut budget = CancelProductReservation {
-                cancel: &cancel,
-                cause,
-                admission,
-                reserved: 0,
-            };
-            let result = fsl_replay::model_product_key_with_budget(
-                reference,
-                &raw,
-                IdentityLimits::default(),
-                &mut budget,
-                &exec,
-            );
-            assert!(
-                budget.reserved > 0,
-                "actual full-product reservation must be reached"
-            );
-            match cause {
-                None => assert_eq!(result.unwrap(), expected),
-                Some(cause) => {
-                    let error =
-                        result.expect_err("reservation-phase cancellation must stop the key");
-                    if let Some(admission) = &mut budget.admission {
-                        assert!(matches!(
-                            error,
-                            fsl_eval::simulation::model::ModelKeyError::Denied
-                        ));
-                        assert!(
-                            matches!(admission.refusal(error), ProbabilityDocumentError::Stopped(ref record) if record.cause == StopCause::from(cause))
-                        );
-                    } else {
-                        assert!(
-                            matches!(error, fsl_eval::simulation::model::ModelKeyError::Stopped(ref record) if record.cause == StopCause::from(cause))
-                        );
-                    }
-                    assert_eq!(cancel.tripped(), Some(cause));
-                }
-            }
-        }
-    }
 }

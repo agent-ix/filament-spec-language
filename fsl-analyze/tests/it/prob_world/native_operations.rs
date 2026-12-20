@@ -46,51 +46,6 @@ impl filament_canonical::Reservation for NativeProbabilityAdmission<'_> {
     }
 }
 
-impl fsl_eval::simulation::model::ModelKeyBudget for NativeProbabilityAdmission<'_> {
-    #[implements("FR-204-AC-45")]
-    fn permit_key_allocation(
-        &mut self,
-        requested: usize,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        fsl_eval::simulation::model::ModelKeyBudget::permit_key_allocation(&mut self.0, requested)
-    }
-
-    #[implements("FR-204-AC-45")]
-    fn initialize_key_storage(
-        &mut self,
-        initialized_bytes: usize,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        fsl_eval::simulation::model::ModelKeyBudget::initialize_key_storage(
-            &mut self.0,
-            initialized_bytes,
-        )
-    }
-
-    #[implements("FR-204-AC-45")]
-    fn preserve_key_failure(
-        &mut self,
-        original: fsl_eval::simulation::model::ModelKeyError,
-    ) -> fsl_eval::simulation::model::ModelKeyError {
-        fsl_eval::simulation::model::ModelKeyBudget::preserve_key_failure(&mut self.0, original)
-    }
-
-    #[implements("FR-204-AC-45")]
-    fn integer(
-        &mut self,
-        value: &filament_exact::Integer,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        fsl_eval::simulation::model::ModelKeyBudget::integer(&mut self.0, value)
-    }
-
-    #[implements("FR-204-AC-45")]
-    fn owned_storage(
-        &mut self,
-        units: u128,
-    ) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
-        fsl_eval::simulation::model::ModelKeyBudget::owned_storage(&mut self.0, units)
-    }
-}
-
 impl fsl_eval::simulation::model::ModelRestoreBudget for NativeProbabilityAdmission<'_> {
     #[implements("FR-204-AC-45")]
     fn exec(&self) -> &fsl_foundation::exec::Exec<'_> {

@@ -87,9 +87,19 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
         reductions: ObligationReductions::default(),
     };
     let prove = |simulation: &ModelSimulationRequest<'_>, alias: &str| {
-        let system = ModelSystem::new_with_cancel(simulation.clone(), &cancel).expect("model");
+        let system = ModelSystem::new(
+            simulation.clone(),
+            &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+        )
+        .expect("model");
         let timed =
-            TimedSystem::with_max_clocks(&system, alias, DEFAULT_MAX_CLOCKS).expect("timed model");
+            TimedSystem::with_max_clocks(
+            &system,
+            alias,
+            DEFAULT_MAX_CLOCKS,
+            &crate::route::TestRoot::new().exec(),
+        )
+        .expect("timed model");
         let ZoneCheckOutcome::Holds { certificate, .. } = check_timed_model(
             ZoneCheckRequest {
                 subject: &timed,
@@ -121,7 +131,7 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
             &obligation,
             &fsl_replay::read_stored_certificate(stored).expect("certificate form"),
             fsl_replay::CertificateCheckLimits::default(),
-            &fsl_analyze::test_context::TestRoot::new().exec(),
+            &mut crate::route::TestRoot::new().exec(),
         )
     };
     let source_certificate = prove(&source, "M");
@@ -453,10 +463,19 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             use fsl_route::reductions::{ObligationReductions, Reductions};
             let mut simulation = request.clone();
             simulation.input = input.input();
-            let system = ModelSystem::new(simulation.clone()).expect("package system");
-            let timed = TimedSystem::new(&system, &package_binding.model()).expect("timed subject");
+            let system = ModelSystem::new(simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("package system");
+            let timed = TimedSystem::new(
+                &system,
+                &package_binding.model(),
+                &crate::route::TestRoot::new().exec(),
+            )
+            .expect("timed subject");
             let letters = system
-                .package_clause_letters(&package, claim.node())
+                .package_clause_letters(
+                    &package,
+                    claim.node(),
+                    &crate::route::TestRoot::new().exec(),
+                )
                 .expect("package letters");
             let cancel = filament_exact::Cancel::new();
             let outcome = check_timed_model(
@@ -576,10 +595,19 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             use fsl_route::reductions::ObligationReductions;
             let mut simulation = request.clone();
             simulation.input = input.input();
-            let system = ModelSystem::new(simulation.clone()).expect("package system");
-            let timed = TimedSystem::new(&system, &package_binding.model()).expect("timed subject");
+            let system = ModelSystem::new(simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("package system");
+            let timed = TimedSystem::new(
+                &system,
+                &package_binding.model(),
+                &crate::route::TestRoot::new().exec(),
+            )
+            .expect("timed subject");
             let letters = system
-                .package_clause_letters(&package, claim.node())
+                .package_clause_letters(
+                    &package,
+                    claim.node(),
+                    &crate::route::TestRoot::new().exec(),
+                )
                 .expect("package letters");
             let obligation = ItemObligation {
                 subject: (),
@@ -620,7 +648,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                         &certificate.obligation,
                         &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
                         check_limits,
-                        &fsl_analyze::test_context::TestRoot::new().exec(),
+                        &mut crate::route::TestRoot::new().exec(),
                     )
                 };
             assert!(matches!(

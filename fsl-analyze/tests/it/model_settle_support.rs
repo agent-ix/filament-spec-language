@@ -310,7 +310,6 @@ fn case_in_mode(body: &str, values: &[i64], mode: CheckMode) -> Case {
         .enumerate()
         .map(|(index, value)| documents.start(&format!("s{index}-{value}"), &[("c", *value)]))
         .collect();
-    let root = fsl_analyze::test_context::TestRoot::new();
     let outcome = check_model(
         ModelCheckRequest {
             fingerprint: None,
@@ -326,7 +325,6 @@ fn case_in_mode(body: &str, values: &[i64], mode: CheckMode) -> Case {
             reductions: Default::default(),
         },
         &Cancel::new(),
-        &root.exec(),
     )
     .expect("checked");
     Case {

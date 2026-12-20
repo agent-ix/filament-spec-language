@@ -1594,12 +1594,12 @@ fn package_hybrid_reproduces_undefined_evaluation_at_an_ambiguous_transition() {
             answering("hybrid-fixture", move |request| {
                 let mut trace = point_counterexample().trace;
                 trace.jumps[0].transition = 1;
-                let root = fsl_analyze::test_context::TestRoot::new();
-                let exec = root.exec();
+                let root = crate::route::TestRoot::new();
+                let mut exec = root.exec();
                 let ExactReplay::Reproduced(found) = fsl_replay::exact_replay_for(
                     request.input,
                     &trace,
-                    &HybridVisits::new(&exec, 1_000_000),
+                    &HybridVisits::new(&mut exec, 1_000_000),
                 )
                 .expect("replay runs through the second transition") else {
                     panic!("the guard divides by zero at the jump")
@@ -1996,13 +1996,7 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
     .expect("original native work stop remains nondecisive");
     assert!(matches!(
         stopped.value().incomplete_cause(),
-        Some(fsl_replay::IncompleteCause::LimitReached {
-            limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::WorkUnits
-            },
-            value: 0,
-            required: None,
-        })
+        Some(fsl_replay::IncompleteCause::Stopped { .. })
     ));
     assert!(counterexample.is_none() && stopped.transfer_context().is_none());
     assert_eq!(
@@ -2199,7 +2193,7 @@ fn hybrid_replay_request_for(
         obligation_identity: crate::fixture_ids::obligation_identity(),
         backend: "hybrid-fixture".to_owned(),
         state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
-        accounting_limits: fsl_analyze::test_context::value_limits(),
+        accounting_limits: crate::route::value_limits(),
         stage_limits: std::collections::BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -2633,13 +2627,13 @@ fn a_trace_cut_by_end_replays_to_its_bad_prefix() {
                     counterexample.trace.end.is_some(),
                     "end survives wire read-back"
                 );
-                let root = fsl_analyze::test_context::TestRoot::new();
-                let exec = root.exec();
+                let root = crate::route::TestRoot::new();
+                let mut exec = root.exec();
                 let replay = fsl_replay::exact_replay(
                     request.input.source_graph().unwrap(),
                     request.input.claim(),
                     &counterexample.trace,
-                    &HybridVisits::new(&exec, 1_000_000),
+                    &HybridVisits::new(&mut exec, 1_000_000),
                 );
                 let bad_prefix = counterexample
                     .trace

@@ -14,7 +14,7 @@ use filament_semantic_value::checking::CheckMode;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::Value;
-use fsl_foundation::exec::Exec;
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::automaton::translate;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ModelSubject};
@@ -307,8 +307,11 @@ pub(crate) struct Atoms<'w> {
 impl<'w> Atoms<'w> {
     /// Letters for `world`'s first clause: instances are the universe's.
     pub(crate) fn new(world: &World, reads: Vec<Read<'w>>) -> Self {
-        let root = fsl_analyze::test_context::TestRoot::new();
-        let automaton = translate(&world.extra.clauses[0], 1 << 20, &root.exec())
+        let automaton = translate(
+            &world.extra.clauses[0],
+            1 << 20,
+            filament_exact::Cancel::new(),
+        )
             .expect("the clause translates");
         assert_eq!(automaton.atoms().len(), reads.len(), "one read per atom");
         Self {
@@ -333,7 +336,7 @@ impl ModelLetters for Atoms<'_> {
         atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _exec: &Exec<'_>,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         let index = self
             .atoms

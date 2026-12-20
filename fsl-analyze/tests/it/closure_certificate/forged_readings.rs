@@ -53,12 +53,12 @@ fn f1_lying_letters_certificate_is_rejected() {
             &world.documents,
             world.initial.clone(),
             &world.extra.keys,
-            UNLIMITED,
         )
         .simulation,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the subject admits");
-    let own = system.clause_letters(node).expect("the package's letters");
+    let own = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("the package's letters");
     let own_item = ModelCheckItem::Clause {
         clause: &honest.clause,
         letters: &own,
@@ -74,7 +74,7 @@ fn f1_lying_letters_certificate_is_rejected() {
     let lying = world.invariant("always holds(c.value <= 2)", |_| Some(true));
     let forged = certificate(&lying.run(&world));
     super::assert_temporal_check(
-        &check(&lying.request(&world, UNLIMITED), &forged),
+        &check(&lying.request(&world), &forged),
         &rejected(
             CertificateRule::BadState,
             ProductStateRef {
@@ -127,7 +127,7 @@ fn f4_invariant_named_by_a_weaker_invariant_is_rejected() {
     states.sort();
     assert_eq!(states, expected, "keyed by AtMostTwo's root");
     super::assert_temporal_check(
-        &check(&world.request(forged_item, UNLIMITED), &forged),
+        &check(&world.request(forged_item), &forged),
         &bad,
     );
 
@@ -137,7 +137,6 @@ fn f4_invariant_named_by_a_weaker_invariant_is_rejected() {
                 ModelCheckItem::Invariant {
                     clause: InvariantClause::of(two),
                 },
-                UNLIMITED,
             ),
             &forged,
         ),
@@ -184,7 +183,6 @@ fn v2_a_forged_evaluator_writes_no_accepted_certificate() {
         &world.documents,
         world.initial.clone(),
         &world.extra.keys,
-        UNLIMITED,
     );
     subject.simulation.input.evaluator = &b;
     let searched = check_model(
@@ -214,7 +212,7 @@ fn v2_a_forged_evaluator_writes_no_accepted_certificate() {
     let root = invariant_translation(at_most);
     let hand = closure(&reachable, &root);
     super::assert_temporal_check(
-        &check(&world.request(item, UNLIMITED), &hand),
+        &check(&world.request(item), &hand),
         &rejected(
             CertificateRule::BadState,
             ProductStateRef {

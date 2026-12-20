@@ -4,7 +4,7 @@
 
 use filament_exact::Cancel;
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
-use fsl_analyze::test_context::TestRoot;
+use crate::route::TestRoot;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_replay::{IncompleteCause, ModelCheckLimit, ModelCheckLimits, ReachedLimit, SafetyOutcome};
 use ix_trace_rs::trace;
@@ -56,7 +56,7 @@ fn refinement_refuses_at_max_states_before_keying_the_later_initial_states() {
                 retained: None,
             },
             &cancel,
-            &root.exec(),
+            &mut root.exec(),
         )
         .expect("the refinement is checked")
         .safety;
@@ -121,7 +121,7 @@ fn spilled_refinement_maps_duplicate_roots_to_one_certificate_position() {
                 retained: None,
             },
             &cancel,
-            &root.exec(),
+            &mut root.exec(),
         )
         .expect("mapped refinement");
         let SafetyOutcome::Holds { certificate, stats } = result.safety else {

@@ -3,6 +3,7 @@
 //! over channels, `await` with its `timeout`, `choice`, `check` and
 //! `repeat` (ADR-027 §9 step 4).
 
+use crate::route::TestRoot;
 use std::collections::BTreeSet;
 
 use filament_exact::Cancel;
@@ -118,12 +119,12 @@ fn queues(system: &ProtocolSystem<'_, Sc>, state: &ProtocolState<Sc>) -> Vec<(Js
 fn state_after_send(system: &ProtocolSystem<'_, Sc>) -> ProtocolState<Sc> {
     const MAX_EXPANDED_STATES: usize = 32;
 
-    let mut pending = system.try_initial().expect("initial states settle");
+    let mut pending = system.try_initial(&mut TestRoot::new().exec()).expect("initial states settle");
     for _ in 0..MAX_EXPANDED_STATES {
         let state = pending
             .pop()
             .unwrap_or_else(|| panic!("the initial protocol state was exhausted before S1"));
-        let expansion = system.successors(&state).expect("the state expands");
+        let expansion = system.successors(&state, &mut TestRoot::new().exec()).expect("the state expands");
         for (transition, next) in expansion.successors {
             if transition.kind() == StepKind::Send && last(&transition) == "S1" {
                 return next;
@@ -313,7 +314,7 @@ fn two_protocols_declaring_one_channel_name_keep_their_queues_apart() {
         assert!(held.contains(&format!("{name}::Pay")), "{name}: {held}");
         assert!(!held.contains(&format!("{other}::Pay")), "{name}: {held}");
         let expansion = system
-            .successors(&sent_state)
+            .successors(&sent_state, &mut TestRoot::new().exec())
             .expect("the sent state expands");
         for kind in [StepKind::Duplicate, StepKind::Lose] {
             let (transition, _) = expansion
@@ -1631,8 +1632,7 @@ fn a_send_step_is_written_with_its_send_record() {
     let over = fsl_eval::simulation::protocol::over_reference(
         subject.model.simulation.clone(),
         &subject.protocol,
-        &subject.over,
-    )
+        &subject.over, &mut TestRoot::new().exec())
     .expect("the clause's `over` parameter is bound");
     let wire = |max_live_instances| {
         fsl_replay::protocol_temporal_wire(

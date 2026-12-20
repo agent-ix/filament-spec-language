@@ -198,7 +198,7 @@ fn safety_with(contract: &str) -> (World, ModelCheckOutcome) {
     let atoms: Vec<Atom> = vec![Box::new(|_, _| Some(true))];
     let letters = Letters::new(&world.extra.clauses[0], atoms);
     let selections = crate::fill::tcb_01_event_position_selection(&world.package);
-    let root = fsl_analyze::test_context::TestRoot::new();
+    let root = crate::route::TestRoot::new();
     let outcome = check_model(
         ModelCheckRequest {
             fingerprint: None,
@@ -217,7 +217,7 @@ fn safety_with(contract: &str) -> (World, ModelCheckOutcome) {
             reductions: Default::default(),
         },
         &Cancel::new(),
-        &root.exec(),
+        &mut root.exec(),
     )
     .expect("checked");
     (world, outcome)
@@ -431,7 +431,7 @@ fn undecided_at_two(contract: &str) -> fsl_eval::simulation::model::UndecidedSuc
         .probabilistic
         .workload("Steady")
         .expect("declared");
-    let Ok(Err(Unsteppable::UndecidedSuccessor(by_steps))) = system.weighted_steps(state, workload)
+    let Ok(Err(Unsteppable::UndecidedSuccessor(by_steps))) = system.weighted_steps(state, workload, &mut crate::route::TestRoot::new().exec())
     else {
         panic!("weighted_steps gives an UndecidedSuccessor");
     };

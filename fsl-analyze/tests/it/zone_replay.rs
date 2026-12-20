@@ -1202,13 +1202,13 @@ fn fairness_is_judged_on_the_recorded_successor() {
         "fair weak M::Call::retry;",
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let start = timed
-        .initial()
+        .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let successors: Vec<_> = timed
-        .steps(&start)
+        .steps(&start, &mut crate::route::TestRoot::new().exec())
         .expect("decided")
         .into_iter()
         .filter(|(step, _)| step.operation().contains("Call/go\""))
@@ -1217,7 +1217,7 @@ fn fairness_is_judged_on_the_recorded_successor() {
     let mut outcomes = Vec::new();
     for (step, next) in &successors {
         let retries = timed
-            .guarded_steps(next.discrete())
+            .guarded_steps(next.discrete(), &mut crate::route::TestRoot::new().exec())
             .expect("decided")
             .iter()
             .any(|guarded| guarded.operation().contains("Call/retry\""));
@@ -1225,7 +1225,7 @@ fn fairness_is_judged_on_the_recorded_successor() {
             &world,
             vec![ModelStep {
                 transition: step.transition().clone(),
-                post_state: timed.state_key(next).expect("a key"),
+                post_state: timed.state_key(next, &crate::route::TestRoot::new().exec()).expect("a key"),
                 delay: Some(whole(0)),
             }],
             CounterexampleKind::Formula,
@@ -1382,19 +1382,20 @@ fn malformed_timed_counterexamples_are_refused() {
     // `go` after 2 records the state it reaches, which `Locked` forbids.
     let world = lock();
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let delayed = timed
         .delay(
             &timed
-                .initial()
+                .initial(&crate::route::TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")
                 .remove(0),
             &whole(2),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("decided")
         .expect("A admits the delay");
     let go = timed
-        .guarded_steps(delayed.discrete())
+        .guarded_steps(delayed.discrete(), &mut crate::route::TestRoot::new().exec())
         .expect("decided")
         .into_iter()
         .find(|step| step.operation().contains("Call/go\""))
@@ -1404,7 +1405,7 @@ fn malformed_timed_counterexamples_are_refused() {
         &world,
         vec![ModelStep {
             transition: go.transition().clone(),
-            post_state: timed.state_key(&reached).expect("a key"),
+            post_state: timed.state_key(&reached, &crate::route::TestRoot::new().exec()).expect("a key"),
             delay: Some(whole(2)),
         }],
         CounterexampleKind::Formula,
@@ -1699,10 +1700,11 @@ fn live_clocks_beyond_max_clocks_settle_limit_reached() {
             &system,
             "M",
             std::num::NonZeroU64::new(max_clocks).expect("positive"),
+            &crate::route::TestRoot::new().exec(),
         )
         .expect("a timed subject");
         let node = &world.package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(node).expect("letters");
+        let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("letters");
         fsl_analyze::zone_check::check_timed_model(
             fsl_analyze::zone_check::ZoneCheckRequest {
                 subject: &timed,

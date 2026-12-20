@@ -2068,7 +2068,7 @@ fn elapsed_measure_reads_the_sampled_timestamp_difference() {
         &body,
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let claim = crate::claims::claim_ref(world.package.checker_record(), "Latency");
     let outcome = check_statistical(
         StatisticalRequest {
@@ -2210,7 +2210,7 @@ fn timed_event_sampling_is_reproducible_and_replays_exact_grid_delays() {
     }));
 
     let system = quantized_world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let claim = crate::claims::claim_ref(quantized_world.package.checker_record(), "RareLate");
     let workload_name = match &claim.scheduler() {
         ProbScheduler::Workload(name) => name,
@@ -2611,7 +2611,7 @@ fn an_elapsed_witness_replays_over_the_window_that_starts_at_a() {
         .collect();
     assert_eq!(delays, [Some(ratio(5, 1)), Some(ratio(3, 1))]);
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let claim = crate::claims::claim_ref(world.package.checker_record(), "Probe");
     let workload = world
         .package
@@ -4141,7 +4141,7 @@ fn exact_outcome(world: &crate::timed_world::World, name: &str) -> String {
             claim: crate::claims::claim_ref(world.package.checker_record(), name),
             limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
         },
-        fsl_analyze::test_context::value_limits(),
+        crate::route::value_limits(),
     );
     let engines = fsl_analyze::analyze::Engines::fsl().expect("the linked engines are admitted");
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
@@ -4478,17 +4478,17 @@ fn an_idle_tail_reading_every_completion_agrees_on_is_decided() {
 /// The timed state just after `send` at 2 ms.
 fn state_after_send(world: &crate::timed_world::World) -> fsl_eval::simulation::StateKey {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("the subject is timed");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("the subject is timed");
     let initial = timed
-        .initial()
+        .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let delayed = timed
-        .delay(&initial, &ratio(2, 1))
+        .delay(&initial, &ratio(2, 1), &mut crate::route::TestRoot::new().exec())
         .expect("the delay reads")
         .expect("the delay is admissible");
-    let (_, after) = timed.steps(&delayed).expect("the steps read").remove(0);
-    timed.state_key(&after).expect("the state encodes")
+    let (_, after) = timed.steps(&delayed, &mut crate::route::TestRoot::new().exec()).expect("the steps read").remove(0);
+    timed.state_key(&after, &crate::route::TestRoot::new().exec()).expect("the state encodes")
 }
 
 /// FR-254-AC-8: two completions of the tail give different readings.
@@ -4917,7 +4917,7 @@ fn first_race(
     q: u32,
 ) -> fsl_eval::simulation::model::TimedRace {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let workload = world
         .package
         .checked()
@@ -4931,10 +4931,10 @@ fn first_race(
         choice: 0,
     };
     let initial = timed
-        .initial()
+        .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    fsl_eval::simulation::model::sample_timed_race(&timed, &initial, workload, at, q)
+    fsl_eval::simulation::model::sample_timed_race(&timed, &initial, workload, at, q, &mut crate::route::TestRoot::new().exec())
         .expect("the race samples")
 }
 
@@ -5115,7 +5115,7 @@ fn a_witness_over_two_point_laws_replays() {
         witness.path_probability
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let claim = crate::claims::claim_ref(world.package.checker_record(), "Probe");
     let workload = world
         .package
@@ -5193,7 +5193,7 @@ fn replay_recorded(
     witness: &fsl_replay::statistical::SampledWitness,
 ) -> Result<SampledWitnessReplay, fsl_replay::statistical::SampledWitnessRefusal> {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let claim = crate::claims::claim_ref(world.package.checker_record(), claim);
     let workload = world
         .package
@@ -5356,12 +5356,12 @@ fn a_record_drawn_under_another_choice_allocation_is_parity_at_its_first_draw() 
     let verdict = one_witness(&world, "Early", 64, 7);
     let witness = &verdict.witnesses[0];
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let initial = timed
-        .initial()
+        .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let windows = timed.scheduled_windows(&initial).expect("the windows read");
+    let windows = timed.scheduled_windows(&initial, &mut crate::route::TestRoot::new().exec()).expect("the windows read");
     let law = |identity: &filament_semantic_value::model_transition::ModelTransition| {
         let window = windows
             .iter()
@@ -5493,12 +5493,12 @@ fn a_uniform_delay_witness_replays_from_its_recorded_grid_draw() {
     );
     // The re-derived draws the replay compares the record with.
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let initial = timed
-        .initial()
+        .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let windows = timed.scheduled_windows(&initial).expect("the windows read");
+    let windows = timed.scheduled_windows(&initial, &mut crate::route::TestRoot::new().exec()).expect("the windows read");
     let [window] = &windows[..] else {
         panic!("one racer: {windows:?}");
     };
@@ -5634,7 +5634,7 @@ fn tie_run(
     trace: u64,
 ) -> fsl_eval::simulation::model::TimedSample {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let workload = world
         .package
         .checked()
@@ -5642,7 +5642,7 @@ fn tie_run(
         .workload("Even")
         .expect("the workload checks");
     let initial = timed
-        .initial()
+        .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     fsl_eval::simulation::model::sample_timed(
@@ -5658,6 +5658,7 @@ fn tie_run(
         64,
         &ratio(5, 1),
         100,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the run samples")
 }
@@ -5669,7 +5670,7 @@ fn tie_replay(
     end: &SampleEnd,
 ) -> Result<fsl_eval::simulation::TimedReplay, fsl_eval::simulation::SampledReplayRefusal> {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let workload = world
         .package
         .checked()
@@ -5677,7 +5678,7 @@ fn tie_replay(
         .workload("Even")
         .expect("the workload checks");
     let initial = timed
-        .initial()
+        .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     fsl_eval::simulation::replay_timed_record(
@@ -5694,7 +5695,7 @@ fn tie_replay(
         fsl_eval::simulation::TimedRecord { steps, end },
         &ratio(5, 1),
         &mut fsl_eval::simulation::model::AtOrigin,
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
 }
 
@@ -5838,7 +5839,7 @@ fn a_discrete_racer_at_q_zero_keeps_its_choice_index() {
         "0.05",
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let workload = world
         .package
         .checked()
@@ -5846,7 +5847,7 @@ fn a_discrete_racer_at_q_zero_keeps_its_choice_index() {
         .workload("Even")
         .expect("the workload checks");
     let initial = timed
-        .initial()
+        .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let at = fsl_eval::simulation::ChoicePoint {
@@ -5863,6 +5864,7 @@ fn a_discrete_racer_at_q_zero_keeps_its_choice_index() {
         0,
         &ratio(4, 1),
         100,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the run samples");
     let first = run.steps.first().expect("a step is taken");
@@ -5889,7 +5891,7 @@ fn a_discrete_racer_at_q_zero_keeps_its_choice_index() {
         },
         &ratio(4, 1),
         &mut fsl_eval::simulation::model::AtOrigin,
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     );
     assert!(
         matches!(
@@ -5973,7 +5975,7 @@ mod time_window_exact {
         analyze(fsl_analyze::analyze::exact_probabilistic_item(
             fsl_foundation::RequestIndex::new(0),
             request(world),
-            fsl_analyze::test_context::value_limits(),
+            crate::route::value_limits(),
         ))
     }
 
@@ -6388,7 +6390,7 @@ mod time_window_exact {
                 &identity,
                 bytes,
                 limits,
-                &fsl_analyze::test_context::TestRoot::new().exec(),
+                &mut crate::route::TestRoot::new().exec(),
             )
         };
         assert!(
@@ -6507,7 +6509,7 @@ mod time_window_exact {
             analyze(fsl_analyze::analyze::exact_probabilistic_item(
                 fsl_foundation::RequestIndex::new(0),
                 request_with(&world, limits),
-                fsl_analyze::test_context::value_limits(),
+                crate::route::value_limits(),
             ));
         assert_incomplete_terminal_fields(
             (record.terminal().map(|terminal| terminal.value()))
@@ -6619,7 +6621,7 @@ mod time_window_exact {
             analyze(fsl_analyze::analyze::exact_probabilistic_item(
                 fsl_foundation::RequestIndex::new(0),
                 request_with(&world, limits),
-                fsl_analyze::test_context::value_limits(),
+                crate::route::value_limits(),
             ));
         assert!(
             matches!(
@@ -6705,7 +6707,7 @@ mod time_window_exact {
                 edges: 65_536,
                 ..crate::long_run_support::limits()
             },
-            &fsl_analyze::test_context::TestRoot::new().exec(),
+            &mut crate::route::TestRoot::new().exec(),
         )
     }
 
@@ -6777,7 +6779,7 @@ mod time_window_exact {
                         entry.value = ratio(1, 2);
                     }
                 },
-                fsl_analyze::test_context::value_limits(),
+                crate::route::value_limits(),
             ));
         assert!(
             matches!(
@@ -7315,7 +7317,7 @@ mod time_window_exact {
                 fsl_foundation::RequestIndex::new(0),
                 request(world),
                 tamper,
-                fsl_analyze::test_context::value_limits(),
+                crate::route::value_limits(),
             ),
         )
         .0

@@ -9,7 +9,7 @@
 use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
-use fsl_analyze::test_context::TestRoot;
+use crate::route::TestRoot;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSystem};
 use fsl_eval::temporal::{CaptureReading, UndefinedCause};
@@ -59,12 +59,12 @@ fn run_over(
     limits: ModelCheckLimits,
     subject: fsl_eval::model_subject::ModelSubject<'_>,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
-    let system = ModelSystem::new(subject.simulation.clone()).expect("the subject admits");
+    let system = ModelSystem::new(subject.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("the clause has letters");
+    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("the clause has letters");
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     let root = TestRoot::new();
-    let exec = root.exec();
+    let mut exec = root.exec();
     check_model(
         ModelCheckRequest {
             fingerprint: None,
@@ -83,7 +83,7 @@ fn run_over(
             reductions: Default::default(),
         },
         &Cancel::new(),
-        &exec,
+        &mut exec,
     )
 }
 
@@ -338,23 +338,23 @@ fn a_capture_initializer_joins_the_activation_footprint() {
             &each("true"),
             &format!("{captures}always holds(true)"),
         );
-        let system = ModelSystem::new(world.subject(&["c"]).simulation)
+        let system = ModelSystem::new(world.subject(&["c"]).simulation, &mut crate::route::TestRoot::new().exec())
             .expect("the subject admits");
         let node = &world.package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(node).expect("the clause has letters");
+        let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("the clause has letters");
         let instance = ModelInstance {
             population: world.extra.domain.key(world.extra.domain.population),
             key: "c".to_owned(),
         };
         let start = system
-            .initial_states()
+            .initial_states(&crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")[0]
             .clone();
         if !captures.is_empty() {
             let root = TestRoot::new();
-            let exec = root.exec();
+            let mut exec = root.exec();
             let reading = letters
-                .captures(&instance, &start, &exec)
+                .captures(&instance, &start, &mut exec)
                 .expect("the captures read");
             assert_eq!(reading, CaptureReading::Fixed);
         }
@@ -385,11 +385,11 @@ fn a_capture_initializer_joins_the_activation_footprint() {
         "capture n: Int[0, 3] = q.value; always holds(true)",
     );
     let system =
-        ModelSystem::new(world.subject(&["c"]).simulation).expect("the subject admits");
+        ModelSystem::new(world.subject(&["c"]).simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("the clause has letters");
+    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("the clause has letters");
     let root = TestRoot::new();
-    let exec = root.exec();
+    let mut exec = root.exec();
     let outcome = check_model(
         ModelCheckRequest {
             fingerprint: None,
@@ -411,7 +411,7 @@ fn a_capture_initializer_joins_the_activation_footprint() {
             },
         },
         &Cancel::new(),
-        &exec,
+        &mut exec,
     )
     .expect("checked");
     assert!(
@@ -498,10 +498,10 @@ fn the_liveness_reader_fixes_captures_at_the_activation() {
 fn the_closure_checker_reads_the_captures_and_rejects_an_undefined_one() {
     let formula = "capture z: Boolean = (q(2 - c.value) = 0); always holds(true)";
     let check = |world: &World, certificate: &fsl_replay::ClosureCertificate| {
-        let system = ModelSystem::new(world.subject(&["c"]).simulation)
+        let system = ModelSystem::new(world.subject(&["c"]).simulation, &mut crate::route::TestRoot::new().exec())
             .expect("the subject admits");
         let node = &world.package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(node).expect("the clause has letters");
+        let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("the clause has letters");
         let claim = fsl_replay::node_occurrence(node);
         let request = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
             fsl_analyze::analyze::checked_model_subject,
@@ -521,12 +521,12 @@ fn the_closure_checker_reads_the_captures_and_rejects_an_undefined_one() {
             &[],
         );
         let root = TestRoot::new();
-        let exec = root.exec();
+        let mut exec = root.exec();
         check_closure(
             &request,
             certificate,
             &ModelCheckLimits::default(),
-            &exec,
+            &mut exec,
         )
         .expect("the request is checked")
     };
@@ -671,16 +671,16 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         let mut bytes = world.subject(&["c"]);
         bytes.simulation.input = input.input();
         assert!(bytes.simulation.source_package().is_none());
-        let source_system = ModelSystem::new(source.simulation.clone()).expect("source system");
-        let bytes_system = ModelSystem::new(bytes.simulation.clone()).expect("package system");
+        let source_system = ModelSystem::new(source.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("source system");
+        let bytes_system = ModelSystem::new(bytes.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("package system");
         let node = &world.package.checked().temporal_clauses()[0];
         let key = node.identity();
         let claim = OccurrenceKey::new(key.clone(), node.claim().clone());
         let (clause, _) = input.temporal_clause_with_source(&claim,
             filament_semantic_value::checking::CheckingLimits::default().nodes())
             .expect("package model-check clause with captures");
-        let source_letters = source_system.clause_letters(node).expect("source letters");
-        let bytes_letters = bytes_system.package_clause_letters_for_use(&clause, &claim)
+        let source_letters = source_system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("source letters");
+        let bytes_letters = bytes_system.package_clause_letters_for_use(&clause, &claim, &crate::route::TestRoot::new().exec())
             .expect("package letters");
         assert_eq!(bytes_letters.captured_read(), source_letters.captured_read());
         let expected_reads = source_letters.activation_reads().expect("source reads");
@@ -699,20 +699,20 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
             .keys.push("absent".to_owned());
         let mut capture_bytes = capture_source.clone();
         capture_bytes.input = input.input();
-        let capture_source_system = ModelSystem::new(capture_source).expect("capture source system");
-        let capture_bytes_system = ModelSystem::new(capture_bytes).expect("capture package system");
-        let capture_source_letters = capture_source_system.clause_letters(node).expect("capture source letters");
-        let capture_bytes_letters = capture_bytes_system.package_clause_letters_for_use(&clause, &claim)
+        let capture_source_system = ModelSystem::new(capture_source, &mut crate::route::TestRoot::new().exec()).expect("capture source system");
+        let capture_bytes_system = ModelSystem::new(capture_bytes, &mut crate::route::TestRoot::new().exec()).expect("capture package system");
+        let capture_source_letters = capture_source_system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("capture source letters");
+        let capture_bytes_letters = capture_bytes_system.package_clause_letters_for_use(&clause, &claim, &crate::route::TestRoot::new().exec())
             .expect("capture package letters");
         let before_capture = native_budget.lock().expect("native budget").consumed();
         let read_root = TestRoot::new();
-        let read_exec = read_root.exec();
+        let mut read_exec = read_root.exec();
         for key in ["c", "absent"] {
         let instance = ModelInstance { key: key.to_owned(), ..instance.clone() };
-        let source_read = capture_source_letters.captures(&instance, &capture_source_system.initial_states().expect("the fixture native initial domain constructs")[0],
-            &read_exec);
-        let bytes_read = capture_bytes_letters.captures(&instance, &capture_bytes_system.initial_states().expect("the fixture native initial domain constructs")[0],
-            &read_exec);
+        let source_read = capture_source_letters.captures(&instance, &capture_source_system.initial_states(&crate::route::TestRoot::new().exec()).expect("the fixture native initial domain constructs")[0],
+            &mut read_exec);
+        let bytes_read = capture_bytes_letters.captures(&instance, &capture_bytes_system.initial_states(&crate::route::TestRoot::new().exec()).expect("the fixture native initial domain constructs")[0],
+            &mut read_exec);
         if key == "c" {
             assert!(matches!(&source_read, Ok(CaptureReading::Fixed)));
         } else {
@@ -730,7 +730,7 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         assert!(after_capture.work > before_capture.work,
             "capture projection charges the retained invocation ledger");
         for reduced in [false, true] {
-            let run = |simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'_>, clause, letters| check_model(ModelCheckRequest {
+            let mut run = |simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'_>, clause, letters| check_model(ModelCheckRequest {
                 workers: 1, temporal_clock_selections: &[],
                 subject: fsl_eval::model_subject::ModelSubject {
                     simulation: simulation.clone(), proof_bounds: Vec::new(),
@@ -740,7 +740,7 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
                 limits: ModelCheckLimits::default(), smt_encoding: Default::default(),
                 smt_run: Default::default(), reductions: fsl_route::reductions::Reductions {
                     partial_order: reduced, ..Default::default() },
-            }, &Cancel::new(), &read_exec);
+            }, &Cancel::new(), &mut read_exec);
             let expected = run(&source.simulation, node.clause(), &source_letters);
             let actual = run(&bytes.simulation, &clause, &bytes_letters);
             // FR-337-AC-12: keyability follows the declared capture type on
@@ -767,8 +767,8 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
                     form: "capture-budget-control",
                 }).expect("consume the remaining invocation work");
         }
-        let denied = bytes_letters.captures(&instance, &bytes_system.initial_states().expect("the fixture native initial domain constructs")[0],
-            &read_exec);
+        let denied = bytes_letters.captures(&instance, &bytes_system.initial_states(&crate::route::TestRoot::new().exec()).expect("the fixture native initial domain constructs")[0],
+            &mut read_exec);
         assert!(denied.is_err(), "capture selection must stop at the native work ceiling");
         assert!(bytes_letters.take_use_failure().is_some(),
             "the native consuming-use refusal survives the letter boundary");
@@ -791,12 +791,12 @@ fn a_reduction_over_a_keyable_capture_read_is_refused() {
         &each("true"),
         "capture n: Int[0, 3] = c.value; always holds(c.value >= n)",
     );
-    let system = ModelSystem::new(world.subject(&["c"]).simulation.clone())
+    let system = ModelSystem::new(world.subject(&["c"]).simulation.clone(), &mut crate::route::TestRoot::new().exec())
         .expect("the subject admits");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("the clause has letters");
+    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("the clause has letters");
     let root = TestRoot::new();
-    let exec = root.exec();
+    let mut exec = root.exec();
     let refused = check_model(
         ModelCheckRequest {
             fingerprint: None,
@@ -818,7 +818,7 @@ fn a_reduction_over_a_keyable_capture_read_is_refused() {
             },
         },
         &Cancel::new(),
-        &exec,
+        &mut exec,
     );
     assert!(
         matches!(&refused, Err(ModelCheckRefusal::CaptureRead { capture, .. }) if capture == "n"),
@@ -925,9 +925,9 @@ fn check_capture_closure(
     certificate: &fsl_replay::ClosureCertificate,
 ) -> TemporalCertificateCheck {
     let subject = world.subject(&["c"]);
-    let system = ModelSystem::new(subject.simulation.clone()).expect("subject admits");
+    let system = ModelSystem::new(subject.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("subject admits");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("clause letters");
+    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("clause letters");
     let claim = fsl_replay::node_occurrence(node);
     let request = ModelCheckRequest::certificate_request_over(
         fsl_analyze::analyze::checked_model_subject,
@@ -944,12 +944,12 @@ fn check_capture_closure(
     let request =
         crate::model_intake_support::with_model_certificate_provision(request, &world.package, &[]);
     let root = TestRoot::new();
-    let exec = root.exec();
+    let mut exec = root.exec();
     check_closure(
         &request,
         certificate,
         &ModelCheckLimits::default(),
-        &exec,
+        &mut exec,
     )
     .expect("certificate check completes")
 }
@@ -965,25 +965,26 @@ fn capture_vector_values_preserve_the_identity_byte_limit() {
         "capture n: Int[0, 3] = c.value; always holds(c.value >= n)",
     );
     let subject = world.subject(&["c"]);
-    let system = ModelSystem::new(subject.simulation).expect("subject admits");
+    let system = ModelSystem::new(subject.simulation, &mut crate::route::TestRoot::new().exec()).expect("subject admits");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("production letters");
+    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("production letters");
     let instance = ModelInstance {
         population: world.extra.domain.key(world.extra.domain.population),
         key: "c".to_owned(),
     };
-    let states = system.initial_states().expect("initial domain");
+    let states = system.initial_states(&crate::route::TestRoot::new().exec()).expect("initial domain");
     let state = states.first().expect("initial state");
     let root = TestRoot::new();
-    let exec = root.exec();
+    let mut exec = root.exec();
     let (reading, values) = letters
-        .capture_values(&instance, state, &exec)
+        .capture_values(&instance, state, &mut exec)
         .expect("captures fixed");
     assert_eq!(reading, CaptureReading::Fixed);
     let tiny = system
         .clause_letters_with_identity(
             node,
             filament_semantic_value::identity_limits::IdentityLimits { input_bytes: 3 },
+            &crate::route::TestRoot::new().exec(),
         )
         .expect("tiny identity allowance is admitted");
     let fsl_eval::model_subject::AtomStop::Encoding(

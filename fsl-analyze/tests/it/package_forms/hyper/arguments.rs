@@ -348,15 +348,15 @@ fn equivalent_escape_keeps_the_binder_and_another_valid_parameter_selects_its_ow
                 let original = baseline.get_or_insert_with(|| row.normal.clone());
                 assert_eq!(row.normal == *original, index == 1, "{name}");
                 let rebuilt = input.hyper_clause(claim, 10_000).unwrap();
-                let root = fsl_analyze::test_context::TestRoot::new();
-                let exec = root.exec();
+                let root = crate::route::TestRoot::new();
+                let mut exec = root.exec();
                 let result = bare
                     .evaluate_step_predicate(
                         &rebuilt,
                         MatchPart::Universal,
                         0,
                         &labels,
-                        &exec,
+                        &mut exec,
                     )
                     .expect("evaluation");
                 assert_eq!(boolean(&result), index == 1);
