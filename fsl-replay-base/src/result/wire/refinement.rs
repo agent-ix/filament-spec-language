@@ -23,6 +23,7 @@ use crate::shared_wire::{
     diagnostic::{read_undefined_reason as read_reason, undefined_reason},
     state_key_from_text, state_key_text, typed_value, RationalObject, TransitionIdentity,
 };
+use fsl_foundation::identity_text::WireLimits;
 
 fn invalid() -> Error {
     Error::Shape("/disagreement")
@@ -282,8 +283,8 @@ fn constraint_wire(constraint: &FairnessConstraint) -> Result<Value, Error> {
     Ok(serde_json::from_str(fairness_wire(constraint)?.get())?)
 }
 
-fn read_constraint(value: Value) -> Result<FairnessConstraint, Error> {
-    Ok(serde_json::from_value::<FairnessRead>(value)?.typed())
+fn read_constraint(value: Value, w: &WireLimits<'_>) -> Result<FairnessConstraint, Error> {
+    Ok(serde_json::from_value::<FairnessRead>(value)?.typed(w.bounds, w.storage)?)
 }
 
 #[implements("FSpec-FR-379-AC-15")]
@@ -299,7 +300,7 @@ fn matches_locus(failure: &Failure, locus: &UndefinedLocus) -> bool {
 
 impl Site {
     #[implements("FR-072-AC-8")]
-    fn of(site: &UndefinedSite) -> Result<Self, Error> {
+    fn of(site: &UndefinedSite, w: &WireLimits<'_>) -> Result<Self, Error> {
         let locus = match &site.locus {
             UndefinedLocus::Mapping(mapping) if site.transition.is_none() => Locus::Mapping {
                 row: row_text(&mapping.row)?,
@@ -318,10 +319,17 @@ impl Site {
             state_key: state_key_text(&site.state_key),
             locus,
             transition: site.transition.clone().map(TransitionIdentity::owned),
-            time: site.time.as_ref().map(|point| Time {
-                stamp: RationalObject::value(&point.stamp),
-                clocks: point.clocks.iter().map(RationalObject::value).collect(),
-            }),
+            time: site
+                .time
+                .as_ref()
+                .map(|point| {
+                    let value = |rational| RationalObject::value(rational, w.bounds, w.storage);
+                    Ok::<_, Error>(Time {
+                        stamp: value(&point.stamp)?,
+                        clocks: point.clocks.iter().map(value).collect::<Result<_, _>>()?,
+                    })
+                })
+                .transpose()?,
         })
     }
 
@@ -331,6 +339,7 @@ impl Site {
         failure: &Failure,
         reason: &str,
         path: &'static str,
+        w: &WireLimits<'_>,
     ) -> Result<UndefinedEvaluation, Error> {
         let position = count(&self.position)?;
         if failure.position() != Some(position) {
@@ -340,10 +349,14 @@ impl Site {
             Locus::Mapping { row, object } if self.transition.is_none() => {
                 UndefinedLocus::Mapping(Box::new(MappingSite {
                     row: read_row(&row)?,
-                    object: object.map(|object| ObjectKey {
-                        population: object.population.typed(),
-                        key: object.key,
-                    }),
+                    object: object
+                        .map(|object| {
+                            Ok::<_, Error>(ObjectKey {
+                                population: object.population.typed(),
+                                key: object.key,
+                            })
+                        })
+                        .transpose()?,
                 }))
             }
             Locus::Contract { clause } => UndefinedLocus::Contract(clause),
@@ -356,7 +369,7 @@ impl Site {
             .time
             .map(|time| {
                 let read = |value: &Value| -> Result<Rational, Error> {
-                    RationalObject::read(value).map_err(|_| invalid())
+                    RationalObject::read(value, w.bounds, w.storage)?.map_err(|_| invalid())
                 };
                 Ok::<_, Error>(Box::new(TimedPoint {
                     stamp: read(&time.stamp)?,
@@ -379,13 +392,13 @@ impl Site {
 
 impl FailureObject {
     #[implements("FR-072-AC-8")]
-    pub(super) fn of(evidence: &FailureEvidence) -> Result<Self, Error> {
+    pub(super) fn of(evidence: &FailureEvidence, w: &WireLimits<'_>) -> Result<Self, Error> {
         let failure = &evidence.failure;
         if let Some(evaluation) = &evidence.evaluation {
             if !matches_locus(failure, &evaluation.site.locus) {
                 return Err(invalid());
             }
-            let site = Site::of(&evaluation.site)?;
+            let site = Site::of(&evaluation.site, w)?;
             let reason = undefined_reason(&evaluation.cause).to_owned();
             if failure.position() != Some(evaluation.site.position)
                 || read_reason(&reason).is_none()
@@ -476,7 +489,7 @@ impl FailureObject {
     }
 
     #[implements("FR-072-AC-8")]
-    fn read(self, path: &'static str) -> Result<Box<FailureEvidence>, Error> {
+    fn read(self, path: &'static str, w: &WireLimits<'_>) -> Result<Box<FailureEvidence>, Error> {
         let mut evaluation = None;
         let failure = match self {
             Self::InitialNotAbstract { initial } => Failure::InitialNotAbstract {
@@ -527,7 +540,7 @@ impl FailureObject {
                     position: count(&position)?,
                     row: read_row(&row)?,
                 };
-                evaluation = Some(site.read(&failure, &reason, path)?);
+                evaluation = Some(site.read(&failure, &reason, path, w)?);
                 failure
             }
             Self::UndefinedContract {
@@ -540,21 +553,23 @@ impl FailureObject {
                     position: count(&position)?,
                     clause,
                 };
-                evaluation = Some(site.read(&failure, &reason, path)?);
+                evaluation = Some(site.read(&failure, &reason, path, w)?);
                 failure
             }
             Self::Divergence {
                 constraint,
                 protocol_class,
             } => Failure::Divergence {
-                constraint: constraint.map(read_constraint).transpose()?,
+                constraint: constraint
+                    .map(|constraint| read_constraint(constraint, w))
+                    .transpose()?,
                 protocol_class,
             },
             Self::AbstractUnfair { constraint } => Failure::AbstractUnfair {
-                constraint: read_constraint(constraint)?,
+                constraint: read_constraint(constraint, w)?,
             },
             Self::HiddenUnfair { constraint } => Failure::HiddenUnfair {
-                constraint: read_constraint(constraint)?,
+                constraint: read_constraint(constraint, w)?,
             },
             Self::RefusalNotPermitted { position, label } => {
                 for field in &label.binder {
@@ -580,9 +595,13 @@ impl FailureObject {
     }
 
     #[implements("FR-072-AC-8")]
-    pub(super) fn pair(expected: Self, recomputed: Self) -> Result<DisagreementCause, Error> {
-        let expected = expected.read("/disagreement/expected/where/position")?;
-        let recomputed = recomputed.read("/disagreement/recomputed/where/position")?;
+    pub(super) fn pair(
+        expected: Self,
+        recomputed: Self,
+        w: &WireLimits<'_>,
+    ) -> Result<DisagreementCause, Error> {
+        let expected = expected.read("/disagreement/expected/where/position", w)?;
+        let recomputed = recomputed.read("/disagreement/recomputed/where/position", w)?;
         if expected == recomputed {
             return Err(invalid());
         }

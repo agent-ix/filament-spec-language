@@ -2,12 +2,12 @@
 //! Fixtures and finite scalar limits shared by the replay unit tests. It names
 //! only rank-0 items (ADR-039).
 
-use filament_exact::ScalarLimits;
+use filament_exact::ValueLimits;
 use filament_semantic_value::value_path::{InvocationDocumentRef, ObservationIdentity};
 
 /// Finite scalar budgets used by the shared replay test fixtures.
-pub const fn scalar_limits() -> ScalarLimits {
-    ScalarLimits {
+pub const fn scalar_limits() -> ValueLimits {
+    ValueLimits {
         integer_bits: 65_536,
         decimal_digits: 65_536,
         scale_expansion: 65_536,
@@ -16,9 +16,6 @@ pub const fn scalar_limits() -> ScalarLimits {
         normalized_scalars: 18_874_368,
         unit_edges: 65_536,
         value_occurrences: 1_000_000,
-        work_units: 10_000_000,
-        result_units: 10_000_000,
-        projection_bytes: 67_108_864,
     }
 }
 

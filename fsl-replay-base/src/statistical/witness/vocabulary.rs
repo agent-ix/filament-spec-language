@@ -49,7 +49,7 @@ pub trait WitnessReader {
 
 /// What the claim reads on one recomputed sample (FR-193 "Replay"): the
 /// value it would keep as a witness, and the sample's steps.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct WitnessReading {
     /// The value of a sample on the violating side of the claim's bound, or
     /// the undefined evaluation of the claim; `None` for a sample that is
@@ -64,7 +64,7 @@ pub struct WitnessReading {
 
 /// What the claim reads on a recorded timed run replayed from its draws
 /// (FSpec FR-410 "Witness replay").
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum RecordedReading {
     /// The record replays: the claim's reading on the replayed run.
     Reproduced(Box<WitnessReading>),

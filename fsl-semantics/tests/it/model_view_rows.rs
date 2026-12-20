@@ -18,7 +18,7 @@ use fsl_semantics::model::key::{
     effective_id_of, EffectiveId, RULE_INHERIT, RULE_QUALIFY, RULE_REDEFINE, RULE_SUBSET,
 };
 use fsl_semantics::model::links::Links;
-use fsl_semantics::model::normalize::{normalize_with_meter, NormalizeOutcome};
+use fsl_semantics::model::normalize::NormalizeOutcome;
 use fsl_semantics::model::view_declarations::{DeclarationRef, Declarations};
 use ix_trace_rs::trace;
 use proptest::prelude::*;
@@ -189,7 +189,13 @@ impl Model {
 }
 
 fn type_id(at: usize) -> EffectiveId {
-    effective_id_of(None, &type_key(at), &crate::kernel::bounds(), &crate::kernel::storage()).expect("the roomy test limits stop nothing")
+    effective_id_of(
+        None,
+        &type_key(at),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
+    )
+    .expect("the roomy test limits stop nothing")
 }
 
 fn check(shapes: &[Shape]) -> Result<bool, TestCaseError> {
@@ -203,9 +209,16 @@ fn check(shapes: &[Shape]) -> Result<bool, TestCaseError> {
         NormalizeOutcome::Incomplete(stop) => {
             return Err(TestCaseError::fail(format!("unlimited: {stop:?}")))
         }
+        NormalizeOutcome::Stopped(stop) => {
+            return Err(TestCaseError::fail(format!(
+                "the roomy test limits stopped: {stop:?}"
+            )))
+        }
     };
     let declarations = view.declarations();
-    let owned = declarations.to_vec();
+    let owned = declarations
+        .to_vec(&crate::kernel::bounds(), &crate::kernel::storage())
+        .expect("the roomy test limits stop nothing");
 
     prop_assert_eq!(
         declarations.len() as u64,
@@ -222,11 +235,24 @@ fn check(shapes: &[Shape]) -> Result<bool, TestCaseError> {
     for pair in owned.windows(2) {
         prop_assert!(pair[0].effective_id < pair[1].effective_id);
     }
-    prop_assert!(view.validate_order().is_ok());
+    prop_assert!(view
+        .validate_order(&crate::kernel::bounds(), &crate::kernel::storage())
+        .is_ok());
     for (position, entry) in owned.iter().enumerate() {
-        prop_assert_eq!(&entry.effective_id, &entry.preimage.identity(&crate::kernel::bounds(), &crate::kernel::storage()));
+        prop_assert_eq!(
+            &entry.effective_id,
+            &crate::kernel::built(
+                entry
+                    .preimage
+                    .identity(&crate::kernel::bounds(), &crate::kernel::storage())
+            )
+        );
         prop_assert!(entry.preimage.validate_derivation_detail().is_ok());
-        let got = declarations.get(position).map(|found| found.to_entry());
+        let got = declarations.get(position).map(|found| {
+            found
+                .to_entry(&crate::kernel::bounds(), &crate::kernel::storage())
+                .expect("the roomy test limits stop nothing")
+        });
         prop_assert_eq!(got.as_ref(), Some(entry));
     }
     prop_assert!(declarations.get(owned.len()).is_none());
@@ -245,8 +271,18 @@ fn check(shapes: &[Shape]) -> Result<bool, TestCaseError> {
     prop_assert_eq!(types.len(), model.parents.len());
 
     // An owner the view does not hold, or a member identity, owns nothing.
-    let foreign = effective_id_of(None, &DeclarationKey::fixture("model.Foreign"), &crate::kernel::bounds(), &crate::kernel::storage());
-    let member = effective_id_of(Some(type_id(0)), &field_key(0), &crate::kernel::bounds(), &crate::kernel::storage());
+    let foreign = crate::kernel::built(effective_id_of(
+        None,
+        &DeclarationKey::fixture("model.Foreign"),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
+    ));
+    let member = crate::kernel::built(effective_id_of(
+        Some(&type_id(0)),
+        &field_key(0),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
+    ));
     for owner in [&foreign, &member] {
         prop_assert_eq!(declarations.members_of(owner).count(), 0);
         prop_assert_eq!(Declarations::from(&owned).members_of(owner).count(), 0);
@@ -261,7 +297,8 @@ fn check(shapes: &[Shape]) -> Result<bool, TestCaseError> {
         prop_assert_eq!(declared.original(), &type_key(at));
         prop_assert!(declared.visible());
         let rules: Vec<_> = declared
-            .derivation()
+            .derivation(&crate::kernel::bounds(), &crate::kernel::storage())
+            .expect("the roomy test limits stop nothing")
             .into_iter()
             .map(|fact| (fact.rule, fact.inputs, fact.parent))
             .collect();
@@ -329,7 +366,12 @@ fn check(shapes: &[Shape]) -> Result<bool, TestCaseError> {
                     expected.push((
                         RULE_INHERIT.identity,
                         vec![type_key(parent), field_key(member)],
-                        Some(effective_id_of(Some(type_id(parent)), &field_key(member), &crate::kernel::bounds(), &crate::kernel::storage())),
+                        Some(crate::kernel::built(effective_id_of(
+                            Some(&type_id(parent)),
+                            &field_key(member),
+                            &crate::kernel::bounds(),
+                            &crate::kernel::storage(),
+                        ))),
                     ));
                 }
             }
@@ -340,7 +382,8 @@ fn check(shapes: &[Shape]) -> Result<bool, TestCaseError> {
                     .map(|(rule, inputs)| (rule, inputs, None)),
             );
             let found: Vec<_> = entry
-                .derivation()
+                .derivation(&crate::kernel::bounds(), &crate::kernel::storage())
+                .expect("the roomy test limits stop nothing")
                 .into_iter()
                 .map(|fact| (fact.rule.identity, fact.inputs, fact.parent))
                 .collect();

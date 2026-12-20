@@ -11,9 +11,7 @@ use filament_checked::model::refinement::{
     CheckedPopulationUse, CheckedRefinement, CheckedRow, PopulationValue,
 };
 use filament_checked::node::NodeKind;
-use filament_exact::{
-    CardinalityBound, CollectionKind, CollectionType, IntegerInterval, ValueType,
-};
+use filament_exact::{CardinalityBound, CollectionKind, ValueType};
 use fsl_foundation::Code;
 use fsl_semantics::check::{
     ApplicationTerm, Binding, BindingValue, BodyTerm, LeafTerm, MemberTerm, RefinementCause,
@@ -109,8 +107,21 @@ fn admission_substitutes_the_universe_size_into_the_recorded_bounds() {
     let [count, objects] = uses[..] else {
         panic!("two recorded bounds");
     };
-    assert_eq!(admitted_population_type(count, 2, &crate::kernel::bounds(), &crate::kernel::storage()), Some(interval(0, 2)));
-    let admitted = admitted_population_type(objects, 2, &crate::kernel::bounds(), &crate::kernel::storage());
+    assert_eq!(
+        crate::kernel::built(admitted_population_type(
+            count,
+            2,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage()
+        )),
+        Some(interval(0, 2))
+    );
+    let admitted = crate::kernel::built(admitted_population_type(
+        objects,
+        2,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
+    ));
     let Some(ValueType::Collection(set)) = &admitted else {
         panic!("a collection");
     };
@@ -122,7 +133,13 @@ fn admission_substitutes_the_universe_size_into_the_recorded_bounds() {
     assert_eq!(admitted.as_ref(), Some(objects.required()));
     let universes = BTreeMap::from([(slots(), 2)]);
     assert!(matches!(
-        admit_universes(refinement, &graph.refinement_facts()[0], &universes, &crate::kernel::bounds(), &crate::kernel::storage()),
+        crate::kernel::built(admit_universes(
+            refinement,
+            &graph.refinement_facts()[0],
+            &universes,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage()
+        )),
         Ok(())
     ));
 }
@@ -145,29 +162,29 @@ fn a_universe_that_overflows_the_used_type_is_refused_at_admission() {
         panic!("one refinement");
     };
     assert!(matches!(
-        admit_universes(
+        crate::kernel::built(admit_universes(
             refinement,
             &graph.refinement_facts()[0],
             &BTreeMap::from([(slots(), 2)]),
             &crate::kernel::bounds(),
             &crate::kernel::storage(),
-        ),
+        )),
         Ok(())
     ));
-    let Err(found) = admit_universes(
+    let Err(found) = crate::kernel::built(admit_universes(
         refinement,
         &graph.refinement_facts()[0],
         &BTreeMap::from([(slots(), 3)]),
         &crate::kernel::bounds(),
         &crate::kernel::storage(),
-    ) else {
+    )) else {
         panic!("a universe of three slots overflows Int[0, 2]");
     };
     let [refusal] = &found[..] else {
         panic!("one refusal: {found:?}");
     };
     assert!(
-        matches!(&(&refusal.cause), RefinementCause::PopulationBound { row: found_row, population: found_population, size: found_size } if found_row == &("Q::Queue.used".to_owned()) && found_population == &("R::slots".to_owned()) && found_size == &(3))
+        matches!(&refusal.cause, RefinementCause::PopulationBound { row, population, size: 3 } if row == "Q::Queue.used" && population == "R::slots")
     );
     assert_eq!(
         (refusal.cause.code(), refusal.cause.cause()),
@@ -175,8 +192,13 @@ fn a_universe_that_overflows_the_used_type_is_refused_at_admission() {
     );
     // A subject that supplies no universe for the population admits nothing
     // about it.
-    let Err(missing) = admit_universes(refinement, &graph.refinement_facts()[0], &BTreeMap::new(), &crate::kernel::bounds(), &crate::kernel::storage())
-    else {
+    let Err(missing) = crate::kernel::built(admit_universes(
+        refinement,
+        &graph.refinement_facts()[0],
+        &BTreeMap::new(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
+    )) else {
         panic!("no universe for R::slots");
     };
     assert_eq!(missing.len(), 1);
@@ -448,15 +470,23 @@ fn a_row_bound_depending_on_population_size_checks() {
         panic!("the row retains its population-dependent count bound");
     };
     assert_eq!(count.value(), &PopulationValue::Count);
-    assert_eq!(admitted_population_type(count, 2, &crate::kernel::bounds(), &crate::kernel::storage()), Some(interval(0, 2)));
+    assert_eq!(
+        crate::kernel::built(admitted_population_type(
+            count,
+            2,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage()
+        )),
+        Some(interval(0, 2))
+    );
     assert!(matches!(
-        admit_universes(
+        crate::kernel::built(admit_universes(
             refinement,
             &graph.refinement_facts()[0],
             &BTreeMap::from([(slots(), 2)]),
             &crate::kernel::bounds(),
             &crate::kernel::storage(),
-        ),
+        )),
         Ok(())
     ));
 }
@@ -505,25 +535,25 @@ fn a_universe_below_the_used_maximum_is_admitted() {
     for size in [0, 1, 2] {
         assert!(
             matches!(
-                admit_universes(
+                crate::kernel::built(admit_universes(
                     refinement,
                     &graph.refinement_facts()[0],
                     &BTreeMap::from([(slots(), size)]),
                     &crate::kernel::bounds(),
                     &crate::kernel::storage(),
-                ),
+                )),
                 Ok(())
             ),
             "{size} slots"
         );
     }
-    assert!(admit_universes(
+    assert!(crate::kernel::built(admit_universes(
         refinement,
         &graph.refinement_facts()[0],
         &BTreeMap::from([(slots(), 3)]),
         &crate::kernel::bounds(),
         &crate::kernel::storage(),
-    )
+    ))
     .is_err());
 }
 
@@ -550,14 +580,22 @@ fn a_sum_records_its_bound_and_is_checked_at_admission() {
         summand,
         &crate::kernel::interval(0_i64.into(), 1_i64.into()).expect("an interval")
     );
-    assert_eq!(admitted_population_type(used, 2, &crate::kernel::bounds(), &crate::kernel::storage()), Some(interval(0, 2)));
-    let Err(found) = admit_universes(
+    assert_eq!(
+        crate::kernel::built(admitted_population_type(
+            used,
+            2,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage()
+        )),
+        Some(interval(0, 2))
+    );
+    let Err(found) = crate::kernel::built(admit_universes(
         refinement,
         &graph.refinement_facts()[0],
         &BTreeMap::from([(slots(), 3)]),
         &crate::kernel::bounds(),
         &crate::kernel::storage(),
-    ) else {
+    )) else {
         panic!("three slots overflow Int[0, 2]");
     };
     assert!(found.iter().any(|refusal| matches!(& refusal.cause, RefinementCause::PopulationBound { row, size: 3, .. } if row == "Q::Queue.total"

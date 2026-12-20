@@ -18,13 +18,12 @@ use filament_checked::model::probabilistic::Confidence;
 use filament_checked::model::probabilistic::Weighting;
 use filament_checked::model::probabilistic::{
     Bound, BoundedMeasure, CheckedProbabilisticClaim, CheckedProbabilisticModel, CheckedReward,
-    Event, ProbForm, ProbScheduler, ReachTarget,
+    Event, ProbForm, ProbScheduler, ReachTarget, SupportValue,
 };
 use filament_checked::model::task::{ProbabilisticOperation, Workload};
 use filament_checked::node::CheckedLiteral;
 use filament_exact::{
-    Bounds, Integer, IntegerInterval, NodeKey, PathSegment, Rational, StorageBox, StorageBudget,
-    Value as KernelValue, ValueType,
+    Bounds, Integer, PathSegment, Rational, StorageBudget, Value as KernelValue, ValueType,
 };
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::CheckMode;
@@ -38,7 +37,7 @@ use fsl_semantics::check::{
     SemanticNode, WeightOwner,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning};
+use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
 use fsl_semantics::source::ClaimFacts;
 use ix_trace_rs::trace;
@@ -105,7 +104,7 @@ impl RewardEvaluator for ZeroRewardEvaluator {
     }
 }
 
-struct NegativeRewardEvaluator(RefCell<Vec<(String, StorageBox<KernelValue>)>>);
+struct NegativeRewardEvaluator(RefCell<Vec<(String, KernelValue)>>);
 
 impl RewardEvaluator for NegativeRewardEvaluator {
     fn evaluate(
@@ -472,8 +471,8 @@ fn checked(body: &str) -> SourceCheckedGraph {
         .unwrap_or_else(|refusals| panic!("{body}: the unit checks: {refusals:?}"))
 }
 
-fn semantic_nodes(graph: &SourceCheckedGraph) -> Vec<SemanticNode> {
-    graph.semantic_graph().nodes().cloned().collect()
+fn semantic_nodes(graph: &SourceCheckedGraph) -> Vec<&SemanticNode> {
+    graph.semantic_graph().nodes().collect()
 }
 
 fn checked_timed_service(body: &str) -> SourceCheckedGraph {
@@ -559,6 +558,32 @@ fn service(replacing: Option<(&str, &str)>, extra: &str) -> String {
     format!("{}\n{extra}", declarations.join("\n"))
 }
 
+/// `2^shift + offset`, spelled in decimal.
+fn power_of_two_plus(shift: u64, offset: u64) -> String {
+    ((num_bigint::BigInt::from(1) << shift) + offset).to_string()
+}
+
+fn copy_integer(value: &Integer) -> Integer {
+    crate::kernel::built(value.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()))
+}
+
+fn copy_rational(value: &Rational) -> Rational {
+    crate::kernel::built(value.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()))
+}
+
+fn same_literal(left: &CheckedLiteral, right: &CheckedLiteral) -> bool {
+    crate::kernel::built(left.equals(right, &crate::kernel::bounds(), &crate::kernel::storage()))
+}
+
+fn same_support(left: &[SupportValue], right: &[SupportValue]) -> bool {
+    left.len() == right.len()
+        && left.iter().zip(right).all(|(left, right)| {
+            same_literal(left.value(), right.value())
+                && left.weight() == right.weight()
+                && left.probability() == right.probability()
+        })
+}
+
 fn ratio(numerator: i64, denominator: i64) -> Rational {
     crate::kernel::rational(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
 }
@@ -578,31 +603,33 @@ fn the_service_model_checks_and_records_its_declarations() {
     assert_eq!((d.operation().name(), d.parameter()), ("attempt", "d"));
     assert_eq!(d.operation().model(), "Service");
     assert_eq!(d.position(), 0);
-    let probabilities: Vec<Rational> = d
-        .support()
-        .iter()
-        .map(|v| v.probability().clone())
-        .collect();
-    assert_eq!(probabilities, [ratio(9, 10), ratio(7, 100), ratio(3, 100)]);
-    let values: Vec<CheckedLiteral> = d.support().iter().map(|v| v.value().clone()).collect();
+    let probabilities: Vec<&Rational> = d.support().iter().map(|v| v.probability()).collect();
     assert_eq!(
-        values,
-        [1_i64, 3, 12]
-            .map(|value| CheckedLiteral(filament_exact::Value::Integer(Integer::from(value))))
+        probabilities,
+        [&ratio(9, 10), &ratio(7, 100), &ratio(3, 100)]
     );
+    let values = [1_i64, 3, 12]
+        .map(|value| CheckedLiteral(filament_exact::Value::Integer(Integer::from(value))));
+    assert_eq!(d.support().len(), values.len());
+    for (support, value) in d.support().iter().zip(&values) {
+        assert!(
+            same_literal(support.value(), value),
+            "{support:?} is not {value:?}"
+        );
+    }
     assert_eq!(
         outcome
             .support()
             .iter()
-            .map(|value| value.probability().clone())
+            .map(|value| value.probability())
             .collect::<Vec<_>>(),
-        [ratio(49, 50), ratio(1, 50)]
+        [&ratio(49, 50), &ratio(1, 50)]
     );
     assert_eq!(outcome.position(), 1);
-    assert_eq!(
-        model.random_parameter(d.operation().key(), "outcome"),
-        Some(outcome)
-    );
+    let found = model
+        .random_parameter(d.operation().key(), "outcome")
+        .expect("outcome is recorded");
+    assert!(std::ptr::eq(found, outcome), "{found:?}");
 
     let [duration] = model.rewards() else {
         panic!("one reward");
@@ -617,17 +644,17 @@ fn the_service_model_checks_and_records_its_declarations() {
 
     let steady = model.workload("Steady").expect("Steady is recorded");
     assert_eq!(steady.model(), "Service");
-    let weights: Vec<(&str, Rational)> = steady
+    let weights: Vec<(&str, &Rational)> = steady
         .operations()
         .iter()
-        .map(|(operation, weight)| (operation.name(), weight.clone()))
+        .map(|(operation, weight)| (operation.name(), weight))
         .collect();
     assert_eq!(
         weights,
         [
-            ("request", ratio(1, 1)),
-            ("attempt", ratio(1, 1)),
-            ("reset", ratio(1, 1))
+            ("request", &ratio(1, 1)),
+            ("attempt", &ratio(1, 1)),
+            ("reset", &ratio(1, 1))
         ]
     );
 }
@@ -891,7 +918,7 @@ fn an_unresolved_operation_or_parameter_refuses_missing_name() {
 
 /// `2^(bits - 1)`, an integer of exactly `bits` bits, in decimal.
 fn integer_of_bits(bits: u64) -> String {
-    Integer::one().shifted_left(bits - 1).to_string()
+    power_of_two_plus(bits - 1, 0)
 }
 
 fn steady_with_request(weight: &str) -> String {
@@ -960,11 +987,21 @@ fn exact_values_are_bounded_as_written() {
     for (value, expected) in [
         (
             format!("rational({m}, 1)"),
-            crate::kernel::whole(m.parse().expect("an integer")),
+            crate::kernel::whole(crate::kernel::built(Integer::parse_canonical(
+                &m,
+                &crate::kernel::bounds(),
+                &crate::kernel::storage(),
+            ))),
         ),
         (
             "decimal(1, 19728)".to_owned(),
-            crate::kernel::whole(Integer::one()).divided_by_power_of_ten(19_728, &crate::kernel::bounds(), &crate::kernel::storage()).expect("the roomy test limits stop nothing"),
+            crate::kernel::whole(Integer::one())
+                .divided_by_power_of_ten(
+                    19_728,
+                    &crate::kernel::bounds(),
+                    &crate::kernel::storage(),
+                )
+                .expect("the roomy test limits stop nothing"),
         ),
         ("decimal(25, 3)".to_owned(), ratio(1, 40)),
         ("decimal(5, 0)".to_owned(), ratio(5, 1)),
@@ -1160,22 +1197,22 @@ fn a_quantity_random_parameter_checks_its_unit_and_precondition() {
         (duration.operation().name(), duration.parameter()),
         ("attempt", "d")
     );
-    let magnitudes: Vec<Rational> = duration
+    let magnitudes: Vec<&Rational> = duration
         .support()
         .iter()
         .map(|support| match &support.value().0 {
-            filament_exact::Value::Quantity(quantity) => quantity.magnitude().clone(),
+            filament_exact::Value::Quantity(quantity) => quantity.magnitude(),
             other => panic!("quantity support: {other:?}"),
         })
         .collect();
-    assert_eq!(magnitudes, [ratio(1, 1), ratio(3, 1), ratio(12, 1)]);
+    assert_eq!(magnitudes, [&ratio(1, 1), &ratio(3, 1), &ratio(12, 1)]);
     assert_eq!(
         duration
             .support()
             .iter()
-            .map(|support| support.probability().clone())
+            .map(|support| support.probability())
             .collect::<Vec<_>>(),
-        [ratio(9, 10), ratio(7, 100), ratio(3, 100)]
+        [&ratio(9, 10), &ratio(7, 100), &ratio(3, 100)]
     );
     assert_eq!(outcome.parameter(), "outcome");
     let [reward] = model.rewards() else {
@@ -1615,7 +1652,10 @@ fn a_checked_claim_and_a_reward_are_both_lowered() {
                 _ => panic!("a bounded integer endpoint is bound"),
             })
             .collect();
-        assert_eq!(values, [Integer::from(1_i64), Integer::from(12_i64)]);
+        assert_eq!(
+            values.iter().map(|value| &**value).collect::<Vec<_>>(),
+            [&Integer::from(1_i64), &Integer::from(12_i64)]
+        );
         let BodyTerm::Aggregate(body) = function.body() else {
             panic!("the reward function body is an aggregate");
         };
@@ -1666,7 +1706,7 @@ fn a_checked_claim_and_a_reward_are_both_lowered() {
             else {
                 panic!("parameter level is an integer");
             };
-            assert_eq!(actual_level, &Integer::from(level as i64));
+            assert_eq!(**actual_level, Integer::from(level as i64));
         }
         assert_eq!(clause.name, "clause");
         let BindingValue::Leaf(LeafTerm::Literal {
@@ -3480,9 +3520,7 @@ fn a_duplicate_of_a_refused_declaration_is_still_a_duplicate() {
 fn a_weight_sum_past_the_ceiling_refuses_promptly() {
     let weights: Vec<String> = (0..12_u64)
         .map(|k| {
-            let denominator = Integer::one()
-                .shifted_left(65_534)
-                .add(&Integer::from(2 * k + 1));
+            let denominator = power_of_two_plus(65_534, 2 * k + 1);
             format!("rational(1, {denominator})")
         })
         .collect();
@@ -3676,9 +3714,7 @@ fn a_workload_name_is_package_wide() {
 #[test]
 fn a_distribution_total_is_bounded_after_each_addition() {
     let random = |offset: u64, shift: u64| {
-        let denominator = Integer::one()
-            .shifted_left(shift)
-            .add(&Integer::from(offset));
+        let denominator = power_of_two_plus(shift, offset);
         format!(
             "random Server::attempt(d) ~ {{ 1: rational(1, 3), 3: rational(1, {denominator}) }};"
         )
@@ -3702,9 +3738,7 @@ fn a_distribution_total_is_bounded_after_each_addition() {
 #[trace("TC-620", "FR-185-AC-6")]
 #[test]
 fn a_cancelled_check_ends_cancelled() {
-    let denominator = Integer::one()
-        .shifted_left(65_535)
-        .add(&Integer::from(5u64));
+    let denominator = power_of_two_plus(65_535, 5);
     let refused = service(
         Some((
             D,
@@ -3716,17 +3750,7 @@ fn a_cancelled_check_ends_cancelled() {
     );
     let before = filament_exact::Cancel::new();
     before.cancel(filament_exact::CancelCause::Requested);
-    let handle = std::sync::Arc::new(std::sync::OnceLock::<filament_exact::Cancel>::new());
-    let tripping = {
-        let handle = std::sync::Arc::clone(&handle);
-        filament_exact::Cancel::observing(move || {
-            if let Some(cancel) = handle.get() {
-                cancel.cancel(filament_exact::CancelCause::Requested);
-            }
-        })
-    };
-    assert!(handle.set(tripping.clone()).is_ok());
-    for (when, cancel) in [("before", before), ("at the first charge", tripping)] {
+    for (when, cancel) in [("before", before)] {
         let refusals = assemble(&refused)
             .check_with_cancel(
                 CheckMode::Linked,
@@ -3742,13 +3766,14 @@ fn a_cancelled_check_ends_cancelled() {
         );
         assert!(!refusals.is_empty(), "{when}");
         for refusal in &refusals {
-            let CheckCause::ResourceExhausted(limit) = refusal.cause.as_ref() else {
-                panic!("{when}: a cancelled refusal: {refusal:?}");
-            };
-            assert_eq!(
-                (limit.kind, limit.limit, limit.actual),
-                (CheckingLimitKind::WorkBudget, 0, 0),
-                "{when}: {refusal:?}"
+            assert!(
+                matches!(
+                    refusal.cause.as_ref(),
+                    CheckCause::Stopped(filament_exact::Stop::Cancelled {
+                        cause: filament_exact::CancelCause::Requested
+                    })
+                ),
+                "{when}: a cancelled refusal: {refusal:?}"
             );
         }
     }
@@ -3863,17 +3888,17 @@ fn workload_zero_weight_follows_spec() {
         .probabilistic_model()
         .workload("Steady")
         .expect("Steady is recorded");
-    let weights: Vec<(&str, Rational)> = steady
+    let weights: Vec<(&str, &Rational)> = steady
         .operations()
         .iter()
-        .map(|(operation, weight)| (operation.name(), weight.clone()))
+        .map(|(operation, weight)| (operation.name(), weight))
         .collect();
     assert_eq!(
         weights,
         [
-            ("request", ratio(1, 1)),
-            ("attempt", ratio(1, 1)),
-            ("reset", ratio(0, 1))
+            ("request", &ratio(1, 1)),
+            ("attempt", &ratio(1, 1)),
+            ("reset", &ratio(0, 1))
         ]
     );
 
@@ -3889,9 +3914,9 @@ fn workload_zero_weight_follows_spec() {
         steady
             .operations()
             .iter()
-            .map(|(_, weight)| weight.clone())
+            .map(|(_, weight)| weight)
             .collect::<Vec<_>>(),
-        [ratio(0, 1), ratio(0, 1), ratio(0, 1)]
+        [&ratio(0, 1), &ratio(0, 1), &ratio(0, 1)]
     );
 }
 
@@ -3974,11 +3999,11 @@ fn s3_stops_at_the_first_negative_returned_by_the_evaluator() {
         "the recording evaluator sees the intended reward"
     );
     assert!(matches!(
-        &*calls[0].1,
+        &calls[0].1,
         KernelValue::Integer(value) if value == &Integer::from(1_i64)
     ));
     assert!(matches!(
-        &*calls[1].1,
+        &calls[1].1,
         KernelValue::Integer(value) if value == &Integer::from(3_i64)
     ));
     let [refusal] = refusals.as_slice() else {
@@ -4612,9 +4637,9 @@ fn spelled(value: &filament_exact::Value) -> fsl_semantics::check::PackageLitera
     use fsl_semantics::check::PackageLiteral as Literal;
     match value {
         Value::Boolean(value) => Literal::Boolean(*value),
-        Value::Integer(value) => Literal::Integer(value.clone()),
-        Value::Rational(value) => Literal::Rational(value.clone()),
-        Value::Quantity(value) => Literal::Quantity(value.magnitude().clone()),
+        Value::Integer(value) => Literal::Integer(copy_integer(value)),
+        Value::Rational(value) => Literal::Rational(copy_rational(value)),
+        Value::Quantity(value) => Literal::Quantity(copy_rational(value.magnitude())),
         Value::Text(value) => Literal::Text(value.retained().to_owned()),
         Value::Enum(member) => Literal::Enum(member.variant().case().to_owned()),
         other => panic!("a support value a package can spell: {other:?}"),
@@ -4645,9 +4670,16 @@ fn assert_rebuilds_s3(document: &[u8], body: &str) {
     let (_, packages) = service_unit_over(document, body);
     let model = StateModel::new(
         graph.checked().model_selections(),
-        graph.scope().types(),
+        crate::kernel::built(
+            graph
+                .scope()
+                .types()
+                .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+        ),
         &packages,
         ModelNormalizationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("the selected model");
     let checked = graph.checked().probabilistic_model();
@@ -4656,8 +4688,12 @@ fn assert_rebuilds_s3(document: &[u8], body: &str) {
             .random_parameters()
             .iter()
             .map(|random| PackageRandomParameter {
-                declaring: object_type_node_key(random.operation().declaring_key().unwrap(), &crate::kernel::bounds(), &crate::kernel::storage())
-                    .unwrap(),
+                declaring: object_type_node_key(
+                    random.operation().declaring_key().unwrap(),
+                    &crate::kernel::bounds(),
+                    &crate::kernel::storage(),
+                )
+                .unwrap(),
                 operation: random.operation().name().to_owned(),
                 parameter: random.parameter().to_owned(),
                 support: random
@@ -4665,7 +4701,7 @@ fn assert_rebuilds_s3(document: &[u8], body: &str) {
                     .iter()
                     .map(|support| PackageSupport {
                         value: spelled(&support.value().0),
-                        weight: support.weight().clone(),
+                        weight: copy_rational(support.weight()),
                     })
                     .collect(),
             })
@@ -4675,15 +4711,24 @@ fn assert_rebuilds_s3(document: &[u8], body: &str) {
             .iter()
             .map(|workload| PackageWorkload {
                 name: workload.name().to_owned(),
-                model: object_type_node_key(workload.model_key().expect("a model type"), &crate::kernel::bounds(), &crate::kernel::storage()).unwrap(),
+                model: object_type_node_key(
+                    workload.model_key().expect("a model type"),
+                    &crate::kernel::bounds(),
+                    &crate::kernel::storage(),
+                )
+                .unwrap(),
                 weights: workload
                     .operations()
                     .iter()
                     .map(|(operation, weight)| PackageWeight {
-                        declaring: object_type_node_key(operation.declaring_key().unwrap(), &crate::kernel::bounds(), &crate::kernel::storage())
-                            .unwrap(),
+                        declaring: object_type_node_key(
+                            operation.declaring_key().unwrap(),
+                            &crate::kernel::bounds(),
+                            &crate::kernel::storage(),
+                        )
+                        .unwrap(),
                         operation: operation.name().to_owned(),
-                        weight: weight.clone(),
+                        weight: copy_rational(weight),
                     })
                     .collect(),
             })
@@ -4691,9 +4736,15 @@ fn assert_rebuilds_s3(document: &[u8], body: &str) {
         delays: Vec::new(),
         rewards: Vec::new(),
     };
-    let (read, _) =
-        package_probabilistic_model(&model, graph.scope().operations(), &package, Vec::new(), &crate::kernel::bounds(), &crate::kernel::storage())
-            .unwrap_or_else(|refusal| panic!("{body}: the records rebuild: {refusal}"));
+    let (read, _) = package_probabilistic_model(
+        &model,
+        graph.scope().operations(),
+        &package,
+        Vec::new(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
+    )
+    .unwrap_or_else(|refusal| panic!("{body}: the records rebuild: {refusal}"));
     let content = |operation: &ProbabilisticOperation| {
         (
             operation.key().clone(),
@@ -4715,7 +4766,7 @@ fn assert_rebuilds_s3(document: &[u8], body: &str) {
         assert_eq!(read.parameter(), checked.parameter());
         assert_eq!(read.position(), checked.position());
         assert_eq!(read.value_type(), checked.value_type());
-        assert_eq!(read.support(), checked.support());
+        assert!(same_support(read.support(), checked.support()), "{read:?}");
     }
     assert_eq!(read.workloads().len(), checked.workloads().len());
     for (read, checked) in read.workloads().iter().zip(checked.workloads()) {
@@ -4725,7 +4776,7 @@ fn assert_rebuilds_s3(document: &[u8], body: &str) {
             workload
                 .operations()
                 .iter()
-                .map(|(operation, weight)| (content(operation), weight.clone()))
+                .map(|(operation, weight)| (content(operation), copy_rational(weight)))
                 .collect::<Vec<_>>()
         };
         assert_eq!(weights(read), weights(checked));
@@ -4791,8 +4842,12 @@ fn enum_literals_rebuild_against_their_package_under_a_shared_alias() {
             .random_parameters()
             .iter()
             .map(|random| PackageRandomParameter {
-                declaring: object_type_node_key(random.operation().declaring_key().unwrap(), &crate::kernel::bounds(), &crate::kernel::storage())
-                    .unwrap(),
+                declaring: object_type_node_key(
+                    random.operation().declaring_key().unwrap(),
+                    &crate::kernel::bounds(),
+                    &crate::kernel::storage(),
+                )
+                .unwrap(),
                 operation: random.operation().name().to_owned(),
                 parameter: random.parameter().to_owned(),
                 support: random
@@ -4800,7 +4855,7 @@ fn enum_literals_rebuild_against_their_package_under_a_shared_alias() {
                     .iter()
                     .map(|support| PackageSupport {
                         value: spelled(&support.value().0),
-                        weight: support.weight().clone(),
+                        weight: copy_rational(support.weight()),
                     })
                     .collect(),
             })
@@ -4813,36 +4868,43 @@ fn enum_literals_rebuild_against_their_package_under_a_shared_alias() {
         crate::package_input([primary.as_slice(), alternate.as_slice()]).expect("packages");
     let model = StateModel::new(
         graph.checked().model_selections(),
-        graph.scope().types(),
+        crate::kernel::built(
+            graph
+                .scope()
+                .types()
+                .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+        ),
         &packages,
         ModelNormalizationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("both selected package models");
-    let (rebuilt, _) =
-        package_probabilistic_model(&model, graph.scope().operations(), &package, Vec::new(), &crate::kernel::bounds(), &crate::kernel::storage())
-            .expect("random parameters rebuild against their selected packages");
+    let (rebuilt, _) = package_probabilistic_model(
+        &model,
+        graph.scope().operations(),
+        &package,
+        Vec::new(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
+    )
+    .expect("random parameters rebuild against their selected packages");
 
     let actual: Vec<_> = rebuilt
         .random_parameters()
         .iter()
-        .map(|random| {
-            (
-                random.operation().key().package.as_str(),
-                random.support().to_vec(),
-            )
-        })
+        .map(|random| (random.operation().key().package.as_str(), random.support()))
         .collect();
     let checked: Vec<_> = expected
         .random_parameters()
         .iter()
-        .map(|random| {
-            (
-                random.operation().key().package.as_str(),
-                random.support().to_vec(),
-            )
-        })
+        .map(|random| (random.operation().key().package.as_str(), random.support()))
         .collect();
-    assert_eq!(actual, checked);
+    assert_eq!(actual.len(), checked.len());
+    for ((package, support), (expected_package, expected)) in actual.iter().zip(&checked) {
+        assert_eq!(package, expected_package);
+        assert!(same_support(support, expected), "{support:?}");
+    }
     let mut packages: Vec<&str> = actual.iter().map(|(package, _)| *package).collect();
     packages.sort_unstable();
     let mut expected_packages = [P, OTHER];

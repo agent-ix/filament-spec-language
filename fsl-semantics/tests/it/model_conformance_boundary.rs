@@ -9,15 +9,14 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    CheckCause, ModelConformanceFailure, PackageDeclarations, RefinementObligation,
-    SemanticCheckRefusal,
+    CheckCause, ModelConformanceFailure, RefinementObligation, SemanticCheckRefusal,
 };
 use fsl_semantics::model::accounting::{
     ModelNormalizationLimits, NormalizationChargePoint, NormalizationIncomplete,
     NormalizationLimitKind,
 };
 use fsl_semantics::model::domain_package::ValueTypeRef;
-use fsl_semantics::model::intake::{admit_unit, UnitIntakeCause};
+use fsl_semantics::model::intake::UnitIntakeCause;
 use fsl_semantics::model::normalize::{EffectiveParameterType, ModelRefusalCause};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -1587,7 +1586,8 @@ fn one_actual_member_can_subset_and_redefine_the_same_parent() {
             })
             .expect("the member's effective entry");
         let rules: Vec<_> = entry
-            .derivation()
+            .derivation(&crate::kernel::bounds(), &crate::kernel::storage())
+            .expect("the roomy test limits stop nothing")
             .iter()
             .map(|fact| fact.rule.clone())
             .collect();
@@ -1677,44 +1677,6 @@ fn diamond_redefinition_walks_every_lineage_and_reports_each_verdict() {
                 && failure.cause == ModelRefusalCause::VarianceResult
                 && failure.axis == "value-type"));
         }
-    }
-}
-
-/// FR-110-AC-3: the staged admission spends the work strict admission spends.
-#[trace("FSpec-FR-110-AC-3", "FSpec-TC-196")]
-#[test]
-fn staged_admission_spends_the_work_of_strict_admission() {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    for bytes in [chain(3), diamond(3, false)] {
-        let (unit, packages) = config_unit_with_body(&bytes, NOOP);
-        let built = parse_and_build(&unit);
-        let selected = crate::kernel::admit_unit(
-            &built.selections().models,
-            &packages,
-            ModelNormalizationLimits::UNLIMITED,
-        )
-        .expect("admits");
-        let raw = fsl_cst::parse(
-            &qsl3309_parser_context,
-            fsl_foundation::SourceIdentity::new("test", "tc-196"),
-            "unit.native",
-            unit.as_bytes(),
-            fsl_cst::SyntaxLimits::default(),
-        )
-        .expect("source");
-        let declarations = crate::kernel::assemble(
-            raw.source().reference().clone(),
-            crate::TEST_PACKAGE_NAME.to_owned(),
-            built,
-            selected,
-            Vec::new(),
-        )
-        .expect("assembles");
-        assert_eq!(
-            declarations.staged_work_units(),
-            Some(declarations.types.spent())
-        );
-        assert!(declarations.types.spent() > 0);
     }
 }
 

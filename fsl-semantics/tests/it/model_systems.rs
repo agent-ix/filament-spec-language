@@ -24,9 +24,7 @@ use fsl_semantics::model::domain_package::{
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::index::ModelIndex;
 use fsl_semantics::model::key::{RULE_INHERIT, RULE_QUALIFY};
-use fsl_semantics::model::normalize::{
-    normalize, ModelRefusal, ModelRefusalCause, NormalizeOutcome,
-};
+use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause, NormalizeOutcome};
 use fsl_semantics::model::systems::{
     check_allocation, check_connection, classify, resolve_kind, AllocationCheckOutcome,
     ConditionFailure, ConnectionCheckOutcome, ConnectionOutcome, Kind,
@@ -457,10 +455,11 @@ fn y01_roleless_systems_connection_survives_model_normalization() {
 #[trace("FSpec-TC-197", "FSpec-FR-150-AC-1")]
 #[test]
 fn systems_members_have_effective_owner_entries() {
-    let view = match crate::kernel::normalize(&fixture_y(|_| {}), ModelNormalizationLimits::UNLIMITED) {
-        NormalizeOutcome::Completed(view) => view,
-        other => panic!("systems fixture must normalize: {other:?}"),
-    };
+    let view =
+        match crate::kernel::normalize(&fixture_y(|_| {}), ModelNormalizationLimits::UNLIMITED) {
+            NormalizeOutcome::Completed(view) => view,
+            other => panic!("systems fixture must normalize: {other:?}"),
+        };
     let cases = [
         ("model.Sys", "model.Sys.pump", 1),
         ("model.Sys", "model.Sys.pump.out", 1),
@@ -485,7 +484,9 @@ fn systems_members_have_effective_owner_entries() {
             1,
             "{member} must have one effective entry at its owner"
         );
-        let facts = &entries[0].derivation();
+        let facts = &entries[0]
+            .derivation(&crate::kernel::bounds(), &crate::kernel::storage())
+            .expect("the roomy test limits stop nothing");
         assert_eq!(
             facts.len(),
             qualify_facts,
@@ -505,10 +506,11 @@ fn systems_members_have_effective_owner_entries() {
 #[trace("TC-213", "FSpec-TC-197", "FSpec-FR-150-AC-1")]
 #[test]
 fn systems_members_inherit_with_ordered_duplicate_end_facts() {
-    let view = match crate::kernel::normalize(&fixture_y(|_| {}), ModelNormalizationLimits::UNLIMITED) {
-        NormalizeOutcome::Completed(view) => view,
-        other => panic!("systems subtype fixture must normalize: {other:?}"),
-    };
+    let view =
+        match crate::kernel::normalize(&fixture_y(|_| {}), ModelNormalizationLimits::UNLIMITED) {
+            NormalizeOutcome::Completed(view) => view,
+            other => panic!("systems subtype fixture must normalize: {other:?}"),
+        };
     let owner = view.type_identities()[&DeclarationKey::fixture("model.SysSub")].clone();
     for (member, expected_rules, expected_inputs) in [
         (
@@ -592,7 +594,8 @@ fn systems_members_inherit_with_ordered_duplicate_end_facts() {
             .unwrap_or_else(|| panic!("{member} is inherited by model.SysSub"));
         assert_eq!(
             entry
-                .derivation()
+                .derivation(&crate::kernel::bounds(), &crate::kernel::storage())
+                .expect("the roomy test limits stop nothing")
                 .iter()
                 .map(|fact| fact.rule.identity)
                 .collect::<Vec<_>>(),
@@ -601,7 +604,8 @@ fn systems_members_inherit_with_ordered_duplicate_end_facts() {
         );
         assert_eq!(
             entry
-                .derivation()
+                .derivation(&crate::kernel::bounds(), &crate::kernel::storage())
+                .expect("the roomy test limits stop nothing")
                 .iter()
                 .map(|fact| fact.inputs.clone())
                 .collect::<Vec<_>>(),

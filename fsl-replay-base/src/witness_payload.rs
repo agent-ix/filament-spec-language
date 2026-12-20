@@ -7,7 +7,7 @@ use std::fmt;
 /// payload by implementing this trait, never by writing into a
 /// `String`-keyed map. The common envelope carries `P: FamilyPayload` as a
 /// generic parameter and never inspects it.
-pub trait FamilyPayload: Clone + fmt::Debug {
+pub trait FamilyPayload: fmt::Debug {
     /// The payload's own measured encoded size, counted against the
     /// envelope's reader bound (FR-070-AC-7): by default its inline size; a
     /// payload holding variable-length content measures that content too.

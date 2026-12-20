@@ -163,10 +163,7 @@ pub fn validate_diagnostic_context<'a>(
                     return Err(DiagnosticReadError::UsageExceeded(item.request_index));
                 }
                 let usage = stream.usage();
-                if previous.is_some_and(|previous| {
-                    usage.work_units < previous.work_units
-                        || usage.retained_bytes < previous.retained_bytes
-                }) {
+                if previous.is_some_and(|previous| usage.retained_bytes < previous.retained_bytes) {
                     return Err(DiagnosticReadError::UsageDecreased(item.request_index));
                 }
                 previous = Some(usage);
@@ -272,10 +269,9 @@ impl DiagnosticWhere {
             type Error = DiagnosticProjectionError;
             fn visit(&mut self) -> Result<(), Self::Error> {
                 self.owner
-                    .charge(filament_exact::Charge::new(
-                        filament_exact::ChargePoint::ModelCandidate,
-                    ))
-                    .map_err(Into::into)
+                    .bounds()
+                    .poll()
+                    .map_err(|stop| DiagnosticProjectionError::Budget(BudgetStop::from(stop)))
             }
             fn reserve(&mut self, bytes: u64) -> Result<(), Self::Error> {
                 self.owner.retain(bytes.saturating_sub(self.stack))?;
@@ -422,6 +418,57 @@ pub fn output_admission_catalog(
     let catalog = failure.catalog_code();
     let code = Code::from_code(catalog.code()).expect("output admission uses a foundation code");
     (code, catalog.cause())
+}
+
+/// The catalog code and cause of a stop record. A cancel or deadline keeps
+/// its own code; every other stop names the bound kind. No stop is a verdict
+/// or an invalid input.
+#[must_use]
+pub fn stop_record_catalog(
+    record: &fsl_foundation::stop_record::StopRecord,
+) -> (Code, &'static str) {
+    use fsl_foundation::stop_record::StopCause;
+    match record.cause {
+        StopCause::Cancelled => (Code::Cancelled, "requested"),
+        StopCause::Deadline => (Code::Cancelled, "deadline"),
+        StopCause::StorageLimit => (Code::ResourceExhausted, record.cause.as_str()),
+        StopCause::ValueLimit
+        | StopCause::SearchLimit
+        | StopCause::LiveFrames
+        | StopCause::InputLimit => (Code::StageLimitExceeded, record.cause.as_str()),
+    }
+}
+
+/// Classify a kernel stop: a cancellation or deadline is `cancelled`, a value
+/// limit or storage bound is an exhausted resource, an allocator or layout
+/// failure keeps its physical cause, and a semantic stop is a broken invariant.
+#[must_use]
+pub fn stop_catalog(stop: &filament_exact::Stop) -> (Code, &'static str) {
+    use filament_exact::{PhysicalStop, Stop};
+    match stop {
+        Stop::Cancelled { .. } => (Code::Cancelled, "cancelled"),
+        Stop::ValueLimit { .. } | Stop::Physical(PhysicalStop::WorkspaceLimit { .. }) => {
+            (Code::ResourceExhausted, "insufficient-next-charge")
+        }
+        Stop::Physical(PhysicalStop::Allocation { .. }) => {
+            (Code::ResourceExhausted, "allocation-failed")
+        }
+        Stop::Physical(PhysicalStop::Capacity { .. }) => {
+            (Code::ResourceExhausted, "reservation-size-overflow")
+        }
+        Stop::Semantic(_) => (Code::RuntimeInvariant, "established-invariant-broken"),
+    }
+}
+
+/// The byte request of an allocator failure, the only stop that names one.
+#[must_use]
+pub fn stop_allocation_bytes(stop: &filament_exact::Stop) -> Option<usize> {
+    match stop {
+        filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes,
+        }) => Some(*requested_bytes),
+        _ => None,
+    }
 }
 
 /// A producer stream shared by the native model record and terminal projection.
@@ -604,8 +651,7 @@ impl RecordedDiagnosticStream {
     #[implements("FSpec-FR-331-AC-81")]
     pub fn usage_within(&self, grant: &DiagnosticGrant) -> bool {
         let usage = self.usage();
-        usage.work_units <= grant.scalar_limits.work_units
-            && usage.retained_bytes <= grant.retained_bytes
+        usage.retained_bytes <= grant.retained_bytes
     }
 
     #[implements("FR-069-AC-4")]

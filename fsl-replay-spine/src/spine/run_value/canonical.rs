@@ -450,7 +450,8 @@ impl Forms<'_> {
                 ValueType::Reference(_) => "reference",
                 ValueType::Composite(key) => match self
                     .types
-                    .composite(key.clone())
+                    .composite(key, self.bounds(), self.storage())
+                    .map_err(|stop| self.read_stop(stop, path))?
                     .ok_or(ReadStop::Fault("composite-declaration"))?
                     .shape()
                 {
@@ -480,22 +481,22 @@ impl Forms<'_> {
                             return Err(wrong_kind_at(path, "value"));
                         }
                     } else {
-                        integer_text(&object["value"], path, "value")?;
+                        integer_text(&object["value"], path, "value", self.exec)?;
                     }
                     Ok(json!({wanted: object["value"]}))
                 }
                 ValueType::Rational(_) => {
                     closed(object, &["type", "numerator", "denominator"], path)?;
-                    integer_text(&object["numerator"], path, "numerator")?;
-                    integer_text(&object["denominator"], path, "denominator")?;
+                    integer_text(&object["numerator"], path, "numerator", self.exec)?;
+                    integer_text(&object["denominator"], path, "denominator", self.exec)?;
                     Ok(native_form(object, "rational"))
                 }
                 ValueType::Decimal(_) => {
                     closed(object, &["type", "coefficient", "scale"], path)?;
-                    integer_text(&object["coefficient"], path, "coefficient")?;
-                    integer_text(&object["scale"], path, "scale")?;
+                    integer_text(&object["coefficient"], path, "coefficient", self.exec)?;
+                    integer_text(&object["scale"], path, "scale", self.exec)?;
                     let mut value = native_form(object, "decimal");
-                    let _ = integer_text(&object["scale"], path, "scale")?;
+                    let _ = integer_text(&object["scale"], path, "scale", self.exec)?;
                     value["scale"] = object["scale"].clone();
                     Ok(value)
                 }
@@ -518,13 +519,17 @@ impl Forms<'_> {
                     closed(object, &["type", "value"], path)?;
                     let text = string_member(object, "value", path)?;
                     if matches!(declared, ValueType::JsonObject) {
-                        canonical_json_result(text, JsonObject::from_json_text(text), path)?;
+                        self.canonical_json_result(
+                            text,
+                            JsonObject::from_json_text(text, self.bounds(), self.storage()),
+                            path,
+                        )?;
                     }
                     Ok(json!({"kind": wanted, "text": object["value"]}))
                 }
                 ValueType::Timestamp => {
                     closed(object, &["type", "nanoseconds"], path)?;
-                    integer_text(&object["nanoseconds"], path, "nanoseconds")?;
+                    integer_text(&object["nanoseconds"], path, "nanoseconds", self.exec)?;
                     Ok(native_form(object, wanted))
                 }
                 ValueType::Option(payload) => {
@@ -601,20 +606,16 @@ impl Forms<'_> {
                 | ValueType::CarriedQuantity(_) => {
                     if quantity_decimal {
                         closed(object, &["type", "coefficient", "scale", "unit"], path)?;
-                        integer_text(&object["coefficient"], path, "coefficient")?;
-                        integer_text(&object["scale"], path, "scale")?;
+                        integer_text(&object["coefficient"], path, "coefficient", self.exec)?;
+                        integer_text(&object["scale"], path, "scale", self.exec)?;
                         let unit = string_member(object, "unit", path)?;
-                        let unit = crate::id_text::unit_from_text(unit)
-                            .and_then(|unit| self.unit_name(&unit))
-                            .ok_or_else(|| wrong_kind_at(path, "unit"))?;
+                        let unit = self.unit_name_spelled(unit, path)?;
                         return Ok(json!({"kind": "quantity", "unit": unit,
                         "magnitude": {"kind": "decimal", "coefficient": object["coefficient"], "scale": object["scale"]}}));
                     }
                     closed(object, &["type", "numerator", "denominator", "unit"], path)?;
                     let unit = string_member(object, "unit", path)?;
-                    let unit = crate::id_text::unit_from_text(unit)
-                        .and_then(|unit| self.unit_name(&unit))
-                        .ok_or_else(|| wrong_kind_at(path, "unit"))?;
+                    let unit = self.unit_name_spelled(unit, path)?;
                     Ok(pair([
                         ("kind", Json::String("quantity".into())),
                         ("unit", Json::String(unit)),
@@ -720,18 +721,22 @@ impl Forms<'_> {
         let name = object.get("name").ok_or_else(|| {
             defect_below(Code::InvalidRuntimeInput, "missing-member", path, &["name"])
         })?;
-        let declaration = self
+        let Some(declaration) = self
             .types
             .composites()
             .find(|candidate| declaration_form(&candidate.key()).is_ok_and(|form| &form == name))
-            .filter(|candidate| {
-                (candidate.key() == *declared
-                    && matches!(candidate.shape(), CompositeShape::Union(_)))
-                    || self
-                        .types
-                        .composite_conforms(candidate.key(), declared.clone())
-            })
-            .ok_or_else(|| wrong_kind_at(path, "name"))?;
+        else {
+            return Err(wrong_kind_at(path, "name"));
+        };
+        let conforms = (declaration.key() == *declared
+            && matches!(declaration.shape(), CompositeShape::Union(_)))
+            || self
+                .types
+                .composite_conforms(&declaration.key(), declared, self.bounds(), self.storage())
+                .map_err(|stop| self.read_stop(stop, path))?;
+        if !conforms {
+            return Err(wrong_kind_at(path, "name"));
+        }
         let legacy_name = declaration_name(declaration);
         match declaration.shape() {
             CompositeShape::Record(fields) => {
@@ -842,13 +847,20 @@ impl Forms<'_> {
                 .members()
                 .keys()
                 .map(|key| {
-                    let object = ObjectId::new(key.object.clone())
-                        .map_err(|_| WriteStop::Fault("population-member-has-an-identity"))?;
-                    let value = Value::Reference(ObjectReference::new(
-                        key.universe.clone(),
-                        key.type_identity.clone(),
-                        object,
-                    ));
+                    let routed = |stop| WriteStop::Refusal(self.refusal_of(stop));
+                    let object =
+                        ObjectId::construct(key.object.clone(), self.bounds(), self.storage())
+                            .map_err(routed)?;
+                    let value = Value::Reference(
+                        ObjectReference::construct(
+                            key.universe.clone(),
+                            key.type_identity.clone(),
+                            object,
+                            self.bounds(),
+                            self.storage(),
+                        )
+                        .map_err(routed)?,
+                    );
                     self.canonical_writer
                         .ok_or(WriteStop::Fault("canonical-call-has-typed-writer"))?(
                         &value
@@ -865,19 +877,35 @@ impl Forms<'_> {
     }
 }
 
-fn canonical_json_result(
-    text: &str,
-    parsed: Result<JsonObject, filament_exact::JsonObjectError>,
-    path: &Path,
-) -> Result<(), ReadStop> {
-    match parsed {
-        Ok(value) if value.canonical_text() == text => Ok(()),
-        Ok(_) | Err(filament_exact::JsonObjectError::InvalidJson) => {
-            Err(defect(Code::InvalidRuntimeInput, "invalid-value", path))
+impl Forms<'_> {
+    /// Whether `text` is the canonical JSON it parsed to. Malformed JSON is
+    /// an input defect; any other stop is the route's.
+    fn canonical_json_result(
+        &self,
+        text: &str,
+        parsed: Result<JsonObject, Stop>,
+        path: &Path,
+    ) -> Result<(), ReadStop> {
+        match parsed {
+            Ok(value) if value.canonical_text() == text => Ok(()),
+            Ok(_) => Err(defect(Code::InvalidRuntimeInput, "invalid-value", path)),
+            Err(stop) => Err(self.read_stop(stop, path)),
         }
-        Err(filament_exact::JsonObjectError::Allocation) => {
-            Err(ReadStop::Fault("canonical-json-storage"))
-        }
+    }
+
+    /// The name of the unit the identity text `text` spells.
+    fn unit_name_spelled(&self, text: &str, path: &Path) -> Result<String, ReadStop> {
+        let limits = crate::id_text::WireLimits::new(self.bounds(), self.storage());
+        let unit = match crate::id_text::unit_from_text(text, &limits)
+            .map_err(|stop| self.read_stop(stop, path))?
+        {
+            Some(crate::id_text::UnitSpelling::Declared(node)) => UnitId::Declared(node),
+            Some(crate::id_text::UnitSpelling::Compound(unit)) => unit,
+            None => return Err(wrong_kind_at(path, "unit")),
+        };
+        self.unit_name(&unit)
+            .map_err(|stop| self.read_stop(stop, path))?
+            .ok_or_else(|| wrong_kind_at(path, "unit"))
     }
 }
 

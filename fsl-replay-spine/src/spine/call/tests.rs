@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
-use crate::limits::spine_limits::default_accounting;
 use crate::spine::{compose, DependencyInput};
 use filament_checked::key::DeclarationKey;
-use filament_exact::{
-    BoundViolation, CardinalityBound, CollectionKind, Incomplete, Integer, Undefined, Value,
-};
+use filament_exact::{BoundViolation, CardinalityBound, CollectionKind, Integer, Undefined, Value};
 use filament_semantic_value::catalog::projection::{FieldFormatter, ProjectionFailure};
 use filament_semantic_value::catalog::{
     CatalogCoded, UndefinedCoded, UndefinedReason, UndefinedRecord,
@@ -199,7 +196,14 @@ pub(crate) use super::fixtures::*;
 
 /// A distinct fixture population.
 fn population(seed: u8) -> filament_exact::PopulationId {
-    filament_exact::PopulationId::new(crate::spine::fixture_ids::node(seed))
+    let bounds = crate::route::test_bounds();
+    let exec = crate::route::route_exec(&bounds);
+    filament_exact::PopulationId::construct(
+        crate::spine::fixture_ids::node(seed),
+        exec.bounds(),
+        exec.storage().budget(),
+    )
+    .expect("a fixture population id is well formed")
 }
 
 fn call(function: &str, arguments: Vec<CallArgument>) -> Call {
@@ -210,7 +214,7 @@ fn call(function: &str, arguments: Vec<CallArgument>) -> Call {
         snapshot: None,
         function: function.to_owned(),
         arguments,
-        accounting: default_accounting(1_000_000),
+        accounting: crate::route::test_limits(),
         supplied: Default::default(),
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -421,7 +425,7 @@ fn tc_792_source_compiled_lookup_driver_preserves_present_and_absent_paths() {
                         value: Value::Reference(reference),
                     },
                 ],
-                accounting: default_accounting(1_000_000),
+                accounting: crate::route::test_limits(),
                 supplied: Default::default(),
                 backend: filament_eval::ExecutionBackendChoice::Interpreter,
                 live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -451,10 +455,10 @@ fn tc_792_source_driver_admits_unused_parameters_before_body_evaluation() {
         "function unused using v(p: Population<M::Gadget>[1], r: M::Gadget): Boolean pure { true }",
     );
     let (objects, population, _, present) = lookup_driver_context(&fixture);
-    let foreign_universe = filament_exact::ObjectReference::new(
+    let foreign_universe = crate::spine::fixture_ids::object_reference(
         crate::spine::fixture_ids::universe(0xa5),
         present.object_type().clone(),
-        present.object().clone(),
+        present.object().as_str(),
     );
     let refusal = run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
         fixture_unit("tc-792-lookup.native", &fixture.source),
@@ -477,7 +481,7 @@ fn tc_792_source_driver_admits_unused_parameters_before_body_evaluation() {
                     value: Value::Reference(foreign_universe),
                 },
             ],
-            accounting: default_accounting(1_000_000),
+            accounting: crate::route::test_limits(),
             supplied: Default::default(),
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -515,7 +519,7 @@ fn tc_792_source_driver_binding_precedence_precedes_value_admission() {
                 parameter: "p".to_owned(),
                 value: Value::Boolean(true),
             }],
-            accounting: default_accounting(1_000_000),
+            accounting: crate::route::test_limits(),
             supplied: Default::default(),
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -560,7 +564,7 @@ fn tc_792_source_driver_cancellation_returns_no_lookup_result() {
                     value: Value::Boolean(true),
                 },
             ],
-            accounting: default_accounting(1_000_000),
+            accounting: crate::route::test_limits(),
             supplied: Default::default(),
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -595,7 +599,7 @@ fn tc_792_typed_call_contract_is_not_an_integer_only_facade() {
             parameter: "w".to_owned(),
             value: Value::Boolean(true),
         }],
-        accounting: default_accounting(1_000_000),
+        accounting: crate::route::test_limits(),
         supplied: Default::default(),
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -618,10 +622,10 @@ fn tc_792_typed_call_contract_is_not_an_integer_only_facade() {
 
 #[test]
 fn typed_model_values_bind_without_integer_coercion() {
-    let reference = filament_exact::ObjectReference::new(
+    let reference = crate::spine::fixture_ids::object_reference(
         crate::spine::fixture_ids::universe(1),
         crate::spine::fixture_ids::effective(2),
-        filament_exact::ObjectId::new("g1").unwrap(),
+        "g1",
     );
     let population = population(3);
     let bound = bind_arguments(
@@ -1165,8 +1169,8 @@ fn tc_792_reference_exact_subtype_and_unrelated_vectors_use_model_conformance() 
 
 #[test]
 #[trace("TC-792", "FR-100-AC-14", "FR-100-AC-16", "FR-100-AC-17")]
-fn tc_792_lookup_present_absent_malformed_and_accounting_vectors_preserve_owners() {
-    use filament_exact::{LimitKind, Meter};
+fn tc_792_lookup_present_absent_malformed_and_cancelled_vectors_preserve_owners() {
+    use filament_exact::{Cancel, CancelCause};
     use filament_semantic_value::absence::AbsenceMode;
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::population::{
@@ -1202,28 +1206,27 @@ fn tc_792_lookup_present_absent_malformed_and_accounting_vectors_preserve_owners
         type_identity: type_identity.clone(),
         object: object.to_vec(),
     };
-    let mut present_meter = Meter::new(default_accounting(1_000_000));
+    let bounds = crate::route::test_bounds();
+    let exec = crate::route::route_exec(&bounds);
     let present = lookup(
         &binding,
         &object_type,
         &key(b"present"),
         AbsenceMode::Refused,
-        &mut present_meter,
+        &exec,
     );
     assert!(matches!(
         present,
         LookupOutcome::Completed(Some(reference))
             if reference.key().object == "present"
     ));
-    assert!(present_meter.consumed(LimitKind::WorkUnits) > 0);
 
-    let mut absent_meter = Meter::new(default_accounting(1_000_000));
     let absent = lookup(
         &binding,
         &object_type,
         &key(b"absent"),
         AbsenceMode::Refused,
-        &mut absent_meter,
+        &exec,
     );
     assert!(matches!(
         absent,
@@ -1236,7 +1239,7 @@ fn tc_792_lookup_present_absent_malformed_and_accounting_vectors_preserve_owners
         &object_type,
         &key(&[0xff, 0xfe]),
         AbsenceMode::Refused,
-        &mut Meter::new(default_accounting(1_000_000)),
+        &exec,
     );
     assert!(matches!(
         malformed,
@@ -1244,14 +1247,18 @@ fn tc_792_lookup_present_absent_malformed_and_accounting_vectors_preserve_owners
             if matches!(refusal.cause, ModelRefusalCause::AbsentKey { ref key, .. } if key == &vec![0xff, 0xfe])
     ));
 
-    let exhausted = lookup(
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    let cancelled_bounds = crate::route::route_bounds(crate::route::test_limits(), &cancel);
+    let cancelled_exec = crate::route::route_exec(&cancelled_bounds);
+    let stopped = lookup(
         &binding,
         &object_type,
         &key(b"present"),
         AbsenceMode::Refused,
-        &mut Meter::new(default_accounting(0)),
+        &cancelled_exec,
     );
-    assert!(matches!(exhausted, LookupOutcome::Incomplete(_)));
+    assert!(matches!(stopped, LookupOutcome::Stopped(_)));
 }
 
 /// FR-100-AC-1/AC-7 (TC-450 step 1, TC-452 step 1): `seven()` completes
@@ -1432,22 +1439,27 @@ fn tc_451_step_6_compile_refusals_carry_their_own_stage() {
     assert_eq!(refusal.code(), Code::IllTyped);
 }
 
-/// FR-100-AC-6 (TC-451 step 7): `work_units` 0 exhausts before the
-/// charge, reported `incomplete` at `work_units`.
+/// FR-100-AC-6 (TC-451 step 7): a one-bit integer limit stops the call
+/// before it produces `7`, reported `incomplete` at `value.integer_bits`.
 #[trace("TC-451", "FR-100-AC-6")]
 #[test]
-fn tc_451_step_7_zero_work_units_is_incomplete() {
+fn tc_451_step_7_a_one_bit_integer_limit_is_incomplete() {
     let outcome = run_fixture(FIXTURE, &call("seven", vec![])).unwrap();
     assert!(matches!(outcome, CallOutcome::Completed(_)));
     let starved = Call {
-        accounting: default_accounting(0),
+        accounting: filament_exact::ValueLimits {
+            integer_bits: 1,
+            ..crate::route::test_limits()
+        },
         ..call("seven", Vec::new())
     };
     let outcome = run_fixture(FIXTURE, &starved).unwrap();
     let CallOutcome::Incomplete(incomplete) = outcome else {
         panic!("expected an incomplete outcome, got {outcome:?}");
     };
-    assert_eq!(incomplete.limits_field(), "work_units");
+    assert_eq!(incomplete.record.cause.as_str(), "value-limit");
+    assert_eq!(incomplete.record.setting, Some("value.integer_bits"));
+    assert_eq!(incomplete.record.bound, Some(1));
 }
 
 fn run_limited(limits: SpineLimits, call: &Call) -> Result<CallOutcome, Box<RunRefusal>> {
@@ -1465,45 +1477,6 @@ fn run_limited(limits: SpineLimits, call: &Call) -> Result<CallOutcome, Box<RunR
 
 fn run_fixture_call(call: &Call) -> CallOutcome {
     run_fixture(FIXTURE, call).expect("the fixture compiles")
-}
-
-/// FR-277-AC-3 (TC-758 step 6): `execute` with `work_units` one below what
-/// the call needs returns `Incomplete` carrying the limit kind, the
-/// configured value, the counter at the failed charge and the field name.
-#[trace("TC-758", "FR-277-AC-3")]
-#[test]
-fn an_execute_accounting_limit_carries_its_kind_bound_counter_and_field() {
-    let with_work = |work_units: u64| Call {
-        accounting: default_accounting(work_units),
-        ..call("seven", Vec::new())
-    };
-    let needed = (0..=1_000)
-        .find(|work| {
-            matches!(
-                run_fixture_call(&with_work(*work)),
-                CallOutcome::Completed(_)
-            )
-        })
-        .expect("the call completes under a small work bound");
-    assert!(needed > 0, "the call charges work");
-    let CallOutcome::Incomplete(incomplete) = run_fixture_call(&with_work(needed - 1)) else {
-        panic!("one work unit short must be incomplete");
-    };
-    assert_eq!(
-        incomplete.record.limit_kind,
-        filament_exact::LimitKind::WorkUnits
-    );
-    assert_eq!(incomplete.record.limit, needed - 1);
-    assert_eq!(incomplete.limits_field(), "work_units");
-    assert!(incomplete.record.consumed <= incomplete.record.limit);
-    assert!(
-        incomplete.counter() > Integer::from(incomplete.record.limit),
-        "the counter at the failed charge is past the bound"
-    );
-    assert_eq!(
-        incomplete.counter(),
-        Integer::from(incomplete.record.consumed).add(&incomplete.record.next_charge)
-    );
 }
 
 /// FR-285-AC-5 (TC-769 step 5): a stage limit reached by `run`'s compile
@@ -1593,7 +1566,7 @@ fn evaluation(outcome: FamilyOutcome<Value>) -> filament_eval::Evaluation {
         outcome,
         location: Some(fixture_f_location()),
         losses: Vec::new(),
-        frame_depth: 0,
+        stop: None,
         peak_live_occurrences: 0,
     }
 }
@@ -1622,6 +1595,8 @@ impl IncompleteCoded for ProjectedIncomplete {
 #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
 #[test]
 fn convert_outcome_preserves_funded_incomplete_fields() {
+    let bounds = crate::route::test_bounds();
+    let exec = crate::route::route_exec(&bounds);
     let compiled = compose(
         source(),
         "tc-452-f.native",
@@ -1637,6 +1612,7 @@ fn convert_outcome_preserves_funded_incomplete_fields() {
         ))),
         compiled.checked.package().checker_record(),
         &[],
+        &exec,
     )
     .expect("funded projection maps to a semantic family incomplete");
     let CallOutcome::FamilyIncomplete(mut snapshot) = outcome else {
@@ -1664,6 +1640,8 @@ fn convert_outcome_preserves_funded_incomplete_fields() {
 #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
 #[test]
 fn convert_outcome_returns_typed_projection_exhaustion() {
+    let bounds = crate::route::test_bounds();
+    let exec = crate::route::route_exec(&bounds);
     let compiled = compose(
         source(),
         "tc-452-f.native",
@@ -1679,6 +1657,7 @@ fn convert_outcome_returns_typed_projection_exhaustion() {
         ))),
         compiled.package.checker_record(),
         &[],
+        &exec,
     )
     .expect("projection exhaustion stays an incomplete result");
     let CallOutcome::FamilyIncomplete(mut snapshot) = outcome else {
@@ -1751,8 +1730,11 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
     )
     .unwrap()];
 
-    let convert =
-        |outcome: FamilyOutcome<Value>| convert_outcome(evaluation(outcome), graph, &sources);
+    let bounds = crate::route::test_bounds();
+    let exec = crate::route::route_exec(&bounds);
+    let convert = |outcome: FamilyOutcome<Value>| {
+        convert_outcome(evaluation(outcome), graph, &sources, &exec)
+    };
 
     // Completed: each value kind.
     for (value, expected) in [
@@ -1789,10 +1771,10 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
         }
         other => panic!("{other:?}"),
     }
-    let reference = filament_exact::ObjectReference::new(
+    let reference = crate::spine::fixture_ids::object_reference(
         crate::spine::fixture_ids::universe(4),
         crate::spine::fixture_ids::effective(5),
-        filament_exact::ObjectId::new("g1").unwrap(),
+        "g1",
     );
     match convert(FamilyOutcome::Evaluated(Outcome::Completed(
         Value::Reference(reference.clone()),
@@ -1819,7 +1801,11 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
             bound: CardinalityBound::new(1, 3).unwrap(),
             count,
         };
-        match convert(FamilyOutcome::Evaluated(Outcome::Refused(refusal))).unwrap() {
+        match convert(FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+            SemanticStop::Refused(refusal),
+        ))))
+        .unwrap()
+        {
             CallOutcome::Refused(CallRefusal::Record {
                 code,
                 fields,
@@ -1981,7 +1967,11 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
             ),
         ];
         for (refusal, code, cause, expected_fields) in kernel_value_refusals {
-            match convert(FamilyOutcome::Evaluated(Outcome::Refused(refusal.clone()))).unwrap() {
+            match convert(FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                SemanticStop::Refused(refusal.clone()),
+            ))))
+            .unwrap()
+            {
                 CallOutcome::Refused(CallRefusal::Record {
                     code: got_code,
                     fields,
@@ -2007,7 +1997,11 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
         let required = crate::spine::fixture_ids::universe(0x01);
         let supplied = crate::spine::fixture_ids::universe(0x02);
         let refusal = Refusal::ForeignReference { required, supplied };
-        match convert(FamilyOutcome::Evaluated(Outcome::Refused(refusal))).unwrap() {
+        match convert(FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+            SemanticStop::Refused(refusal),
+        ))))
+        .unwrap()
+        {
             CallOutcome::Refused(CallRefusal::Record {
                 code,
                 fields,
@@ -2035,11 +2029,11 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
     }
 
     // `CheckedInvariant`: an internal failure, not a `refused` outcome.
-    let err = convert(FamilyOutcome::Evaluated(Outcome::Refused(
-        Refusal::CheckedInvariant {
+    let err = convert(FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+        SemanticStop::Refused(Refusal::CheckedInvariant {
             cause: filament_exact::CheckedInvariantCause::EqualityOperandSourceNotAdmitted,
-        },
-    )))
+        }),
+    ))))
     .unwrap_err();
     assert!(matches!(
         *err,
@@ -2048,9 +2042,9 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
     ));
 
     for cause in fsl_semantics::check::received_kernel_causes() {
-        let err = convert(FamilyOutcome::Evaluated(Outcome::Refused(
-            Refusal::CheckedInvariant { cause },
-        )))
+        let err = convert(FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+            SemanticStop::Refused(Refusal::CheckedInvariant { cause }),
+        ))))
         .unwrap_err();
         assert!(matches!(*err, RunRefusal::Fault(ref fault)
             if fault.stage() == "S6a"
@@ -2068,23 +2062,37 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
         (Undefined::SumOutOfDomain, "sum-out-of-domain"),
         (Undefined::MalformedNumber, "malformed-number"),
     ] {
-        match convert(FamilyOutcome::Evaluated(Outcome::Undefined(reason))).unwrap() {
+        match convert(FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+            SemanticStop::Undefined(reason),
+        ))))
+        .unwrap()
+        {
             CallOutcome::Undefined { reason, .. } => assert_eq!(reason, spelling),
             other => panic!("{other:?}"),
         }
     }
 
-    // Incomplete at `work_units`.
-    let incomplete = Incomplete {
-        limit_kind: filament_exact::LimitKind::WorkUnits,
-        limit: 0,
-        consumed: 0,
-        next_charge: Integer::from(1i64),
-        charge_point: filament_exact::ChargePoint::IntegerArithmeticOperands,
+    // A value limit is the incomplete outcome and keeps its observed cause (R8).
+    let value_limit = Stop::ValueLimit {
+        limit: filament_exact::LimitKind::IntegerBits,
+        bound: 8,
+        needed: filament_exact::Needed::Exact(9),
     };
-    match convert(FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete))).unwrap() {
+    match convert(FamilyOutcome::Evaluated(Outcome::Stopped(value_limit))).unwrap() {
         CallOutcome::Incomplete(incomplete) => {
-            assert_eq!(incomplete.limits_field(), "work_units");
+            assert_eq!(incomplete.record.cause.as_str(), "value-limit");
+            assert_eq!(incomplete.record.setting, Some("value.integer_bits"));
+            assert_eq!(incomplete.record.bound, Some(8));
+        }
+        other => panic!("{other:?}"),
+    }
+    // A cancellation is the incomplete outcome too, never a verdict.
+    let cancelled = Stop::Cancelled {
+        cause: filament_exact::CancelCause::Requested,
+    };
+    match convert(FamilyOutcome::Evaluated(Outcome::Stopped(cancelled))).unwrap() {
+        CallOutcome::Incomplete(incomplete) => {
+            assert_eq!(incomplete.record.cause.as_str(), "cancelled");
         }
         other => panic!("{other:?}"),
     }
@@ -2276,7 +2284,7 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
 #[trace("TC-786", "FR-100-AC-10")]
 #[test]
 fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
-    use filament_exact::{CardinalityBound, CollectionType, Integer, IntegerInterval, Meter};
+    use filament_exact::{CardinalityBound, CollectionType, Integer, IntegerInterval};
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use filament_semantic_value::declaration::{
         CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
@@ -2285,6 +2293,8 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
     use fsl_forms::Expression;
     use fsl_semantics::check::PackageDeclarations;
 
+    let bounds = crate::route::test_bounds();
+    let exec = crate::route::route_exec(&bounds);
     let pos = ValueType::Int(IntegerInterval::spanning(
         Integer::one(),
         Integer::from(9_i64),
@@ -2351,14 +2361,17 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
             .into_iter()
             .map(|value| Value::Integer(Integer::from(value)))
             .collect();
-        filament_exact::form_collection(
+        match filament_exact::form_collection(
             q_collection_type,
             elements,
-            &mut Meter::new(default_accounting(u64::MAX)),
-        )
-        .unwrap()
-        .completed()
-        .expect("q admits its own declared bound")
+            exec.bounds(),
+            exec.storage().budget(),
+        ) {
+            filament_exact::Outcome::Completed(value) => value,
+            filament_exact::Outcome::Stopped(stop) => {
+                panic!("q admits its own declared bound, got {stop:?}")
+            }
+        }
     };
     let evaluate = |q_value: Value| {
         package
@@ -2366,7 +2379,7 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
                 &checked,
                 vec![q_value],
                 &ObjectEnvironment::default(),
-                &mut Meter::new(default_accounting(u64::MAX)),
+                &exec,
             )
             .unwrap()
     };
@@ -2376,7 +2389,9 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
         assert!(
             matches!(
                 evaluation.outcome,
-                FamilyOutcome::Evaluated(Outcome::Undefined(Undefined::SumOutOfDomain))
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                    SemanticStop::Undefined(Undefined::SumOutOfDomain)
+                )))
             ),
             "{elements:?}: {:?}",
             evaluation.outcome
@@ -2386,7 +2401,7 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
             Some(&sum_node),
             "{elements:?}: located at the sum node"
         );
-        let outcome = convert_outcome(evaluation, package.checker_record(), &[]).unwrap();
+        let outcome = convert_outcome(evaluation, package.checker_record(), &[], &exec).unwrap();
         assert_eq!(outcome.category().exit_code(), 10, "{elements:?}");
         match outcome {
             CallOutcome::Undefined { reason, .. } => assert_eq!(reason, "sum-out-of-domain"),
@@ -2394,7 +2409,8 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
         }
     }
 
-    let completed = convert_outcome(evaluate(q(vec![4])), package.checker_record(), &[]).unwrap();
+    let completed =
+        convert_outcome(evaluate(q(vec![4])), package.checker_record(), &[], &exec).unwrap();
     assert_eq!(completed.category().exit_code(), 0);
     match completed {
         CallOutcome::Completed(CallValue::Integer(value)) => assert_eq!(value.to_string(), "4"),
@@ -2573,30 +2589,6 @@ fn changing_s3_nodes_alone_keeps_the_other_checking_limits() {
     };
     assert_eq!(limit.setting(), Setting::S3Nodes);
     assert_eq!(limit.configured_bound(), 1);
-}
-
-/// FR-277-AC-3 (TC-758 step 6): for a high-water counter the counter at the
-/// failed charge is the denied size itself, not the consumed value plus it;
-/// for a cumulative counter it is the sum.
-#[trace("TC-758", "FR-277-AC-3")]
-#[test]
-fn counter_is_the_denied_size_for_a_high_water_limit_and_the_sum_for_a_cumulative_one() {
-    let record = |limit_kind| Incomplete {
-        limit_kind,
-        limit: 8,
-        consumed: 5,
-        next_charge: Integer::from(9_u64),
-        charge_point: filament_exact::ChargePoint::IntegerArithmeticOperands,
-    };
-    let incomplete = |limit_kind| CallIncomplete {
-        record: record(limit_kind),
-        location: None,
-    };
-    let high_water = incomplete(filament_exact::LimitKind::IntegerBits);
-    assert_eq!(high_water.counter(), Integer::from(9_u64));
-    assert_eq!(high_water.limits_field(), "integer_bits");
-    let cumulative = incomplete(filament_exact::LimitKind::WorkUnits);
-    assert_eq!(cumulative.counter(), Integer::from(14_u64));
 }
 
 /// A membership query that reserved no storage is the `resource_exhausted`

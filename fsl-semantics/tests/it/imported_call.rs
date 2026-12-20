@@ -18,7 +18,7 @@ use filament_semantic_value::checking::CheckingLimits;
 use fsl_forms::build_unit;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_semantics::check::SourceCheckedGraph;
-use fsl_semantics::check::{AdmittedImport, PackageDeclarations, SemanticCheckRefusal};
+use fsl_semantics::check::{AdmittedImport, SemanticCheckRefusal};
 use fsl_semantics::library::{ImportView, LibraryName, LibraryPackage};
 use fsl_semantics::model::intake::SelectedModels;
 use ix_trace_rs::trace;

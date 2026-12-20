@@ -374,11 +374,11 @@ pub(super) struct KeyScope<'a> {
 impl<'a> KeyScope<'a> {
     pub(super) fn new(
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        ctx: &EvalContext<'a>,
+        route: &impl KeyRoute<'a>,
     ) -> Self {
         Self {
             identity,
-            admission: KeyAdmission::new(ctx),
+            admission: KeyAdmission::new(route),
             refused: RefCell::new(None),
         }
     }

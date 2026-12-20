@@ -22,7 +22,11 @@ fn shared_native_fields_preserve_the_original_product_and_its_model_owner() {
         .expect("the same declared object type");
     let second = fixture
         .model
-        .fields_shared(&key.clone(), &crate::kernel::bounds(), &crate::kernel::storage())
+        .fields_shared(
+            &key.clone(),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
+        )
         .expect("repeat native getter")
         .expect("the same declared object type");
     assert!(
@@ -52,7 +56,11 @@ fn shared_native_fields_preserve_the_original_product_and_its_model_owner() {
     };
     assert!(fixture
         .model
-        .fields_shared(&missing, &crate::kernel::bounds(), &crate::kernel::storage())
+        .fields_shared(
+            &missing,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage()
+        )
         .expect("native unknown-key result")
         .is_none());
 }

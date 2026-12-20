@@ -63,7 +63,10 @@ impl ProtocolAnalysisRecord {
         key: ProtocolAnalysisKey,
         settlement: &ProtocolAnalysisSettlement,
         witness: Option<&SeparatingWitnessRecord>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, ProtocolRecordError> {
+        let w = fsl_foundation::identity_text::WireLimits::new(bounds, storage);
         if settlement.basis.is_decisive() != witness.is_some() {
             return Err(ProtocolRecordError::BasisWitness);
         }
@@ -74,11 +77,13 @@ impl ProtocolAnalysisRecord {
             truth: settlement.truth,
             basis: settlement.basis,
             settlement: entry,
-            witness: witness.map(ProtocolWitnessWire::of).transpose()?,
+            witness: witness
+                .map(|witness| ProtocolWitnessWire::of(witness, &w))
+                .transpose()?,
             key,
         };
         record
-            .validate()
+            .validate(&w)
             .map_err(|refusal| ProtocolRecordError::Refused(Box::new(refusal)))?;
         Ok(record)
     }
@@ -158,9 +163,11 @@ impl ProtocolAnalysisRecord {
         &self,
         record: &SeparatingWitnessRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<bool, CauseCodecError> {
         match self.witness.as_ref() {
-            Some(witness) => witness.equal_record_using(record, owner),
+            Some(witness) => witness.equal_record_using(record, owner, bounds, storage),
             None => Ok(false),
         }
     }
@@ -213,13 +220,19 @@ impl ProtocolAnalysisRecord {
             basis: document.basis,
             witness: document.witness,
         };
-        record.validate()?;
+        // The stored-document reader has no caller route: its identity reads
+        // run under the fixed serde wire limits.
+        let (bounds, storage) = crate::shared_wire::serde_context();
+        record.validate(&fsl_foundation::identity_text::WireLimits::new(bounds, storage))?;
         Ok(record)
     }
 
     /// The rules of FSpec FR-352 "Protocol-analysis result" beyond the
     /// closed member shapes.
-    fn validate(&self) -> Result<(), NativeRunReadError> {
+    fn validate(
+        &self,
+        w: &fsl_foundation::identity_text::WireLimits<'_>,
+    ) -> Result<(), NativeRunReadError> {
         use Execution as E;
         use ResultLabel as L;
         use SettlementBasis as B;
@@ -279,7 +292,7 @@ impl ProtocolAnalysisRecord {
             | ProtocolSettlementEntry::Incomplete { .. } => {}
         }
         match &self.witness {
-            Some(witness) if self.basis.is_decisive() => witness.validate()?,
+            Some(witness) if self.basis.is_decisive() => witness.validate(w)?,
             None if !self.basis.is_decisive() => {}
             _ => return Err(invalid("witness", "presence disagrees with basis")),
         }

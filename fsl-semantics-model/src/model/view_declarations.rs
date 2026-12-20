@@ -4,18 +4,204 @@
 //! [`ViewEntry`] is the one owned declaration value, shared by the
 //! checked-package writer and the strict reader. A reader of a view reads
 //! [`Declarations`], and each item as a [`DeclarationRef`]: the original key,
-//! the type flag and the visibility are borrowed or copied, and the identity,
-//! the owner and the derivation are built as owned values when asked for.
+//! the type flag, the visibility and the owner are borrowed or shared, and
+//! the identity and the derivation are built as owned values, under the
+//! caller's bounds and storage, when asked for. Comparing, printing and the
+//! link reader read them in place and build nothing.
 //!
 //! [`Declarations`] reads either a view's compact rows or a list of owned
 //! entries, such as the one the strict reader rebuilds from a package.
 
+use std::cmp::Ordering;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use crate::model::key::{EffectiveDeclarationPreimage, EffectiveId, Fact};
+use crate::model::key::{
+    effective_id_of, EffectiveDeclarationPreimage, EffectiveId, Fact, RuleRef,
+};
 use crate::model::normalize::ViewEntry;
 use crate::model::view_rows::RowStore;
 use filament_checked::key::DeclarationKey;
+use filament_exact::{Bounds, Stop, StorageBudget};
+
+/// An effective identity read in place: one a declaration holds, or a
+/// view row's `{owner, original}` pair, which is the identity whose owner
+/// chain is the owner's followed by the original. Two are equal, hash and
+/// order as the [`EffectiveId`]s they stand for.
+#[derive(Clone, Copy)]
+pub(crate) enum IdRef<'v> {
+    Held(&'v EffectiveId),
+    Row {
+        owner: Option<&'v EffectiveId>,
+        original: &'v DeclarationKey,
+    },
+}
+
+impl<'v> IdRef<'v> {
+    /// The owner chain's length.
+    fn depth(self) -> usize {
+        match self {
+            Self::Held(id) => id.owner_chain().len(),
+            Self::Row { owner, .. } => owner.map_or(0, |owner| owner.owner_chain().len()) + 1,
+        }
+    }
+
+    /// The owner chain's `(package, node)` keys, the root type first.
+    fn parts(self) -> impl Iterator<Item = (&'v str, &'v str)> {
+        let (chain, last) = match self {
+            Self::Held(id) => (id.owner_chain(), None),
+            Self::Row { owner, original } => (
+                owner.map_or(&[][..], |owner| owner.owner_chain()),
+                Some(original),
+            ),
+        };
+        chain
+            .iter()
+            .map(|key| (key.package(), key.node()))
+            .chain(last.map(|key| (key.package.as_str(), key.node.as_str())))
+    }
+
+    /// The owned identity.
+    ///
+    /// # Errors
+    ///
+    /// As [`effective_id_of`], for a row's pair.
+    pub(crate) fn to_owned(
+        self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<EffectiveId, Stop> {
+        match self {
+            Self::Held(id) => Ok(id.clone()),
+            Self::Row { owner, original } => effective_id_of(owner, original, bounds, storage),
+        }
+    }
+}
+
+impl PartialEq for IdRef<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.depth() == other.depth() && self.parts().eq(other.parts())
+    }
+}
+
+impl Eq for IdRef<'_> {}
+
+impl Ord for IdRef<'_> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.depth()
+            .cmp(&other.depth())
+            .then_with(|| self.parts().cmp(other.parts()))
+    }
+}
+
+impl PartialOrd for IdRef<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Hash for IdRef<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.depth().hash(state);
+        for part in self.parts() {
+            part.hash(state);
+        }
+    }
+}
+
+impl std::fmt::Debug for IdRef<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EffectiveId")?;
+        f.debug_list().entries(self.parts()).finish()
+    }
+}
+
+/// The producer keys a fact consumed, read in place.
+#[derive(Clone, Copy)]
+pub(crate) enum Inputs<'v> {
+    Keys(&'v [DeclarationKey]),
+    One(&'v DeclarationKey),
+    Two(&'v DeclarationKey, &'v DeclarationKey),
+}
+
+impl<'v> Inputs<'v> {
+    pub(crate) fn iter(self) -> impl Iterator<Item = &'v DeclarationKey> {
+        let (keys, first, second) = match self {
+            Self::Keys(keys) => (keys, None, None),
+            Self::One(only) => (&[][..], Some(only), None),
+            Self::Two(first, second) => (&[][..], Some(first), Some(second)),
+        };
+        keys.iter().chain(first).chain(second)
+    }
+
+    pub(crate) fn first(self) -> Option<&'v DeclarationKey> {
+        self.iter().next()
+    }
+
+    /// The one input, when there is exactly one.
+    pub(crate) fn single(self) -> Option<&'v DeclarationKey> {
+        match self {
+            Self::One(only) | Self::Keys([only]) => Some(only),
+            Self::Keys(_) | Self::Two(..) => None,
+        }
+    }
+
+    /// The two inputs, when there are exactly two.
+    pub(crate) fn pair(self) -> Option<(&'v DeclarationKey, &'v DeclarationKey)> {
+        match self {
+            Self::Two(first, second) | Self::Keys([first, second]) => Some((first, second)),
+            Self::Keys(_) | Self::One(_) => None,
+        }
+    }
+
+    pub(crate) fn to_vec(self) -> Vec<DeclarationKey> {
+        self.iter().cloned().collect()
+    }
+}
+
+impl PartialEq for Inputs<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.iter().eq(other.iter())
+    }
+}
+
+impl std::fmt::Debug for Inputs<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
+/// One derivation fact read in place: the borrowed form of [`Fact`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FactRef<'v> {
+    pub(crate) ordinal: usize,
+    pub(crate) rule: &'v RuleRef,
+    pub(crate) inputs: Inputs<'v>,
+    pub(crate) parent: Option<IdRef<'v>>,
+}
+
+impl<'v> FactRef<'v> {
+    fn of(fact: &'v Fact) -> Self {
+        Self {
+            ordinal: fact.ordinal,
+            rule: &fact.rule,
+            inputs: Inputs::Keys(&fact.inputs),
+            parent: fact.parent.as_ref().map(IdRef::Held),
+        }
+    }
+
+    fn to_owned(self, bounds: &Bounds, storage: &StorageBudget) -> Result<Fact, Stop> {
+        Ok(Fact {
+            ordinal: self.ordinal,
+            rule: self.rule.clone(),
+            inputs: self.inputs.to_vec(),
+            parent: self
+                .parent
+                .map(|parent| parent.to_owned(bounds, storage))
+                .transpose()?,
+        })
+    }
+}
 
 /// A borrowed list of effective declarations, in the order it holds them: an
 /// effective view's own are ascending by effective identity.
@@ -188,9 +374,13 @@ impl<'v> Declarations<'v> {
     }
 
     /// Every declaration as an owned value, in order.
-    pub fn to_vec(&self) -> Vec<ViewEntry> {
+    ///
+    /// # Errors
+    ///
+    /// As [`DeclarationRef::to_entry`].
+    pub fn to_vec(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Vec<ViewEntry>, Stop> {
         self.iter()
-            .map(|declaration| declaration.to_entry())
+            .map(|declaration| declaration.to_entry(bounds, storage))
             .collect()
     }
 }
@@ -240,61 +430,108 @@ impl<'v> DeclarationRef<'v> {
     /// type. Reads the same value as [`Self::owner_effective_type`] without
     /// building it.
     pub fn has_owner(&self, owner: Option<&EffectiveId>) -> bool {
-        match (self.0, owner) {
-            (Item::Row { segment, .. }, None) => segment == 0,
-            (Item::Row { store, segment, .. }, Some(owner)) => segment
-                .checked_sub(1)
-                .is_some_and(|type_index| store.type_is(type_index, owner)),
-            (Item::Entry(entry), owner) => entry.preimage.owner_effective_type.as_ref() == owner,
-        }
+        self.owner() == owner
     }
 
-    /// Its effective identity.
-    pub fn effective_id(&self) -> EffectiveId {
+    /// Its effective identity, built under the caller's `bounds` and
+    /// `storage`: a view row holds only its type's, so a member's is built
+    /// here.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] when the identity exceeds a limit, its storage
+    /// cannot be reserved or the work is cancelled.
+    pub fn effective_id(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<EffectiveId, Stop> {
+        self.id_ref().to_owned(bounds, storage)
+    }
+
+    /// Its effective identity, read in place.
+    pub(crate) fn id_ref(&self) -> IdRef<'v> {
         match self.0 {
             Item::Row {
                 store,
                 segment,
                 position,
-            } => store.effective_id(segment, position),
-            Item::Entry(entry) => entry.effective_id.clone(),
+            } => store.id_ref(segment, position),
+            Item::Entry(entry) => IdRef::Held(&entry.effective_id),
+        }
+    }
+
+    /// The owning effective type's identity, borrowed; `None` for an
+    /// effective type.
+    pub(crate) fn owner(&self) -> Option<&'v EffectiveId> {
+        match self.0 {
+            Item::Row { store, segment, .. } => store.owner(segment),
+            Item::Entry(entry) => entry.preimage.owner_effective_type.as_ref(),
         }
     }
 
     /// The owning effective type's identity; `None` for an effective type.
     pub fn owner_effective_type(&self) -> Option<EffectiveId> {
-        match self.0 {
-            Item::Row { store, segment, .. } => store.owner(segment),
-            Item::Entry(entry) => entry.preimage.owner_effective_type.clone(),
-        }
+        self.owner().cloned()
     }
 
-    /// Its ordered derivation facts.
-    pub fn derivation(&self) -> Vec<Fact> {
-        match self.0 {
+    /// Its ordered derivation facts, read in place.
+    pub(crate) fn facts(&self) -> impl Iterator<Item = FactRef<'v>> {
+        let (rows, entries) = match self.0 {
             Item::Row {
                 store,
                 segment,
                 position,
-            } => store.derivation(segment, position),
-            Item::Entry(entry) => entry.preimage.derivation.clone(),
-        }
+            } => (Some(store.facts(segment, position)), None),
+            Item::Entry(entry) => (
+                None,
+                Some(entry.preimage.derivation.iter().map(FactRef::of)),
+            ),
+        };
+        rows.into_iter()
+            .flatten()
+            .chain(entries.into_iter().flatten())
+    }
+
+    /// Its ordered derivation facts, each `inherit` fact's parent identity
+    /// built under the caller's `bounds` and `storage`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::effective_id`], for a parent identity.
+    pub fn derivation(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Vec<Fact>, Stop> {
+        self.facts()
+            .map(|fact| fact.to_owned(bounds, storage))
+            .collect()
     }
 
     /// The owned value of this declaration.
-    pub fn to_entry(&self) -> ViewEntry {
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::effective_id`] and [`Self::derivation`].
+    pub fn to_entry(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<ViewEntry, Stop> {
         match self.0 {
-            Item::Row { .. } => ViewEntry {
-                effective_id: self.effective_id(),
+            Item::Row { .. } => Ok(ViewEntry {
+                effective_id: self.effective_id(bounds, storage)?,
                 preimage: EffectiveDeclarationPreimage {
                     owner_effective_type: self.owner_effective_type(),
                     original: self.original().clone(),
-                    derivation: self.derivation(),
+                    derivation: self.derivation(bounds, storage)?,
                 },
                 visible: self.visible(),
-            },
-            Item::Entry(entry) => entry.clone(),
+            }),
+            Item::Entry(entry) => Ok(entry.clone()),
         }
+    }
+}
+
+/// [`DeclarationRef`]'s facts, printed in place.
+struct FactsDebug<'v>(DeclarationRef<'v>);
+
+impl std::fmt::Debug for FactsDebug<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.0.facts()).finish()
     }
 }
 
@@ -362,9 +599,14 @@ impl PartialEq for Declarations<'_> {
 
 impl Eq for Declarations<'_> {}
 
+/// Equal as their owned values are, read in place.
 impl PartialEq for DeclarationRef<'_> {
     fn eq(&self, other: &Self) -> bool {
-        self.to_entry() == other.to_entry()
+        self.id_ref() == other.id_ref()
+            && self.owner() == other.owner()
+            && self.original() == other.original()
+            && self.visible() == other.visible()
+            && self.facts().eq(other.facts())
     }
 }
 
@@ -378,6 +620,12 @@ impl std::fmt::Debug for Declarations<'_> {
 
 impl std::fmt::Debug for DeclarationRef<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.to_entry().fmt(f)
+        f.debug_struct("DeclarationRef")
+            .field("effective_id", &self.id_ref())
+            .field("owner_effective_type", &self.owner())
+            .field("original", self.original())
+            .field("derivation", &FactsDebug(*self))
+            .field("visible", &self.visible())
+            .finish()
     }
 }

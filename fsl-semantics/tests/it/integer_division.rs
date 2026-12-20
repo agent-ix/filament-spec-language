@@ -6,7 +6,6 @@
 //! authored ad hoc.
 
 use filament_checked::integer_division::AdmittedIntegerDivision;
-use std::num::NonZeroU32;
 
 use filament_exact::{
     modulo, Bounds, Cancel, CancelCause, DivisionMember, DivisionProfile, Integer, IntegerDomain,
@@ -112,7 +111,7 @@ fn admitted(profile: DivisionProfile) -> AdmittedIntegerDivision {
 }
 
 fn int(value: &Integer) -> i128 {
-    value.to_string().parse().unwrap()
+    crate::kernel::integer_text(value).parse().unwrap()
 }
 
 fn big(value: i128) -> Integer {
@@ -265,10 +264,13 @@ fn div_02_div_03_mod_is_euclidean_and_non_euclidean_claims_refuse() {
     }
 }
 
+fn signed_64_interval() -> IntegerInterval {
+    crate::kernel::interval(big(i128::from(i64::MIN)), big(i128::from(i64::MAX)))
+        .expect("an ordered interval")
+}
+
 fn signed_64() -> IntegerDomain {
-    IntegerDomain::Bounded(IntegerInterval::signed_twos_complement(
-        NonZeroU32::new(64).unwrap(),
-    ))
+    IntegerDomain::Bounded(signed_64_interval())
 }
 
 #[trace(
@@ -281,8 +283,6 @@ fn signed_64() -> IntegerDomain {
 #[test]
 fn div_04_div_06_mathematical_and_signed_64_domains() {
     let (min, max) = (i128::from(i64::MIN), i128::from(i64::MAX));
-    let signed_64_interval =
-        || IntegerInterval::signed_twos_complement(NonZeroU32::new(64).unwrap());
     for profile in DivisionProfile::ALL {
         assert_eq!(pair(profile, min, -1), (9_223_372_036_854_775_808, 0));
         // Only the exposed member must be in the domain: `min div -1` is
@@ -299,7 +299,7 @@ fn div_04_div_06_mathematical_and_signed_64_domains() {
                 exec.storage()
             ),
             refused(Refusal::DivisionOutOfDomain {
-                domain: Box::new(signed_64_interval()),
+                domain: crate::kernel::boxed(signed_64_interval()),
                 member: DivisionMember::Quotient,
             })
         );
@@ -331,7 +331,7 @@ fn div_04_div_06_mathematical_and_signed_64_domains() {
             assert_eq!(
                 run(profile, DivisionMember::Quotient, outside, 1, &signed_64()),
                 refused(Refusal::DivisionOutOfDomain {
-                    domain: Box::new(signed_64_interval()),
+                    domain: crate::kernel::boxed(signed_64_interval()),
                     member: DivisionMember::Quotient,
                 })
             );
@@ -436,7 +436,7 @@ fn div_12_mod_domain_refusal_names_the_domain() {
     assert_eq!(
         mod_10(&unit_interval, &Limited::new(DIV_08)),
         refused(Refusal::ModuloOutOfDomain {
-            domain: Box::new(crate::kernel::interval(big(0), big(1)).unwrap()),
+            domain: crate::kernel::boxed(crate::kernel::interval(big(0), big(1)).unwrap()),
         })
     );
 }
@@ -637,14 +637,14 @@ fn only_the_exposed_member_must_lie_in_the_consumer_domain() {
                 &minus_ten_to_five
             ),
             refused(Refusal::DivisionOutOfDomain {
-                domain: Box::new(crate::kernel::interval(big(-10), big(5)).unwrap()),
+                domain: crate::kernel::boxed(crate::kernel::interval(big(-10), big(5)).unwrap()),
                 member: DivisionMember::Quotient,
             })
         );
         assert_eq!(
             run(profile, DivisionMember::Remainder, 10, 5, &one_to_ten),
             refused(Refusal::DivisionOutOfDomain {
-                domain: Box::new(crate::kernel::interval(big(1), big(10)).unwrap()),
+                domain: crate::kernel::boxed(crate::kernel::interval(big(1), big(10)).unwrap()),
                 member: DivisionMember::Remainder,
             })
         );

@@ -8,7 +8,7 @@
 //! identities, member paths and types, never message text.
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Cancel, CollectionKind, IllTypedCause, Presence, ValueType};
+use filament_exact::{CollectionKind, IllTypedCause, Presence, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::declaration::CompositeShape;
 use fsl_forms::{build_unit, BinaryOperator, BinderQuery, Expression};
@@ -20,7 +20,6 @@ use fsl_semantics::check::{
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, ValueTypeRef};
-use fsl_semantics::model::intake::{admit_unit};
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -509,9 +508,9 @@ fn a_second_alias_names_the_same_variant_record_and_object_types() {
         let parameters: Vec<ValueType> = callable
             .parameters()
             .iter()
-            .map(|(_, value_type)| value_type.clone())
+            .map(|(_, value_type)| crate::kernel::type_copy(value_type))
             .collect();
-        (parameters, callable.result().clone())
+        (parameters, crate::kernel::type_copy(callable.result()))
     };
     let (read, read_result) = signature("read");
     assert!(matches!(&read[0], ValueType::Composite(_)), "{read:?}");
@@ -742,14 +741,14 @@ impl Checked {
             .check_expression(
                 parameters
                     .iter()
-                    .map(|(name, value_type)| ((*name).to_owned(), (*value_type).clone()))
+                    .map(|(name, value_type)| ((*name).to_owned(), crate::kernel::type_copy(value_type)))
                     .collect(),
                 expression,
                 expected,
                 CheckMode::Linked,
                 CheckingLimits::default(),
             )
-            .map(|checked| checked.term().body().root().value_type().clone())
+            .map(|checked| crate::kernel::type_copy(checked.term().body().root().value_type()))
     }
 }
 
@@ -777,11 +776,11 @@ fn undeclared_case(case: &str) -> CheckCause {
 fn a_case_literal_and_every_variant_producing_form_check_as_the_variant_type() {
     let c = checked();
     let tier = &c.tier;
-    let option = crate::kernel::option_type(tier.clone());
+    let option = crate::kernel::option_type(crate::kernel::type_copy(tier));
     let boolean = ValueType::Boolean;
     let collection = crate::kernel::collection_type(
         CollectionKind::Sequence,
-        tier.clone(),
+        crate::kernel::type_copy(tier),
         None,
     );
     let gold = || name("Config::Tier::Gold");
@@ -846,11 +845,11 @@ fn each_mistyped_use_of_a_variant_type_refuses_with_its_cause() {
     let sequence = |element: &ValueType| {
         crate::kernel::collection_type(
             CollectionKind::Sequence,
-            element.clone(),
+            crate::kernel::type_copy(element),
             None,
         )
     };
-    let option_tier = crate::kernel::option_type(tier.clone());
+    let option_tier = crate::kernel::option_type(crate::kernel::type_copy(tier));
     let tiers = sequence(tier);
     let levels = sequence(level);
     let refuses = |parameters: &[(&str, &ValueType)],
@@ -893,7 +892,7 @@ fn each_mistyped_use_of_a_variant_type_refuses_with_its_cause() {
     );
     refuses(
         &[],
-        Expression::integer(filament_exact::Integer::from(0_i64)),
+        Expression::integer(0_i64),
         Some(tier),
         mismatch(),
         "an Integer literal at a Tier slot",
@@ -1292,7 +1291,7 @@ fn an_unknown_variant_type_name_in_a_type_position_refuses_at_the_assembler() {
 // TC-1010: replay admission of a variant value
 // ---------------------------------------------------------------------------
 
-use filament_exact::{EnumMember, FieldValue, Value as Datum};
+use filament_exact::{FieldValue, Value as Datum};
 use filament_semantic_value::declaration::FieldRef;
 use fsl_semantics::model::observation::{
     admit_current_snapshot, population_universe_for, AdmissionFailure, DocumentRef,
@@ -1353,7 +1352,7 @@ impl Replay {
     fn admit(
         &self,
         account_fields: serde_json::Value,
-    ) -> Result<filament_semantic_value::object_closure::ObjectClosure, AdmissionFailure> {
+    ) -> Result<fsl_semantics::model::object_environment::ObjectEnvironment, AdmissionFailure> {
         let mut fields = json!({
             "account_id": {"integer": "1"},
             "tier": variant_json("Tier", "Gold"),
@@ -1390,15 +1389,16 @@ impl Replay {
             &crate::kernel::bounds(),
             &crate::kernel::storage(),
         )
-        .map(|(environment, _)| environment.objects().clone())
+        .map(|(environment, _)| environment)
     }
 
     /// The `tier` value `Account.a1` was admitted with.
     fn slot(
         &self,
-        closure: &filament_semantic_value::object_closure::ObjectClosure,
+        environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
         field: &str,
     ) -> FieldValue {
+        let closure = environment.objects();
         let account = self
             .declarations
             .types
@@ -1422,7 +1422,15 @@ impl Replay {
                 reference,
                 &FieldRef::new(account, field),
             )
-            .cloned()
+            .map(|value| match value {
+                FieldValue::Present(value) => FieldValue::Present(
+                    value
+                    .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                        .expect("copied"),
+                ),
+                FieldValue::Absent => FieldValue::Absent,
+                FieldValue::Null => FieldValue::Null,
+            })
             .expect("the field slot")
     }
 
@@ -1449,7 +1457,7 @@ impl Replay {
 
 /// Whether two values are one value by the kernel's canonical key order.
 fn same_value(left: &Datum, right: &Datum) -> bool {
-    filament_exact::compare_keys(left, right, &crate::kernel::bounds(), &crate::kernel::storage()) == Some(std::cmp::Ordering::Equal)
+    filament_exact::compare_keys(left, right, &crate::kernel::bounds(), &crate::kernel::storage()) == Ok(Some(std::cmp::Ordering::Equal))
 }
 
 fn variant_json(type_node: &str, case_name: &str) -> serde_json::Value {
@@ -1520,6 +1528,7 @@ fn a_variant_form_names_a_non_identifier_case_by_its_exact_bytes() {
             encoder
                 .encode(&grade, &crate::kernel::bounds(), &crate::kernel::storage())
                 .expect("a variant value encodes")
+                .expect("encodable")
                 .to_json()
                 .expect("encodes"),
             form,
@@ -1852,8 +1861,8 @@ impl Replay {
             .declared_by(account.clone())
             .iter()
             .find(|operation| operation.name() == "promote")
-            .expect("promote is declared")
-            .clone();
+            .expect("promote is declared");
+        let declaration = crate::kernel::operation_copy(declaration);
         ClauseFacts {
             identity: fixture_key(7),
             kind,
@@ -2150,7 +2159,10 @@ fn an_admitted_variant_value_encodes_as_its_form_and_decodes_to_itself() {
     let FieldValue::Present(tier) = replay.slot(&closure, "tier") else {
         panic!("present");
     };
-    let encoded = encoder.encode(&tier, &crate::kernel::bounds(), &crate::kernel::storage()).expect("a variant value encodes");
+    let encoded = encoder
+        .encode(&tier, &crate::kernel::bounds(), &crate::kernel::storage())
+        .expect("a variant value encodes")
+        .expect("encodable");
     assert_eq!(
         encoded.to_json().expect("encodes"),
         variant_json("Tier", "Gold")
@@ -2168,11 +2180,16 @@ fn an_admitted_variant_value_encodes_as_its_form_and_decodes_to_itself() {
         .map(VariantTypeDeclaration::shape)
         .expect("Tier is declared");
     let present = encoder
-        .encode(&filament_exact::OptionValue::from_admitted(
+        .encode(&filament_exact::OptionValue::construct_admitted(
             ValueType::Enum(tier_shape),
             Some(backup.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied")),
-        ), &crate::kernel::bounds(), &crate::kernel::storage())
-        .expect("an Option of a variant encodes");
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
+        )
+        .completed()
+        .expect("the option forms"), &crate::kernel::bounds(), &crate::kernel::storage())
+        .expect("an Option of a variant encodes")
+        .expect("encodable");
     assert_eq!(
         present.to_json().expect("encodes"),
         json!({"present": variant_json("Tier", "Standard")})
@@ -2184,6 +2201,7 @@ fn an_admitted_variant_value_encodes_as_its_form_and_decodes_to_itself() {
     let written_history = encoder
         .encode(&history, &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("a sequence encodes")
+        .expect("encodable")
         .to_json()
         .expect("encodes");
     assert_eq!(
@@ -2245,6 +2263,7 @@ fn an_admitted_variant_value_encodes_as_its_form_and_decodes_to_itself() {
         encoder
             .encode(&settings, &crate::kernel::bounds(), &crate::kernel::storage())
             .expect("a record encodes")
+            .expect("encodable")
             .to_json()
             .expect("encodes"),
         json!({"record": {"type": id("Settings"), "fields": {
@@ -2259,6 +2278,7 @@ fn an_admitted_variant_value_encodes_as_its_form_and_decodes_to_itself() {
             crate::kernel::variant_id(fixture_key(9), "case").expect("a nonempty case"),
             0
         )), &crate::kernel::bounds(), &crate::kernel::storage())
+        .expect("the roomy test limits stop nothing")
         .is_none());
 }
 
@@ -2403,7 +2423,8 @@ fn the_encoder_writes_set_and_bag_elements_in_canonical_form() {
         filament_exact::TextType::new(0, 8, filament_exact::TextProfile::Nfc).expect("text type");
     let text = |payload: &str| -> Datum {
         let payload =
-            filament_exact::TextPayload::from_utf8(payload.as_bytes()).expect("UTF-8 payload");
+            filament_exact::TextPayload::construct(payload, None, exec.bounds(), exec.storage())
+                .expect("UTF-8 payload");
         filament_exact::admit_text(&payload, &text_type, exec.bounds(), exec.storage())
             .completed()
             .map(Datum::Text)
@@ -2433,7 +2454,8 @@ fn the_encoder_writes_set_and_bag_elements_in_canonical_form() {
         // The kernel keeps the first spelling of a bag member, here the
         // decomposed one, once per occurrence.
         .encode(&form(CollectionKind::Bag, vec![decomposed(), composed()]), &crate::kernel::bounds(), &crate::kernel::storage())
-        .expect("a bag of Text encodes");
+        .expect("a bag of Text encodes")
+        .expect("encodable");
     assert_eq!(
         bag.to_json().expect("encodes"),
         json!({"bag": [element("\u{e9}"), element("\u{e9}")]})
@@ -2443,7 +2465,8 @@ fn the_encoder_writes_set_and_bag_elements_in_canonical_form() {
             CollectionKind::Sequence,
             vec![composed(), decomposed()],
         ), &crate::kernel::bounds(), &crate::kernel::storage())
-        .expect("a sequence of Text encodes");
+        .expect("a sequence of Text encodes")
+        .expect("encodable");
     assert_eq!(
         sequence.to_json().expect("encodes"),
         json!({"sequence": [element("\u{e9}"), element("e\u{301}")]})
@@ -2451,7 +2474,7 @@ fn the_encoder_writes_set_and_bag_elements_in_canonical_form() {
 
     // A set and a bag of integers are written in the byte order of their
     // encoded elements (`10` before `9`), an ordered set in its own order.
-    let integer = |spelling: &str| Datum::Integer(spelling.parse().expect("an integer"));
+    let integer = |spelling: &str| Datum::Integer(crate::kernel::parse_integer(spelling));
     let integers = |kind: CollectionKind, spellings: &[&str]| {
         filament_exact::form(
             &filament_exact::CollectionType::new(kind, ValueType::Integer, None),
@@ -2470,21 +2493,24 @@ fn the_encoder_writes_set_and_bag_elements_in_canonical_form() {
     };
     let set = encoder
         .encode(&integers(CollectionKind::Set, &["9", "10"]), &crate::kernel::bounds(), &crate::kernel::storage())
-        .expect("a set of integers encodes");
+        .expect("a set of integers encodes")
+        .expect("encodable");
     assert_eq!(
         set.to_json().expect("encodes"),
         json!({"set": written(&["10", "9"])})
     );
     let bag = encoder
         .encode(&integers(CollectionKind::Bag, &["9", "10", "9"]), &crate::kernel::bounds(), &crate::kernel::storage())
-        .expect("a bag of integers encodes");
+        .expect("a bag of integers encodes")
+        .expect("encodable");
     assert_eq!(
         bag.to_json().expect("encodes"),
         json!({"bag": written(&["10", "9", "9"])})
     );
     let ordered = encoder
         .encode(&integers(CollectionKind::OrderedSet, &["9", "10"]), &crate::kernel::bounds(), &crate::kernel::storage())
-        .expect("an ordered set of integers encodes");
+        .expect("an ordered set of integers encodes")
+        .expect("encodable");
     assert_eq!(
         ordered.to_json().expect("encodes"),
         json!({"ordered-set": written(&["9", "10"])})

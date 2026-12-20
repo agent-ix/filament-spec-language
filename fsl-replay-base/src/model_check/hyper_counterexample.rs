@@ -18,7 +18,7 @@ use crate::witness_payload::FamilyPayload;
 
 /// One step of a hyper trace: a model step, or the stutter marker of a
 /// terminal component (FSpec FR-400 `HyperStep`).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 #[allow(
     clippy::large_enum_variant,
     reason = "almost every step of a hyper trace is a model step; boxing it would allocate per step"
@@ -42,7 +42,7 @@ pub enum StepMark {
 
 /// One trace of a tuple: the behaviour of one trace variable (FSpec FR-400
 /// `HyperTrace`).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct HyperTrace {
     /// The trace variable.
     pub variable: String,
@@ -189,7 +189,7 @@ pub enum HyperCounterexampleKind {
 }
 
 /// FR-183's `HyperCounterexample`.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct HyperCounterexample {
     /// What it refutes.
     pub kind: HyperCounterexampleKind,
@@ -205,7 +205,7 @@ pub struct HyperCounterexample {
 
 /// A candidate non-vacuity witness for FR-182's HP-2 induction settlement
 /// (FR-183). It contains only the universal traces, in quantifier order.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct MatchWitness {
     /// The clause instance, in object-parameter order.
     pub instance: Vec<(String, String)>,
@@ -335,6 +335,46 @@ impl HyperCounterexample {
                 trace.marks.is_empty() || trace.marks.len() == trace.steps.len()
             }
             _ => trace.marks.is_empty(),
+        })
+    }
+}
+
+impl HyperTrace {
+    /// A bounded copy of the trace: each step's exact delay is copied under
+    /// the caller's value limits and storage, and the step list is reserved
+    /// before it grows.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of a value copy or a reservation.
+    pub fn copy_within(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        let mut steps = Vec::new();
+        steps.try_reserve_exact(self.steps.len()).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                requested: filament_exact::Needed::from_size(
+                    (self.steps.len() as u128)
+                        .saturating_mul(std::mem::size_of::<HyperStep>() as u128),
+                ),
+            })
+        })?;
+        for step in &self.steps {
+            bounds.poll()?;
+            steps.push(match step {
+                HyperStep::Model(step) => HyperStep::Model(step.copy_within(bounds, storage)?),
+                HyperStep::TerminalStutter => HyperStep::TerminalStutter,
+            });
+        }
+        Ok(Self {
+            variable: self.variable.clone(),
+            alias: self.alias.clone(),
+            initial: self.initial,
+            steps,
+            results: self.results.clone(),
+            marks: self.marks.clone(),
         })
     }
 }
