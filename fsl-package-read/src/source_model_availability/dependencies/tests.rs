@@ -30,6 +30,14 @@ fn edges(
     Ok((reverse.iter().map(Vec::len).sum(), held))
 }
 
+/// The bytes the preparation holds once the indices alone are built.
+fn indices_held(bare: &BarePackage<'_>) -> u64 {
+    let original = NativeJoinBudget::new(u64::MAX, u64::MAX);
+    let mut preparation = InputPreparation::of(&original, locus(0));
+    let _indices = indices(bare, &mut preparation).unwrap();
+    preparation.into_held().map_or(0, |lease| lease.bytes())
+}
+
 #[test]
 #[trace("FR-940-AC-67", "FR-940-AC-77")]
 fn repeated_source_dependency_references_are_retained_and_bounded_by_held_bytes() {
@@ -67,7 +75,10 @@ fn repeated_source_dependency_references_are_retained_and_bounded_by_held_bytes(
             count, expected,
             "every original repeated reference and semantic-type edge is retained"
         );
-        assert!(held > 0, "the retained edges hold storage");
+        assert!(
+            held > indices_held(bare),
+            "the retained edges hold storage beyond the indices"
+        );
         let roomy = NativeJoinBudget::new(u64::MAX, held.saturating_mul(2));
         assert_eq!(edges(bare, &roomy).unwrap().0, count);
         assert_eq!(roomy.storage().live(), 0);

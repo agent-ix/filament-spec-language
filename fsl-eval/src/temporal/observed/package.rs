@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::context::EvalContext;
+use crate::temporal::window::TermError;
 
 /// [`evaluate_observed_timed`] for a clause a checked package carries: its
 /// atoms and guard read through the package's own evaluator `evaluator`, the
@@ -218,7 +219,7 @@ impl PackageLetters<'_> {
             }
         };
         let mut refused = None;
-        let reading = observed_aggregate::reading(evaluation, &mut refused);
+        let reading = observed_aggregate::reading(&*ctx, evaluation, &mut refused);
         if let Some(evaluation) = refused {
             self.stopped = Some(if self.context.is_some() {
                 HoldsStop::RefusedUse {
@@ -304,7 +305,10 @@ impl PackageLetters<'_> {
                 .map_err(|_| fault("duration-aggregate-timestamps-are-ordered"))?,
         };
         let aggregate = AggregateAtom::of_checked(checked, threshold, &Numbers::of(&*ctx))
-            .map_err(|_| fault("checked-aggregate-term-is-valid"))?;
+            .map_err(|error| match error {
+                TermError::Stopped(stop) => LetterStop::of_kernel(&*ctx, stop),
+                TermError::Refused(_) => fault("checked-aggregate-term-is-valid"),
+            })?;
         let reading = aggregate.evaluate_valuation_with_visits(
             &window_trace,
             &mut PackageAggregateSource {
