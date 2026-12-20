@@ -23,7 +23,8 @@ pub(crate) const SERDE_STORAGE_BYTES: u64 = 1 << 28;
 /// that cannot take a reader's route context. It serves those only: every
 /// route operation takes its caller's bounds and storage. Threading the
 /// reader context through these impls is a follow-up.
-pub(crate) fn serde_context() -> &'static (Bounds, StorageBudget) {
+#[doc(hidden)]
+pub fn serde_context() -> &'static (Bounds, StorageBudget) {
     static CONTEXT: OnceLock<(Bounds, StorageBudget)> = OnceLock::new();
     CONTEXT.get_or_init(|| {
         let limits = ValueLimits {
@@ -103,13 +104,15 @@ impl RationalObject {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Result<Rational, WireDefect>, filament_exact::Stop> {
-        Ok(parts(value, bounds, storage)?.and_then(|(numerator, denominator, reduced)| {
-            if reduced.numerator() == &numerator && reduced.denominator() == &denominator {
-                Ok(reduced)
-            } else {
-                Err(WireDefect::new("", WireDefectKind::Invalid))
-            }
-        }))
+        Ok(
+            parts(value, bounds, storage)?.and_then(|(numerator, denominator, reduced)| {
+                if reduced.numerator() == &numerator && reduced.denominator() == &denominator {
+                    Ok(reduced)
+                } else {
+                    Err(WireDefect::new("", WireDefectKind::Invalid))
+                }
+            }),
+        )
     }
 
     /// The rational `value` spells, normalised: FSpec FR-652's certificate
@@ -180,8 +183,7 @@ mod tests {
     use crate::shared_wire::{WireDefect, WireDefectKind};
 
     fn rational(numerator: i64, denominator: i64) -> Rational {
-        super::rational_of(&Integer::from(numerator), &Integer::from(denominator))
-            .expect("nonzero")
+        super::rational_of(&Integer::from(numerator), &Integer::from(denominator)).expect("nonzero")
     }
 
     // The checked-package v2 `Rational`: `numerator` an `IntegerString`,

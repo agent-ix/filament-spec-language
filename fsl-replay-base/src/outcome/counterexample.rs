@@ -2105,6 +2105,24 @@ fn temporal<T: Spelling>(
     )
 }
 
+/// The FR-364 wire form of a model clause counterexample with its `kind`
+/// member spelled `formula`, for a caller that writes its own `kind` member
+/// in place without copying the counterexample.
+pub fn model_clause_formula_wire(
+    counterexample: &ModelClauseCounterexample,
+) -> Result<Json, CounterexampleWireError> {
+    write_temporal_as(
+        &counterexample.behaviour,
+        Some(&counterexample.over),
+        None,
+        &Derived::of_producer(
+            &counterexample.behaviour,
+            Some(&counterexample.terminal_state),
+        ),
+        true,
+    )
+}
+
 /// The field writer of a FR-364 model-arm document: each member is copied
 /// from `counterexample`, except the `derived` ones, which the caller supplies.
 #[doc(hidden)]
@@ -2114,32 +2132,48 @@ pub fn write_temporal<T: Spelling>(
     claim: Option<&OccurrenceKey>,
     derived: &Derived<'_>,
 ) -> Result<Json, CounterexampleWireError> {
+    write_temporal_as(counterexample, over, claim, derived, false)
+}
+
+/// [`write_temporal`], with the `kind` member spelled `formula` whatever the
+/// counterexample's own kind when `formula_kind` is set.
+fn write_temporal_as<T: Spelling>(
+    counterexample: &TemporalCounterexample<T>,
+    over: Option<&ObjectReference>,
+    claim: Option<&OccurrenceKey>,
+    derived: &Derived<'_>,
+    formula_kind: bool,
+) -> Result<Json, CounterexampleWireError> {
     let mut race_member = None;
     let mut loop_proof_member = None;
-    let kind = match &counterexample.kind {
-        CounterexampleKind::Formula => json!("formula"),
-        CounterexampleKind::Deadlock => json!("deadlock"),
-        CounterexampleKind::TimeLock => json!("time-lock"),
-        CounterexampleKind::UndefinedEvaluation(evaluation) => undefined(evaluation, claim)?,
-        CounterexampleKind::Race(found) => {
-            race_member = Some(race(found)?);
-            json!("race")
-        }
-        CounterexampleKind::LoopProof(found) => {
-            loop_proof_member = Some(json!({
-                "repeat": found.repeat,
-                "obligation": match found.obligation {
-                    LoopProofObligation::Invariant => "loop-invariant",
-                    LoopProofObligation::Termination => "loop-termination",
-                },
-                "failure": match found.failure {
-                    LoopProofFailure::InvariantFalse => "invariant-false",
-                    LoopProofFailure::Undefined => "undefined",
-                    LoopProofFailure::VariantDidNotDecrease => "variant-did-not-decrease",
-                    LoopProofFailure::VariantBelowFloor => "variant-below-floor",
-                }
-            }));
-            json!("loop-proof")
+    let kind = if formula_kind {
+        json!("formula")
+    } else {
+        match &counterexample.kind {
+            CounterexampleKind::Formula => json!("formula"),
+            CounterexampleKind::Deadlock => json!("deadlock"),
+            CounterexampleKind::TimeLock => json!("time-lock"),
+            CounterexampleKind::UndefinedEvaluation(evaluation) => undefined(evaluation, claim)?,
+            CounterexampleKind::Race(found) => {
+                race_member = Some(race(found)?);
+                json!("race")
+            }
+            CounterexampleKind::LoopProof(found) => {
+                loop_proof_member = Some(json!({
+                    "repeat": found.repeat,
+                    "obligation": match found.obligation {
+                        LoopProofObligation::Invariant => "loop-invariant",
+                        LoopProofObligation::Termination => "loop-termination",
+                    },
+                    "failure": match found.failure {
+                        LoopProofFailure::InvariantFalse => "invariant-false",
+                        LoopProofFailure::Undefined => "undefined",
+                        LoopProofFailure::VariantDidNotDecrease => "variant-did-not-decrease",
+                        LoopProofFailure::VariantBelowFloor => "variant-below-floor",
+                    }
+                }));
+                json!("loop-proof")
+            }
         }
     };
     let steps = counterexample
